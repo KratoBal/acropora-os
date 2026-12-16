@@ -14,6 +14,13 @@ import type { InventoryCountListQueryDto } from "./dto/inventory-count-list-quer
 import { InventoryCountXlsx } from "./inventory-count-xlsx.js";
 import { InventoryCountRepository } from "./inventory-count.repository.js";
 
+function barcodeRowOf(
+  request: { sku: string; row?: number },
+  code: string,
+): { sku: string; row: number; code: string } {
+  return { sku: request.sku, row: request.row ?? 0, code };
+}
+
 @Injectable()
 export class InventoryCountService {
   constructor(
@@ -44,6 +51,7 @@ export class InventoryCountService {
   async uploadCounts(
     id: string,
     file: Buffer,
+    actorUserId: string,
   ): Promise<InventoryCountUploadResult> {
     const current = await this.requireCount(id);
     if (current.status === "CORRECTED") {
@@ -51,7 +59,34 @@ export class InventoryCountService {
         "A leltár már le lett zárva, nem tölthető fel újra.",
       );
     }
-    const { rows } = await this.xlsx.parseUpload(file);
+    const { rows, barcodeRows } = await this.xlsx.parseUpload(file);
+    /*
+      A LAP "VONALKÓD" OSZLOPA (os-leltar-s4): a beírt kód hozzáadás, soha nem csere (acrobot 75490). A mennyiségek ELŐTT íródik, így
+      a visszaadott tétellista már a felvett kódokat mutatja; ismételt feltöltésnél a már felvett kód semmit nem ír újra. Az ismeretlen
+      cikkszámú sor kimarad: az már az ismeretlen sorok között szerepel.
+    */
+    const lineBySku = new Map(
+      current.lines.map((line) => [line.sku.toLowerCase(), line]),
+    );
+    const barcodeOutcomes = await this.counts.addBarcodes({
+      inventoryCountId: id,
+      userId: actorUserId,
+      via: "upload",
+      requests: barcodeRows.flatMap((row) => {
+        const line = lineBySku.get(row.sku.toLowerCase());
+        return line
+          ? [
+              {
+                lineId: line.id,
+                variantId: line.variantId,
+                sku: line.sku,
+                raw: row.code,
+                row: row.sourceRowNumber,
+              },
+            ]
+          : [];
+      }),
+    });
     const { detail, unmatchedSkus, keptSkus } = await this.counts.markUploaded(
       id,
       rows.map((row) => ({
@@ -70,7 +105,73 @@ export class InventoryCountService {
         row: rowBySku.get(sku) ?? 0,
       })),
       keptRows: keptSkus.map((sku) => ({ sku, row: rowBySku.get(sku) ?? 0 })),
+      addedBarcodes: barcodeOutcomes.flatMap((result) =>
+        result.outcome === "ADDED"
+          ? [barcodeRowOf(result.request, result.code)]
+          : [],
+      ),
+      rejectedBarcodes: [
+        ...barcodeRows.flatMap((row) =>
+          row.rejection
+            ? [
+                {
+                  sku: row.sku,
+                  row: row.sourceRowNumber,
+                  code: row.code,
+                  reason: row.rejection,
+                },
+              ]
+            : [],
+        ),
+        ...barcodeOutcomes.flatMap((result) =>
+          result.outcome === "REJECTED"
+            ? [
+                {
+                  ...barcodeRowOf(result.request, result.code),
+                  reason: result.reason,
+                },
+              ]
+            : [],
+        ),
+      ],
     };
+  }
+
+  /**
+   * A barcode scanned or typed on a line (os-leltar-s4): added to the line's variant, never replacing one (acrobot 75490). A code
+   * the variant already has changes nothing; a wrong one is a 400, another variant's a 409 naming its SKU (the reader has
+   * inventory.manage, so is staff).
+   */
+  async addLineBarcode(
+    id: string,
+    lineId: string,
+    code: string,
+    actorUserId: string,
+  ): Promise<InventoryCountDetail> {
+    const current = await this.requireCount(id);
+    if (current.status === "CORRECTED") {
+      throw new ConflictException(
+        "A leltár már le lett zárva, a tételeihez nem vehető fel vonalkód.",
+      );
+    }
+    const line = current.lines.find((candidate) => candidate.id === lineId);
+    if (!line) {
+      throw new NotFoundException("A leltár tétel nem található.");
+    }
+    const [result] = await this.counts.addBarcodes({
+      inventoryCountId: id,
+      userId: actorUserId,
+      via: "line",
+      requests: [
+        { lineId, variantId: line.variantId, sku: line.sku, raw: code },
+      ],
+    });
+    if (result?.outcome === "REJECTED") {
+      throw result.cause === "OWNED_BY_OTHER"
+        ? new ConflictException(result.reason)
+        : new BadRequestException(result.reason);
+    }
+    return this.requireCount(id);
   }
 
   async updateLineCount(

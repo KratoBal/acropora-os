@@ -18,6 +18,7 @@ import { memoryStorage } from "multer";
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../auth/decorators/require-permissions.decorator.js";
 import { InventoryCountListQueryDto } from "./dto/inventory-count-list-query.dto.js";
+import { AddInventoryCountLineBarcodeDto } from "./dto/add-inventory-count-line-barcode.dto.js";
 import { UpdateInventoryCountLineDto } from "./dto/update-inventory-count-line.dto.js";
 import { InventoryCountService } from "./inventory-count.service.js";
 
@@ -76,9 +77,13 @@ export class InventoryCountController {
       },
     }),
   )
-  upload(@Param("id") id: string, @UploadedFile() file?: Express.Multer.File) {
+  upload(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
     if (!file) throw new BadRequestException("Az XLSX fájl kötelező.");
-    return this.counts.uploadCounts(id, file.buffer);
+    return this.counts.uploadCounts(id, file.buffer, user.id);
   }
 
   @Patch(":id/lines/:lineId")
@@ -89,6 +94,18 @@ export class InventoryCountController {
     @Body() dto: UpdateInventoryCountLineDto,
   ) {
     return this.counts.updateLineCount(id, lineId, dto.countedQty);
+  }
+
+  /** inventory.manage adds, never replaces or removes (os-leltar-s4, acrobot 75490); the product page's own add stays products.manage */
+  @Post(":id/lines/:lineId/barcodes")
+  @RequirePermissions(PERMISSIONS.INVENTORY_MANAGE)
+  addLineBarcode(
+    @Param("id") id: string,
+    @Param("lineId") lineId: string,
+    @Body() dto: AddInventoryCountLineBarcodeDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.counts.addLineBarcode(id, lineId, dto.code, user.id);
   }
 
   @Post(":id/apply")

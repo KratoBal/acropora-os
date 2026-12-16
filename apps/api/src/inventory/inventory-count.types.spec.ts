@@ -18,7 +18,7 @@ function line(
     countedQty: countedQty === null ? null : new Prisma.Decimal(countedQty),
     syncStatus: "PENDING",
     syncError: null,
-    variant: { sku, product: { name: `Termék ${sku}` } },
+    variant: { sku, product: { name: `Termék ${sku}` }, barcodes: [] },
   };
 }
 

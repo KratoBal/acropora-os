@@ -29,7 +29,11 @@ export interface InventoryCountWithRelations {
     countedQty: Prisma.Decimal | null;
     syncStatus: InventoryCountLineSyncStatus;
     syncError: string | null;
-    variant: { sku: string; product: { name: string } };
+    variant: {
+      sku: string;
+      product: { name: string };
+      barcodes: { code: string }[];
+    };
   }>;
 }
 
@@ -66,6 +70,7 @@ function toLineDetail(
         : line.countedQty!.minus(line.expectedQty).toString(),
     syncStatus: line.syncStatus,
     syncError: line.syncError,
+    barcodes: line.variant.barcodes.map((barcode) => barcode.code),
   };
 }
 

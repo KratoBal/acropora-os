@@ -63,3 +63,21 @@ export function eanCheckDigitValid(code: string): boolean | null {
 
   return (10 - (sum % 10)) % 10 === check;
 }
+
+/**
+ * Every stored spelling one code can have. An EAN/UPC-shaped number is the same
+ * GTIN with or without its padding zeros (a UPC-A scanned as 12 digits is the
+ * 13-digit EAN with a leading 0), so a uniqueness check on the bare string would
+ * let one product's code onto another. Any other code has one spelling.
+ */
+export function equivalentBarcodeCodes(code: string): string[] {
+  if (eanCheckDigitValid(code) === null) return [code];
+  const gtin14 = code.padStart(14, "0");
+  const codes = new Set([code]);
+  for (const length of [14, 13, 12, 8]) {
+    const dropped = 14 - length;
+    if (gtin14.slice(0, dropped) === "0".repeat(dropped))
+      codes.add(gtin14.slice(dropped));
+  }
+  return [...codes];
+}

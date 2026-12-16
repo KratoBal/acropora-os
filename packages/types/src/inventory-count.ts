@@ -50,6 +50,11 @@ export interface InventoryCountLineDetail {
   differenceQty: string | null;
   syncStatus: InventoryCountLineSyncStatus;
   syncError: string | null;
+  /**
+   * The variant's barcodes, the primary first (os-leltar-s4): the scanner finds the line by them, and an empty list marks the line
+   * "barcode missing". Missing in an older API's answer.
+   */
+  barcodes?: string[];
 }
 
 export interface InventoryCountDetail {
@@ -74,6 +79,21 @@ export interface InventoryCountUploadResult {
    * (os-leltar-s1). Missing in an older API's answer.
    */
   keptRows?: { sku: string; row: number }[];
+  /** Barcodes the sheet's "Vonalkód" column added (os-leltar-s4). Missing in an older API's answer. */
+  addedBarcodes?: InventoryCountBarcodeRow[];
+  /** Barcodes the sheet's "Vonalkód" column could not add, each with its reason; the row's count is still written. */
+  rejectedBarcodes?: (InventoryCountBarcodeRow & { reason: string })[];
+}
+
+export interface InventoryCountBarcodeRow {
+  sku: string;
+  row: number;
+  code: string;
+}
+
+/** POST /inventory/counts/:id/lines/:lineId/barcodes: a barcode scanned or typed on the line (add only, acrobot 75490). */
+export interface AddInventoryCountLineBarcodeInput {
+  code: string;
 }
 
 export interface InventoryCountApplyResult {

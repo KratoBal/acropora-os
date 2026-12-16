@@ -2,6 +2,8 @@ import { BadRequestException, Injectable } from "@nestjs/common";
 import ExcelJS from "exceljs";
 import type { InventoryCountDetail } from "@acropora/types";
 
+import { eanCheckDigitValid } from "../products/barcode.util.js";
+
 const SHEET_NAME = "Leltár";
 /**
  * A LETÖLTÉSKORI ÉRTÉK, REJTETT OSZLOPBAN (os-leltar-s1, acrobot 75427, a B út): a "Leltározott mennyiség" a letöltés pillanatában. A
@@ -9,13 +11,22 @@ const SHEET_NAME = "Leltár";
  * kitöltés (Balázs, 2026-10-07: a kihagyott polc 0 legyen) változatlan.
  */
 const EXPORTED_HEADER = "Letöltéskori érték";
+/**
+ * A VONALKÓD OSZLOP (os-leltar-s4), a rejtett oszlop után, így a régi lap és a meglévő oszlopok helye nem változik. Le: a változat
+ * elsődleges kódja, üres, ha nincs. Vissza: a beírt kód HOZZÁADÁS (acrobot 75490), a meglévőt nem írja felül és nem törli; az üres
+ * cella semmit nem jelent.
+ */
+const BARCODE_HEADER = "Vonalkód";
 const HEADERS = [
   "Cikkszám",
   "Termék",
   "Jelenlegi mennyiség",
   "Leltározott mennyiség",
   EXPORTED_HEADER,
+  BARCODE_HEADER,
 ] as const;
+const columnOf = (header: (typeof HEADERS)[number]) =>
+  HEADERS.indexOf(header) + 1;
 
 const text = (value: unknown) => String(value ?? "").trim();
 const key = (value: unknown) =>
@@ -47,8 +58,50 @@ export function cellNumber(value: unknown): number | null {
   return Number(raw.replace(/[\s\u00a0]/g, "").replace(",", "."));
 }
 
+export interface InventoryCountUploadBarcodeRow {
+  sku: string;
+  code: string;
+  sourceRowNumber: number;
+  /** set when the cell itself cannot be a barcode; the row's count is still read */
+  rejection?: string;
+}
+
+export const LOST_LEADING_ZERO_REASON =
+  "A cella számként tárolta a kódot, és a vezető nulla elveszhetett. Írd be szövegként (a sablon oszlopa szöveg formátumú).";
+
+/**
+ * A vonalkód cellája szövegként. Egy számként tárolt cellából a vezető nulla eltűnik (0012345678905 -> 12345678905), és a maradék
+ * egy másik, belső kódnak látszana: ha a cella szám, a hossza nem GS1-hossz, és nullákkal kiegészítve érvényes EAN lenne, a sor
+ * nem íródik, hanem hibalistára kerül.
+ */
+export function barcodeCell(
+  value: unknown,
+): { code: string; rejection?: string } | null {
+  // a formula cell is its result, a hyperlink cell its text
+  if (typeof value === "object" && value !== null && "result" in value)
+    return barcodeCell((value as { result: unknown }).result);
+  if (typeof value === "object" && value !== null && "text" in value)
+    return barcodeCell((value as { text: unknown }).text);
+  const number = value;
+  if (typeof number === "number") {
+    const code = Number.isInteger(number) ? String(number) : text(number);
+    const lostZero =
+      Number.isInteger(number) &&
+      ![8, 12, 13, 14].includes(code.length) &&
+      [8, 12, 13].some(
+        (length) =>
+          code.length < length &&
+          eanCheckDigitValid(code.padStart(length, "0")) === true,
+      );
+    return lostZero ? { code, rejection: LOST_LEADING_ZERO_REASON } : { code };
+  }
+  const code = text(value);
+  return code ? { code } : null;
+}
+
 export interface InventoryCountUploadParseResult {
   rows: InventoryCountUploadRow[];
+  barcodeRows: InventoryCountUploadBarcodeRow[];
 }
 
 @Injectable()
@@ -73,12 +126,21 @@ export class InventoryCountXlsx {
         a leltározott mennyiségre áll), tehát a rendszer száma a lapon csak arra lenne jó, hogy valaki a polc helyett azt írja be. Az
         indításkori szám a felületen továbbra is látszik.
       */
-      sheet.addRow([line.sku, line.productName, 0, prefill, prefill]);
+      sheet.addRow([
+        line.sku,
+        line.productName,
+        0,
+        prefill,
+        prefill,
+        line.barcodes?.[0] ?? "",
+      ]);
     }
     sheet.columns.forEach((column) => {
       column.width = 24;
     });
-    sheet.getColumn(HEADERS.length).hidden = true;
+    sheet.getColumn(columnOf(EXPORTED_HEADER)).hidden = true;
+    // text, so a code typed into the sheet keeps its leading zero
+    sheet.getColumn(columnOf(BARCODE_HEADER)).numFmt = "@";
     return (await workbook.xlsx.writeBuffer()) as unknown as Buffer;
   }
 
@@ -106,6 +168,7 @@ export class InventoryCountXlsx {
       columnByKey.get(key("Leltározott mennyiség")) ??
       columnByKey.get(key("countedqty"));
     const exportedColumn = columnByKey.get(key(EXPORTED_HEADER));
+    const barcodeColumn = columnByKey.get(key(BARCODE_HEADER));
     if (!skuColumn || !countedColumn) {
       throw new BadRequestException(
         "A fájl kötelező oszlopai: Cikkszám és Leltározott mennyiség.",
@@ -113,6 +176,7 @@ export class InventoryCountXlsx {
     }
 
     const rows: InventoryCountUploadRow[] = [];
+    const barcodeRows: InventoryCountUploadBarcodeRow[] = [];
     for (let rowNumber = 2; rowNumber <= sheet.rowCount; rowNumber += 1) {
       const source = sheet.getRow(rowNumber);
       const sku = text(source.getCell(skuColumn).value);
@@ -122,12 +186,18 @@ export class InventoryCountXlsx {
           ? cellNumber(countedCell)
           : countedCell,
       );
-      if (!sku && !countedText) continue;
+      const barcode = barcodeColumn
+        ? barcodeCell(source.getCell(barcodeColumn).value)
+        : null;
+      if (!sku && !countedText && !barcode) continue;
       if (!sku) {
         throw new BadRequestException(
           `Érvénytelen sor (${rowNumber}. sor): hiányzik a cikkszám.`,
         );
       }
+      // a barcode is read whether or not the row is counted: scanning a code in is a job of its own
+      if (barcode)
+        barcodeRows.push({ sku, ...barcode, sourceRowNumber: rowNumber });
       // A blank "Leltározott mennyiség" cell means the row wasn't counted at
       // all — it must NOT be coerced to 0 (Number(null) === 0), or an
       // untouched/accidentally cleared cell would zero out that product's
@@ -162,6 +232,6 @@ export class InventoryCountXlsx {
         sourceRowNumber: rowNumber,
       });
     }
-    return { rows };
+    return { rows, barcodeRows };
   }
 }

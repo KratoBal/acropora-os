@@ -29,6 +29,8 @@ interface FakeLine {
   variant: {
     sku: string;
     unit: string;
+    /// the detail reads them (os-leltar-s4); the real include always returns the list
+    barcodes: { code: string }[];
     product: {
       name: string;
       catalogAuthority: "UNAS" | "ACROPORA" | null;
@@ -221,6 +223,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
       variant: {
         sku: "sku-1",
         unit: "db",
+        barcodes: [],
         product: {
           name: "Reef Pump",
           catalogAuthority: "UNAS",
@@ -267,6 +270,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
       variant: {
         sku: "BUNDLE-1",
         unit: "db",
+        barcodes: [],
         product: {
           name: "Csomagtermék",
           catalogAuthority: "UNAS",
@@ -294,6 +298,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
       variant: {
         sku: "LOCAL-1",
         unit: "db",
+        barcodes: [],
         product: {
           name: "Helyi termék",
           catalogAuthority: "ACROPORA",
@@ -322,6 +327,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
       variant: {
         sku: "sku-1",
         unit: "db",
+        barcodes: [],
         product: {
           name: "Reef Pump",
           catalogAuthority: "UNAS",
@@ -364,6 +370,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
       variant: {
         sku: "AI-PFAN",
         unit: "db",
+        barcodes: [],
         product: {
           name: "Aqua Illumination Prime hűtőventillátor",
           catalogAuthority: "UNAS",
@@ -406,6 +413,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
       variant: {
         sku: "AI-PFAN",
         unit: "db",
+        barcodes: [],
         product: {
           name: "Aqua Illumination Prime hűtőventillátor",
           catalogAuthority: "UNAS",
@@ -440,6 +448,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
       variant: {
         sku: "sku-1",
         unit: "db",
+        barcodes: [],
         product: {
           name: "Reef Pump",
           catalogAuthority: "UNAS",
@@ -471,6 +480,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
         variant: {
           sku: "sku-1",
           unit: "db",
+          barcodes: [],
           product: {
             name: "A",
             catalogAuthority: "UNAS",
@@ -489,6 +499,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
         variant: {
           sku: "sku-2",
           unit: "db",
+          barcodes: [],
           product: {
             name: "B",
             catalogAuthority: "UNAS",
@@ -525,6 +536,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
       variant: {
         sku: "sku-1",
         unit: "db",
+        barcodes: [],
         product: {
           name: "Reef Pump",
           catalogAuthority: "UNAS",

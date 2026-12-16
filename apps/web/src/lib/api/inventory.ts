@@ -109,6 +109,18 @@ export const inventoryApi = {
       },
     );
   },
+  /** A barcode scanned or typed on a line: added to the line's variant, never replacing one (os-leltar-s4). */
+  addLineBarcode(token: string, id: string, lineId: string, code: string) {
+    return apiRequest<InventoryCountDetail>(
+      `/inventory/counts/${encodeURIComponent(id)}/lines/${encodeURIComponent(lineId)}/barcodes`,
+      token,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      },
+    );
+  },
   apply(token: string, id: string) {
     return apiRequest<InventoryCountApplyResult>(
       `/inventory/counts/${encodeURIComponent(id)}/apply`,

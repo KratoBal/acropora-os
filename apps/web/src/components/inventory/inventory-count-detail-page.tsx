@@ -46,7 +46,7 @@ const STATUS_BADGE: Record<InventoryCountStatus, "amber" | "blue" | "success"> =
 
 type CountLine = InventoryCountDetail["lines"][number];
 
-export const COUNT_LINE_TABLE_MIN_WIDTH = 960;
+export const COUNT_LINE_TABLE_MIN_WIDTH = 1160;
 
 /** A line the count has not reached yet: only an uploaded or corrected count has them. */
 export function isPendingLine(
@@ -73,6 +73,42 @@ export function isEditableCount(status: InventoryCountStatus): boolean {
 */
 export const COUNT_LINE_PAGE_SIZE = 50;
 
+/*
+  A SZKENNER (os-leltar-s4): a billentyűzetként viselkedő USB- vagy Bluetooth-olvasó a kódot gépeli és Entert küld. A kód a
+  változat bármelyik vonalkódjára vagy a cikkszámra talál. Egy EAN/UPC alakú szám vezető nulla nélkül is ugyanaz a kód (a 12 jegyű
+  UPC-A a 13 jegyű EAN 0-val), ezért 14 jegyre kiegészítve hasonlít; a szerver ugyanígy véd az ütközés ellen.
+*/
+export function barcodeKey(raw: string): string {
+  const code = raw.replace(/[\s\u200b-\u200d\ufeff]/g, "").toUpperCase();
+  return /^\d+$/.test(code) && [8, 12, 13, 14].includes(code.length)
+    ? code.padStart(14, "0")
+    : code;
+}
+
+export function findScannedLine(
+  lines: readonly CountLine[],
+  raw: string,
+): CountLine | null {
+  const key = barcodeKey(raw);
+  if (!key) return null;
+  return (
+    lines.find((line) =>
+      (line.barcodes ?? []).some((code) => barcodeKey(code) === key),
+    ) ??
+    lines.find((line) => line.sku.toUpperCase() === raw.trim().toUpperCase()) ??
+    null
+  );
+}
+
+/** The page the line is on in the unfiltered list (the list's own order), where the scanner jumps to. */
+export function pageOfLine(
+  lines: readonly CountLine[],
+  lineId: string,
+): number {
+  const index = lines.findIndex((line) => line.id === lineId);
+  return index < 0 ? 1 : Math.floor(index / COUNT_LINE_PAGE_SIZE) + 1;
+}
+
 export function countLinesView(
   status: InventoryCountStatus,
   lines: readonly CountLine[],
@@ -84,7 +120,10 @@ export function countLinesView(
       (!view.pendingOnly || isPendingLine(status, line)) &&
       (needle === "" ||
         line.sku.toLowerCase().includes(needle) ||
-        line.productName.toLowerCase().includes(needle)),
+        line.productName.toLowerCase().includes(needle) ||
+        (line.barcodes ?? []).some((code) =>
+          code.toLowerCase().includes(needle),
+        )),
   );
   const totalPages = Math.max(
     1,
@@ -132,6 +171,20 @@ export function lineDifference(
   (külön "Figyelem" oszlop nem kell, a sor háttere is jelzi). A "UNAS szinkron" oszlop csak a
   korrigált leltárnál van, ezért az oszlopok függvényből jönnek.
 */
+/*
+  A VONALKÓD A TÉTELNÉL (os-leltar-s4, acrobot 75490): a vonalkód nélküli sor "Vonalkód hiányzik" jelet kap, és inventory.manage
+  joggal a sorban beolvasható vagy beírható. Egy ismeretlen beolvasott kódnál minden sorban "Hozzárendelés" gomb áll: így kap egy
+  már vonalkódos változat második kódot. Csak hozzáadás: a meglévő kódot itt semmi nem írja felül és nem törli.
+*/
+export interface CountLineBarcodeActions {
+  drafts: Record<string, string>;
+  savingLineId: string | null;
+  /** an unknown scanned code waiting for its line */
+  pendingCode: string | null;
+  setDraft: (lineId: string, value: string) => void;
+  add: (lineId: string, code: string) => void;
+}
+
 export function countLineColumns({
   status,
   canManage,
@@ -139,6 +192,7 @@ export function countLineColumns({
   savingLineId,
   setDraft,
   saveLineCount,
+  barcode,
 }: {
   status: InventoryCountStatus;
   canManage: boolean;
@@ -146,7 +200,9 @@ export function countLineColumns({
   savingLineId: string | null;
   setDraft: (lineId: string, value: string) => void;
   saveLineCount: (lineId: string, rawValue: string) => void;
+  barcode?: CountLineBarcodeActions;
 }): PilotTableColumn<CountLine>[] {
+  const barcodeEditable = isEditableCount(status) && canManage && barcode;
   const columns: PilotTableColumn<CountLine>[] = [
     {
       id: "sku",
@@ -167,6 +223,57 @@ export function countLineColumns({
       cell: (line) => (
         <span className="text-sm text-dusk-700">{line.productName}</span>
       ),
+    },
+    {
+      id: "barcode",
+      header: "Vonalkód",
+      width: "200px",
+      cell: (line) => {
+        const codes = line.barcodes ?? [];
+        const saving = barcode?.savingLineId === line.id;
+        return (
+          <div className="flex flex-col items-start gap-1">
+            {codes.length > 0 ? (
+              <span className="font-mono text-xs text-dusk-700">
+                {codes[0]}
+                {codes.length > 1 ? ` +${codes.length - 1}` : ""}
+              </span>
+            ) : line.barcodes ? (
+              <PilotBadge variant="grey">Vonalkód hiányzik</PilotBadge>
+            ) : null}
+            {barcodeEditable && barcode.pendingCode ? (
+              <PilotButton
+                variant="secondary"
+                disabled={saving}
+                onClick={() => barcode.add(line.id, barcode.pendingCode!)}
+              >
+                Hozzárendelés
+              </PilotButton>
+            ) : barcodeEditable && line.barcodes && codes.length === 0 ? (
+              <input
+                type="text"
+                aria-label={`Vonalkód – ${line.sku}`}
+                placeholder="Olvasd be…"
+                className="w-40 rounded border border-dusk-300 px-2 py-1 font-mono text-xs"
+                value={barcode.drafts[line.id] ?? ""}
+                disabled={saving}
+                onChange={(event) =>
+                  barcode.setDraft(line.id, event.target.value)
+                }
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  if (event.currentTarget.value.trim())
+                    barcode.add(line.id, event.currentTarget.value);
+                }}
+              />
+            ) : null}
+            {saving ? (
+              <span className="text-[11px] text-dusk-500">Mentés…</span>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       id: "expected",
@@ -191,6 +298,7 @@ export function countLineColumns({
               inputMode="decimal"
               step="any"
               aria-label={`Leltározott mennyiség – ${line.sku}`}
+              data-count-line={line.id}
               className="w-24 rounded border border-dusk-300 px-2 py-1 text-right text-sm"
               value={lineDrafts[line.id] ?? line.countedQty ?? ""}
               disabled={savingLineId === line.id}
@@ -301,6 +409,21 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   const [lineSearch, setLineSearch] = useState("");
   const [pendingOnly, setPendingOnly] = useState(false);
   const [linePage, setLinePage] = useState(1);
+  // os-leltar-s4: the scanner, the line it jumped to, an unknown code waiting for its line, and the barcodes typed on lines
+  const [scanValue, setScanValue] = useState("");
+  const [focusLineId, setFocusLineId] = useState<string | null>(null);
+  const [pendingCode, setPendingCode] = useState<string | null>(null);
+  const [barcodeDrafts, setBarcodeDrafts] = useState<Record<string, string>>(
+    {},
+  );
+  const [savingBarcodeLineId, setSavingBarcodeLineId] = useState<string | null>(
+    null,
+  );
+  const [barcodeNotice, setBarcodeNotice] = useState<string | null>(null);
+  const [sheetBarcodes, setSheetBarcodes] = useState<{
+    added: number;
+    rejected: { sku: string; row: number; code: string; reason: string }[];
+  } | null>(null);
 
   const load = useCallback(() => {
     if (!canView) return;
@@ -323,6 +446,18 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     if (!canView) return;
     load();
   }, [canView, load]);
+
+  // the scanned line's count input takes the focus, so the number can be typed straight after the scan
+  useEffect(() => {
+    if (!focusLineId) return;
+    const input = document.querySelector<HTMLInputElement>(
+      `input[data-count-line="${CSS.escape(focusLineId)}"]`,
+    );
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }, [focusLineId, linePage, detail]);
 
   if (!canView) {
     return (
@@ -366,6 +501,14 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
         setDetail(result.detail);
         setUnmatchedRows(result.unmatchedRows);
         setKeptRows(result.keptRows ?? []);
+        setSheetBarcodes(
+          result.addedBarcodes || result.rejectedBarcodes
+            ? {
+                added: result.addedBarcodes?.length ?? 0,
+                rejected: result.rejectedBarcodes ?? [],
+              }
+            : null,
+        );
         if (fileInputRef.current) fileInputRef.current.value = "";
       })
       .catch((cause: unknown) =>
@@ -417,6 +560,63 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
         ),
       )
       .finally(() => setSavingLineId(null));
+  };
+
+  const jumpToLine = (lineId: string) => {
+    if (!detail) return;
+    setLineSearch("");
+    setPendingOnly(false);
+    setLinePage(pageOfLine(detail.lines, lineId));
+    setFocusLineId(lineId);
+  };
+
+  const scan = (raw: string) => {
+    if (!detail || !raw.trim()) return;
+    setScanValue("");
+    setBarcodeNotice(null);
+    const line = findScannedLine(detail.lines, raw);
+    if (line) {
+      setPendingCode(null);
+      jumpToLine(line.id);
+      return;
+    }
+    setFocusLineId(null);
+    setPendingCode(
+      canManage && isEditableCount(detail.status) ? raw.trim() : null,
+    );
+    if (!canManage || !isEditableCount(detail.status))
+      setBarcodeNotice(`A(z) ${raw.trim()} kód egyik tételnél sincs.`);
+  };
+
+  const addLineBarcode = (lineId: string, code: string) => {
+    // Only reachable from the column rendered under `isEditableCount(status) && canManage`.
+    if (!canManage || !detail || savingBarcodeLineId) return;
+    setSavingBarcodeLineId(lineId);
+    setError(null);
+    void inventoryApi
+      .addLineBarcode(token, detail.id, lineId, code)
+      .then((updated) => {
+        setDetail(updated);
+        setBarcodeDrafts((previous) => {
+          const next = { ...previous };
+          delete next[lineId];
+          return next;
+        });
+        setPendingCode(null);
+        const line = updated.lines.find((candidate) => candidate.id === lineId);
+        setBarcodeNotice(
+          `Vonalkód felvéve: ${code.trim()} – ${line?.sku ?? ""}`,
+        );
+        jumpToLine(lineId);
+      })
+      .catch((cause: unknown) =>
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "A vonalkód felvétele nem sikerült.",
+        ),
+      )
+      .finally(() => setSavingBarcodeLineId(null));
   };
 
   const applyCorrection = () => {
@@ -523,6 +723,10 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                       korrekció után nulla készlet lesz.
                     </p>
                     <p>
+                      A Vonalkód oszlopba írt kód a termékhez kerül. A meglévő
+                      vonalkódot nem írja felül.
+                    </p>
+                    <p>
                       2. Töltsd vissza a kitöltött fájlt, ellenőrizd az
                       eltéréseket, majd indítsd a korrekciót.
                     </p>
@@ -557,6 +761,26 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                   description={`Ezekhez a sorokhoz a lapon nem nyúltak, de a letöltés óta valaki beírta a számukat; a beírt szám maradt: ${keptRows
                     .map((row) => `${row.sku} (${row.row}. sor)`)
                     .join(", ")}`}
+                />
+              ) : null}
+
+              {sheetBarcodes && sheetBarcodes.added > 0 ? (
+                <Alert
+                  variant="info"
+                  title={`${sheetBarcodes.added} vonalkód felvéve a lapról`}
+                />
+              ) : null}
+
+              {sheetBarcodes && sheetBarcodes.rejected.length > 0 ? (
+                <Alert
+                  variant="danger"
+                  title="Néhány vonalkód nem került fel"
+                  description={sheetBarcodes.rejected
+                    .map(
+                      (row) =>
+                        `${row.sku} (${row.row}. sor), ${row.code}: ${row.reason}`,
+                    )
+                    .join(" · ")}
                 />
               ) : null}
 
@@ -617,6 +841,49 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                 </span>
               }
             />
+            <div className="space-y-3 border-b border-pilot-grey-200 px-5 py-3">
+              <form
+                className="flex flex-col gap-2 sm:flex-row sm:items-center"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  scan(scanValue);
+                }}
+              >
+                <div className="min-w-0 flex-1">
+                  <PilotInput
+                    aria-label="Vonalkód vagy cikkszám beolvasása"
+                    value={scanValue}
+                    onChange={setScanValue}
+                    leadingIcon={<Icon name="search" size={17} />}
+                    placeholder="Olvasd be a vonalkódot, a tételre ugrik…"
+                    className="h-10"
+                  />
+                </div>
+                <PilotButton type="submit" variant="secondary">
+                  Ugrás
+                </PilotButton>
+              </form>
+              {pendingCode ? (
+                <Alert
+                  variant="info"
+                  title={`A(z) ${pendingCode} kód egyik tételnél sincs`}
+                  description="Melyik termékhez tartozik? Keresd meg lent, és a sorában nyomd meg a Hozzárendelés gombot. A kód a termék vonalkódja lesz; a meglévőt nem írja felül."
+                  action={
+                    <PilotButton
+                      variant="secondary"
+                      onClick={() => setPendingCode(null)}
+                    >
+                      Mégse
+                    </PilotButton>
+                  }
+                />
+              ) : null}
+              {barcodeNotice ? (
+                <p className="text-xs text-dusk-600" role="status">
+                  {barcodeNotice}
+                </p>
+              ) : null}
+            </div>
             <div className="flex flex-col gap-3 border-b border-pilot-grey-200 px-5 py-3 sm:flex-row sm:items-center">
               <div className="min-w-0 flex-1">
                 <PilotInput
@@ -627,7 +894,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                     setLinePage(1);
                   }}
                   leadingIcon={<Icon name="search" size={17} />}
-                  placeholder="Cikkszám vagy terméknév…"
+                  placeholder="Cikkszám, vonalkód vagy terméknév…"
                   className="h-10"
                 />
               </div>
@@ -664,12 +931,27 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                     [lineId]: value,
                   })),
                 saveLineCount,
+                barcode: {
+                  drafts: barcodeDrafts,
+                  savingLineId: savingBarcodeLineId,
+                  pendingCode,
+                  setDraft: (lineId, value) =>
+                    setBarcodeDrafts((previous) => ({
+                      ...previous,
+                      [lineId]: value,
+                    })),
+                  add: addLineBarcode,
+                },
               })}
               rows={lineView.rows}
               rowKey={(line) => line.id}
               rowTestId="count-line-row"
               rowClassName={(line) =>
-                isPendingLine(detail.status, line) ? "bg-amber-50" : ""
+                line.id === focusLineId
+                  ? "bg-sky-50"
+                  : isPendingLine(detail.status, line)
+                    ? "bg-amber-50"
+                    : ""
               }
               minWidth={COUNT_LINE_TABLE_MIN_WIDTH}
             />
