@@ -226,7 +226,7 @@ describe("a final invoice from an advance", () => {
         [],
       ],
     );
-    // no deduction line: Számlázz.hu deducts the advance (brief, 3.)
+    // no deduction line in the DRAFT: the issue adds it (`advanceDeductionLines`, 2026-12-16), so the draft stays the full price
     assert.ok(
       input.draft.lines.every((l) => !/előleg levonás/i.test(l.description)),
     );
@@ -558,23 +558,62 @@ describe("a final invoice from an advance", () => {
     );
   });
 
-  it("a stornoed final invoice: no new one from the same advance, and it says why", async () => {
+  /*
+    A SZTORNÓZOTT VÉGSZÁMLA HELYÉRE ÚJ (acrobot 75022, barracuda N4; az E-CRPR-2026-37 helyreállítása: sztornó, majd új, levont
+    végszámla). MI PIROSÍT: egy sztornózott végszámla után nem készül új az előlegből; az új a régi azonosítóját írja felül; a második
+    kattintás még egy újat csinál; egy élő végszámla mellett is készül másik.
+  */
+  it("a stornoed final invoice: a new draft from the same advance on the next free id, once", async () => {
+    const stornoedFinal = (id: string, number: string) =>
+      doc({
+        id,
+        documentType: "FINAL_INVOICE",
+        invoiceNumber: number,
+        referencedInvoiceId: "adv-1",
+        correctionInvoices: [{ id: `st-${number}`, status: "ISSUED" }],
+      });
     const s = setup({
+      "adv-1": doc(),
+      [finalIdFor("adv-1")]: stornoedFinal(finalIdFor("adv-1"), "E-VEG-1"),
+    });
+    const made = await s.service.finalFromAdvance("adv-1", USER);
+    assert.equal(made.id, `${finalIdFor("adv-1")}-2`);
+    assert.equal(made.status, "DRAFT");
+    assert.equal(s.created.length, 1);
+    // the second click gets the same new draft
+    assert.equal(
+      (await s.service.finalFromAdvance("adv-1", USER)).id,
+      `${finalIdFor("adv-1")}-2`,
+    );
+    assert.equal(s.created.length, 1);
+    // a live (not stornoed) final invoice is returned, never a second one beside it
+    const live = setup({
       "adv-1": doc(),
       [finalIdFor("adv-1")]: doc({
         id: finalIdFor("adv-1"),
         documentType: "FINAL_INVOICE",
         invoiceNumber: "E-VEG-1",
-        correctionInvoices: [{ id: "st-2", status: "ISSUED" }],
+        referencedInvoiceId: "adv-1",
       }),
     });
-    await assert.rejects(
-      s.service.finalFromAdvance("adv-1", USER),
-      (error: unknown) =>
-        error instanceof ConflictException &&
-        /E-VEG-1.*sztornózták/.test(error.message),
+    assert.equal(
+      (await live.service.finalFromAdvance("adv-1", USER)).id,
+      finalIdFor("adv-1"),
     );
-    assert.equal(s.created.length, 0);
+    assert.equal(live.created.length, 0);
+    // two stornoed ones: the third id
+    const twice = setup({
+      "adv-1": doc(),
+      [finalIdFor("adv-1")]: stornoedFinal(finalIdFor("adv-1"), "E-VEG-1"),
+      [`${finalIdFor("adv-1")}-2`]: stornoedFinal(
+        `${finalIdFor("adv-1")}-2`,
+        "E-VEG-2",
+      ),
+    });
+    assert.equal(
+      (await twice.service.finalFromAdvance("adv-1", USER)).id,
+      `${finalIdFor("adv-1")}-3`,
+    );
   });
 
   it("the advance's details name its final invoice", async () => {

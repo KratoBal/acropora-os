@@ -65,6 +65,17 @@ const DETAIL_INCLUDE = {
       invoiceNumber: true,
       grossAmount: true,
       currency: true,
+      // A LEVONÁS ÁFA-KULCSONKÉNT (2026-12-16): a végszámla az előleg saját, kiállított sorainak összegét vonja le kulcsonként
+      // (`advanceDeductionLines`), mert a Számlázz.hu a `vegszamla` + `elolegSzamlaszam` mellett maga nem von le
+      lines: {
+        select: {
+          kind: true,
+          quantity: true,
+          unitNet: true,
+          netAmount: true,
+          vatRatePercent: true,
+        },
+      },
       // a webshop-végszámla rendelése (barracuda a #2980-on): a szerkesztő a végszámla-vázlat forrását átírhatja, a hivatkozott
       // előlegszámláét nem (kiállított); az előleg rendelése a saját forrása, vagy (átírt előleg-vázlatból) a díjbekérőjéé
       sourceType: true,
@@ -739,7 +750,10 @@ export class BillingDocumentsRepository {
     return storno !== null;
   }
 
-  /** Az előlegszámlából készült végszámla, ha van (számlázási brief, 3.). */
+  /**
+   * Az előlegszámlából készült végszámla, ha van (számlázási brief, 3.). Egy sztornózott végszámla után új is készülhet
+   * (`finalFromAdvance`, 2026-12-16): ilyenkor a LEGUTÓBBI kell, a sztornózott a régebbi.
+   */
   finalInvoiceOf(advanceId: string): Promise<{
     id: string;
     invoiceNumber: string | null;
@@ -753,6 +767,7 @@ export class BillingDocumentsRepository {
         documentType: "FINAL_INVOICE",
         ...OWN_ROWS,
       },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       select: {
         id: true,
         invoiceNumber: true,

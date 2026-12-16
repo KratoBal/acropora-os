@@ -61,8 +61,18 @@ export type IssueInput =
       document: BillingDocumentForIssue;
       buyer: BuyerSnapshot;
       lines: SentLineAmounts[];
-      /** A Számlázz.hu kerekítése szerinti végösszeg (a válasz hiányában ez áll). */
+      /**
+       * A BIZONYLAT TÉTELEINEK végösszege a Számlázz.hu kerekítése szerint. Végszámlán ez a teljes ellenérték, az előleg
+       * levonása NÉLKÜL: erre épülnek a végszámla saját ellenőrzései (a bruttó nem kisebb az előlegnél, a webshop hátraléka).
+       */
       totals: { netAmount: string; vatAmount: string; grossAmount: string };
+      /**
+       * AMIT A SZÁMLÁZZ.HU A BIZONYLAT VÉGÖSSZEGÉNEK MOND (`szamlanetto`, `szamlabrutto`): a tételek és végszámlán az előleg
+       * levonó sorai együtt. A válasz hiányában ez tárolódik, és ehhez mérjük a választ.
+       */
+      sentTotals: { netAmount: string; vatAmount: string; grossAmount: string };
+      /** Végszámlán a levont előleg kulcsonként (a küldött negatív sorok); máshol üres. */
+      advanceDeduction: AdvanceDeductionLine[];
       zeroForintLineIds: string[];
     }
   | { ok: false; code: IssueInputError; message: string };
@@ -74,7 +84,16 @@ export type IssueInputError =
   | "BILLING_ISSUE_NO_LINES"
   | "BILLING_ISSUE_LINE_INVALID"
   | "BILLING_ISSUE_LINE_NO_UNIT"
-  | "BILLING_ISSUE_NO_FULFILLMENT_DATE";
+  | "BILLING_ISSUE_NO_FULFILLMENT_DATE"
+  | "BILLING_ISSUE_ADVANCE_DEDUCTION";
+
+/** Az előleg egy ÁFA-kulcsának levont része a végszámlán: negatív összegek, a Számlázz.hu kerekítése szerint. */
+export interface AdvanceDeductionLine {
+  vatRatePercent: string;
+  netAmount: string;
+  vatAmount: string;
+  grossAmount: string;
+}
 
 /** "27.00" -> "27", "5.50" -> "5.5": a Számlázz.hu `afakulcs` alakja. */
 export function vatRateText(value: string): string {
@@ -152,6 +171,92 @@ export function finalInvoiceIssueProblem(
     return `A végszámla bruttója (${grossAmount} ${row.currency}) kisebb, mint a levonandó előlegé (${advance.grossAmount.toString()} ${row.currency}): a végszámla tételei a teljes ellenérték, nem a maradék.`;
   return null;
 }
+
+/**
+ * AZ ELŐLEG LEVONÁSA A VÉGSZÁMLÁN, ÁFA-KULCSONKÉNT (éles hiba, Balázs 2026-12-16 08:52 UTC). Az első éles végszámlán (E-CRPR-2026-37)
+ * a Számlázz.hu a `vegszamla` + `elolegSzamlaszam` mellett NEM vonta le az előleget: ezek csak azonosítják (XSD), a levonást a
+ * kérésnek kell hordoznia. Ezért a végszámla kulcsonként egy negatív sort visz: az előleg SAJÁT, kiállított sorainak összegét azon a
+ * kulcson, ugyanazzal a kerekítéssel, ahogy az előleg kiment (`szamlazzAmountsOfLine`), így az előleg ÁFÁ-ja pontosan annyival
+ * csökken, amennyivel az előlegen megjelent.
+ *
+ * Ellenőrzés: a kulcsonkénti levonás bruttója együtt az előleg tárolt bruttója (a Számlázz.hu saját végösszege) kell legyen,
+ * fillérre; eltérésnél nem találgatunk, a végszámla nem megy ki. Más bizonylaton üres lista.
+ */
+export function advanceDeductionLines(
+  row: Pick<
+    BillingDocumentRow,
+    "documentType" | "currency" | "referencedInvoice"
+  >,
+):
+  { ok: true; lines: AdvanceDeductionLine[] } | { ok: false; message: string } {
+  if (row.documentType !== "FINAL_INVOICE") return { ok: true, lines: [] };
+  const advance = row.referencedInvoice;
+  if (!advance?.invoiceNumber || advance.documentType !== "ADVANCE_INVOICE")
+    return {
+      ok: false,
+      message:
+        "A végszámlához nincs kiállított előlegszámla rendelve, ezért a levonása nem számolható.",
+    };
+  if (advance.currency !== row.currency)
+    return {
+      ok: false,
+      message: `Az előlegszámla pénzneme (${advance.currency}) nem a végszámláé (${row.currency}): a levonás nem számolható, a végszámla nem megy ki.`,
+    };
+  // kulcsonként az előleg sorai, és a kulcs összege a Számlázz.hu dokumentum-kerekítésével (HUF-ban soronként egész forint),
+  // ahogy az előleg végösszege is kijött
+  const byRate = new Map<
+    string,
+    { netAmount: string; vatAmount: string; grossAmount: string }[]
+  >();
+  for (const line of advance.lines ?? []) {
+    const amounts = szamlazzAmountsOfLine(line, advance.currency);
+    if (!amounts.ok)
+      return {
+        ok: false,
+        message: `Az előlegszámla (${advance.invoiceNumber}) egy sorának összege nem számolható (${amounts.error}): a levonás nem állítható össze.`,
+      };
+    const rate = new Prisma.Decimal(line.vatRatePercent.toString()).toString();
+    byRate.set(rate, [...(byRate.get(rate) ?? []), amounts]);
+  }
+  const perRate = [...byRate]
+    .sort(([a], [b]) => Number(b) - Number(a))
+    .map(([rate, amounts]) => ({
+      rate,
+      totals: szamlazzDocumentTotals(amounts, advance.currency),
+    }));
+  const total = perRate.reduce(
+    (acc, r) => acc.plus(r.totals.grossAmount),
+    new Prisma.Decimal(0),
+  );
+  if (
+    perRate.length === 0 ||
+    advance.grossAmount === null ||
+    !total.equals(advance.grossAmount)
+  )
+    return {
+      ok: false,
+      message: `Az előlegszámla (${advance.invoiceNumber}) sorainak bruttója (${total.toFixed(2)} ${advance.currency}) nem egyezik a kiállított előleg végösszegével (${advance.grossAmount?.toFixed(2) ?? "nincs"} ${advance.currency}): a levonás nem állítható össze biztosan, a végszámla nem megy ki.`,
+    };
+  const negate = (value: string) =>
+    new Prisma.Decimal(value).negated().toString();
+  return {
+    ok: true,
+    lines: perRate
+      .filter((r) => !new Prisma.Decimal(r.totals.grossAmount).isZero())
+      .map((r) => ({
+        vatRatePercent: r.rate,
+        netAmount: negate(r.totals.netAmount),
+        vatAmount: negate(r.totals.vatAmount),
+        grossAmount: negate(r.totals.grossAmount),
+      })),
+  };
+}
+
+/** A levonó sor megnevezése a végszámlán: a levont előleg száma és a kulcs, hogy a vevő és a könyvelő is lássa, mit von le. */
+export const advanceDeductionDescription = (
+  advanceNumber: string,
+  vatRatePercent: string,
+) => `Előleg levonása (${advanceNumber}, ${vatRatePercent}% ÁFA)`;
 
 export function buildIssueInput(row: BillingDocumentRow): IssueInput {
   const customer = row.customer;
@@ -244,6 +349,36 @@ export function buildIssueInput(row: BillingDocumentRow): IssueInput {
     });
   }
 
+  // a végszámla levonó sorai az előlegből (`advanceDeductionLines`), a tételek UTÁN
+  const deduction = advanceDeductionLines(row);
+  if (!deduction.ok)
+    return {
+      ok: false,
+      code: "BILLING_ISSUE_ADVANCE_DEDUCTION",
+      message: deduction.message,
+    };
+  const lastPosition = Math.max(0, ...forIssue.map((line) => line.position));
+  deduction.lines.forEach((line, index) =>
+    forIssue.push({
+      position: lastPosition + 1 + index,
+      kind: "ITEM",
+      parentPosition: null,
+      description: advanceDeductionDescription(
+        row.referencedInvoice?.invoiceNumber ?? "",
+        vatRateText(line.vatRatePercent),
+      ),
+      code: null,
+      quantity: 1,
+      unit: "db",
+      unitNet: Number(line.netAmount),
+      vatRate: vatRateText(line.vatRatePercent),
+      netAmount: Number(line.netAmount),
+      vatAmount: Number(line.vatAmount),
+      grossAmount: Number(line.grossAmount),
+      comment: null,
+    }),
+  );
+
   // AN EU BUYER (a community tax number, no Hungarian one; acrobot 28300):
   // `adoalany` 6, "business in the EU" by the docs, the country by its
   // Hungarian name, and `adoszamEU`, so the NAV report does not see a
@@ -266,6 +401,10 @@ export function buildIssueInput(row: BillingDocumentRow): IssueInput {
     ? address.country
     : viesCountry(customer.euTaxNumber ?? "");
   const totals = szamlazzDocumentTotals(lines, row.currency);
+  const sentTotals = szamlazzDocumentTotals(
+    [...lines, ...deduction.lines],
+    row.currency,
+  );
   const zeroForintLineIds = totals.zeroForintLines.map(
     (index) => lines[index]!.lineId,
   );
@@ -319,6 +458,12 @@ export function buildIssueInput(row: BillingDocumentRow): IssueInput {
       vatAmount: totals.vatAmount,
       grossAmount: totals.grossAmount,
     },
+    sentTotals: {
+      netAmount: sentTotals.netAmount,
+      vatAmount: sentTotals.vatAmount,
+      grossAmount: sentTotals.grossAmount,
+    },
+    advanceDeduction: deduction.lines,
     zeroForintLineIds,
   };
 }
@@ -596,8 +741,9 @@ export function grossByVatRate(
 }
 
 /**
- * THE ADVANCE PER VAT RATE AGAINST THE FINAL INVOICE (barracuda's pre-release review of d31a66a3, N3b). Számlázz.hu deducts the
- * advance invoice from the final invoice rate by rate. When the order was edited after the advance and a rate's items left the
+ * THE ADVANCE PER VAT RATE AGAINST THE FINAL INVOICE (barracuda's pre-release review of d31a66a3, N3b). The final invoice deducts the
+ * advance invoice rate by rate (`advanceDeductionLines`, since 2026-12-16 a line of its own: Számlázz.hu does not deduct it by itself).
+ * When the order was edited after the advance and a rate's items left the
  * order, the final invoice would carry that rate's advance as a negative line, and the total's fillér check does not see it
  * (the other rates make up for it). So every rate the advance has must be on the final invoice with at least that gross; if
  * not, it stops and names the rate and both amounts. `null`: every rate is covered.

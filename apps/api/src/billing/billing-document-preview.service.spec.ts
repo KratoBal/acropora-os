@@ -335,6 +335,46 @@ describe("BillingDocumentPreviewService", () => {
       ...over,
     });
 
+  /*
+    A VÉGSZÁMLA ELŐNÉZETE A LEVONÓ SORRAL (2026-12-16, acrobot 75067): az előnézet ugyanazt a kérést építi, mint a kiállítás, tehát
+    a Számlázz.hu előnézeti PDF-jén ott a levonás és a fizetendő (a tesztfiókon mérve: 785 006). MI PIROSÍT: a végszámla előnézete
+    levonó sor nélkül megy, vagy nem az előleg összegével.
+  */
+  it("a final invoice's preview carries the advance deduction line, as the issue does", async () => {
+    const advanceLine = {
+      kind: "ITEM",
+      quantity: d("1"),
+      unitNet: d("300"),
+      netAmount: d("300"),
+      vatRatePercent: d("27"),
+    };
+    const { service, calls } = setup({
+      found: row("DRAFT", {
+        documentType: "FINAL_INVOICE",
+        referencedInvoice: {
+          id: "adv-1",
+          documentType: "ADVANCE_INVOICE",
+          invoiceNumber: "E-ELO-1",
+          grossAmount: d("381"),
+          currency: "HUF",
+          lines: [advanceLine],
+          correctionInvoices: [],
+        },
+      }),
+    });
+    await service.preview("doc-1");
+    const xml = calls.xml[0]!;
+    assert.match(xml, /<elonezetpdf>true<\/elonezetpdf>/);
+    assert.match(
+      xml,
+      /<vegszamla>true<\/vegszamla><elolegSzamlaszam>E-ELO-1<\/elolegSzamlaszam>/,
+    );
+    assert.match(
+      xml,
+      /<tetel><megnevezes>Előleg levonása \(E-ELO-1, 27% ÁFA\)<\/megnevezes>[\s\S]*?<nettoErtek>-300<\/nettoErtek><afaErtek>-81<\/afaErtek><bruttoErtek>-381<\/bruttoErtek><\/tetel><\/tetelek>/,
+    );
+  });
+
   it("an advance fully covered by its proforma's payment previews with fizetve and today as the due date", async () => {
     const { service, calls } = setup({
       found: advance(),

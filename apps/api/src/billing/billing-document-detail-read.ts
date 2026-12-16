@@ -4,6 +4,7 @@ import {
   billingEmailModeFor,
   szamlazzDocumentTotals,
   type BillingDeliveryOutcome,
+  type BillingDocumentAdvanceDeduction,
   type BillingDocumentCancellation,
   type BillingDocumentDeductedAdvance,
   type BillingDocumentDetail,
@@ -16,8 +17,13 @@ import {
   type InvoiceFormat,
 } from "@acropora/types";
 
+import { Prisma } from "@acropora/database";
+
 import {
+  advanceDeductionDescription,
+  advanceDeductionLines,
   szamlazzAmountsOfLine,
+  vatRateText,
   type BuyerSnapshot,
 } from "./billing-document-issue.js";
 import { budapestDay } from "./billing-document-list.js";
@@ -70,6 +76,7 @@ export function withIssueAndDelivery(
           BillingLineStockOutcome | null | undefined) ?? null,
     })),
     totals: printedTotals(row, base.totals),
+    advanceDeduction: advanceDeductionOf(row, printedTotals(row, base.totals)),
     szamlazz: {
       documentNumber: row.invoiceNumber,
       issueState: status,
@@ -101,6 +108,66 @@ export function withIssueAndDelivery(
     cancellation: osCancellation(row),
     ...proformaLinks(row),
     deductedAdvance: deductedAdvanceOf(row),
+  };
+}
+
+/**
+ * A VÉGSZÁMLA LEVONÓ SORAI ÉS A FIZETENDŐ (2026-12-16): ugyanaz a számítás, amit a kiállítás küld (`advanceDeductionLines`). Vázlaton
+ * a fizetendő a tételek összege és a levonás együtt. Kiállítottnál a tárolt végösszeg a Számlázz.hu-é: ha a tételek összegével egyezik,
+ * a végszámla levonó sor nélkül ment ki (2026-12-16 előtt, pl. E-CRPR-2026-37), és akkor nincs mit mutatni; különben az a fizetendő.
+ * Ha a levonás nem számolható, `null` (a kiállítás úgyis megáll, és megmondja, miért).
+ */
+export function advanceDeductionOf(
+  row: BillingDocumentRow,
+  totals: BillingDocumentDetail["totals"],
+): BillingDocumentAdvanceDeduction | null {
+  if (row.documentType !== "FINAL_INVOICE") return null;
+  const deduction = advanceDeductionLines(row);
+  if (!deduction.ok || deduction.lines.length === 0) return null;
+  const sum = (key: "netAmount" | "vatAmount" | "grossAmount") =>
+    deduction.lines.reduce(
+      (acc, line) => acc.plus(line[key]),
+      new Prisma.Decimal(0),
+    );
+  let payable: BillingDocumentAdvanceDeduction["payable"];
+  if (row.status === "ISSUED") {
+    const items = szamlazzDocumentTotals(
+      row.lines.map((line) => ({
+        netAmount: line.netAmount.toString(),
+        vatAmount: line.vatAmount.toString(),
+        grossAmount: line.grossAmount.toString(),
+      })),
+      row.currency,
+    );
+    if (new Prisma.Decimal(items.grossAmount).equals(totals.grossAmount))
+      return null;
+    payable = {
+      netAmount: totals.netAmount,
+      vatAmount: totals.vatAmount,
+      grossAmount: totals.grossAmount,
+    };
+  } else {
+    payable = {
+      netAmount: new Prisma.Decimal(totals.netAmount)
+        .plus(sum("netAmount"))
+        .toString(),
+      vatAmount: new Prisma.Decimal(totals.vatAmount)
+        .plus(sum("vatAmount"))
+        .toString(),
+      grossAmount: new Prisma.Decimal(totals.grossAmount)
+        .plus(sum("grossAmount"))
+        .toString(),
+    };
+  }
+  return {
+    lines: deduction.lines.map((line) => ({
+      description: advanceDeductionDescription(
+        row.referencedInvoice?.invoiceNumber ?? "",
+        vatRateText(line.vatRatePercent),
+      ),
+      ...line,
+    })),
+    payable,
   };
 }
 

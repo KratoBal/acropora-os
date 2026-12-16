@@ -28,6 +28,17 @@ import type {
   BillingDocumentsRepository,
 } from "./billing-documents.repository.js";
 
+/** The advance invoice's own issued line (2026-12-16): the final invoice deducts it rate by rate (`advanceDeductionLines`). */
+const advanceLines = (net: string, rate = "27") => [
+  {
+    kind: "ITEM",
+    quantity: new Prisma.Decimal("1"),
+    unitNet: new Prisma.Decimal(net),
+    netAmount: new Prisma.Decimal(net),
+    vatRatePercent: new Prisma.Decimal(rate),
+  },
+];
+
 /**
  * A KIÁLLÍTÁS SZOLGÁLTATÁSA, HAMIS SZÁMLÁZZ.HU-VAL. A feltételes foglalást és a
  * sorok visszaírását a valódi adatbázis méri (integrációs spec); ez azt, hogy a
@@ -422,7 +433,11 @@ describe("BillingDocumentIssueService", () => {
         referencedInvoiceId: "adv-1",
         referencedInvoice: {
           id: "adv-1",
+          documentType: "ADVANCE_INVOICE",
           invoiceNumber: "E-ADV-1",
+          grossAmount: d("381"),
+          currency: "HUF",
+          lines: advanceLines("300"),
           correctionInvoices: [],
         },
       },
@@ -594,6 +609,7 @@ describe("BillingDocumentIssueService", () => {
       documentType: "ADVANCE_INVOICE",
       invoiceNumber: "E-ELO-1",
       grossAmount: d("270"),
+      lines: advanceLines("212.6"),
       currency: "HUF",
       correctionInvoices: [],
     },
@@ -841,6 +857,7 @@ describe("BillingDocumentIssueService", () => {
         invoiceNumber: "E-ELO-1",
         grossAmount: d("381"),
         currency: "HUF",
+        lines: advanceLines("300"),
         correctionInvoices: [] as { id: string }[],
       },
     };
@@ -871,6 +888,11 @@ describe("BillingDocumentIssueService", () => {
     const on = setup({ over: final });
     assert.equal((await issue(on.service)).status, "ISSUED");
     assert.equal(on.calls.generate, 1);
+    // with the switch the final invoice goes WITH its deduction line (#3532): the advance's 381 is taken off
+    assert.match(
+      on.calls.xml[0]!,
+      /<megnevezes>Előleg levonása \(E-ELO-1, 27% ÁFA\)<\/megnevezes>[\s\S]*?<bruttoErtek>-381<\/bruttoErtek>/,
+    );
   });
 
   it("FINAL-PAUSED: the stub (test server) issues a final invoice without the switch", async () => {
@@ -883,6 +905,7 @@ describe("BillingDocumentIssueService", () => {
           invoiceNumber: "E-ELO-1",
           grossAmount: d("381"),
           currency: "HUF",
+          lines: advanceLines("300"),
           correctionInvoices: [] as { id: string }[],
         },
       },
@@ -949,6 +972,7 @@ describe("BillingDocumentIssueService", () => {
       documentType: "ADVANCE_INVOICE",
       invoiceNumber: "E-ELO-1",
       grossAmount: d("381"),
+      lines: advanceLines("300"),
       currency: "HUF",
       correctionInvoices: [] as { id: string }[],
     };
@@ -979,6 +1003,7 @@ describe("BillingDocumentIssueService", () => {
       documentType: "ADVANCE_INVOICE",
       invoiceNumber: "E-ELO-1",
       grossAmount: d("381"),
+      lines: advanceLines("300"),
       currency: "HUF",
       correctionInvoices: [] as { id: string }[],
     };

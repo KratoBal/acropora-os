@@ -236,7 +236,12 @@ export function BillingDocumentDetailPage({
         "",
     );
   const title = detail.documentNumber ?? "Piszkozat";
-  const gross = formatMoney(detail.totals.grossAmount, detail.currency);
+  // végszámlán a fizetendő (a tételek és az előleg levonása együtt, 2026-12-16): ezt kéri a számla, ez megy a levélbe is
+  const deduction = detail.advanceDeduction ?? null;
+  const gross = formatMoney(
+    deduction?.payable.grossAmount ?? detail.totals.grossAmount,
+    detail.currency,
+  );
 
   /**
    * A FIÓK A LEVELEZÉS OLDAL SABLONJÁVAL NYÍLIK (nautilus #1293): amíg a levélhez
@@ -690,6 +695,29 @@ export function BillingDocumentDetailPage({
                   </p>
                 </li>
               ))}
+              {/* A VÉGSZÁMLA LEVONÓ SORAI (2026-12-16): az utolsó sorok, ahogy a számlán állnak; a kiállítás küldi, nem szerkeszthetők */}
+              {deduction?.lines.map((line) => (
+                <li
+                  key={`levonas-${line.vatRatePercent}`}
+                  className="flex items-start justify-between gap-4 py-3"
+                  data-testid="billing-advance-deduction-line"
+                >
+                  <div className="min-w-0 text-sm">
+                    <p className="font-medium text-pilot-grey-900">
+                      {line.description}
+                    </p>
+                    <p className="text-xs text-pilot-grey-500">
+                      Az előleg levonása, ÁFA {trimDecimal(line.vatRatePercent)}
+                      %
+                    </p>
+                  </div>
+                  <p className="shrink-0 text-sm font-semibold tabular-nums text-pilot-grey-900">
+                    {formatMoney(line.grossAmount, detail.currency, {
+                      fractionDigits: 2,
+                    })}
+                  </p>
+                </li>
+              ))}
             </ul>
           </PilotSection>
         </div>
@@ -704,17 +732,42 @@ export function BillingDocumentDetailPage({
             }
           >
             <PilotTotals
-              rows={[
-                {
-                  label: "Nettó",
-                  value: formatMoney(detail.totals.netAmount, detail.currency),
-                },
-                ...detail.totals.byVatRate.map((rate) => ({
-                  label: `ÁFA (${trimDecimal(rate.vatRatePercent)}%)`,
-                  value: formatMoney(rate.vatAmount, detail.currency),
-                })),
-                { label: "Bruttó", value: gross, emphasis: true },
-              ]}
+              rows={
+                deduction
+                  ? [
+                      {
+                        label: "Tételek bruttó",
+                        value: formatMoney(
+                          deduction.lines
+                            .reduce(
+                              (sum, line) => sum - Number(line.grossAmount),
+                              Number(deduction.payable.grossAmount),
+                            )
+                            .toString(),
+                          detail.currency,
+                        ),
+                      },
+                      ...deduction.lines.map((line) => ({
+                        label: `Előleg levonása (${trimDecimal(line.vatRatePercent)}%)`,
+                        value: formatMoney(line.grossAmount, detail.currency),
+                      })),
+                      { label: "Fizetendő", value: gross, emphasis: true },
+                    ]
+                  : [
+                      {
+                        label: "Nettó",
+                        value: formatMoney(
+                          detail.totals.netAmount,
+                          detail.currency,
+                        ),
+                      },
+                      ...detail.totals.byVatRate.map((rate) => ({
+                        label: `ÁFA (${trimDecimal(rate.vatRatePercent)}%)`,
+                        value: formatMoney(rate.vatAmount, detail.currency),
+                      })),
+                      { label: "Bruttó", value: gross, emphasis: true },
+                    ]
+              }
             />
           </PilotSection>
 
@@ -894,7 +947,7 @@ function FinalInvoiceBar({
       title="Végszámla"
       description={
         error ??
-        "A végszámla a teljes ellenértékről szól; ezt az előleget a Számlázz.hu vonja le rajta."
+        "A végszámla a teljes ellenértékről szól; ezt az előleget kiállításkor egy levonó sor vonja le rajta."
       }
       action={
         <PilotButton size="action" disabled={busy} onClick={onCreate}>
