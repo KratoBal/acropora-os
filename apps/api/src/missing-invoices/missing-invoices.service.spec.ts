@@ -390,6 +390,22 @@ describe("MissingInvoicesService.documentPairings, an overpaid invoice", () => {
     );
   });
 
+  it("the REAL Euroleasing invoices (149 412, 149 889, 149 713 Ft, each paid with +540 Ft) are paid: 0.36 percent, inside the two percent, no fee clause needed", async () => {
+    const docs = [149412, 149889, 149713].map((gross) =>
+      nav("2026-09-10", gross, "Euroleasing Zrt."),
+    );
+    assert.deepEqual(
+      await paid(
+        docs.map((doc, i) => ({
+          doc,
+          paid: [149952, 150429, 150253][i]!,
+          name: "Euroleasing Zrt.",
+        })),
+      ),
+      [true, true, true],
+    );
+  });
+
   it("the ceiling: a repeated, large overpayment is not a fee (over 2 000 Ft, or over 10 percent of the gross)", async () => {
     const big = [1, 2, 3].map(() => nav("2026-09-24", 100000, "Elírt Kft."));
     // three times the same +3 000 Ft (3 percent): above the 2 percent, and above the 2 000 Ft ceiling
