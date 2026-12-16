@@ -98,6 +98,10 @@ export function BillingIssueConfirmDialog({
           dueDate: summary?.dueDate ?? "",
         };
   const { issueDate, fulfillmentDate, dueDate } = current;
+  // A VEVŐ MÁS NYITOTT ELŐLEGE (barracuda 75116): a "másik munka" jelölés az adott összesítőé, egy új összesítő újra kérdez
+  const [otherWorkFor, setOtherWorkFor] = useState<string | null>(null);
+  const openAdvances = summary?.openAdvances ?? [];
+  const otherWork = otherWorkFor === key;
   const setIssueDate = (value: string) =>
     setEdited({ ...current, issueDate: value });
   const setFulfillmentDate = (value: string) =>
@@ -137,7 +141,9 @@ export function BillingIssueConfirmDialog({
         : null
       : sending && recipients.length === 0
         ? "Nincs e-mail cím, ahová a számla kimehetne: add meg a kiküldési e-mailben, vagy ne küldd ki."
-        : null;
+        : openAdvances.length > 0 && !otherWork
+          ? "Jelöld, hogy ez a számla másik munkáról szól, vagy készíts végszámlát az előlegszámláról."
+          : null;
 
   return (
     <div
@@ -281,6 +287,37 @@ export function BillingIssueConfirmDialog({
               </label>
             ) : null}
 
+            {openAdvances.length > 0 ? (
+              <div
+                className="rounded-lg border border-pilot-accent-warm bg-pilot-accent-warm-soft px-3 py-2 text-sm text-pilot-grey-900"
+                data-testid="billing-issue-open-advances"
+              >
+                <p>
+                  A vevőnek nyitott előlegszámlája van, végszámla nélkül:{" "}
+                  {openAdvances
+                    .map(
+                      (advance) =>
+                        `${advance.invoiceNumber ?? "szám nélkül"}${advance.reference ? ` (${advance.reference})` : ""}`,
+                    )
+                    .join(", ")}
+                  . Ha ez a számla ugyanarról a munkáról szól, ne sima számlát
+                  állíts ki, hanem végszámlát az előlegszámláról, különben a
+                  vevő az előleget kétszer fizeti.
+                </p>
+                <label className="mt-2 flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={otherWork}
+                    disabled={busy}
+                    onChange={(event) =>
+                      setOtherWorkFor(event.target.checked ? key : null)
+                    }
+                  />
+                  Ez a számla másik munkáról szól
+                </label>
+              </div>
+            ) : null}
+
             {blocked ? (
               <p role="alert" className="text-sm text-rose-700">
                 {blocked}
@@ -308,6 +345,9 @@ export function BillingIssueConfirmDialog({
                   fulfillmentDate: dates.value.fulfillmentDate,
                   dueDate: dates.value.dueDate,
                   fingerprint: summary.fingerprint,
+                  ...(openAdvances.length > 0
+                    ? { otherWorkConfirmed: otherWork }
+                    : {}),
                 },
                 sending,
               );

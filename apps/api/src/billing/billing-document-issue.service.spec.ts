@@ -147,6 +147,11 @@ function setup(
       invoiceNumber: string | null;
       reference: string | null;
     } | null;
+    /** The buyer's open advances for any work (`openAdvancesOfCustomer`, the soft warning); absent: none. */
+    customerAdvances?: {
+      invoiceNumber: string | null;
+      reference: string | null;
+    }[];
     /**
      * What the Számlázz.hu feed knows about the proforma's payment (`proformaPaymentFacts`): the paid amount (the draft's gross is 1270),
      * optionally another currency or a cancelled flag; null: no feed row (the default).
@@ -226,6 +231,7 @@ function setup(
           }
         : null;
     },
+    openAdvancesOfCustomer: async () => options.customerAdvances ?? [],
     openAdvanceOf: async (input: unknown) => {
       calls.openAdvanceFor.push(input);
       return options.openAdvance ?? null;
@@ -1343,6 +1349,76 @@ describe("the invoice confirmation (card 7ba97e0d)", () => {
     await assert.rejects(
       () => setup({ over: { customer: null } }).service.summary("doc-1", NOW),
       /A bizonylathoz nincs partner rendelve\./,
+    );
+  });
+
+  /*
+    A VEVŐ MÁS NYITOTT ELŐLEGE, LÁGY JELZÉS (barracuda 75116, acrobot 75119): egy sima számla, aminek a hivatkozása és a projektje
+    NEM egyezik a vevő nyitott előlegével (a kolléga a nulláról írja). MI PIROSÍT: az ablak nem nevezi meg az előleget; a "másik
+    munka" jelölés nélkül az ablakos kiállítás eljut a foglalásig; a jelöléssel nem megy ki; a webshop-számla vagy egy ablak nélküli
+    belső hívó is megáll; a Számlázz.hu felületén sztornózott előleg is megjelenik.
+  */
+  it("SOFT: a plain invoice next to the buyer's other open advance names it in the window and goes only with 'másik munka'", async () => {
+    const advances = [{ invoiceNumber: "E-ELO-9", reference: "AJ-MASIK" }];
+    const asked = setup({ customerAdvances: advances });
+    const summary = await asked.service.summary("doc-1", NOW);
+    assert.deepEqual(summary.openAdvances, advances);
+    const confirmation = {
+      issueDate: summary.issueDate,
+      fulfillmentDate: summary.fulfillmentDate,
+      dueDate: summary.dueDate,
+      fingerprint: summary.fingerprint,
+    };
+    await assert.rejects(
+      () =>
+        asked.service.issue(
+          "doc-1",
+          "2026-09-30T10:00:00.000Z",
+          USER,
+          confirmation,
+          NOW,
+        ),
+      /E-ELO-9.*jelöld az ablakban/,
+    );
+    assert.deepEqual([asked.calls.claim, asked.calls.generate], [0, 0]);
+    const marked = setup({ customerAdvances: advances });
+    const issued = await marked.service.issue(
+      "doc-1",
+      "2026-09-30T10:00:00.000Z",
+      USER,
+      { ...confirmation, otherWorkConfirmed: true },
+      NOW,
+    );
+    assert.equal(issued.status, "ISSUED");
+    // no window (an internal caller): it goes, as before
+    assert.equal(
+      (await issue(setup({ customerAdvances: advances }).service)).status,
+      "ISSUED",
+    );
+  });
+
+  it("SOFT: no question for a webshop order's invoice, an advance invoice, or an advance stornoed on Számlázz.hu", async () => {
+    const advances = [{ invoiceNumber: "E-ELO-9", reference: null }];
+    const webshop = setup({
+      customerAdvances: advances,
+      over: { sourceType: "WEBSHOP_ORDER", sourceId: "order_1" },
+    });
+    assert.equal(
+      (await webshop.service.summary("doc-1", NOW)).openAdvances,
+      undefined,
+    );
+    const advance = setup({
+      customerAdvances: advances,
+      over: { documentType: "ADVANCE_INVOICE" },
+    });
+    assert.equal(
+      (await advance.service.summary("doc-1", NOW)).openAdvances,
+      undefined,
+    );
+    const feed = setup({ customerAdvances: advances, feedCancelled: true });
+    assert.equal(
+      (await feed.service.summary("doc-1", NOW)).openAdvances,
+      undefined,
     );
   });
 

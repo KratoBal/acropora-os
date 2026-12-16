@@ -38,6 +38,12 @@ export interface BillingIssueSummary {
    * difference (someone changed the buyer meanwhile) stops the issue instead of issuing what was not shown.
    */
   fingerprint: string;
+  /**
+   * A SIMA SZÁMLA LÁGY JELZÉSE (barracuda 75116, acrobot 75119): a vevő nyitott előlegei (kiállított, nem sztornózott, élő végszámla
+   * nélkül), amelyek NEM ugyanarra a munkára szólnak (az ugyanarra szólót a kiállítás tiltja, L6). Az ablak megnevezi őket, és csak
+   * a "másik munka" jelöléssel enged tovább. Üres vagy hiányzik: nincs ilyen.
+   */
+  openAdvances?: { invoiceNumber: string | null; reference: string | null }[];
 }
 
 /** What the window sends back with "Kiállítom". */
@@ -46,6 +52,8 @@ export interface BillingIssueConfirmation {
   fulfillmentDate: string;
   dueDate: string | null;
   fingerprint: string;
+  /** The person marked "ez másik munka" next to the buyer's open advances (`openAdvances`). */
+  otherWorkConfirmed?: boolean;
 }
 
 /**
