@@ -824,6 +824,13 @@ export function PilotPosTerminalPage() {
             </button>
             <button
               type="button"
+              onClick={() => router.push("/pos/eladasok")}
+              className="text-[13px] font-semibold text-pilot-aqua-700 hover:underline"
+            >
+              Eladások listája
+            </button>
+            <button
+              type="button"
               onClick={() => router.push("/pos/belso-felhasznalas")}
               className="text-[13px] font-semibold text-pilot-aqua-700 hover:underline"
             >
