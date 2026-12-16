@@ -1,4 +1,6 @@
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { BillingDocumentListItem } from "@acropora/types";
 
 // The table's imports reach the Inter font loader, which only runs inside Next.
 vi.mock("next/font/local", () => ({
@@ -9,6 +11,7 @@ import {
   BILLING_CUSTOMER_MIN_WIDTH,
   BILLING_DOCUMENT_COLUMNS,
   BILLING_TABLE_MIN_WIDTH,
+  BillingDocumentTable,
 } from "./billing-document-table";
 
 /*
@@ -46,5 +49,56 @@ describe("a számlázási tábla oszlopszélességei", () => {
         id,
       ).toBe(true);
     }
+  });
+});
+
+/*
+  A SAJÁT SZTORNÓ SORA NEM OMLASZTJA ÖSSZE A LISTÁT (#3550 regressziója a teszt OS-en, 2026-12-16): a típus-felirat a
+  `getDocumentCapabilities`-ből jött, és a STORNO-nak ott nincs bejegyzése; egy saját sztornó sor "This page couldn't load"-ot adott.
+  MI PIROSÍT: a tábla dob egy STORNO soron; a szerver adta "Sztornó" felirat nem látszik.
+*/
+describe("a saját sztornó sora", () => {
+  const storno = (
+    over: Partial<BillingDocumentListItem> = {},
+  ): BillingDocumentListItem =>
+    ({
+      id: "storno-1",
+      documentType: "STORNO",
+      invoiceFormat: null,
+      documentNumber: "E-CRPR-2026-38",
+      customerName: "Teszt Vevő",
+      issueDate: "2026-12-16",
+      dueDate: null,
+      grossAmount: "-1906824",
+      netAmount: "-1501436",
+      vatAmount: "-405388",
+      paymentMethod: "Átutalás",
+      currency: "HUF",
+      status: "ISSUED",
+      emailStatus: null,
+      stornoOf: "inv-37",
+      opens: "DETAIL",
+      origin: "OWN",
+      externalKindLabel: null,
+      paymentState: null,
+      paidAmount: null,
+      lastPaymentDate: null,
+      paymentSource: null,
+      cancelled: false,
+      pdf: null,
+      ...over,
+    }) as unknown as BillingDocumentListItem;
+
+  it("renders with the server's label, and without one it does not throw", () => {
+    const { unmount } = render(
+      <BillingDocumentTable
+        items={[storno({ externalKindLabel: "Sztornó" })]}
+        onOpen={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByText("Sztornó").length).toBeGreaterThan(0);
+    unmount();
+    render(<BillingDocumentTable items={[storno()]} onOpen={vi.fn()} />);
+    expect(screen.getAllByText(/E-CRPR-2026-38/).length).toBeGreaterThan(0);
   });
 });

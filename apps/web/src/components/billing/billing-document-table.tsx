@@ -49,6 +49,23 @@ export const BILLING_TABLE_MIN_WIDTH = 1120;
 export const BILLING_CUSTOMER_MIN_WIDTH = 130;
 
 /**
+ * A SOR TÍPUS-FELIRATA: a szerver adta (külső sor, saját sztornó), különben a típus képességeiből. Egy típus, amelynek ott nincs
+ * bejegyzése, NEM omlaszthatja össze a listát (a saját sztornó ezt tette, #3550): akkor a típus kódja áll.
+ */
+export function documentTypeLabel(
+  item: Pick<BillingDocumentListItem, "externalKindLabel" | "documentType">,
+): string {
+  return (
+    item.externalKindLabel ??
+    (
+      getDocumentCapabilities(item.documentType) as
+        { label?: string } | undefined
+    )?.label ??
+    item.documentType
+  );
+}
+
+/**
  * A SOR CÉLJA RÖVID FELIRATTAL (acrobot 61971): a sor végi nyíl mellett áll, hogy a sor megmondja, HOVA visz. A vázlat a szerkesztőbe
  * nyílik, minden más (a TIG-piszkozat a karbantartási lapra, hibajegyre vagy megrendelésre, a kiállított és a külső bizonylat az
  * adatlapra) az adatlapnak számít. Az útvonalat a közös szabály adja (`billingDocumentHref`), a felirat abból következik.
@@ -90,8 +107,7 @@ export const BILLING_DOCUMENT_COLUMNS: readonly PilotTableColumn<BillingDocument
             <span className="text-pilot-grey-400">nincs még szám</span>
           )}
           <span className="text-xs text-pilot-grey-600">
-            {item.externalKindLabel ??
-              getDocumentCapabilities(item.documentType).label}
+            {documentTypeLabel(item)}
             {item.invoiceFormat ? (
               <>
                 <span aria-hidden="true"> · </span>
@@ -263,10 +279,9 @@ export function BillingDocumentTable({
       sort={sort}
       onSort={onSort}
       rowLabel={(item) =>
-        `${item.origin === "EXTERNAL" ? "Külső " : ""}${
-          item.externalKindLabel ??
-          getDocumentCapabilities(item.documentType).label
-        } ${item.documentNumber ?? "piszkozat"}${
+        `${item.origin === "EXTERNAL" ? "Külső " : ""}${documentTypeLabel(
+          item,
+        )} ${item.documentNumber ?? "piszkozat"}${
           item.cancelled ? " (sztornózott)" : ""
         }, ${item.customerName} megnyitása`
       }

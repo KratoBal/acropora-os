@@ -255,7 +255,12 @@ export function toListItem(
         : "DETAIL",
     ...(maintenanceDraft ? { maintenanceDraft } : {}),
     origin: "OWN",
-    externalKindLabel: null,
+    /*
+      A SAJÁT SZTORNÓ FELIRATA (#3550 regressziója a teszt OS-en, 2026-12-16): a web a sor típusát a `getDocumentCapabilities`-ből
+      írja ki, és a STORNO-nak ott nincs bejegyzése, ezért egy saját sztornó sor az egész listát összeomlasztotta. A felirat ezért a
+      szerverről jön (a web ezt olvassa elsőként), így a már kint lévő web sem omlik össze.
+    */
+    externalKindLabel: row.documentType === "STORNO" ? "Sztornó" : null,
     // a saját bizonylat kifizetéséről ma nincs forrásunk
     paymentState: null,
     paidAmount: null,
