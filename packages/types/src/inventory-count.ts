@@ -69,6 +69,11 @@ export interface InventoryCountUploadResult {
   detail: InventoryCountDetail;
   /** Rows in the uploaded file that could not be matched to a line (unknown SKU, etc). */
   unmatchedRows: { sku: string; row: number }[];
+  /**
+   * Rows the file left as they were at download while the line has been counted since (by someone else): the newer count stays
+   * (os-leltar-s1). Missing in an older API's answer.
+   */
+  keptRows?: { sku: string; row: number }[];
 }
 
 export interface InventoryCountApplyResult {

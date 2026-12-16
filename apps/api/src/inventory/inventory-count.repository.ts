@@ -270,8 +270,12 @@ export class InventoryCountRepository extends Repository {
 
   async markUploaded(
     id: string,
-    rows: { sku: string; countedQty: string }[],
-  ): Promise<{ detail: InventoryCountDetail; unmatchedSkus: string[] }> {
+    rows: { sku: string; countedQty: string; exportedQty?: string }[],
+  ): Promise<{
+    detail: InventoryCountDetail;
+    unmatchedSkus: string[];
+    keptSkus: string[];
+  }> {
     const current = await this.countDatabase.inventoryCount.findUnique({
       where: { id },
       include: detailInclude,
@@ -282,6 +286,7 @@ export class InventoryCountRepository extends Repository {
       current.lines.map((line) => [line.variant.sku.toLowerCase(), line]),
     );
     const unmatchedSkus: string[] = [];
+    const keptSkus: string[] = [];
     const updates: { lineId: string; countedQty: string }[] = [];
     for (const row of rows) {
       const line = lineBySku.get(row.sku.toLowerCase());
@@ -289,6 +294,27 @@ export class InventoryCountRepository extends Repository {
         unmatchedSkus.push(row.sku);
         continue;
       }
+      /*
+        A LAP KITÖLTŐJE A SORHOZ NEM NYÚLT, KÖZBEN MÁS BEÍRT (os-leltar-s1, acrobot 75427, a B út): a sor értéke a letöltéskori (a
+        rejtett oszlop), a tétel száma viszont azóta más lett. Ilyenkor a közben beírt szám marad; a változatlan, senki által nem
+        számolt sor továbbra is beíródik (a 0-s kitöltéssel: a kihagyott polc 0, Balázs 2026-10-07).
+      */
+      const current = line.countedQty;
+      if (
+        row.exportedQty !== undefined &&
+        new Prisma.Decimal(row.countedQty).equals(row.exportedQty) &&
+        current !== null &&
+        !new Prisma.Decimal(current).equals(row.exportedQty)
+      ) {
+        keptSkus.push(row.sku);
+        continue;
+      }
+      // the same value again writes nothing
+      if (
+        current !== null &&
+        new Prisma.Decimal(current).equals(row.countedQty)
+      )
+        continue;
       updates.push({ lineId: line.id, countedQty: row.countedQty });
     }
 
@@ -303,13 +329,18 @@ export class InventoryCountRepository extends Repository {
         where: { id },
         data: { status: "UPLOADED", uploadedAt: new Date() },
       });
+      // the January size, measured 2026-12-16 on a real Postgres: 2000 rows wrote in ~2 s, inside the default 5 s
     });
 
     const updated = await this.countDatabase.inventoryCount.findUnique({
       where: { id },
       include: detailInclude,
     });
-    return { detail: toInventoryCountDetail(updated!), unmatchedSkus };
+    return {
+      detail: toInventoryCountDetail(updated!),
+      unmatchedSkus,
+      keptSkus,
+    };
   }
 
   async updateLineCount(
