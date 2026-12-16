@@ -355,6 +355,11 @@ export class InventoryCountRepository extends Repository {
      * Ez a hely EZERT mas, mint a tobbi bekotes, es ezert kapott sajat commitot:
      * nem kifejezes-csere, hanem a metodus szerzodesenek erintese.
      */
+    /*
+      A MOZGÁSSZÁM A VISSZAHÍVÁS SAJÁT `code`-JA (os-leltar-s1, 2026-12-16): a #166 óta a két mozgás-írás a külső változót kapta, ami a
+      visszahívás futásakor még üres; a Prisma a kötelező mezőt hiányolta, és MINDEN lezárás elbukott (mérve valódi Postgresen). A
+      külső változó csak a sikeres írás UTÁN kap értéket, a válaszhoz.
+    */
     let movementNumber: string;
 
     try {
@@ -456,7 +461,7 @@ export class InventoryCountRepository extends Repository {
               if (changedLines.length > 0) {
                 const posted = await postInventoryMovement(transaction, {
                   idempotencyKey: `INVENTORY_COUNT:${id}`,
-                  movementNumber,
+                  movementNumber: code,
                   type: "ADJUSTMENT",
                   warehouseId,
                   referenceType: "InventoryCount",
@@ -496,7 +501,7 @@ export class InventoryCountRepository extends Repository {
                 // deliberately for this one, real "nothing changed" case.
                 await transaction.stockMovement.create({
                   data: {
-                    movementNumber,
+                    movementNumber: code,
                     type: "ADJUSTMENT",
                     status: "POSTED",
                     referenceType: "InventoryCount",
