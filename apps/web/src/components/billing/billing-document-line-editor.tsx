@@ -16,6 +16,7 @@ import {
   emptyLine,
   formatMoney,
   grossInputMismatch,
+  unitGrossOf,
   trimDecimal,
   variantOptionsOf,
   withGrossInput,
@@ -143,12 +144,8 @@ export function BillingDocumentLineEditor({
         if (line.key !== key) return line;
         const next: EditorLine = { ...line, [field]: value };
         if (field === "unitNet") delete next.priceNote;
-        // ami a bruttót meghatározza, az a beírt bruttót elengedi
-        if (
-          field === "quantity" ||
-          field === "unitNet" ||
-          field === "vatRatePercent"
-        )
+        // ami az egy darab bruttóját meghatározza, az a beírt bruttó egységárat elengedi; a mennyiség nem (az a sor összesent szorozza)
+        if (field === "unitNet" || field === "vatRatePercent")
           delete next.grossInput;
         return next;
       }),
@@ -257,7 +254,7 @@ export function BillingDocumentLineEditor({
                 <th className="w-32 px-2 py-2">Nettó egységár</th>
                 <th className="w-20 px-2 py-2">ÁFA</th>
                 <th className="w-20 px-2 py-2">Kedv.</th>
-                <th className="w-32 px-3 py-2 text-right">Bruttó</th>
+                <th className="w-32 px-3 py-2 text-right">Bruttó egységár</th>
                 <th className="w-10 px-2 py-2">
                   <span className="sr-only">Művelet</span>
                 </th>
@@ -344,29 +341,33 @@ export function BillingDocumentLineEditor({
                       </td>
                     ))}
                     <td
-                      data-label="Bruttó"
+                      data-label="Bruttó egységár"
                       className={`px-2 py-2 max-md:p-0 ${PHONE_LABEL}`}
                     >
-                      {/* BRUTTÓ IS BEÍRHATÓ (Balázs a stage-en, 2026-09-30):
-                          a nettó egységár ebből számolódik vissza. */}
+                      {/* A BRUTTÓ EGYSÉGÁR IS BEÍRHATÓ (Balázs a stage-en, 2026-09-30; 2026-12-16: EGY DARAB bruttója, nem a sor összesen):
+                          a nettó egységár ebből számolódik vissza, két tizedesen; a sor összesen alatta. */}
                       <PilotInput
-                        aria-label={`${label} bruttó összege`}
+                        aria-label={`${label} bruttó egységára`}
                         inputMode="decimal"
                         placeholder="—"
                         value={
                           line.grossInput ??
-                          (computed && line.unitNet.trim()
-                            ? trimDecimal(computed.item.grossAmount)
-                            : "")
+                          trimDecimal(unitGrossOf(line, currency) ?? "")
                         }
                         onChange={(value) => updateGross(line.key, value)}
                         disabled={disabled}
                       />
                       {computed && line.unitNet.trim() ? (
-                        <p className="mt-1 text-right text-xs font-semibold tabular-nums text-pilot-grey-900">
-                          {formatMoney(computed.item.grossAmount, currency, {
-                            fractionDigits: 2,
-                          })}
+                        <p
+                          className="mt-1 text-right text-xs tabular-nums text-pilot-grey-600"
+                          data-testid="billing-line-total"
+                        >
+                          Sor összesen:{" "}
+                          <span className="font-semibold text-pilot-grey-900">
+                            {formatMoney(computed.item.grossAmount, currency, {
+                              fractionDigits: 2,
+                            })}
+                          </span>
                         </p>
                       ) : null}
                     </td>
@@ -401,14 +402,14 @@ export function BillingDocumentLineEditor({
                         colSpan={8}
                       >
                         <span role="status">
-                          A beírt bruttó (
+                          A beírt bruttó egységár (
                           {formatMoney(
                             line.grossInput!.trim().replace(",", "."),
                             currency,
                             { fractionDigits: 2, exact: true },
                           )}
                           ) ennél az ÁFA-kulcsnál pontosan nem jön ki: a számlán
-                          a tétel bruttója{" "}
+                          egy darab bruttója{" "}
                           {formatMoney(mismatch, currency, {
                             fractionDigits: 2,
                             exact: true,

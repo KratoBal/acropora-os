@@ -63,7 +63,7 @@ describe("a számla tételsorai telefonon", () => {
         "Nettó egységár",
         "ÁFA",
         "Kedvezmény (%)",
-        "Bruttó",
+        "Bruttó egységár",
       ].sort(),
     );
     for (const td of container.querySelectorAll("tbody tr td[data-label]"))
@@ -80,7 +80,7 @@ describe("a számla tételsorai telefonon", () => {
       "nettó egységára",
       "ÁFA-kulcsa",
       "kedvezménye (%)",
-      "bruttó összege",
+      "bruttó egységára",
     ])
       expect(getByLabelText(`Teszt tétel ${noun}`)).toBeTruthy();
   });
