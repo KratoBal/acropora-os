@@ -83,6 +83,7 @@ describe("a vevő más nyitott előlege", () => {
     render(
       <BillingIssueConfirmDialog
         {...props}
+        loadError={null}
         onConfirm={onConfirm}
         summary={{
           ...summary,
@@ -111,6 +112,7 @@ describe("a vevő más nyitott előlege", () => {
     render(
       <BillingIssueConfirmDialog
         {...props}
+        loadError={null}
         onConfirm={onConfirm}
         summary={summary}
       />,
