@@ -848,7 +848,7 @@ describe("BillingDocumentIssueService", () => {
       );
       await assert.rejects(
         () => issue(paused.service),
-        /végszámla kiállítása átmenetileg szünetel/,
+        /végszámla kiállítása átmenetileg szünetel.*Ne állíts ki helyette sima számlát/,
       );
       assert.deepEqual(
         [paused.calls.claim, paused.calls.generate, paused.calls.resolve],

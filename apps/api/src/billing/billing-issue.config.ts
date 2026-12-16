@@ -38,7 +38,7 @@ export function billingIssueMode(
  * (teszt-szerver) és a többi bizonylat változatlan. `null`: mehet.
  */
 export const FINAL_INVOICE_ISSUE_PAUSED =
-  "A végszámla kiállítása átmenetileg szünetel: a Számlázz.hu az előleget nem vonta le a végszámláról, és amíg a javítás nem bizonyított, az OS nem állít ki végszámlát. A vázlat menthető.";
+  "A végszámla kiállítása átmenetileg szünetel: a Számlázz.hu az előleget nem vonta le a végszámláról, és amíg a javítás nem bizonyított, az OS nem állít ki végszámlát. Ne állíts ki helyette sima számlát (a vevő az előleget kétszer fizetné): a vázlatot mentsd el, és várj.";
 
 export function finalInvoiceIssuePaused(
   documentType: string,
