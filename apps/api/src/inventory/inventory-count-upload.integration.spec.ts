@@ -189,6 +189,11 @@ describe(
       assert.equal(x.countedById, userId);
       assert.ok(x.countedAt && x.countedAt.getTime() >= before - 1000);
 
+      // a line that is not this count's is a 404 by the light read (stock-take review point 11), and nothing is written
+      await assert.rejects(
+        service.updateLineCount(countId, "not-a-line-of-this-count", 6, second),
+        (error: Error) => error.constructor.name === "NotFoundException",
+      );
       const detail = await service.updateLineCount(
         countId,
         (await lineOf(sku.y)).id,

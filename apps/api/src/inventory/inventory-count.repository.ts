@@ -203,6 +203,39 @@ export class InventoryCountRepository extends Repository {
     };
   }
 
+  /**
+   * A count's status and one of its lines, without loading the whole count (stock-take review point 11): a line save checked these
+   * on the full detail, and then loaded the full detail again for its answer, two loads of every line per save. `null` when the
+   * count does not exist; `line: null` when the line is not the count's.
+   */
+  async lineState(
+    id: string,
+    lineId: string,
+  ): Promise<{
+    status: InventoryCountDetail["status"];
+    line: { variantId: string; sku: string } | null;
+  } | null> {
+    const count = (await this.countDatabase.inventoryCount.findUnique({
+      where: { id },
+      select: {
+        status: true,
+        lines: {
+          where: { id: lineId },
+          select: { variantId: true, variant: { select: { sku: true } } },
+        },
+      },
+    })) as unknown as {
+      status: InventoryCountDetail["status"];
+      lines: { variantId: string; variant: { sku: string } }[];
+    } | null;
+    if (!count) return null;
+    const [line] = count.lines;
+    return {
+      status: count.status,
+      line: line ? { variantId: line.variantId, sku: line.variant.sku } : null,
+    };
+  }
+
   async findById(id: string): Promise<InventoryCountDetail | null> {
     const count = await this.countDatabase.inventoryCount.findUnique({
       where: { id },

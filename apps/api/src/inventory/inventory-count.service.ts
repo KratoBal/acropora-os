@@ -161,15 +161,11 @@ export class InventoryCountService {
     code: string,
     actorUserId: string,
   ): Promise<InventoryCountDetail> {
-    const current = await this.requireCount(id);
-    if (current.status === "CORRECTED") {
+    const { status, line } = await this.requireLine(id, lineId);
+    if (status === "CORRECTED") {
       throw new ConflictException(
         "A leltár már le lett zárva, a tételeihez nem vehető fel vonalkód.",
       );
-    }
-    const line = current.lines.find((candidate) => candidate.id === lineId);
-    if (!line) {
-      throw new NotFoundException("A leltár tétel nem található.");
     }
     const [result] = await this.counts.addBarcodes({
       inventoryCountId: id,
@@ -193,15 +189,11 @@ export class InventoryCountService {
     countedQty: number,
     actorUserId: string,
   ): Promise<InventoryCountDetail> {
-    const current = await this.requireCount(id);
-    if (current.status === "CORRECTED") {
+    const { status } = await this.requireLine(id, lineId);
+    if (status === "CORRECTED") {
       throw new ConflictException(
         "A leltár már le lett zárva, a mennyiségek nem módosíthatók.",
       );
-    }
-    const line = current.lines.find((candidate) => candidate.id === lineId);
-    if (!line) {
-      throw new NotFoundException("A leltár tétel nem található.");
     }
     if (!Number.isFinite(countedQty) || countedQty < 0) {
       throw new BadRequestException("A leltározott mennyiség érvénytelen.");
@@ -239,6 +231,15 @@ export class InventoryCountService {
     }
 
     return this.counts.applyCorrection(id, actorUserId);
+  }
+
+  /** The count's status and the line, the light way (stock-take review point 11); the same 404s as the full load gave. */
+  private async requireLine(id: string, lineId: string) {
+    const state = await this.counts.lineState(id, lineId);
+    if (!state) throw new NotFoundException("A leltár nem található.");
+    if (!state.line)
+      throw new NotFoundException("A leltár tétel nem található.");
+    return { status: state.status, line: state.line };
   }
 
   private async requireCount(id: string) {

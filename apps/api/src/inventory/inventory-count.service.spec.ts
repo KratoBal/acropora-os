@@ -51,9 +51,22 @@ function buildService(options: {
   detail: InventoryCountDetail;
   applyCorrection?: InventoryCountRepository["applyCorrection"];
   updateLineCount?: InventoryCountRepository["updateLineCount"];
+  /** counts the full loads, so a test can say how many a call made */
+  fullLoads?: { count: number };
 }) {
   const repository = {
-    findById: async () => options.detail,
+    findById: async () => {
+      if (options.fullLoads) options.fullLoads.count += 1;
+      return options.detail;
+    },
+    // the light read, from the same detail the full load gives
+    lineState: async (_id: string, lineId: string) => {
+      const line = options.detail.lines.find((row) => row.id === lineId);
+      return {
+        status: options.detail.status,
+        line: line ? { variantId: line.variantId, sku: line.sku } : null,
+      };
+    },
     applyCorrection:
       options.applyCorrection ??
       (async () => ({
@@ -197,6 +210,14 @@ describe("InventoryCountService.updateLineCount", () => {
 
     // the user is the line's counter (stock-take review point 7)
     assert.deepEqual(captured, ["count-1", "line-1", "14", "user-7"]);
+  });
+
+  it("loads the whole count once per save, not twice (stock-take review point 11)", async () => {
+    const fullLoads = { count: 0 };
+    const service = buildService({ detail: baseDetail(), fullLoads });
+    await service.updateLineCount("count-1", "line-1", 14, "user-7");
+    // the answer is the repository's own reload; the checks use the light read
+    assert.equal(fullLoads.count, 0);
   });
 });
 
