@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
   Optional,
@@ -60,8 +61,10 @@ import type { BillingDocumentDraftDto } from "./dto/billing-document-draft.dto.j
 export class BillingDocumentsService {
   constructor(
     private readonly repository: BillingDocumentsRepository,
-    // a lap fizetettsége a lista kiolvasásával (`twinPayment`); a tesztek nélküle építik, akkor a lap nem mutat fizetettséget
+    // a lap fizetettsége a lista kiolvasásával (`twinPayment`); a tesztek nélküle építik, akkor a lap nem mutat fizetettséget. A token
+    // KIMONDVA: a `X | null` típus tokenje Object lenne, és az @Optional() a hiányát csendes undefined-dá tenné (optional-di-tokens)
     @Optional()
+    @Inject(BillingDocumentListRepository)
     private readonly payments: BillingDocumentListRepository | null = null,
   ) {}
 
