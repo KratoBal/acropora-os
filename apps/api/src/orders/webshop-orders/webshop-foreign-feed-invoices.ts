@@ -10,13 +10,16 @@ import { mentionsNumber } from "./webshop-external-invoice-link.js";
  * Unlike `externalInvoices` (which links one invoice for display and links none when two fit), every candidate is
  * returned: for a stop, two candidates are two reasons, not an ambiguity. The order's own documents (their numbers
  * among the OS rows of this order) are left out: an OS invoice comes back through the feed as its twin.
+ *
+ * WITHOUT AN ORDER (`orderId` null; the automatic advance of a paid proforma, card ac1ac9b8): the proforma is not a webshop
+ * order's, so "own" is any outgoing invoice the OS issued in Számlázz.hu under that number.
  */
 export async function foreignFeedInvoicesOf(
   database: Pick<
     typeof prisma,
     "szamlazzFeedMessage" | "externalBillingDocument" | "invoice"
   >,
-  orderId: string,
+  orderId: string | null,
   proforma: { number: string; reference: string | null; issuedOn: Date },
 ): Promise<string[]> {
   const since = new Date(
@@ -52,8 +55,9 @@ export async function foreignFeedInvoicesOf(
   if (!documents.length) return [];
   const own = await database.invoice.findMany({
     where: {
-      sourceType: "WEBSHOP_ORDER",
-      sourceId: orderId,
+      ...(orderId === null
+        ? { direction: "OUTBOUND" as const, source: "SZAMLAZZ" as const }
+        : { sourceType: "WEBSHOP_ORDER", sourceId: orderId }),
       invoiceNumber: { in: documents.map((doc) => doc.documentNumber) },
     },
     select: { invoiceNumber: true },

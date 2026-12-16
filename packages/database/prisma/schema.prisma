@@ -4083,6 +4083,8 @@ model Invoice {
 
   /// #1582 P7: the quote milestone this proforma was prepared from
   quoteMilestone QuotePaymentMilestone? @relation("QuoteMilestoneProforma")
+  /// A kifizetett díjbekérő automatikus előlegszámlája (kártya ac1ac9b8): a próbálkozás jelölése.
+  autoAdvance    ProformaAutoAdvance?
 
   @@unique([source, szamlazzInvoiceId])
   /// Idempotencia-kulcs a UNAS read-only számlatükör upsertjéhez (és
@@ -8449,6 +8451,34 @@ model SzamlazzFeedBackfillNumber {
 /// kétszer jóváír), ezért az idempotencia itt áll: egy forrás egy kifizetése
 /// (a forrás-oldali azonosítója szerint) egy számlára egyszer, akárhány futás
 /// után is (acrobot 26001).
+/// A KIFIZETETT DÍJBEKÉRŐ AUTOMATIKUS ELŐLEGSZÁMLÁJA (kártya ac1ac9b8, Balázs döntése 2026-12-16 12:13 UTC): díjbekérőnként
+/// EGY próbálkozás. A pásztázó a kiállítás ELŐTT foglalja (a `proformaId` az elsődleges kulcs, tehát két futás közül csak az egyik
+/// foglalhat), és a kimenetet ide írja. A FAILED sort a pásztázó többé nem veszi fel ("ne próbálja végtelenül"); újra a kézi gomb
+/// vagy a sor törlése után próbál.
+model ProformaAutoAdvance {
+  proformaId String                   @id
+  state      ProformaAutoAdvanceState
+  /// Az elkészült (vagy elbukott) előlegszámla; a foglaláskor még nincs.
+  advanceId  String?
+  /// A fizetés napja a Számlázz.hu feedje szerint: ez az előleg teljesítése.
+  paidOn     DateTime                 @db.Date
+  /// A hiba, ahogy a díjbekérő lapján látszik (magyar mondat, ügyféladat nélkül).
+  error      String?
+  createdAt  DateTime                 @default(now())
+  updatedAt  DateTime                 @updatedAt
+
+  proforma Invoice @relation(fields: [proformaId], references: [id], onDelete: Cascade)
+
+  @@index([state])
+}
+
+enum ProformaAutoAdvanceState {
+  /// Foglalva, a kiállítás fut (vagy egy leállás megszakította).
+  CLAIMED
+  ISSUED
+  FAILED
+}
+
 model OutgoingPaymentMark {
   id              String                    @id @default(cuid())
   source          OutgoingPaymentMarkSource
