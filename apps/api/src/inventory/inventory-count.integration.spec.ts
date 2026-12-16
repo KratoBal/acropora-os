@@ -42,6 +42,9 @@ describe(
     let negative = { id: "", sku: "" };
     let positive = { id: "", sku: "" };
     let stockItemsBefore = new Set<string>();
+    // the main warehouse is the oldest one (`ensureMainWarehouse`); one this suite had to create must go, or a later suite that
+    // makes its own warehouse finds that one is not the main one (the UNAS order sync suite did, on the CI)
+    let warehouseCreated = false;
     const countIds: string[] = [];
 
     async function product(tag: string, onHand: number) {
@@ -93,6 +96,7 @@ describe(
           select: { id: true },
         })
       ).id;
+      warehouseCreated = (await prisma.warehouse.count()) === 0;
       warehouseId = (await ensureMainWarehouse(prisma as never)).id;
       stockItemsBefore = new Set(
         (await prisma.stockItem.findMany({ select: { id: true } })).map(
@@ -141,7 +145,15 @@ describe(
       await prisma.user.deleteMany({
         where: { email: { startsWith: PREFIX.toLowerCase() } },
       });
+      if (warehouseCreated)
+        await prisma.warehouse.deleteMany({ where: { id: warehouseId } });
       nincsMaradek([
+        {
+          nev: "a suite által létrehozott fő raktár bent maradt",
+          darab: warehouseCreated
+            ? await prisma.warehouse.count({ where: { id: warehouseId } })
+            : 0,
+        },
         {
           nev: "a suite leltárai bent maradtak",
           darab: await prisma.inventoryCount.count({
