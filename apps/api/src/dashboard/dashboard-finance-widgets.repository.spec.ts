@@ -41,14 +41,9 @@ describe("the finance widget reads", () => {
   it("narrows the overdue candidates only by what is certain", async () => {
     const { repository, calls } = repositoryWith({
       "externalBillingDocument.findMany": [],
-      "invoice.findMany": [{ invoiceNumber: "D-CRPR-9" }],
     });
     await repository.overdueInvoiceRows(new Date("2026-10-02T10:00:00Z"), 7);
-    const where = (
-      calls.find((call) => call.model === "externalBillingDocument")?.args as {
-        where: Record<string, unknown>;
-      }
-    ).where;
+    const where = (calls[0]?.args as { where: Record<string, unknown> }).where;
     assert.equal(where.cancelled, false);
     assert.deepEqual(where.kindCode, { in: [...OVERDUE_COUNTED_KIND_CODES] });
     // the last day of the window, as a calendar day
@@ -56,19 +51,60 @@ describe("the finance widget reads", () => {
       json(where.dueDate),
       json({ not: null, lte: new Date("2026-10-09T00:00:00Z") }),
     );
-    // only invoices FULLY paid by recorded payments are dropped in SQL, and a proforma the OS already made an advance of
-    // (acrobot 75379: the advance carries the receivable, the proforma would count it twice)
+    // only invoices FULLY paid by recorded payments are dropped in SQL
     assert.equal(
       json(where.NOT),
-      json([
-        { paymentsKnown: true, paidAmount: { gte: "<grossAmount field>" } },
-        { kindCode: "D", documentNumber: { in: ["D-CRPR-9"] } },
-      ]),
+      json({ paymentsKnown: true, paidAmount: { gte: "<grossAmount field>" } }),
     );
-    // the proformas asked: those with an issued (or issuing) advance
-    assert.match(
-      json(calls.find((call) => call.model === "invoice")?.args),
-      /"documentType":"PROFORMA".*"invoicesFromProforma":\{"some":\{"documentType":"ADVANCE_INVOICE","status":\{"in":\["ISSUING","ISSUED"\]\}/,
+    // no proforma among the candidates: no second question
+    assert.equal(calls.length, 1);
+  });
+
+  /*
+    A DÍJBEKÉRŐ ÉS AZ ELŐLEGE NEM KÉTSZER (acrobot 75379; barracuda #3557). MI PIROSÍT: az élő OS-előleggel bíró díjbekérő a csempén
+    marad (a követelés kétszer számít); a többi díjbekérő vagy számla kiesik; a kérdés nem csak a jelöltek díjbekérő-számaira megy; a
+    sztornózott előleg díjbekérője is kiesik (akkor újra követelés).
+  */
+  it("leaves out a candidate proforma the OS has a live advance of, asking only the candidates' proforma numbers", async () => {
+    const row = (kindCode: string, documentNumber: string) => ({
+      kindCode,
+      documentNumber,
+    });
+    const { repository, calls } = repositoryWith({
+      "externalBillingDocument.findMany": [
+        row("D", "D-CRPR-9"),
+        row("D", "D-CRPR-10"),
+        row("ES", "E-CRPR-2026-40"),
+        row("SZ", "E-CRPR-2026-41"),
+      ],
+      "invoice.findMany": [{ invoiceNumber: "D-CRPR-9" }],
+    });
+    const rows = await repository.overdueInvoiceRows(
+      new Date("2026-12-16T10:00:00Z"),
+      7,
+    );
+    assert.deepEqual(
+      rows.map((r) => (r as { documentNumber: string }).documentNumber),
+      ["D-CRPR-10", "E-CRPR-2026-40", "E-CRPR-2026-41"],
+    );
+    const asked = (calls.find((call) => call.model === "invoice")?.args ??
+      {}) as {
+      where: Record<string, unknown>;
+    };
+    assert.deepEqual(asked.where.invoiceNumber, {
+      in: ["D-CRPR-9", "D-CRPR-10"],
+    });
+    assert.equal(
+      json(asked.where.invoicesFromProforma),
+      json({
+        some: {
+          documentType: "ADVANCE_INVOICE",
+          status: { in: ["ISSUING", "ISSUED"] },
+          correctionInvoices: {
+            none: { documentType: "STORNO", status: "ISSUED" },
+          },
+        },
+      }),
     );
   });
 
