@@ -6,6 +6,7 @@ import {
 } from "@/components/pilot/pilot-back-link";
 import {
   Alert,
+  ConfirmDialog,
   PageHeader,
   Skeleton,
   PilotDataTable,
@@ -98,6 +99,38 @@ export function findScannedLine(
     lines.find((line) => line.sku.toUpperCase() === raw.trim().toUpperCase()) ??
     null
   );
+}
+
+/*
+  A LEZÁRÁS ELŐTT MEGERŐSÍTÉS, A LEGNAGYOBB ELTÉRÉSEKKEL (leltár-átnézés 16. pont): a „Korrekció indítása” eddig kérdés nélkül
+  lezárt, tehát egy elírás (5000 az 50 helyett) átment. A megerősítés megmondja, hány tételnél változik a készlet, mennyi a
+  többlet és a hiány összesen, és felsorolja a legnagyobb eltéréseket, ahol egy elírás szembeötlik. Az eltérés ugyanaz, mint a
+  tábla „Eltérés” oszlopa: a leltározott szám a leltár indításakori készlethez képest.
+*/
+export const CLOSE_LARGEST_SHOWN = 10;
+
+export function closeSummary(lines: readonly CountLine[]): {
+  changed: number;
+  plus: number;
+  minus: number;
+  largest: CountLine[];
+} {
+  const differing = lines.filter(
+    (line) => line.differenceQty !== null && Number(line.differenceQty) !== 0,
+  );
+  const amount = (line: CountLine) => Number(line.differenceQty);
+  return {
+    changed: differing.length,
+    plus: differing
+      .filter((line) => amount(line) > 0)
+      .reduce((sum, line) => sum + amount(line), 0),
+    minus: differing
+      .filter((line) => amount(line) < 0)
+      .reduce((sum, line) => sum + amount(line), 0),
+    largest: [...differing]
+      .sort((left, right) => Math.abs(amount(right)) - Math.abs(amount(left)))
+      .slice(0, CLOSE_LARGEST_SHOWN),
+  };
 }
 
 /*
@@ -515,6 +548,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   const [lineSearch, setLineSearch] = useState("");
   const [pendingOnly, setPendingOnly] = useState(false);
   const [linePage, setLinePage] = useState(1);
+  const [confirmingClose, setConfirmingClose] = useState(false);
   // the unsaved entries are kept in this browser only after the stored ones were read back (so the first render does not wipe them)
   const [draftsRestored, setDraftsRestored] = useState(false);
   const [restoredCount, setRestoredCount] = useState(0);
@@ -753,19 +787,21 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       .apply(token, detail.id)
       .then((result) => {
         setDetail(result.detail);
+        setConfirmingClose(false);
         setApplySummary({
           movementNumber: result.movementNumber,
           successCount: result.successCount,
           failedCount: result.failedCount,
         });
       })
-      .catch((cause: unknown) =>
+      .catch((cause: unknown) => {
+        setConfirmingClose(false);
         setError(
           cause instanceof Error
             ? cause.message
             : "A korrekció indítása nem sikerült.",
-        ),
-      )
+        );
+      })
       .finally(() => setApplying(false));
   };
 
@@ -953,11 +989,60 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                     Bolt zárása után zárd le: a lezárás néhány másodpercig
                     várakoztatja a pénztár és a webshop készletírását.
                   </p>
-                  <PilotButton onClick={applyCorrection} disabled={applying}>
+                  <PilotButton
+                    onClick={() => setConfirmingClose(true)}
+                    disabled={applying}
+                  >
                     {applying ? "Korrekció folyamatban…" : "Korrekció indítása"}
                   </PilotButton>
                 </div>
               ) : null}
+
+              {confirmingClose
+                ? (() => {
+                    const summary = closeSummary(detail.lines);
+                    const quantity = (value: number) =>
+                      value.toLocaleString("hu-HU", {
+                        maximumFractionDigits: 3,
+                      });
+                    return (
+                      <ConfirmDialog
+                        open
+                        title="Lezárod a leltárt?"
+                        consequence={`Minden tétel készlete a leltározott mennyiségre áll. A leltár indításához képest ${summary.changed.toLocaleString("hu-HU")} tételnél van eltérés: többlet +${quantity(summary.plus)}, hiány ${quantity(summary.minus)}.`}
+                        recovery="A lezárás nem vonható vissza, a leltár utána nem szerkeszthető. Egy hibás számot egy új leltár javít."
+                        confirmLabel="Lezárás"
+                        busy={applying}
+                        onConfirm={applyCorrection}
+                        onCancel={() => setConfirmingClose(false)}
+                      >
+                        {summary.largest.length > 0 ? (
+                          <div className="mt-3 text-sm">
+                            <p className="font-semibold">
+                              A legnagyobb eltérések (nézd meg, nincs-e elírás):
+                            </p>
+                            <ul
+                              className="mt-1 space-y-0.5"
+                              data-testid="close-largest"
+                            >
+                              {summary.largest.map((line) => (
+                                <li key={line.id}>
+                                  <span className="font-mono text-xs">
+                                    {line.sku}
+                                  </span>{" "}
+                                  {line.productName}: {line.expectedQty} →{" "}
+                                  {line.countedQty} (
+                                  {Number(line.differenceQty) > 0 ? "+" : ""}
+                                  {line.differenceQty})
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+                      </ConfirmDialog>
+                    );
+                  })()
+                : null}
             </div>
           </PilotCard>
 
