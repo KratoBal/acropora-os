@@ -3,6 +3,7 @@ import { prisma, Prisma } from "@acropora/database";
 import type {
   BillingDocumentListQuery,
   BillingDocumentListResponse,
+  BillingNumberPrefixFacet,
 } from "@acropora/types";
 
 import {
@@ -26,6 +27,7 @@ import {
   totalsOfRows,
   totalsScope,
 } from "./billing-list-totals.js";
+import { numberPrefixFacets } from "./billing-number-prefix.js";
 import { OWN_ROWS } from "./billing-documents.repository.js";
 import { OWN_STORNO_ROWS } from "./billing-own-rows.js";
 import { UNAS_SHOP_ORDER_PREFIX } from "../integrations/simplepay/simplepay-settlement.repository.js";
@@ -137,7 +139,10 @@ export class BillingDocumentListRepository {
     query: Required<Pick<BillingDocumentListQuery, "page" | "pageSize">> &
       BillingDocumentListQuery,
   ): Promise<BillingDocumentListResponse> {
-    const own = ownWhere(query);
+    // a számlaszám-előtagok választéka: a szűrő a hosszabb, ismert előtagot kizárja (`numberPrefixWhere`), és a válaszba is kerül
+    const numberPrefixes = await this.numberPrefixFacets();
+    const knownPrefixes = numberPrefixes.map((facet) => facet.prefix);
+    const own = ownWhere(query, knownPrefixes);
     // a saját kiállított számlák száma: ezek külső ikre nem kerül külön sorba
     const ownNumbers = (
       await this.database.invoice.findMany({
@@ -153,6 +158,7 @@ export class BillingDocumentListRepository {
       externalWhere(
         query,
         await orderNumbersByBuyerName(this.database, query.q),
+        knownPrefixes,
       ),
       ownNumbers,
     );
@@ -340,9 +346,34 @@ export class BillingDocumentListRepository {
         totalItems,
         totalPages: Math.ceil(totalItems / query.pageSize),
       },
-      facets: { paymentMethods: await this.paymentMethodFacets() },
+      facets: {
+        paymentMethods: await this.paymentMethodFacets(),
+        numberPrefixes,
+      },
       totals,
     };
+  }
+
+  /**
+   * A SZÁMLASZÁM-ELŐTAGOK VÁLASZTÉKA (Luca, 2026-12-16): a mieink és a külsők számaiból gyűjtve, szűrőtől függetlenül (a választék ne
+   * szűküljön a már választott előtag mellé). Élesen néhány száz saját és 128 külső sor, ezért a számokat egyben olvassa, nem külön oszlopra
+   * számolt tábla.
+   */
+  private async numberPrefixFacets(): Promise<BillingNumberPrefixFacet[]> {
+    const [own, external] = await Promise.all([
+      this.database.invoice.findMany({
+        where: { ...OWN_ROWS, invoiceNumber: { not: null } },
+        select: { invoiceNumber: true },
+      }),
+      this.database.externalBillingDocument.findMany({
+        where: {},
+        select: { documentNumber: true },
+      }),
+    ]);
+    return numberPrefixFacets(
+      own.map((row) => row.invoiceNumber),
+      external.map((row) => row.documentNumber),
+    );
   }
 
   /**

@@ -22,6 +22,12 @@ export const BILLING_DOCUMENT_LIST_PAGE_SIZE = {
 } as const;
 
 /** `GET /billing/documents` lekérdezés-paraméterei, már értelmezve. */
+/** Egy számlaszám-előtag a szűrő választékában. */
+export interface BillingNumberPrefixFacet {
+  prefix: string;
+  count: number;
+}
+
 export interface BillingDocumentListQuery {
   /** 1-től; alapértelmezés 1. */
   page?: number;
@@ -58,6 +64,12 @@ export interface BillingDocumentListQuery {
    * (`UNKNOWN`, vagy a saját számla forrás nélkül: `null`), egyik szűrőbe sem kerül, a „mind” mutatja.
    */
   paymentState?: BillingListPaymentFilter;
+  /**
+   * A SZÁMLASZÁM ELŐTAGJA (Luca, 2026-12-16): vesszővel elválasztott előtagok (`ACRW,E-CRPR`), többes választás. Az előtag a szám elején álló
+   * betűcsoport, a kötőjellel kapcsolt betűcsoportokkal együtt (`ACRW-2026/00515` → `ACRW`, `E-CRPR-2026-7` → `E-CRPR`); a választék a válasz
+   * `facets.numberPrefixes` listája (a meglévő sorokból gyűjtve, nincs beégetve). A szám nélküli sor (vázlat) előtag-szűrővel nem jön.
+   */
+  numberPrefix?: string;
   /** A rendezett oszlop és az irány (`BILLING_LIST_SORT_FIELDS`); nélkülük az eddigi sorrend (kelt szerint csökkenő, a vázlat elöl). */
   sort?: BillingListSortField;
   direction?: "asc" | "desc";
@@ -415,7 +427,11 @@ export interface BillingDocumentListResponse {
    * A szűrő választéka: a mieink és a külsők fizetési módjai együtt, egyszer (kis- és nagybetű szerint
    * összevonva), ábécében.
    */
-  facets: { paymentMethods: string[] };
+  facets: {
+    paymentMethods: string[];
+    /** A számlaszámok előtagjai és darabszámuk (a saját és a külső sorok együtt, az ikerszám egyszer), ábécében. */
+    numberPrefixes: BillingNumberPrefixFacet[];
+  };
   /** A szűrt találatok összesítése pénznemenként (lásd `BillingListCurrencyTotal`); a lap és a rendezés nem hat rá. */
   totals: BillingListCurrencyTotal[];
 }

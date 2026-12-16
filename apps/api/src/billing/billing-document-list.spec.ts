@@ -1841,7 +1841,8 @@ describe("the search finds an external invoice by the name the list shows", () =
   });
 
   it("the list passes the order numbers of the query to the external filter", async () => {
-    let externalWhereSeen: unknown;
+    // a választék-lekérdezés (`where: {}`) is hívja: az összes látott feltétel közt kell lennie a rendelésszámosnak
+    const externalWhereSeen: unknown[] = [];
     const repository = new BillingDocumentListRepository();
     (repository as unknown as { database: unknown }).database = {
       $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
@@ -1853,7 +1854,7 @@ describe("the search finds an external invoice by the name the list shows", () =
       externalBillingDocument: {
         groupBy: async () => [],
         findMany: async (args: { where: unknown }) => {
-          externalWhereSeen ??= args.where;
+          externalWhereSeen.push(args.where);
           return [];
         },
         count: async () => 0,
