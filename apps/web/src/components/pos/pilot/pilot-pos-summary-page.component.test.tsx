@@ -97,6 +97,18 @@ describe("PilotPosSummaryPage", () => {
     expect(back).toHaveAttribute("href", "/pos");
   });
 
+  it("links to the sales list of the SAME range (the days travel in the address)", async () => {
+    render(createElement(PilotPosSummaryPage));
+    const today = budapestToday();
+    const link = await screen.findByRole("link", {
+      name: "Eladások listája ebben az időszakban",
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      `/pos/eladasok?tol=${today}&ig=${today}`,
+    );
+  });
+
   it("opens on today and shows Kassza as its own column with the total row", async () => {
     render(createElement(PilotPosSummaryPage));
 

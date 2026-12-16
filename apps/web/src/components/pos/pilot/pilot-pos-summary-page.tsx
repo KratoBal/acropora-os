@@ -21,6 +21,7 @@ import {
   type PosPaymentSummaryKey,
   type PosPaymentSummaryResponse,
 } from "@acropora/types";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
@@ -169,6 +170,12 @@ export function PilotPosSummaryPage() {
           title="Eladások összesítője"
           description="Napi bontás fizetési módonként. Csak a lezárt eladások számítanak, a bruttó végösszeggel."
         />
+        <Link
+          href={`/pos/eladasok?tol=${from}&ig=${to}`}
+          className="mt-2 inline-block text-[13px] font-semibold text-pilot-aqua-700 hover:underline"
+        >
+          Eladások listája ebben az időszakban
+        </Link>
       </div>
 
       <div className={`${PAGE_GUTTER_MX} mb-5 flex flex-wrap items-end gap-3`}>

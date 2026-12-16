@@ -160,6 +160,14 @@ describe("PilotPosTerminalPage", () => {
     expect(api.listSales).not.toHaveBeenCalled();
   });
 
+  /** A MAI 10 ELADÁS MELLETT AZ EGÉSZ LISTA (Balázs, 2026-12-16): az "Eladások listája" gomb a dátumszűrős lapra visz. MI PIROSÍT: ha a gomb nincs, vagy máshová visz. */
+  it("az Eladások listája gomb a dátumszűrős eladáslistára visz", async () => {
+    render(createElement(PilotPosTerminalPage));
+    await waitFor(() => expect(api.listSales).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Eladások listája" }));
+    expect(navigation.push).toHaveBeenCalledWith("/pos/eladasok");
+  });
+
   /**
    * A WAREHOUSE SZEREPNEK VAN `orders.view`-JA, DE NINCS `orders.manage`-JE
    * (packages/types/src/auth.ts) -- ez a fixture ezt a szétválasztást
