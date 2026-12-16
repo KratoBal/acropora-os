@@ -1756,16 +1756,24 @@ describe("BillingDocumentEditor", () => {
       expect(JSON.stringify(created)).not.toMatch(/gross/i);
     });
 
-    it("a gross the rule cannot reach exactly says what the invoice will show", () => {
+    /*
+      A KEREKÍTÉS ÁRA PÉNZNEMENKÉNT (a tesztfiók mérése, 2026-12-16, CR-2026-6): forintban a Számlázz.hu a sor összegeit egészre
+      kerekíti, a 10 000 / 27% egységár (7874,02) sora a bizonylaton 10 000. MI PIROSÍT: forintban hamis eltérést jelez; euróban, ahol a
+      fillér a számlán marad, nem jelzi a 10 000,01-et.
+    */
+    it("a gross the rule cannot reach exactly: no note in forint (the invoice rounds it to 10 000), a note in euro", () => {
       render(<BillingDocumentEditor />);
       addLine("Munkadíj", "1", "");
       fireEvent.change(grossOf("Munkadíj"), { target: { value: "10000" } });
       expect(netOf("Munkadíj").value).toBe("7874.02");
+      expect(screen.queryByText(/pontosan nem jön ki/)).toBeNull();
+      fireEvent.change(screen.getByLabelText("Pénznem"), {
+        target: { value: "EUR" },
+      });
+      fireEvent.change(grossOf("Munkadíj"), { target: { value: "10000" } });
       expect(
         screen.getByText(/pontosan nem jön ki/).closest("[role=status]"),
-      ).toHaveTextContent(
-        /A beírt bruttó egységár \(10\s000,00\sFt\).*egy darab bruttója 10\s000,01\sFt lesz\./,
-      );
+      ).toHaveTextContent(/egy darab bruttója 10\s000,01/);
     });
 
     /*

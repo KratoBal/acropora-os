@@ -567,7 +567,18 @@ export function grossInputMismatch(
 ): string | null {
   if (!line.grossInput?.trim()) return null;
   const result = unitGross(line.grossInput, line, currency);
-  return result.ok && !result.exact ? result.grossAmount : null;
+  if (!result.ok || result.exact) return null;
+  /*
+    FORINTBAN A SZÁMLÁZZ.HU A SOR ÖSSZEGEIT EGÉSZRE KEREKÍTI (mérve a tesztfiókon, 2026-12-16, CR-2026-6): az 1 db, bruttó 10 000,
+    27% sor egységára 7874,02, és a bizonylaton a sor bruttója 10 000, nem 10 000,01. Forintban tehát csak az az eltérés valódi,
+    ami az egész forintos kerekítés után is megmarad.
+  */
+  if (currency.trim().toUpperCase() === "HUF") {
+    const whole = (text: string) => Math.round(Number(text.replace(",", ".")));
+    if (whole(result.grossAmount) === whole(line.grossInput.trim()))
+      return null;
+  }
+  return result.grossAmount;
 }
 
 /**
