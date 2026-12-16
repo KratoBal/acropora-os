@@ -6,7 +6,11 @@ import { describe, it } from "node:test";
 import { Prisma } from "@acropora/database";
 
 import { candidateDocument } from "../testing/billing-documents.fixture.js";
-import type { CandidateDocument } from "./missing-invoice-matching.js";
+import {
+  acceptedOverpayment,
+  constantSupplierFees,
+  type CandidateDocument,
+} from "./missing-invoice-matching.js";
 import type { MissingInvoicesRepository } from "./missing-invoices.repository.js";
 import { MissingInvoicesService } from "./missing-invoices.service.js";
 import type { SupplierInvoiceImportService } from "../purchasing/supplier-invoice-import/supplier-invoice-import.service.js";
@@ -307,6 +311,96 @@ describe("MissingInvoicesService.documentPairings", () => {
         [1, false],
       ],
     );
+  });
+});
+
+/*
+  A TÖBBLETTEL FIZETETT SZÁMLA (Balázs, 2026-12-16 12:02 UTC, kártya 74aae2d1: „párosított terhelés legfeljebb 2 százalék vagy állandó szállítói
+  díj többlettel fizetett; nagyobb eltérés nyitott”). MI PIROSÍT: ha a 2 százalékon belüli többlet (a Merkantil 154 722 Ft-ja a 10 160 000 Ft-hoz)
+  nem fizetett; ha a 2 százalék FÖLÖTTI, nem állandó többlet (5 százalék) fizetettnek számít; ha a KEVESEBB (részfizetés) fizetettnek számít; ha az
+  állandó díj (az Euroleasing 540 Ft-ja három számlán) nem fizetett, vagy már két számlán is annak számít, vagy egy MÁSIK szállítóra is érvényes.
+*/
+describe("MissingInvoicesService.documentPairings, an overpaid invoice", () => {
+  const paid = async (
+    pairs: { doc: CandidateDocument; paid: number; name: string }[],
+  ) => {
+    const debits = pairs.map((p, i) =>
+      debit(`2026-10-0${i + 1}`, p.paid, p.name),
+    );
+    const { missing } = service({
+      debits,
+      documents: pairs.map((p) => p.doc),
+      coverage: [`${MAIN.id}:2026-10`],
+      manual: new Map(debits.map((d, i) => [d.id, [pairs[i]!.doc.id]])),
+    });
+    const pairings = await missing.documentPairings();
+    return pairs.map((p) => pairings.get(p.doc.id)?.paidInFull);
+  };
+
+  it("within two percent is paid; above two percent, or less, is not", async () => {
+    const within = nav("2026-09-24", 10160000, "Merkantil Bank Zrt.");
+    const above = nav("2026-09-24", 100000, "Gamma Kft.");
+    const under = nav("2026-09-24", 100000, "Delta Kft.");
+    assert.deepEqual(
+      await paid([
+        { doc: within, paid: 10314722, name: "Merkantil Bank Zrt." },
+        { doc: above, paid: 105000, name: "Gamma Kft." },
+        { doc: under, paid: 99000, name: "Delta Kft." },
+      ]),
+      [true, false, false],
+    );
+  });
+
+  it("a constant supplier fee over two percent is paid from the third invoice; two are not enough, and another supplier is not covered", async () => {
+    const mk = (name: string) => nav("2026-09-24", 5000, name);
+    const three = [
+      mk("Euroleasing Zrt."),
+      mk("Euroleasing Zrt."),
+      mk("Euroleasing Zrt."),
+    ];
+    assert.deepEqual(
+      await paid(
+        three.map((doc) => ({ doc, paid: 5540, name: "Euroleasing Zrt." })),
+      ),
+      [true, true, true],
+    );
+    const two = [mk("Euroleasing Zrt."), mk("Euroleasing Zrt.")];
+    assert.deepEqual(
+      await paid(
+        two.map((doc) => ({ doc, paid: 5540, name: "Euroleasing Zrt." })),
+      ),
+      [false, false],
+    );
+    // the same 540 Ft on another supplier's invoice is not the Euroleasing fee
+    const mixed = [
+      mk("Euroleasing Zrt."),
+      mk("Euroleasing Zrt."),
+      mk("Euroleasing Zrt."),
+      mk("Más Kft."),
+    ];
+    assert.deepEqual(
+      await paid(
+        mixed.map((doc, i) => ({
+          doc,
+          paid: 5540,
+          name: i < 3 ? "Euroleasing Zrt." : "Más Kft.",
+        })),
+      ),
+      [true, true, true, false],
+    );
+  });
+
+  it("the boundary: exactly two percent is paid, a hair above is not (pure function)", () => {
+    const doc = nav("2026-09-24", 10000, "Alfa Kft.");
+    const gap = (v: number) => ({ amount: D(v), currency: "HUF" });
+    assert.equal(acceptedOverpayment(doc, gap(200), new Map()), true);
+    assert.equal(acceptedOverpayment(doc, gap(201), new Map()), false);
+    assert.equal(acceptedOverpayment(doc, gap(-50), new Map()), false);
+    assert.equal(
+      acceptedOverpayment(doc, { amount: D(100), currency: "EUR" }, new Map()),
+      false,
+    );
+    assert.equal(constantSupplierFees([]).size, 0);
   });
 });
 
