@@ -107,6 +107,24 @@ describe("a vevő más nyitott előlege", () => {
     );
   });
 
+  it("with more open advances than named it says how many more (barracuda's gate 6.2)", () => {
+    render(
+      <BillingIssueConfirmDialog
+        {...props}
+        loadError={null}
+        onConfirm={vi.fn()}
+        summary={{
+          ...summary,
+          openAdvances: [{ invoiceNumber: "E-ELO-9", reference: null }],
+          openAdvancesMore: 3,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("billing-issue-open-advances")).toHaveTextContent(
+      /E-ELO-9 és még 3\./,
+    );
+  });
+
   it("without an open advance there is no mark and the confirmation carries none", () => {
     const onConfirm = vi.fn();
     render(

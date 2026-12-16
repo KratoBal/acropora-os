@@ -44,7 +44,12 @@ export interface BillingIssueSummary {
    * a "másik munka" jelöléssel enged tovább. Üres vagy hiányzik: nincs ilyen.
    */
   openAdvances?: { invoiceNumber: string | null; reference: string | null }[];
+  /** How many more open advances the buyer has beyond the named ones (`openAdvances`, the newest `OPEN_ADVANCES_SHOWN`). */
+  openAdvancesMore?: number;
 }
+
+/** How many of the buyer's open advances the window names; the rest it counts (`openAdvancesMore`). */
+export const OPEN_ADVANCES_SHOWN = 5;
 
 /** What the window sends back with "Kiállítom". */
 export interface BillingIssueConfirmation {

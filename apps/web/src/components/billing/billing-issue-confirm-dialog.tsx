@@ -300,6 +300,9 @@ export function BillingIssueConfirmDialog({
                         `${advance.invoiceNumber ?? "szám nélkül"}${advance.reference ? ` (${advance.reference})` : ""}`,
                     )
                     .join(", ")}
+                  {summary?.openAdvancesMore
+                    ? ` és még ${summary.openAdvancesMore}`
+                    : ""}
                   . Ha ez a számla ugyanarról a munkáról szól, ne sima számlát
                   állíts ki, hanem végszámlát az előlegszámláról, különben a
                   vevő az előleget kétszer fizeti.

@@ -11,6 +11,7 @@ import {
 import {
   billingEmailDelivery,
   checkBillingIssueDates,
+  OPEN_ADVANCES_SHOWN,
   type AuthenticatedUser,
   type BillingDocumentDetail,
   type BillingDocumentType,
@@ -318,8 +319,15 @@ export class BillingDocumentIssueService {
     );
     if (!result.ok) throw new BadRequestException(result.message);
     const openAdvances = await this.openAdvancesOfBuyer(row);
+    // the newest first, the first five named, the rest as a number (barracuda's gate 6.2, acrobot 75249)
     return openAdvances.length > 0
-      ? { ...result.summary, openAdvances }
+      ? {
+          ...result.summary,
+          openAdvances: openAdvances.slice(0, OPEN_ADVANCES_SHOWN),
+          ...(openAdvances.length > OPEN_ADVANCES_SHOWN
+            ? { openAdvancesMore: openAdvances.length - OPEN_ADVANCES_SHOWN }
+            : {}),
+        }
       : result.summary;
   }
 

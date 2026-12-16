@@ -455,4 +455,38 @@ describe("a számlázási vázlat tárolása", { skip: gate.mode === "skip" }, (
       `${PREFIX}-L6-E`,
     );
   });
+
+  /*
+    A LÁGY JELZÉS SORRENDJE (barracuda kapu 6.2, acrobot 75249), VALÓDI ADATBÁZISON: a vevő nyitott előlegei a LEGÚJABB elöl jönnek, és
+    nem ötre vágva (a vágás a szolgáltatásé, a Számlázz.hu-n sztornózottak kiszűrése után). MI PIROSÍT: a régebbi áll elöl.
+  */
+  it("the soft warning's query gives the buyer's open advances newest first", async () => {
+    const repository = new BillingDocumentsRepository();
+    for (const [suffix, day] of [
+      ["REGI", "2026-11-02"],
+      ["UJ", "2026-12-02"],
+    ] as const) {
+      const advance = await service.create(
+        dto({ id: randomUUID(), documentType: "ADVANCE_INVOICE" }),
+        user,
+      );
+      await prisma.invoice.update({
+        where: { id: advance.id },
+        data: {
+          status: "ISSUED",
+          invoiceNumber: `${PREFIX}-SORREND-${suffix}`,
+          issueDate: new Date(`${day}T12:00:00Z`),
+        },
+      });
+    }
+    const found = (
+      await repository.openAdvancesOfCustomer({
+        id: "invoice-sorrend",
+        customerId,
+      })
+    )
+      .map((advance) => advance.invoiceNumber)
+      .filter((number) => number?.includes("-SORREND-"));
+    assert.deepEqual(found, [`${PREFIX}-SORREND-UJ`, `${PREFIX}-SORREND-REGI`]);
+  });
 });
