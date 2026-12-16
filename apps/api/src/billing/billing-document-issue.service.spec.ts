@@ -51,7 +51,11 @@ const advanceLines = (net: string, rate = "27") => [
  * ami nem a kiküldött összegeket és a vevő-snapshotot írja vissza.
  */
 const USER = { id: "user-1" } as AuthenticatedUser;
-const ON = { BILLING_ISSUE_ENABLED: "true" };
+// the final invoice's own switch on too (2026-12-16): the tests below measure the final invoice's checks; its pause has its own test
+const ON = {
+  BILLING_ISSUE_ENABLED: "true",
+  BILLING_FINAL_INVOICE_ISSUE_ENABLED: "true",
+};
 const d = (value: string) => new Prisma.Decimal(value);
 
 function row(status = "DRAFT", invoiceFormat = "ELECTRONIC") {
@@ -827,6 +831,70 @@ describe("BillingDocumentIssueService", () => {
     });
     await assert.rejects(() => issue(service), /ellentmondásos/);
     assert.deepEqual([calls.claim, calls.generate, calls.resolve], [0, 0, 0]);
+  });
+
+  /*
+    A VÉGSZÁMLA SZÜNETEL A VALÓDI SZÁMLÁZZ.HU-N (éles hiba, 2026-12-16: az E-CRPR-2026-37-en a Számlázz.hu nem vonta le az
+    előleget). MI PIROSÍT: valódi kiállításnál a végszámla a saját kapcsolója nélkül eljut a foglalásig vagy a Számlázz.hu-ig,
+    vagy a megerősítő ablak nem mondja meg; egy számla, vagy az álszámlázós végszámla megáll; a kapcsolóval nem megy ki.
+  */
+  it("FINAL-PAUSED: a live final invoice without its own switch is refused in the window and at the issue, before any call", async () => {
+    const final = {
+      documentType: "FINAL_INVOICE",
+      referencedInvoice: {
+        id: "adv-1",
+        documentType: "ADVANCE_INVOICE",
+        invoiceNumber: "E-ELO-1",
+        grossAmount: d("381"),
+        currency: "HUF",
+        correctionInvoices: [] as { id: string }[],
+      },
+    };
+    for (const env of [
+      { BILLING_ISSUE_ENABLED: "true" },
+      {
+        BILLING_ISSUE_ENABLED: "true",
+        BILLING_FINAL_INVOICE_ISSUE_ENABLED: "1",
+      },
+    ]) {
+      const paused = setup({ over: final, env });
+      await assert.rejects(
+        () => paused.service.summary("doc-1", new Date("2026-11-11T09:00:00Z")),
+        /végszámla kiállítása átmenetileg szünetel/,
+      );
+      await assert.rejects(
+        () => issue(paused.service),
+        /végszámla kiállítása átmenetileg szünetel/,
+      );
+      assert.deepEqual(
+        [paused.calls.claim, paused.calls.generate, paused.calls.resolve],
+        [0, 0, 0],
+      );
+    }
+    // a plain invoice on the same switch goes, and the switch lets the final invoice go
+    const invoice = setup({ env: { BILLING_ISSUE_ENABLED: "true" } });
+    assert.equal((await issue(invoice.service)).status, "ISSUED");
+    const on = setup({ over: final });
+    assert.equal((await issue(on.service)).status, "ISSUED");
+    assert.equal(on.calls.generate, 1);
+  });
+
+  it("FINAL-PAUSED: the stub (test server) issues a final invoice without the switch", async () => {
+    const { service } = setup({
+      over: {
+        documentType: "FINAL_INVOICE",
+        referencedInvoice: {
+          id: "adv-1",
+          documentType: "ADVANCE_INVOICE",
+          invoiceNumber: "E-ELO-1",
+          grossAmount: d("381"),
+          currency: "HUF",
+          correctionInvoices: [] as { id: string }[],
+        },
+      },
+      env: { SZAMLAZZ_AGENT_MODE: "stub" },
+    });
+    assert.equal((await issue(service)).status, "ISSUED");
   });
 
   /*
