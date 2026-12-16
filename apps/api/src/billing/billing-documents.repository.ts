@@ -390,6 +390,43 @@ export class BillingDocumentsRepository {
     });
   }
 
+  /**
+   * A VEVŐ ÖSSZES NYITOTT ELŐLEGE, a munkától függetlenül (a sima számla lágy jelzése, barracuda 75116): ugyanaz a nyitottság, mint az
+   * `openAdvanceOf`-é, de a projekt és a hivatkozás nem szűr. Legfeljebb öt, a legrégebbi elöl.
+   */
+  openAdvancesOfCustomer(input: {
+    id: string;
+    customerId: string | null;
+  }): Promise<{ invoiceNumber: string | null; reference: string | null }[]> {
+    if (!input.customerId) return Promise.resolve([]);
+    return this.database.invoice.findMany({
+      where: {
+        ...OWN_ROWS,
+        id: { not: input.id },
+        documentType: "ADVANCE_INVOICE",
+        status: "ISSUED",
+        customerId: input.customerId,
+        correctionInvoices: {
+          none: {
+            OR: [
+              { documentType: "STORNO", status: { in: ["ISSUING", "ISSUED"] } },
+              {
+                documentType: "FINAL_INVOICE",
+                status: { in: ["ISSUING", "ISSUED"] },
+                correctionInvoices: {
+                  none: { documentType: "STORNO", status: "ISSUED" },
+                },
+              },
+            ],
+          },
+        },
+      },
+      orderBy: [{ issueDate: "asc" }, { id: "asc" }],
+      take: 5,
+      select: { invoiceNumber: true, reference: true },
+    });
+  }
+
   async feedTwinCancelled(invoiceNumber: string): Promise<boolean> {
     const twin = await this.database.externalBillingDocument.findFirst({
       where: { documentNumber: invoiceNumber, cancelled: true },

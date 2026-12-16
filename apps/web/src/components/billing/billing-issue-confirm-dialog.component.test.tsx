@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { BillingIssueConfirmDialog } from "./billing-issue-confirm-dialog";
@@ -54,5 +54,71 @@ describe("a számla megerősítő ablaka a vevő adatlapjára visz", () => {
       />,
     );
     expect(screen.queryByRole("link")).toBeNull();
+  });
+});
+
+/*
+  A VEVŐ MÁS NYITOTT ELŐLEGE (barracuda 75116, acrobot 75119): a kolléga hivatkozás nélkül ír sima számlát egy vevőnek, akinek nyitott
+  előlege van. MI PIROSÍT: az ablak nem nevezi meg az előleget; a "Kiállítom" a "másik munka" jelölés nélkül is nyomható; a jelöléssel
+  a megerősítés nem viszi az otherWorkConfirmed-et; előleg nélkül a jelölés megjelenik vagy a megerősítés hordozza.
+*/
+describe("a vevő más nyitott előlege", () => {
+  const summary = {
+    buyerName: "Kitalált Vevő Kft.",
+    buyerAddress: "1011 Budapest, Fő utca 1.",
+    buyerTaxNumber: "12345678-2-42",
+    buyerEuTaxNumber: null,
+    buyerEmail: null,
+    issueDate: "2026-12-16",
+    fulfillmentDate: "2026-12-16",
+    dueDate: "2026-12-24",
+    paymentMethod: "Átutalás",
+    showsPaymentFields: true,
+    dueDateFollowsIssueDate: false,
+    fingerprint: "f".repeat(64),
+  };
+
+  it("names the open advance and lets 'Kiállítom' go only with 'másik munka', sending the mark", () => {
+    const onConfirm = vi.fn();
+    render(
+      <BillingIssueConfirmDialog
+        {...props}
+        onConfirm={onConfirm}
+        summary={{
+          ...summary,
+          openAdvances: [{ invoiceNumber: "E-ELO-9", reference: "AJ-MASIK" }],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("billing-issue-open-advances")).toHaveTextContent(
+      "E-ELO-9 (AJ-MASIK)",
+    );
+    const issue = screen.getByRole("button", { name: "Kiállítom" });
+    expect(issue).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Ez a számla másik munkáról szól" }),
+    );
+    expect(issue).toBeEnabled();
+    fireEvent.click(issue);
+    expect(onConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({ otherWorkConfirmed: true }),
+      false,
+    );
+  });
+
+  it("without an open advance there is no mark and the confirmation carries none", () => {
+    const onConfirm = vi.fn();
+    render(
+      <BillingIssueConfirmDialog
+        {...props}
+        onConfirm={onConfirm}
+        summary={summary}
+      />,
+    );
+    expect(screen.queryByTestId("billing-issue-open-advances")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Kiállítom" }));
+    expect(onConfirm.mock.calls[0]![0]).not.toHaveProperty(
+      "otherWorkConfirmed",
+    );
   });
 });

@@ -405,6 +405,23 @@ describe("a számlázási vázlat tárolása", { skip: gate.mode === "skip" }, (
       null,
     );
     assert.equal(await ask({ id: advance.id, reference: "AJ-L6-0015" }), null);
+    // the soft warning's query: the buyer's open advances for ANY work
+    assert.deepEqual(
+      (
+        await repository.openAdvancesOfCustomer({
+          id: "invoice-l6",
+          customerId,
+        })
+      ).map((a) => a.invoiceNumber),
+      [`${PREFIX}-L6-E`],
+    );
+    assert.deepEqual(
+      await repository.openAdvancesOfCustomer({
+        id: "invoice-l6",
+        customerId: null,
+      }),
+      [],
+    );
 
     // a live final invoice of the advance closes it
     const final = await service.finalFromAdvance(advance.id, user);
@@ -413,6 +430,10 @@ describe("a számlázási vázlat tárolása", { skip: gate.mode === "skip" }, (
       data: { status: "ISSUED", invoiceNumber: `${PREFIX}-L6-V` },
     });
     assert.equal(await ask({ reference: "AJ-L6-0015" }), null);
+    assert.deepEqual(
+      await repository.openAdvancesOfCustomer({ id: "invoice-l6", customerId }),
+      [],
+    );
     // the final invoice stornoed: open again
     await prisma.invoice.create({
       data: {
