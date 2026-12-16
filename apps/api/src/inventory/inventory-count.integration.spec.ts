@@ -1,0 +1,350 @@
+import "reflect-metadata";
+
+import { nincsMaradek } from "../common/takaritas-leltar.js";
+
+import assert from "node:assert/strict";
+import { after, afterEach, before, describe, it } from "node:test";
+
+import ExcelJS from "exceljs";
+import { ConflictException } from "@nestjs/common";
+import { Prisma, prisma } from "@acropora/database";
+
+import { integrationDatabaseGate } from "../common/integration-database.js";
+import { ensureMainWarehouse } from "../common/warehouse.util.js";
+import { postInventoryMovement } from "../common/inventory-movement-writer.js";
+import { InventoryCountRepository } from "./inventory-count.repository.js";
+import { InventoryCountService } from "./inventory-count.service.js";
+import { InventoryCountXlsx } from "./inventory-count-xlsx.js";
+
+/**
+ * A LELTÁR A VALÓDI ADATBÁZISON, AZ INDÍTÁSTÓL A LEZÁRÁSIG (os-leltar-s1, 2026-12-16). A #166 óta minden lezárás elbukott: a mozgásszám
+ * a visszahívás külső, még üres változójából ment, és a Prisma a kötelező mezőt hiányolta. A tároló spec hamis adatbázisa a mozgásszámot
+ * nem tárolta, ezért nem látta. Ez a suite a valódi szolgáltatással megy végig: indítás, XLSX-sablon le, kitöltés, feltöltés, lezárás.
+ *
+ * MI PIROSÍT: a lezárás elbukik (változott tétellel vagy anélkül); a negatív készlet nem a számolt értékre áll (Balázs, 2026-12-16
+ * 17:11 UTC: −1 és 5 számolt darab után 5, a korrekció +6); a második lezárás nem 409; a mozgásnak nincs száma.
+ *
+ * A leltár a fő raktár MINDEN aktív variánsát felveszi, a más suite-okéit is. Ezért minden eset végén a leltár és a mozgásai törlődnek
+ * (a soraik variáns-kapcsolata nem kaszkádol), és a lezárás által idegen variánsoknak létrehozott készletsorok is.
+ */
+const gate = integrationDatabaseGate(process.env);
+const PREFIX = "LELTARINT";
+
+describe(
+  "a leltár a valódi adatbázison",
+  { skip: gate.mode === "skip" },
+  () => {
+    const service = new InventoryCountService(
+      new InventoryCountRepository(),
+      new InventoryCountXlsx(),
+    );
+    let userId = "";
+    let warehouseId = "";
+    let negative = { id: "", sku: "" };
+    let positive = { id: "", sku: "" };
+    let stockItemsBefore = new Set<string>();
+    // the main warehouse is the oldest one (`ensureMainWarehouse`); one this suite had to create must go, or a later suite that
+    // makes its own warehouse finds that one is not the main one (the UNAS order sync suite did, on the CI)
+    let warehouseCreated = false;
+    const countIds: string[] = [];
+
+    async function product(tag: string, onHand: number) {
+      const sku = `${PREFIX}-${tag}-${Date.now()}`;
+      const created = await prisma.product.create({
+        data: {
+          name: `${PREFIX} ${tag}`,
+          catalogAuthority: "ACROPORA",
+          variants: { create: { sku } },
+        },
+        select: { variants: { select: { id: true } } },
+      });
+      const id = created.variants[0]!.id;
+      await prisma.stockItem.create({
+        data: { variantId: id, warehouseId, onHand },
+      });
+      return { id, sku };
+    }
+
+    /** Starts a count; the count's id. */
+    async function startedCount() {
+      const created = await service.createCount(userId);
+      countIds.push(created.id);
+      return created.id;
+    }
+
+    /**
+     * Fills the template (`counted` by SKU, else the line's value at start, read from the database: the sheet's own
+     * expected column is not relied on) and uploads it.
+     */
+    async function upload(id: string, counted: Record<string, number>) {
+      const atStart = new Map(
+        (
+          await prisma.inventoryCountLine.findMany({
+            where: { inventoryCountId: id },
+            select: { expectedQty: true, variant: { select: { sku: true } } },
+          })
+        ).map((line) => [line.variant.sku, line.expectedQty.toNumber()]),
+      );
+      const { buffer } = await service.exportTemplate(id);
+      const book = new ExcelJS.Workbook();
+      await book.xlsx.load(buffer as unknown as ArrayBuffer);
+      book.worksheets[0]!.eachRow((row, n) => {
+        if (n === 1) return;
+        const sku = String(row.getCell(1).value);
+        row.getCell(4).value = counted[sku] ?? atStart.get(sku) ?? 0;
+      });
+      await service.uploadCounts(
+        id,
+        Buffer.from(await book.xlsx.writeBuffer()),
+      );
+    }
+
+    async function countedCount(counted: Record<string, number>) {
+      const id = await startedCount();
+      await upload(id, counted);
+      return id;
+    }
+
+    before(async () => {
+      if (gate.mode === "refuse") throw new Error(gate.reason);
+      userId = (
+        await prisma.user.create({
+          data: {
+            email: `${PREFIX.toLowerCase()}-actor@example.invalid`,
+            displayName: `${PREFIX} aktor`,
+            role: "OWNER",
+          },
+          select: { id: true },
+        })
+      ).id;
+      warehouseCreated = (await prisma.warehouse.count()) === 0;
+      warehouseId = (await ensureMainWarehouse(prisma as never)).id;
+      stockItemsBefore = new Set(
+        (await prisma.stockItem.findMany({ select: { id: true } })).map(
+          (row) => row.id,
+        ),
+      );
+      negative = await product("NEG", -1);
+      positive = await product("POS", 10);
+    });
+
+    afterEach(async () => {
+      // the count's lines and movement lines point at variants without a cascade: they go first, every case
+      // the count's correction, and a sale a case made during the count
+      await prisma.stockMovement.deleteMany({
+        where: {
+          referenceType: { in: ["InventoryCount", "Test"] },
+          referenceId: { in: countIds },
+        },
+      });
+      await prisma.inventoryCount.deleteMany({
+        where: { id: { in: countIds } },
+      });
+    });
+
+    after(async () => {
+      const mine = [negative.id, positive.id].filter(Boolean);
+      await prisma.unasStockSyncOutbox.deleteMany({
+        where: { variantId: { in: mine } },
+      });
+      // the stock rows the close made for other suites' variants (new since the start), and ours
+      const made = (
+        await prisma.stockItem.findMany({
+          select: { id: true, variantId: true },
+        })
+      ).filter(
+        (row) => !stockItemsBefore.has(row.id) || mine.includes(row.variantId),
+      );
+      await prisma.unasStockSyncOutbox.deleteMany({
+        where: { variantId: { in: made.map((row) => row.variantId) } },
+      });
+      await prisma.stockItem.deleteMany({
+        where: { id: { in: made.map((row) => row.id) } },
+      });
+      await prisma.product.deleteMany({
+        where: { name: { startsWith: PREFIX } },
+      });
+      await prisma.user.deleteMany({
+        where: { email: { startsWith: PREFIX.toLowerCase() } },
+      });
+      if (warehouseCreated)
+        await prisma.warehouse.deleteMany({ where: { id: warehouseId } });
+      nincsMaradek([
+        {
+          nev: "a suite által létrehozott fő raktár bent maradt",
+          darab: warehouseCreated
+            ? await prisma.warehouse.count({ where: { id: warehouseId } })
+            : 0,
+        },
+        {
+          nev: "a suite leltárai bent maradtak",
+          darab: await prisma.inventoryCount.count({
+            where: { id: { in: countIds } },
+          }),
+        },
+        {
+          nev: "a suite termékei bent maradtak",
+          darab: await prisma.product.count({
+            where: { name: { startsWith: PREFIX } },
+          }),
+        },
+        {
+          nev: "a suite felhasználói bent maradtak",
+          darab: await prisma.user.count({
+            where: { email: { startsWith: PREFIX.toLowerCase() } },
+          }),
+        },
+      ]);
+    });
+
+    it("closes with a changed line: the negative stock stands at the counted value (+6), the movement has its number, a second close is 409", async () => {
+      const id = await countedCount({ [negative.sku]: 5 });
+      await service.applyCorrection(id, userId);
+
+      const stock = await prisma.stockItem.findMany({
+        where: {
+          variantId: { in: [negative.id, positive.id] },
+          locationId: null,
+          lotId: null,
+        },
+        select: { variantId: true, onHand: true },
+      });
+      const onHand = new Map(
+        stock.map((row) => [row.variantId, row.onHand.toString()]),
+      );
+      assert.equal(new Prisma.Decimal(onHand.get(negative.id)!).toNumber(), 5);
+      assert.equal(new Prisma.Decimal(onHand.get(positive.id)!).toNumber(), 10);
+
+      const movement = await prisma.stockMovement.findFirstOrThrow({
+        where: { referenceType: "InventoryCount", referenceId: id },
+        select: {
+          movementNumber: true,
+          lines: { select: { variantId: true, quantity: true } },
+        },
+      });
+      assert.match(movement.movementNumber, /^KORR-/);
+      assert.deepEqual(
+        movement.lines.map((line) => [
+          line.variantId,
+          line.quantity.toNumber(),
+        ]),
+        [[negative.id, 6]],
+      );
+      assert.equal(
+        (await prisma.inventoryCount.findUniqueOrThrow({ where: { id } }))
+          .status,
+        "CORRECTED",
+      );
+
+      await assert.rejects(
+        service.applyCorrection(id, userId),
+        (error: unknown) => error instanceof ConflictException,
+      );
+    });
+
+    it("closes with nothing changed: the count is corrected and its movement has a number", async () => {
+      // independent of the case above: our negative variant stands at 5 whatever that case left (a count cannot be negative)
+      await prisma.stockItem.updateMany({
+        where: { variantId: negative.id },
+        data: { onHand: 5 },
+      });
+      const id = await countedCount({});
+      await service.applyCorrection(id, userId);
+      const movement = await prisma.stockMovement.findFirstOrThrow({
+        where: { referenceType: "InventoryCount", referenceId: id },
+        select: { movementNumber: true },
+      });
+      assert.match(movement.movementNumber, /^KORR-/);
+      assert.equal(
+        (await prisma.inventoryCount.findUniqueOrThrow({ where: { id } }))
+          .status,
+        "CORRECTED",
+      );
+    });
+
+    /*
+      KÉT EGYSZERRE INDULÓ LEZÁRÁS (dupla kattintás, két ember): az abszolút lezárás után a második hívásnak nincs eltérése, ezért
+      a mozgás kulcsa önmagában nem fogná meg. A párhuzamos párt a Serializable elkülönítés is megfogja, a később érkező második
+      hívást (a szolgáltatás őrén túl, közvetlenül a tárolón) csak a tranzakción belüli állapot-őr. MI PIROSÍT: mindkettő sikeres,
+      a később érkező hívás nem bukik, vagy egynél több korrekciós mozgás keletkezik.
+    */
+    it("two closes at once, and one more after: exactly one succeeds, and one correction movement is posted", async () => {
+      await prisma.stockItem.updateMany({
+        where: { variantId: negative.id },
+        data: { onHand: -1 },
+      });
+      const id = await countedCount({ [negative.sku]: 5 });
+      const repository = new InventoryCountRepository();
+      const outcomes = await Promise.allSettled([
+        repository.applyCorrection(id, userId),
+        repository.applyCorrection(id, userId),
+      ]);
+      assert.equal(
+        outcomes.filter((outcome) => outcome.status === "fulfilled").length,
+        1,
+      );
+      await assert.rejects(
+        repository.applyCorrection(id, userId),
+        (error: unknown) => error instanceof ConflictException,
+      );
+      assert.equal(
+        await prisma.stockMovement.count({
+          where: { referenceType: "InventoryCount", referenceId: id },
+        }),
+        1,
+      );
+      const stock = await prisma.stockItem.findFirstOrThrow({
+        where: { variantId: negative.id, locationId: null, lotId: null },
+        select: { onHand: true },
+      });
+      assert.equal(stock.onHand.toNumber(), 5);
+    });
+
+    /*
+      A LEZÁRÁS ABSZOLÚT (Balázs, 2026-12-16 17:40 UTC): a leltár indítása után eladnak egyet, a polcon már a maradékot számolják.
+      MI PIROSÍT: a korrekció az indításkori pillanatképhez mér, és az eladás kétszer vonódik le (10 -> 9 eladva, 9 számolva -> 8).
+    */
+    it("a sale after the start is not deducted twice: the stock ends at the counted value, and the line shows the stock at close", async () => {
+      await prisma.stockItem.updateMany({
+        where: { variantId: positive.id },
+        data: { onHand: 10 },
+      });
+      const id = await startedCount();
+      // the sale during the count, through the shared writer as every sale goes
+      await prisma.$transaction((transaction) =>
+        postInventoryMovement(transaction, {
+          idempotencyKey: `${PREFIX}-SALE-${Date.now()}`,
+          movementNumber: `${PREFIX}-SALE-${Date.now()}`,
+          type: "SALE",
+          warehouseId,
+          referenceType: "Test",
+          referenceId: id,
+          performedById: userId,
+          sourceProcess: "POS_SALE",
+          lines: [
+            {
+              variantId: positive.id,
+              sku: positive.sku,
+              unit: "db",
+              quantityDelta: new Prisma.Decimal(-1),
+              syncToUnas: false,
+            },
+          ],
+        }),
+      );
+      await upload(id, { [positive.sku]: 9 });
+      await service.applyCorrection(id, userId);
+
+      const stock = await prisma.stockItem.findFirstOrThrow({
+        where: { variantId: positive.id, locationId: null, lotId: null },
+        select: { onHand: true },
+      });
+      assert.equal(stock.onHand.toNumber(), 9);
+      const line = await prisma.inventoryCountLine.findFirstOrThrow({
+        where: { inventoryCountId: id, variantId: positive.id },
+        select: { expectedQty: true },
+      });
+      assert.equal(line.expectedQty.toNumber(), 9);
+    });
+  },
+);
