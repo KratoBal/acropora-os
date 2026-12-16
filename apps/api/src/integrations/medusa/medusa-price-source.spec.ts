@@ -8,6 +8,7 @@ import {
   isSaleActive,
   resolvePriceSource,
   type MirrorPriceRow,
+  mirrorSalesProjected,
 } from "./medusa-price-source.js";
 
 /**
@@ -274,6 +275,55 @@ describe("az aktív akció ára megy ki", () => {
 
     assert.equal(d.ok, true);
     assert.equal(d.ok ? d.price.sellingGrossPrice?.toString() : null, "3500");
+  });
+
+  /*
+    AZ UNAS TUKOR AKCIOJA NEM MEGY A BOLTBA (Balazs, 2026-12-16 08:14 UTC: az uj shopban minden akcio lekerul; az elesites utan havi akcio-menetrend, OS akcio).
+    MI PIROSIT: ha a `projectMirrorSale: false` mellett az akcios ar kimegy; ha a listaar helyett mas ar megy; ha a SAJAT akcio is elmarad; ha a
+    kapcsolo nelkul (alap) a hivo mas, a regi viselkedest kapja; ha a kapcsolo nem pontosan `true`-ra all.
+  */
+  it("projectMirrorSale false: a tukor akcios ara NEM megy ki, a listaar igen, forrasa a tukor", () => {
+    const d = resolvePriceSource({
+      authority: "UNAS",
+      mirror: tukor({ saleGrossPrice: forint("3500") }),
+      own: nincsSajat,
+      ownSale: null,
+      variantSurcharge: null,
+      now: most,
+      projectMirrorSale: false,
+    });
+    assert.equal(d.ok && d.source, "mirror");
+    assert.equal(
+      d.ok ? d.price.sellingGrossPrice?.toString() : null,
+      d.ok ? tukor({}).grossPrice?.toString() : null,
+    );
+    assert.equal(d.ok ? d.sale : "x", null);
+  });
+
+  it("alapbol (nincs megadva) a regi viselkedes: az akcios ar megy ki", () => {
+    const d = resolvePriceSource({
+      authority: "UNAS",
+      mirror: tukor({ saleGrossPrice: forint("3500") }),
+      own: nincsSajat,
+      ownSale: null,
+      variantSurcharge: null,
+      now: most,
+    });
+    assert.equal(d.ok && d.source, "mirror-sale");
+  });
+
+  it("a kapcsolo csak a pontos `true` ertekre ven be", () => {
+    assert.equal(mirrorSalesProjected({}), false);
+    for (const v of ["1", "TRUE", "yes", "", " true"])
+      assert.equal(
+        mirrorSalesProjected({ MEDUSA_PROJECT_UNAS_SALES: v }),
+        false,
+        v,
+      );
+    assert.equal(
+      mirrorSalesProjected({ MEDUSA_PROJECT_UNAS_SALES: "true" }),
+      true,
+    );
   });
 
   it("az akciós ág a FORRÁSÁT is megnevezi, nem listaárnak látszik", () => {

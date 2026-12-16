@@ -335,6 +335,30 @@ describe("lowestPriceForVariant", () => {
 });
 
 describe("currentReductionStart", () => {
+  it("with the mirror's reductions switched off: no reduction from the mirror, the own sale still counts", () => {
+    const rows = [
+      row({ observedAt: day(0), grossPrice: D(1500) }),
+      row({
+        observedAt: day(38),
+        grossPrice: D(1500),
+        saleGrossPrice: D(1000),
+      }),
+    ];
+    assert.equal(currentReductionStart(rows, "v1", null, NOW, false), null);
+    // the same rows, default: the mirror reduction runs
+    assert.notEqual(currentReductionStart(rows, "v1", null, NOW), null);
+    // an own sale that runs now is the reduction whatever the switch says
+    const own = {
+      sellingSaleGrossPrice: D(900),
+      sellingSaleStartsAt: day(30),
+      sellingSaleEndsAt: day(60),
+    };
+    assert.equal(
+      currentReductionStart(rows, "v1", own as never, NOW, false)?.getTime(),
+      day(30).getTime(),
+    );
+  });
+
   const sale = (n: number, price: string | null) =>
     row({
       observedAt: day(n),
