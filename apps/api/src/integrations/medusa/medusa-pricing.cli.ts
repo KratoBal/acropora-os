@@ -4,6 +4,7 @@ import { prisma, type Prisma as PrismaTypes } from "@acropora/database";
 import { isKnownCatalogAuthority } from "./medusa-publication.policy.js";
 import {
   describePriceSource,
+  mirrorSalesProjected,
   resolvePriceSource,
   type PriceOwner,
   type ResolvedSale,
@@ -276,6 +277,8 @@ export async function resolvePricingTargets(
       ownSale: variant,
       variantSurcharge: variant.unasVariantExtraGrossPrice,
       now,
+      // az UNAS tukor akcioja nem megy a boltba (Balazs, 2026-12-16), kapcsolo nelkul
+      projectMirrorSale: mirrorSalesProjected(process.env),
     });
 
     if (!decision.ok) {

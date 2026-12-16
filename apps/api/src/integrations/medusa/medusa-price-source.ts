@@ -148,6 +148,13 @@ export function resolvePriceSource(input: {
   variantSurcharge: Prisma.Decimal | null;
   /** A „most", kívülről. Az akció aktivitása időfüggő, tehát mérhetőnek kell lennie. */
   now: Date;
+  /**
+   * AZ UNAS TUKOR AKCIOJAT A BOLTBA VETITJUK-E. Alapbol IGEN (a regi viselkedes: a tobbi hivo, az ajanlat, a termekadat-nezet es a
+   * POS a tukor akciojat latja); a boltba vetito hivo a `mirrorSalesProjected(env)` erteket adja. NEM: a tukor akcios ara nem megy ki,
+   * a termek a LISTAARON all (Balazs, 2026-12-16 08:14 UTC: az uj shopban minden akcio lekerul, az elesites utan havi akcio-menetrend
+   * jon, OS akcio). A SAJAT (OS) akcio ettol fuggetlenul kimegy.
+   */
+  projectMirrorSale?: boolean;
 }): PriceSourceDecision {
   const refuse = (
     reason: PriceSourceRefusal,
@@ -220,7 +227,10 @@ export function resolvePriceSource(input: {
         "nincs tükör-sor. Előbb a UNAS import fusson le erre a termékre.",
     );
 
-  if (isSaleActive(input.mirror, input.now))
+  if (
+    input.projectMirrorSale !== false &&
+    isSaleActive(input.mirror, input.now)
+  )
     /**
      * A FUTO AKCIO ARA MEGY KI, NEM A LISTAAR -- ES EZ MEGHOZOTT DONTES.
      *
@@ -348,6 +358,15 @@ export function addSurcharge(
   if (surcharge === null) return base;
   return base.plus(surcharge);
 }
+
+/**
+ * A UNAS TUKOR AKCIOJA A BOLTBA MEGY-E (`MEDUSA_PROJECT_UNAS_SALES`, EXACTLY `true`; alapbol KI). Balazs, 2026-12-16 08:14 UTC: az uj shopban
+ * minden akcio lekerul, az elesites utan havi akcio-menetrend jon (OS akcio); a regi dontes ("viszi az akciokat", 2026-09-04) ezzel
+ * lezarult. A kapcsolo azert van, hogy a visszaallitas egy beallitas legyen, ne uj kod.
+ */
+export const mirrorSalesProjected = (
+  env: Record<string, string | undefined>,
+): boolean => env.MEDUSA_PROJECT_UNAS_SALES === "true";
 
 /**
  * FUT-E MOST AKCIÓ A TÜKÖRBEN.

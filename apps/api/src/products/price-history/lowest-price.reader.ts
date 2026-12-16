@@ -92,9 +92,17 @@ export async function lowestPriceBeforeCurrentReduction(
   database: LowestPriceDatabase,
   variantId: string,
   now: Date,
+  /** lasd `currentReductionStart`: `false`, ha az UNAS tukor akcioja nem megy a boltba */
+  mirrorReductions: boolean = true,
 ): Promise<LowestPrice | null> {
   const read = await readSeries(database, variantId);
   if (!read) return null;
-  const start = currentReductionStart(read.rows, variantId, read.ownSale, now);
+  const start = currentReductionStart(
+    read.rows,
+    variantId,
+    read.ownSale,
+    now,
+    mirrorReductions,
+  );
   return start ? lowestPriceInWindow(read.series, start) : null;
 }

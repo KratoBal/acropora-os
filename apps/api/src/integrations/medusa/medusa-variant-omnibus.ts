@@ -1,4 +1,5 @@
 import { MEDUSA_CURRENCY_CODE } from "./medusa-pricing.policy.js";
+import { mirrorSalesProjected } from "./medusa-price-source.js";
 import type { LowestPrice } from "../../products/price-history/lowest-price.js";
 import {
   lowestPriceBeforeCurrentReduction,
@@ -172,6 +173,8 @@ export async function omnibusInputsFor(
         database,
         variant.id,
         now,
+        // a tukor akcioja nem megy a boltba: nincs futo csokkentes, a kulcs torlodik (Balazs, 2026-12-16)
+        mirrorSalesProjected(env),
       );
       return {
         sku: variant.sku,

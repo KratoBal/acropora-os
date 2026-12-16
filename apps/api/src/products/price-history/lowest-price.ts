@@ -216,9 +216,15 @@ export function currentReductionStart(
   variantId: string,
   ownSale: OwnSaleRow | null,
   now: Date,
+  /**
+   * A UNAS tukor akcioja csokkentesnek szamit-e. `false`, ha a bolt nem kapja meg (`MEDUSA_PROJECT_UNAS_SALES` nincs bekapcsolva): a bolt a listaron
+   * arul, nincs futo csokkentes, tehat nincs hivatkozasi ar sem (a kulcs torlodik). Alapbol igen (a regi viselkedes).
+   */
+  mirrorReductions: boolean = true,
 ): Date | null {
   if (ownSale && isOwnSaleActive(ownSale, now))
     return ownSale.sellingSaleStartsAt;
+  if (!mirrorReductions) return null;
   if (rows.some((row) => row.variantId === variantId)) return null;
   const mirror = rows.filter((row) => row.variantId === null).sort(byTime);
   const last = mirror[mirror.length - 1];
