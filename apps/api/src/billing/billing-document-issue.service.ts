@@ -531,13 +531,14 @@ export class BillingDocumentIssueService {
             vatAmount: String(response.grossTotal - response.netTotal),
             grossAmount: String(response.grossTotal),
           }
-        : input.totals;
+        : input.sentTotals;
+    // végszámlán a számított végösszeg a levonás UTÁNI (`sentTotals`): a Számlázz.hu is azt mondja a bizonylat végösszegének
     if (
-      Number(totals.grossAmount) !== Number(input.totals.grossAmount) ||
-      Number(totals.netAmount) !== Number(input.totals.netAmount)
+      Number(totals.grossAmount) !== Number(input.sentTotals.grossAmount) ||
+      Number(totals.netAmount) !== Number(input.sentTotals.netAmount)
     )
       this.logger.warn(
-        `A(z) ${response.invoiceNumber} végösszege eltér a számítottól (Számlázz.hu ${totals.netAmount}/${totals.grossAmount}, számított ${input.totals.netAmount}/${input.totals.grossAmount}).`,
+        `A(z) ${response.invoiceNumber} végösszege eltér a számítottól (Számlázz.hu ${totals.netAmount}/${totals.grossAmount}, számított ${input.sentTotals.netAmount}/${input.sentTotals.grossAmount}).`,
       );
 
     const delivery = billingEmailDelivery(
