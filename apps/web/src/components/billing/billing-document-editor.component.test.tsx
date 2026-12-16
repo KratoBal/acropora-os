@@ -335,6 +335,32 @@ describe("BillingDocumentEditor", () => {
   });
 
   /*
+    A TÍPUSVÁLTÁS ÜRES VEVŐVEL (éles hiba, Balázs 2026-12-16 08:37 UTC): az új számlán, partner és tétel nélkül, Átutalás,
+    HUF, E-számla mellett a Díjbekérőre váltás az egész lapot összeomlasztotta. A típus a kiküldési levél változóit
+    cseréli, a levél szerkesztője ettől újra létrejön, és a régi, megsemmisített példányt olvasta (`packages/ui`
+    rich-text-editor). MI PIROSÍT: ha bármelyik új bizonylaton választható váltás (oda és vissza) dob, vagy a lap nem a választott típus címét mutatja.
+  */
+  it.each([
+    ["Díjbekérő", "Új díjbekérő"],
+    ["Előlegszámla", "Új előlegszámla"],
+    ["Szállítólevél", "Új szállítólevél"],
+  ])(
+    "switching an empty new invoice to %s and back keeps the page (no customer, no line)",
+    (tipus, cim) => {
+      render(<BillingDocumentEditor />);
+      expect(radio("E-számla")).toBeChecked();
+      fireEvent.click(radio(tipus));
+      expect(
+        screen.getByRole("heading", { level: 1, name: cim }),
+      ).toBeInTheDocument();
+      fireEvent.click(radio("Számla"));
+      expect(
+        screen.getByRole("heading", { level: 1, name: "Új számla" }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  /*
     A TÍPUS VÁLTÁSA (brief 23-26., 35. pont). MI PIROSÍT: ha a cím, az
     összesítő vagy a gomb nem követi a típust; ha a szállítólevélen maradna
     formátum- vagy fizetési mező; ha a visszaváltás elvesztené a kitöltött
