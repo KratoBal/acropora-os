@@ -218,6 +218,9 @@ export async function insertBillingDraft(
     });
 }
 
+/** The open-advances query's safety cap (`openAdvancesOfCustomer`); the window names `OPEN_ADVANCES_SHOWN` of them. */
+export const OPEN_ADVANCES_QUERY_LIMIT = 100;
+
 @Injectable()
 export class BillingDocumentsRepository {
   private readonly database = prisma;
@@ -392,7 +395,9 @@ export class BillingDocumentsRepository {
 
   /**
    * A VEVŐ ÖSSZES NYITOTT ELŐLEGE, a munkától függetlenül (a sima számla lágy jelzése, barracuda 75116): ugyanaz a nyitottság, mint az
-   * `openAdvanceOf`-é, de a projekt és a hivatkozás nem szűr. Legfeljebb öt, a legrégebbi elöl.
+   * `openAdvanceOf`-é, de a projekt és a hivatkozás nem szűr. A LEGÚJABB ELÖL, és nem öt (barracuda kapu 6.2, acrobot 75249): az
+   * ablak az első ötöt nevezi meg, a többit számmal mondja; a Számlázz.hu-n sztornózottakat a hívó szűri ki, ezért a vágás nála van.
+   * A felső korlát csak a lekérdezés védelme.
    */
   openAdvancesOfCustomer(input: {
     id: string;
@@ -421,8 +426,8 @@ export class BillingDocumentsRepository {
           },
         },
       },
-      orderBy: [{ issueDate: "asc" }, { id: "asc" }],
-      take: 5,
+      orderBy: [{ issueDate: "desc" }, { id: "desc" }],
+      take: OPEN_ADVANCES_QUERY_LIMIT,
       select: { invoiceNumber: true, reference: true },
     });
   }

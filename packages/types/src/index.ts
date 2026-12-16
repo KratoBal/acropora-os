@@ -2780,6 +2780,7 @@ export type {
 export {
   checkBillingIssueDates,
   isCardPayment,
+  OPEN_ADVANCES_SHOWN,
   proposedIssueDueDate,
 } from "./billing-issue-summary.js";
 export type {

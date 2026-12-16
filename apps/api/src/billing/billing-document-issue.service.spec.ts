@@ -142,6 +142,8 @@ function setup(
     paymentDueDays?: number | null;
     partnerHint?: { partnerName: string; taxNumber: string } | null;
     feedCancelled?: boolean;
+    /** These invoice numbers only are stornoed on Számlázz.hu (`feedTwinCancelled`). */
+    feedCancelledNumbers?: string[];
     /** An issued advance of the same work with no live final invoice (`openAdvanceOf`, L6); absent: none. */
     openAdvance?: {
       invoiceNumber: string | null;
@@ -236,8 +238,9 @@ function setup(
       calls.openAdvanceFor.push(input);
       return options.openAdvance ?? null;
     },
-    feedTwinCancelled: async () =>
+    feedTwinCancelled: async (invoiceNumber: string) =>
       (options.feedCancelled ?? false) ||
+      (options.feedCancelledNumbers ?? []).includes(invoiceNumber) ||
       (options.stornoAfterClaim === "FEED" && calls.claim > 0),
     stornoStarted: async () =>
       options.stornoAfterClaim === "OS" && calls.claim > 0,
@@ -1420,6 +1423,32 @@ describe("the invoice confirmation (card 7ba97e0d)", () => {
       (await feed.service.summary("doc-1", NOW)).openAdvances,
       undefined,
     );
+  });
+
+  /*
+    SOK NYITOTT ELŐLEG (barracuda kapu 6.2, acrobot 75249): az ablak legfeljebb ötöt nevezett meg, a LEGRÉGEBBIEKET, és nem mondta, hogy
+    van még. MI PIROSÍT: nem az első öt (a tároló a legújabbat adja elöl) áll a listán; a Számlázz.hu-n sztornózott elfoglal egy helyet;
+    a többi száma hiányzik vagy rossz; öt vagy kevesebb előlegnél megjelenik a szám.
+  */
+  it("SOFT: many open advances: the newest five named, a stornoed one skipped, the rest counted", async () => {
+    const advances = Array.from({ length: 8 }, (_, index) => ({
+      invoiceNumber: `E-ELO-${8 - index}`,
+      reference: null,
+    }));
+    const many = setup({
+      customerAdvances: advances,
+      feedCancelledNumbers: ["E-ELO-6"],
+    });
+    const summary = await many.service.summary("doc-1", NOW);
+    assert.deepEqual(
+      summary.openAdvances?.map((advance) => advance.invoiceNumber),
+      ["E-ELO-8", "E-ELO-7", "E-ELO-5", "E-ELO-4", "E-ELO-3"],
+    );
+    assert.equal(summary.openAdvancesMore, 2);
+    const five = setup({ customerAdvances: advances.slice(0, 5) });
+    const fewer = await five.service.summary("doc-1", NOW);
+    assert.equal(fewer.openAdvances?.length, 5);
+    assert.equal(fewer.openAdvancesMore, undefined);
   });
 
   it("the confirmed dates go into the invoice and the stored document; an earlier issue day is stored at its noon", async () => {
