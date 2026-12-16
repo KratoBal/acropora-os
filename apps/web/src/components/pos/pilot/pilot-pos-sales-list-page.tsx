@@ -157,7 +157,9 @@ export function PilotPosSalesListPage({
     );
   }
 
-  const pagination = data?.pagination;
+  // a kezdő nap a záró nap UTÁN (a beírt nap a mezők min/max-át megkerülheti): ilyenkor nincs lekérdezés, és a lista nem üres csendben
+  const reversed = isCalendarDay(from) && isCalendarDay(to) && from > to;
+  const pagination = reversed ? undefined : data?.pagination;
   const totalPages = pagination?.totalPages ?? 1;
 
   return (
@@ -231,7 +233,15 @@ export function PilotPosSalesListPage({
               ) : undefined
             }
           />
-          {error ? (
+          {reversed ? (
+            <div className="p-5">
+              <Alert
+                variant="danger"
+                title="A kezdő nap a záró nap után van"
+                description="Válassz olyan időszakot, ahol a kezdő nap nem későbbi a záró napnál."
+              />
+            </div>
+          ) : error ? (
             <div className="p-5">
               <Alert
                 variant="danger"

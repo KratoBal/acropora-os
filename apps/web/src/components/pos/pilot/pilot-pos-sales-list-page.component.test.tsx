@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
   PosSaleListItem,
@@ -178,6 +178,25 @@ describe("PilotPosSalesListPage", () => {
     const hours =
       (Date.parse(q.createdTo) - Date.parse(q.createdFrom)) / 3_600_000;
     expect([23, 24, 25]).toContain(hours);
+  });
+
+  it("says so, without asking the server, when the start day is after the end day", async () => {
+    api.listSales.mockResolvedValue(answer([sale()]));
+    render(
+      <PilotPosSalesListPage initialFrom="2026-12-14" initialTo="2026-12-15" />,
+    );
+    expect(await screen.findByText("POS-0001")).toBeInTheDocument();
+    const calls = api.listSales.mock.calls.length;
+    // a nap-mező a tartományon kívüli, teljes napot is kiadja (a hívó írja rá az üzenetét): a KEZDŐ mező az első szöveges
+    fireEvent.change(screen.getAllByPlaceholderText("ÉÉÉÉ. HH. NN.")[0]!, {
+      target: { value: "2026. 12. 20." },
+    });
+    expect(
+      await screen.findByText("A kezdő nap a záró nap után van"),
+    ).toBeInTheDocument();
+    // sem a régi lista, sem új lekérdezés
+    expect(screen.queryByText("POS-0001")).not.toBeInTheDocument();
+    expect(api.listSales.mock.calls.length).toBe(calls);
   });
 
   it("shows no list without the orders.view permission", () => {
