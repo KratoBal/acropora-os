@@ -28,6 +28,17 @@ import type {
   BillingDocumentsRepository,
 } from "./billing-documents.repository.js";
 
+/** The advance invoice's own issued line (2026-12-16): the final invoice deducts it rate by rate (`advanceDeductionLines`). */
+const advanceLines = (net: string, rate = "27") => [
+  {
+    kind: "ITEM",
+    quantity: new Prisma.Decimal("1"),
+    unitNet: new Prisma.Decimal(net),
+    netAmount: new Prisma.Decimal(net),
+    vatRatePercent: new Prisma.Decimal(rate),
+  },
+];
+
 /**
  * A KIÁLLÍTÁS SZOLGÁLTATÁSA, HAMIS SZÁMLÁZZ.HU-VAL. A feltételes foglalást és a
  * sorok visszaírását a valódi adatbázis méri (integrációs spec); ez azt, hogy a
@@ -408,7 +419,11 @@ describe("BillingDocumentIssueService", () => {
         referencedInvoiceId: "adv-1",
         referencedInvoice: {
           id: "adv-1",
+          documentType: "ADVANCE_INVOICE",
           invoiceNumber: "E-ADV-1",
+          grossAmount: d("381"),
+          currency: "HUF",
+          lines: advanceLines("300"),
           correctionInvoices: [],
         },
       },
@@ -580,6 +595,7 @@ describe("BillingDocumentIssueService", () => {
       documentType: "ADVANCE_INVOICE",
       invoiceNumber: "E-ELO-1",
       grossAmount: d("270"),
+      lines: advanceLines("212.6"),
       currency: "HUF",
       correctionInvoices: [],
     },
@@ -823,6 +839,7 @@ describe("BillingDocumentIssueService", () => {
       documentType: "ADVANCE_INVOICE",
       invoiceNumber: "E-ELO-1",
       grossAmount: d("381"),
+      lines: advanceLines("300"),
       currency: "HUF",
       correctionInvoices: [] as { id: string }[],
     };
@@ -853,6 +870,7 @@ describe("BillingDocumentIssueService", () => {
       documentType: "ADVANCE_INVOICE",
       invoiceNumber: "E-ELO-1",
       grossAmount: d("381"),
+      lines: advanceLines("300"),
       currency: "HUF",
       correctionInvoices: [] as { id: string }[],
     };

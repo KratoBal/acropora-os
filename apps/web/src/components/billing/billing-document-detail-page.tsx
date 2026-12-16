@@ -894,7 +894,7 @@ function FinalInvoiceBar({
       title="Végszámla"
       description={
         error ??
-        "A végszámla a teljes ellenértékről szól; ezt az előleget a Számlázz.hu vonja le rajta."
+        "A végszámla a teljes ellenértékről szól; ezt az előleget kiállításkor egy levonó sor vonja le rajta."
       }
       action={
         <PilotButton size="action" disabled={busy} onClick={onCreate}>

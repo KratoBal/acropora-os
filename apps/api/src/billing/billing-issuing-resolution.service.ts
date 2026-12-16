@@ -277,7 +277,8 @@ export class BillingIssuingResolutionService {
       issueDate: new Date(`${found.issueDate}T00:00:00.000Z`),
       buyer: built.buyer,
       lines: built.lines,
-      totals: built.totals,
+      // the invoice's own total, as Számlázz.hu holds it: on a final invoice with the advance deducted (`sentTotals`)
+      totals: built.sentTotals,
       emailStatus: delivery === "REQUIRED" ? "PENDING" : "NOT_REQUIRED",
       auditMetadata: metadata,
     });
@@ -486,7 +487,7 @@ export class BillingIssuingResolutionService {
       knownNumber: classified.knownNumber,
       ageMinutes,
       documentType,
-      computedGross: built.totals.grossAmount,
+      computedGross: built.sentTotals.grossAmount,
       lookup,
       controlProven,
     });

@@ -386,9 +386,11 @@ export class BillingDocumentsService {
    * ELŐLEGSZÁMLÁBÓL VÉGSZÁMLA (számlázási brief, 3. pont; Balázs 2026-10-12
    * 09:44 UTC „Mehet”). Egy KIÁLLÍTOTT előlegszámlából kitöltött végszámla-
    * vázlat, az előleghez kötve (`referencedInvoiceId`). A kiállítás ebből
-   * küldi a `vegszamla` jelzőt és az `elolegSzamlaszam`-ot: az előleg
-   * levonását a Számlázz.hu teszi a bizonylatra, ezért itt NINCS negatív
-   * előleg-sor, és az előleg ÁFÁ-ja egyszer jelenik meg.
+   * küldi a `vegszamla` jelzőt és az `elolegSzamlaszam`-ot, és KULCSONKÉNT EGY
+   * NEGATÍV LEVONÓ SORT az előleg saját összegével (`advanceDeductionLines`,
+   * 2026-12-16): a Számlázz.hu ezek mellett magától NEM von le (az első éles
+   * végszámla, E-CRPR-2026-37, a teljes összeget kérte). A vázlat tételei
+   * ezért itt is a teljes ellenérték, a levonó sor csak a kiállításkor jön.
    *
    * A tételek a TELJES ellenérték: ha az előleg díjbekérőből készült, a
    * díjbekérő tételei. Díjbekérő nélkül ÜRESEN indul: egy kézi előleg tétele
@@ -397,9 +399,12 @@ export class BillingDocumentsService {
    * teljes tételeket. A vevő, a pénznem, a fizetési mód, a formátum, a
    * hivatkozás és a forrás az előlegé.
    *
-   * Előlegenként EGY, ahogy a Számlázz.hu is egy végszámlát enged egy
+   * Előlegenként EGY ÉLŐ, ahogy a Számlázz.hu is egy végszámlát enged egy
    * előleghez (docs.szamlazz.hu, bizonylattípusok): az azonosító az előlegből
-   * képződik, a második kattintás ugyanazt a vázlatot kapja.
+   * képződik, a második kattintás ugyanazt a vázlatot kapja. EGY SZTORNÓZOTT
+   * VÉGSZÁMLA HELYÉRE ÚJ KÉSZÜLHET (acrobot 75022, barracuda N4; az
+   * E-CRPR-2026-37 helyreállítása): a következő szabad azonosítón
+   * (`<előleg>-vegszamla-2`, `-3`, ...), az előleg ugyanaz.
    */
   async finalFromAdvance(
     advanceId: string,
@@ -432,16 +437,17 @@ export class BillingDocumentsService {
       throw new ConflictException(
         `A(z) ${advance.invoiceNumber} előlegszámlát sztornózták, ezért nem készülhet belőle végszámla.`,
       );
-    const id = finalIdFor(advanceId);
-    const existing = await this.repository.find(id);
-    if (existing) {
-      // a sztornózott végszámla helyére ugyanebből az előlegből nem készül új
-      // (előlegenként egy), és ezt kimondjuk (a #1670 mintája)
-      if (stornoed(existing))
-        throw new ConflictException(
-          `Ennek az előlegszámlának a végszámláját (${existing.invoiceNumber ?? existing.id}) sztornózták; ugyanebből az előlegből új végszámla nem készül.`,
-        );
-      return this.detail(id);
+    // az első nem sztornózott végszámla (vázlat vagy kiállított) visszajön; a sztornózottak után a következő szabad azonosító
+    let id = finalIdFor(advanceId);
+    for (let next = 2; ; next += 1) {
+      const existing = await this.repository.find(id);
+      if (!existing) break;
+      const cancelled =
+        stornoed(existing) ||
+        (existing.invoiceNumber !== null &&
+          (await this.repository.feedTwinCancelled(existing.invoiceNumber)));
+      if (!cancelled) return this.detail(id);
+      id = `${finalIdFor(advanceId)}-${next}`;
     }
     const proforma = advance.proformaInvoiceId
       ? await this.repository.find(advance.proformaInvoiceId)

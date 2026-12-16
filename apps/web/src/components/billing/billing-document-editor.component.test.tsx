@@ -2140,9 +2140,9 @@ describe("BillingDocumentEditor", () => {
   /*
     A VÉGSZÁMLA-VÁZLAT (számlázási brief, 3. pont, #1672). MI PIROSÍT: a
     kezelő nem látja, hogy a tételek a teljes ellenérték, és melyik előleget
-    vonja le a Számlázz.hu; vagy egy rendes számlán is ezt látja.
+    vonja le egy levonó sor (és mi a fizetendő); vagy egy rendes számlán is ezt látja.
   */
-  it("a final invoice's draft says the items are the full price, and which advance Számlázz.hu deducts", async () => {
+  it("a final invoice's draft says the items are the full price, which advance its deduction line takes off, and what is left to pay", async () => {
     api.detail.mockReset().mockResolvedValue({
       ...detailFrom(
         {
@@ -2163,7 +2163,7 @@ describe("BillingDocumentEditor", () => {
     render(<BillingDocumentEditor documentId="fin-1" />);
     expect(
       await screen.findByText(
-        /A tételek a TELJES ellenérték.*E-ELO-1 előleget \(bruttó 38\s100.*\) a Számlázz\.hu vonja le/,
+        /A tételek a TELJES ellenérték.*E-ELO-1 előleget \(bruttó 38\s100.*\) kiállításkor egy levonó sor vonja le.*a fizetendő a tételek összege mínusz az előleg/,
       ),
     ).toBeInTheDocument();
   });

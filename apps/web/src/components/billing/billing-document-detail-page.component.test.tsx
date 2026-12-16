@@ -1087,7 +1087,7 @@ describe("the final invoice from an advance", () => {
     ).toBeNull();
   });
 
-  it("the final invoice names the advance Számlázz.hu deducts", async () => {
+  it("the final invoice names the advance its deduction line takes off", async () => {
     api.detail.mockResolvedValue(
       detail({
         documentType: "FINAL_INVOICE",

@@ -824,8 +824,8 @@ export function BillingDocumentEditor({
                   deductedAdvance.grossAmount
                     ? ` (bruttó ${formatMoney(deductedAdvance.grossAmount, state.currency)})`
                     : ""
-                } a Számlázz.hu vonja le a végszámlán.`
-              : "A levonandó előleget a Számlázz.hu vonja le a végszámlán."
+                } kiállításkor egy levonó sor vonja le a végszámlán (ÁFA-kulcsonként, az előleg saját összegével); a fizetendő a tételek összege mínusz az előleg.`
+              : "A levonandó előleget kiállításkor egy levonó sor vonja le a végszámlán; a fizetendő a tételek összege mínusz az előleg."
           }`}
         />
       ) : null}
