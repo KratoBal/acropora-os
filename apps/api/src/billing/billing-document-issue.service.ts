@@ -65,7 +65,10 @@ import {
   toBillingDocumentDetail,
 } from "./billing-documents.service.js";
 import { ISSUED_PDF } from "./issued-pdf-key.js";
-import { billingIssueMode } from "./billing-issue.config.js";
+import {
+  billingIssueMode,
+  finalInvoiceIssuePaused,
+} from "./billing-issue.config.js";
 import { StubSzamlazzAgentClient } from "../integrations/szamlazz/szamlazz-agent-stub.client.js";
 
 /** Injectable for tests: the environment the switch is read from. */
@@ -271,7 +274,10 @@ export class BillingDocumentIssueService {
     if (!row) throw new NotFoundException("A bizonylat nem található.");
     if (row.status !== "DRAFT")
       throw new ConflictException("Csak vázlat állítható ki.");
-    // a megerősítő ablak is már itt mondja meg (L6)
+    // a megerősítő ablak is már itt mondja meg, nem a kiállítás gombja után
+    const paused = finalInvoiceIssuePaused(row.documentType, this.environment);
+    if (paused) throw new ConflictException(paused);
+    // ugyanígy az előlegezett munka sima számlája (L6)
     const advanceProblem = await this.openAdvanceProblem(row);
     if (advanceProblem) throw new ConflictException(advanceProblem);
     // a due date already past is proposed from today with the buyer's payment days, as a new invoice counts them
@@ -327,6 +333,9 @@ export class BillingDocumentIssueService {
       throw new ConflictException(
         "A kiállítás elutasítva maradt: javítsd és mentsd a vázlatot, utána állítsd ki újra.",
       );
+
+    const paused = finalInvoiceIssuePaused(row.documentType, this.environment);
+    if (paused) throw new ConflictException(paused);
 
     const input = buildIssueInput(row);
     if (!input.ok) throw new BadRequestException(input.message);

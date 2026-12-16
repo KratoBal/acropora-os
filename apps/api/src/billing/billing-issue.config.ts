@@ -28,3 +28,26 @@ export function billingIssueMode(
   if (live && stub) return "conflict";
   return live ? "live" : stub ? "stub" : "off";
 }
+
+/**
+ * A VÉGSZÁMLA KIÁLLÍTÁSA SZÜNETEL A VALÓDI SZÁMLÁZZ.HU-N (éles hiba, Balázs 2026-12-16 08:52 UTC; acrobot 75025). Az első éles
+ * végszámlán (E-CRPR-2026-37) a Számlázz.hu NEM vonta le az előleget: a `vegszamla` + `elolegSzamlaszam` csak azonosítja az
+ * előleget, a levonást nem teszi a bizonylatra, pedig a végszámla útja erre épült. Valódi módban (`live`) a végszámla csak a
+ * `BILLING_FINAL_INVOICE_ISSUE_ENABLED=true` kapcsolóval megy ki (a többi érték, és a hiánya: szünetel); a kapcsoló a levonás
+ * javítása és a Számlázz.hu tesztfiókján mért bizonyítéka után, Balázs igenjére kapcsolható be. A vázlat menthető; az álszámlázó
+ * (teszt-szerver) és a többi bizonylat változatlan. `null`: mehet.
+ */
+export const FINAL_INVOICE_ISSUE_PAUSED =
+  "A végszámla kiállítása átmenetileg szünetel: a Számlázz.hu az előleget nem vonta le a végszámláról, és amíg a javítás nem bizonyított, az OS nem állít ki végszámlát. A vázlat menthető.";
+
+export function finalInvoiceIssuePaused(
+  documentType: string,
+  environment: NodeJS.ProcessEnv = process.env,
+): string | null {
+  if (documentType !== "FINAL_INVOICE") return null;
+  if (billingIssueMode(environment) !== "live") return null;
+  return environment.BILLING_FINAL_INVOICE_ISSUE_ENABLED?.trim().toLowerCase() ===
+    "true"
+    ? null
+    : FINAL_INVOICE_ISSUE_PAUSED;
+}
