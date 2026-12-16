@@ -264,6 +264,39 @@ describe(
     });
 
     /*
+      A DUPLA KATTINTÁS TISZTA 409-ET AD (leltár-átnézés 15. pont), A SZOLGÁLTATÁSON ÁT, AHOGY A FELÜLET HÍVJA, MINDKÉT ÁGON: egy
+      eltérő tétellel és „semmi nem változott”. MI PIROSÍT: a vesztes hívás nem ConflictException (nyers adatbázis- vagy Prisma-hiba,
+      a felületen 500), vagy mindkettő sikeres.
+    */
+    for (const [label, change] of [
+      ["with a changed line", true],
+      ["with nothing changed", false],
+    ] as const)
+      it(`a double click on the close ${label}: one closes, the other is a clean conflict`, async () => {
+        await prisma.stockItem.updateMany({
+          where: { variantId: negative.id },
+          data: { onHand: 5 },
+        });
+        const id = await countedCount(change ? { [negative.sku]: 7 } : {});
+        const outcomes = await Promise.allSettled([
+          service.applyCorrection(id, userId),
+          service.applyCorrection(id, userId),
+        ]);
+        assert.equal(
+          outcomes.filter((outcome) => outcome.status === "fulfilled").length,
+          1,
+        );
+        const lost = outcomes.find(
+          (outcome): outcome is PromiseRejectedResult =>
+            outcome.status === "rejected",
+        );
+        assert.ok(
+          lost?.reason instanceof ConflictException,
+          `the second close: ${String(lost?.reason?.constructor?.name)} ${String(lost?.reason?.code)} ${String(lost?.reason?.message).split("\n").slice(-2).join(" ")}`,
+        );
+      });
+
+    /*
       KÉT EGYSZERRE INDULÓ LEZÁRÁS (dupla kattintás, két ember): az abszolút lezárás után a második hívásnak nincs eltérése, ezért
       a mozgás kulcsa önmagában nem fogná meg. A párhuzamos párt a Serializable elkülönítés is megfogja, a később érkező második
       hívást (a szolgáltatás őrén túl, közvetlenül a tárolón) csak a tranzakción belüli állapot-őr. MI PIROSÍT: mindkettő sikeres,
