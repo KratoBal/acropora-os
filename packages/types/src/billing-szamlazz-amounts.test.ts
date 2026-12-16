@@ -270,6 +270,45 @@ describe("szamlazzDocumentTotals", () => {
 // is lehessen beirni es szamolja vissza a nettot"). What must fail: a unit
 // price whose line gross (by the Számlázz.hu rule) is not the one reported; a
 // reachable gross reported as inexact, or an unreachable one as exact.
+describe("szamlazzUnitNetFromGross unitNetScale (2026-12-16)", () => {
+  /*
+    A KÉT TIZEDES EGYSÉGÁR (Balázs 10:49 UTC, acrobot 75140): a számla-szerkesztő a bruttó EGYSÉGÁRBÓL két tizedesen számol vissza. MI
+    PIROSÍT: a 2-es skála négy tizedest ad; az alapértelmezés (4) megváltozik; egy pontosan elérhető bruttót pontatlannak mond.
+  */
+  it("311 000 gross for one unit at 27% gives 244 881,89 net on two decimals, exactly", () => {
+    assert.deepEqual(
+      szamlazzUnitNetFromGross({
+        grossAmount: "311000",
+        quantity: "1",
+        vatRatePercent: "27",
+        currency: "HUF",
+        unitNetScale: 2,
+      }),
+      { ok: true, unitNet: "244881.89", grossAmount: "311000.00", exact: true },
+    );
+  });
+
+  it("the default stays four decimals: a 311 000 line total of 6 pieces is 40813,6483", () => {
+    const result = szamlazzUnitNetFromGross({
+      grossAmount: "311000",
+      quantity: "6",
+      vatRatePercent: "27",
+      currency: "HUF",
+    });
+    assert.ok(result.ok);
+    assert.equal(result.unitNet, "40813.6483");
+    const two = szamlazzUnitNetFromGross({
+      grossAmount: "311000",
+      quantity: "6",
+      vatRatePercent: "27",
+      currency: "HUF",
+      unitNetScale: 2,
+    });
+    assert.ok(two.ok);
+    assert.match(two.unitNet, /^\d+(\.\d{1,2})?$/);
+  });
+});
+
 describe("szamlazzUnitNetFromGross", () => {
   const fromGross = (
     grossAmount: string,
