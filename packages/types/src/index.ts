@@ -2374,6 +2374,7 @@ export {
 } from "./hu-tax-number.js";
 export {
   EU_COUNTRY_NAMES_HU,
+  navFill,
   normalizeEuTaxNumber,
   splitViesAddress,
   viesCountry,
