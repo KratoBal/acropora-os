@@ -169,6 +169,9 @@ export function BillingDocumentEditor({
   /** Végszámlán a levonandó előleg (számlázási brief, 3. pont). */
   const [deductedAdvance, setDeductedAdvance] =
     useState<BillingDocumentDetail["deductedAdvance"]>(null);
+  // a végszámla levonó sorai (2026-12-16): a szerver számolja az előleg saját összegéből, itt csak látszanak
+  const [advanceDeduction, setAdvanceDeduction] =
+    useState<BillingDocumentDetail["advanceDeduction"]>(null);
   /** Üresen indult végszámla-vázlaton a magyarázat (több előleg-mérföldkő; kártya 02fc4b7f). */
   const [finalNotice, setFinalNotice] =
     useState<BillingDocumentDetail["finalInvoiceNotice"]>(null);
@@ -336,6 +339,7 @@ export function BillingDocumentEditor({
         setState(fromDetail(detail));
         setStatus(detail.status);
         setDeductedAdvance(detail.deductedAdvance ?? null);
+        setAdvanceDeduction(detail.advanceDeduction ?? null);
         setFinalNotice(detail.finalInvoiceNotice ?? null);
         setProforma(detail.proforma ?? null);
         setIssued(issuedOf(detail));
@@ -739,8 +743,19 @@ export function BillingDocumentEditor({
             ? "Add meg a kiküldési e-mail címzettjét."
             : companyTaxNumberReason(state.customer);
 
+  // végszámlán a fizetendő (a tételek és a levonás együtt): ezt kéri a számla, ez megy a levélbe
+  const deductionGross =
+    state.documentType === "FINAL_INVOICE" && advanceDeduction
+      ? advanceDeduction.lines.reduce(
+          (sum, line) => sum + Number(line.grossAmount),
+          0,
+        )
+      : 0;
   const grossLabel = preview
-    ? formatMoney(preview.totals.grossAmount, state.currency)
+    ? formatMoney(
+        (Number(preview.totals.grossAmount) + deductionGross).toString(),
+        state.currency,
+      )
     : "—";
 
   return (
@@ -824,8 +839,8 @@ export function BillingDocumentEditor({
                   deductedAdvance.grossAmount
                     ? ` (bruttó ${formatMoney(deductedAdvance.grossAmount, state.currency)})`
                     : ""
-                } a Számlázz.hu vonja le a végszámlán.`
-              : "A levonandó előleget a Számlázz.hu vonja le a végszámlán."
+                } kiállításkor egy levonó sor vonja le a végszámlán (ÁFA-kulcsonként, az előleg saját összegével); a fizetendő a tételek összege mínusz az előleg.`
+              : "A levonandó előleget kiállításkor egy levonó sor vonja le a végszámlán; a fizetendő a tételek összege mínusz az előleg."
           }`}
         />
       ) : null}
@@ -999,6 +1014,17 @@ export function BillingDocumentEditor({
               )
             }
             disabled={!editable}
+            // a végszámla levonó sorai a tételek UTÁN, a táblázatban (2026-12-16): a szerver számolja, nem szerkeszthetők
+            trailingLines={
+              state.documentType === "FINAL_INVOICE" && advanceDeduction
+                ? advanceDeduction.lines.map((line) => ({
+                    key: `levonas-${line.vatRatePercent}`,
+                    description: line.description,
+                    vatRatePercent: line.vatRatePercent,
+                    grossAmount: line.grossAmount,
+                  }))
+                : []
+            }
           />
         </div>
 
@@ -1009,6 +1035,11 @@ export function BillingDocumentEditor({
             currency={state.currency}
             paymentMethod={state.paymentMethod || null}
             preview={preview}
+            deduction={
+              state.documentType === "FINAL_INVOICE"
+                ? (advanceDeduction?.lines ?? null)
+                : null
+            }
             onSave={() => void save()}
             saving={saving}
             saveDisabledReason={

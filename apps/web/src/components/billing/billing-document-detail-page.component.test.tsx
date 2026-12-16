@@ -1087,7 +1087,7 @@ describe("the final invoice from an advance", () => {
     ).toBeNull();
   });
 
-  it("the final invoice names the advance Számlázz.hu deducts", async () => {
+  it("the final invoice names the advance its deduction line takes off", async () => {
     api.detail.mockResolvedValue(
       detail({
         documentType: "FINAL_INVOICE",
@@ -1103,6 +1103,38 @@ describe("the final invoice from an advance", () => {
       await screen.findByRole("link", { name: "E-ELO-1" }),
     ).toHaveAttribute("href", "/penzugy/szamlazas/adv-1");
     expect(screen.getByText(/bruttó 38\s100/)).toBeInTheDocument();
+  });
+
+  /*
+    A LEVONÓ SOR A RÉSZLETEKEN (2026-12-16, acrobot 75060). MI PIROSÍT: a levonó sor nem az utolsó tételsor, vagy az összesítő nem a
+    fizetendőt mutatja kiemelve.
+  */
+  it("the final invoice shows its deduction line as the last line and the payable in the summary", async () => {
+    api.detail.mockResolvedValue(
+      detail({
+        documentType: "FINAL_INVOICE",
+        advanceDeduction: {
+          lines: [
+            {
+              description: "Előleg levonása (E-ELO-1, 27% ÁFA)",
+              vatRatePercent: "27",
+              netAmount: "-1000",
+              vatAmount: "-270",
+              grossAmount: "-1270",
+            },
+          ],
+          payable: { netAmount: "2000", vatAmount: "540", grossAmount: "2540" },
+        },
+      }),
+    );
+    render(<BillingDocumentDetailPage documentId="doc-1" />);
+    const row = await screen.findByTestId("billing-advance-deduction-line");
+    expect(row).toHaveTextContent("Előleg levonása (E-ELO-1, 27% ÁFA)");
+    expect(row.parentElement!.lastElementChild).toBe(row);
+    expect(screen.getByText("Előleg levonása (27%)")).toBeInTheDocument();
+    expect(screen.getByText("Fizetendő").parentElement!).toHaveTextContent(
+      /2\s?540 Ft/,
+    );
   });
 });
 

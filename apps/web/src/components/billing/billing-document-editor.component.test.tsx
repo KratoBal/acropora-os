@@ -2166,9 +2166,9 @@ describe("BillingDocumentEditor", () => {
   /*
     A VÉGSZÁMLA-VÁZLAT (számlázási brief, 3. pont, #1672). MI PIROSÍT: a
     kezelő nem látja, hogy a tételek a teljes ellenérték, és melyik előleget
-    vonja le a Számlázz.hu; vagy egy rendes számlán is ezt látja.
+    vonja le egy levonó sor (és mi a fizetendő); vagy egy rendes számlán is ezt látja.
   */
-  it("a final invoice's draft says the items are the full price, and which advance Számlázz.hu deducts", async () => {
+  it("a final invoice's draft says the items are the full price, which advance its deduction line takes off, and what is left to pay", async () => {
     api.detail.mockReset().mockResolvedValue({
       ...detailFrom(
         {
@@ -2189,9 +2189,71 @@ describe("BillingDocumentEditor", () => {
     render(<BillingDocumentEditor documentId="fin-1" />);
     expect(
       await screen.findByText(
-        /A tételek a TELJES ellenérték.*E-ELO-1 előleget \(bruttó 38\s100.*\) a Számlázz\.hu vonja le/,
+        /A tételek a TELJES ellenérték.*E-ELO-1 előleget \(bruttó 38\s100.*\) kiállításkor egy levonó sor vonja le.*a fizetendő a tételek összege mínusz az előleg/,
       ),
     ).toBeInTheDocument();
+  });
+
+  /*
+    A LEVONÓ SOR ÉS A FIZETENDŐ A VÁZLATON (2026-12-16; Balázs 09:20 UTC: az ajánlat tételei, az utolsó sor a levonás; acrobot 75060).
+    MI PIROSÍT: a levonó sor nem látszik a tételek alatt, szerkeszthető, vagy az összesítő a teljes bruttót mutatja fizetendőnek.
+  */
+  it("a final invoice's draft shows the deduction line as the last line of the items, read-only, and the summary's payable", async () => {
+    api.detail.mockReset().mockResolvedValue({
+      ...detailFrom(
+        {
+          documentType: "FINAL_INVOICE",
+          invoiceFormat: "ELECTRONIC",
+          currency: "HUF",
+          language: "hu",
+          lines: [
+            {
+              description: "Akvárium rendszer",
+              quantity: "1",
+              unit: "db",
+              unitNet: "3000",
+              vatRatePercent: "27",
+              comment: null,
+            },
+          ],
+        },
+        "fin-1",
+      ),
+      deductedAdvance: {
+        id: "adv-1",
+        number: "E-ELO-1",
+        grossAmount: "1270.0000",
+      },
+      advanceDeduction: {
+        lines: [
+          {
+            description: "Előleg levonása (E-ELO-1, 27% ÁFA)",
+            vatRatePercent: "27",
+            netAmount: "-1000",
+            vatAmount: "-270",
+            grossAmount: "-1270",
+          },
+        ],
+        payable: { netAmount: "2000", vatAmount: "540", grossAmount: "2540" },
+      },
+    });
+    render(<BillingDocumentEditor documentId="fin-1" />);
+    const row = await screen.findByTestId("billing-advance-deduction-line");
+    expect(row).toHaveTextContent("Előleg levonása (E-ELO-1, 27% ÁFA)");
+    expect(within(row).queryByRole("textbox")).toBeNull();
+    // the last line of the items' table, not a box under it (acrobot 75111)
+    const table = row.closest("table")!;
+    expect(table).toBeTruthy();
+    const rows = table.querySelectorAll("tr");
+    expect(rows[rows.length - 1]).toBe(row);
+    expect(within(table).getByDisplayValue("Akvárium rendszer")).toBeTruthy();
+    const totals = within(summary());
+    // the same summary as the details: no items' net and VAT next to the payable
+    expect(totals.queryByText("Nettó")).toBeNull();
+    expect(totals.getByText("Tételek bruttó")).toBeInTheDocument();
+    expect(totals.getByText("Előleg levonása (27%)")).toBeInTheDocument();
+    const payable = totals.getByText("Fizetendő").parentElement!;
+    expect(payable).toHaveTextContent(/2\s?540 Ft/);
   });
 
   /*

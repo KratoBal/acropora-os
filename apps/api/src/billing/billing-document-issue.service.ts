@@ -65,7 +65,10 @@ import {
   toBillingDocumentDetail,
 } from "./billing-documents.service.js";
 import { ISSUED_PDF } from "./issued-pdf-key.js";
-import { billingIssueMode } from "./billing-issue.config.js";
+import {
+  billingIssueMode,
+  finalInvoiceIssuePaused,
+} from "./billing-issue.config.js";
 import { StubSzamlazzAgentClient } from "../integrations/szamlazz/szamlazz-agent-stub.client.js";
 
 /** Injectable for tests: the environment the switch is read from. */
@@ -236,6 +239,31 @@ export class BillingDocumentIssueService {
    * THE CONFIRMATION WINDOW'S VALUES (card 7ba97e0d), from the builder the issue uses. Only for a draft: an issued
    * or issuing document has nothing left to confirm.
    */
+  /**
+   * AZ ELŐLEGEZETT MUNKA SIMA SZÁMLÁJA (L6, barracuda 75050; acrobot 75051): ha ugyanarra a munkára (projekt vagy hivatkozás) már van
+   * kiállított előlegszámla élő végszámla nélkül, egy sima számla a teljes összeget kérné az előleg mellett, és a vevő kétszer
+   * fizetne. Ilyenkor a számla nem megy ki: a végszámla az előlegszámláról készül. A Számlázz.hu felületén sztornózott előleg
+   * (feed) nem akadály. `null`: mehet.
+   */
+  private async openAdvanceProblem(
+    row: BillingDocumentRow,
+  ): Promise<string | null> {
+    if (row.documentType !== "INVOICE") return null;
+    const advance = await this.documents.openAdvanceOf({
+      id: row.id,
+      customerId: row.customerId,
+      projectId: row.sourceType === "PROJECT" ? row.sourceId : null,
+      reference: row.reference,
+    });
+    if (!advance) return null;
+    if (
+      advance.invoiceNumber &&
+      (await this.documents.feedTwinCancelled(advance.invoiceNumber))
+    )
+      return null;
+    return `Ehhez a munkához (${advance.reference ?? "ugyanez a projekt"}) már van kiállított előlegszámla (${advance.invoiceNumber ?? "szám nélkül"}), végszámla nélkül. A teljes összegről nem sima számla, hanem végszámla kell: nyisd meg az előlegszámlát, és ott "Végszámla készítése". Sima számlával a vevő az előleget kétszer fizetné.`;
+  }
+
   async summary(
     id: string,
     now = new Date(),
@@ -246,6 +274,12 @@ export class BillingDocumentIssueService {
     if (!row) throw new NotFoundException("A bizonylat nem található.");
     if (row.status !== "DRAFT")
       throw new ConflictException("Csak vázlat állítható ki.");
+    // a megerősítő ablak is már itt mondja meg, nem a kiállítás gombja után
+    const paused = finalInvoiceIssuePaused(row.documentType, this.environment);
+    if (paused) throw new ConflictException(paused);
+    // ugyanígy az előlegezett munka sima számlája (L6)
+    const advanceProblem = await this.openAdvanceProblem(row);
+    if (advanceProblem) throw new ConflictException(advanceProblem);
     // a due date already past is proposed from today with the buyer's payment days, as a new invoice counts them
     const paymentDueDays =
       (row.customerId
@@ -300,6 +334,9 @@ export class BillingDocumentIssueService {
         "A kiállítás elutasítva maradt: javítsd és mentsd a vázlatot, utána állítsd ki újra.",
       );
 
+    const paused = finalInvoiceIssuePaused(row.documentType, this.environment);
+    if (paused) throw new ConflictException(paused);
+
     const input = buildIssueInput(row);
     if (!input.ok) throw new BadRequestException(input.message);
     const taxProblem =
@@ -322,6 +359,9 @@ export class BillingDocumentIssueService {
         )),
     );
     if (finalProblem) throw new BadRequestException(finalProblem);
+    // AZ ELŐLEGEZETT MUNKA SIMA SZÁMLÁJA (L6): a foglalás és a Számlázz.hu előtt
+    const advanceProblem = await this.openAdvanceProblem(row);
+    if (advanceProblem) throw new ConflictException(advanceProblem);
     // SZERZŐDÉSBŐL CSAK A MARADÉK (feladat d510): a saját sorai nélkül számolva
     // egy szerződés-tétel sem léphet túl a még nem számlázott mennyiségen
     const contractProblem = await this.contractOverbilling(row);
@@ -522,13 +562,14 @@ export class BillingDocumentIssueService {
             vatAmount: String(response.grossTotal - response.netTotal),
             grossAmount: String(response.grossTotal),
           }
-        : input.totals;
+        : input.sentTotals;
+    // végszámlán a számított végösszeg a levonás UTÁNI (`sentTotals`): a Számlázz.hu is azt mondja a bizonylat végösszegének
     if (
-      Number(totals.grossAmount) !== Number(input.totals.grossAmount) ||
-      Number(totals.netAmount) !== Number(input.totals.netAmount)
+      Number(totals.grossAmount) !== Number(input.sentTotals.grossAmount) ||
+      Number(totals.netAmount) !== Number(input.sentTotals.netAmount)
     )
       this.logger.warn(
-        `A(z) ${response.invoiceNumber} végösszege eltér a számítottól (Számlázz.hu ${totals.netAmount}/${totals.grossAmount}, számított ${input.totals.netAmount}/${input.totals.grossAmount}).`,
+        `A(z) ${response.invoiceNumber} végösszege eltér a számítottól (Számlázz.hu ${totals.netAmount}/${totals.grossAmount}, számított ${input.sentTotals.netAmount}/${input.sentTotals.grossAmount}).`,
       );
 
     const delivery = billingEmailDelivery(

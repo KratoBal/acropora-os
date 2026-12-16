@@ -28,6 +28,17 @@ import type {
   BillingDocumentsRepository,
 } from "./billing-documents.repository.js";
 
+/** The advance invoice's own issued line (2026-12-16): the final invoice deducts it rate by rate (`advanceDeductionLines`). */
+const advanceLines = (net: string, rate = "27") => [
+  {
+    kind: "ITEM",
+    quantity: new Prisma.Decimal("1"),
+    unitNet: new Prisma.Decimal(net),
+    netAmount: new Prisma.Decimal(net),
+    vatRatePercent: new Prisma.Decimal(rate),
+  },
+];
+
 /**
  * A KIÁLLÍTÁS SZOLGÁLTATÁSA, HAMIS SZÁMLÁZZ.HU-VAL. A feltételes foglalást és a
  * sorok visszaírását a valódi adatbázis méri (integrációs spec); ez azt, hogy a
@@ -40,7 +51,11 @@ import type {
  * ami nem a kiküldött összegeket és a vevő-snapshotot írja vissza.
  */
 const USER = { id: "user-1" } as AuthenticatedUser;
-const ON = { BILLING_ISSUE_ENABLED: "true" };
+// the final invoice's own switch on too (2026-12-16): the tests below measure the final invoice's checks; its pause has its own test
+const ON = {
+  BILLING_ISSUE_ENABLED: "true",
+  BILLING_FINAL_INVOICE_ISSUE_ENABLED: "true",
+};
 const d = (value: string) => new Prisma.Decimal(value);
 
 function row(status = "DRAFT", invoiceFormat = "ELECTRONIC") {
@@ -127,6 +142,11 @@ function setup(
     paymentDueDays?: number | null;
     partnerHint?: { partnerName: string; taxNumber: string } | null;
     feedCancelled?: boolean;
+    /** An issued advance of the same work with no live final invoice (`openAdvanceOf`, L6); absent: none. */
+    openAdvance?: {
+      invoiceNumber: string | null;
+      reference: string | null;
+    } | null;
     /**
      * What the Számlázz.hu feed knows about the proforma's payment (`proformaPaymentFacts`): the paid amount (the draft's gross is 1270),
      * optionally another currency or a cancelled flag; null: no feed row (the default).
@@ -163,6 +183,7 @@ function setup(
     pdf: [] as unknown[],
     resolve: 0,
     excluded: [] as string[][],
+    openAdvanceFor: [] as unknown[],
     xml: [] as string[],
     paymentDaysFor: [] as string[],
     proformaFactsFor: [] as string[],
@@ -204,6 +225,10 @@ function setup(
             cancelled: facts.cancelled ?? false,
           }
         : null;
+    },
+    openAdvanceOf: async (input: unknown) => {
+      calls.openAdvanceFor.push(input);
+      return options.openAdvance ?? null;
     },
     feedTwinCancelled: async () =>
       (options.feedCancelled ?? false) ||
@@ -408,7 +433,11 @@ describe("BillingDocumentIssueService", () => {
         referencedInvoiceId: "adv-1",
         referencedInvoice: {
           id: "adv-1",
+          documentType: "ADVANCE_INVOICE",
           invoiceNumber: "E-ADV-1",
+          grossAmount: d("381"),
+          currency: "HUF",
+          lines: advanceLines("300"),
           correctionInvoices: [],
         },
       },
@@ -580,6 +609,7 @@ describe("BillingDocumentIssueService", () => {
       documentType: "ADVANCE_INVOICE",
       invoiceNumber: "E-ELO-1",
       grossAmount: d("270"),
+      lines: advanceLines("212.6"),
       currency: "HUF",
       correctionInvoices: [],
     },
@@ -814,6 +844,125 @@ describe("BillingDocumentIssueService", () => {
   });
 
   /*
+    A VÉGSZÁMLA SZÜNETEL A VALÓDI SZÁMLÁZZ.HU-N (éles hiba, 2026-12-16: az E-CRPR-2026-37-en a Számlázz.hu nem vonta le az
+    előleget). MI PIROSÍT: valódi kiállításnál a végszámla a saját kapcsolója nélkül eljut a foglalásig vagy a Számlázz.hu-ig,
+    vagy a megerősítő ablak nem mondja meg; egy számla, vagy az álszámlázós végszámla megáll; a kapcsolóval nem megy ki.
+  */
+  it("FINAL-PAUSED: a live final invoice without its own switch is refused in the window and at the issue, before any call", async () => {
+    const final = {
+      documentType: "FINAL_INVOICE",
+      referencedInvoice: {
+        id: "adv-1",
+        documentType: "ADVANCE_INVOICE",
+        invoiceNumber: "E-ELO-1",
+        grossAmount: d("381"),
+        currency: "HUF",
+        lines: advanceLines("300"),
+        correctionInvoices: [] as { id: string }[],
+      },
+    };
+    for (const env of [
+      { BILLING_ISSUE_ENABLED: "true" },
+      {
+        BILLING_ISSUE_ENABLED: "true",
+        BILLING_FINAL_INVOICE_ISSUE_ENABLED: "1",
+      },
+    ]) {
+      const paused = setup({ over: final, env });
+      await assert.rejects(
+        () => paused.service.summary("doc-1", new Date("2026-11-11T09:00:00Z")),
+        /végszámla kiállítása átmenetileg szünetel/,
+      );
+      await assert.rejects(
+        () => issue(paused.service),
+        /végszámla kiállítása átmenetileg szünetel/,
+      );
+      assert.deepEqual(
+        [paused.calls.claim, paused.calls.generate, paused.calls.resolve],
+        [0, 0, 0],
+      );
+    }
+    // a plain invoice on the same switch goes, and the switch lets the final invoice go
+    const invoice = setup({ env: { BILLING_ISSUE_ENABLED: "true" } });
+    assert.equal((await issue(invoice.service)).status, "ISSUED");
+    const on = setup({ over: final });
+    assert.equal((await issue(on.service)).status, "ISSUED");
+    assert.equal(on.calls.generate, 1);
+    // with the switch the final invoice goes WITH its deduction line (#3532): the advance's 381 is taken off
+    assert.match(
+      on.calls.xml[0]!,
+      /<megnevezes>Előleg levonása \(E-ELO-1, 27% ÁFA\)<\/megnevezes>[\s\S]*?<bruttoErtek>-381<\/bruttoErtek>/,
+    );
+  });
+
+  it("FINAL-PAUSED: the stub (test server) issues a final invoice without the switch", async () => {
+    const { service } = setup({
+      over: {
+        documentType: "FINAL_INVOICE",
+        referencedInvoice: {
+          id: "adv-1",
+          documentType: "ADVANCE_INVOICE",
+          invoiceNumber: "E-ELO-1",
+          grossAmount: d("381"),
+          currency: "HUF",
+          lines: advanceLines("300"),
+          correctionInvoices: [] as { id: string }[],
+        },
+      },
+      env: { SZAMLAZZ_AGENT_MODE: "stub" },
+    });
+    assert.equal((await issue(service)).status, "ISSUED");
+  });
+
+  /*
+    AZ ELŐLEGEZETT MUNKA SIMA SZÁMLÁJA (L6, barracuda 75050; acrobot 75051): ugyanarra a munkára már van kiállított előleg élő
+    végszámla nélkül. MI PIROSÍT: a sima számla a teljes összegre mégis eljut a foglalásig vagy a Számlázz.hu-ig, vagy a megerősítő
+    ablak nem mondja meg; a kérdés nem a vevővel, a projekttel és a hivatkozással megy; egy végszámla vagy egy előleg is megáll; a
+    Számlázz.hu felületén sztornózott előleg mellett is megáll.
+  */
+  it("L6: a plain invoice for work with an open advance is refused in the window and at the issue, before any call", async () => {
+    const open = { invoiceNumber: "E-ELO-7", reference: "AJ-2026-0015" };
+    const blocked = setup({
+      openAdvance: open,
+      over: {
+        sourceType: "PROJECT",
+        sourceId: "proj-1",
+        reference: "AJ-2026-0015",
+      },
+    });
+    await assert.rejects(
+      () => blocked.service.summary("doc-1", new Date("2026-11-11T09:00:00Z")),
+      /AJ-2026-0015.*E-ELO-7.*végszámla kell/,
+    );
+    await assert.rejects(() => issue(blocked.service), /E-ELO-7.*kétszer/);
+    assert.deepEqual(
+      [blocked.calls.claim, blocked.calls.generate, blocked.calls.resolve],
+      [0, 0, 0],
+    );
+    assert.deepEqual(blocked.calls.openAdvanceFor[0], {
+      id: "doc-1",
+      customerId: "cust-1",
+      projectId: "proj-1",
+      reference: "AJ-2026-0015",
+    });
+    // no open advance: it goes
+    const free = setup({});
+    assert.equal((await issue(free.service)).status, "ISSUED");
+    // the advance was stornoed on Számlázz.hu (feed): it goes
+    const feed = setup({ openAdvance: open, feedCancelled: true });
+    assert.equal((await issue(feed.service)).status, "ISSUED");
+  });
+
+  it("L6: only a plain invoice asks; an advance invoice does not", async () => {
+    const advance = setup({
+      openAdvance: { invoiceNumber: "E-ELO-7", reference: null },
+      over: { documentType: "ADVANCE_INVOICE" },
+    });
+    assert.equal((await issue(advance.service)).status, "ISSUED");
+    assert.equal(advance.calls.openAdvanceFor.length, 0);
+  });
+
+  /*
     A VÉGSZÁMLA ELŐLEGE KÖZBEN SZTORNÓZHATÓ (barracuda, #1672). MI PIROSÍT: egy
     sztornózott előleget levonó végszámla elmegy a Számlázz.hu-ra.
   */
@@ -823,6 +972,7 @@ describe("BillingDocumentIssueService", () => {
       documentType: "ADVANCE_INVOICE",
       invoiceNumber: "E-ELO-1",
       grossAmount: d("381"),
+      lines: advanceLines("300"),
       currency: "HUF",
       correctionInvoices: [] as { id: string }[],
     };
@@ -853,6 +1003,7 @@ describe("BillingDocumentIssueService", () => {
       documentType: "ADVANCE_INVOICE",
       invoiceNumber: "E-ELO-1",
       grossAmount: d("381"),
+      lines: advanceLines("300"),
       currency: "HUF",
       correctionInvoices: [] as { id: string }[],
     };
