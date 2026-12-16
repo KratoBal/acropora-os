@@ -55,6 +55,9 @@ export interface InventoryCountLineDetail {
    * "barcode missing". Missing in an older API's answer.
    */
   barcodes?: string[];
+  /** Who wrote the count last, and when (ISO); null before the first count. Missing in an older API's answer. */
+  countedByName?: string | null;
+  countedAt?: string | null;
 }
 
 export interface InventoryCountDetail {

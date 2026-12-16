@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   COUNT_LINE_TABLE_MIN_WIDTH,
   countLineColumns,
+  countedByLabel,
   isPendingLine,
   lineDifference,
 } from "./inventory-count-detail-page";
@@ -71,6 +72,23 @@ function renderTable({
 }
 
 describe("countLineColumns", () => {
+  it("names who counted the line and when, editable or not (review point 7)", () => {
+    const counted = line({
+      countedQty: "9",
+      differenceQty: "-1",
+      countedByName: "Kiss Anna",
+      countedAt: "2026-12-16T19:05:00.000Z",
+    });
+    expect(countedByLabel(counted)).toBe("Kiss Anna · 12. 16. 20:05");
+    const view = renderTable({ status: "UPLOADED", lines: [counted] });
+    expect(screen.getByText("Kiss Anna · 12. 16. 20:05")).toBeTruthy();
+    view.unmount();
+    renderTable({ status: "CORRECTED", lines: [counted] });
+    expect(screen.getByText("Kiss Anna · 12. 16. 20:05")).toBeTruthy();
+    // no name, no label (not counted yet, or an older API)
+    expect(countedByLabel(line({ countedQty: "9" }))).toBeNull();
+  });
+
   it("shows the primary barcode, marks a missing one, and offers no field to a viewer or a closed count", () => {
     renderTable({
       lines: [

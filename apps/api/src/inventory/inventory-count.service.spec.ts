@@ -164,35 +164,38 @@ describe("InventoryCountService.updateLineCount", () => {
     const service = buildService({
       detail: baseDetail({ status: "CORRECTED" }),
     });
-    await assert.rejects(() => service.updateLineCount("count-1", "line-1", 5));
+    await assert.rejects(() =>
+      service.updateLineCount("count-1", "line-1", 5, "user-1"),
+    );
   });
 
   it("throws when the line does not belong to the count", async () => {
     const service = buildService({ detail: baseDetail() });
     await assert.rejects(() =>
-      service.updateLineCount("count-1", "line-missing", 5),
+      service.updateLineCount("count-1", "line-missing", 5, "user-1"),
     );
   });
 
   it("rejects a negative counted quantity", async () => {
     const service = buildService({ detail: baseDetail() });
     await assert.rejects(() =>
-      service.updateLineCount("count-1", "line-1", -1),
+      service.updateLineCount("count-1", "line-1", -1, "user-1"),
     );
   });
 
   it("persists the new counted quantity for the matching line", async () => {
-    let captured: [string, string, string] | undefined;
+    let captured: [string, string, string, string] | undefined;
     const service = buildService({
       detail: baseDetail(),
-      updateLineCount: async (id, lineId, countedQty) => {
-        captured = [id, lineId, countedQty];
+      updateLineCount: async (id, lineId, countedQty, actorUserId) => {
+        captured = [id, lineId, countedQty, actorUserId];
         return baseDetail();
       },
     });
 
-    await service.updateLineCount("count-1", "line-1", 14);
+    await service.updateLineCount("count-1", "line-1", 14, "user-7");
 
-    assert.deepEqual(captured, ["count-1", "line-1", "14"]);
+    // the user is the line's counter (stock-take review point 7)
+    assert.deepEqual(captured, ["count-1", "line-1", "14", "user-7"]);
   });
 });

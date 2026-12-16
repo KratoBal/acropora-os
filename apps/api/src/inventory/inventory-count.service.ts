@@ -96,6 +96,7 @@ export class InventoryCountService {
           ? { exportedQty: row.exportedQty }
           : {}),
       })),
+      actorUserId,
     );
     const rowBySku = new Map(rows.map((row) => [row.sku, row.sourceRowNumber]));
     return {
@@ -178,6 +179,7 @@ export class InventoryCountService {
     id: string,
     lineId: string,
     countedQty: number,
+    actorUserId: string,
   ): Promise<InventoryCountDetail> {
     const current = await this.requireCount(id);
     if (current.status === "CORRECTED") {
@@ -192,7 +194,12 @@ export class InventoryCountService {
     if (!Number.isFinite(countedQty) || countedQty < 0) {
       throw new BadRequestException("A leltározott mennyiség érvénytelen.");
     }
-    return this.counts.updateLineCount(id, lineId, String(countedQty));
+    return this.counts.updateLineCount(
+      id,
+      lineId,
+      String(countedQty),
+      actorUserId,
+    );
   }
 
   // A tényleges készletkönyvelés (StockMovement/StockItem/UnasStockSyncOutbox)
