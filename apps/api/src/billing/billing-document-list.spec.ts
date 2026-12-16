@@ -1873,3 +1873,75 @@ describe("the search finds an external invoice by the name the list shows", () =
     );
   });
 });
+
+/*
+  A SZÁMLASZÁM-ELŐTAG VÁLASZTÉKA UGYANABBÓL A HALMAZBÓL ÉPÜL, AMIT A LISTA MUTATHAT (Luca, 2026-12-16; a stage mérése: hat `TESZT-SZTORNO-` számú sor
+  látszott a listán, de a választék az `OWN_ROWS`-ból épült és nem látta őket, így a `TESZT` szűrő 97 sort adott a választék 91-e helyett). MI PIROSÍT: ha
+  a választék olvasása nem a lista feltételét (`ownWhere`, `externalWhere` szűrő nélkül) használja; ha a lista sorainak száma nem egyezik a választék
+  darabszámaival.
+*/
+describe("the number prefix choices are read from the list's own set", () => {
+  it("the facet reads use the list's where, and every number the list can show is counted under its own prefix", async () => {
+    const seen: { own: unknown[]; external: unknown[] } = {
+      own: [],
+      external: [],
+    };
+    const repository = new BillingDocumentListRepository();
+    (repository as unknown as { database: unknown }).database = {
+      $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
+      invoice: {
+        groupBy: async () => [],
+        findMany: async (args: {
+          where?: unknown;
+          select: Record<string, unknown>;
+        }) => {
+          if ("invoiceNumber" in args.select && !("lines" in args.select))
+            seen.own.push(args.where);
+          return "invoiceNumber" in args.select && !("lines" in args.select)
+            ? [
+                { invoiceNumber: "TESZT-2026-1" },
+                { invoiceNumber: "TESZT-2026-2" },
+                { invoiceNumber: "TESZT-SZTORNO-2026-3" },
+              ]
+            : [];
+        },
+        count: async () => 0,
+      },
+      externalBillingDocument: {
+        groupBy: async () => [],
+        findMany: async (args: { where?: unknown }) => {
+          seen.external.push(args.where);
+          return [];
+        },
+        count: async () => 0,
+      },
+      simplePayTransactionLine: { findMany: async () => [] },
+      outgoingPaymentMark: { findMany: async () => [] },
+      salesOrder: { findMany: async () => [] },
+      $queryRaw: async () => [],
+    };
+    const list = await repository.list({ page: 1, pageSize: 25 });
+    assert.deepEqual(list.facets.numberPrefixes, [
+      { prefix: "TESZT", count: 2 },
+      { prefix: "TESZT-SZTORNO", count: 1 },
+    ]);
+    // a választék saját olvasása a lista feltételét hordozza, nem az OWN_ROWS-t egymagában
+    const ownAll = ownWhere({});
+    assert.ok(
+      seen.own.some(
+        (where) =>
+          JSON.stringify(where) ===
+          JSON.stringify({
+            AND: [ownAll, { invoiceNumber: { not: null } }],
+          }),
+      ),
+      JSON.stringify(seen.own),
+    );
+    assert.ok(
+      seen.external.some(
+        (where) => JSON.stringify(where) === JSON.stringify(externalWhere({})),
+      ),
+      JSON.stringify(seen.external),
+    );
+  });
+});

@@ -360,13 +360,17 @@ export class BillingDocumentListRepository {
    * számolt tábla.
    */
   private async numberPrefixFacets(): Promise<BillingNumberPrefixFacet[]> {
+    // UGYANAZ A HALMAZ, AMIT A LISTA MUTATHAT (`ownWhere`, `externalWhere` szűrő nélkül), nem az `OWN_ROWS` egymaga: a stage-en hat
+    // `TESZT-SZTORNO-` számú sor látszott a listán, de az `OWN_ROWS` nem fogta, így a `TESZT-SZTORNO` előtag hiányzott a választékból, és a
+    // `TESZT` szűrő beengedte őket (97 találat a választék 91-e helyett). A választék a lista saját feltételéből épül, hogy ne csússzanak szét.
+    const ownAll = ownWhere({}) as Prisma.InvoiceWhereInput;
     const [own, external] = await Promise.all([
       this.database.invoice.findMany({
-        where: { ...OWN_ROWS, invoiceNumber: { not: null } },
+        where: { AND: [ownAll, { invoiceNumber: { not: null } }] },
         select: { invoiceNumber: true },
       }),
       this.database.externalBillingDocument.findMany({
-        where: {},
+        where: externalWhere({}) ?? {},
         select: { documentNumber: true },
       }),
     ]);
