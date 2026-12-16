@@ -1100,7 +1100,9 @@ export {
   POS_MANUAL_VAT_RATES,
 } from "./pos.js";
 export type {
+  AddInventoryCountLineBarcodeInput,
   InventoryCountApplyResult,
+  InventoryCountBarcodeRow,
   InventoryCountDetail,
   InventoryCountLineDetail,
   InventoryCountLineSyncStatus,

@@ -71,6 +71,21 @@ function renderTable({
 }
 
 describe("countLineColumns", () => {
+  it("shows the primary barcode, marks a missing one, and offers no field to a viewer or a closed count", () => {
+    renderTable({
+      lines: [
+        line({ id: "line-1", sku: "SKU-1", barcodes: ["5998200310010", "B2"] }),
+        line({ id: "line-2", sku: "SKU-2", barcodes: [] }),
+        // an older API's line: no list, so no claim that it is missing
+        line({ id: "line-3", sku: "SKU-3" }),
+      ],
+    });
+    expect(screen.getByText("5998200310010 +1")).toBeInTheDocument();
+    expect(screen.getAllByText("Vonalkód hiányzik")).toHaveLength(1);
+    // no actions handed in: no field
+    expect(screen.queryByLabelText("Vonalkód – SKU-2")).toBeNull();
+  });
+
   it("labels every cell with its column for the phone card view", () => {
     renderTable();
     const row = screen.getAllByTestId("count-line-row")[0]!;
@@ -80,6 +95,7 @@ describe("countLineColumns", () => {
     expect(labels).toEqual([
       "Cikkszám",
       "Termék",
+      "Vonalkód",
       "Jelenlegi",
       "Leltározott",
       "Eltérés",

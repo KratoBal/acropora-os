@@ -61,19 +61,45 @@ describe("InventoryCountController delegation", () => {
     assert.equal(capturedUserId, "user-42");
   });
 
-  it("passes the uploaded file's buffer to the service", async () => {
-    let capturedBuffer: Buffer | undefined;
+  it("passes the uploaded file's buffer and the uploader to the service", async () => {
+    let captured: [Buffer, string] | undefined;
     const controller = new InventoryCountController({
-      uploadCounts: async (_id: string, buffer: Buffer) => {
-        capturedBuffer = buffer;
+      uploadCounts: async (_id: string, buffer: Buffer, userId: string) => {
+        captured = [buffer, userId];
         return { detail: {}, unmatchedRows: [] };
       },
     } as unknown as InventoryCountService);
 
     const file = { buffer: Buffer.from("test") } as Express.Multer.File;
-    await controller.upload("count-1", file);
+    // the uploader becomes the barcode's verifiedBy (os-leltar-s4)
+    await controller.upload("count-1", { id: "user-7" } as never, file);
 
-    assert.equal(capturedBuffer?.toString(), "test");
+    assert.equal(captured?.[0].toString(), "test");
+    assert.equal(captured?.[1], "user-7");
+  });
+
+  it("passes id, lineId, the code and the user when a barcode is added on a line", async () => {
+    let captured: unknown[] | undefined;
+    const controller = new InventoryCountController({
+      addLineBarcode: async (...args: unknown[]) => {
+        captured = args;
+        return {};
+      },
+    } as unknown as InventoryCountService);
+
+    await controller.addLineBarcode(
+      "count-1",
+      "line-1",
+      { code: "5998200310010" },
+      { id: "user-7" } as never,
+    );
+
+    assert.deepEqual(captured, [
+      "count-1",
+      "line-1",
+      "5998200310010",
+      "user-7",
+    ]);
   });
 
   it("passes id, lineId and counted quantity when editing a single line", async () => {

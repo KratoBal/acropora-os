@@ -96,6 +96,7 @@ describe(
       await service.uploadCounts(
         id,
         Buffer.from(await book.xlsx.writeBuffer()),
+        userId,
       );
     }
 
