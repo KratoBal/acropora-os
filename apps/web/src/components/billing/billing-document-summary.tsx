@@ -74,17 +74,23 @@ export function BillingDocumentSummary({
   issue: { onClick: () => void; disabledReason: string | null; busy: boolean };
 }) {
   const capabilities = getDocumentCapabilities(documentType);
+  const withDeduction = Boolean(deduction && deduction.length > 0);
   const rows = preview
     ? [
-        {
-          label: "Nettó",
-          value: formatMoney(preview.totals.netAmount, currency),
-        },
-        ...preview.byVatRate.map((rate) => ({
-          label: `ÁFA (${trimDecimal(rate.vatRatePercent)}%)`,
-          value: formatMoney(rate.vatAmount, currency),
-        })),
-        ...(deduction && deduction.length > 0
+        // levonásos végszámlán ugyanaz az összesítő, mint a részleteken: Tételek bruttó / Előleg levonása / Fizetendő (acrobot 75111)
+        ...(withDeduction
+          ? []
+          : [
+              {
+                label: "Nettó",
+                value: formatMoney(preview.totals.netAmount, currency),
+              },
+              ...preview.byVatRate.map((rate) => ({
+                label: `ÁFA (${trimDecimal(rate.vatRatePercent)}%)`,
+                value: formatMoney(rate.vatAmount, currency),
+              })),
+            ]),
+        ...(withDeduction && deduction
           ? [
               {
                 label: "Tételek bruttó",

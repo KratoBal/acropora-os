@@ -1014,31 +1014,18 @@ export function BillingDocumentEditor({
               )
             }
             disabled={!editable}
+            // a végszámla levonó sorai a tételek UTÁN, a táblázatban (2026-12-16): a szerver számolja, nem szerkeszthetők
+            trailingLines={
+              state.documentType === "FINAL_INVOICE" && advanceDeduction
+                ? advanceDeduction.lines.map((line) => ({
+                    key: `levonas-${line.vatRatePercent}`,
+                    description: line.description,
+                    vatRatePercent: line.vatRatePercent,
+                    grossAmount: line.grossAmount,
+                  }))
+                : []
+            }
           />
-          {/* A VÉGSZÁMLA LEVONÓ SORAI (2026-12-16): az utolsó sorok a számlán, a kiállítás küldi őket; nem szerkeszthetők */}
-          {state.documentType === "FINAL_INVOICE" && advanceDeduction ? (
-            <ul
-              className="divide-y divide-pilot-grey-100 rounded-lg border border-pilot-grey-100 px-4"
-              aria-label="Az előleg levonása"
-            >
-              {advanceDeduction.lines.map((line) => (
-                <li
-                  key={`levonas-${line.vatRatePercent}`}
-                  className="flex items-center justify-between gap-4 py-3 text-sm"
-                  data-testid="billing-advance-deduction-line"
-                >
-                  <span className="font-medium text-pilot-grey-900">
-                    {line.description}
-                  </span>
-                  <span className="shrink-0 font-semibold tabular-nums text-pilot-grey-900">
-                    {formatMoney(line.grossAmount, state.currency, {
-                      fractionDigits: 2,
-                    })}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
         </div>
 
         <aside className="flex flex-col gap-6">
