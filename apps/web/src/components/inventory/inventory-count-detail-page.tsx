@@ -592,7 +592,12 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                 (detail.status === "DRAFT" &&
                   detail.lines.length > 0 &&
                   detail.lines.every((line) => line.countedQty !== null))) ? (
-                <div className="flex justify-end">
+                <div className="flex flex-col items-end gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3">
+                  {/* the close locks every counted line's stock for a few seconds (barracuda, #3558; acrobot 75488) */}
+                  <p className="text-xs text-dusk-500">
+                    Bolt zárása után zárd le: a lezárás néhány másodpercig
+                    várakoztatja a pénztár és a webshop készletírását.
+                  </p>
                   <PilotButton onClick={applyCorrection} disabled={applying}>
                     {applying ? "Korrekció folyamatban…" : "Korrekció indítása"}
                   </PilotButton>
