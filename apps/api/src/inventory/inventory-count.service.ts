@@ -36,7 +36,17 @@ export class InventoryCountService {
     return this.requireCount(id);
   }
 
-  createCount(actorUserId: string) {
+  /*
+    EGYSZERRE EGY NYITOTT LELTÁR (leltár-átnézés 18. pont): egy raktár van, és a lezárás abszolút (minden tétel a leltározott
+    mennyiségre áll, #3558), tehát két nyitott leltár egymás számait írná felül, és amelyik később zár, az nyer. Új leltár csak
+    akkor indul, ha nincs lezáratlan; a hibaüzenet megnevezi a nyitottat, hogy azt lehessen folytatni vagy lezárni.
+  */
+  async createCount(actorUserId: string) {
+    const open = await this.counts.openCountNumber();
+    if (open)
+      throw new ConflictException(
+        `Már fut egy lezáratlan leltár (${open}). Előbb azt zárd le, vagy folytasd azt.`,
+      );
     return this.counts.create(actorUserId);
   }
 

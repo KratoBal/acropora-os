@@ -196,3 +196,38 @@ describe("InventoryCountService.updateLineCount", () => {
     assert.deepEqual(captured, ["count-1", "line-1", "14"]);
   });
 });
+
+/*
+  EGYSZERRE EGY NYITOTT LELTÁR (leltár-átnézés 18. pont). MI PIROSÍT: egy lezáratlan leltár mellett új indul; a hiba nem nevezi meg
+  a nyitottat; nyitott leltár nélkül nem indul új.
+*/
+describe("InventoryCountService.createCount", () => {
+  const withOpen = (open: string | null, created: string[]) =>
+    new InventoryCountService(
+      {
+        openCountNumber: async () => open,
+        create: async (userId: string) => {
+          created.push(userId);
+          return { id: "count-new" };
+        },
+      } as unknown as InventoryCountRepository,
+      {} as InventoryCountXlsx,
+    );
+
+  it("refuses a new count while one is open, naming it", async () => {
+    const created: string[] = [];
+    await assert.rejects(
+      () => withOpen("LELTAR-0042", created).createCount("user-1"),
+      (error: Error) =>
+        error.constructor.name === "ConflictException" &&
+        error.message.includes("LELTAR-0042"),
+    );
+    assert.deepEqual(created, []);
+  });
+
+  it("starts one when none is open", async () => {
+    const created: string[] = [];
+    await withOpen(null, created).createCount("user-1");
+    assert.deepEqual(created, ["user-1"]);
+  });
+});
