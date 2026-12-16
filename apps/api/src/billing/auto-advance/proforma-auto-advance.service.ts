@@ -22,7 +22,9 @@ import { BillingDocumentsService } from "../billing-documents.service.js";
 import { ProformaAutoAdvanceRepository } from "./proforma-auto-advance.repository.js";
 import {
   autoAdvanceDecision,
+  autoAdvanceLineText,
   autoAdvanceMode,
+  autoAdvanceRoundText,
 } from "./proforma-auto-advance.rules.js";
 
 export const AUTO_ADVANCE_ENV = Symbol("AUTO_ADVANCE_ENV");
@@ -126,11 +128,9 @@ export class ProformaAutoAdvanceService {
         await this.issueOne(candidate.proformaId, decision.paidOn, actor, now),
       );
     }
-    for (const line of lines)
-      if (line.outcome !== "SKIPPED")
-        this.logger.log(
-          `auto-advance ${mode} ${line.proformaId} ${line.outcome}${"error" in line ? `: ${line.error}` : ""}`,
-        );
+    // every proforma looked at, the skipped ones with their reason, and the round's summary (acrobot 75343: observe was blind)
+    for (const line of lines) this.logger.log(autoAdvanceLineText(mode, line));
+    this.logger.log(autoAdvanceRoundText(mode, lines));
     return { kind: "ran", mode, lines };
   }
 
