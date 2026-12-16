@@ -137,7 +137,10 @@ export function billingDocumentPath(item: {
   id: string;
   opens: BillingDocumentListTarget;
   maintenanceDraft?: BillingMaintenanceDraftLink | null;
+  stornoOf?: string | null;
 }): string {
+  // a saját sztornónak nincs saját lapja: az eredeti számla lapja mutatja (a sztornót és a PDF-jét)
+  if (item.stornoOf) return `${BILLING_LIST_PATH}/${item.stornoOf}`;
   // a TIG piszkozat NEM számlázási szerkesztő-vázlat: a tétele az igazolásból jön, ezért a saját panelje (a szerviz munka vagy a
   // megrendelés lapja) a hely, ahol törölhető és újra elkészíthető
   const draft = item.maintenanceDraft;
@@ -194,6 +197,8 @@ export interface BillingDocumentListItem {
   emailStatus: BillingEmailStatus | null;
   /** A legutóbbi sikeres kiküldés ideje (ISO; kártya ac1ac9b8); a külső soron és kiküldés nélkül hiányzik vagy `null`. */
   emailSentAt?: string | null;
+  /** A saját sztornó során az eredeti számla (`Invoice.id`): a sor annak a lapjára nyit. Máshol hiányzik. */
+  stornoOf?: string | null;
   opens: BillingDocumentListTarget;
   /** Csak a TIG-számla piszkozatán: hová vigyen a sor (lásd `BillingMaintenanceDraftLink`); a többi soron hiányzik. */
   maintenanceDraft?: BillingMaintenanceDraftLink | null;

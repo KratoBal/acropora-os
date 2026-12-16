@@ -28,7 +28,12 @@ import {
   type SimplePaySettlementLine,
   type MergeRow,
 } from "./billing-document-list.js";
-import { OWN_ROWS, TIG_DRAFT_ROWS } from "./billing-own-rows.js";
+import { billingDocumentPath } from "@acropora/types";
+import {
+  OWN_ROWS,
+  OWN_STORNO_ROWS,
+  TIG_DRAFT_ROWS,
+} from "./billing-own-rows.js";
 import {
   BillingDocumentListRepository,
   orderNumbersByBuyerName,
@@ -386,7 +391,10 @@ describe("listWhere", () => {
       listWhere({ q: "x", status: "ISSUED", documentType: "PROFORMA" }),
     ]) {
       // the scope sits under AND so the search's own OR cannot replace it
-      assert.deepEqual(where.AND, [{ OR: [OWN_ROWS, TIG_DRAFT_ROWS] }]);
+      // plus the own storno (acrobot 75325): an own invoice's storno is listed as own, not as its Számlázz.hu twin
+      assert.deepEqual(where.AND, [
+        { OR: [OWN_ROWS, TIG_DRAFT_ROWS, OWN_STORNO_ROWS] },
+      ]);
       // and nothing of it leaks to the top level where a filter could overwrite it
       assert.equal("direction" in where, false);
       assert.equal("sourceType" in where, false);
@@ -858,6 +866,100 @@ describe("the external documents on the list", () => {
       [ids(0, 2), ids(2, 2), ids(4, 2)],
       [["draft", "ext-01"], ["own-30", "ext-29"], ["own-28"]],
     );
+  });
+
+  /*
+    EGY NAPON BELÜL IS IDŐRENDBEN (Balázs hibajelzése 2026-12-16 14:25 UTC, acrobot 75325): a saját sor kelte időpont, a Számlázz.hu
+    feed soráé csak nap (éjfél UTC), ezért egy nap minden külső sora a saját sorok alá csúszott, és a 10:35-ös sztornó a 08:48-as
+    számlája alatt állt, közte négy külső számlával. MI PIROSÍT: a külső sor a nap saját sorai alá csúszik, ha közben érkezett; a
+    napon belül nem az időpont dönt; egy másik nap sora közéjük kerül.
+  */
+  it("within one day the known time decides: an own issue time against an external row's arrival", () => {
+    const own = (id: string, iso: string): MergeRow => ({
+      issueDate: new Date(iso),
+      createdAt: new Date(iso),
+      id,
+      item: { ...toListItem(row()), id },
+    });
+    const ext = (id: string, day: string, arrived: string): MergeRow => ({
+      issueDate: new Date(`${day}T00:00:00.000Z`),
+      createdAt: new Date(arrived),
+      id,
+      item: { ...toListItem(row()), id, origin: "EXTERNAL" },
+    });
+    const ids = mergeListRows(
+      [
+        own("E-CRPR-38-sztorno", "2026-12-16T09:35:40.000Z"),
+        own("E-CRPR-37", "2026-12-16T07:48:35.000Z"),
+        own("tegnapi", "2026-12-15T15:00:00.000Z"),
+      ],
+      [
+        ext("ACRW-dél", "2026-12-16", "2026-12-16T11:02:00.000Z"),
+        ext("ACRW-reggel", "2026-12-16", "2026-12-16T08:10:00.000Z"),
+        // pulled in a week later (feed-pull, NAV backfill): its hour is unknown; it stands where the database puts it, at the
+        // top of its day (the database orders a day's external rows by arrival, and the merge must follow that order)
+        ext("ACRW-behuzott", "2026-12-15", "2026-12-22T10:00:00.000Z"),
+        ext("ACRW-tegnap", "2026-12-15", "2026-12-15T18:00:00.000Z"),
+      ],
+      0,
+      10,
+    ).map((i) => i.id);
+    assert.deepEqual(ids, [
+      "ACRW-dél",
+      "E-CRPR-38-sztorno",
+      "ACRW-reggel",
+      "E-CRPR-37",
+      "ACRW-behuzott",
+      "ACRW-tegnap",
+      "tegnapi",
+    ]);
+    // the chosen issue-date sort the same way, both directions
+    const sorted = (direction: "asc" | "desc") =>
+      mergeListRows(
+        // each source comes sorted from the database in the chosen direction
+        direction === "asc"
+          ? [
+              own("E-CRPR-37", "2026-12-16T07:48:35.000Z"),
+              own("E-CRPR-38-sztorno", "2026-12-16T09:35:40.000Z"),
+            ]
+          : [
+              own("E-CRPR-38-sztorno", "2026-12-16T09:35:40.000Z"),
+              own("E-CRPR-37", "2026-12-16T07:48:35.000Z"),
+            ],
+        [ext("ACRW-reggel", "2026-12-16", "2026-12-16T08:10:00.000Z")],
+        0,
+        10,
+        { field: "issueDate", direction },
+      ).map((i) => i.id);
+    assert.deepEqual(sorted("asc"), [
+      "E-CRPR-37",
+      "ACRW-reggel",
+      "E-CRPR-38-sztorno",
+    ]);
+    assert.deepEqual(sorted("desc"), [
+      "E-CRPR-38-sztorno",
+      "ACRW-reggel",
+      "E-CRPR-37",
+    ]);
+  });
+
+  /*
+    A SAJÁT SZTORNÓ SAJÁT SOR (acrobot 75325): az OS-ben kiállított sztornó a listán saját, és az eredeti számla lapjára nyit, mert
+    saját részletek-oldala nincs. MI PIROSÍT: a sztornó sora nem nevezi meg az eredetit, vagy a saját azonosítójára (404) nyit.
+  */
+  it("an own storno is an own row that opens its original invoice's page", () => {
+    const storno = toListItem(
+      row({
+        documentType: "STORNO",
+        status: "ISSUED",
+        invoiceNumber: "E-CRPR-2026-38",
+        referencedInvoiceId: "inv-37",
+      } as never),
+    );
+    assert.equal(storno.origin, "OWN");
+    assert.equal(storno.stornoOf, "inv-37");
+    assert.equal(billingDocumentPath(storno), "/penzugy/szamlazas/inv-37");
+    assert.equal(toListItem(row()).stornoOf, undefined);
   });
 });
 
@@ -1404,9 +1506,11 @@ describe("the own invoice and its Számlázz.hu twin (N2)", () => {
     const list = await repository.list({ page: 1, pageSize: 25 });
     assert.deepEqual(
       list.items.map((i) => [i.origin, i.documentNumber, i.paymentState]),
+      // the same day (09-30): the external row came in 10-01, the own one was issued 09-30 08:00; within a day the known time
+      // decides (acrobot 75325), and an external row's time is its arrival
       [
-        ["OWN", "ACRW-2026/00508", "PAID"],
         ["EXTERNAL", "KULSO-1", "UNKNOWN"],
+        ["OWN", "ACRW-2026/00508", "PAID"],
       ],
     );
     assert.equal(list.pagination.totalItems, 2);
