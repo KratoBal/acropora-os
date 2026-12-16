@@ -35,6 +35,7 @@ const suppliers = vi.hoisted(() => ({
 }));
 const postalCode = vi.hoisted(() => ({ lookup: vi.fn() }));
 const viesVat = vi.hoisted(() => ({ lookup: vi.fn(), check: vi.fn() }));
+const navTaxpayer = vi.hoisted(() => ({ lookup: vi.fn() }));
 const auth = vi.hoisted(() => ({ session: null as Session | null }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => navigation }));
@@ -44,6 +45,7 @@ vi.mock("@/components/auth/auth-provider", () => ({
 vi.mock("@/lib/api/suppliers", () => ({ suppliersApi: suppliers }));
 vi.mock("@/lib/api/postal-code", () => ({ postalCodeApi: postalCode }));
 vi.mock("@/lib/api/vies-vat", () => ({ viesVatApi: viesVat }));
+vi.mock("@/lib/api/nav-taxpayer", () => ({ navTaxpayerApi: navTaxpayer }));
 
 const session: Session = {
   id: "session-1",
@@ -652,6 +654,173 @@ describe("PilotSupplierEditorPage: what the parent picker offers", () => {
 
     expect(await screen.findByText("Régi szárny")).toBeTruthy();
     expect(screen.getByLabelText("Régi szárny visszaállítása")).toBeTruthy();
+  });
+
+  /**
+   * A MAGYAR PARTNER NAV-KITÖLTÉSE (Balázs, 2026-12-16: a partner űrlapon csak VIES volt, NAV-kitöltés soha). Ugyanaz a viselkedés, mint a
+   * vevő űrlapon: az üres mezők kitöltődnek, a már beírt eltérő érték csak kérésre íródik felül, az adószám a NAV teljes alakjára normalizálódik.
+   */
+  describe("NAV-kitöltés", () => {
+    const NAV_ANSWER = {
+      valid: true,
+      data: {
+        name: "Aqua Kft.",
+        taxNumber: "23916229-2-13",
+        address: {
+          postalCode: "1138",
+          city: "Budapest",
+          line1: "Váci út 117.",
+          country: "HU",
+        },
+      },
+    };
+    const value = (label: string) =>
+      (screen.getByLabelText(label) as HTMLInputElement).value;
+    const typeTax = (tax: string) =>
+      fireEvent.change(screen.getByLabelText("Adószám"), {
+        target: { value: tax },
+      });
+
+    beforeEach(() => {
+      navTaxpayer.lookup.mockReset();
+    });
+
+    it("magyar partnernél a gomb ott van, a VIES-gomb nincs; EU-snál fordítva", () => {
+      render(<PilotSupplierEditorPage />);
+      expect(
+        screen.getByRole("button", { name: "Kitöltés a NAV-ból" }),
+      ).toBeTruthy();
+      expect(
+        screen.queryByRole("button", { name: "VIES ellenőrzés" }),
+      ).toBeNull();
+      typeTax("DE300632593");
+      expect(
+        screen.queryByRole("button", { name: "Kitöltés a NAV-ból" }),
+      ).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "VIES ellenőrzés" }),
+      ).toBeTruthy();
+    });
+
+    it("a gomb adószám nélkül nem aktív", () => {
+      render(<PilotSupplierEditorPage />);
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Kitöltés a NAV-ból",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
+    });
+
+    it("az üres név és cím a NAV válaszából töltődik, az adószám teljes alakra normalizálódik, a lekérdezés országkód nélkül megy", async () => {
+      navTaxpayer.lookup.mockResolvedValue(NAV_ANSWER);
+      render(<PilotSupplierEditorPage />);
+      typeTax("HU 23916229");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Kitöltés a NAV-ból" }),
+      );
+      await waitFor(() => expect(value("Név")).toBe("Aqua Kft."));
+      expect(navTaxpayer.lookup).toHaveBeenCalledWith("token-1", "23916229");
+      expect(value("Utca, házszám")).toBe("Váci út 117.");
+      expect(value("Irányítószám")).toBe("1138");
+      expect(value("Város")).toBe("Budapest");
+      expect(value("Adószám")).toBe("23916229-2-13");
+      expect(screen.queryByRole("group", { name: "NAV eltérések" })).toBeNull();
+    });
+
+    it("a már beírt, eltérő érték nem íródik felül: eltérésként jön, soronként és egyben átvehető", async () => {
+      navTaxpayer.lookup.mockResolvedValue(NAV_ANSWER);
+      render(<PilotSupplierEditorPage />);
+      fireEvent.change(screen.getByLabelText("Név"), {
+        target: { value: "Aqua" },
+      });
+      fireEvent.change(screen.getByLabelText("Város"), {
+        target: { value: "Pest" },
+      });
+      typeTax("23916229");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Kitöltés a NAV-ból" }),
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Név: átvétel a NAV-ból" }),
+      );
+      expect(value("Név")).toBe("Aqua Kft.");
+      expect(value("Város")).toBe("Pest");
+      expect(
+        screen.queryByRole("button", { name: "Név: átvétel a NAV-ból" }),
+      ).toBeNull();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Felülírás a NAV adataival" }),
+      );
+      expect(value("Város")).toBe("Budapest");
+      expect(screen.queryByRole("group", { name: "NAV eltérések" })).toBeNull();
+    });
+
+    it("érvénytelen adószámnál megmondja, és nem ír a mezőkbe", async () => {
+      navTaxpayer.lookup.mockResolvedValue({ valid: false, data: null });
+      render(<PilotSupplierEditorPage />);
+      typeTax("12345678");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Kitöltés a NAV-ból" }),
+      );
+      expect(
+        await screen.findByText("A NAV szerint ez az adószám nem érvényes."),
+      ).toBeTruthy();
+      expect(value("Név")).toBe("");
+      expect(value("Adószám")).toBe("12345678");
+    });
+
+    it("ha a NAV nem mondta ki az érvényességet, ezt nem 'érvénytelen'-nek írja", async () => {
+      navTaxpayer.lookup.mockResolvedValue({
+        valid: false,
+        validityUnknown: true,
+        data: null,
+      });
+      render(<PilotSupplierEditorPage />);
+      typeTax("23916229");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Kitöltés a NAV-ból" }),
+      );
+      expect(
+        await screen.findByText(
+          "A NAV most nem mondta ki, hogy az adószám érvényes-e.",
+        ),
+      ).toBeTruthy();
+    });
+
+    it("a lekérdezés hibája látszik, a mezők érintetlenek", async () => {
+      navTaxpayer.lookup.mockRejectedValue(
+        new Error("NAV_CREDENTIAL_DECRYPT_FAILED"),
+      );
+      render(<PilotSupplierEditorPage />);
+      typeTax("23916229");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Kitöltés a NAV-ból" }),
+      );
+      expect(
+        await screen.findByText("NAV_CREDENTIAL_DECRYPT_FAILED"),
+      ).toBeTruthy();
+      expect(value("Név")).toBe("");
+    });
+
+    it("ha a szám megváltozott, amíg a NAV válaszolt, a válasz nem érvényesül", async () => {
+      let answer: (v: unknown) => void = () => undefined;
+      navTaxpayer.lookup.mockReturnValue(
+        new Promise((resolve) => (answer = resolve)),
+      );
+      render(<PilotSupplierEditorPage />);
+      typeTax("23916229");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Kitöltés a NAV-ból" }),
+      );
+      typeTax("99999999");
+      answer(NAV_ANSWER);
+      await waitFor(() => expect(navTaxpayer.lookup).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(value("Név")).toBe("");
+      expect(value("Adószám")).toBe("99999999");
+    });
   });
 
   /** Kártya 600575a0: a VIES-válasz a mezőkbe, felülírás csak kérésre. */

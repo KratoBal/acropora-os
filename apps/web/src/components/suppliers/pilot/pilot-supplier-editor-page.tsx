@@ -15,6 +15,7 @@ import {
   type SupplierSummary,
   type WorksheetDepartmentSummary,
   type ViesVatLookupResult,
+  navFill,
   viesFill,
   type ViesFillField,
 } from "@acropora/types";
@@ -43,6 +44,7 @@ import {
   inferCountryFromTaxNumber,
 } from "@/components/customers/country-options";
 import { ApiError } from "@/lib/api/client";
+import { navTaxpayerApi } from "@/lib/api/nav-taxpayer";
 import { postalCodeApi } from "@/lib/api/postal-code";
 import { suppliersApi } from "@/lib/api/suppliers";
 import { buildSiteTree } from "@/lib/partners/site-tree";
@@ -135,6 +137,10 @@ export function PilotSupplierEditorPage({
   const [addressLine2, setAddressLine2] = useState("");
   const [viesBusy, setViesBusy] = useState(false);
   const [viesConflicts, setViesConflicts] = useState<ViesConflict[]>([]);
+  /** the NAV lookup of a Hungarian partner (the same behaviour as the customer form's "Kitöltés a NAV-ból") */
+  const [navBusy, setNavBusy] = useState(false);
+  const [navNotice, setNavNotice] = useState<string | null>(null);
+  const [navConflicts, setNavConflicts] = useState<ViesConflict[]>([]);
   const latestTaxNumber = useRef(taxNumber);
   latestTaxNumber.current = taxNumber;
   const [viesResult, setViesResult] = useState<ViesVatLookupResult | null>(
@@ -506,6 +512,52 @@ export function PilotSupplierEditorPage({
     }
   };
 
+  /**
+   * THE NAV ANSWER INTO THE FORM (Balázs, 2026-12-16: the partner form had only VIES, the customer form had the NAV fill):
+   * empty fields are filled, a field holding another value is offered, never overwritten unasked; the tax number is written
+   * back in the NAV's full form (`12345678-1-42`).
+   */
+  const checkNav = async () => {
+    if (!taxNumber.trim() || navBusy) return;
+    setNavBusy(true);
+    setNavNotice(null);
+    setNavConflicts([]);
+    try {
+      const asked = taxNumber.trim();
+      // the NAV knows the number without its country code
+      const result = await navTaxpayerApi.lookup(
+        token,
+        asked.replace(/^HU\s*/i, ""),
+      );
+      // the number was changed while the NAV answered: this answer is not its
+      if (latestTaxNumber.current.trim() !== asked) return;
+      if (!result.valid || !result.data) {
+        setNavNotice(
+          result.validityUnknown
+            ? "A NAV most nem mondta ki, hogy az adószám érvényes-e."
+            : "A NAV szerint ez az adószám nem érvényes.",
+        );
+        return;
+      }
+      const { fill, conflicts } = navFill(
+        { name, addressLine1, postalCode, city },
+        { name: result.data.name, address: result.data.address },
+      );
+      applyVies(fill);
+      setNavConflicts(conflicts);
+      if (result.data.taxNumber) setTaxNumber(result.data.taxNumber);
+      setNavNotice("Cégadatok betöltve a NAV nyilvántartásából.");
+    } catch (cause) {
+      setNavNotice(
+        cause instanceof Error && cause.message
+          ? cause.message
+          : "A cégadatok nem kérdezhetők le.",
+      );
+    } finally {
+      setNavBusy(false);
+    }
+  };
+
   return (
     <PilotThemeRoot bleed>
       <div className="flex min-h-full flex-col">
@@ -585,6 +637,8 @@ export function PilotSupplierEditorPage({
                         setTaxNumber(value);
                         setViesResult(null);
                         setViesConflicts([]);
+                        setNavNotice(null);
+                        setNavConflicts([]);
                         const inferred = inferCountryFromTaxNumber(value);
                         if (inferred) setCountry(inferred);
                       }}
@@ -599,8 +653,34 @@ export function PilotSupplierEditorPage({
                       >
                         {viesBusy ? "Ellenőrzés…" : "VIES ellenőrzés"}
                       </PilotButton>
-                    ) : null}
+                    ) : (
+                      <PilotButton
+                        type="button"
+                        variant="secondary"
+                        disabled={!taxNumber.trim() || navBusy}
+                        onClick={() => void checkNav()}
+                      >
+                        {navBusy ? "Lekérdezés…" : "Kitöltés a NAV-ból"}
+                      </PilotButton>
+                    )}
                   </div>
+                  {navNotice ? (
+                    <p className="mt-1 text-xs text-pilot-grey-600">
+                      {navNotice}
+                    </p>
+                  ) : null}
+                  <ViesConflicts
+                    source="NAV"
+                    conflicts={navConflicts}
+                    onApply={(taken) => {
+                      applyVies(
+                        Object.fromEntries(taken.map((c) => [c.field, c.vies])),
+                      );
+                      setNavConflicts((all) =>
+                        all.filter((c) => !taken.includes(c)),
+                      );
+                    }}
+                  />
                   {viesResult ? (
                     viesResult.valid === undefined ? (
                       <p className="mt-1 text-xs text-amber-600">

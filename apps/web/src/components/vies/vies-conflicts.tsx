@@ -22,22 +22,31 @@ export type ViesConflict = {
  * kérdés nélkül: itt látszik egymás mellett a kettő, és a felülírás csak a
  * gomb megnyomására történik.
  */
+const SOURCE_TEXT = {
+  VIES: { from: "VIES-ből", withData: "VIES adataival" },
+  NAV: { from: "NAV-ból", withData: "NAV adataival" },
+} as const;
+
 export function ViesConflicts({
   conflicts,
   onApply,
+  source = "VIES",
 }: {
   conflicts: readonly ViesConflict[];
-  /** the fields to take from VIES: one row's, or all of them */
+  /** the fields to take from the register: one row's, or all of them */
   onApply: (fields: readonly ViesConflict[]) => void;
+  /** which register answered: the same card serves the NAV lookup of the partner form */
+  source?: keyof typeof SOURCE_TEXT;
 }) {
   if (!conflicts.length) return null;
+  const text = SOURCE_TEXT[source];
   return (
     <div
       role="group"
-      aria-label="VIES eltérések"
+      aria-label={`${source} eltérések`}
       className="mt-2 space-y-1 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800"
     >
-      <p>A VIES más adatot ad, mint ami be van írva:</p>
+      <p>A {source} más adatot ad, mint ami be van írva:</p>
       <ul className="space-y-0.5">
         {conflicts.map((c) => (
           <li key={c.field} className="flex flex-wrap items-center gap-2">
@@ -46,7 +55,7 @@ export function ViesConflicts({
             </span>
             <button
               type="button"
-              aria-label={`${LABEL[c.field]}: átvétel a VIES-ből`}
+              aria-label={`${LABEL[c.field]}: átvétel a ${text.from}`}
               className="rounded border border-amber-300 bg-white px-1.5 font-semibold"
               onClick={() => onApply([c])}
             >
@@ -60,7 +69,7 @@ export function ViesConflicts({
         className="rounded border border-amber-300 bg-white px-2 py-1 font-semibold"
         onClick={() => onApply(conflicts)}
       >
-        Felülírás a VIES adataival
+        Felülírás a {text.withData}
       </button>
     </div>
   );
