@@ -1185,6 +1185,67 @@ describe("the advance from a proforma", () => {
     ).toBeNull();
   });
 
+  /*
+    AZ AUTOMATIKUS ELŐLEG A DÍJBEKÉRŐ LAPJÁN (kártya ac1ac9b8). MI PIROSÍT: a kiállított automatikus előlegnél nem mondja, hogy
+    automatikusan készült; a ki nem ment levél oka hiányzik; egy elbukott kísérlet oka nem látszik, vagy a kézi gomb eltűnik mellőle.
+  */
+  it("the automatic advance: says it was issued automatically, a mail that did not go out, and a failed attempt keeps the button", async () => {
+    api.detail.mockResolvedValue(
+      proforma({
+        advance: { id: "adv-1", number: "E-ELO-1", status: "ISSUED" },
+        autoAdvance: {
+          state: "ISSUED",
+          error: null,
+          at: "2026-12-16T12:00:00.000Z",
+        },
+      }),
+    );
+    const { unmount } = render(
+      <BillingDocumentDetailPage documentId="doc-1" />,
+    );
+    expect(
+      await screen.findByText(/Automatikusan kiállítva a fizetés után/),
+    ).toBeInTheDocument();
+    unmount();
+
+    api.detail.mockResolvedValue(
+      proforma({
+        advance: { id: "adv-1", number: "E-ELO-1", status: "ISSUED" },
+        autoAdvance: {
+          state: "ISSUED",
+          error:
+            "Az előlegszámla kiállítva, de a vevőnek nincs e-mail címe: a levél nem ment ki.",
+          at: "2026-12-16T12:00:00.000Z",
+        },
+      }),
+    );
+    const second = render(<BillingDocumentDetailPage documentId="doc-1" />);
+    expect(
+      await screen.findByText(/a vevőnek nincs e-mail címe/),
+    ).toBeInTheDocument();
+    second.unmount();
+
+    api.detail.mockResolvedValue(
+      proforma({
+        autoAdvance: {
+          state: "FAILED",
+          error:
+            "A Számlázz.hu-ban már van számla erre a díjbekérőre (E-AK-1).",
+          at: "2026-12-16T12:00:00.000Z",
+        },
+      }),
+    );
+    render(<BillingDocumentDetailPage documentId="doc-1" />);
+    expect(
+      await screen.findByText(
+        /Az automatikus előlegszámla nem készült el .*E-AK-1.* Kézzel elkészítheted/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Előlegszámla készítése" }),
+    ).toBeInTheDocument();
+  });
+
   it("a proforma not yet issued offers nothing", async () => {
     api.detail.mockResolvedValue(
       proforma({ status: "DRAFT", documentNumber: null }),
