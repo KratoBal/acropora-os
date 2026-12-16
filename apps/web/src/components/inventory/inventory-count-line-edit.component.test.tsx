@@ -96,6 +96,8 @@ describe("a count recorded in the UI", () => {
     expect(
       await screen.findByRole("button", { name: "Korrekció indítása" }),
     ).toBeInTheDocument();
+    // the close locks the stock for a few seconds: the page says when to do it (acrobot 75488)
+    expect(screen.getByText(/Bolt zárása után zárd le/)).toBeInTheDocument();
     first.unmount();
     api.detail.mockResolvedValue({
       ...detail,
