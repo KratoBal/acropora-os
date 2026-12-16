@@ -128,4 +128,28 @@ describe("the upload of a filled sheet", () => {
       ),
     ).toBeInTheDocument();
   });
+
+  it("names a SKU the sheet had on two rows, with the rows and the sum (review point 8)", async () => {
+    api.uploadCounts.mockResolvedValue({
+      detail,
+      unmatchedRows: [],
+      keptRows: [],
+      summedRows: [{ sku: "SKU-0003", rows: [4, 130], countedQty: "7" }],
+    });
+    render(<InventoryCountDetailPage countId="count-1" />);
+    const input = (await screen.findByLabelText(
+      "Kitöltött leltár feltöltése",
+    )) as HTMLInputElement;
+    const file = new File(["x"], "leltar.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.click(screen.getByRole("button", { name: "Feltöltés" }));
+    expect(
+      await screen.findByText("Több sorban álló cikkszámok összeadva"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/SKU-0003 \(4, 130\. sor\): 7/),
+    ).toBeInTheDocument();
+  });
 });

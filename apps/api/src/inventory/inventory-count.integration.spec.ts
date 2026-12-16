@@ -243,6 +243,43 @@ describe(
       );
     });
 
+    /*
+      KÉT POLC, KÉT SOR (leltár-átnézés 8. pont, acrobot 75591). MI PIROSÍT: a második sor felülírja az elsőt (alulszámolt
+      kétpolcos termék); egy üres sor nullaként számít bele; a válasz nem nevezi meg a cikkszámot és a sorokat.
+    */
+    it("sums a SKU written on two rows of the sheet, an empty third row left out, and names the rows", async () => {
+      const id = await startedCount();
+      const { buffer } = await service.exportTemplate(id);
+      const book = new ExcelJS.Workbook();
+      await book.xlsx.load(buffer as unknown as ArrayBuffer);
+      const sheet = book.worksheets[0]!;
+      let original = 0;
+      sheet.eachRow((row, n) => {
+        if (n > 1 && String(row.getCell(1).value) === positive.sku) {
+          original = n;
+          row.getCell(4).value = 3;
+        }
+      });
+      // the second shelf, and a third row someone started but left empty
+      const second = sheet.addRow([positive.sku, "", 0, 4]).number;
+      sheet.addRow([positive.sku, "", 0, null]);
+      const result = await service.uploadCounts(
+        id,
+        Buffer.from(await book.xlsx.writeBuffer()),
+        userId,
+      );
+      const line = await prisma.inventoryCountLine.findFirstOrThrow({
+        where: { inventoryCountId: id, variantId: positive.id },
+        select: { countedQty: true },
+      });
+      assert.equal(line.countedQty?.toNumber(), 7);
+      assert.deepEqual(result.summedRows, [
+        { sku: positive.sku, rows: [original, second], countedQty: "7" },
+      ]);
+      await upload(id, {});
+      await service.applyCorrection(id, userId);
+    });
+
     it("closes with nothing changed: the count is corrected and its movement has a number", async () => {
       // independent of the case above: our negative variant stands at 5 whatever that case left (a count cannot be negative)
       await prisma.stockItem.updateMany({

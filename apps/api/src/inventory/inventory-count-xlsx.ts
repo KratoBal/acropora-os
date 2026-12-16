@@ -99,8 +99,66 @@ export function barcodeCell(
   return code ? { code } : null;
 }
 
+/**
+ * KÉT POLC, KÉT SOR (leltár-átnézés 8. pont, acrobot 75591): ugyanaz a cikkszám a lapon több sorban egy termék két helyét
+ * jelenti, tehát a számolt mennyiségek ÖSSZEADÓDNAK (eddig az utolsó sor nyert, és a kétpolcos termék alulszámolódott). Az üres
+ * cella nem nulla: a nem számolt sor nem vesz részt az összegben. Az összeadott sor letöltéskori értéke elmarad: két sor
+ * szándékos számolás, nem érintetlen lap. A válasz megnevezi a cikkszámot és a sorokat.
+ */
+export interface InventoryCountSummedRow {
+  sku: string;
+  rows: number[];
+  countedQty: string;
+}
+
+const SCALE = 1_000_000; // the column's six decimals, so a sum of decimals stays exact
+function sumQuantities(values: readonly string[]): string {
+  const micro = values.reduce(
+    (total, value) => total + BigInt(Math.round(Number(value) * SCALE)),
+    0n,
+  );
+  const whole = micro / BigInt(SCALE);
+  const fraction = (micro % BigInt(SCALE)).toString().padStart(6, "0");
+  return fraction === "000000"
+    ? whole.toString()
+    : `${whole}.${fraction.replace(/0+$/, "")}`;
+}
+
+export function sumRepeatedSkus(rows: readonly InventoryCountUploadRow[]): {
+  rows: InventoryCountUploadRow[];
+  summedRows: InventoryCountSummedRow[];
+} {
+  const groups = new Map<string, InventoryCountUploadRow[]>();
+  for (const row of rows) {
+    const key = row.sku.toLowerCase();
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  const merged: InventoryCountUploadRow[] = [];
+  const summedRows: InventoryCountSummedRow[] = [];
+  for (const group of groups.values()) {
+    const first = group[0]!;
+    if (group.length === 1) {
+      merged.push(first);
+      continue;
+    }
+    const countedQty = sumQuantities(group.map((row) => row.countedQty));
+    merged.push({
+      sku: first.sku,
+      countedQty,
+      sourceRowNumber: first.sourceRowNumber,
+    });
+    summedRows.push({
+      sku: first.sku,
+      rows: group.map((row) => row.sourceRowNumber),
+      countedQty,
+    });
+  }
+  return { rows: merged, summedRows };
+}
+
 export interface InventoryCountUploadParseResult {
   rows: InventoryCountUploadRow[];
+  summedRows: InventoryCountSummedRow[];
   barcodeRows: InventoryCountUploadBarcodeRow[];
 }
 
@@ -232,6 +290,6 @@ export class InventoryCountXlsx {
         sourceRowNumber: rowNumber,
       });
     }
-    return { rows, barcodeRows };
+    return { ...sumRepeatedSkus(rows), barcodeRows };
   }
 }
