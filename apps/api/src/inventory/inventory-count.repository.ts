@@ -91,13 +91,14 @@ export interface InventoryCountApplyTransaction extends InventoryMovementDatabas
     update(args: unknown): Promise<unknown>;
   };
   // Widened beyond InventoryMovementDatabase's stockItem (which only needs
-  // findFirst/update/create): the "needsBaseline" scan below has to see
-  // which variants already have a StockItem row *before* touching any of
-  // them, hence the extra findMany.
+  // findFirst/update/create): the count's start reads every variant's
+  // stock in one findMany.
   stockItem: InventoryMovementDatabase["stockItem"] & {
     findMany(args: unknown): Promise<Array<{ variantId: string }>>;
   };
   inventoryCount: {
+    // the close's own guard against a second close (see applyCorrection)
+    findUnique(args: unknown): Promise<{ status: string } | null>;
     update(args: unknown): Promise<InventoryCountWithRelations>;
   };
 }
@@ -368,6 +369,20 @@ export class InventoryCountRepository extends Repository {
         async (code) => {
           await this.countDatabase.$transaction(
             async (transaction) => {
+              /*
+                A MÁSODIK LEZÁRÁS ŐRE A TRANZAKCIÓN BELÜL (os-leltar-s1): az abszolút lezárás után egy második hívásnak nincs eltérése,
+                tehát a mozgás idempotencia-kulcsa önmagában már nem fogná meg. Itt az állapot, a "nincs változás" mozgásnál pedig
+                ugyanaz a kulcs, ami párhuzamos hívásnál az egyedi indexen bukik.
+              */
+              const state = await transaction.inventoryCount.findUnique({
+                where: { id },
+                select: { status: true },
+              });
+              if (state?.status === "CORRECTED") {
+                throw new ConflictException(
+                  "A leltár korrekciója közben egy másik feldolgozás már lekönyvelte ezt a leltárt.",
+                );
+              }
               const lines = await transaction.inventoryCountLine.findMany({
                 where: { inventoryCountId: id },
                 include: {
@@ -391,71 +406,51 @@ export class InventoryCountRepository extends Repository {
                 (line) => !line.variant.product.unasSnapshot?.isPackageProduct,
               );
 
-              // A variant with no StockItem row yet had its expectedQty fall back
-              // to the UNAS reported-stock snapshot at leltár-creation time (see
-              // create() above), not a real local baseline. If the count happens
-              // to match that fallback, the "difference" below is zero even
-              // though this is the variant's very first real local count - so
-              // "no numeric difference" must not be confused with "already
-              // tracked locally", or the leltár would leave it permanently
-              // showing as untracked (—) even after being physically counted.
-              const existingStockItems = await transaction.stockItem.findMany({
-                where: {
-                  variantId: {
-                    in: inventoryLines.map((line) => line.variantId),
-                  },
-                  warehouseId,
-                  locationId: null,
-                  lotId: null,
-                },
-                select: { variantId: true },
-              });
-              const trackedVariantIds = new Set(
-                existingStockItems.map((item) => item.variantId),
-              );
+              /*
+                A LEZÁRÁS ABSZOLÚT (Balázs, 2026-12-16 17:40 UTC, Leltár szál; acrobot 75444): minden tétel végső készlete a
+                leltározott mennyiség. A korrekció a LEZÁRÁSKORI készlethez mér (számolt mínusz a mostani), nem az indításkori
+                pillanatképhez: a leltár közbeni eladás így nem vonódik le kétszer, és a -1-ről 5-re számolt tétel 5 lesz (+6).
+                Tételenként előbb a zár, utána az olvasás, ugyanabban a Serializable tranzakcióban, tehát a beolvasott szám az,
+                amire a mozgás ráíródik.
 
-              const changedLines = inventoryLines.filter((line) => {
-                if (line.countedQty === null) return false;
-                return !line.countedQty.minus(line.expectedQty).isZero();
-              });
-              const baselineOnlyLines = inventoryLines.filter((line) => {
-                if (line.countedQty === null) return false;
-                if (trackedVariantIds.has(line.variantId)) return false;
-                // Already covered as a real change above - avoid double-setting.
-                return line.countedQty.minus(line.expectedQty).isZero();
-              });
-
-              // A changed line whose variant has no local StockItem row yet has
-              // the exact same "expectedQty is only a UNAS-fallback snapshot,
-              // never a real local baseline" problem as baselineOnlyLines above
-              // (see that block's own comment) - postInventoryMovement always
-              // computes the resulting onHand from the ACTUAL current StockItem
-              // row (0 for a brand-new one, by its own documented contract,
-              // correctly so for every other caller like a first purchase
-              // receipt), never from this leltár's expectedQty snapshot. Without
-              // this, a first-ever count of a previously-untracked variant would
-              // silently compute onHand as `0 + (countedQty - expectedQty)`
-              // instead of the true counted value - e.g. UNAS reports 10,
-              // nothing tracked locally yet, physical count is 8, and onHand
-              // would land on -2 instead of 8. Establishing the StockItem at the
-              // assumed baseline first (same value, same lock, same
-              // create-if-missing primitive as baselineOnlyLines) makes
-              // postInventoryMovement's delta apply on top of that baseline
-              // instead of on top of a phantom zero, while the movement's own
-              // audit line still correctly reports the physical adjustment size
-              // (abs(countedQty - expectedQty)), not the absolute counted value.
-              for (const line of changedLines) {
-                if (trackedVariantIds.has(line.variantId)) continue;
+                Egy változatnak, aminek még nincs helyi készletsora, az indításkori várt értéke a UNAS-jelentés volt, nem helyi
+                alap: ilyenkor a készletsor előbb ezen az értéken jön létre (mint eddig), és a mozgás ehhez képest mutatja az
+                eltérést, nem a teljes számolt mennyiséget.
+              */
+              const closeQtyByLineId = new Map<string, Prisma.Decimal>();
+              const changedLines: typeof inventoryLines = [];
+              const baselineOnlyLines: typeof inventoryLines = [];
+              for (const line of inventoryLines) {
+                if (line.countedQty === null) continue;
                 await lockVariantWarehouse(
                   transaction,
                   line.variantId,
                   warehouseId,
                 );
-                await setStockItemQuantity(transaction, {
-                  variantId: line.variantId,
-                  warehouseId,
-                  onHand: line.expectedQty,
+                const stockItem = await transaction.stockItem.findFirst({
+                  where: {
+                    variantId: line.variantId,
+                    warehouseId,
+                    locationId: null,
+                    lotId: null,
+                  },
+                  select: { onHand: true },
                 });
+                const closeQty = stockItem?.onHand ?? line.expectedQty;
+                closeQtyByLineId.set(line.id, closeQty);
+                if (!line.countedQty.minus(closeQty).isZero()) {
+                  if (!stockItem) {
+                    // the baseline first, so the movement shows the difference from it (see above)
+                    await setStockItemQuantity(transaction, {
+                      variantId: line.variantId,
+                      warehouseId,
+                      onHand: closeQty,
+                    });
+                  }
+                  changedLines.push(line);
+                } else if (!stockItem) {
+                  baselineOnlyLines.push(line);
+                }
               }
 
               if (changedLines.length > 0) {
@@ -472,7 +467,9 @@ export class InventoryCountRepository extends Repository {
                     variantId: line.variantId,
                     sku: line.variant.sku,
                     unit: line.variant.unit,
-                    quantityDelta: line.countedQty!.minus(line.expectedQty),
+                    quantityDelta: line.countedQty!.minus(
+                      closeQtyByLineId.get(line.id)!,
+                    ),
                     syncToUnas:
                       isUnasMasteredVariant(line.variant) &&
                       !line.variant.product.unasSnapshot?.isPackageProduct,
@@ -501,6 +498,7 @@ export class InventoryCountRepository extends Repository {
                 // deliberately for this one, real "nothing changed" case.
                 await transaction.stockMovement.create({
                   data: {
+                    idempotencyKey: `INVENTORY_COUNT:${id}`,
                     movementNumber: code,
                     type: "ADJUSTMENT",
                     status: "POSTED",
@@ -556,9 +554,17 @@ export class InventoryCountRepository extends Repository {
                 // producing a per-line FAILED status (see failedCount's doc
                 // comment on InventoryCountApplyResultRow above).
                 successCount += 1;
+                // the closed count shows what it was corrected against: the stock at close, not the one at start
+                const closeQty = closeQtyByLineId.get(line.id);
                 await transaction.inventoryCountLine.update({
                   where: { id: line.id },
-                  data: { syncStatus, syncError: null },
+                  data: {
+                    syncStatus,
+                    syncError: null,
+                    ...(closeQty !== undefined
+                      ? { expectedQty: closeQty }
+                      : {}),
+                  },
                 });
               }
 
