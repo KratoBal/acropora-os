@@ -409,11 +409,15 @@ export function BillingDocumentLineEditor({
                             { fractionDigits: 2, exact: true },
                           )}
                           ) ennél az ÁFA-kulcsnál pontosan nem jön ki: a számlán
-                          egy darab bruttója{" "}
-                          {formatMoney(mismatch, currency, {
-                            fractionDigits: 2,
-                            exact: true,
-                          })}{" "}
+                          {mismatch.scope === "line"
+                            ? " a sor bruttója "
+                            : " egy darab bruttója "}
+                          {mismatch.scope === "line"
+                            ? formatMoney(mismatch.amount, currency)
+                            : formatMoney(mismatch.amount, currency, {
+                                fractionDigits: 2,
+                                exact: true,
+                              })}{" "}
                           lesz.
                         </span>
                       </td>

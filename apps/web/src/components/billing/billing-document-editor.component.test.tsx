@@ -1802,16 +1802,38 @@ describe("BillingDocumentEditor", () => {
       expect(JSON.stringify(created)).not.toMatch(/gross/i);
     });
 
-    it("a gross the rule cannot reach exactly says what the invoice will show", () => {
+    /*
+      A KEREKÍTÉS ÁRA PÉNZNEMENKÉNT (a tesztfiók mérése, 2026-12-16, CR-2026-5 és -6; barracuda, #3542): forintban a Számlázz.hu a SOR
+      bruttóját kerekíti egészre. MI PIROSÍT: forintban az 1 db-os (10 000) vagy a 6 db-os (1 866 000) sorra jelez; a 100 db-os sorra,
+      ahol a számlán 1 000 001 áll 1 000 000 helyett, nem jelez, vagy nem a sor összegét mondja; euróban nem jelzi egy darab 10 000,01-ét.
+    */
+    it("a gross the rule cannot reach exactly: in forint the LINE is compared (1 and 6 pcs silent, 100 pcs speaks), in euro one unit", () => {
       render(<BillingDocumentEditor />);
       addLine("Munkadíj", "1", "");
       fireEvent.change(grossOf("Munkadíj"), { target: { value: "10000" } });
       expect(netOf("Munkadíj").value).toBe("7874.02");
+      expect(screen.queryByText(/pontosan nem jön ki/)).toBeNull();
+      addLine("Szivattyú", "6", "");
+      fireEvent.change(grossOf("Szivattyú"), { target: { value: "311000" } });
+      expect(netOf("Szivattyú").value).toBe("244881.89");
+      expect(screen.queryByText(/pontosan nem jön ki/)).toBeNull();
+      fireEvent.change(screen.getByLabelText("Munkadíj mennyisége"), {
+        target: { value: "100" },
+      });
       expect(
         screen.getByText(/pontosan nem jön ki/).closest("[role=status]"),
-      ).toHaveTextContent(
-        /A beírt bruttó egységár \(10\s000,00\sFt\).*egy darab bruttója 10\s000,01\sFt lesz\./,
-      );
+      ).toHaveTextContent(/a sor bruttója 1\s000\s001 Ft lesz/);
+      fireEvent.change(screen.getByLabelText("Munkadíj mennyisége"), {
+        target: { value: "1" },
+      });
+      expect(screen.queryByText(/pontosan nem jön ki/)).toBeNull();
+      fireEvent.change(screen.getByLabelText("Pénznem"), {
+        target: { value: "EUR" },
+      });
+      fireEvent.change(grossOf("Munkadíj"), { target: { value: "10000" } });
+      expect(
+        screen.getByText(/pontosan nem jön ki/).closest("[role=status]"),
+      ).toHaveTextContent(/egy darab bruttója 10\s000,01/);
     });
 
     /*

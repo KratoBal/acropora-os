@@ -557,17 +557,44 @@ function unitGross(grossInput: string, line: EditorLine, currency: string) {
   });
 }
 
+/** Az eltérés: forintban a SOR bruttója, más pénznemben EGY DARABÉ, ahogy a számlán állni fog. */
+export interface GrossInputMismatch {
+  scope: "line" | "unit";
+  amount: string;
+}
+
 /**
- * HA A BEÍRT BRUTTÓ EGYSÉGÁR NEM JÖN KI PONTOSAN: az egy darab bruttója, ami a számlán állni fog (két tizedesen; 27%-on a 10 000-ből
- * 10 000,01). `null`: nincs beírt bruttó, vagy pontos.
+ * HA A BEÍRT BRUTTÓ EGYSÉGÁR NEM JÖN KI PONTOSAN. `null`: nincs beírt bruttó, vagy a számlán az áll, amit beírtak.
+ *
+ * FORINTBAN A SORT KELL NÉZNI (mérve a tesztfiókon, 2026-12-16, CR-2026-6; barracuda, #3542): a Számlázz.hu a sor bruttóját kerekíti
+ * egész forintra (`szamlazzDocumentTotals`), nem a darabét. Az 1 db, 10 000, 27% sor egységára 7874,02, a számlán 10 000: nincs mit
+ * jelezni. A 100 db-os ugyanezzel 1 000 000,54, a számlán 1 000 001, a beírt szándék 1 000 000: ezt jelezni kell, a sor összegével.
+ * Más pénznemben a fillér a számlán marad: ott egy darab bruttója a jelzés (27%-on a 10 000-ből 10 000,01).
  */
 export function grossInputMismatch(
   line: EditorLine,
   currency: string,
-): string | null {
+): GrossInputMismatch | null {
   if (!line.grossInput?.trim()) return null;
   const result = unitGross(line.grossInput, line, currency);
-  return result.ok && !result.exact ? result.grossAmount : null;
+  if (!result.ok) return null;
+  if (currency.trim().toUpperCase() !== "HUF")
+    return result.exact ? null : { scope: "unit", amount: result.grossAmount };
+  const quantity = line.quantity.trim().replace(",", ".");
+  const amounts = szamlazzLineAmounts({
+    quantity,
+    unitNet: result.unitNet,
+    vatRatePercent: line.vatRatePercent.trim().replace(",", ".") || "0",
+    currency,
+  });
+  if (!amounts.ok) return null;
+  const onInvoice = szamlazzDocumentTotals([amounts], currency).grossAmount;
+  const intended = Math.round(
+    Number(line.grossInput.trim().replace(",", ".")) * Number(quantity),
+  );
+  return Number(onInvoice) === intended
+    ? null
+    : { scope: "line", amount: onInvoice };
 }
 
 /**
