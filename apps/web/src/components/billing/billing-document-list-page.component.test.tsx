@@ -93,7 +93,14 @@ function response(
       totalPages: 1,
       ...pagination,
     },
-    facets: { paymentMethods: ["Átutalás", "Bankkártya", "Készpénz"] },
+    facets: {
+      paymentMethods: ["Átutalás", "Bankkártya", "Készpénz"],
+      numberPrefixes: [
+        { prefix: "ACRW", count: 551 },
+        { prefix: "D-CRPR", count: 3 },
+        { prefix: "E-CRPR", count: 25 },
+      ],
+    },
     totals: [],
   };
 }
@@ -616,6 +623,59 @@ describe("BillingDocumentListPage", () => {
       (await screen.findAllByRole("button", { name: "Szűrők törlése" }))[0]!,
     );
     await waitFor(() => expect(urlNavigation.search).toBe(""));
+  });
+
+  /*
+    A SZÁMLASZÁM ELŐTAGJA (Luca, 2026-12-16). MI PIROSÍT: ha az URL `elotag` kulcsa nem a kérés `numberPrefix`-ébe megy (vesszővel, nagybetűvel); ha a
+    választék nem a válaszból jön (beégetett lista); ha a választott előtag nem látszik nyomottnak, vagy a kattintás nem kapcsolja az URL-ben; ha a
+    választás nem nullázza a lapot; ha egy érvénytelen alakú előtag (minta, szám) átmegy a kérésbe; ha a „Szűrők törlése” nem viszi vissza.
+  */
+  it("the number prefix chips come from the answer, go to the request and the URL, reset the page, and the clear button takes them away", async () => {
+    urlNavigation.reset("/penzugy/szamlazas", "elotag=acrw,E-CRPR&page=3");
+    render(<BillingDocumentListPage />);
+    await waitFor(() => expect(api.list).toHaveBeenCalled());
+    expect(lastQuery()).toEqual({
+      page: "3",
+      pageSize: "25",
+      numberPrefix: "ACRW,E-CRPR",
+    });
+    // the panel is open (an active filter in it), the choices are the answer's, with their counts
+    const group = await screen.findByRole("group", {
+      name: "Számlaszám előtagja",
+    });
+    const chip = (name: string) =>
+      within(group).getByRole("button", { name: new RegExp(`^${name}`) });
+    await waitFor(() => expect(chip("D-CRPR")).toBeInTheDocument());
+    expect(chip("ACRW").textContent).toContain("551");
+    expect(chip("ACRW").getAttribute("aria-pressed")).toBe("true");
+    expect(chip("E-CRPR").getAttribute("aria-pressed")).toBe("true");
+    expect(chip("D-CRPR").getAttribute("aria-pressed")).toBe("false");
+    // a click adds the third one, to the URL, and goes back to page one
+    fireEvent.click(chip("D-CRPR"));
+    await waitFor(() =>
+      expect(new URLSearchParams(urlNavigation.search).get("elotag")).toBe(
+        "ACRW,E-CRPR,D-CRPR",
+      ),
+    );
+    expect(new URLSearchParams(urlNavigation.search).get("page")).toBeNull();
+    // and takes one away
+    fireEvent.click(chip("ACRW"));
+    await waitFor(() =>
+      expect(new URLSearchParams(urlNavigation.search).get("elotag")).toBe(
+        "E-CRPR,D-CRPR",
+      ),
+    );
+    fireEvent.click(
+      (await screen.findAllByRole("button", { name: "Szűrők törlése" }))[0]!,
+    );
+    await waitFor(() => expect(urlNavigation.search).toBe(""));
+  });
+
+  it("a prefix of the wrong shape in the URL never reaches the request", async () => {
+    urlNavigation.reset("/penzugy/szamlazas", "elotag=%25,1-2,ACRW,a%20b");
+    render(<BillingDocumentListPage />);
+    await waitFor(() => expect(api.list).toHaveBeenCalled());
+    expect(lastQuery().numberPrefix).toBe("ACRW");
   });
 
   /*

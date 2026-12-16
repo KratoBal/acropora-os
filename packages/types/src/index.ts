@@ -175,6 +175,7 @@ export type {
   BillingDocumentListResponse,
   BillingDocumentListTarget,
   BillingListCurrencyTotal,
+  BillingNumberPrefixFacet,
   BillingMaintenanceDraftLink,
   BillingDocumentOrigin,
   BillingListPaymentFilter,

@@ -28,6 +28,10 @@ import {
 import { TIG_DRAFT_ROWS } from "./billing-own-rows.js";
 import { OWN_ROWS } from "./billing-documents.repository.js";
 import { externalSourceOf } from "./external-billing-one-row.js";
+import {
+  numberPrefixWhere,
+  parseNumberPrefixes,
+} from "./billing-number-prefix.js";
 
 /**
  * A BIZONYLATLISTA (Számlázás v0.1; szerződés:
@@ -47,6 +51,8 @@ import { externalSourceOf } from "./external-billing-one-row.js";
 
 export function listWhere(
   query: BillingDocumentListQuery,
+  /** a számlaszám-előtagok választéka (`numberPrefixFacets`): a hosszabb, ismert előtagok kizárásához */
+  knownPrefixes: readonly string[] = [],
 ): Prisma.InvoiceWhereInput {
   // a saját sorok ÉS a TIG-számla piszkozatai (`TIG_DRAFT_ROWS`); a keresés saját `OR`-ja külön áll, ezért `AND` alatt
   const where: Prisma.InvoiceWhereInput = {
@@ -61,6 +67,13 @@ export function listWhere(
   if (issued) where.issueDate = issued;
   const method = query.paymentMethod?.trim();
   if (method) where.paymentMethod = { equals: method, mode: "insensitive" };
+  // a számlaszám előtagja (Luca, 2026-12-16): a saját számokon; a keresés saját `OR`-ja külön áll, ezért `AND` alatt
+  const prefixes = numberPrefixWhere<Prisma.InvoiceWhereInput>(
+    "invoiceNumber",
+    parseNumberPrefixes(query.numberPrefix),
+    knownPrefixes,
+  );
+  if (prefixes) (where.AND as Prisma.InvoiceWhereInput[]).push(prefixes);
   const q = query.q?.trim();
   if (q) {
     const contains = { contains: q, mode: "insensitive" as const };
@@ -327,6 +340,8 @@ export function externalWhere(
    * (`externalCustomerName`), tehát a keresésnek is ott kell néznie.
    */
   buyerOrderNumbers: readonly string[] = [],
+  /** a számlaszám-előtagok választéka (`numberPrefixFacets`): a hosszabb, ismert előtagok kizárásához */
+  knownPrefixes: readonly string[] = [],
 ): Prisma.ExternalBillingDocumentWhereInput | null {
   if (query.origin === "OWN") return null;
   if (query.status && query.status !== "ISSUED") return null;
@@ -356,6 +371,13 @@ export function externalWhere(
     };
   const method = query.paymentMethod?.trim();
   if (method) where.paymentMethod = { equals: method, mode: "insensitive" };
+  // a számlaszám előtagja (Luca, 2026-12-16): a külső számokon is, ugyanazzal a szabállyal
+  const prefixes = numberPrefixWhere<Prisma.ExternalBillingDocumentWhereInput>(
+    "documentNumber",
+    parseNumberPrefixes(query.numberPrefix),
+    knownPrefixes,
+  );
+  if (prefixes) where.AND = [prefixes];
   const q = query.q?.trim();
   if (q) {
     const contains = { contains: q, mode: "insensitive" as const };
@@ -418,8 +440,9 @@ export function withTwinPayment(
 /** A mieink ugyanígy: `null`, ha a lekérdezés csak a külsőket kéri. */
 export function ownWhere(
   query: BillingDocumentListQuery,
+  knownPrefixes: readonly string[] = [],
 ): Prisma.InvoiceWhereInput | null {
-  return query.origin === "EXTERNAL" ? null : listWhere(query);
+  return query.origin === "EXTERNAL" ? null : listWhere(query, knownPrefixes);
 }
 
 /** A külső lista sorrendje, a mieinkével azonos szabállyal (LIST_ORDER_BY). */

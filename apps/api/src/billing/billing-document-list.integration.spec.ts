@@ -255,6 +255,40 @@ describe(
       assert.equal(draft.totals.grossAmount, "2985");
     });
 
+    /**
+     * A SZÁMLASZÁM ELŐTAGJA (Luca, 2026-12-16), valódi adatbázison: a kiállított szám (`SZAMLLIST-2026-1`) előtagja `SZAMLLIST`; a szám nélküli
+     * vázlat előtag-szűrővel nem jön; egy rövidebb előtag (`SZAMLL`) nem hozza a hosszabb, ismert előtag számait; a választék tartalmazza.
+     */
+    it("filters by the number's prefix, exactly, and offers the prefixes found", async () => {
+      const hit = await page(PREFIX, { numberPrefix: PREFIX });
+      assert.deepEqual(
+        hit.items.map((item) => item.id),
+        [issuedId],
+      );
+      assert.equal(hit.pagination.totalItems, 1);
+      const lower = await page(PREFIX, {
+        numberPrefix: `${PREFIX.toLowerCase()},ACRW`,
+      });
+      assert.deepEqual(
+        lower.items.map((item) => item.id),
+        [issuedId],
+      );
+      assert.equal(
+        (await page(PREFIX, { numberPrefix: "NEMLETEZIK" })).pagination
+          .totalItems,
+        0,
+      );
+      assert.equal(
+        (await page(PREFIX, { numberPrefix: "SZAMLL" })).pagination.totalItems,
+        0,
+      );
+      assert.ok(
+        hit.facets.numberPrefixes.some(
+          (facet) => facet.prefix === PREFIX && facet.count >= 1,
+        ),
+      );
+    });
+
     it("filters by status and counts the filtered set for the pages", async () => {
       const issued = await page(PREFIX, { status: "ISSUED" });
       assert.deepEqual(
