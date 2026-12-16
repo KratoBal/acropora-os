@@ -34,10 +34,13 @@ describe(
     let userId = "";
     let countId = "";
     const sku = { x: "", y: "", z: "" };
+    // the main warehouse is the oldest one (`ensureMainWarehouse`); one this suite had to create must go, or a later suite that
+    // makes its own warehouse finds that one is not the main one (the UNAS order sync suite did, on the CI, after #3558's suite)
+    let warehouseCreated = false;
+    let warehouseId = "";
 
     async function product(tag: string, onHand: number) {
       const code = `${PREFIX}-${tag}-${Date.now()}`;
-      const warehouseId = (await ensureMainWarehouse(prisma as never)).id;
       const created = await prisma.product.create({
         data: {
           name: `${PREFIX} ${tag}`,
@@ -87,6 +90,8 @@ describe(
           select: { id: true },
         })
       ).id;
+      warehouseCreated = (await prisma.warehouse.count()) === 0;
+      warehouseId = (await ensureMainWarehouse(prisma as never)).id;
       sku.x = await product("X", 3);
       sku.y = await product("Y", 4);
       sku.z = await product("Z", 9);
@@ -101,7 +106,15 @@ describe(
       await prisma.user.deleteMany({
         where: { email: { startsWith: PREFIX.toLowerCase() } },
       });
+      if (warehouseCreated)
+        await prisma.warehouse.deleteMany({ where: { id: warehouseId } });
       nincsMaradek([
+        {
+          nev: "a suite által létrehozott fő raktár bent maradt",
+          darab: warehouseCreated
+            ? await prisma.warehouse.count({ where: { id: warehouseId } })
+            : 0,
+        },
         {
           nev: "a suite leltára bent maradt",
           darab: await prisma.inventoryCount.count({ where: { id: countId } }),
