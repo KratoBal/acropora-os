@@ -65,6 +65,17 @@ const DETAIL_INCLUDE = {
       invoiceNumber: true,
       grossAmount: true,
       currency: true,
+      // A LEVONÁS ÁFA-KULCSONKÉNT (2026-12-16): a végszámla az előleg saját, kiállított sorainak összegét vonja le kulcsonként
+      // (`advanceDeductionLines`), mert a Számlázz.hu a `vegszamla` + `elolegSzamlaszam` mellett maga nem von le
+      lines: {
+        select: {
+          kind: true,
+          quantity: true,
+          unitNet: true,
+          netAmount: true,
+          vatRatePercent: true,
+        },
+      },
       // a webshop-végszámla rendelése (barracuda a #2980-on): a szerkesztő a végszámla-vázlat forrását átírhatja, a hivatkozott
       // előlegszámláét nem (kiállított); az előleg rendelése a saját forrása, vagy (átírt előleg-vázlatból) a díjbekérőjéé
       sourceType: true,
@@ -326,6 +337,56 @@ export class BillingDocumentsRepository {
     await this.database.invoice.updateMany({
       where: { id, status: "DRAFT", documentType: "FINAL_INVOICE" },
       data: { linesFromQuoteVersionId: versionId },
+    });
+  }
+
+  /**
+   * AZ ELŐLEGEZETT MUNKA NYITOTT ELŐLEGE (L6, barracuda 75050; acrobot 75051): ugyanannak a vevőnek egy kiállított, nem sztornózott
+   * előlegszámlája, aminek még nincs élő (kiállított vagy kiállítás alatti, nem sztornózott) végszámlája, és UGYANARRA a munkára
+   * szól: ugyanaz a projekt-forrás (`PROJECT` + azonosító), vagy ugyanaz a hivatkozás (az ajánlat díjbekérője és előlege az
+   * ajánlatszámot viszi). Egy erre a munkára kiállított SIMA számla a teljes összeget kérné az előleg mellett. `null`: nincs ilyen.
+   */
+  openAdvanceOf(input: {
+    id: string;
+    customerId: string | null;
+    projectId: string | null;
+    reference: string | null;
+  }): Promise<{
+    invoiceNumber: string | null;
+    reference: string | null;
+  } | null> {
+    const same: Prisma.InvoiceWhereInput[] = [];
+    if (input.projectId)
+      same.push({ sourceType: "PROJECT", sourceId: input.projectId });
+    const reference = input.reference?.trim();
+    if (reference)
+      same.push({ reference: { equals: reference, mode: "insensitive" } });
+    if (!input.customerId || same.length === 0) return Promise.resolve(null);
+    return this.database.invoice.findFirst({
+      where: {
+        ...OWN_ROWS,
+        id: { not: input.id },
+        documentType: "ADVANCE_INVOICE",
+        status: "ISSUED",
+        customerId: input.customerId,
+        OR: same,
+        correctionInvoices: {
+          none: {
+            OR: [
+              { documentType: "STORNO", status: { in: ["ISSUING", "ISSUED"] } },
+              {
+                documentType: "FINAL_INVOICE",
+                status: { in: ["ISSUING", "ISSUED"] },
+                correctionInvoices: {
+                  none: { documentType: "STORNO", status: "ISSUED" },
+                },
+              },
+            ],
+          },
+        },
+      },
+      orderBy: [{ issueDate: "asc" }, { id: "asc" }],
+      select: { invoiceNumber: true, reference: true },
     });
   }
 
@@ -689,7 +750,10 @@ export class BillingDocumentsRepository {
     return storno !== null;
   }
 
-  /** Az előlegszámlából készült végszámla, ha van (számlázási brief, 3.). */
+  /**
+   * Az előlegszámlából készült végszámla, ha van (számlázási brief, 3.). Egy sztornózott végszámla után új is készülhet
+   * (`finalFromAdvance`, 2026-12-16): ilyenkor a LEGUTÓBBI kell, a sztornózott a régebbi.
+   */
   finalInvoiceOf(advanceId: string): Promise<{
     id: string;
     invoiceNumber: string | null;
@@ -703,6 +767,7 @@ export class BillingDocumentsRepository {
         documentType: "FINAL_INVOICE",
         ...OWN_ROWS,
       },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       select: {
         id: true,
         invoiceNumber: true,

@@ -129,6 +129,7 @@ export type {
 } from "./billing-document-amounts.js";
 export type {
   BillingDocumentAdvanceLink,
+  BillingDocumentAdvanceDeduction,
   BillingDocumentDeductedAdvance,
   BillingDocumentFinalInvoiceNotice,
   BillingDocumentFinalInvoiceLink,

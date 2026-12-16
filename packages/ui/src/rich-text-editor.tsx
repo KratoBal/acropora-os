@@ -1294,7 +1294,13 @@ export function RichTextEditor({
     a szoveg elejere ugrana.
   */
   useEffect(() => {
-    if (!editor) return;
+    /*
+      A MEGSEMMISITETT PELDANY NEM IRHATO ES NEM OLVASHATO (eles hiba, 2026-12-16): ha a bovitmenyek valtoznak (a hivo
+      mas valtozokat ad, pl. a szamlaszerkeszto Dijbekerore valtasakor a kikuldesi level), a `useEditor` a regi
+      peldanyt megsemmisiti, es egy renderen at meg azt adja vissza. A `getHTML()` azon `null` sema miatt dob, es
+      az egesz lap osszeomlik. Az uj peldany a sajat effekt-futasaban kapja meg az erteket.
+    */
+    if (!editor || editor.isDestroyed) return;
     if (ajanlat) {
       if (value !== ajanlatKimenet(editor))
         editor.commands.setContent(ajanlatTartalom(value), {
@@ -1311,7 +1317,8 @@ export function RichTextEditor({
   */
   useEffect(() => {
     feloldRef.current = resolveImageSrc;
-    if (!editor || !resolveImageSrc) return;
+    // ugyanaz, mint fent: a megsemmisitett peldany `view`-ja nem olvashato
+    if (!editor || editor.isDestroyed || !resolveImageSrc) return;
     editor.view.dom
       .querySelectorAll<HTMLImageElement>("img[data-src]")
       .forEach((img) => {
