@@ -73,8 +73,33 @@ function buildService(options: {
 }
 
 describe("InventoryCountService.applyCorrection", () => {
-  it("refuses to apply a count that hasn't been uploaded yet", async () => {
-    const service = buildService({ detail: baseDetail({ status: "DRAFT" }) });
+  /*
+    FELTÖLTÉS NÉLKÜL, A FELÜLETEN SZÁMOLVA (os-leltar-s1): a lezárás őre az, hogy minden tétel meg legyen számolva, nem az, hogy volt-e
+    feltöltés. MI PIROSÍT: a végigszámolt piszkozat nem zárható le, vagy a hiányos piszkozat lezárható.
+  */
+  it("closes a draft counted line by line in the UI, with no sheet uploaded", async () => {
+    let called = false;
+    const service = buildService({
+      detail: baseDetail({ status: "DRAFT", uploadedAt: null }),
+      applyCorrection: async () => {
+        called = true;
+        return {
+          detail: baseDetail({ status: "CORRECTED" }),
+          movementNumber: "KORR-1",
+          successCount: 2,
+          failedCount: 0,
+        };
+      },
+    });
+    await service.applyCorrection("count-1", "user-1");
+    assert.equal(called, true);
+  });
+
+  it("refuses a draft with an uncounted line", async () => {
+    const detail = baseDetail({ status: "DRAFT", uploadedAt: null });
+    detail.lines[0]!.countedQty = null;
+    detail.lines[0]!.differenceQty = null;
+    const service = buildService({ detail });
     await assert.rejects(() => service.applyCorrection("count-1", "user-1"));
   });
 

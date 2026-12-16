@@ -149,6 +149,34 @@ describe("countLineColumns", () => {
       expect(sum + 200).toBeLessThanOrEqual(COUNT_LINE_TABLE_MIN_WIDTH);
     }
   });
+
+  /*
+    A SZÁMOLT TÉTEL IS JAVÍTHATÓ, FELTÖLTÉS NÉLKÜL IS (os-leltar-s1). MI PIROSÍT: a már számolt sor nem szerkeszthető; a piszkozatban
+    nem lehet beírni; a mező nem a tárolt számot mutatja; a lezárt leltárban szerkeszthető marad.
+  */
+  it("lets a manager correct a counted line and count in a draft, until the count is closed", () => {
+    const counted = renderTable({
+      status: "UPLOADED",
+      lines: [line({ countedQty: "9", differenceQty: "-1" })],
+    });
+    expect(
+      (
+        screen.getByLabelText(
+          "Leltározott mennyiség – SKU-1",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("9");
+    counted.unmount();
+    const draft = renderTable({ status: "DRAFT" });
+    expect(screen.getByLabelText("Leltározott mennyiség – SKU-1")).toBeTruthy();
+    draft.unmount();
+    renderTable({
+      status: "CORRECTED",
+      lines: [line({ countedQty: "9", differenceQty: "-1" })],
+    });
+    expect(screen.queryByLabelText("Leltározott mennyiség – SKU-1")).toBeNull();
+    expect(screen.getByText("9")).toBeTruthy();
+  });
 });
 
 describe("lineDifference and isPendingLine", () => {
