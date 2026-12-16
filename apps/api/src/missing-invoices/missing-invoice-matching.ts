@@ -2100,6 +2100,13 @@ function markDoublePaid(
 export const OVERPAYMENT_TOLERANCE_PERCENT = 2;
 /** Ahány számlán kell UGYANAZT a többletet fizetni egy szállítónak, hogy az állandó szállítói díj legyen (az Euroleasing 540 Ft-ja: három számla). */
 export const CONSTANT_FEE_MIN_INVOICES = 3;
+/**
+ * AZ ÁLLANDÓ DÍJ PLAFONJA (barracuda a #3544-en, acrobot döntése 2026-12-16): a díj legfeljebb ennyi forint (forintos számlán), ÉS legfeljebb a bruttó
+ * ennyi százaléka. Balázs 12:02-es igenje az állandó szállítói DÍJRA szólt: egy ismétlődő, elírt nagy többlet (háromszor ugyanaz a rossz összeg) nem díj, és
+ * nem látszhat fizetettnek. Devizás számlán csak a százalékos plafon áll.
+ */
+export const CONSTANT_FEE_MAX_HUF = 2000;
+export const CONSTANT_FEE_MAX_PERCENT = 10;
 
 /** A szállító azonossága a díj-egyezéshez: az adószám nyolc számjegye, ennek hiányában a név. */
 export function supplierFeeKey(
@@ -2149,7 +2156,7 @@ export function constantSupplierFees(
 
 /**
  * A TERHELÉS NAGYOBB A SZÁMLÁNÁL, DE FIZETETTNEK SZÁMÍT (Balázs, 2026-12-16): a többlet legfeljebb `OVERPAYMENT_TOLERANCE_PERCENT` százaléka
- * a számla bruttójának, VAGY a szállító állandó díja (`constantSupplierFees`). Csak a TÖBBLET: a kevesebb (részfizetés), a kétszer fizetett és a
+ * a számla bruttójának, VAGY a szállító állandó díja (`constantSupplierFees`), a plafonon belül (`CONSTANT_FEE_MAX_HUF`, `CONSTANT_FEE_MAX_PERCENT`). Csak a TÖBBLET: a kevesebb (részfizetés), a kétszer fizetett és a
  * sztornózott vásárlás nem ide tartozik, azok maradnak nyitva. Az eltérés a számla saját pénznemében áll (`invoiceDifference`).
  */
 export function acceptedOverpayment(
@@ -2168,6 +2175,14 @@ export function acceptedOverpayment(
     )
   )
     return true;
+  // a plafon: a díj nem lehet egy ismétlődő, elírt nagy többlet
+  if (
+    gap.amount.gt(
+      document.gross.abs().times(CONSTANT_FEE_MAX_PERCENT).dividedBy(100),
+    ) ||
+    (gap.currency === "HUF" && gap.amount.gt(CONSTANT_FEE_MAX_HUF))
+  )
+    return false;
   return (
     fees
       .get(supplierFeeKey(document))
