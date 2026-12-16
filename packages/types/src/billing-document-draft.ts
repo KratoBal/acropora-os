@@ -187,6 +187,25 @@ export interface BillingDocumentFinalInvoiceNotice {
  * előlegszámla, amelyet a Számlázz.hu levon (`elolegSzamlaszam`); a bruttó
  * összege a levonás mértéke, ahogy az előleg kiállításakor rögzült.
  */
+/**
+ * A VÉGSZÁMLA ELŐLEG-LEVONÁSA (2026-12-16; Balázs 09:20 UTC: a végszámlán az ajánlat tételei, az utolsó sor a levonás). A kiállítás
+ * kulcsonként egy negatív sort küld (az előleg saját összegével); a felület ezt tételsorként mutatja, nem szerkeszthetően, és az
+ * összesítő a fizetendőt. Kiállított végszámlán csak akkor van, ha a levonó sor kiment (a 2026-12-16 előtti végszámlán nem).
+ */
+export interface BillingDocumentAdvanceDeduction {
+  lines: {
+    /** "Előleg levonása (<előlegszám>, <kulcs>% ÁFA)", ahogy a számlán áll. */
+    description: string;
+    vatRatePercent: DecimalText;
+    /** Negatív összegek. */
+    netAmount: DecimalText;
+    vatAmount: DecimalText;
+    grossAmount: DecimalText;
+  }[];
+  /** A fizetendő: a tételek összege és a levonás együtt (kiállítottnál a Számlázz.hu végösszege). */
+  payable: BillingAmounts;
+}
+
 export interface BillingDocumentDeductedAdvance {
   id: string;
   number: string | null;
@@ -280,6 +299,8 @@ export interface BillingDocumentDetail {
   advance?: BillingDocumentAdvanceLink | null;
   /** Végszámlán a levont előlegszámla; máshol `null`. */
   deductedAdvance?: BillingDocumentDeductedAdvance | null;
+  /** Végszámlán az előleg levonó sorai és a fizetendő; máshol `null`. */
+  advanceDeduction?: BillingDocumentAdvanceDeduction | null;
   /**
    * VÉGSZÁMLA-VÁZLATON A FIGYELMEZTETÉS, ha az ajánlatnak TÖBB előleg-mérföldköve van díjbekérővel (kártya 02fc4b7f, barracuda #2639): a végszámlára
    * csak a még nem kiszámlázott rész kerülhet. Olvasáskor számított, nem tárolt, és NEM a számlán nyomtatott megjegyzés; a szövege a tényt és a

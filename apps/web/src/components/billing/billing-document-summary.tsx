@@ -10,6 +10,7 @@ import {
   billingIssueCta,
   getDocumentCapabilities,
   INVOICE_FORMAT_LABELS,
+  type BillingDocumentAdvanceDeduction,
   type BillingDocumentType,
   type InvoiceFormat,
 } from "@acropora/types";
@@ -35,6 +36,7 @@ export function BillingDocumentSummary({
   currency,
   paymentMethod,
   preview,
+  deduction,
   onSave,
   saving,
   saveDisabledReason,
@@ -48,6 +50,11 @@ export function BillingDocumentSummary({
   paymentMethod: string | null;
   /** Az összeg, ahogy a számlán állni fog (`billingPreview`); `null`: hibás bemenet. */
   preview: BillingPreview | null;
+  /**
+   * Végszámlán az előleg levonó sorai (a szerver számolja, 2026-12-16): az összesítő a tételek bruttója után a levonást és a
+   * FIZETENDŐT mutatja, azt, amit a számla kér. `null`/hiányzik: nincs levonás.
+   */
+  deduction?: BillingDocumentAdvanceDeduction["lines"] | null;
   onSave: () => void;
   saving: boolean;
   /** Miért nem menthető még; `null`: menthető. */
@@ -77,11 +84,37 @@ export function BillingDocumentSummary({
           label: `ÁFA (${trimDecimal(rate.vatRatePercent)}%)`,
           value: formatMoney(rate.vatAmount, currency),
         })),
-        {
-          label: "Bruttó",
-          value: formatMoney(preview.totals.grossAmount, currency),
-          emphasis: true,
-        },
+        ...(deduction && deduction.length > 0
+          ? [
+              {
+                label: "Tételek bruttó",
+                value: formatMoney(preview.totals.grossAmount, currency),
+              },
+              ...deduction.map((line) => ({
+                label: `Előleg levonása (${trimDecimal(line.vatRatePercent)}%)`,
+                value: formatMoney(line.grossAmount, currency),
+              })),
+              {
+                label: "Fizetendő",
+                value: formatMoney(
+                  deduction
+                    .reduce(
+                      (sum, line) => sum + Number(line.grossAmount),
+                      Number(preview.totals.grossAmount),
+                    )
+                    .toString(),
+                  currency,
+                ),
+                emphasis: true,
+              },
+            ]
+          : [
+              {
+                label: "Bruttó",
+                value: formatMoney(preview.totals.grossAmount, currency),
+                emphasis: true,
+              },
+            ]),
       ]
     : [];
 

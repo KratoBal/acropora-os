@@ -217,3 +217,78 @@ describe("a részletek bővítése", () => {
     });
   });
 });
+
+/*
+  A VÉGSZÁMLA LEVONÓ SORA A RÉSZLETEKBEN (2026-12-16; Balázs 09:20 UTC: az ajánlat tételei, az utolsó sor a levonás, acrobot 75060). MI
+  PIROSÍT: egy végszámla-vázlat levonó sor és fizetendő nélkül jön; a fizetendő nem a tételek és a levonás együtt; egy levonó sorral
+  kiállított végszámlán a fizetendő nem a tárolt (Számlázz.hu) végösszeg; egy levonó sor NÉLKÜL kiállított régi végszámla
+  (E-CRPR-2026-37 alakja) utólag levonást kap a felületen; egy számla levonást kap.
+*/
+describe("a végszámla levonó sora", () => {
+  const advance = {
+    id: "adv-1",
+    documentType: "ADVANCE_INVOICE",
+    invoiceNumber: "E-ELO-1",
+    grossAmount: D("1270"),
+    currency: "HUF",
+    lines: [
+      {
+        kind: "ITEM",
+        quantity: D("1"),
+        unitNet: D("1000"),
+        netAmount: D("1000"),
+        vatRatePercent: D("27"),
+      },
+    ],
+    correctionInvoices: [],
+  };
+  // the items: 3000 net at 27%, 3810 gross; the advance: 1270
+  const final = (over: Record<string, unknown> = {}) =>
+    row({
+      documentType: "FINAL_INVOICE",
+      referencedInvoice: advance,
+      lines: [line("a", "3000")],
+      netAmount: D("3000"),
+      vatAmount: D("810"),
+      grossAmount: D("3810"),
+      ...over,
+    });
+
+  it("a final invoice draft: the deduction line by rate and the payable", () => {
+    const detail = toBillingDocumentDetail(final());
+    assert.deepEqual(detail.advanceDeduction, {
+      lines: [
+        {
+          description: "Előleg levonása (E-ELO-1, 27% ÁFA)",
+          vatRatePercent: "27",
+          netAmount: "-1000",
+          vatAmount: "-270",
+          grossAmount: "-1270",
+        },
+      ],
+      payable: { netAmount: "2000", vatAmount: "540", grossAmount: "2540" },
+    });
+  });
+
+  it("issued with the deduction line: the payable is the stored Számlázz.hu total; issued without it (before the fix): nothing", () => {
+    const issued = (gross: string, net: string) =>
+      toBillingDocumentDetail(
+        final({
+          ...ISSUED,
+          buyerSnapshot: null,
+          netAmount: D(net),
+          vatAmount: D(gross).minus(net),
+          grossAmount: D(gross),
+        }),
+      );
+    assert.equal(
+      issued("2540", "2000").advanceDeduction?.payable.grossAmount,
+      "2540",
+    );
+    assert.equal(issued("3810", "3000").advanceDeduction, null);
+  });
+
+  it("an invoice has no deduction", () => {
+    assert.equal(toBillingDocumentDetail(row()).advanceDeduction, null);
+  });
+});

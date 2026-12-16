@@ -2195,6 +2195,60 @@ describe("BillingDocumentEditor", () => {
   });
 
   /*
+    A LEVONÓ SOR ÉS A FIZETENDŐ A VÁZLATON (2026-12-16; Balázs 09:20 UTC: az ajánlat tételei, az utolsó sor a levonás; acrobot 75060).
+    MI PIROSÍT: a levonó sor nem látszik a tételek alatt, szerkeszthető, vagy az összesítő a teljes bruttót mutatja fizetendőnek.
+  */
+  it("a final invoice's draft shows the deduction line under the items, read-only, and the summary's payable", async () => {
+    api.detail.mockReset().mockResolvedValue({
+      ...detailFrom(
+        {
+          documentType: "FINAL_INVOICE",
+          invoiceFormat: "ELECTRONIC",
+          currency: "HUF",
+          language: "hu",
+          lines: [
+            {
+              description: "Akvárium rendszer",
+              quantity: "1",
+              unit: "db",
+              unitNet: "3000",
+              vatRatePercent: "27",
+              comment: null,
+            },
+          ],
+        },
+        "fin-1",
+      ),
+      deductedAdvance: {
+        id: "adv-1",
+        number: "E-ELO-1",
+        grossAmount: "1270.0000",
+      },
+      advanceDeduction: {
+        lines: [
+          {
+            description: "Előleg levonása (E-ELO-1, 27% ÁFA)",
+            vatRatePercent: "27",
+            netAmount: "-1000",
+            vatAmount: "-270",
+            grossAmount: "-1270",
+          },
+        ],
+        payable: { netAmount: "2000", vatAmount: "540", grossAmount: "2540" },
+      },
+    });
+    render(<BillingDocumentEditor documentId="fin-1" />);
+    const row = await screen.findByTestId("billing-advance-deduction-line");
+    expect(row).toHaveTextContent("Előleg levonása (E-ELO-1, 27% ÁFA)");
+    expect(within(row).queryByRole("textbox")).toBeNull();
+    const totals = within(summary());
+    expect(totals.getByText("Tételek bruttó")).toBeInTheDocument();
+    expect(totals.getByText("Előleg levonása (27%)")).toBeInTheDocument();
+    const payable = totals.getByText("Fizetendő").parentElement!;
+    expect(payable).toHaveTextContent(/2\s?540 Ft/);
+  });
+
+  /*
     AZ ÜRESEN INDULT VÉGSZÁMLA-VÁZLAT MAGYARÁZATA (kártya 02fc4b7f, barracuda #2639). MI PIROSÍT: ha a kezelő nem látja, MIÉRT üres a vázlat és
     mi kerüljön rá; ha a "TELJES ellenérték" mondat ilyenkor is áll (ellentmondana a magyarázatnak); ha magyarázat nélküli végszámlán megjelenne
     a sáv; ha a sáv a számlán nyomtatott megjegyzés mezőbe kerülne.
