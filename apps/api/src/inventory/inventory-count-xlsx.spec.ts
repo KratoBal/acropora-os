@@ -215,4 +215,70 @@ describe("InventoryCountXlsx", () => {
       ],
     );
   });
+
+  /*
+    A LETÖLTÉSKORI ÉRTÉK ÉS A SZÁM-CELLÁK (os-leltar-s1, acrobot 75427). MI PIROSÍT: a sablonban nincs rejtett "Letöltéskori érték"
+    oszlop, vagy nem a kitöltés értékét viszi; a visszatöltés nem olvassa ki; egy régi lap (oszlop nélkül) nem tölthető vissza; a
+    tizedesvessző, az ezres-szóköz vagy a képlet-cella az egész fájlt elutasítja.
+  */
+  it("the template carries the download value in a hidden column, and the upload reads it back", async () => {
+    const ExcelJS = (await import("exceljs")).default;
+    const xlsx = new InventoryCountXlsx();
+    const template = await xlsx.buildTemplate({
+      ...detail,
+      lines: [{ ...detail.lines[0]!, countedQty: "4" }, detail.lines[1]!],
+    });
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(template as unknown as ArrayBuffer);
+    const sheet = book.worksheets[0]!;
+    assert.equal(sheet.getRow(1).getCell(5).value, "Letöltéskori érték");
+    assert.equal(sheet.getColumn(5).hidden, true);
+    assert.deepEqual(
+      [2, 3].map((n) => [
+        sheet.getRow(n).getCell(4).value,
+        sheet.getRow(n).getCell(5).value,
+      ]),
+      [
+        [4, 4],
+        [0, 0],
+      ],
+    );
+    sheet.getRow(3).getCell(4).value = 2;
+    const parsed = await xlsx.parseUpload(
+      (await book.xlsx.writeBuffer()) as unknown as Buffer,
+    );
+    assert.deepEqual(
+      parsed.rows.map((row) => [row.sku, row.countedQty, row.exportedQty]),
+      [
+        ["REEF-SALT-01", "4", "4"],
+        ["PUMP-XL", "2", "0"],
+      ],
+    );
+  });
+
+  it("reads a decimal comma, a thousands space and a formula cell, and an older sheet without the hidden column", async () => {
+    const ExcelJS = (await import("exceljs")).default;
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("Leltár");
+    sheet.addRow([
+      "Cikkszám",
+      "Termék",
+      "Jelenlegi mennyiség",
+      "Leltározott mennyiség",
+    ]);
+    sheet.addRow(["A-1", "Só", 1, "12,5"]);
+    sheet.addRow(["A-2", "Pumpa", 1, "1 200"]);
+    sheet.addRow(["A-3", "Kő", 1, { formula: "3+4", result: 7 }]);
+    const parsed = await new InventoryCountXlsx().parseUpload(
+      (await workbook.xlsx.writeBuffer()) as unknown as Buffer,
+    );
+    assert.deepEqual(
+      parsed.rows.map((row) => [row.sku, row.countedQty, row.exportedQty]),
+      [
+        ["A-1", "12.5", undefined],
+        ["A-2", "1200", undefined],
+        ["A-3", "7", undefined],
+      ],
+    );
+  });
 });

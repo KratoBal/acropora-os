@@ -279,6 +279,8 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   const [unmatchedRows, setUnmatchedRows] = useState<
     { sku: string; row: number }[]
   >([]);
+  // a lap változatlan sora, amit közben más már beírt: a beírt szám maradt (os-leltar-s1)
+  const [keptRows, setKeptRows] = useState<{ sku: string; row: number }[]>([]);
   const [applySummary, setApplySummary] = useState<{
     movementNumber: string;
     successCount: number;
@@ -354,6 +356,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       .then((result) => {
         setDetail(result.detail);
         setUnmatchedRows(result.unmatchedRows);
+        setKeptRows(result.keptRows ?? []);
         if (fileInputRef.current) fileInputRef.current.value = "";
       })
       .catch((cause: unknown) =>
@@ -527,6 +530,16 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                     </PilotButton>
                   </div>
                 </div>
+              ) : null}
+
+              {keptRows.length > 0 ? (
+                <Alert
+                  variant="info"
+                  title="Néhány sort a lap nem írt felül"
+                  description={`Ezekhez a sorokhoz a lapon nem nyúltak, de a letöltés óta valaki beírta a számukat; a beírt szám maradt: ${keptRows
+                    .map((row) => `${row.sku} (${row.row}. sor)`)
+                    .join(", ")}`}
+                />
               ) : null}
 
               {unmatchedRows.length > 0 ? (

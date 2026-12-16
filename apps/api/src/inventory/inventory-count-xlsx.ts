@@ -3,11 +3,18 @@ import ExcelJS from "exceljs";
 import type { InventoryCountDetail } from "@acropora/types";
 
 const SHEET_NAME = "Leltár";
+/**
+ * A LETÖLTÉSKORI ÉRTÉK, REJTETT OSZLOPBAN (os-leltar-s1, acrobot 75427, a B út): a "Leltározott mennyiség" a letöltés pillanatában. A
+ * visszatöltés ebből tudja, hogy egy sorhoz a lap kitöltője NEM nyúlt, és akkor nem írja felül, amit közben valaki más beírt. A 0-s
+ * kitöltés (Balázs, 2026-10-07: a kihagyott polc 0 legyen) változatlan.
+ */
+const EXPORTED_HEADER = "Letöltéskori érték";
 const HEADERS = [
   "Cikkszám",
   "Termék",
   "Jelenlegi mennyiség",
   "Leltározott mennyiség",
+  EXPORTED_HEADER,
 ] as const;
 
 const text = (value: unknown) => String(value ?? "").trim();
@@ -21,7 +28,23 @@ const key = (value: unknown) =>
 export interface InventoryCountUploadRow {
   sku: string;
   countedQty: string;
+  /** a sor értéke letöltéskor (a rejtett oszlop); hiányzik egy régi vagy kézzel készült lapon */
+  exportedQty?: string;
   sourceRowNumber: number;
+}
+
+/**
+ * EGY CELLA SZÁMKÉNT (os-leltar-s1): a szám-cella maga, a képlet-cella az eredménye (eddig "[object Object]" lett belőle, és az egész
+ * fájl elbukott), a szöveg tizedesvesszővel és ezres-szóközzel is ("12,5", "1 200"). Üres: `null`.
+ */
+export function cellNumber(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number") return value;
+  if (typeof value === "object" && value !== null && "result" in value)
+    return cellNumber((value as { result: unknown }).result);
+  const raw = String(value).trim();
+  if (!raw) return null;
+  return Number(raw.replace(/[\s\u00a0]/g, "").replace(",", "."));
 }
 
 export interface InventoryCountUploadParseResult {
@@ -50,11 +73,13 @@ export class InventoryCountXlsx {
         line.productName,
         Number(line.expectedQty),
         prefill,
+        prefill,
       ]);
     }
     sheet.columns.forEach((column) => {
       column.width = 24;
     });
+    sheet.getColumn(HEADERS.length).hidden = true;
     return (await workbook.xlsx.writeBuffer()) as unknown as Buffer;
   }
 
@@ -81,6 +106,7 @@ export class InventoryCountXlsx {
     const countedColumn =
       columnByKey.get(key("Leltározott mennyiség")) ??
       columnByKey.get(key("countedqty"));
+    const exportedColumn = columnByKey.get(key(EXPORTED_HEADER));
     if (!skuColumn || !countedColumn) {
       throw new BadRequestException(
         "A fájl kötelező oszlopai: Cikkszám és Leltározott mennyiség.",
@@ -91,7 +117,12 @@ export class InventoryCountXlsx {
     for (let rowNumber = 2; rowNumber <= sheet.rowCount; rowNumber += 1) {
       const source = sheet.getRow(rowNumber);
       const sku = text(source.getCell(skuColumn).value);
-      const countedText = text(source.getCell(countedColumn).value);
+      const countedCell = source.getCell(countedColumn).value;
+      const countedText = text(
+        typeof countedCell === "object" && countedCell !== null
+          ? cellNumber(countedCell)
+          : countedCell,
+      );
       if (!sku && !countedText) continue;
       if (!sku) {
         throw new BadRequestException(
@@ -104,7 +135,7 @@ export class InventoryCountXlsx {
       // stock on correction. Skip it here so the line keeps its previous
       // (possibly still-unset) countedQty and shows up as still pending.
       if (!countedText) continue;
-      const countedQty = Number(countedText);
+      const countedQty = cellNumber(countedCell) ?? Number.NaN;
       if (!Number.isFinite(countedQty)) {
         throw new BadRequestException(
           `Érvénytelen sor (${rowNumber}. sor, ${sku}): a leltározott mennyiség nem szám.`,
@@ -120,9 +151,15 @@ export class InventoryCountXlsx {
           `Érvénytelen sor (${rowNumber}. sor, ${sku}): a leltározott mennyiség nem lehet negatív.`,
         );
       }
+      const exported = exportedColumn
+        ? cellNumber(source.getCell(exportedColumn).value)
+        : null;
       rows.push({
         sku,
         countedQty: String(countedQty),
+        ...(exported !== null && Number.isFinite(exported)
+          ? { exportedQty: String(exported) }
+          : {}),
         sourceRowNumber: rowNumber,
       });
     }

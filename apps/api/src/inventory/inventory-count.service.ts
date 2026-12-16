@@ -52,9 +52,15 @@ export class InventoryCountService {
       );
     }
     const { rows } = await this.xlsx.parseUpload(file);
-    const { detail, unmatchedSkus } = await this.counts.markUploaded(
+    const { detail, unmatchedSkus, keptSkus } = await this.counts.markUploaded(
       id,
-      rows.map((row) => ({ sku: row.sku, countedQty: row.countedQty })),
+      rows.map((row) => ({
+        sku: row.sku,
+        countedQty: row.countedQty,
+        ...(row.exportedQty !== undefined
+          ? { exportedQty: row.exportedQty }
+          : {}),
+      })),
     );
     const rowBySku = new Map(rows.map((row) => [row.sku, row.sourceRowNumber]));
     return {
@@ -63,6 +69,7 @@ export class InventoryCountService {
         sku,
         row: rowBySku.get(sku) ?? 0,
       })),
+      keptRows: keptSkus.map((sku) => ({ sku, row: rowBySku.get(sku) ?? 0 })),
     };
   }
 

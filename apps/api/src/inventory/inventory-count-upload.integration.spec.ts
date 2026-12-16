@@ -1,0 +1,151 @@
+import "reflect-metadata";
+
+import { nincsMaradek } from "../common/takaritas-leltar.js";
+
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+
+import ExcelJS from "exceljs";
+import { prisma } from "@acropora/database";
+
+import { integrationDatabaseGate } from "../common/integration-database.js";
+import { ensureMainWarehouse } from "../common/warehouse.util.js";
+import { InventoryCountRepository } from "./inventory-count.repository.js";
+import { InventoryCountService } from "./inventory-count.service.js";
+import { InventoryCountXlsx } from "./inventory-count-xlsx.js";
+
+/**
+ * KÉT EMBER, UGYANAZ A LEVÉL (os-leltar-s1, acrobot 75427, a B út), VALÓDI ADATBÁZISON. A leltárív 0-val töltődik (Balázs, 2026-10-07:
+ * a kihagyott polc 0 legyen), és eddig egy visszatöltött teljes lap a másik ember közben beírt számait is felülírta. MI PIROSÍT: a lap
+ * változatlan sora felülírja, amit a letöltés óta más beírt; a lap szándékosan beírt száma nem íródik be; a senki által ki nem töltött
+ * sor nem 0 lesz; a visszatöltés nem mondja meg, melyik sor maradt meg.
+ */
+const gate = integrationDatabaseGate(process.env);
+const PREFIX = "LELTARFEL";
+
+describe(
+  "a leltárív visszatöltése, két emberrel",
+  { skip: gate.mode === "skip" },
+  () => {
+    const service = new InventoryCountService(
+      new InventoryCountRepository(),
+      new InventoryCountXlsx(),
+    );
+    let userId = "";
+    let countId = "";
+    const sku = { x: "", y: "", z: "" };
+
+    async function product(tag: string, onHand: number) {
+      const code = `${PREFIX}-${tag}-${Date.now()}`;
+      const warehouseId = (await ensureMainWarehouse(prisma as never)).id;
+      const created = await prisma.product.create({
+        data: {
+          name: `${PREFIX} ${tag}`,
+          catalogAuthority: "ACROPORA",
+          variants: { create: { sku: code } },
+        },
+        select: { variants: { select: { id: true } } },
+      });
+      await prisma.stockItem.create({
+        data: { variantId: created.variants[0]!.id, warehouseId, onHand },
+      });
+      return code;
+    }
+
+    async function sheetOf(id: string) {
+      const { buffer } = await service.exportTemplate(id);
+      const book = new ExcelJS.Workbook();
+      await book.xlsx.load(buffer as unknown as ArrayBuffer);
+      return book;
+    }
+
+    function fill(book: ExcelJS.Workbook, counted: Record<string, number>) {
+      book.worksheets[0]!.eachRow((row, n) => {
+        if (n === 1) return;
+        const code = String(row.getCell(1).value);
+        if (code in counted) row.getCell(4).value = counted[code]!;
+      });
+    }
+
+    const countedOf = async (code: string) =>
+      (
+        await prisma.inventoryCountLine.findFirstOrThrow({
+          where: { inventoryCountId: countId, variant: { sku: code } },
+          select: { countedQty: true },
+        })
+      ).countedQty?.toNumber() ?? null;
+
+    before(async () => {
+      if (gate.mode === "refuse") throw new Error(gate.reason);
+      userId = (
+        await prisma.user.create({
+          data: {
+            email: `${PREFIX.toLowerCase()}-actor@example.invalid`,
+            displayName: `${PREFIX} aktor`,
+            role: "OWNER",
+          },
+          select: { id: true },
+        })
+      ).id;
+      sku.x = await product("X", 3);
+      sku.y = await product("Y", 4);
+      sku.z = await product("Z", 9);
+      countId = (await service.createCount(userId)).id;
+    });
+
+    after(async () => {
+      await prisma.inventoryCount.deleteMany({ where: { id: countId } });
+      await prisma.product.deleteMany({
+        where: { name: { startsWith: PREFIX } },
+      });
+      await prisma.user.deleteMany({
+        where: { email: { startsWith: PREFIX.toLowerCase() } },
+      });
+      nincsMaradek([
+        {
+          nev: "a suite leltára bent maradt",
+          darab: await prisma.inventoryCount.count({ where: { id: countId } }),
+        },
+        {
+          nev: "a suite termékei bent maradtak",
+          darab: await prisma.product.count({
+            where: { name: { startsWith: PREFIX } },
+          }),
+        },
+      ]);
+    });
+
+    it("an untouched row does not overwrite what the other person wrote since; a written one does; an uncounted one is 0", async () => {
+      // both download the same count at the same time
+      const sheetA = await sheetOf(countId);
+      const sheetB = await sheetOf(countId);
+
+      // B counts X and uploads the whole sheet (Y and Z left at the template's 0)
+      fill(sheetB, { [sku.x]: 7 });
+      await service.uploadCounts(
+        countId,
+        Buffer.from(await sheetB.xlsx.writeBuffer()),
+      );
+      assert.equal(await countedOf(sku.x), 7);
+
+      // A counts Y, leaves X as it was at download (0), and uploads
+      fill(sheetA, { [sku.y]: 4 });
+      const result = await service.uploadCounts(
+        countId,
+        Buffer.from(await sheetA.xlsx.writeBuffer()),
+      );
+
+      assert.equal(await countedOf(sku.x), 7, "B's 7 stays");
+      assert.equal(await countedOf(sku.y), 4, "A's 4 is written");
+      assert.equal(
+        await countedOf(sku.z),
+        0,
+        "a row nobody counted is 0 (2026-10-07)",
+      );
+      assert.deepEqual(
+        (result.keptRows ?? []).map((row) => row.sku),
+        [sku.x],
+      );
+    });
+  },
+);
