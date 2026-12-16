@@ -57,6 +57,15 @@ export function isPendingLine(
 }
 
 /*
+  A SZÁMOLT TÉTEL IS JAVÍTHATÓ, FELTÖLTÉS NÉLKÜL IS (os-leltar-s1, a januári leltár átnézése, 6. pont): eddig csak a feltöltés után
+  meg nem számolt sorba lehetett írni, tehát egy elszámolt tételt csak egy új XLSX javított, és a 0-val kitöltött lap után egy sem
+  maradt beírható. A lezárásig minden sor szerkeszthető (az API ezt mindig is engedte).
+*/
+export function isEditableCount(status: InventoryCountStatus): boolean {
+  return status !== "CORRECTED";
+}
+
+/*
   A TÉTELEK LAPOZVA (picasso képernyő-leltára, 2026-11-25, kártya 8e09b177): egy 1922 tételes leltár egy lapon, soronként egy
   beviteli mezővel 139 000 px magas volt, és a böngészőt is lassította. A lista már teljesen megvan (a mentés soronként megy,
   a vázlat a `lineDrafts`-ban él, tehát egy lapról kikerülő sor semmit nem veszít), ezért a lapozás, a keresés és a "csak a
@@ -95,16 +104,16 @@ export function countLinesView(
 }
 
 /**
- * The difference shown for a line. While the counter types into a pending line the figure
+ * The difference shown for a line. While the counter types into an editable line the figure
  * follows the draft, before it is saved; otherwise it is the stored difference.
  */
 export function lineDifference(
   line: CountLine,
   draft: string | undefined,
-  pending: boolean,
+  editable: boolean,
 ): { label: string; value: number } {
   const draftNumber =
-    pending && draft !== undefined && draft.trim() !== ""
+    editable && draft !== undefined && draft.trim() !== ""
       ? Number(draft)
       : null;
   if (draftNumber !== null && Number.isFinite(draftNumber)) {
@@ -172,7 +181,7 @@ export function countLineColumns({
       width: "150px",
       align: "right",
       cell: (line) => {
-        if (!(isPendingLine(status, line) && canManage)) {
+        if (!(isEditableCount(status) && canManage)) {
           return line.countedQty ?? "—";
         }
         return (
@@ -183,7 +192,7 @@ export function countLineColumns({
               step="any"
               aria-label={`Leltározott mennyiség – ${line.sku}`}
               className="w-24 rounded border border-dusk-300 px-2 py-1 text-right text-sm"
-              value={lineDrafts[line.id] ?? ""}
+              value={lineDrafts[line.id] ?? line.countedQty ?? ""}
               disabled={savingLineId === line.id}
               onChange={(event) => setDraft(line.id, event.target.value)}
               onBlur={(event) => saveLineCount(line.id, event.target.value)}
@@ -209,7 +218,7 @@ export function countLineColumns({
         const { label, value } = lineDifference(
           line,
           lineDrafts[line.id],
-          isPendingLine(status, line),
+          isEditableCount(status),
         );
         return (
           <span
@@ -370,12 +379,22 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   };
 
   const saveLineCount = (lineId: string, rawValue: string) => {
-    // Only reachable from the input rendered under `pending && canManage`.
+    // Only reachable from the input rendered under `isEditableCount(status) && canManage`.
     if (!canManage || !detail) return;
     if (rawValue.trim() === "") return;
     const value = Number(rawValue);
     if (!Number.isFinite(value) || value < 0) {
       setError("A leltározott mennyiség érvénytelen.");
+      return;
+    }
+    // leaving a counted line without a change writes nothing
+    const stored = detail.lines.find((line) => line.id === lineId)?.countedQty;
+    if (stored !== null && stored !== undefined && Number(stored) === value) {
+      setLineDrafts((previous) => {
+        const next = { ...previous };
+        delete next[lineId];
+        return next;
+      });
       return;
     }
     setSavingLineId(lineId);
@@ -401,8 +420,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   };
 
   const applyCorrection = () => {
-    // Matches the surrounding `detail.status === "UPLOADED" && canManage`
-    // rendering guard.
+    // Matches the rendering guard: an uploaded count, or a draft counted line by line in the UI.
     if (!canManage || !detail || applying) return;
     setApplying(true);
     setError(null);
@@ -569,7 +587,11 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                 />
               ) : null}
 
-              {detail.status === "UPLOADED" && canManage ? (
+              {canManage &&
+              (detail.status === "UPLOADED" ||
+                (detail.status === "DRAFT" &&
+                  detail.lines.length > 0 &&
+                  detail.lines.every((line) => line.countedQty !== null))) ? (
                 <div className="flex justify-end">
                   <PilotButton onClick={applyCorrection} disabled={applying}>
                     {applying ? "Korrekció folyamatban…" : "Korrekció indítása"}

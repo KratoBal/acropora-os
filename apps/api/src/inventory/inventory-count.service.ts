@@ -107,11 +107,8 @@ export class InventoryCountService {
     actorUserId: string,
   ): Promise<InventoryCountApplyResult> {
     const current = await this.requireCount(id);
-    if (current.status === "DRAFT") {
-      throw new ConflictException(
-        "A leltár még nincs feltöltve, korrekció nem indítható.",
-      );
-    }
+    // a count recorded line by line in the UI, with no sheet uploaded, closes too (os-leltar-s1): the guard is that every line is
+    // counted, not how the numbers got in
     if (current.status === "CORRECTED") {
       throw new ConflictException("A leltár korrekciója már megtörtént.");
     }
