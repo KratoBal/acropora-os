@@ -164,35 +164,73 @@ describe("InventoryCountService.updateLineCount", () => {
     const service = buildService({
       detail: baseDetail({ status: "CORRECTED" }),
     });
-    await assert.rejects(() => service.updateLineCount("count-1", "line-1", 5));
+    await assert.rejects(() =>
+      service.updateLineCount("count-1", "line-1", 5, "user-1"),
+    );
   });
 
   it("throws when the line does not belong to the count", async () => {
     const service = buildService({ detail: baseDetail() });
     await assert.rejects(() =>
-      service.updateLineCount("count-1", "line-missing", 5),
+      service.updateLineCount("count-1", "line-missing", 5, "user-1"),
     );
   });
 
   it("rejects a negative counted quantity", async () => {
     const service = buildService({ detail: baseDetail() });
     await assert.rejects(() =>
-      service.updateLineCount("count-1", "line-1", -1),
+      service.updateLineCount("count-1", "line-1", -1, "user-1"),
     );
   });
 
   it("persists the new counted quantity for the matching line", async () => {
-    let captured: [string, string, string] | undefined;
+    let captured: [string, string, string, string] | undefined;
     const service = buildService({
       detail: baseDetail(),
-      updateLineCount: async (id, lineId, countedQty) => {
-        captured = [id, lineId, countedQty];
+      updateLineCount: async (id, lineId, countedQty, actorUserId) => {
+        captured = [id, lineId, countedQty, actorUserId];
         return baseDetail();
       },
     });
 
-    await service.updateLineCount("count-1", "line-1", 14);
+    await service.updateLineCount("count-1", "line-1", 14, "user-7");
 
-    assert.deepEqual(captured, ["count-1", "line-1", "14"]);
+    // the user is the line's counter (stock-take review point 7)
+    assert.deepEqual(captured, ["count-1", "line-1", "14", "user-7"]);
+  });
+});
+
+/*
+  EGYSZERRE EGY NYITOTT LELTÁR (leltár-átnézés 18. pont). MI PIROSÍT: egy lezáratlan leltár mellett új indul; a hiba nem nevezi meg
+  a nyitottat; nyitott leltár nélkül nem indul új.
+*/
+describe("InventoryCountService.createCount", () => {
+  const withOpen = (open: string | null, created: string[]) =>
+    new InventoryCountService(
+      {
+        openCountNumber: async () => open,
+        create: async (userId: string) => {
+          created.push(userId);
+          return { id: "count-new" };
+        },
+      } as unknown as InventoryCountRepository,
+      {} as InventoryCountXlsx,
+    );
+
+  it("refuses a new count while one is open, naming it", async () => {
+    const created: string[] = [];
+    await assert.rejects(
+      () => withOpen("LELTAR-0042", created).createCount("user-1"),
+      (error: Error) =>
+        error.constructor.name === "ConflictException" &&
+        error.message.includes("LELTAR-0042"),
+    );
+    assert.deepEqual(created, []);
+  });
+
+  it("starts one when none is open", async () => {
+    const created: string[] = [];
+    await withOpen(null, created).createCount("user-1");
+    assert.deepEqual(created, ["user-1"]);
   });
 });

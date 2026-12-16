@@ -29,6 +29,8 @@ export interface InventoryCountWithRelations {
     countedQty: Prisma.Decimal | null;
     syncStatus: InventoryCountLineSyncStatus;
     syncError: string | null;
+    countedAt: Date | null;
+    countedBy: { displayName: string } | null;
     variant: {
       sku: string;
       product: { name: string };
@@ -71,6 +73,8 @@ function toLineDetail(
     syncStatus: line.syncStatus,
     syncError: line.syncError,
     barcodes: line.variant.barcodes.map((barcode) => barcode.code),
+    countedByName: line.countedBy?.displayName ?? null,
+    countedAt: line.countedAt?.toISOString() ?? null,
   };
 }
 

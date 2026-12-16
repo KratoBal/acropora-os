@@ -280,6 +280,29 @@ describe(
       await service.applyCorrection(id, userId);
     });
 
+    // one open count at a time (stock-take review point 18): a second start is refused while the first is open, and allowed after its close
+    it("refuses a second open count, and starts one after the close", async () => {
+      await prisma.stockItem.updateMany({
+        where: { variantId: negative.id },
+        data: { onHand: 5 },
+      });
+      const first = await countedCount({});
+      const open = await prisma.inventoryCount.findUniqueOrThrow({
+        where: { id: first },
+        select: { countNumber: true },
+      });
+      await assert.rejects(
+        service.createCount(userId),
+        (error: unknown) =>
+          error instanceof ConflictException &&
+          error.message.includes(open.countNumber),
+      );
+      await service.applyCorrection(first, userId);
+      const next = await startedCount();
+      await upload(next, {});
+      await service.applyCorrection(next, userId);
+    });
+
     it("closes with nothing changed: the count is corrected and its movement has a number", async () => {
       // independent of the case above: our negative variant stands at 5 whatever that case left (a count cannot be negative)
       await prisma.stockItem.updateMany({
@@ -299,6 +322,39 @@ describe(
         "CORRECTED",
       );
     });
+
+    /*
+      A DUPLA KATTINTÁS TISZTA 409-ET AD (leltár-átnézés 15. pont), A SZOLGÁLTATÁSON ÁT, AHOGY A FELÜLET HÍVJA, MINDKÉT ÁGON: egy
+      eltérő tétellel és „semmi nem változott”. MI PIROSÍT: a vesztes hívás nem ConflictException (nyers adatbázis- vagy Prisma-hiba,
+      a felületen 500), vagy mindkettő sikeres.
+    */
+    for (const [label, change] of [
+      ["with a changed line", true],
+      ["with nothing changed", false],
+    ] as const)
+      it(`a double click on the close ${label}: one closes, the other is a clean conflict`, async () => {
+        await prisma.stockItem.updateMany({
+          where: { variantId: negative.id },
+          data: { onHand: 5 },
+        });
+        const id = await countedCount(change ? { [negative.sku]: 7 } : {});
+        const outcomes = await Promise.allSettled([
+          service.applyCorrection(id, userId),
+          service.applyCorrection(id, userId),
+        ]);
+        assert.equal(
+          outcomes.filter((outcome) => outcome.status === "fulfilled").length,
+          1,
+        );
+        const lost = outcomes.find(
+          (outcome): outcome is PromiseRejectedResult =>
+            outcome.status === "rejected",
+        );
+        assert.ok(
+          lost?.reason instanceof ConflictException,
+          `the second close: ${String(lost?.reason?.constructor?.name)} ${String(lost?.reason?.code)} ${String(lost?.reason?.message).split("\n").slice(-2).join(" ")}`,
+        );
+      });
 
     /*
       KÉT EGYSZERRE INDULÓ LEZÁRÁS (dupla kattintás, két ember): az abszolút lezárás után a második hívásnak nincs eltérése, ezért

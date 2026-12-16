@@ -6,6 +6,7 @@ import {
 } from "@/components/pilot/pilot-back-link";
 import {
   Alert,
+  ConfirmDialog,
   PageHeader,
   Skeleton,
   PilotDataTable,
@@ -100,6 +101,118 @@ export function findScannedLine(
   );
 }
 
+/*
+  A LEZÁRÁS ELŐTT MEGERŐSÍTÉS, A LEGNAGYOBB ELTÉRÉSEKKEL (leltár-átnézés 16. pont): a „Korrekció indítása” eddig kérdés nélkül
+  lezárt, tehát egy elírás (5000 az 50 helyett) átment. A megerősítés megmondja, hány tételnél változik a készlet, mennyi a
+  többlet és a hiány összesen, és felsorolja a legnagyobb eltéréseket, ahol egy elírás szembeötlik. Az eltérés ugyanaz, mint a
+  tábla „Eltérés” oszlopa: a leltározott szám a leltár indításakori készlethez képest.
+*/
+export const CLOSE_LARGEST_SHOWN = 10;
+
+export function closeSummary(lines: readonly CountLine[]): {
+  changed: number;
+  plus: number;
+  minus: number;
+  largest: CountLine[];
+} {
+  const differing = lines.filter(
+    (line) => line.differenceQty !== null && Number(line.differenceQty) !== 0,
+  );
+  const amount = (line: CountLine) => Number(line.differenceQty);
+  return {
+    changed: differing.length,
+    plus: differing
+      .filter((line) => amount(line) > 0)
+      .reduce((sum, line) => sum + amount(line), 0),
+    minus: differing
+      .filter((line) => amount(line) < 0)
+      .reduce((sum, line) => sum + amount(line), 0),
+    largest: [...differing]
+      .sort((left, right) => Math.abs(amount(right)) - Math.abs(amount(left)))
+      .slice(0, CLOSE_LARGEST_SHOWN),
+  };
+}
+
+/*
+  A BE NEM MENTETT BEÍRÁS NEM VÉSZ EL (leltár-átnézés 9. pont): a sor csak Enterre vagy a mező elhagyásakor mentődik, tehát egy
+  frissítés, egy elnavigálás vagy egy elbukott mentés eddig elvitte a beírt számot. A még nem mentett beírások leltáranként ebben
+  a böngészőben is megmaradnak (localStorage), és a lap következő betöltésekor visszaállnak a mezőkbe; mentődni ugyanúgy a mező
+  elhagyásával mennek. A tárolás hibája (privát ablak, tiltott tár) csak ezt a kényelmet veszi el, a lapot nem.
+*/
+const DRAFT_STORAGE_PREFIX = "acropora.leltar-piszkozat.v1.";
+
+export function readStoredDrafts(countId: string): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(DRAFT_STORAGE_PREFIX + countId);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (!parsed || typeof parsed !== "object") return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+export function writeStoredDrafts(
+  countId: string,
+  drafts: Record<string, string>,
+): void {
+  try {
+    if (Object.keys(drafts).length === 0)
+      localStorage.removeItem(DRAFT_STORAGE_PREFIX + countId);
+    else
+      localStorage.setItem(
+        DRAFT_STORAGE_PREFIX + countId,
+        JSON.stringify(drafts),
+      );
+  } catch {
+    // no storage: the drafts live only on the page, as before
+  }
+}
+
+/** The stored drafts still worth restoring: an open count's existing lines, a value other than the saved one. */
+export function restorableDrafts(
+  detail: InventoryCountDetail,
+  stored: Record<string, string>,
+): Record<string, string> {
+  if (!isEditableCount(detail.status)) return {};
+  const byId = new Map(detail.lines.map((line) => [line.id, line]));
+  return Object.fromEntries(
+    Object.entries(stored).filter(([lineId, value]) => {
+      const line = byId.get(lineId);
+      return (
+        line !== undefined &&
+        value.trim() !== "" &&
+        (line.countedQty === null || Number(line.countedQty) !== Number(value))
+      );
+    }),
+  );
+}
+
+/*
+  A SOR NEM UGRIK EL MENTÉSKOR (os-leltar-atnezes 10. pont): a szerver a meg nem számolt tételeket teszi előre, tehát eddig egy
+  mentett sor a számlálás közben a meg nem számoltak közül a helyére ugrott, és a lista elcsúszott a számoló alatt. A sorrend a
+  lap betöltésekor (és egy lap feltöltésekor) rögzül, a sor- és vonalkód-mentés után megmarad; egy addig nem látott tétel a végére
+  kerül. Újratöltéskor a meg nem számoltak megint elöl állnak.
+*/
+export function keepLineOrder(
+  order: readonly string[] | null,
+  lines: readonly CountLine[],
+): CountLine[] {
+  if (!order) return [...lines];
+  const position = new Map(order.map((id, index) => [id, index]));
+  return lines
+    .map((line, index) => ({
+      line,
+      key: position.get(line.id) ?? order.length + index,
+    }))
+    .sort((left, right) => left.key - right.key)
+    .map(({ line }) => line);
+}
+
 /** The page the line is on in the unfiltered list (the list's own order), where the scanner jumps to. */
 export function pageOfLine(
   lines: readonly CountLine[],
@@ -163,6 +276,22 @@ export function lineDifference(
     label: line.differenceQty ?? "—",
     value: line.differenceQty ? Number(line.differenceQty) : 0,
   };
+}
+
+/*
+  KI ÉS MIKOR SZÁMOLTA (leltár-átnézés 7. pont): a sor utolsó beírójának neve és ideje, a számolt szám alatt. Több ember számol
+  egyszerre, és eddig utólag nem derült ki, kitől van egy szám. Ha nincs adat (még nem számolták, vagy régebbi API), nincs felirat.
+*/
+export function countedByLabel(line: CountLine): string | null {
+  if (!line.countedByName || !line.countedAt) return null;
+  const at = new Date(line.countedAt).toLocaleString("hu-HU", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Budapest",
+  });
+  return `${line.countedByName} · ${at}`;
 }
 
 /*
@@ -288,8 +417,16 @@ export function countLineColumns({
       width: "150px",
       align: "right",
       cell: (line) => {
+        const countedBy = countedByLabel(line);
         if (!(isEditableCount(status) && canManage)) {
-          return line.countedQty ?? "—";
+          return (
+            <div className="flex flex-col items-end gap-1">
+              <span>{line.countedQty ?? "—"}</span>
+              {countedBy ? (
+                <span className="text-[11px] text-dusk-500">{countedBy}</span>
+              ) : null}
+            </div>
+          );
         }
         return (
           <div className="flex flex-col items-end gap-1">
@@ -312,6 +449,8 @@ export function countLineColumns({
             />
             {savingLineId === line.id ? (
               <span className="text-[11px] text-dusk-500">Mentés…</span>
+            ) : countedBy ? (
+              <span className="text-[11px] text-dusk-500">{countedBy}</span>
             ) : null}
           </div>
         );
@@ -413,6 +552,12 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   const [lineSearch, setLineSearch] = useState("");
   const [pendingOnly, setPendingOnly] = useState(false);
   const [linePage, setLinePage] = useState(1);
+  const [confirmingClose, setConfirmingClose] = useState(false);
+  // the unsaved entries are kept in this browser only after the stored ones were read back (so the first render does not wipe them)
+  const [draftsRestored, setDraftsRestored] = useState(false);
+  const [restoredCount, setRestoredCount] = useState(0);
+  // the line order fixed at load (and at an upload); a save keeps it
+  const [lineOrder, setLineOrder] = useState<string[] | null>(null);
   // os-leltar-s4: the scanner, the line it jumped to, an unknown code waiting for its line, and the barcodes typed on lines
   const [scanValue, setScanValue] = useState("");
   const [focusLineId, setFocusLineId] = useState<string | null>(null);
@@ -435,7 +580,14 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     setLoading(true);
     void inventoryApi
       .detail(token, countId)
-      .then(setDetail)
+      .then((loaded) => {
+        setDetail(loaded);
+        const restored = restorableDrafts(loaded, readStoredDrafts(countId));
+        setLineDrafts((previous) => ({ ...restored, ...previous }));
+        setRestoredCount(Object.keys(restored).length);
+        setDraftsRestored(true);
+        setLineOrder(loaded.lines.map((line) => line.id));
+      })
       .catch((cause: unknown) =>
         setError(
           cause instanceof Error
@@ -450,6 +602,10 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     if (!canView) return;
     load();
   }, [canView, load]);
+
+  useEffect(() => {
+    if (draftsRestored) writeStoredDrafts(countId, lineDrafts);
+  }, [countId, draftsRestored, lineDrafts]);
 
   // the scanned line's count input takes the focus, so the number can be typed straight after the scan
   useEffect(() => {
@@ -472,6 +628,8 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       />
     );
   }
+
+  const lines = keepLineOrder(lineOrder, detail?.lines ?? []);
 
   const downloadTemplate = () => {
     // Matches the surrounding `detail.status !== "CORRECTED" && canManage`
@@ -503,6 +661,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       .uploadCounts(token, detail.id, file)
       .then((result) => {
         setDetail(result.detail);
+        setLineOrder(result.detail.lines.map((line) => line.id));
         setUnmatchedRows(result.unmatchedRows);
         setKeptRows(result.keptRows ?? []);
         setSummedRows(result.summedRows ?? []);
@@ -571,7 +730,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     if (!detail) return;
     setLineSearch("");
     setPendingOnly(false);
-    setLinePage(pageOfLine(detail.lines, lineId));
+    setLinePage(pageOfLine(lines, lineId));
     setFocusLineId(lineId);
   };
 
@@ -633,31 +792,29 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       .apply(token, detail.id)
       .then((result) => {
         setDetail(result.detail);
+        setConfirmingClose(false);
         setApplySummary({
           movementNumber: result.movementNumber,
           successCount: result.successCount,
           failedCount: result.failedCount,
         });
       })
-      .catch((cause: unknown) =>
+      .catch((cause: unknown) => {
+        setConfirmingClose(false);
         setError(
           cause instanceof Error
             ? cause.message
             : "A korrekció indítása nem sikerült.",
-        ),
-      )
+        );
+      })
       .finally(() => setApplying(false));
   };
 
-  const lineView = countLinesView(
-    detail?.status ?? "DRAFT",
-    detail?.lines ?? [],
-    {
-      search: lineSearch,
-      pendingOnly,
-      page: linePage,
-    },
-  );
+  const lineView = countLinesView(detail?.status ?? "DRAFT", lines, {
+    search: lineSearch,
+    pendingOnly,
+    page: linePage,
+  });
 
   return (
     <div className="space-y-6">
@@ -763,12 +920,22 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                 <Alert
                   variant="info"
                   title="Több sorban álló cikkszámok összeadva"
-                  description={`Ugyanaz a cikkszám több sorban (például két polc): a számok összeadódtak, az üres sor kimaradt. ${summedRows
+                  description={`Ugyanaz a cikkszám több sorban (például két polc): a számok összeadódtak, az üres sor kimaradt. Ezek a sorok mindig beíródnak, akkor is, ha a letöltés óta más is számolt rájuk. ${summedRows
                     .map(
                       (row) =>
                         `${row.sku} (${row.rows.join(", ")}. sor): ${row.countedQty}`,
                     )
                     .join(" · ")}`}
+                />
+              ) : null}
+
+              {restoredCount > 0 &&
+              Object.keys(lineDrafts).length > 0 &&
+              isEditableCount(detail.status) ? (
+                <Alert
+                  variant="info"
+                  title={`${restoredCount} tétel be nem mentett beírása visszaállt`}
+                  description="A korábbi megnyitáskor beírt, de el nem mentett számok a mezőkben állnak. Mentéshez lépj be a mezőbe, és nyomj Entert (vagy lépj ki belőle)."
                 />
               ) : null}
 
@@ -840,11 +1007,60 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                     Bolt zárása után zárd le: a lezárás néhány másodpercig
                     várakoztatja a pénztár és a webshop készletírását.
                   </p>
-                  <PilotButton onClick={applyCorrection} disabled={applying}>
+                  <PilotButton
+                    onClick={() => setConfirmingClose(true)}
+                    disabled={applying}
+                  >
                     {applying ? "Korrekció folyamatban…" : "Korrekció indítása"}
                   </PilotButton>
                 </div>
               ) : null}
+
+              {confirmingClose
+                ? (() => {
+                    const summary = closeSummary(detail.lines);
+                    const quantity = (value: number) =>
+                      value.toLocaleString("hu-HU", {
+                        maximumFractionDigits: 3,
+                      });
+                    return (
+                      <ConfirmDialog
+                        open
+                        title="Lezárod a leltárt?"
+                        consequence={`Minden tétel készlete a leltározott mennyiségre áll. A leltár indításához képest ${summary.changed.toLocaleString("hu-HU")} tételnél van eltérés: többlet +${quantity(summary.plus)}, hiány ${quantity(summary.minus)}.`}
+                        recovery="A lezárás nem vonható vissza, a leltár utána nem szerkeszthető. Egy hibás számot egy új leltár javít."
+                        confirmLabel="Lezárás"
+                        busy={applying}
+                        onConfirm={applyCorrection}
+                        onCancel={() => setConfirmingClose(false)}
+                      >
+                        {summary.largest.length > 0 ? (
+                          <div className="mt-3 text-sm">
+                            <p className="font-semibold">
+                              A legnagyobb eltérések (nézd meg, nincs-e elírás):
+                            </p>
+                            <ul
+                              className="mt-1 space-y-0.5"
+                              data-testid="close-largest"
+                            >
+                              {summary.largest.map((line) => (
+                                <li key={line.id}>
+                                  <span className="font-mono text-xs">
+                                    {line.sku}
+                                  </span>{" "}
+                                  {line.productName}: {line.expectedQty} →{" "}
+                                  {line.countedQty} (
+                                  {Number(line.differenceQty) > 0 ? "+" : ""}
+                                  {line.differenceQty})
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+                      </ConfirmDialog>
+                    );
+                  })()
+                : null}
             </div>
           </PilotCard>
 

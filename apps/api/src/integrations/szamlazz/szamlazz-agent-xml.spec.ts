@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  ADVANCE_NO_PAYMENT_NOTE,
   buildSzamlazzAgentPaymentXml,
   buildSzamlazzAgentInvoiceXml,
+  invoiceHeaderComment,
   parseSzamlazzAgentXmlResponse,
   SzamlazzAgentXmlError,
   type SzamlazzAgentInvoiceInput,
@@ -263,5 +265,98 @@ describe("parseSzamlazzAgentXmlResponse", () => {
         parseSzamlazzAgentXmlResponse("<xmlszamlavalasz></xmlszamlavalasz>"),
       SzamlazzAgentXmlError,
     );
+  });
+});
+
+/*
+  AZ ELŐLEGSZÁMLA MEGJEGYZÉSE (Balázs 2026-12-16 17:36 UTC, kártya 34b1577a): „Pénzügyi teljesítést nem igényel”, pontosan, ékezettel, CSAK az előlegszámlán.
+  MI PIROSÍT: ha az előlegszámla XML-jében nincs ott a szöveg, vagy betűre más (ékezet, pont a végén); ha a meglévő megjegyzés elvész (felülírás) vagy a szöveg
+  nem új sorban folytatja; ha ugyanaz a szöveg kétszer kerül rá; ha a díjbekérő, a számla, a végszámla vagy a szállítólevél megkapja; ha a szöveg nem a `fejlec`
+  `megjegyzes` mezőjében áll (hanem a vevőében vagy a tételében).
+*/
+describe("the advance invoice's note", () => {
+  const header = (xml: string) => /<fejlec>([\s\S]*?)<\/fejlec>/.exec(xml)![1]!;
+  const noteOf = (xml: string) =>
+    /<megjegyzes>([\s\S]*?)<\/megjegyzes>/.exec(header(xml))?.[1];
+
+  it("the exact text, with its accents, goes to the header's megjegyzes of an advance invoice", () => {
+    assert.equal(ADVANCE_NO_PAYMENT_NOTE, "Pénzügyi teljesítést nem igényel");
+    const xml = buildSzamlazzAgentInvoiceXml({
+      ...baseInput,
+      documentType: "ADVANCE_INVOICE",
+      comment: undefined,
+    });
+    assert.equal(noteOf(xml), "Pénzügyi teljesítést nem igényel");
+    assert.ok(header(xml).includes("<elolegszamla>true</elolegszamla>"));
+  });
+
+  it("an existing note is continued on a new line, never overwritten, and the text is not added twice", () => {
+    const xml = buildSzamlazzAgentInvoiceXml({
+      ...baseInput,
+      documentType: "ADVANCE_INVOICE",
+    });
+    assert.equal(
+      noteOf(xml),
+      "Karbantartási szolgáltatás\nPénzügyi teljesítést nem igényel",
+    );
+    assert.equal(
+      invoiceHeaderComment(
+        "ADVANCE_INVOICE",
+        "Előleg a rendeléshez.\nPénzügyi teljesítést nem igényel",
+      ),
+      "Előleg a rendeléshez.\nPénzügyi teljesítést nem igényel",
+    );
+    assert.equal(
+      invoiceHeaderComment(
+        "ADVANCE_INVOICE",
+        "  pénzügyi teljesítést nem igényel ",
+      ),
+      "  pénzügyi teljesítést nem igényel ",
+    );
+    // a blank note counts as none
+    assert.equal(
+      invoiceHeaderComment("ADVANCE_INVOICE", "   "),
+      "Pénzügyi teljesítést nem igényel",
+    );
+  });
+
+  it("no other document type gets it, with or without a note of its own", () => {
+    for (const documentType of [
+      "INVOICE",
+      "PROFORMA",
+      "FINAL_INVOICE",
+      "DELIVERY_NOTE",
+      undefined,
+    ] as const) {
+      const withNote = buildSzamlazzAgentInvoiceXml({
+        ...baseInput,
+        ...(documentType ? { documentType } : {}),
+        ...(documentType === "FINAL_INVOICE" ? { advanceNumber: "ELO-1" } : {}),
+      });
+      assert.equal(
+        noteOf(withNote),
+        "Karbantartási szolgáltatás",
+        String(documentType),
+      );
+      assert.ok(
+        !withNote.includes("Pénzügyi teljesítést"),
+        String(documentType),
+      );
+      const without = buildSzamlazzAgentInvoiceXml({
+        ...baseInput,
+        comment: undefined,
+        ...(documentType ? { documentType } : {}),
+        ...(documentType === "FINAL_INVOICE" ? { advanceNumber: "ELO-1" } : {}),
+      });
+      assert.equal(noteOf(without), undefined, String(documentType));
+    }
+  });
+
+  it("the text is not put on the buyer or the items", () => {
+    const xml = buildSzamlazzAgentInvoiceXml({
+      ...baseInput,
+      documentType: "ADVANCE_INVOICE",
+    });
+    assert.equal(xml.split("Pénzügyi teljesítést nem igényel").length - 1, 1);
   });
 });
