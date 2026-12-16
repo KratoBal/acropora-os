@@ -358,4 +358,80 @@ describe("a számlázási vázlat tárolása", { skip: gate.mode === "skip" }, (
       milestone.id,
     );
   });
+
+  /*
+    AZ ELŐLEGEZETT MUNKA NYITOTT ELŐLEGE (L6, barracuda 75050), VALÓDI ADATBÁZISON: a lekérdezés a vevőre, a projektre vagy a
+    hivatkozásra (kisbetű-nagybetű nélkül) szűr, és kiesik, ha az előlegnek élő végszámlája vagy sztornója van; egy sztornózott
+    végszámla után újra nyitott. MI PIROSÍT: bármelyik ág mást ad.
+  */
+  it("L6: an issued advance with no live final invoice is found by project or reference, and only then", async () => {
+    const repository = new BillingDocumentsRepository();
+    const advance = await service.create(
+      dto({ id: randomUUID(), documentType: "ADVANCE_INVOICE" }),
+      user,
+    );
+    await prisma.invoice.update({
+      where: { id: advance.id },
+      data: {
+        status: "ISSUED",
+        invoiceNumber: `${PREFIX}-L6-E`,
+        reference: "AJ-L6-0015",
+        sourceType: "PROJECT",
+        sourceId: "proj-l6",
+      },
+    });
+    const ask = (
+      over: Partial<Parameters<typeof repository.openAdvanceOf>[0]> = {},
+    ) =>
+      repository.openAdvanceOf({
+        id: "invoice-l6",
+        customerId,
+        projectId: null,
+        reference: null,
+        ...over,
+      });
+    assert.equal(
+      (await ask({ reference: "aj-l6-0015 " }))?.invoiceNumber,
+      `${PREFIX}-L6-E`,
+    );
+    assert.equal(
+      (await ask({ projectId: "proj-l6" }))?.invoiceNumber,
+      `${PREFIX}-L6-E`,
+    );
+    assert.equal(await ask({ reference: "AJ-MAS" }), null);
+    assert.equal(await ask({}), null);
+    assert.equal(
+      await ask({ customerId: null, reference: "AJ-L6-0015" }),
+      null,
+    );
+    assert.equal(await ask({ id: advance.id, reference: "AJ-L6-0015" }), null);
+
+    // a live final invoice of the advance closes it
+    const final = await service.finalFromAdvance(advance.id, user);
+    await prisma.invoice.update({
+      where: { id: final.id },
+      data: { status: "ISSUED", invoiceNumber: `${PREFIX}-L6-V` },
+    });
+    assert.equal(await ask({ reference: "AJ-L6-0015" }), null);
+    // the final invoice stornoed: open again
+    await prisma.invoice.create({
+      data: {
+        id: randomUUID(),
+        direction: "OUTBOUND",
+        source: "SZAMLAZZ",
+        documentType: "STORNO",
+        status: "ISSUED",
+        invoiceNumber: `${PREFIX}-L6-S`,
+        partnerName: `${PREFIX} sztornó`,
+        currency: "HUF",
+        // a vevőn át takarít a suite (`removeLeftovers`)
+        customerId,
+        referencedInvoiceId: final.id,
+      },
+    });
+    assert.equal(
+      (await ask({ reference: "AJ-L6-0015" }))?.invoiceNumber,
+      `${PREFIX}-L6-E`,
+    );
+  });
 });

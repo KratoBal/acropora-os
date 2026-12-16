@@ -142,6 +142,11 @@ function setup(
     paymentDueDays?: number | null;
     partnerHint?: { partnerName: string; taxNumber: string } | null;
     feedCancelled?: boolean;
+    /** An issued advance of the same work with no live final invoice (`openAdvanceOf`, L6); absent: none. */
+    openAdvance?: {
+      invoiceNumber: string | null;
+      reference: string | null;
+    } | null;
     /**
      * What the Számlázz.hu feed knows about the proforma's payment (`proformaPaymentFacts`): the paid amount (the draft's gross is 1270),
      * optionally another currency or a cancelled flag; null: no feed row (the default).
@@ -178,6 +183,7 @@ function setup(
     pdf: [] as unknown[],
     resolve: 0,
     excluded: [] as string[][],
+    openAdvanceFor: [] as unknown[],
     xml: [] as string[],
     paymentDaysFor: [] as string[],
     proformaFactsFor: [] as string[],
@@ -219,6 +225,10 @@ function setup(
             cancelled: facts.cancelled ?? false,
           }
         : null;
+    },
+    openAdvanceOf: async (input: unknown) => {
+      calls.openAdvanceFor.push(input);
+      return options.openAdvance ?? null;
     },
     feedTwinCancelled: async () =>
       (options.feedCancelled ?? false) ||
@@ -902,6 +912,54 @@ describe("BillingDocumentIssueService", () => {
       env: { SZAMLAZZ_AGENT_MODE: "stub" },
     });
     assert.equal((await issue(service)).status, "ISSUED");
+  });
+
+  /*
+    AZ ELŐLEGEZETT MUNKA SIMA SZÁMLÁJA (L6, barracuda 75050; acrobot 75051): ugyanarra a munkára már van kiállított előleg élő
+    végszámla nélkül. MI PIROSÍT: a sima számla a teljes összegre mégis eljut a foglalásig vagy a Számlázz.hu-ig, vagy a megerősítő
+    ablak nem mondja meg; a kérdés nem a vevővel, a projekttel és a hivatkozással megy; egy végszámla vagy egy előleg is megáll; a
+    Számlázz.hu felületén sztornózott előleg mellett is megáll.
+  */
+  it("L6: a plain invoice for work with an open advance is refused in the window and at the issue, before any call", async () => {
+    const open = { invoiceNumber: "E-ELO-7", reference: "AJ-2026-0015" };
+    const blocked = setup({
+      openAdvance: open,
+      over: {
+        sourceType: "PROJECT",
+        sourceId: "proj-1",
+        reference: "AJ-2026-0015",
+      },
+    });
+    await assert.rejects(
+      () => blocked.service.summary("doc-1", new Date("2026-11-11T09:00:00Z")),
+      /AJ-2026-0015.*E-ELO-7.*végszámla kell/,
+    );
+    await assert.rejects(() => issue(blocked.service), /E-ELO-7.*kétszer/);
+    assert.deepEqual(
+      [blocked.calls.claim, blocked.calls.generate, blocked.calls.resolve],
+      [0, 0, 0],
+    );
+    assert.deepEqual(blocked.calls.openAdvanceFor[0], {
+      id: "doc-1",
+      customerId: "cust-1",
+      projectId: "proj-1",
+      reference: "AJ-2026-0015",
+    });
+    // no open advance: it goes
+    const free = setup({});
+    assert.equal((await issue(free.service)).status, "ISSUED");
+    // the advance was stornoed on Számlázz.hu (feed): it goes
+    const feed = setup({ openAdvance: open, feedCancelled: true });
+    assert.equal((await issue(feed.service)).status, "ISSUED");
+  });
+
+  it("L6: only a plain invoice asks; an advance invoice does not", async () => {
+    const advance = setup({
+      openAdvance: { invoiceNumber: "E-ELO-7", reference: null },
+      over: { documentType: "ADVANCE_INVOICE" },
+    });
+    assert.equal((await issue(advance.service)).status, "ISSUED");
+    assert.equal(advance.calls.openAdvanceFor.length, 0);
   });
 
   /*
