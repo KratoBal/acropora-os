@@ -187,6 +187,22 @@ export function lineDifference(
 }
 
 /*
+  KI ÉS MIKOR SZÁMOLTA (leltár-átnézés 7. pont): a sor utolsó beírójának neve és ideje, a számolt szám alatt. Több ember számol
+  egyszerre, és eddig utólag nem derült ki, kitől van egy szám. Ha nincs adat (még nem számolták, vagy régebbi API), nincs felirat.
+*/
+export function countedByLabel(line: CountLine): string | null {
+  if (!line.countedByName || !line.countedAt) return null;
+  const at = new Date(line.countedAt).toLocaleString("hu-HU", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Budapest",
+  });
+  return `${line.countedByName} · ${at}`;
+}
+
+/*
   A TÉTELEK OSZLOPAI A KÖZÖS TÁBLÁN (UI-áttekintés, 3. csomag, 2026-11-03). Telefonon a tábla
   kártyalistává alakul: a cikkszám a kártya címe, a "Nincs megszámolva" jelzés mellette áll
   (külön "Figyelem" oszlop nem kell, a sor háttere is jelzi). A "UNAS szinkron" oszlop csak a
@@ -309,8 +325,16 @@ export function countLineColumns({
       width: "150px",
       align: "right",
       cell: (line) => {
+        const countedBy = countedByLabel(line);
         if (!(isEditableCount(status) && canManage)) {
-          return line.countedQty ?? "—";
+          return (
+            <div className="flex flex-col items-end gap-1">
+              <span>{line.countedQty ?? "—"}</span>
+              {countedBy ? (
+                <span className="text-[11px] text-dusk-500">{countedBy}</span>
+              ) : null}
+            </div>
+          );
         }
         return (
           <div className="flex flex-col items-end gap-1">
@@ -333,6 +357,8 @@ export function countLineColumns({
             />
             {savingLineId === line.id ? (
               <span className="text-[11px] text-dusk-500">Mentés…</span>
+            ) : countedBy ? (
+              <span className="text-[11px] text-dusk-500">{countedBy}</span>
             ) : null}
           </div>
         );

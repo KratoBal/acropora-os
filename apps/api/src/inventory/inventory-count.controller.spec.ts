@@ -102,17 +102,19 @@ describe("InventoryCountController delegation", () => {
     ]);
   });
 
-  it("passes id, lineId and counted quantity when editing a single line", async () => {
-    let captured: [string, string, number] | undefined;
+  it("passes id, lineId, counted quantity and the user when editing a single line", async () => {
+    let captured: unknown[] | undefined;
     const controller = new InventoryCountController({
-      updateLineCount: async (id: string, lineId: string, qty: number) => {
-        captured = [id, lineId, qty];
+      updateLineCount: async (...args: unknown[]) => {
+        captured = args;
         return {};
       },
     } as unknown as InventoryCountService);
 
-    await controller.updateLine("count-1", "line-1", { countedQty: 9 });
+    await controller.updateLine("count-1", "line-1", { countedQty: 9 }, {
+      id: "user-7",
+    } as never);
 
-    assert.deepEqual(captured, ["count-1", "line-1", 9]);
+    assert.deepEqual(captured, ["count-1", "line-1", 9, "user-7"]);
   });
 });
