@@ -274,5 +274,62 @@ describe(
         [draftId, issuedId],
       );
     });
+
+    /*
+      A SAJÁT SZTORNÓ SAJÁT SOR, ÉS A FEED-IKRE NEM ÁLL MELLETTE (Balázs hibajelzése 2026-12-16 14:25 UTC, acrobot 75325): az OS-ben
+      kiállított sztornónak nincs `sourceType`-ja, ezért eddig kiesett a saját sorok közül, és a Számlázz.hu feed-ikre jelent meg
+      KÜLSŐ-ként. MI PIROSÍT: a sztornó nem saját sorként jön, nem az eredeti számlára nyit, vagy az ikre külön sorként is ott áll.
+    */
+    it("lists the module's own storno as an own row opening its invoice, and not its Számlázz.hu twin", async () => {
+      const number = `${PREFIX}-STORNO-1`;
+      const storno = await prisma.invoice.create({
+        data: {
+          direction: "OUTBOUND",
+          source: "SZAMLAZZ",
+          documentType: "STORNO",
+          status: "ISSUED",
+          invoiceNumber: number,
+          referencedInvoiceId: issuedId,
+          partnerName: `${PREFIX} régi név`,
+          customerId,
+          currency: "HUF",
+          grossAmount: -2985,
+          issueDate: new Date(),
+        },
+        select: { id: true },
+      });
+      await prisma.externalBillingDocument.create({
+        data: {
+          externalId: `${PREFIX}-storno-iker`,
+          documentNumber: number,
+          feedMessageId: `${PREFIX}-storno-iker`,
+          feedReceivedAt: new Date(),
+          kindCode: "SZ",
+          electronic: true,
+          issueDate: new Date(),
+          currency: "HUF",
+          customerName: `${PREFIX} régi név`,
+          netAmount: -2350,
+          vatAmount: -635,
+          grossAmount: -2985,
+          lines: [],
+        },
+      });
+      try {
+        const result = await page(PREFIX);
+        const rows = result.items.filter(
+          (item) => item.documentNumber === number,
+        );
+        assert.deepEqual(
+          rows.map((item) => [item.id, item.origin, item.stornoOf]),
+          [[storno.id, "OWN", issuedId]],
+        );
+      } finally {
+        await prisma.externalBillingDocument.deleteMany({
+          where: { externalId: `${PREFIX}-storno-iker` },
+        });
+        await prisma.invoice.delete({ where: { id: storno.id } });
+      }
+    });
   },
 );

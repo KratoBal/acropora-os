@@ -25,7 +25,7 @@ import {
   EXTERNAL_KIND_LABELS,
   type ExternalInvoicePayment,
 } from "./external-szamlazz-invoice.js";
-import { TIG_DRAFT_ROWS } from "./billing-own-rows.js";
+import { OWN_STORNO_ROWS, TIG_DRAFT_ROWS } from "./billing-own-rows.js";
 import { OWN_ROWS } from "./billing-documents.repository.js";
 import { externalSourceOf } from "./external-billing-one-row.js";
 
@@ -50,7 +50,7 @@ export function listWhere(
 ): Prisma.InvoiceWhereInput {
   // a saját sorok ÉS a TIG-számla piszkozatai (`TIG_DRAFT_ROWS`); a keresés saját `OR`-ja külön áll, ezért `AND` alatt
   const where: Prisma.InvoiceWhereInput = {
-    AND: [{ OR: [OWN_ROWS, TIG_DRAFT_ROWS] }],
+    AND: [{ OR: [OWN_ROWS, TIG_DRAFT_ROWS, OWN_STORNO_ROWS] }],
   };
   if (query.documentType) where.documentType = query.documentType;
   if (query.invoiceFormat) where.invoiceFormat = query.invoiceFormat;
@@ -243,6 +243,10 @@ export function toListItem(
     currency: row.currency,
     status,
     emailStatus: (row.emailStatus as BillingEmailStatus | null) ?? null,
+    // a saját sztornó sora az eredeti számla lapjára nyit (`OWN_STORNO_ROWS`)
+    ...(row.documentType === "STORNO" && row.referencedInvoiceId
+      ? { stornoOf: row.referencedInvoiceId }
+      : {}),
     emailSentAt: row.mailDeliveries?.[0]?.createdAt.toISOString() ?? null,
     opens: maintenanceDraft
       ? "DETAIL"
@@ -857,6 +861,21 @@ export function mergeListRows(
 ): BillingDocumentListItem[] {
   const field = sort?.field;
   const direction: SortDirection = sort?.direction ?? "asc";
+  /*
+    A KELT A KÉT FORRÁSBAN MÁS PONTOSSÁGÚ (Balázs hibajelzése 2026-12-16, acrobot 75325): a saját sor kelte időpont (10:35:40), a
+    Számlázz.hu feed sora csak nap (éjfél UTC). A nyers időbélyeg szerint egy nap minden külső sora a saját sorok alá csúszott. A kelt
+    ezért előbb a budapesti NAP szerint dönt, napon belül az ismert időpont szerint: a sajátnál a kelt, a külsőnél a beérkezése
+    (`createdAt`, a feed vetítésének ideje, a Számlázz.hu a kiállításkor küldi). Mindkét forrás az adatbázisban is így rendez (saját:
+    kelt; külső: kelt-nap, majd létrehozás), tehát az összefésülés sorrendtartó. Egy később behúzott külső sor (feed-pull, NAV-pótlás)
+    órája ismeretlen: a napja tetején áll.
+  */
+  const dayOf = (row: MergeRow): string | null => budapestDay(row.issueDate);
+  // the external row's arrival (`createdAt`), as the database orders it within a day: a row pulled in later (feed-pull, NAV backfill)
+  // has no known hour and stands at the top of its day; keeping the database's order is what keeps the merge correct
+  const instantOf = (row: MergeRow): number =>
+    row.item.origin === "EXTERNAL"
+      ? row.createdAt.getTime()
+      : (row.issueDate ?? row.createdAt).getTime();
   // a RENDEZETT összefésülés: ugyanaz a kulcs, mint az adatbázisban (üres = legnagyobb), a döntetlen a létrehozás és az azonosító
   const keyOf = (row: MergeRow): number | null => {
     const value =
@@ -869,9 +888,19 @@ export function mergeListRows(
     return value instanceof Date ? value.getTime() : value.toNumber();
   };
   const sortedBefore = (a: MergeRow, b: MergeRow): boolean => {
-    const x = keyOf(a);
-    const y = keyOf(b);
     const sign = direction === "asc" ? 1 : -1;
+    if (field === "issueDate") {
+      const [p, q] = [dayOf(a), dayOf(b)];
+      if (p !== q) {
+        if (p === null) return sign < 0;
+        if (q === null) return sign > 0;
+        return (p < q ? -1 : 1) * sign < 0;
+      }
+      if (p !== null && instantOf(a) !== instantOf(b))
+        return (instantOf(a) - instantOf(b)) * sign < 0;
+    }
+    const x = field === "issueDate" ? null : keyOf(a);
+    const y = field === "issueDate" ? null : keyOf(b);
     if (x !== y) {
       // üres = legnagyobb: növekvőben hátul, csökkenőben elöl
       if (x === null) return sign < 0;
@@ -886,12 +915,10 @@ export function mergeListRows(
     if (field) return sortedBefore(a, b);
     if ((a.issueDate === null) !== (b.issueDate === null))
       return a.issueDate === null;
-    if (
-      a.issueDate &&
-      b.issueDate &&
-      a.issueDate.getTime() !== b.issueDate.getTime()
-    )
-      return a.issueDate.getTime() > b.issueDate.getTime();
+    const [p, q] = [dayOf(a), dayOf(b)];
+    if (p !== null && q !== null && p !== q) return p > q;
+    if (p !== null && instantOf(a) !== instantOf(b))
+      return instantOf(a) > instantOf(b);
     if (a.createdAt.getTime() !== b.createdAt.getTime())
       return a.createdAt.getTime() > b.createdAt.getTime();
     return a.id > b.id;

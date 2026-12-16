@@ -27,6 +27,7 @@ import {
   totalsScope,
 } from "./billing-list-totals.js";
 import { OWN_ROWS } from "./billing-documents.repository.js";
+import { OWN_STORNO_ROWS } from "./billing-own-rows.js";
 import { UNAS_SHOP_ORDER_PREFIX } from "../integrations/simplepay/simplepay-settlement.repository.js";
 
 export const LIST_SELECT = {
@@ -59,6 +60,8 @@ export const LIST_SELECT = {
   customer: { select: { companyName: true, displayName: true } },
   // a forrás nélküli TIG-piszkozat sorának célja: a szerviz munka vagy a megrendelés (`maintenanceDraftOf`)
   sourceType: true,
+  // a saját sztornó sorának célja: az eredeti számla (`stornoOf`)
+  referencedInvoiceId: true,
   completionCertificate: {
     select: {
       number: true,
@@ -138,7 +141,11 @@ export class BillingDocumentListRepository {
     // a saját kiállított számlák száma: ezek külső ikre nem kerül külön sorba
     const ownNumbers = (
       await this.database.invoice.findMany({
-        where: { ...OWN_ROWS, invoiceNumber: { not: null } },
+        // a saját sztornó is (`OWN_STORNO_ROWS`): a feed-ikre nem állhat mellette KÜLSŐ sorként
+        where: {
+          OR: [OWN_ROWS, OWN_STORNO_ROWS],
+          invoiceNumber: { not: null },
+        },
         select: { invoiceNumber: true },
       })
     ).flatMap((row) => (row.invoiceNumber ? [row.invoiceNumber] : []));
