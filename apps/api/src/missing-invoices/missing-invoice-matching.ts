@@ -2095,3 +2095,82 @@ function markDoublePaid(
     });
   }
 }
+
+/** A TÖBBLETTEL FIZETETT SZÁMLA SZABÁLYA (Balázs, 2026-12-16 12:02 UTC, kártya 74aae2d1): ennyi százalékig fizetett a nagyobb terhelés. */
+export const OVERPAYMENT_TOLERANCE_PERCENT = 2;
+/** Ahány számlán kell UGYANAZT a többletet fizetni egy szállítónak, hogy az állandó szállítói díj legyen (az Euroleasing 540 Ft-ja: három számla). */
+export const CONSTANT_FEE_MIN_INVOICES = 3;
+
+/** A szállító azonossága a díj-egyezéshez: az adószám nyolc számjegye, ennek hiányában a név. */
+export function supplierFeeKey(
+  document: Pick<CandidateDocument, "supplierName" | "supplierTaxNumber">,
+): string {
+  const digits = (document.supplierTaxNumber ?? "").replace(/\D/g, "");
+  return digits.length >= 8
+    ? `tax:${digits.slice(0, 8)}`
+    : `name:${document.supplierName.trim().toLowerCase()}`;
+}
+
+/**
+ * AZ ÁLLANDÓ SZÁLLÍTÓI DÍJAK: szállítónként azok a pozitív többletek, amelyek legalább `CONSTANT_FEE_MIN_INVOICES` KÜLÖNBÖZŐ számlán
+ * pontosan ugyanannyi (azonos pénznemben). Csak az egy számlát fizető, tűrésen túli eltérések kerülnek ide.
+ */
+export function constantSupplierFees(
+  entries: readonly {
+    document: Pick<
+      CandidateDocument,
+      "id" | "supplierName" | "supplierTaxNumber"
+    >;
+    gap: { amount: Prisma.Decimal; currency: string };
+  }[],
+): Map<string, Set<string>> {
+  const invoicesBy = new Map<string, Set<string>>();
+  for (const { document, gap } of entries) {
+    if (!gap.amount.gt(0)) continue;
+    const key = `${supplierFeeKey(document)}|${gap.currency}|${gap.amount.toFixed(2)}`;
+    const ids = invoicesBy.get(key) ?? new Set<string>();
+    ids.add(document.id);
+    invoicesBy.set(key, ids);
+  }
+  const fees = new Map<string, Set<string>>();
+  for (const [key, ids] of invoicesBy) {
+    if (ids.size < CONSTANT_FEE_MIN_INVOICES) continue;
+    const [supplier, currency, amount] = key.split("|") as [
+      string,
+      string,
+      string,
+    ];
+    const set = fees.get(supplier) ?? new Set<string>();
+    set.add(`${currency}|${amount}`);
+    fees.set(supplier, set);
+  }
+  return fees;
+}
+
+/**
+ * A TERHELÉS NAGYOBB A SZÁMLÁNÁL, DE FIZETETTNEK SZÁMÍT (Balázs, 2026-12-16): a többlet legfeljebb `OVERPAYMENT_TOLERANCE_PERCENT` százaléka
+ * a számla bruttójának, VAGY a szállító állandó díja (`constantSupplierFees`). Csak a TÖBBLET: a kevesebb (részfizetés), a kétszer fizetett és a
+ * sztornózott vásárlás nem ide tartozik, azok maradnak nyitva. Az eltérés a számla saját pénznemében áll (`invoiceDifference`).
+ */
+export function acceptedOverpayment(
+  document: Pick<
+    CandidateDocument,
+    "gross" | "currency" | "supplierName" | "supplierTaxNumber"
+  >,
+  gap: { amount: Prisma.Decimal; currency: string },
+  fees: ReadonlyMap<string, ReadonlySet<string>>,
+): boolean {
+  if (document.gross === null || !gap.amount.gt(0)) return false;
+  if (gap.currency !== document.currency) return false;
+  if (
+    gap.amount.lte(
+      document.gross.abs().times(OVERPAYMENT_TOLERANCE_PERCENT).dividedBy(100),
+    )
+  )
+    return true;
+  return (
+    fees
+      .get(supplierFeeKey(document))
+      ?.has(`${gap.currency}|${gap.amount.toFixed(2)}`) ?? false
+  );
+}

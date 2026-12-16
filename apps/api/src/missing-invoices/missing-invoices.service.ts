@@ -48,8 +48,10 @@ import {
   type PairedSupplierDebit,
 } from "./paired-supplier-debits.js";
 import {
+  acceptedOverpayment,
   amountGap,
   CANDIDATE_NAME_THRESHOLD,
+  constantSupplierFees,
   exact,
   inWindow,
   matchMonth,
@@ -777,11 +779,34 @@ export class MissingInvoicesService {
         clean: boolean;
       }
     >();
+    // az állandó szállítói díjak: egy szállító ugyanazon többlete legalább három különböző számlán (lásd `acceptedOverpayment`)
+    const fees = constantSupplierFees(
+      computed.items.flatMap((item) => {
+        const outcome = computed.outcomes.get(item.id);
+        return outcome?.amountDifference && outcome.documents.length === 1
+          ? [
+              {
+                document: outcome.documents[0]!,
+                gap: outcome.amountDifference,
+              },
+            ]
+          : [];
+      }),
+    );
     for (const item of computed.items) {
       const outcome = computed.outcomes.get(item.id);
       const found =
         outcome?.state === "FOUND" || outcome?.state === "ORIGINAL_MISSING";
-      const inFull = found && !outcome!.amountDifference;
+      // a nagyobb terhelés fizetettnek számít a 2 százalékos vagy az állandó díjas többletig (Balázs, 2026-12-16); a tétel saját eltérés-sora marad
+      const inFull =
+        found &&
+        (!outcome!.amountDifference ||
+          (outcome!.documents.length === 1 &&
+            acceptedOverpayment(
+              outcome!.documents[0]!,
+              outcome!.amountDifference,
+              fees,
+            )));
       for (const document of outcome?.documents ?? []) {
         const pairing = entry(document);
         pairing.paidInFull =
