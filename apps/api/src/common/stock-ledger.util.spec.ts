@@ -126,6 +126,38 @@ describe("classifyLedgerMovements", () => {
     assert.equal(result.provableNetByVariant.size, 0);
     assert.equal(result.unprovableVariantIds.size, 0);
   });
+  it("sums an ADJUSTMENT by its signed quantity, in both directions (stock-take review point 17)", () => {
+    const result = classifyLedgerMovements([
+      {
+        type: "ADJUSTMENT",
+        lines: [
+          { variantId: "v1", quantity: d("6"), signedQuantity: d("6") },
+          { variantId: "v2", quantity: d("1"), signedQuantity: d("-1") },
+        ],
+      },
+      {
+        type: "SALE",
+        lines: [{ variantId: "v1", quantity: d("2"), signedQuantity: d("-2") }],
+      },
+    ]);
+    assert.equal(result.provableNetByVariant.get("v1")?.toString(), "4");
+    assert.equal(result.provableNetByVariant.get("v2")?.toString(), "-1");
+    assert.equal(result.unprovableVariantIds.size, 0);
+  });
+
+  it("keeps an unsigned (old) ADJUSTMENT line unprovable, even beside a signed one", () => {
+    const result = classifyLedgerMovements([
+      {
+        type: "ADJUSTMENT",
+        lines: [{ variantId: "v1", quantity: d("6"), signedQuantity: d("6") }],
+      },
+      {
+        type: "ADJUSTMENT",
+        lines: [{ variantId: "v1", quantity: d("1"), signedQuantity: null }],
+      },
+    ]);
+    assert.equal(result.unprovableVariantIds.has("v1"), true);
+  });
 });
 
 describe("sumOrderBookedOut", () => {

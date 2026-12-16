@@ -239,6 +239,11 @@ describe(
             ],
           }),
         );
+        // a row written before the signed quantity (stock-take review point 17): the writer fills it now, an old row has it null
+        await prisma.stockMovementLine.updateMany({
+          where: { movement: { idempotencyKey: `${keyPrefix}${recorded.id}` } },
+          data: { signedQuantity: null },
+        });
         return reconcile(v.id);
       };
       const old = await oldStyle("ledger-old", "PURCHASE_INVOICE_CANCEL:");
