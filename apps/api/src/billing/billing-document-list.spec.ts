@@ -98,6 +98,18 @@ describe("toListItem", () => {
     assert.equal(item.grossAmount, "2985");
   });
 
+  it("names the last successful sending's time next to 'Kiküldve' (card ac1ac9b8), and none without one", () => {
+    const sent = toListItem(
+      row({
+        status: "ISSUED",
+        emailStatus: "SENT",
+        mailDeliveries: [{ createdAt: new Date("2026-12-16T12:05:00Z") }],
+      } as never),
+    );
+    assert.equal(sent.emailSentAt, "2026-12-16T12:05:00.000Z");
+    assert.equal(toListItem(row({ status: "ISSUED" })).emailSentAt, null);
+  });
+
   it("keeps two decimals outside HUF", () => {
     const item = toListItem(
       row({ currency: "EUR", grossAmount: D("12.3456"), lines: [line("10")] }),

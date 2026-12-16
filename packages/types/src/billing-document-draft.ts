@@ -175,6 +175,17 @@ export interface BillingDocumentAdvanceLink {
   status: BillingDocumentStatus;
 }
 
+/**
+ * A KIFIZETETT DÍJBEKÉRŐ AUTOMATIKUS ELŐLEGSZÁMLÁJA (kártya ac1ac9b8): a díjbekérőn a próbálkozás. `error` FAILED-nél a kiállítás
+ * oka, ISSUED mellett a kiküldésé (a számla kész, a levél nem ment ki); a kézi gomb mindkét esetben marad.
+ */
+export interface BillingDocumentAutoAdvance {
+  state: "CLAIMED" | "ISSUED" | "FAILED";
+  error: string | null;
+  /** az utolsó állapot ideje (ISO) */
+  at: string;
+}
+
 /** A végszámla-vázlat figyelmeztetése a több előleg-mérföldkőről (`BillingDocumentDetail.finalInvoiceNotice`). */
 export interface BillingDocumentFinalInvoiceNotice {
   /** QUOTE_AMENDED: the quote was amended since the draft's lines were made (2026-12-15); the issue waits for a refresh. */
@@ -297,6 +308,8 @@ export interface BillingDocumentDetail {
   proforma?: BillingDocumentProformaLink | null;
   /** Díjbekérőn a belőle készült előlegszámla; máshol `null`. */
   advance?: BillingDocumentAdvanceLink | null;
+  /** Díjbekérőn az automatikus előlegszámla próbálkozása; máshol, vagy próbálkozás nélkül `null`. */
+  autoAdvance?: BillingDocumentAutoAdvance | null;
   /** Végszámlán a levont előlegszámla; máshol `null`. */
   deductedAdvance?: BillingDocumentDeductedAdvance | null;
   /** Végszámlán az előleg levonó sorai és a fizetendő; máshol `null`. */

@@ -12,6 +12,8 @@ import { integrationDatabaseGate } from "../../common/integration-database.js";
 import type { SzamlazzAgentClient } from "../../integrations/szamlazz/szamlazz-agent.client.js";
 import type { SzamlazzCredentialProvider } from "../../integrations/szamlazz/szamlazz-credential.provider.js";
 import type { DocumentStore } from "../../service-assets/document-store/document-store.js";
+import type { BillingDocumentEmailDraftService } from "../billing-document-email-draft.service.js";
+import type { BillingDocumentEmailService } from "../billing-document-email.service.js";
 import { BillingDocumentIssueRepository } from "../billing-document-issue.repository.js";
 import { BillingDocumentIssueService } from "../billing-document-issue.service.js";
 import { BillingDocumentStockRepository } from "../billing-document-stock.repository.js";
@@ -95,11 +97,32 @@ describe(
       client,
       { BILLING_ISSUE_ENABLED: "true" },
     );
+    // the mail is a fake: the sending path has its own suite; here what matters is that it is asked, once, to the buyer
+    const sent: { id: string; to: string[] }[] = [];
+    let mailFails = false;
+    const email = {
+      send: async (id: string, input: { to: string[] }) => {
+        if (mailFails) throw new Error("SMTP teszt-hiba");
+        sent.push({ id, to: input.to });
+        return {};
+      },
+    } as unknown as BillingDocumentEmailService;
+    const letters = {
+      draft: async () => ({
+        source: "default",
+        subject: "Acropora – {{document_number}}",
+        body: "Teszt",
+        bodyHtml: null,
+        variables: [],
+      }),
+    } as unknown as BillingDocumentEmailDraftService;
     const service = (mode: string) =>
       new ProformaAutoAdvanceService(
         new ProformaAutoAdvanceRepository(),
         drafts,
         issuing,
+        email,
+        letters,
         { BILLING_AUTO_ADVANCE: mode },
       );
     let user: AuthenticatedUser;
@@ -222,6 +245,8 @@ describe(
     beforeEach(async () => {
       calls = 0;
       failNext = false;
+      sent.length = 0;
+      mailFails = false;
       await prisma.externalBillingDocument.deleteMany({
         where: { externalId: { startsWith: PREFIX } },
       });
@@ -308,6 +333,17 @@ describe(
         where: { proformaId: paid.id },
       });
       assert.equal(mark.state, "ISSUED");
+      assert.equal(mark.error, null);
+      // sent once, to the buyer, the advance itself
+      const advanceId = (
+        await prisma.invoice.findFirstOrThrow({
+          where: { proformaInvoiceId: paid.id },
+          select: { id: true },
+        })
+      ).id;
+      assert.deepEqual(sent, [
+        { id: advanceId, to: ["szamla@example.invalid"] },
+      ]);
       // the next round: the proforma has its advance and its mark, nothing new
       const again = await service("on").runOnce(NOW);
       assert.deepEqual(
@@ -333,6 +369,23 @@ describe(
       assert.equal(mark.state, "FAILED");
       assert.ok(mark.error && mark.error.length > 0);
       await service("on").runOnce(NOW, paid.id);
+      assert.equal(calls, 1);
+    });
+
+    it("a mail that does not go out leaves the advance issued, the reason on the mark, and is not retried", async () => {
+      const paid = await proforma();
+      mailFails = true;
+      const run = await service("on").runOnce(NOW, paid.id);
+      const line = run.kind === "ran" ? run.lines[0] : null;
+      assert.equal(line?.outcome, "ISSUED");
+      const mark = await prisma.proformaAutoAdvance.findUniqueOrThrow({
+        where: { proformaId: paid.id },
+      });
+      assert.equal(mark.state, "ISSUED");
+      assert.match(mark.error ?? "", /kiállítva, de a levél nem ment ki/);
+      mailFails = false;
+      await service("on").runOnce(NOW, paid.id);
+      assert.deepEqual(sent, []);
       assert.equal(calls, 1);
     });
 

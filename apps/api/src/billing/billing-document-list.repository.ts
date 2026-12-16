@@ -45,6 +45,13 @@ export const LIST_SELECT = {
   currency: true,
   status: true,
   emailStatus: true,
+  // a "Kiküldve" jelzés ideje (kártya ac1ac9b8): a legutóbbi sikeres kiküldés
+  mailDeliveries: {
+    where: { outcome: "SENT" },
+    orderBy: { createdAt: "desc" },
+    take: 1,
+    select: { createdAt: true },
+  },
   createdAt: true,
   // a PDF megléte a listán (Balázs, 2026-10-21), ugyanaz a mező, amit a havi csomag olvas
   pdfStorageKey: true,

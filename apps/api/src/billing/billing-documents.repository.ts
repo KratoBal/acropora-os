@@ -98,6 +98,8 @@ const DETAIL_INCLUDE = {
     where: { documentType: "ADVANCE_INVOICE" },
     select: { id: true, status: true, invoiceNumber: true },
   },
+  // a díjbekérőn az automatikus előleg próbálkozása (kártya ac1ac9b8)
+  autoAdvance: { select: { state: true, error: true, updatedAt: true } },
   customer: {
     select: {
       id: true,

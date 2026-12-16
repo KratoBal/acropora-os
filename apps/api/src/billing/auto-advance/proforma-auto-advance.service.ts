@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import {
   HttpException,
   Inject,
@@ -5,9 +7,16 @@ import {
   Logger,
   Optional,
 } from "@nestjs/common";
-import type { AuthenticatedUser, BillingDocumentDetail } from "@acropora/types";
+import {
+  billingEmailModeFor,
+  type AuthenticatedUser,
+  type BillingDocumentDetail,
+  type BillingEmailStatus,
+} from "@acropora/types";
 
 import { budapestDayKey } from "../../dashboard/budapest-day.js";
+import { BillingDocumentEmailDraftService } from "../billing-document-email-draft.service.js";
+import { BillingDocumentEmailService } from "../billing-document-email.service.js";
 import { BillingDocumentIssueService } from "../billing-document-issue.service.js";
 import { BillingDocumentsService } from "../billing-documents.service.js";
 import { ProformaAutoAdvanceRepository } from "./proforma-auto-advance.repository.js";
@@ -28,6 +37,8 @@ export type AutoAdvanceLine =
       outcome: "ISSUED";
       advanceId: string;
       paidOn: string;
+      /** a kiküldés hibája, ha a levél nem ment ki (a számla kész) */
+      mailError: string | null;
     }
   | { proformaId: string; outcome: "FAILED"; error: string };
 
@@ -56,7 +67,9 @@ function failureText(error: unknown): string {
  *      után nem foglal, tehát egy díjbekérőhöz legfeljebb egy kísérlet, és egy elbukott sem ismétlődik magától;
  *   4. az Autokassza-ellenőrzés: ha a Számlázz.hu-ban már áll erre a díjbekérőre nem saját számla, nem állít ki;
  *   5. az előleg a kézi gomb útján (`advanceFromProforma`: determinisztikus azonosító, a díjbekérő tételei), teljesítés és határidő
- *      a fizetés napja, és a meglévő kiállítás (ablak nélküli belső hívóként, a rendszer-szereplővel).
+ *      a fizetés napja, és a meglévő kiállítás (ablak nélküli belső hívóként, a rendszer-szereplővel);
+ *   6. a kiküldés a meglévő úton, a bizonylat nyelvén, a vevő címére. A kiküldés hibája a számlát nem vonja vissza: a jelölésre
+ *      kerül (a díjbekérő lapján látszik), és a levél a bizonylat lapjáról kézzel kiküldhető. Magától nem ismétlődik.
  * A kör hibája díjbekérőnként marad: egy elbukott díjbekérő nem állítja meg a többit.
  */
 @Injectable()
@@ -67,6 +80,8 @@ export class ProformaAutoAdvanceService {
     private readonly repository: ProformaAutoAdvanceRepository,
     private readonly documents: BillingDocumentsService,
     private readonly issuing: BillingDocumentIssueService,
+    private readonly email: BillingDocumentEmailService,
+    private readonly drafts: BillingDocumentEmailDraftService,
     @Optional()
     @Inject(AUTO_ADVANCE_ENV)
     private readonly environment: NodeJS.ProcessEnv = process.env,
@@ -147,13 +162,19 @@ export class ProformaAutoAdvanceService {
     try {
       advance = await this.documents.advanceFromProforma(proformaId, actor);
       if (advance.status === "ISSUED") {
-        // a concurrent issue from the button: it is there, and it is the one advance of this proforma
+        // a concurrent issue from the button: it is there, it is the one advance of this proforma, and its sending is the person's
         await this.repository.finish(proformaId, {
           state: "ISSUED",
           advanceId: advance.id,
           error: null,
         });
-        return { proformaId, outcome: "ISSUED", advanceId: advance.id, paidOn };
+        return {
+          proformaId,
+          outcome: "ISSUED",
+          advanceId: advance.id,
+          paidOn,
+          mailError: null,
+        };
       }
       if (advance.status !== "DRAFT")
         return fail(
@@ -175,14 +196,64 @@ export class ProformaAutoAdvanceService {
             "A Számlázz.hu nem állította ki az előlegszámlát.",
           issued.id,
         );
+      // the invoice stands from here on: a mail failure goes on the mark, it does not turn the issue into a failure
       await this.repository.finish(proformaId, {
         state: "ISSUED",
         advanceId: issued.id,
         error: null,
       });
-      return { proformaId, outcome: "ISSUED", advanceId: issued.id, paidOn };
+      const mailError = await this.send(issued, actor);
+      if (mailError)
+        await this.repository.finish(proformaId, {
+          state: "ISSUED",
+          advanceId: issued.id,
+          error: mailError,
+        });
+      return {
+        proformaId,
+        outcome: "ISSUED",
+        advanceId: issued.id,
+        paidOn,
+        mailError,
+      };
     } catch (error) {
       return fail(failureText(error), advance?.id ?? null);
+    }
+  }
+
+  /** Az előleg kiküldése a vevőnek; `null`, ha kiment, különben a hiba mondata. */
+  private async send(
+    issued: BillingDocumentDetail,
+    actor: AuthenticatedUser,
+  ): Promise<string | null> {
+    const to = issued.customer?.email?.trim();
+    if (!to)
+      return "Az előlegszámla kiállítva, de a vevőnek nincs e-mail címe: a levél nem ment ki. Küldd ki a bizonylat lapjáról.";
+    const mode = billingEmailModeFor(
+      "ISSUED",
+      (issued.emailStatus ?? null) as BillingEmailStatus | null,
+    );
+    if (!mode)
+      return "Az előlegszámla kiállítva, de a kiküldés most nem indítható: nézd meg a bizonylat lapján.";
+    try {
+      const letter = await this.drafts.draft(issued.id);
+      await this.email.send(
+        issued.id,
+        {
+          requestId: randomUUID(),
+          mode,
+          to: [to],
+          cc: [],
+          bcc: [],
+          subject: letter.subject,
+          body: letter.body,
+          bodyHtml: letter.bodyHtml,
+        },
+        actor,
+      );
+      return null;
+    } catch (error) {
+      return `Az előlegszámla kiállítva, de a levél nem ment ki: ${failureText(error)}`;
     }
   }
 }

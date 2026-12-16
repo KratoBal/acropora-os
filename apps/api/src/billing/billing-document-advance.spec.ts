@@ -220,12 +220,34 @@ describe("an advance from a proforma", () => {
           { id: "a", status: "DRAFT", invoiceNumber: null },
         ],
       } as never),
-      { proforma: null, advance: { id: "a", number: null, status: "DRAFT" } },
+      {
+        proforma: null,
+        advance: { id: "a", number: null, status: "DRAFT" },
+        autoAdvance: null,
+      },
     );
     assert.deepEqual(proformaLinks({} as never), {
       proforma: null,
       advance: null,
+      autoAdvance: null,
     });
+    // the automatic advance's attempt on the proforma (card ac1ac9b8): its state, its reason and when
+    assert.deepEqual(
+      proformaLinks({
+        proformaInvoice: null,
+        invoicesFromProforma: [],
+        autoAdvance: {
+          state: "FAILED",
+          error: "A Számlázz.hu-ban már van számla erre a díjbekérőre",
+          updatedAt: new Date("2026-12-16T12:00:00Z"),
+        },
+      } as never).autoAdvance,
+      {
+        state: "FAILED",
+        error: "A Számlázz.hu-ban már van számla erre a díjbekérőre",
+        at: "2026-12-16T12:00:00.000Z",
+      },
+    );
   });
 });
 
