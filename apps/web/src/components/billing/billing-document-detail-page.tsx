@@ -963,6 +963,9 @@ function FinalInvoiceBar({
  * megnyitása; ha nincs, az „Előlegszámla készítése” gomb. Az Autokassza
  * (emlék 2141): egy kifizetett díjbekérőből a Számlázz.hu maga is kiállíthatott
  * bizonylatot; nem tiltunk és nem automatizálunk, a gomb mellett kimondjuk.
+ *
+ * AZ AUTOMATIKUS ELŐLEG (kártya ac1ac9b8): ha a pásztázó a kifizetett díjbekérőből kiállította, ezt kimondja (mikor), és ha a levél
+ * nem ment ki, az okát; ha nem tudta kiállítani, az okát, és a kézi gomb marad.
  */
 function AdvanceBar({
   detail,
@@ -978,18 +981,25 @@ function AdvanceBar({
   onCreate: () => void;
 }) {
   const advance = detail.advance ?? null;
+  const auto = detail.autoAdvance ?? null;
+  const autoAt = auto ? new Date(auto.at).toLocaleString("hu-HU") : "";
   if (advance) {
     const editable =
       advance.status === "DRAFT" || advance.status === "ISSUE_FAILED";
+    const base = editable
+      ? "Ehhez a díjbekérőhöz már van előlegszámla-piszkozat."
+      : `Ehhez a díjbekérőhöz a(z) ${advance.number ?? "kiállítás alatt álló"} előlegszámla tartozik.`;
+    const autoNote =
+      auto?.state === "ISSUED"
+        ? ` Automatikusan kiállítva a fizetés után (${autoAt}).${auto.error ? ` ${auto.error}` : ""}`
+        : auto?.state === "FAILED"
+          ? ` Az automatikus kiállítás nem sikerült (${autoAt}): ${auto.error ?? "ismeretlen ok"}`
+          : "";
     return (
       <Alert
-        variant="info"
+        variant={auto?.error ? "danger" : "info"}
         title="Előlegszámla"
-        description={
-          editable
-            ? "Ehhez a díjbekérőhöz már van előlegszámla-piszkozat."
-            : `Ehhez a díjbekérőhöz a(z) ${advance.number ?? "kiállítás alatt álló"} előlegszámla tartozik.`
-        }
+        description={`${base}${autoNote}`}
         action={
           <Link
             href={`${BILLING_LIST_PATH}/${advance.id}${editable ? "/szerkesztes" : ""}`}
@@ -1002,12 +1012,19 @@ function AdvanceBar({
     );
   }
   if (!canCreate) return null;
+  const autoFailed =
+    auto?.state === "FAILED"
+      ? `Az automatikus előlegszámla nem készült el (${autoAt}): ${auto.error ?? "ismeretlen ok"} Kézzel elkészítheted.`
+      : auto?.state === "CLAIMED"
+        ? `Az automatikus előlegszámla kiállítása elindult (${autoAt}), de nem zárult le: nézd meg a Számlázz.hu-n, mielőtt kézzel készíted.`
+        : null;
   return (
     <Alert
-      variant={error ? "danger" : "info"}
+      variant={error || autoFailed ? "danger" : "info"}
       title="Előlegszámla"
       description={
         error ??
+        autoFailed ??
         "Ha a díjbekérőt már kifizették, a Számlázz.hu Autokasszája kiállíthatott belőle bizonylatot: kiállítás előtt nézd meg a Számlázz.hu-n."
       }
       action={

@@ -209,6 +209,7 @@ export const BILLING_DOCUMENT_COLUMNS: readonly PilotTableColumn<BillingDocument
         <BillingDocumentStatus
           status={item.status}
           emailStatus={item.emailStatus}
+          emailSentAt={item.emailSentAt ?? null}
         />
       ),
     },
