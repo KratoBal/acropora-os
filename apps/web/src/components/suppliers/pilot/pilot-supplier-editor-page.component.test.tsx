@@ -798,9 +798,13 @@ describe("PilotSupplierEditorPage: what the parent picker offers", () => {
       fireEvent.click(
         screen.getByRole("button", { name: "Kitöltés a NAV-ból" }),
       );
+      // a sentence, not the code (barracuda kapu 7.3, card 00fee78b)
       expect(
-        await screen.findByText("NAV_CREDENTIAL_DECRYPT_FAILED"),
+        await screen.findByText(
+          "A cégadatok nem kérdezhetők le a NAV-tól. A tárolt hozzáférési adatokat nem sikerült visszafejteni.",
+        ),
       ).toBeTruthy();
+      expect(screen.queryByText(/NAV_CREDENTIAL/)).toBeNull();
       expect(value("Név")).toBe("");
     });
 
