@@ -243,6 +243,7 @@ export function toListItem(
     currency: row.currency,
     status,
     emailStatus: (row.emailStatus as BillingEmailStatus | null) ?? null,
+    emailSentAt: row.mailDeliveries?.[0]?.createdAt.toISOString() ?? null,
     opens: maintenanceDraft
       ? "DETAIL"
       : status === "DRAFT"

@@ -52,6 +52,9 @@ import {
   ManualPaymentAuditRepository,
   PendingPaymentMarkRepository,
 } from "./manual-outgoing-payment.service.js";
+import { ProformaAutoAdvanceRepository } from "./auto-advance/proforma-auto-advance.repository.js";
+import { ProformaAutoAdvanceScheduler } from "./auto-advance/proforma-auto-advance.scheduler.js";
+import { ProformaAutoAdvanceService } from "./auto-advance/proforma-auto-advance.service.js";
 
 /**
  * A SZÁMLÁZÁS MODUL: a vázlat (murena), a kiállítás, a lista, a PDF és a kiküldés (nautilus). A
@@ -106,6 +109,10 @@ import {
     PendingPaymentMarkRepository,
     BankTransferPairingService,
     BankTransferPairingRepository,
+    // a kifizetett díjbekérő automatikus előlegszámlája (kártya ac1ac9b8)
+    ProformaAutoAdvanceRepository,
+    ProformaAutoAdvanceService,
+    ProformaAutoAdvanceScheduler,
     documentStoreProvider,
   ],
   // a webshop rendelés számlája ugyanazon a vázlaton és kiállításon megy

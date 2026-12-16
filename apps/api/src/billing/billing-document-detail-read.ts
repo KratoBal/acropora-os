@@ -194,8 +194,9 @@ export function deductedAdvanceOf(
  * kifizetettségét a szolgáltatás teszi rá a feedből; itt még `null`.
  */
 export function proformaLinks(
-  row: Pick<BillingDocumentRow, "proformaInvoice" | "invoicesFromProforma">,
-): Pick<BillingDocumentDetail, "proforma" | "advance"> {
+  row: Pick<BillingDocumentRow, "proformaInvoice" | "invoicesFromProforma"> &
+    Partial<Pick<BillingDocumentRow, "autoAdvance">>,
+): Pick<BillingDocumentDetail, "proforma" | "advance" | "autoAdvance"> {
   // a kapcsolat előtti (és a régi teszt-) sorokon a mezők hiányoznak
   const advance = (row.invoicesFromProforma ?? [])[0];
   return {
@@ -211,6 +212,13 @@ export function proformaLinks(
           id: advance.id,
           number: advance.invoiceNumber,
           status: advance.status as BillingDocumentStatus,
+        }
+      : null,
+    autoAdvance: row.autoAdvance
+      ? {
+          state: row.autoAdvance.state,
+          error: row.autoAdvance.error,
+          at: row.autoAdvance.updatedAt.toISOString(),
         }
       : null,
   };

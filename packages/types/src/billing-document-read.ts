@@ -192,6 +192,8 @@ export interface BillingDocumentListItem {
   currency: string;
   status: BillingDocumentStatus;
   emailStatus: BillingEmailStatus | null;
+  /** A legutóbbi sikeres kiküldés ideje (ISO; kártya ac1ac9b8); a külső soron és kiküldés nélkül hiányzik vagy `null`. */
+  emailSentAt?: string | null;
   opens: BillingDocumentListTarget;
   /** Csak a TIG-számla piszkozatán: hová vigyen a sor (lásd `BillingMaintenanceDraftLink`); a többi soron hiányzik. */
   maintenanceDraft?: BillingMaintenanceDraftLink | null;
