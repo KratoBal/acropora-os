@@ -137,13 +137,26 @@ function setup(
       options.quoteBasis?.[id] ?? null,
     related: async () => ({ documents: [], truncated: false }),
     feedTwinCancelled: async () => options.feedCancelled ?? false,
+    // the latest final invoice of the advance (`-vegszamla`, `-vegszamla-2`, ...), with its issued storno, as the repository answers
     finalInvoiceOf: async (advanceId: string) => {
-      const final = rows[finalIdFor(advanceId)];
+      const ids = [finalIdFor(advanceId)];
+      for (let n = 2; rows[`${finalIdFor(advanceId)}-${n}`]; n += 1)
+        ids.push(`${finalIdFor(advanceId)}-${n}`);
+      const final = [...ids]
+        .reverse()
+        .map((id) => rows[id])
+        .find(Boolean);
       return final
         ? {
             id: final.id,
             invoiceNumber: final.invoiceNumber,
             status: final.status,
+            correctionInvoices: (
+              (final.correctionInvoices ?? []) as {
+                id: string;
+                status?: string;
+              }[]
+            ).filter((c) => (c.status ?? "ISSUED") === "ISSUED"),
           }
         : null;
     },
@@ -613,6 +626,52 @@ describe("a final invoice from an advance", () => {
     assert.equal(
       (await twice.service.finalFromAdvance("adv-1", USER)).id,
       `${finalIdFor("adv-1")}-3`,
+    );
+  });
+
+  /*
+    A SZTORNÓZOTT VÉGSZÁMLA NEM ÉLŐ (éles hiba, Luca 2026-12-16 10:35 UTC: az E-CRPR-2026-37 sztornója után az előleg lapja még azt
+    mutatta, és a "Végszámla készítése" gomb hiányzott; acrobot 75132). MI PIROSÍT: a sztornózott (az OS-ben vagy a Számlázz.hu
+    felületén) végszámla még a részleteken áll; a gomb után készült új vázlat nem jelenik meg helyette.
+  */
+  it("a stornoed final invoice is not the advance's final invoice any more; the new draft from the button is", async () => {
+    const stornoed = {
+      id: finalIdFor("adv-1"),
+      documentType: "FINAL_INVOICE",
+      status: "ISSUED",
+      invoiceNumber: "E-VEG-37",
+      referencedInvoiceId: "adv-1",
+      correctionInvoices: [{ id: "st-38", status: "ISSUED" }],
+    };
+    const s = setup({ "adv-1": doc(), [finalIdFor("adv-1")]: doc(stornoed) });
+    assert.equal((await s.service.detail("adv-1")).finalInvoice, null);
+    const made = await s.service.finalFromAdvance("adv-1", USER);
+    assert.equal(made.id, `${finalIdFor("adv-1")}-2`);
+    assert.deepEqual((await s.service.detail("adv-1")).finalInvoice, {
+      id: `${finalIdFor("adv-1")}-2`,
+      number: null,
+      status: "DRAFT",
+    });
+    // stornoed on the Számlázz.hu UI only (feed): not live either
+    const feed = setup(
+      {
+        "adv-1": doc(),
+        [finalIdFor("adv-1")]: doc({ ...stornoed, correctionInvoices: [] }),
+      },
+      { feedCancelled: true },
+    );
+    assert.equal((await feed.service.detail("adv-1")).finalInvoice, null);
+    // a storno still being issued does not count yet
+    const issuing = setup({
+      "adv-1": doc(),
+      [finalIdFor("adv-1")]: doc({
+        ...stornoed,
+        correctionInvoices: [{ id: "st-38", status: "ISSUING" }],
+      }),
+    });
+    assert.equal(
+      (await issuing.service.detail("adv-1")).finalInvoice?.number,
+      "E-VEG-37",
     );
   });
 
