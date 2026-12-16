@@ -84,7 +84,9 @@ describe("the finance widget reads", () => {
       7,
     );
     assert.deepEqual(
-      rows.map((r) => (r as { documentNumber: string }).documentNumber),
+      rows.map(
+        (r) => (r as unknown as { documentNumber: string }).documentNumber,
+      ),
       ["D-CRPR-10", "E-CRPR-2026-40", "E-CRPR-2026-41"],
     );
     const asked = (calls.find((call) => call.model === "invoice")?.args ??
