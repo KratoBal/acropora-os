@@ -53,6 +53,8 @@ const detailInclude = {
           },
         },
       },
+      // who wrote the count, and when (stock-take review point 7)
+      countedBy: { select: { displayName: true } },
     },
   },
 } as const;
@@ -287,6 +289,7 @@ export class InventoryCountRepository extends Repository {
   async markUploaded(
     id: string,
     rows: { sku: string; countedQty: string; exportedQty?: string }[],
+    actorUserId: string,
   ): Promise<{
     detail: InventoryCountDetail;
     unmatchedSkus: string[];
@@ -334,11 +337,16 @@ export class InventoryCountRepository extends Repository {
       updates.push({ lineId: line.id, countedQty: row.countedQty });
     }
 
+    const countedAt = new Date();
     await this.countDatabase.$transaction(async (transaction) => {
       for (const update of updates) {
         await transaction.inventoryCountLine.update({
           where: { id: update.lineId },
-          data: { countedQty: update.countedQty },
+          data: {
+            countedQty: update.countedQty,
+            countedById: actorUserId,
+            countedAt,
+          },
         });
       }
       await transaction.inventoryCount.update({
@@ -395,10 +403,11 @@ export class InventoryCountRepository extends Repository {
     inventoryCountId: string,
     lineId: string,
     countedQty: string,
+    actorUserId: string,
   ): Promise<InventoryCountDetail> {
     await this.countDatabase.inventoryCountLine.update({
       where: { id: lineId },
-      data: { countedQty },
+      data: { countedQty, countedById: actorUserId, countedAt: new Date() },
     });
     const updated = await this.countDatabase.inventoryCount.findUnique({
       where: { id: inventoryCountId },

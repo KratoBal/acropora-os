@@ -26,6 +26,9 @@ interface FakeLine {
   /// fixture could carry a sync status the code has no branch for.
   syncStatus: InventoryCountLineSyncStatus;
   syncError: string | null;
+  /// the line's counter (stock-take review point 7); the real include always returns both
+  countedAt: Date | null;
+  countedBy: { displayName: string } | null;
   variant: {
     sku: string;
     unit: string;
@@ -220,6 +223,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
       countedQty: new Prisma.Decimal("8"),
       syncStatus: "PENDING",
       syncError: null,
+      countedAt: null,
+      countedBy: null,
       variant: {
         sku: "sku-1",
         unit: "db",
@@ -267,6 +272,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
       countedQty: new Prisma.Decimal("0"),
       syncStatus: "PENDING",
       syncError: null,
+      countedAt: null,
+      countedBy: null,
       variant: {
         sku: "BUNDLE-1",
         unit: "db",
@@ -295,6 +302,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
       countedQty: new Prisma.Decimal("4"),
       syncStatus: "PENDING",
       syncError: null,
+      countedAt: null,
+      countedBy: null,
       variant: {
         sku: "LOCAL-1",
         unit: "db",
@@ -324,6 +333,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
       countedQty: new Prisma.Decimal("8"),
       syncStatus: "PENDING",
       syncError: null,
+      countedAt: null,
+      countedBy: null,
       variant: {
         sku: "sku-1",
         unit: "db",
@@ -367,6 +378,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
       countedQty: new Prisma.Decimal("4"),
       syncStatus: "PENDING",
       syncError: null,
+      countedAt: null,
+      countedBy: null,
       variant: {
         sku: "AI-PFAN",
         unit: "db",
@@ -410,6 +423,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
       countedQty: new Prisma.Decimal("4"),
       syncStatus: "PENDING",
       syncError: null,
+      countedAt: null,
+      countedBy: null,
       variant: {
         sku: "AI-PFAN",
         unit: "db",
@@ -445,6 +460,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
       countedQty: new Prisma.Decimal("4"),
       syncStatus: "PENDING",
       syncError: null,
+      countedAt: null,
+      countedBy: null,
       variant: {
         sku: "sku-1",
         unit: "db",
@@ -477,6 +494,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
         countedQty: new Prisma.Decimal("8"),
         syncStatus: "PENDING",
         syncError: null,
+        countedAt: null,
+        countedBy: null,
         variant: {
           sku: "sku-1",
           unit: "db",
@@ -496,6 +515,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
         countedQty: new Prisma.Decimal("5"),
         syncStatus: "PENDING",
         syncError: null,
+        countedAt: null,
+        countedBy: null,
         variant: {
           sku: "sku-2",
           unit: "db",
@@ -533,6 +554,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
       countedQty: new Prisma.Decimal("8"),
       syncStatus: "PENDING",
       syncError: null,
+      countedAt: null,
+      countedBy: null,
       variant: {
         sku: "sku-1",
         unit: "db",
