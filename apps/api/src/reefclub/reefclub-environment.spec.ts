@@ -153,6 +153,10 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   // the account-keeping bank's tax base for the due list's bank-deduction reason (barracuda 58920): company data, not a secret
   "DUE_INVOICES_ACCOUNT_BANK_TAX_BASES",
   "DUE_INVOICES_MAIL_SCHEDULER",
+  // the billing document mail's sender (acrobot 75812): an address and two display names, none a secret
+  "BILLING_DOCUMENT_MAIL_FROM",
+  "BILLING_DOCUMENT_MAIL_FROM_NAME",
+  "BILLING_DOCUMENT_WEBSHOP_MAIL_FROM_NAME",
   // the CI runner's own marker (set to "true" by GitHub Actions): the wallet tests read it to make a missing openssl a FAILURE in CI
   // instead of a silent skip; a boolean, not a secret
   "CI",

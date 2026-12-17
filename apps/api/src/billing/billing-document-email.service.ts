@@ -45,6 +45,7 @@ import {
   MODE_LABEL,
   renderBillingEmail,
   renderBillingEmailHtml,
+  billingDocumentMailFrom,
 } from "./billing-document-email.js";
 import { BillingDocumentLanguageService } from "./billing-document-language.service.js";
 import { BillingDocumentEmailRepository } from "./billing-document-email.repository.js";
@@ -234,6 +235,7 @@ export class BillingDocumentEmailService {
     try {
       await sender.send({
         ...sentTo,
+        from: billingDocumentMailFrom(row, this.environment),
         subject: safeSubject,
         ...(input.bodyHtml?.trim()
           ? (() => {

@@ -155,6 +155,49 @@ function setup(
 }
 
 describe("BillingDocumentEmailService", () => {
+  /*
+    THE SENDER (acrobot 75812): the mail went with the ticket@ sender's default name, "Acropora Hibajegy kezelő". WHAT TURNS RED: a
+    billing mail without its own From; a webshop order's document (its own source or its proforma's) under the company name, or the
+    reverse; an env override that is ignored; the address leaving the ticket@ account unasked.
+  */
+  it("sends under the company's name, a webshop order's document under the shop's, from the ticket@ account", async () => {
+    const plain = setup();
+    await plain.service.send("doc-1", input(), USER);
+    assert.equal(
+      plain.calls.sent[0]!.from,
+      '"Acropora Kft." <ticket@acropora.hu>',
+    );
+    for (const over of [
+      { sourceType: "WEBSHOP_ORDER", sourceId: "order_1" },
+      {
+        proformaInvoice: {
+          id: "p-1",
+          invoiceNumber: "D-1",
+          sourceType: "WEBSHOP_ORDER",
+          sourceId: "order_1",
+        },
+      },
+    ]) {
+      const shop = setup({ row: row(over) });
+      await shop.service.send("doc-1", input(), USER);
+      assert.equal(
+        shop.calls.sent[0]!.from,
+        '"Acropora tengeri akvarisztika" <ticket@acropora.hu>',
+        JSON.stringify(over),
+      );
+    }
+    const custom = setup({
+      env: {
+        ...OPEN,
+        GMAIL_TICKET_USER: "szamla@acropora.hu",
+        BILLING_DOCUMENT_MAIL_FROM_NAME: "Acropora Számlázás",
+      },
+    });
+    await custom.service.send("doc-1", input(), USER);
+    assert.match(custom.calls.sent[0]!.from!, /<szamla@acropora\.hu>$/);
+    assert.doesNotMatch(custom.calls.sent[0]!.from!, /Acropora Kft\./);
+  });
+
   it("sends once: the rendered text, the three recipient lists and the stored PDF", async () => {
     const { service, calls } = setup();
     const detail = await service.send("doc-1", input(), USER);
