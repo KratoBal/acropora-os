@@ -87,6 +87,8 @@ async function scan(code: string) {
   const input = await screen.findByLabelText(
     "Vonalkód vagy cikkszám beolvasása",
   );
+  // the reader types into the focused scanner field: the focus is there, as on the till
+  (input as HTMLInputElement).focus();
   fireEvent.change(input, { target: { value: code } });
   fireEvent.submit(input.closest("form")!);
 }
@@ -117,6 +119,18 @@ describe("the scanner on the count page", () => {
     expect(
       screen.queryByLabelText("Leltározott mennyiség – SKU-0001"),
     ).toBeNull();
+  });
+
+  it("focuses the count again when the same line is scanned twice in a row (measured on the test, 2026-12-17)", async () => {
+    render(<InventoryCountDetailPage countId="count-1" />);
+    await scan("sku-0003");
+    const count = await screen.findByLabelText(
+      "Leltározott mennyiség – SKU-0003",
+    );
+    await waitFor(() => expect(document.activeElement).toBe(count));
+    // the counter is back on the scanner field, and scans the same product again
+    await scan("SKU-0003");
+    await waitFor(() => expect(document.activeElement).toBe(count));
   });
 
   it("marks a line without a barcode and adds the code typed on it", async () => {
