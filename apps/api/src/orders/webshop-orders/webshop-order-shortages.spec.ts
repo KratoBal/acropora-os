@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   ConflictException,
+  HttpException,
   NotFoundException,
   UnprocessableEntityException,
 } from "@nestjs/common";
@@ -183,9 +184,10 @@ function fakeStore(options: { ignoreExpect?: boolean } = {}) {
   };
 }
 
-/** The line action (`WebshopOrderLinesService.edit`): what it was asked, and an optional refusal. */
-function fakeLines(refusal: Error | null = null) {
+/** The line action (`WebshopOrderLinesService.edit`): what it was asked, and an optional refusal (from the given call on, 1-based). */
+function fakeLines(refusal: Error | null = null, refuseFrom = 1) {
   const edits: string[] = [];
+  let call = 0;
   return {
     edits,
     lines: {
@@ -194,7 +196,8 @@ function fakeLines(refusal: Error | null = null) {
         itemId: string,
         edit: { kind: string; quantity?: number },
       ) => {
-        if (refusal) throw refusal;
+        call += 1;
+        if (refusal && call >= refuseFrom) throw refusal;
         edits.push(
           `${orderId} ${itemId} ${edit.kind}${edit.quantity !== undefined ? ` ${edit.quantity}` : ""}`,
         );
@@ -205,11 +208,15 @@ function fakeLines(refusal: Error | null = null) {
 
 function setup(
   lines: OrderLine[] = [line("i1", 5), line("i2", 2)],
-  options: { ignoreExpect?: boolean; lineRefusal?: Error } = {},
+  options: {
+    ignoreExpect?: boolean;
+    lineRefusal?: Error;
+    refuseFrom?: number;
+  } = {},
 ) {
   const o = fakeOrders(lines);
   const s = fakeStore(options);
-  const l = fakeLines(options.lineRefusal ?? null);
+  const l = fakeLines(options.lineRefusal ?? null, options.refuseFrom ?? 1);
   const service = new WebshopOrderShortagesService(
     o.orders as never,
     s.store,
@@ -675,6 +682,71 @@ describe("a lezárás és a visszavonás", () => {
     );
     const [after] = await ctx.service.list("order_1");
     assert.equal(after!.status, "AGREED");
+  });
+
+  /*
+    A FÉLÚTON MEGÁLLT TÖBBSOROS LEZÁRÁS MONDATA (barracuda 76093). WHAT TURNS IT RED: the sentence not naming the line already changed
+    in the webshop, or the one that failed; the status code of the webshop's error lost; a first-line failure wrapped (nothing went
+    through, the webshop's own sentence is enough).
+  */
+  it("a REMOVE close stopped halfway names what already changed and what did not, with the webshop's status", async () => {
+    const ctx = setup([line("i1", 5), line("i2", 2)], {
+      lineRefusal: new ConflictException("A rendelés már nem szerkeszthető."),
+      refuseFrom: 2,
+    });
+    const view = await ctx.service.open(
+      "order_1",
+      {
+        lines: [
+          { itemId: "i1", availableQuantity: 3 },
+          { itemId: "i2", availableQuantity: 0 },
+        ],
+      },
+      user,
+      NOW,
+    );
+    await ctx.service.agree(
+      "order_1",
+      view.id,
+      agreement({
+        choice: "REMOVE",
+        lines: [
+          { itemId: "i1", agreedQuantity: 3 },
+          { itemId: "i2", agreedQuantity: 0 },
+        ],
+      }),
+      user,
+      NOW,
+    );
+    await assert.rejects(
+      ctx.service.resolve("order_1", view.id, { outcome: "done" }, user, NOW),
+      (error: unknown) => {
+        assert.ok(error instanceof HttpException);
+        assert.equal(error.getStatus(), 409);
+        assert.equal(
+          error.message,
+          "Már módosítva: Termék i1 (3 db). A(z) Termék i2 tétel nem változott: A rendelés már nem szerkeszthető. A hiány megállapodott maradt; a lezárás újrapróbálása csak a hátralévő tételeket módosítja.",
+        );
+        return true;
+      },
+    );
+    assert.deepEqual(ctx.edits, ["order_1 i1 quantity 3"]);
+
+    // the first line failing: nothing went through, the webshop's own sentence stands
+    const first = setup([line("i1", 5), line("i2", 2)], {
+      lineRefusal: new ConflictException("A rendelés már nem szerkeszthető."),
+    });
+    const firstView = await agreed(first, "REMOVE");
+    await assert.rejects(
+      first.service.resolve(
+        "order_1",
+        firstView.id,
+        { outcome: "done" },
+        user,
+        NOW,
+      ),
+      { message: "A rendelés már nem szerkeszthető." },
+    );
   });
 
   it("an OPEN case (no agreement yet) cannot be done, but can be withdrawn with a reason; a finished one cannot be withdrawn", async () => {
