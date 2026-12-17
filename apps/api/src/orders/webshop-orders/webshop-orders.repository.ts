@@ -1609,8 +1609,10 @@ export class WebshopOrdersRepository {
     fromCustomerId: string,
     toCustomerId: string,
     meta: { orderId: string; userId: string },
+    /** The caller's transaction (the new partner's, barracuda 76076); absent: an own one. */
+    within?: Prisma.TransactionClient,
   ): Promise<void> {
-    await prisma.$transaction(async (tx) => {
+    const move = async (tx: Prisma.TransactionClient) => {
       await tx.externalReference.upsert({
         where: {
           system_entityType_externalId: {
@@ -1634,7 +1636,9 @@ export class WebshopOrdersRepository {
           metadata: { orderId: meta.orderId, fromCustomerId },
         },
       });
-    });
+    };
+    if (within) await move(within);
+    else await prisma.$transaction(move);
   }
 
   async linkCustomer(customerId: string, key: string): Promise<string> {

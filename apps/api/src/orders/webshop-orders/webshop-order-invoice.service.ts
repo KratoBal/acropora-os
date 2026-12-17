@@ -1239,14 +1239,19 @@ export class WebshopOrderInvoiceService {
         key &&
         (await this.repository.customerHasCompanyData(customerId))
       ) {
+        // the new partner and its key in ONE transaction: a failed move leaves no key-less partner behind (barracuda 76076)
         const created = await this.customers.create(
           wanted.customer as CreateCustomerDto,
           user.id,
+          (tx, newId) =>
+            this.repository.moveCustomerKey(
+              key,
+              customerId,
+              newId,
+              { orderId, userId: user.id },
+              tx,
+            ),
         );
-        await this.repository.moveCustomerKey(key, customerId, created.id, {
-          orderId,
-          userId: user.id,
-        });
         return { customerId: created.id };
       }
       const { addresses, ...customer } = wanted.customer;

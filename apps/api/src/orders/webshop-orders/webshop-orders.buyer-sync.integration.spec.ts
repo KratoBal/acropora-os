@@ -7,6 +7,7 @@ import { prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../../common/integration-database.js";
 import { nincsMaradek } from "../../common/takaritas-leltar.js";
+import { CustomersRepository } from "../../customers/customers.repository.js";
 import { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 
 /**
@@ -35,7 +36,12 @@ describe(
 
     async function removeLeftovers() {
       const customers = await prisma.customer.findMany({
-        where: { customerNumber: { startsWith: PREFIX } },
+        where: {
+          OR: [
+            { customerNumber: { startsWith: PREFIX } },
+            { displayName: { startsWith: PREFIX } },
+          ],
+        },
         select: { id: true },
       });
       const ids = customers.map((c) => c.id);
@@ -88,7 +94,12 @@ describe(
         {
           nev: "Customer by test prefix",
           darab: await prisma.customer.count({
-            where: { customerNumber: { startsWith: PREFIX } },
+            where: {
+              OR: [
+                { customerNumber: { startsWith: PREFIX } },
+                { displayName: { startsWith: PREFIX } },
+              ],
+            },
           }),
         },
         {
@@ -192,6 +203,51 @@ describe(
         userId,
       });
       assert.equal(await repository.customerByKey(newKey), fresh);
+    });
+
+    /*
+      THE NEW PARTNER AND ITS KEY IN ONE TRANSACTION (barracuda 76076). WHAT TURNS IT RED: a failed key move leaving the new person
+      partner behind without the key (the next button press would make another one); a successful one not tying the key.
+    */
+    it("the new partner and the key move commit together, and a failed move leaves no partner", async () => {
+      const customers = new CustomersRepository();
+      const from = await customer("tx-from", {
+        companyName: "Valódi Cég Kft.",
+        taxNumber: "15509246-2-41",
+      });
+      const key = `${PREFIX}tx:${n}`;
+      const person = {
+        type: "PERSON" as const,
+        displayName: `${PREFIX}tx-person`,
+        addresses: [],
+      };
+      const created = await customers.create(
+        person as never,
+        userId,
+        (tx, id) =>
+          repository.moveCustomerKey(
+            key,
+            from,
+            id,
+            { orderId: "order_buyer_sync_it", userId },
+            tx,
+          ),
+      );
+      assert.equal(await repository.customerByKey(key), created.id);
+
+      const failing = { ...person, displayName: `${PREFIX}tx-failed` };
+      await assert.rejects(
+        customers.create(failing as never, userId, async () => {
+          throw new Error("a kulcs atkotese elbukott");
+        }),
+        /a kulcs atkotese elbukott/,
+      );
+      assert.equal(
+        await prisma.customer.count({
+          where: { displayName: `${PREFIX}tx-failed` },
+        }),
+        0,
+      );
     });
   },
 );

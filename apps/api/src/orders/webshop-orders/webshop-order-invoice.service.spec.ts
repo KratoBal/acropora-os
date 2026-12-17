@@ -255,8 +255,14 @@ function setup(
       );
     },
     customerHasCompanyData: async () => over.companyData ?? false,
-    moveCustomerKey: async (key: string, from: string, to: string) => {
-      calls.push(`move key ${key} ${from} -> ${to}`);
+    moveCustomerKey: async (
+      key: string,
+      from: string,
+      to: string,
+      _meta: unknown,
+      tx?: unknown,
+    ) => {
+      calls.push(`move key ${key} ${from} -> ${to}${tx ? " in tx" : ""}`);
     },
     syncCustomerBuyer: async (
       customerId: string,
@@ -316,9 +322,15 @@ function setup(
     },
   } as unknown as WebshopOrdersRepository;
   const customers = {
-    create: async (input: { displayName: string }) => {
+    create: async (
+      input: { displayName: string },
+      _actorId: string,
+      within?: (tx: unknown, customerId: string) => Promise<void>,
+    ) => {
       await new Promise((resolve) => setTimeout(resolve, 5));
       calls.push(`create customer ${input.displayName}`);
+      // the in-transaction step runs inside the create (barracuda 76076)
+      if (within) await within("tx", "cust_new");
       return { id: "cust_new" };
     },
   } as unknown as CustomersRepository;
@@ -940,7 +952,10 @@ describe("WebshopOrderInvoiceService", () => {
       calls.join(" | "),
     );
     assert.ok(
-      calls.includes("move key guest:emese@example.hu cust_ceg -> cust_new"),
+      // inside the new partner's transaction (barracuda 76076): a failed move leaves no key-less partner
+      calls.includes(
+        "move key guest:emese@example.hu cust_ceg -> cust_new in tx",
+      ),
       calls.join(" | "),
     );
     assert.equal(
