@@ -2,6 +2,8 @@ import { Module } from "@nestjs/common";
 
 import { TicketMailRepository } from "../../notifications/mail/ticket-mail.repository.js";
 import { ServiceTokenRepository } from "../../tasks/service-token.repository.js";
+import { WebshopCustomerDeletedController } from "./webshop-customer-deleted.controller.js";
+import { WebshopCustomerDeletedRepository } from "./webshop-customer-deleted.repository.js";
 import { WebshopMailController } from "./webshop-mail.controller.js";
 import { WebshopMailGuard } from "./webshop-mail.guard.js";
 
@@ -11,7 +13,12 @@ import { WebshopMailGuard } from "./webshop-mail.guard.js";
  * notifications module but the template table.
  */
 @Module({
-  controllers: [WebshopMailController],
-  providers: [WebshopMailGuard, ServiceTokenRepository, TicketMailRepository],
+  controllers: [WebshopMailController, WebshopCustomerDeletedController],
+  providers: [
+    WebshopMailGuard,
+    ServiceTokenRepository,
+    TicketMailRepository,
+    WebshopCustomerDeletedRepository,
+  ],
 })
 export class WebshopMailModule {}
