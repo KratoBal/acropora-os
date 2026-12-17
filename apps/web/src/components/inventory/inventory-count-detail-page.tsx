@@ -297,7 +297,8 @@ export function countedByLabel(line: CountLine): string | null {
     minute: "2-digit",
     timeZone: "Europe/Budapest",
   });
-  return `${line.countedByName} · ${at}`;
+  // the time first: in the one-line label a long name is what gets cut, not the time
+  return `${at} · ${line.countedByName}`;
 }
 
 /** Who added the line during the count and when, its stock taken then (review point 18); null on a line from the start. */
@@ -448,7 +449,12 @@ export function countLineColumns({
             <div className="flex flex-col items-end gap-1">
               <span>{line.countedQty ?? "—"}</span>
               {countedBy ? (
-                <span className="text-[11px] text-dusk-500">{countedBy}</span>
+                <span
+                  className="block max-w-full truncate whitespace-nowrap text-[11px] text-dusk-500"
+                  title={countedBy}
+                >
+                  {countedBy}
+                </span>
               ) : null}
             </div>
           );
@@ -475,7 +481,12 @@ export function countLineColumns({
             {savingLineId === line.id ? (
               <span className="text-[11px] text-dusk-500">Mentés…</span>
             ) : countedBy ? (
-              <span className="text-[11px] text-dusk-500">{countedBy}</span>
+              <span
+                className="block max-w-full truncate whitespace-nowrap text-[11px] text-dusk-500"
+                title={countedBy}
+              >
+                {countedBy}
+              </span>
             ) : null}
           </div>
         );
