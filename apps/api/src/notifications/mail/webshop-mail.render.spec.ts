@@ -298,6 +298,124 @@ describe("renderWebshopMail", () => {
   });
 
   /*
+    THE ACCOUNT MAILS (card cdb171a9; Balázs's UNAS texts 1, 2 and 10). WHAT TURNS THIS RED: the registration mail promising loyalty points the account does not have (no bonus: no sentence);
+    the customer's data missing from the registration or the change mail (contact, billing, shipping), or an empty address printed as a heading; the greeting without the name; the password notice without
+    the forgot-password link; the leaving mail carrying a button nobody needs; an English twin that is not English; any unfilled placeholder.
+  */
+  const customer = {
+    name: "Kiss Márta",
+    email: "marta@example.hu",
+    phone: "+36 20 123 4567",
+    billing: {
+      name: "Kiss Márta",
+      company: "Minta Kft.",
+      tax_id: "12345678-1-42",
+      line1: "Minta utca 12.",
+      postal_code: "1111",
+      city: "Budapest",
+      country: "Magyarország",
+    },
+    shipping: null,
+  };
+  it("the registration mail greets, lists the data the account holds and the bonus it really got, in both languages", () => {
+    const facts: WebshopMailFacts = {
+      template: "customer-registered",
+      customer_name: "Kiss Márta",
+      order_created_at: null,
+      order_view_url: null,
+      customer,
+      loyalty_points: 500,
+    };
+    const hu = renderWebshopMail(
+      template("WEBSHOP_CUSTOMER_REGISTERED"),
+      facts,
+    );
+    assert.equal(hu.ok, true);
+    if (!hu.ok) return;
+    assert.match(hu.text, /Kedves Kiss Márta!/);
+    assert.match(hu.text, /marta@example\.hu/);
+    assert.match(hu.text, /\+36 20 123 4567/);
+    assert.match(hu.text, /Minta Kft\. \(adószám: 12345678-1-42\)/);
+    assert.match(hu.text, /1111 Budapest/);
+    assert.match(hu.text, /Számlázási cím/);
+    assert.doesNotMatch(hu.text, /Szállítási cím/);
+    assert.match(hu.text, /500 hűségpontot ajándékozunk/);
+    assert.doesNotMatch(hu.html, /ACROPORABLOCK|\{\{/);
+    const none = renderWebshopMail(template("WEBSHOP_CUSTOMER_REGISTERED"), {
+      ...facts,
+      loyalty_points: null,
+      customer_name: null,
+    } as WebshopMailFacts);
+    assert.equal(none.ok, true);
+    if (!none.ok) return;
+    assert.doesNotMatch(none.text, /hűségpont/);
+    assert.match(none.text, /Kedves vásárlónk!/);
+    const en = renderWebshopMail(template("WEBSHOP_CUSTOMER_REGISTERED_EN"), {
+      ...facts,
+      locale: "en",
+    } as WebshopMailFacts);
+    assert.equal(en.ok, true);
+    if (!en.ok) return;
+    assert.match(en.text, /Dear Kiss Márta,/);
+    assert.match(en.text, /Billing address/);
+    assert.match(en.text, /500 loyalty points/);
+  });
+
+  it("the data change mail shows the data as it stands; the password and the leaving notices say what they must", () => {
+    const changed = renderWebshopMail(template("WEBSHOP_CUSTOMER_UPDATED"), {
+      template: "customer-updated",
+      customer_name: "Kiss Márta",
+      order_created_at: null,
+      order_view_url: null,
+      customer,
+    } as WebshopMailFacts);
+    assert.equal(changed.ok, true);
+    if (!changed.ok) return;
+    assert.match(changed.text, /Az adataid újra csúcsformában vannak/);
+    assert.match(changed.text, /Minta utca 12\./);
+    const pw = renderWebshopMail(template("WEBSHOP_PASSWORD_CHANGED"), {
+      template: "password-changed",
+      customer_name: null,
+      order_created_at: null,
+      order_view_url: null,
+      forgot_password_url: "https://shop.example/hu/elfelejtett-jelszo",
+    } as WebshopMailFacts);
+    assert.equal(pw.ok, true);
+    if (!pw.ok) return;
+    assert.equal(pw.subject, "Megváltozott a jelszavad");
+    assert.match(
+      pw.html,
+      /href="https:\/\/shop\.example\/hu\/elfelejtett-jelszo"/,
+    );
+    const left = renderWebshopMail(
+      template("WEBSHOP_NEWSLETTER_UNSUBSCRIBED"),
+      {
+        template: "newsletter-unsubscribed",
+        customer_name: null,
+        order_created_at: null,
+        order_view_url: null,
+      } as WebshopMailFacts,
+    );
+    assert.equal(left.ok, true);
+    if (!left.ok) return;
+    assert.match(left.text, /Leiratkozott hírlevelünkről\./);
+    assert.doesNotMatch(left.html, /<a /);
+    const enLeft = renderWebshopMail(
+      template("WEBSHOP_NEWSLETTER_UNSUBSCRIBED_EN"),
+      {
+        template: "newsletter-unsubscribed",
+        customer_name: null,
+        order_created_at: null,
+        order_view_url: null,
+        locale: "en",
+      } as WebshopMailFacts,
+    );
+    assert.equal(enLeft.ok, true);
+    if (!enLeft.ok) return;
+    assert.match(enLeft.text, /unsubscribed from our newsletter/);
+  });
+
+  /*
     THE TWO STATUSES THAT HAD NO MAIL (card cdb171a9; nautilus B2, B3; Balázs 2026-12-17: "a vásárlónál is bejelölt esetekben küldünk levelet"). WHAT TURNS
     THIS RED: the stocking mail without Balázs's sentence (typo included: it is on his list, nobody fixes it silently); the unsuccessful close saying
     "one step closer" (untrue for a closed order); either without the order's items; an English twin that is not English.

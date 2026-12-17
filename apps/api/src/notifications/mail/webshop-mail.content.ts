@@ -265,6 +265,46 @@ const RAW: Readonly<
       `<p data-cta=""><a href="{{fizetes_ujra_link}}">Fizetés újrapróbálása</a></p>`,
     ].join(""),
   },
+  WEBSHOP_CUSTOMER_REGISTERED: {
+    subject: "Üdvözlünk az Acropora tengeri akvarisztikánál!",
+    // Balázs's UNAS registration text (2026-12-17, text 1); the greeting carries the name ("Kedves Márta!"), so a nameless account never reads ", üdvözlünk"
+    bodyHtml: [
+      `<p>${v("koszontes")} Üdvözlünk az Acropora tengeri akvarisztikánál!</p>`,
+      "<p>Most már hivatalosan is tagja lettél az ország egyik legnagyobb és legprofibb tengeri akvarisztika vásárlói közösségének! A regisztrációd sikeres, mostantól semmi nem állhat a kedvenc termékeid útjába - a legújabb akciók és ajánlatok egyetlen kattintásra vannak tőled.</p>",
+      "<p>Az adatok a következők:</p>",
+      own("ugyfel_adatok"),
+      // empty (and no paragraph) when no bonus was credited
+      own("regisztracios_pont_mondat"),
+      "<p>Kezdődhet a gyűjtögetés!</p>",
+    ].join(""),
+  },
+  WEBSHOP_CUSTOMER_UPDATED: {
+    subject: "Az adataid frissültek",
+    // Balázs's UNAS data change text (2026-12-17, text 2), word for word; its mix of informal and formal address is on his list
+    bodyHtml: [
+      own("koszontes"),
+      "<p>Úgy tűnik, egy kis frissítésre volt szükség, de most már minden rendben van! Az adataid újra csúcsformában vannak:</p>",
+      own("ugyfel_adatok"),
+      "<p>Ha bármi más változás történne, ne habozzon jelezni - mi itt vagyunk, hogy segíthessünk!</p>",
+    ].join(""),
+  },
+  WEBSHOP_PASSWORD_CHANGED: {
+    subject: "Megváltozott a jelszavad",
+    // ours, a proposal (there is no UNAS text for it); Balázs approves
+    bodyHtml: [
+      "<p>A fiókodhoz tartozó jelszó megváltozott.</p>",
+      "<p>Ha te állítottad be, nincs teendőd.</p>",
+      `<p>Ha nem te voltál, állíts be új jelszót az „Elfelejtett jelszó” oldalon: <a href="{{elfelejtett_jelszo_link}}">Elfelejtett jelszó</a>.</p>`,
+    ].join(""),
+  },
+  WEBSHOP_NEWSLETTER_UNSUBSCRIBED: {
+    subject: "Leiratkoztál a hírlevelünkről",
+    // Balázs's UNAS text (2026-12-17, text 10): his "A leiratkozás megerősítéséhez kattintson IDE" line is left out on purpose (acrobot): the leaving is one click here
+    bodyHtml: [
+      "<p>Tisztelt Látogató!</p>",
+      "<p>Leiratkozott hírlevelünkről.</p>",
+    ].join(""),
+  },
   WEBSHOP_PASSWORD_RESET: {
     subject: "Új jelszó beállítása",
     bodyHtml: [
@@ -517,6 +557,41 @@ const RAW_EN: typeof RAW = {
     bodyHtml: [
       "<p>Don't worry, the world is not ending, it was just a small technical hiccup! Maybe your card is on a break or the system took a moment's rest. Try again, your favourite products are still waiting for you!</p>",
       `<p data-cta=""><a href="{{fizetes_ujra_link}}">Try the payment again</a></p>`,
+    ].join(""),
+  },
+  WEBSHOP_CUSTOMER_REGISTERED: {
+    subject: "Welcome to Acropora marine aquaristics!",
+    bodyHtml: [
+      `<p>${v("koszontes")} Welcome to Acropora marine aquaristics!</p>`,
+      "<p>You are now officially a member of one of the country's largest and most professional marine aquarium customer communities! Your registration is complete, and from now on nothing stands between you and your favourite products - the latest deals and offers are one click away.</p>",
+      "<p>Your details are:</p>",
+      own("ugyfel_adatok"),
+      own("regisztracios_pont_mondat"),
+      "<p>Let the collecting begin!</p>",
+    ].join(""),
+  },
+  WEBSHOP_CUSTOMER_UPDATED: {
+    subject: "Your details have been updated",
+    bodyHtml: [
+      own("koszontes"),
+      "<p>It looks like a little update was needed, but everything is fine now! Your details are in top shape again:</p>",
+      own("ugyfel_adatok"),
+      "<p>If anything else changes, do not hesitate to let us know - we are here to help!</p>",
+    ].join(""),
+  },
+  WEBSHOP_PASSWORD_CHANGED: {
+    subject: "Your password has changed",
+    bodyHtml: [
+      "<p>The password of your account has changed.</p>",
+      "<p>If you set it, there is nothing to do.</p>",
+      `<p>If it was not you, set a new password on the "Forgot password" page: <a href="{{elfelejtett_jelszo_link}}">Forgot password</a>.</p>`,
+    ].join(""),
+  },
+  WEBSHOP_NEWSLETTER_UNSUBSCRIBED: {
+    subject: "You have unsubscribed from our newsletter",
+    bodyHtml: [
+      "<p>Dear visitor!</p>",
+      "<p>You have unsubscribed from our newsletter.</p>",
     ].join(""),
   },
   WEBSHOP_PASSWORD_RESET: {
