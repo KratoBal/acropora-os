@@ -42,12 +42,12 @@ describe(
     before(async () => {
       if (gate.mode === "refuse") throw new Error(gate.reason);
       await removeLeftovers();
-      for (const key of ["deleted", "other"]) {
+      for (const key of ["deleted", "other", "company"]) {
         ids[key] = (
           await prisma.customer.create({
             data: {
               customerNumber: `${PREFIX}${key}-${n}`,
-              type: "PERSON",
+              type: key === "company" ? "COMPANY" : "PERSON",
               displayName: `${PREFIX}${key}`,
               marketingEmailConsent: true,
               marketingSmsConsent: true,
@@ -103,7 +103,10 @@ describe(
         select: { metadata: true, userId: true },
       });
       assert.deepEqual(audit, [
-        { metadata: { medusaCustomerId: key }, userId: null },
+        {
+          metadata: { medusaCustomerId: key, marketingOff: true },
+          userId: null,
+        },
       ]);
 
       // the other partner is untouched
@@ -117,6 +120,25 @@ describe(
           where: { ...REFERENCE, entityId: ids["other"]! },
         }),
         1,
+      );
+    });
+
+    it("a key on a COMPANY partner comes off, but the company's consents stay", async () => {
+      const key = `cus_WCDELcompany${n}`;
+      assert.equal(await repository.markDeleted(key), ids["company"]);
+      const company = await prisma.customer.findUniqueOrThrow({
+        where: { id: ids["company"]! },
+        select: { marketingEmailConsent: true, marketingSmsConsent: true },
+      });
+      assert.deepEqual(company, {
+        marketingEmailConsent: true,
+        marketingSmsConsent: true,
+      });
+      assert.equal(
+        await prisma.externalReference.count({
+          where: { ...REFERENCE, externalId: key },
+        }),
+        0,
       );
     });
 
