@@ -406,6 +406,17 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
       "A köszönés a vevő nevével: „Kedves Kiss Márta!”, név nélkül „Kedves vásárlónk!” (angolul „Dear Márta,” / „Dear customer,”).",
   },
   {
+    name: "ugyfel_adatok",
+    description:
+      "Blokk: a vevő adatai: a kapcsolattartó (név, e-mail, telefon), és ha van, a számlázási és a szállítási cím. A rendszer állítja össze, külön bekezdésbe tedd.",
+    kind: "block",
+  },
+  {
+    name: "regisztracios_pont_mondat",
+    description:
+      "A regisztrációért jóváírt hűségpont mondata. Üres (és nincs bekezdés), ha a bolt nem írt jóvá pontot: a levél nem ígér olyat, ami nincs a fiókon.",
+  },
+  {
     name: "google_megerosito_link",
     description:
       "A Google-belépés összekötésének megerősítő linkje: a webshop megerősítő oldalára visz, ahol a vevő egy gombbal köti össze a Google-fiókját a fiókjával. Csak rövid ideig él (lásd: google_link_ervenyesseg).",
@@ -991,6 +1002,56 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "fizetes_ujra_link",
       "fizetendo_osszeg",
     ],
+  },
+  {
+    id: "WEBSHOP_CUSTOMER_REGISTERED",
+    group: "WEBSHOP",
+    name: "Regisztráció",
+    description:
+      "Amikor egy vevő regisztrál: az üdvözlés, a fiók adatai, és a regisztrációért ténylegesen jóváírt hűségpont (ha nincs, a mondat elmarad).",
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "koszontes",
+      "ugyfel_adatok",
+      "regisztracios_pont_mondat",
+    ],
+  },
+  {
+    id: "WEBSHOP_CUSTOMER_UPDATED",
+    group: "WEBSHOP",
+    name: "Adatmódosítás",
+    description:
+      "Amikor egy vevő a fiókjában módosítja az adatait (a profilját vagy egy címét): az adatok, ahogy most állnak.",
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "koszontes",
+      "ugyfel_adatok",
+    ],
+  },
+  {
+    id: "WEBSHOP_PASSWORD_CHANGED",
+    group: "WEBSHOP",
+    name: "Új jelszó beállítva",
+    description:
+      "Amikor a fiók jelszava megváltozott (új jelszó beállítása vagy cseréje): értesítő, és az „Elfelejtett jelszó” oldal annak, aki nem ő volt.",
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "elfelejtett_jelszo_link",
+    ],
+  },
+  {
+    id: "WEBSHOP_NEWSLETTER_UNSUBSCRIBED",
+    group: "WEBSHOP",
+    name: "Hírlevél leiratkozás",
+    description:
+      "Amikor egy címről leiratkoztak a hírlevélről: a leiratkozás visszaigazolása. Egy kattintás volt, nincs mit megerősíteni.",
+    variables: ["ugyfel_neve", "rendeles_datum", "rendeles_megtekintes_mondat"],
   },
   {
     id: "WEBSHOP_UNAS_CLOSING",

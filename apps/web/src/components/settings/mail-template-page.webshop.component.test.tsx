@@ -148,7 +148,7 @@ describe("Levélsablonok: Szerviz és Webshop", () => {
     // az állapotok a tárolt sablonok listájának válaszával jönnek: a "Törzs" mező a Szerviz fülről már ott áll, tehát a `webshopFul` ezt nem várja meg
     await within(lista).findByText("Szerkesztett");
     /* nineteen Hungarian mails (the seventeenth: the password reset, card 7bfca4eb; the eighteenth and nineteenth: Google sign-in's confirmation and notice, commerce card 28d69de0), and the nineteen English twins next to them (card d5c6befd) */
-    // twenty since the old shop's closing (V1 K6), each with its English twin
+    // twenty since the old shop's closing (V1 K6), twenty-two with the payment succeeded and failed mails (card cdb171a9), each with its English twin
     expect(within(lista).getAllByRole("button")).toHaveLength(
       Object.keys(WEBSHOP_MAIL_KEYS).length * 2,
     );

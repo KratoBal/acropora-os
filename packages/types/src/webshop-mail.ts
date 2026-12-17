@@ -145,6 +145,27 @@ export interface WebshopShippedFacts {
   readonly usage_guides?: readonly WebshopUsageGuide[];
 }
 
+/**
+ * THE CUSTOMER'S DATA AS THE ACCOUNT MAILS SHOW IT (card cdb171a9; Balázs's UNAS texts 1 and 2: the contact, the billing and shipping address under the
+ * greeting). Every part but the e-mail address may be missing: an account has no phone or address until the customer gives one.
+ */
+export interface WebshopCustomerAddress {
+  readonly name: string | null;
+  readonly company: string | null;
+  readonly tax_id: string | null;
+  readonly line1: string;
+  readonly postal_code: string;
+  readonly city: string;
+  readonly country: string | null;
+}
+export interface WebshopCustomerData {
+  readonly name: string | null;
+  readonly email: string;
+  readonly phone: string | null;
+  readonly billing: WebshopCustomerAddress | null;
+  readonly shipping: WebshopCustomerAddress | null;
+}
+
 /** commerce `RefundMailFacts`. */
 export interface WebshopRefundFacts {
   readonly display_id: number | string;
@@ -383,6 +404,32 @@ type WebshopTemplateFacts =
     }
   | {
       /**
+       * THE CUSTOMER REGISTERED (card cdb171a9; Balázs's UNAS text 1): the welcome with the data the account holds, and the loyalty bonus the shop really
+       * credited (`loyalty_points`, null when none: the mail promises no points the account does not have). No order behind it.
+       */
+      readonly template: "customer-registered";
+      readonly customer: WebshopCustomerData;
+      readonly loyalty_points: number | null;
+    }
+  | {
+      /** THE CUSTOMER'S DATA CHANGED (card cdb171a9; Balázs's UNAS text 2): the data as it stands now. No order behind it. */
+      readonly template: "customer-updated";
+      readonly customer: WebshopCustomerData;
+    }
+  | {
+      /**
+       * THE PASSWORD WAS SET OR CHANGED (card cdb171a9): the notice after the new password stands. `forgot_password_url` is the "Elfelejtett jelszó" page for
+       * someone who did not do it themselves. No order behind it.
+       */
+      readonly template: "password-changed";
+      readonly forgot_password_url: string;
+    }
+  | {
+      /** THE CUSTOMER LEFT THE NEWSLETTER (card cdb171a9; Balázs's UNAS text 10): the confirmation of the leaving. Nothing to click: it is one click already. */
+      readonly template: "newsletter-unsubscribed";
+    }
+  | {
+      /**
        * The notice that a Google sign-in was tied to the account (commerce
        * card 28d69de0, slice 3). `password_removed`: the account's
        * never-verified password was removed with the tie (someone else may
@@ -463,6 +510,10 @@ export const WEBSHOP_MAIL_KEYS = {
   "password-reset": "WEBSHOP_PASSWORD_RESET",
   "payment-succeeded": "WEBSHOP_PAYMENT_SUCCEEDED",
   "payment-failed": "WEBSHOP_PAYMENT_FAILED",
+  "customer-registered": "WEBSHOP_CUSTOMER_REGISTERED",
+  "customer-updated": "WEBSHOP_CUSTOMER_UPDATED",
+  "password-changed": "WEBSHOP_PASSWORD_CHANGED",
+  "newsletter-unsubscribed": "WEBSHOP_NEWSLETTER_UNSUBSCRIBED",
   "unas-closing": "WEBSHOP_UNAS_CLOSING",
   "google-link-confirm": "WEBSHOP_GOOGLE_LINK_CONFIRM",
   "google-linked": "WEBSHOP_GOOGLE_LINKED",
@@ -730,6 +781,11 @@ export interface WebshopMailText {
   readonly trackParcel: string;
   readonly pickupInPaymentLink: (id: number | string) => string;
   readonly delayedPickupReleased: (id: number | string) => string;
+  readonly registrationPointsLine: (points: number) => string;
+  readonly customerContact: string;
+  readonly customerBilling: string;
+  readonly customerShipping: string;
+  readonly taxNumber: string;
   readonly refundCardLast4: (last4: string) => string;
   readonly refundCardGeneric: string;
   readonly refundedSoFar: (total: string) => string;
@@ -809,6 +865,12 @@ const HU_TEXT: WebshopMailText = {
     `A fizetés a bolti átvételes #${id} rendelésedet is tartalmazza, egy összegben.`,
   delayedPickupReleased: (id) =>
     `A bolti átvételes #${id} rendelésed ugyanazzal a kártyás fizetéssel készült, ezért a zárolását is feloldottuk. A fizetési link mindkét rendelést fizeti.`,
+  registrationPointsLine: (points) =>
+    `Regisztrációdért cserébe most ${points} hűségpontot ajándékozunk neked.`,
+  customerContact: "Kapcsolattartó",
+  customerBilling: "Számlázási cím",
+  customerShipping: "Szállítási cím",
+  taxNumber: "adószám",
   refundCardLast4: (last4) => `a ${last4} végű kártyádra`,
   refundCardGeneric: "a kártyádra, amellyel fizettél",
   refundedSoFar: (total) =>
@@ -887,6 +949,12 @@ const EN_TEXT: WebshopMailText = {
     `The payment also covers your pickup order #${id}, in one amount.`,
   delayedPickupReleased: (id) =>
     `Your pickup order #${id} was placed with the same card payment, so we have released its hold too. The payment link pays for both orders.`,
+  registrationPointsLine: (points) =>
+    `In return for registering, we are giving you ${points} loyalty points.`,
+  customerContact: "Contact",
+  customerBilling: "Billing address",
+  customerShipping: "Shipping address",
+  taxNumber: "tax number",
   refundCardLast4: (last4) => `to your card ending in ${last4}`,
   refundCardGeneric: "to the card you paid with",
   refundedSoFar: (total) =>
@@ -963,7 +1031,17 @@ export function webshopMailContent(
       // default mail) without a usable address pair
       ...(facts.template === "order-placed"
         ? {
-            // the greeting of Balázs's order text (card cdb171a9): the customer's name, or a plain one without it
+            jogi_linkek_mondat: (() => {
+              const urls = safeLegalUrls(facts.legal_urls);
+              return urls ? t.legalLinksLine(urls.aszf, urls.adatkezeles) : "";
+            })(),
+          }
+        : {}),
+      // the greeting of Balázs's texts (card cdb171a9): the customer's name, or a plain one without it; only the templates that greet declare it
+      ...(facts.template === "order-placed" ||
+      facts.template === "customer-registered" ||
+      facts.template === "customer-updated"
+        ? {
             koszontes:
               facts.locale === "en"
                 ? facts.customer_name
@@ -972,15 +1050,44 @@ export function webshopMailContent(
                 : facts.customer_name
                   ? `Kedves ${facts.customer_name}!`
                   : "Kedves vásárlónk!",
-            jogi_linkek_mondat: (() => {
-              const urls = safeLegalUrls(facts.legal_urls);
-              return urls ? t.legalLinksLine(urls.aszf, urls.adatkezeles) : "";
-            })(),
           }
         : {}),
     },
     blocks: own.blocks,
   };
+}
+
+/** The customer's data under the greeting (Balázs's [cust_contact][cust_billing-shipping]): the contact, then the billing and the shipping address when there are any. */
+function customerDataBlock(
+  customer: WebshopCustomerData,
+  t: WebshopMailText,
+): MailBlock {
+  const address = (a: WebshopCustomerAddress): string[] => [
+    ...(a.name ? [a.name] : []),
+    ...(a.company
+      ? [a.company + (a.tax_id ? ` (${t.taxNumber}: ${a.tax_id})` : "")]
+      : []),
+    a.line1,
+    `${a.postal_code} ${a.city}`.trim(),
+    ...(a.country ? [a.country] : []),
+  ];
+  const sections: { title: string; lines: string[] }[] = [
+    {
+      title: t.customerContact,
+      lines: [
+        ...(customer.name ? [customer.name] : []),
+        customer.email,
+        ...(customer.phone ? [customer.phone] : []),
+      ],
+    },
+    ...(customer.billing
+      ? [{ title: t.customerBilling, lines: address(customer.billing) }]
+      : []),
+    ...(customer.shipping
+      ? [{ title: t.customerShipping, lines: address(customer.shipping) }]
+      : []),
+  ];
+  return listBlock(sections, true);
 }
 
 function templateContent(
@@ -1400,6 +1507,33 @@ function templateContent(
         blocks: {},
       };
 
+    case "customer-registered":
+      return {
+        values: {
+          // empty (and no paragraph in the default mail) when the shop credited no bonus: the mail never promises points the account does not have
+          regisztracios_pont_mondat:
+            facts.loyalty_points && facts.loyalty_points > 0
+              ? t.registrationPointsLine(facts.loyalty_points)
+              : "",
+        },
+        blocks: { ugyfel_adatok: customerDataBlock(facts.customer, t) },
+      };
+
+    case "customer-updated":
+      return {
+        values: {},
+        blocks: { ugyfel_adatok: customerDataBlock(facts.customer, t) },
+      };
+
+    case "password-changed":
+      return {
+        values: { elfelejtett_jelszo_link: facts.forgot_password_url },
+        blocks: {},
+      };
+
+    case "newsletter-unsubscribed":
+      return { values: {}, blocks: {} };
+
     case "google-linked":
       return {
         values: {
@@ -1462,6 +1596,22 @@ const SAMPLE_ORDER: WebshopMailOrder = {
   shipping: [{ name: "FOXPOST csomagautomata", amount: 0 }],
   total: 39400,
   payment: "COD",
+};
+
+const SAMPLE_CUSTOMER: WebshopCustomerData = {
+  name: "Kiss Márta",
+  email: "marta@example.hu",
+  phone: "+36 20 123 4567",
+  billing: {
+    name: "Kiss Márta",
+    company: null,
+    tax_id: null,
+    line1: "Minta utca 12.",
+    postal_code: "1111",
+    city: "Budapest",
+    country: "Magyarország",
+  },
+  shipping: null,
 };
 
 const SAMPLE_COMMON = {
@@ -1635,6 +1785,34 @@ export const WEBSHOP_MAIL_SAMPLE_FACTS: Readonly<
     retry_url: "https://shop.example/hu/cart",
     amount: 39400,
   },
+  "customer-registered": {
+    ...SAMPLE_COMMON,
+    order_created_at: null,
+    order_view_url: null,
+    template: "customer-registered",
+    customer: SAMPLE_CUSTOMER,
+    loyalty_points: 500,
+  },
+  "customer-updated": {
+    ...SAMPLE_COMMON,
+    order_created_at: null,
+    order_view_url: null,
+    template: "customer-updated",
+    customer: SAMPLE_CUSTOMER,
+  },
+  "password-changed": {
+    ...SAMPLE_COMMON,
+    order_created_at: null,
+    order_view_url: null,
+    template: "password-changed",
+    forgot_password_url: "https://shop.example/hu/elfelejtett-jelszo",
+  },
+  "newsletter-unsubscribed": {
+    ...SAMPLE_COMMON,
+    order_created_at: null,
+    order_view_url: null,
+    template: "newsletter-unsubscribed",
+  },
   "unas-closing": {
     ...SAMPLE_COMMON,
     order_created_at: null,
@@ -1779,6 +1957,32 @@ function list<T>(
   if (!Array.isArray(v) || v.length > MAX_LIST)
     throw new FactsError(`${path}: lista kell (legfeljebb ${MAX_LIST} elem)`);
   return v.map((x, i) => each(x, `${path}[${i}]`));
+}
+function customerAddress(
+  v: unknown,
+  path: string,
+): WebshopCustomerAddress | null {
+  if (v === null || v === undefined) return null;
+  const a = obj(v, path);
+  return {
+    name: strOrNull(a.name, `${path}.name`),
+    company: strOrNull(a.company, `${path}.company`),
+    tax_id: strOrNull(a.tax_id, `${path}.tax_id`),
+    line1: filled(a.line1, `${path}.line1`),
+    postal_code: str(a.postal_code, `${path}.postal_code`),
+    city: str(a.city, `${path}.city`),
+    country: strOrNull(a.country, `${path}.country`),
+  };
+}
+function customerData(v: unknown, path: string): WebshopCustomerData {
+  const c = obj(v, path);
+  return {
+    name: strOrNull(c.name, `${path}.name`),
+    email: filled(c.email, `${path}.email`),
+    phone: strOrNull(c.phone, `${path}.phone`),
+    billing: customerAddress(c.billing, `${path}.billing`),
+    shipping: customerAddress(c.shipping, `${path}.shipping`),
+  };
 }
 function role(v: unknown, path: string): WebshopPaymentRole | null {
   if (v === null || v === undefined) return null;
@@ -2202,6 +2406,37 @@ function parseTemplateFacts(
         );
       return { template, confirm_url, valid_minutes };
     }
+    case "customer-registered": {
+      let loyalty_points: number | null = null;
+      if (f.loyalty_points !== null && f.loyalty_points !== undefined) {
+        loyalty_points = num(f.loyalty_points, "facts.loyalty_points");
+        if (!Number.isInteger(loyalty_points) || loyalty_points < 0)
+          throw new FactsError(
+            "facts.loyalty_points: nemnegatív egész vagy null kell",
+          );
+      }
+      return {
+        template,
+        customer: customerData(f.customer, "facts.customer"),
+        loyalty_points,
+      };
+    }
+    case "customer-updated":
+      return {
+        template,
+        customer: customerData(f.customer, "facts.customer"),
+      };
+    case "password-changed": {
+      // the page goes into an href: a clean https address or the mail is refused (422)
+      const forgot_password_url = safeOrderViewUrl(f.forgot_password_url);
+      if (!forgot_password_url)
+        throw new FactsError(
+          "facts.forgot_password_url: tiszta https cím kell",
+        );
+      return { template, forgot_password_url };
+    }
+    case "newsletter-unsubscribed":
+      return { template };
     case "google-linked": {
       if (typeof f.password_removed !== "boolean")
         throw new FactsError("facts.password_removed: igaz vagy hamis kell");

@@ -370,6 +370,8 @@ export type {
   WebshopBuyerCompany,
   WebshopLegalUrls,
   WebshopPlacedOrder,
+  WebshopCustomerAddress,
+  WebshopCustomerData,
   WebshopRefundFacts,
   WebshopShippedFacts,
   WebshopSplitPayment,
