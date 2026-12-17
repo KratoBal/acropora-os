@@ -40,7 +40,8 @@ describe("the webshop events and their derivation", () => {
     );
     // twenty templates (the seventeenth: the password reset; the eighteenth and nineteenth: Google sign-in's confirmation and notice;
     // the twentieth: the old shop's closing), each with its English twin
-    assert.equal(webshop.length, 40);
+    // the twenty-first and twenty-second: the payment succeeded and the payment failed mails (card cdb171a9)
+    assert.equal(webshop.length, 44);
   });
 
   /*
@@ -124,6 +125,50 @@ const ORDER: WebshopMailOrder = {
 };
 
 describe("the derived content", () => {
+  /*
+    THE CARD HOLD PARAGRAPH (card cdb171a9; Balázs 2026-12-17: "mekkora összeget zároltunk, ez még nem terhelés, a tényleges összeget az összekészítés után
+    vonjuk le, hiány esetén a különbözet felszabadul"). WHAT TURNS THIS RED: the card order without the amount held, without "not a charge yet", without the
+    shortage sentence; the sentence under a cash on delivery order; the English twin not English.
+  */
+  it("a single card order names the amount held, that it is not a charge, and that a shortage is released; a COD order does not get it", () => {
+    for (const locale of ["hu", "en"] as const) {
+      const card = webshopMailContent({
+        template: "order-placed",
+        orders: [{ ...ORDER, pickup: false }],
+        customer_name: "Nagy Emese",
+        order_created_at: "2026-10-05T10:00:00.000Z",
+        locale,
+      });
+      const text = card.blocks.rendeles_tetelek?.text ?? "";
+      if (locale === "hu") {
+        assert.match(
+          text,
+          /most zároltuk a rendelés végösszegét: 30\u00a0890 Ft\./,
+        );
+        assert.match(text, /Ez még nem terhelés\./);
+        assert.match(text, /a különbözet pedig felszabadul a kártyádon\./);
+      } else {
+        assert.match(
+          text,
+          /placed a hold on your card for the order total: 30\u00a0890 Ft\./,
+        );
+        assert.match(text, /This is not a charge yet\./);
+        assert.match(text, /the difference is released on your card\./);
+      }
+      const cod = webshopMailContent({
+        template: "order-placed",
+        orders: [{ ...ORDER, payment: "COD", pickup: false }],
+        customer_name: "Nagy Emese",
+        order_created_at: "2026-10-05T10:00:00.000Z",
+        locale,
+      });
+      assert.doesNotMatch(
+        cod.blocks.rendeles_tetelek?.text ?? "",
+        /zároltuk|hold on your card/,
+      );
+    }
+  });
+
   it("a mixed cart: both orders, the shared sentence, the total", () => {
     const content = webshopMailContent({
       template: "order-placed",
@@ -149,13 +194,13 @@ describe("the derived content", () => {
         "- Szállítás: GLS házhoz, 1 990 Ft",
         "- Fizetendő: 30 890 Ft",
         "- Fizetés: Bankkártya",
-        "A kártyádon most zároltuk az összeget; a terhelés akkor történik, amikor a rendelést teljesítjük.",
+        // ONE card hold covers both orders: its sentence names the two orders' total once, under the first card order (card cdb171a9)
+        "A kártyádon most zároltuk a rendelés végösszegét: 35 890 Ft. Ez még nem terhelés. A tényleges összeget a rendelés összekészítése után vonjuk le; ha valami nincs készleten, csak a ténylegesen szállított termékek árát terheljük, a különbözet pedig felszabadul a kártyádon.",
         "",
         "Rendelés #39 (átvétel a boltban)",
         "- Só <22 kg> × 2: 28 900 Ft",
         "- Fizetendő: 5 000 Ft",
         "- Fizetés: Bankkártya",
-        "A kártyádon most zároltuk az összeget; a terhelés akkor történik, amikor a rendelést teljesítjük.",
         "",
         "Összesen: 35 890 Ft",
       ].join("\n"),

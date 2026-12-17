@@ -1,6 +1,7 @@
 import { mailTemplateEventVariables } from "@acropora/types";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -147,8 +148,8 @@ describe("Levélsablonok: Szerviz és Webshop", () => {
     // az állapotok a tárolt sablonok listájának válaszával jönnek: a "Törzs" mező a Szerviz fülről már ott áll, tehát a `webshopFul` ezt nem várja meg
     await within(lista).findByText("Szerkesztett");
     /* nineteen Hungarian mails (the seventeenth: the password reset, card 7bfca4eb; the eighteenth and nineteenth: Google sign-in's confirmation and notice, commerce card 28d69de0), and the nineteen English twins next to them (card d5c6befd) */
-    // twenty since the old shop's closing (V1 K6), each with its English twin
-    expect(within(lista).getAllByRole("button")).toHaveLength(40);
+    // twenty since the old shop's closing (V1 K6), twenty-two with the payment succeeded and failed mails (card cdb171a9), each with its English twin
+    expect(within(lista).getAllByRole("button")).toHaveLength(44);
     // the old shop's closing is listed and still the shipped default until someone edits it
     expect(
       within(
@@ -423,6 +424,50 @@ describe("Levélsablonok: Szerviz és Webshop", () => {
       expect(api.read).not.toHaveBeenCalledWith(
         "token-1",
         "WORKSHEET_SIGNED",
+        expect.anything(),
+      );
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  /*
+    THE ÉRTESÍTÉSEK PAGE'S SZERKESZT BUTTON (card cdb171a9): ?csoport=webshop&sablon=<template> opens that template, not the first one.
+    WHAT TURNS THIS RED: the named template is ignored (the first opens), or an unknown name opens nothing.
+  */
+  it("?sablon=<template> opens the named webshop template; an unknown name opens the first one", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/beallitasok/levelsablonok?csoport=webshop&sablon=WEBSHOP_REFUND",
+    );
+    try {
+      await megjelenit();
+      expect(api.read).toHaveBeenCalledWith(
+        "token-1",
+        "WEBSHOP_REFUND",
+        expect.anything(),
+      );
+      expect(api.read).not.toHaveBeenCalledWith(
+        "token-1",
+        "WEBSHOP_ORDER_PLACED",
+        expect.anything(),
+      );
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+    cleanup();
+    api.read.mockClear();
+    window.history.replaceState(
+      null,
+      "",
+      "/beallitasok/levelsablonok?csoport=webshop&sablon=NINCS_ILYEN",
+    );
+    try {
+      await megjelenit();
+      expect(api.read).toHaveBeenCalledWith(
+        "token-1",
+        "WEBSHOP_ORDER_PLACED",
         expect.anything(),
       );
     } finally {

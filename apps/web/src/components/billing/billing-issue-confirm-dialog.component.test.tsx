@@ -248,6 +248,37 @@ describe("a teszt-szerver és a partner-javítás", () => {
     ).not.toBeInTheDocument();
   });
 
+  /*
+    A TESZT-JELZÉS AZ ABLAK MINDEN ÁLLAPOTÁBAN (barracuda 76010). MI PIROSÍT: ha egy elutasított vagy még töltődő összegzőnél a
+    teszt-szerveren a valódi-számla mondat áll, nem a TESZT-jelzés.
+  */
+  it("says TESZT on the stub issuer also when the summary was refused, or is still loading", () => {
+    const { unmount } = render(
+      <BillingIssueConfirmDialog
+        {...props}
+        consequence={real}
+        testIssuer
+        summary={null}
+        loadError="Az OS-ben több partner is ezzel az adószámmal áll."
+      />,
+    );
+    expect(screen.getByTestId("billing-issue-test-issuer")).toBeInTheDocument();
+    expect(screen.queryByText(real)).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("több partner");
+    unmount();
+    render(
+      <BillingIssueConfirmDialog
+        {...props}
+        consequence={real}
+        testIssuer
+        summary={null}
+        loadError={null}
+      />,
+    );
+    expect(screen.getByTestId("billing-issue-test-issuer")).toBeInTheDocument();
+    expect(screen.queryByText(real)).not.toBeInTheDocument();
+  });
+
   it("offers the fix next to the reason, and calls it", () => {
     const onClick = vi.fn();
     render(

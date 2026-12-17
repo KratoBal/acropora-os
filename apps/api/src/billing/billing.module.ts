@@ -14,6 +14,7 @@ import { BillingDocumentAdvanceController } from "./billing-document-advance.con
 import { BillingDocumentFinalController } from "./billing-document-final.controller.js";
 import { BillingDocumentCopyController } from "./billing-document-copy.controller.js";
 import { BillingDocumentIssueController } from "./billing-document-issue.controller.js";
+import { BillingIssueModeController } from "./billing-issue-mode.controller.js";
 import { BillingDocumentIssuingResolutionController } from "./billing-document-issuing-resolution.controller.js";
 import { BillingDocumentStornoController } from "./billing-document-storno.controller.js";
 import { BillingDocumentStornoPdfService } from "./billing-document-storno-pdf.service.js";
@@ -69,6 +70,7 @@ import { ProformaAutoAdvanceService } from "./auto-advance/proforma-auto-advance
     OutgoingPackageController,
     BillingDocumentsController,
     BillingDocumentIssueController,
+    BillingIssueModeController,
     BillingDocumentIssuingResolutionController,
     BillingDocumentStornoController,
     BillingDocumentAdvanceController,

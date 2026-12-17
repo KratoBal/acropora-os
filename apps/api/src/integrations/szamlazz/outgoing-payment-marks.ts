@@ -116,8 +116,8 @@ export type PaymentMarkOutcome =
       state: PaymentMarkState | "TAKEN" | "PENDING_ON_INVOICE";
     }
   | { kind: "NOT_UNPAID"; state: string }
-  /** `allowPartial`: the mark is more than the invoice's open amount */
-  | { kind: "OVER_OPEN"; open: string };
+  /** `allowPartial`: the mark is more than the invoice's open amount (`open` a decimal string, in the invoice's `currency`) */
+  | { kind: "OVER_OPEN"; open: string; currency: string };
 
 export interface PaymentMarkLine {
   invoiceNumber: string;
@@ -272,7 +272,11 @@ export async function planPaidMarks(
           .minus(new Prisma.Decimal(invoice.paidAmount).abs())
           .minus(new Prisma.Decimal(own.writtenSince));
         if (new Prisma.Decimal(mark.amount).greaterThan(open.plus(2))) {
-          line({ kind: "OVER_OPEN", open: open.toFixed(2) });
+          line({
+            kind: "OVER_OPEN",
+            open: open.toFixed(2),
+            currency: invoice.currency,
+          });
           return null;
         }
       }

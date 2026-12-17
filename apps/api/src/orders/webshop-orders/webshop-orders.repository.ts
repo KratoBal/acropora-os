@@ -1539,16 +1539,15 @@ export class WebshopOrdersRepository {
       if (!before) throw new Error("A partner nem található.");
       await tx.customer.update({
         where: { id: customerId },
+        // a person's order has no tax number: the partner's is not touched (barracuda 75994; a partner with company data does not
+        // get here, `separatePersonBuyer` takes that case)
         data:
           wanted.type === "COMPANY"
             ? {
                 companyName: wanted.companyName ?? wanted.displayName,
                 taxNumber: wanted.taxNumber ?? null,
               }
-            : {
-                displayName: wanted.displayName,
-                taxNumber: wanted.taxNumber ?? null,
-              },
+            : { displayName: wanted.displayName },
       });
       const chosen = before.addresses[0];
       if (chosen)
@@ -1587,6 +1586,59 @@ export class WebshopOrdersRepository {
         },
       });
     });
+  }
+
+  /** Áll-e a partneren cégadat (adószám vagy cégnév): magánszemély rendelése ilyenkor nem írja át (`separatePersonBuyer`). */
+  async customerHasCompanyData(customerId: string): Promise<boolean> {
+    const customer = await prisma.customer.findUnique({
+      where: { id: customerId },
+      select: { taxNumber: true, companyName: true },
+    });
+    return Boolean(
+      customer?.taxNumber?.trim() || customer?.companyName?.trim(),
+    );
+  }
+
+  /**
+   * A RENDELÉS KULCSA AZ ÚJ MAGÁNSZEMÉLY-PARTNERRE KERÜL (barracuda 75994): a kulcs szerinti vagy e-mail alapján talált partner cégadattal
+   * állt, és egy magánszemély rendelése azt nem írhatja át. A kulcs (a webshop-vevő vagy a vendég e-mailje) innen az új partneré, a régi
+   * partner változatlan; egy auditsor mondja meg, honnan jött.
+   */
+  async moveCustomerKey(
+    key: string,
+    fromCustomerId: string,
+    toCustomerId: string,
+    meta: { orderId: string; userId: string },
+    /** The caller's transaction (the new partner's, barracuda 76076); absent: an own one. */
+    within?: Prisma.TransactionClient,
+  ): Promise<void> {
+    const move = async (tx: Prisma.TransactionClient) => {
+      await tx.externalReference.upsert({
+        where: {
+          system_entityType_externalId: {
+            ...CUSTOMER_REFERENCE,
+            externalId: key,
+          },
+        },
+        update: { entityId: toCustomerId },
+        create: {
+          ...CUSTOMER_REFERENCE,
+          entityId: toCustomerId,
+          externalId: key,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          userId: meta.userId,
+          action: "customer.webshop_person_separated",
+          entityType: "Customer",
+          entityId: toCustomerId,
+          metadata: { orderId: meta.orderId, fromCustomerId },
+        },
+      });
+    };
+    if (within) await move(within);
+    else await prisma.$transaction(move);
   }
 
   async linkCustomer(customerId: string, key: string): Promise<string> {

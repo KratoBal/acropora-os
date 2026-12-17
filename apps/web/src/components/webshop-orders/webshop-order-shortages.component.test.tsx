@@ -19,6 +19,7 @@ import {
   SHORTAGE_CHOICE_LABELS,
   SHORTAGE_STATUS_LABELS,
   ShortagesCard,
+  shortageNextStep,
 } from "./webshop-order-shortages";
 
 /*
@@ -734,5 +735,72 @@ describe("ShortagesCard", () => {
       "OTHER",
       "PHONE",
     ]);
+  });
+});
+
+/*
+  A KÖVETKEZŐ LÉPÉS KIMONDVA (a végigkattintás B8-a; acrobot 76066-76067). WHAT TURNS IT RED: the record dialog not saying that recording
+  changes neither the order nor the amount to capture; an open or agreed case without the next step (or a closed one with one); a REMOVE
+  close dialog not saying that it reduces the lines; a 1-piece line's quantity hint reading "0 és 0 között".
+*/
+describe("a hiány következő lépése", () => {
+  it("names the next step per status and choice, and none for a closed case", () => {
+    expect(shortageNextStep({ status: "OPEN", choice: null })).toMatch(
+      /egyeztess a vevővel.*levonandó összeg addig nem változnak/,
+    );
+    expect(shortageNextStep({ status: "AGREED", choice: "SPLIT" })).toMatch(
+      /Szétbontás/,
+    );
+    expect(shortageNextStep({ status: "AGREED", choice: "REPLACE" })).toMatch(
+      /Termék cseréje/,
+    );
+    expect(shortageNextStep({ status: "AGREED", choice: "REMOVE" })).toMatch(
+      /lezárás a tételt a jóváhagyott mennyiségre csökkenti/,
+    );
+    expect(shortageNextStep({ status: "DONE", choice: "REMOVE" })).toBeNull();
+    expect(shortageNextStep({ status: "WITHDRAWN", choice: null })).toBeNull();
+  });
+
+  it("shows the next step on an open case, and the record dialog says it changes nothing yet", async () => {
+    api.shortages.mockResolvedValue([shortage()]);
+    renderCard();
+    expect(await screen.findByTestId("shortage-next-step")).toHaveTextContent(
+      "egyeztess a vevővel",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Hiány felvétele" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Hiány felvétele",
+    });
+    expect(within(dialog).getByTestId("shortage-open-note")).toHaveTextContent(
+      /a rendelés tételei és a levonandó\s+összeg nem változnak/,
+    );
+    fireEvent.click(within(dialog).getByLabelText("Cirkulációs szivattyú"));
+    fireEvent.change(
+      within(dialog).getByLabelText("Cirkulációs szivattyú: meglévő mennyiség"),
+      { target: { value: "1" } },
+    );
+    expect(dialog).toHaveTextContent(
+      "1 darabot rendeltek, ezért a meglévő mennyiség csak 0 lehet",
+    );
+  });
+
+  it("the REMOVE close says it reduces the lines; another choice's close does not", async () => {
+    api.shortages.mockResolvedValue([agreed({ choice: "REMOVE" })]);
+    const { unmount } = renderCard();
+    await screen.findByTestId("shortage-next-step");
+    fireEvent.click(screen.getByRole("button", { name: "Lezárás" }));
+    const dialog = await screen.findByRole("dialog", { name: "Lezárás" });
+    expect(
+      within(dialog).getByTestId("shortage-remove-note"),
+    ).toHaveTextContent("a jóváhagyott mennyiségre");
+    unmount();
+    api.shortages.mockResolvedValue([agreed()]);
+    renderCard();
+    await screen.findByTestId("shortage-next-step");
+    fireEvent.click(screen.getByRole("button", { name: "Lezárás" }));
+    const other = await screen.findByRole("dialog", { name: "Lezárás" });
+    expect(
+      within(other).queryByTestId("shortage-remove-note"),
+    ).not.toBeInTheDocument();
   });
 });

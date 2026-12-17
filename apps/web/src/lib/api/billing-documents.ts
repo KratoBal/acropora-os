@@ -540,6 +540,10 @@ export const billingDocumentsApi = {
    * A KIÁLLÍTÁS MEGERŐSÍTŐ ABLAKÁNAK ADATAI (kártya 7ba97e0d): a vevő, a három
    * dátum és a fizetési mód, ahogy a kiállítás küldené (ugyanabból az építőből).
    */
+  /** A kiállítás módja ezen a szerveren (barracuda 76010): `testIssuer`, ha álszámlázó állítana ki. Az összegzőtől független. */
+  issueMode(token: string) {
+    return apiRequest<{ testIssuer: boolean }>("/billing/issue-mode", token);
+  },
   issueSummary(token: string, id: string) {
     return apiRequest<BillingIssueSummary>(
       `/billing/documents/${encodeURIComponent(id)}/issue-summary`,

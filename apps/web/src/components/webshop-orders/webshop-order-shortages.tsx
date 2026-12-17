@@ -235,6 +235,24 @@ export function ShortagesCard({
   );
 }
 
+/**
+ * WHAT COMES NEXT, IN A SENTENCE (the click-through, B8; acrobot 76044): recording a shortage changed nothing on the order, and the
+ * window did not say so, so the operator expected the card to be charged less. The record is the first step of three (card ac167fc2):
+ * the order and the amount to capture change only through the line action the agreement names. `null` for a closed or withdrawn one.
+ */
+export function shortageNextStep(
+  shortage: Pick<WebshopOrderShortageView, "status" | "choice">,
+): string | null {
+  if (shortage.status === "OPEN")
+    return "Következő lépés: egyeztess a vevővel, és rögzítsd a megállapodást. A rendelés tételei és a levonandó összeg addig nem változnak.";
+  if (shortage.status !== "AGREED") return null;
+  if (shortage.choice === "SPLIT")
+    return "Következő lépés: bontsd szét a rendelést (Tételek, Szétbontás), utána zárd le a hiányt a kapcsolt rendeléssel.";
+  if (shortage.choice === "REPLACE")
+    return "Következő lépés: cseréld a tételt a megállapodott változatra (Tételek, Termék cseréje), utána zárd le a hiányt. A levonandó összeget a csere állítja át.";
+  return "Következő lépés: zárd le a hiányt. A lezárás a tételt a jóváhagyott mennyiségre csökkenti (0-nál törli), és a levonandó összeg ezzel csökken.";
+}
+
 function ShortageItem({
   shortage,
   canManage,
@@ -286,6 +304,14 @@ function ShortageItem({
           </li>
         ))}
       </ul>
+      {shortageNextStep(shortage) ? (
+        <p
+          data-testid="shortage-next-step"
+          className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900"
+        >
+          {shortageNextStep(shortage)}
+        </p>
+      ) : null}
       {shortage.choice ? (
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
           <dt className="text-pilot-grey-500">Választás</dt>
@@ -411,7 +437,9 @@ function OpenDialog({
       if (text === "") continue;
       const n = Number(text);
       if (!isWhole(n) || n < 0 || n >= line.quantity)
-        return `${line.title}: a meglévő mennyiség kisebb legyen a rendeltnél (0 és ${line.quantity - 1} közötti egész szám).`;
+        return line.quantity === 1
+          ? `${line.title}: 1 darabot rendeltek, ezért a meglévő mennyiség csak 0 lehet (vagy hagyd üresen).`
+          : `${line.title}: a meglévő mennyiség kisebb legyen a rendeltnél (0 és ${line.quantity - 1} közötti egész szám).`;
     }
     return null;
   })();
@@ -450,6 +478,15 @@ function OpenDialog({
       <p className="text-sm text-pilot-grey-600">
         Jelöld meg a tételeket, amelyekből kevesebb van, mint amennyit a vevő
         rendelt. A rendelt mennyiséget a rendelés adja.
+      </p>
+      <p
+        data-testid="shortage-open-note"
+        className="text-sm text-pilot-grey-600"
+      >
+        A felvétel csak rögzíti a hiányt: a rendelés tételei és a levonandó
+        összeg nem változnak. Utána egyeztess a vevővel (szétbontás, csere vagy
+        elhagyás), és a megállapodás szerinti tétel-módosítás változtatja meg az
+        összeget.
       </p>
       <ul className="space-y-2">
         {lines.map((line) => {
@@ -847,10 +884,22 @@ function ResolveDialog({
     >
       {done ? (
         <>
-          <p className="text-sm text-pilot-grey-600">
-            A megállapodást végrehajtottuk. A lezárás után a hiány nem
-            módosítható.
-          </p>
+          {shortage.choice === "REMOVE" ? (
+            <p
+              data-testid="shortage-remove-note"
+              className="text-sm text-pilot-grey-600"
+            >
+              A lezárás most csökkenti a tételeket a jóváhagyott mennyiségre (0
+              darabnál a tétel törlődik), a webshop szerkesztési útján. A
+              levonandó összeg ezzel csökken. A lezárás után a hiány nem
+              módosítható.
+            </p>
+          ) : (
+            <p className="text-sm text-pilot-grey-600">
+              A megállapodást végrehajtottuk. A lezárás után a hiány nem
+              módosítható.
+            </p>
+          )}
           {needsSplit && candidates.length > 0 ? (
             <label className="block text-xs text-pilot-grey-500">
               A szétbontásból létrejött rendelés
