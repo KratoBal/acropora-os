@@ -416,6 +416,47 @@ describe("renderWebshopMail", () => {
   });
 
   /*
+    THE ACCOUNT DELETION MAIL (commerce #1153, #1155; Balázs's UNAS text 4). WHAT TURNS THIS RED: the formal greeting lost ("Tisztelt", not "Kedves"), or a
+    nameless account reading "Tisztelt !"; the sentence missing; a link to the account that no longer exists; an English twin that is not English; any
+    unfilled placeholder.
+  */
+  it("the account deletion mail addresses formally, with or without a name, says the account is gone and links nowhere, in both languages", () => {
+    const facts = {
+      template: "customer-deleted",
+      customer_name: "Kiss Márta",
+      order_created_at: null,
+      order_view_url: null,
+    } as WebshopMailFacts;
+    const hu = renderWebshopMail(template("WEBSHOP_CUSTOMER_DELETED"), facts);
+    assert.equal(hu.ok, true);
+    if (!hu.ok) return;
+    assert.equal(hu.subject, "Vásárlói fiók törlése");
+    assert.match(hu.text, /Tisztelt Kiss Márta!/);
+    assert.match(
+      hu.text,
+      /Töröltük felhasználói fiókját az Acropora áruházból\./,
+    );
+    assert.doesNotMatch(hu.html, /<a /);
+    assert.doesNotMatch(hu.html, /ACROPORABLOCK|\{\{/);
+    const nameless = renderWebshopMail(template("WEBSHOP_CUSTOMER_DELETED"), {
+      ...facts,
+      customer_name: null,
+    } as WebshopMailFacts);
+    assert.equal(nameless.ok, true);
+    if (!nameless.ok) return;
+    assert.match(nameless.text, /Tisztelt Vásárlónk!/);
+    assert.doesNotMatch(nameless.text, /Tisztelt !/);
+    const en = renderWebshopMail(template("WEBSHOP_CUSTOMER_DELETED_EN"), {
+      ...facts,
+      locale: "en",
+    } as WebshopMailFacts);
+    assert.equal(en.ok, true);
+    if (!en.ok) return;
+    assert.match(en.text, /Dear Kiss Márta,/);
+    assert.match(en.text, /deleted your user account/);
+  });
+
+  /*
     THE TWO STATUSES THAT HAD NO MAIL (card cdb171a9; nautilus B2, B3; Balázs 2026-12-17: "a vásárlónál is bejelölt esetekben küldünk levelet"). WHAT TURNS
     THIS RED: the stocking mail without Balázs's sentence (typo included: it is on his list, nobody fixes it silently); the unsuccessful close saying
     "one step closer" (untrue for a closed order); either without the order's items; an English twin that is not English.

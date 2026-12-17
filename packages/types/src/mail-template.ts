@@ -406,6 +406,11 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
       "A köszönés a vevő nevével: „Kedves Kiss Márta!”, név nélkül „Kedves vásárlónk!” (angolul „Dear Márta,” / „Dear customer,”).",
   },
   {
+    name: "tisztelt_koszontes",
+    description:
+      "A magázó megszólítás a vevő nevével: „Tisztelt Kiss Márta!”, név nélkül „Tisztelt Vásárlónk!” (angolul „Dear Márta,” / „Dear customer,”).",
+  },
+  {
     name: "ugyfel_adatok",
     description:
       "Blokk: a vevő adatai: a kapcsolattartó (név, e-mail, telefon), és ha van, a számlázási és a szállítási cím. A rendszer állítja össze, külön bekezdésbe tedd.",
@@ -1052,6 +1057,19 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
     description:
       "Amikor egy címről leiratkoztak a hírlevélről: a leiratkozás visszaigazolása. Egy kattintás volt, nincs mit megerősíteni.",
     variables: ["ugyfel_neve", "rendeles_datum", "rendeles_megtekintes_mondat"],
+  },
+  {
+    id: "WEBSHOP_CUSTOMER_DELETED",
+    group: "WEBSHOP",
+    name: "Fiók törlése",
+    description:
+      "Amikor a vevő a webshopban törli a fiókját: értesítő arra a címre, amely a fiókhoz tartozott. A rendelések és a számlák megmaradnak, a fiók nem állítható vissza.",
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "tisztelt_koszontes",
+    ],
   },
   {
     id: "WEBSHOP_UNAS_CLOSING",

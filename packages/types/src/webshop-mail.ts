@@ -425,6 +425,13 @@ type WebshopTemplateFacts =
       readonly forgot_password_url: string;
     }
   | {
+      /**
+       * THE CUSTOMER DELETED THEIR ACCOUNT (commerce #1153, #1155; Balázs's UNAS text 4): the notice to the address the account had. The shop
+       * reads the name and the address before the deletion; nothing else rides with it. No order behind it.
+       */
+      readonly template: "customer-deleted";
+    }
+  | {
       /** THE CUSTOMER LEFT THE NEWSLETTER (card cdb171a9; Balázs's UNAS text 10): the confirmation of the leaving. Nothing to click: it is one click already. */
       readonly template: "newsletter-unsubscribed";
     }
@@ -514,6 +521,7 @@ export const WEBSHOP_MAIL_KEYS = {
   "customer-updated": "WEBSHOP_CUSTOMER_UPDATED",
   "password-changed": "WEBSHOP_PASSWORD_CHANGED",
   "newsletter-unsubscribed": "WEBSHOP_NEWSLETTER_UNSUBSCRIBED",
+  "customer-deleted": "WEBSHOP_CUSTOMER_DELETED",
   "unas-closing": "WEBSHOP_UNAS_CLOSING",
   "google-link-confirm": "WEBSHOP_GOOGLE_LINK_CONFIRM",
   "google-linked": "WEBSHOP_GOOGLE_LINKED",
@@ -1052,6 +1060,19 @@ export function webshopMailContent(
                   : "Kedves vásárlónk!",
           }
         : {}),
+      // Balázs's text 4 addresses formally ("Tisztelt [name]!"); without a name the line still reads whole
+      ...(facts.template === "customer-deleted"
+        ? {
+            tisztelt_koszontes:
+              facts.locale === "en"
+                ? facts.customer_name
+                  ? `Dear ${facts.customer_name},`
+                  : "Dear customer,"
+                : facts.customer_name
+                  ? `Tisztelt ${facts.customer_name}!`
+                  : "Tisztelt Vásárlónk!",
+          }
+        : {}),
     },
     blocks: own.blocks,
   };
@@ -1532,6 +1553,7 @@ function templateContent(
       };
 
     case "newsletter-unsubscribed":
+    case "customer-deleted":
       return { values: {}, blocks: {} };
 
     case "google-linked":
@@ -1812,6 +1834,12 @@ export const WEBSHOP_MAIL_SAMPLE_FACTS: Readonly<
     order_created_at: null,
     order_view_url: null,
     template: "newsletter-unsubscribed",
+  },
+  "customer-deleted": {
+    ...SAMPLE_COMMON,
+    order_created_at: null,
+    order_view_url: null,
+    template: "customer-deleted",
   },
   "unas-closing": {
     ...SAMPLE_COMMON,
@@ -2436,6 +2464,7 @@ function parseTemplateFacts(
       return { template, forgot_password_url };
     }
     case "newsletter-unsubscribed":
+    case "customer-deleted":
       return { template };
     case "google-linked": {
       if (typeof f.password_removed !== "boolean")

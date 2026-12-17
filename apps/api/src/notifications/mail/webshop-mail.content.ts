@@ -297,6 +297,14 @@ const RAW: Readonly<
       `<p>Ha nem te voltál, állíts be új jelszót az „Elfelejtett jelszó” oldalon: <a href="{{elfelejtett_jelszo_link}}">Elfelejtett jelszó</a>.</p>`,
     ].join(""),
   },
+  WEBSHOP_CUSTOMER_DELETED: {
+    subject: "Vásárlói fiók törlése",
+    // Balázs's UNAS text 4 (2026-12-17); his [service_link] is left out: the account it pointed to no longer exists, and the footer carries the shop
+    bodyHtml: [
+      own("tisztelt_koszontes"),
+      "<p>Töröltük felhasználói fiókját az Acropora áruházból.</p>",
+    ].join(""),
+  },
   WEBSHOP_NEWSLETTER_UNSUBSCRIBED: {
     subject: "Leiratkoztál a hírlevelünkről",
     // Balázs's UNAS text (2026-12-17, text 10): his "A leiratkozás megerősítéséhez kattintson IDE" line is left out on purpose (acrobot): the leaving is one click here
@@ -585,6 +593,13 @@ const RAW_EN: typeof RAW = {
       "<p>The password of your account has changed.</p>",
       "<p>If you set it, there is nothing to do.</p>",
       `<p>If it was not you, set a new password on the "Forgot password" page: <a href="{{elfelejtett_jelszo_link}}">Forgot password</a>.</p>`,
+    ].join(""),
+  },
+  WEBSHOP_CUSTOMER_DELETED: {
+    subject: "Customer account deleted",
+    bodyHtml: [
+      own("tisztelt_koszontes"),
+      "<p>We have deleted your user account from the Acropora shop.</p>",
     ].join(""),
   },
   WEBSHOP_NEWSLETTER_UNSUBSCRIBED: {
