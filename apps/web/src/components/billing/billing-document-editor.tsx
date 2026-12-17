@@ -41,6 +41,7 @@ import {
 } from "./billing-document-email-drawer";
 import { BillingDocumentFields } from "./billing-document-fields";
 import { BillingIssueConfirmDialog } from "./billing-issue-confirm-dialog";
+import { useBillingTestIssuer } from "./use-billing-test-issuer";
 import {
   BillingCancellationNotice,
   BillingStornoButton,
@@ -230,6 +231,7 @@ export function BillingDocumentEditor({
     enabled: canReadMailImages && drawerOpen,
   });
   const [confirmIssue, setConfirmIssue] = useState(false);
+  const testIssuer = useBillingTestIssuer(token, confirmIssue);
   /*
     A MEGERŐSÍTŐ ABLAK (kártya 7ba97e0d): a mentett vázlat, amit kiállítunk, a szerver összesítője róla, és hogy
     kimegy-e e-mailben. A vázlat az ablak NYITÁSAKOR mentődik, így az összesítő azt mutatja, amit a kiállítás küld.
@@ -1172,6 +1174,7 @@ export function BillingDocumentEditor({
       ) : null}
       <BillingIssueConfirmDialog
         open={confirmIssue}
+        testIssuer={testIssuer}
         title={issueConfirm.question}
         consequence={`A kiállítással valódi ${capabilities.label.toLowerCase()} készül a Számlázz.hu-n, saját számmal. A bizonylat ezután nem szerkeszthető.`}
         confirmLabel={issueConfirm.confirmLabel}

@@ -68,6 +68,7 @@ import { formatStatusAge } from "@/components/webshop/webshop-orders-page";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
 import { webshopOrdersApi } from "@/lib/api/webshop-orders";
 import { BillingIssueConfirmDialog } from "@/components/billing/billing-issue-confirm-dialog";
+import { useBillingTestIssuer } from "@/components/billing/use-billing-test-issuer";
 import { useLineSelection } from "./line-selection";
 import {
   AddressDialog,
@@ -468,6 +469,7 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     hasPermission(session.user, PERMISSIONS.ORDERS_SHIPPING_OVERRIDE),
   );
   const token = session?.token ?? "";
+  const testIssuer = useBillingTestIssuer(token, canIssue || canSendProforma);
   const [mailNotice, setMailNotice] = useState<string | null>(null);
   const changeStatus = async (
     status: WebshopOrderStatus,
@@ -768,6 +770,7 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           canManage={canManage}
           canOverrideShipping={canOverrideShipping}
           canIssue={canIssue}
+          testIssuer={testIssuer}
           canSendProforma={canSendProforma}
           canRecordTransfer={canRecordTransfer}
           onSendProforma={sendProforma}
@@ -830,6 +833,7 @@ const NOT_INVOICEABLE: readonly (WebshopOrderStatus | null)[] = [
 function InvoiceCard({
   order,
   canIssue,
+  testIssuer,
   onIssue,
   mail,
   onSummary,
@@ -843,6 +847,7 @@ function InvoiceCard({
 }: {
   order: WebshopOrderDetail;
   canIssue: boolean;
+  testIssuer: boolean;
   /** What happened to the sending of the invoice just issued; null: no sending was asked. */
   mail: WebshopInvoiceIssueResult<WebshopOrderDetail>["mail"];
   onIssue: (confirmation: WebshopInvoiceConfirmation) => Promise<void>;
@@ -1123,6 +1128,7 @@ function InvoiceCard({
         confirmLabel="Kiállítom"
         summary={summary}
         loadError={summaryError}
+        testIssuer={testIssuer}
         recipients={summary?.buyerEmail ? [summary.buyerEmail] : []}
         delivery="OPTIONAL"
         send={send}
@@ -1300,6 +1306,7 @@ function ProformaSection({
   order,
   now,
   canSend,
+  testIssuer,
   canRecord,
   onSend,
   onSummary,
@@ -1310,6 +1317,7 @@ function ProformaSection({
   order: WebshopOrderDetail;
   now: number;
   canSend: boolean;
+  testIssuer: boolean;
   /** Az „Utalás beérkezett” joga (a rendelés kezelése és a kiállítás joga). */
   canRecord: boolean;
   onSend: (
@@ -1675,6 +1683,7 @@ function ProformaSection({
         confirmLabel={label}
         summary={summary}
         loadError={summaryError}
+        testIssuer={testIssuer}
         recipients={summary?.buyerEmail ? [summary.buyerEmail] : []}
         delivery="REQUIRED"
         send
@@ -2802,6 +2811,7 @@ function OrderBody({
   canManage,
   canOverrideShipping,
   canIssue,
+  testIssuer,
   canSendProforma,
   canRecordTransfer,
   onSendProforma,
@@ -2848,6 +2858,8 @@ function OrderBody({
   canManage: boolean;
   canOverrideShipping: boolean;
   canIssue: boolean;
+  /** The server issues through the stub: the confirm windows say so in every state (barracuda 76010). */
+  testIssuer: boolean;
   canSendProforma: boolean;
   canRecordTransfer: boolean;
   onSendProforma: (
@@ -3475,6 +3487,7 @@ function OrderBody({
                 order={order}
                 now={now}
                 canSend={canSendProforma}
+                testIssuer={testIssuer}
                 canRecord={canRecordTransfer}
                 onSend={onSendProforma}
                 onSummary={onProformaSummary}
@@ -3533,6 +3546,7 @@ function OrderBody({
           <InvoiceCard
             order={order}
             canIssue={canIssue}
+            testIssuer={testIssuer}
             onIssue={onIssueInvoice}
             mail={invoiceMail}
             onSummary={onInvoiceSummary}

@@ -1228,6 +1228,27 @@ export class WebshopOrderInvoiceService {
       const wanted = newCustomerOf(order);
       if (!wanted.ok) throw new ConflictException(wanted.message);
       const customerId = await this.customerFor(order, user);
+      /*
+        MAGÁNSZEMÉLY RENDELÉSE CÉGADATOS PARTNEREN (barracuda 75994): az e-mail alapján talált partner egy cég (adószám vagy cégnév
+        áll rajta). Átírva egy gombnyomás vinné el a cég adószámát, és a név-eltérés a cégnév miatt meg is maradna. Ehelyett a rendelés
+        saját magánszemély-partnert kap a rendelés adataiból, és a kulcsa oda kerül; a cég változatlan.
+      */
+      const key = customerKeyOf(order);
+      if (
+        wanted.customer.type === "PERSON" &&
+        key &&
+        (await this.repository.customerHasCompanyData(customerId))
+      ) {
+        const created = await this.customers.create(
+          wanted.customer as CreateCustomerDto,
+          user.id,
+        );
+        await this.repository.moveCustomerKey(key, customerId, created.id, {
+          orderId,
+          userId: user.id,
+        });
+        return { customerId: created.id };
+      }
       const { addresses, ...customer } = wanted.customer;
       const { type: _type, isDefault: _isDefault, ...address } = addresses[0]!;
       await this.repository.syncCustomerBuyer(
