@@ -517,7 +517,10 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     setInvoiceMail(result.mail);
     setNow(Date.now());
   };
-  const invoiceSummary = () => webshopOrdersApi.invoiceSummary(token, id);
+  const invoiceSummary = (paymentMethod?: string | null) =>
+    paymentMethod
+      ? webshopOrdersApi.invoiceSummary(token, id, paymentMethod)
+      : webshopOrdersApi.invoiceSummary(token, id);
   const issueAdvanceInvoice = async (
     confirmation: WebshopInvoiceConfirmation,
   ) => {
@@ -837,7 +840,8 @@ function InvoiceCard({
   /** What happened to the sending of the invoice just issued; null: no sending was asked. */
   mail: WebshopInvoiceIssueResult<WebshopOrderDetail>["mail"];
   onIssue: (confirmation: WebshopInvoiceConfirmation) => Promise<void>;
-  onSummary: () => Promise<WebshopInvoiceSummary>;
+  /** The pay-at-store order's payment method pick (Készpénz or Bankkártya) asks for the summary with it. */
+  onSummary: (paymentMethod?: string | null) => Promise<WebshopInvoiceSummary>;
   /** The advance invoice of an advance transfer (card d31a66a3, S2): the same window, its own draft. */
   onIssueAdvance: (confirmation: WebshopInvoiceConfirmation) => Promise<void>;
   onAdvanceSummary: () => Promise<WebshopInvoiceSummary>;
@@ -862,6 +866,22 @@ function InvoiceCard({
   const [summary, setSummary] = useState<WebshopInvoiceSummary | null>(null);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [send, setSend] = useState(false);
+  // the invoice's payment method pick, when the summary offers one (a pay-at-store order); null: the order's own
+  const [paymentMethod, setPaymentMethod] = useState<string | null>(null);
+  const pickPaymentMethod = async (method: string) => {
+    setPaymentMethod(method);
+    setSummary(null);
+    setSummaryError(null);
+    try {
+      setSummary(await onSummary(method));
+    } catch (cause) {
+      setSummaryError(
+        cause instanceof Error
+          ? cause.message
+          : "A számla adatai nem tölthetők be.",
+      );
+    }
+  };
   const openInvoiceConfirm = async (
     target: "invoice" | "advance" | "final" = "invoice",
   ) => {
@@ -869,6 +889,7 @@ function InvoiceCard({
     setSummary(null);
     setSummaryError(null);
     setSend(false);
+    setPaymentMethod(null);
     setConfirming(target);
     try {
       setSummary(
@@ -1081,6 +1102,10 @@ function InvoiceCard({
         send={send}
         onSendChange={setSend}
         busy={busy}
+        paymentMethodChoices={
+          confirming === "invoice" ? summary?.paymentMethodChoices : null
+        }
+        onPaymentMethodChange={(method) => void pickPaymentMethod(method)}
         onConfirm={(confirmation, sendIt) =>
           void run(() =>
             (confirming === "advance"
@@ -1090,6 +1115,9 @@ function InvoiceCard({
                 : onIssue)({
               ...confirmation,
               send: sendIt,
+              ...(confirming === "invoice" && paymentMethod
+                ? { paymentMethod }
+                : {}),
             }),
           ).finally(() => setConfirming(null))
         }

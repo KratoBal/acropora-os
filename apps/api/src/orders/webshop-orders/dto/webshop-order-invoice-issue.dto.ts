@@ -34,6 +34,22 @@ export class WebshopOrderInvoiceIssueDto {
 
   @IsBoolean()
   send!: boolean;
+
+  /** A pay-at-store order's chosen payment method (`invoicePaymentMethodChoices`); the service refuses any other. */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @Length(1, 40)
+  paymentMethod?: string | null;
+}
+
+/** The order invoice's summary: the payment method the window shows, when the order offers a choice. */
+export class WebshopOrderInvoiceSummaryDto {
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @Length(1, 40)
+  paymentMethod?: string | null;
 }
 
 /**

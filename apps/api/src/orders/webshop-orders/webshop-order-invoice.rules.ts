@@ -343,8 +343,30 @@ export function newCustomerOf(order: MedusaOrderDetailRow):
 /** A bankkártyás (Stripe) rendelés fizetési módja a számlán: az `invoicePaymentMethodOf` ezt adja a Stripe szolgáltatóra. */
 const CARD_PAYMENT_METHOD = "Bankkártya";
 
-/** A számlán álló fizetési mód (a Számlázz.hu ezt a szöveget írja ki). */
-export function invoicePaymentMethodOf(order: MedusaOrderDetailRow): string {
+/**
+ * AZ ÁTVÉTELKOR FIZETETT RENDELÉS SZÁMLÁJA (Balázs, 2026-12-17 08:12:52 UTC, Eldöntendő szál, msg 1583034232530403402): a fizetési
+ * mód alapból „Készpénz”, kiállításkor „Bankkártya”-ra átírható. Eddig az ilyen rendelés a minden más ágra esett, és a számlán
+ * „Átutalás” állt (a teszt próbavásárlása mérte, f3d9e083). A bolt „Fizetés átvételkor” módja a `pp_system_default` (`webshop-orders.rules.ts`).
+ */
+export const PAY_AT_STORE_PROVIDER_ID = "pp_system_default";
+export const PAY_AT_STORE_PAYMENT_METHODS = ["Készpénz", "Bankkártya"] as const;
+
+/** A választható fizetési módok a rendelés számláján; `null`: nincs választás, a rendelés módja áll. */
+export function invoicePaymentMethodChoices(
+  order: MedusaOrderDetailRow,
+): readonly string[] | null {
+  return orderPaymentProviderId(
+    primaryPaymentCollection(order.payment_collections),
+  ) === PAY_AT_STORE_PROVIDER_ID
+    ? PAY_AT_STORE_PAYMENT_METHODS
+    : null;
+}
+
+/** A számlán álló fizetési mód (a Számlázz.hu ezt a szöveget írja ki); `chosen` csak a választható módok egyike lehet. */
+export function invoicePaymentMethodOf(
+  order: MedusaOrderDetailRow,
+  chosen?: string | null,
+): string {
   // az utánvétnek csak munkamenete van a leadáskor: a rekordra várva a
   // számlán „Átutalás” állt volna (mérve a stage-en, 2026-10-06)
   const provider = orderPaymentProviderId(
@@ -352,6 +374,10 @@ export function invoicePaymentMethodOf(order: MedusaOrderDetailRow): string {
   );
   if (provider === "pp_stripe_stripe") return CARD_PAYMENT_METHOD;
   if (provider === COD_PROVIDER_ID) return "Utánvét";
+  if (provider === PAY_AT_STORE_PROVIDER_ID)
+    return chosen && PAY_AT_STORE_PAYMENT_METHODS.some((m) => m === chosen)
+      ? chosen
+      : PAY_AT_STORE_PAYMENT_METHODS[0];
   return "Átutalás";
 }
 
@@ -735,6 +761,8 @@ export function invoiceDraftOf(
      * Absent: every gift card credit is the old 0% payment line (the proformas, which are no tax documents).
      */
     giftCardDeductions?: ReadonlyMap<string, GiftCardDeduction | null>;
+    /** The person's pick among `invoicePaymentMethodChoices` (a pay-at-store order); the service has refused anything else. */
+    paymentMethod?: string | null;
   },
 ): InvoiceDraftResult {
   const currency = (order.currency_code ?? "huf").toUpperCase();
@@ -839,7 +867,7 @@ export function invoiceDraftOf(
     };
   const today = budapestDayKey(input.now);
   // a fizetési mód a rendelés fizetési gyűjtőjének szolgáltatójából jön (`invoicePaymentMethodOf`)
-  const paymentMethod = invoicePaymentMethodOf(order);
+  const paymentMethod = invoicePaymentMethodOf(order, input.paymentMethod);
   return {
     ok: true,
     difference,
@@ -855,9 +883,12 @@ export function invoiceDraftOf(
       // más fizetési módnál (előreutalás, utánvét ...) a kiállítás napja + 8 nap, a vevő saját napjaitól függetlenül. A nap Budapest
       // szerint számít, mint a díjbekérőnél.
       // A paid transfer's invoice (S1) is due the day the money came in.
+      // AZ ÁTVÉTELKOR FIZETETT RENDELÉS (acrobot 75865, Balázs A-döntésén belül, 2026-12-17): a pultnál fizetik, a teljesítéskor
+      // fizetve, tehát a határidő AZNAPI, készpénznél és bankkártyánál is.
       dueDate:
         paidOn ??
-        (paymentMethod === CARD_PAYMENT_METHOD
+        (paymentMethod === CARD_PAYMENT_METHOD ||
+        invoicePaymentMethodChoices(order) !== null
           ? today
           : budapestDayKey(
               startOfBudapestDay(input.now, WEBSHOP_INVOICE_DUE_DAYS),

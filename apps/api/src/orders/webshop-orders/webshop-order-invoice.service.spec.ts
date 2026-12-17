@@ -307,6 +307,8 @@ function setup(
       },
     }) as BillingDocumentDetail;
   const createdLines: string[] = [];
+  /** The created drafts' payment methods (the pay-at-store pick, 2026-12-17). */
+  const methods: string[] = [];
   const drafts: {
     fulfillmentDate: string;
     dueDate: string;
@@ -321,6 +323,7 @@ function setup(
       id: string;
       customerId: string;
       sourceId: string;
+      paymentMethod?: string;
       fulfillmentDate: string;
       dueDate: string;
       documentType: string;
@@ -330,6 +333,7 @@ function setup(
         `create draft ${input.id} for ${input.customerId} from ${input.sourceId}`,
       );
       createdLines.push(...(input.lines ?? []).map((row) => row.description));
+      methods.push(input.paymentMethod ?? "");
       drafts.push({
         fulfillmentDate: input.fulfillmentDate,
         dueDate: input.dueDate,
@@ -423,6 +427,7 @@ function setup(
     sent,
     drafts,
     createdLines,
+    methods,
     service: new WebshopOrderInvoiceService(
       orders,
       repository,
@@ -1059,6 +1064,49 @@ describe("WebshopOrderInvoiceService, the confirmation window (card 7ba97e0d)", 
     dueDate: "2026-10-13",
     fingerprint: "f".repeat(64),
   };
+
+  /*
+    A PAY-AT-STORE ORDER'S PAYMENT METHOD (Balázs, 2026-12-17 08:12:52 UTC): Készpénz by default, Bankkártya when picked in the
+    window; the summary offers the two, and the issue makes its draft with the same pick. WHAT TURNS RED: the pick lost on the way
+    to the draft (summary or issue); the choices not offered; a pick accepted on an order that offers none (it would change a
+    card or a cash-on-delivery invoice), or a pick that is not offered.
+  */
+  it("a pay-at-store order: the summary offers Készpénz and Bankkártya, the pick reaches the draft in summary and issue", async () => {
+    const plain = setup({ provider: "pp_system_default" });
+    const summary = await plain.service.invoiceSummary("order_38", USER, NOW);
+    assert.deepEqual(summary.paymentMethodChoices, ["Készpénz", "Bankkártya"]);
+    assert.deepEqual(plain.methods, ["Készpénz"]);
+    const picked = setup({ provider: "pp_system_default" });
+    await picked.service.invoiceSummary("order_38", USER, NOW, "Bankkártya");
+    await picked.service.issue("order_38", USER, NOW, {
+      ...CONFIRMED,
+      send: false,
+      paymentMethod: "Bankkártya",
+    });
+    assert.deepEqual(picked.methods, ["Bankkártya", "Bankkártya"]);
+  });
+
+  it("a pick on an order that offers none, or one not offered: 400, before any partner or draft", async () => {
+    for (const [provider, pick] of [
+      ["pp_stripe_stripe", "Készpénz"],
+      [undefined, "Bankkártya"],
+      ["pp_system_default", "Átutalás"],
+    ] as const) {
+      const { calls, service } = setup(provider ? { provider } : {});
+      await assert.rejects(
+        service.invoiceSummary("order_38", USER, NOW, pick),
+        { status: 400 },
+        `${provider} ${pick}`,
+      );
+      assert.deepEqual(calls, ["source"], `${provider} ${pick}`);
+    }
+    const card = setup({ provider: "pp_stripe_stripe" });
+    assert.equal(
+      (await card.service.invoiceSummary("order_38", USER, NOW))
+        .paymentMethodChoices,
+      null,
+    );
+  });
 
   it("the summary is the issue's own draft, saved, and the shared summary of it, with the draft's id", async () => {
     const { calls, service } = setup();

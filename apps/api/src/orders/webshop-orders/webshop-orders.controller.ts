@@ -47,6 +47,7 @@ import { WebshopOrderInvoiceService } from "./webshop-order-invoice.service.js";
 import { WebshopOrderTaxCheckService } from "./webshop-order-tax-check.service.js";
 import {
   WebshopOrderInvoiceIssueDto,
+  WebshopOrderInvoiceSummaryDto,
   WebshopProformaAdvanceDto,
   WebshopProformaSendDto,
   proformaAdvanceOf,
@@ -387,6 +388,7 @@ export class WebshopOrdersController {
       dueDate: input.dueDate ?? null,
       fingerprint: input.fingerprint,
       send: input.send,
+      paymentMethod: input.paymentMethod ?? null,
     });
   }
 
@@ -402,8 +404,14 @@ export class WebshopOrdersController {
   invoiceSummary(
     @Param("id") id: string,
     @CurrentUser() user: AuthenticatedUser,
+    @Body() input: WebshopOrderInvoiceSummaryDto = {},
   ) {
-    return this.invoices.invoiceSummary(id, user);
+    return this.invoices.invoiceSummary(
+      id,
+      user,
+      new Date(),
+      input?.paymentMethod ?? null,
+    );
   }
 
   /**

@@ -1031,6 +1031,60 @@ describe("WebshopOrderDetailPage", () => {
     open.mockRestore();
   });
 
+  /*
+    A PAY-AT-STORE ORDER (Balázs, 2026-12-17 08:12:52 UTC): the window offers Készpénz and Bankkártya; a pick asks the server for the
+    summary with it, and the issue carries the pick with the new summary's values. WHAT TURNS RED: the pick not asked of the server,
+    the issue without the pick, or with the old summary's digest.
+  */
+  it("a pay-at-store order: the pick asks for a new summary, and the issue carries it", async () => {
+    api.detail.mockResolvedValue(detail);
+    api.invoiceSummary.mockImplementation(
+      async (_token: string, _id: string, method?: string) => ({
+        ...INVOICE_SUMMARY,
+        paymentMethod: method ?? "Készpénz",
+        paymentMethodChoices: ["Készpénz", "Bankkártya"],
+        fingerprint: method ? "b".repeat(64) : INVOICE_SUMMARY.fingerprint,
+      }),
+    );
+    api.issueInvoice.mockResolvedValue({ order: detail, mail: null });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Számla" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Számla kiállítása" }),
+    );
+    const confirm = await invoiceDialog();
+    const select = await within(confirm).findByRole("combobox", {
+      name: "Fizetési mód",
+    });
+    expect((select as HTMLSelectElement).value).toBe("Készpénz");
+    fireEvent.change(select, { target: { value: "Bankkártya" } });
+    await vi.waitFor(() =>
+      expect(api.invoiceSummary).toHaveBeenCalledWith(
+        "token",
+        "order_38",
+        "Bankkártya",
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(
+        (
+          within(confirm).getByRole("combobox", {
+            name: "Fizetési mód",
+          }) as HTMLSelectElement
+        ).value,
+      ).toBe("Bankkártya"),
+    );
+    fireEvent.click(within(confirm).getByRole("button", { name: "Kiállítom" }));
+    await vi.waitFor(() =>
+      expect(api.issueInvoice).toHaveBeenCalledWith("token", "order_38", {
+        ...CONFIRMED,
+        fingerprint: "b".repeat(64),
+        send: false,
+        paymentMethod: "Bankkártya",
+      }),
+    );
+  });
+
   it("a refused issue keeps the reason in the card", async () => {
     api.detail.mockResolvedValue(detail);
     api.issueInvoice.mockRejectedValue(

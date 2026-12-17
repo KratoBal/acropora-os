@@ -376,11 +376,17 @@ export const webshopOrdersApi = {
    * A SZÁMLA MEGERŐSÍTŐ ABLAKÁNAK ADATAI (kártya 7ba97e0d, S2): a rendelés
    * számla-vázlata, ahogy a kiállítás építené (elmentve), és az összesítője.
    */
-  invoiceSummary(token: string, id: string) {
+  invoiceSummary(token: string, id: string, paymentMethod?: string | null) {
     return apiRequest<WebshopInvoiceSummary>(
       `/webshop-orders/${encodeURIComponent(id)}/invoice/summary`,
       token,
-      { method: "POST" },
+      paymentMethod
+        ? {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ paymentMethod }),
+          }
+        : { method: "POST" },
     );
   },
   /**
