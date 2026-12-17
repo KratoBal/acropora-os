@@ -241,6 +241,8 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "WEBSHOP_COMPLAINT_PULL_ENABLED",
   "WEBSHOP_COMPLAINT_PULL_INTERVAL_MINUTES",
   "WEBSHOP_COMPLAINT_PULL_STARTUP_DELAY_MINUTES",
+  // the test OS's stub tracking-number notice switch (card cdb171a9, nautilus B6): exactly "true" lets a stub parcel number send the mail, a boolean, not a secret
+  "WEBSHOP_PARCEL_NOTICE_STUB",
   // the webshop withdrawal pull (V0.3): the same four kinds of name: a switch, two minute counts and a user id
   "WEBSHOP_WITHDRAWAL_ASSIGNEE_ID",
   "WEBSHOP_WITHDRAWAL_PULL_ENABLED",
