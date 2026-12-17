@@ -58,6 +58,18 @@ export interface InventoryCountLineDetail {
   /** Who wrote the count last, and when (ISO); null before the first count. Missing in an older API's answer. */
   countedByName?: string | null;
   countedAt?: string | null;
+  /**
+   * A line added during the count (stock-take review point 18): who added it, and when (ISO); its expectedQty is the stock at that
+   * moment, not at the start. Null on the lines made at the start. Missing in an older API's answer.
+   */
+  addedByName?: string | null;
+  addedAt?: string | null;
+}
+
+/** GET/POST /inventory/counts/:id/missing-lines (stock-take review point 18). */
+export interface InventoryCountMissingLines {
+  /** GET: how many countable variants the count has no line for; POST: how many it added now. */
+  count: number;
 }
 
 export interface InventoryCountDetail {

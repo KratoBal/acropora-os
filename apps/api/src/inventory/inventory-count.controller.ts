@@ -109,6 +109,23 @@ export class InventoryCountController {
     return this.counts.addLineBarcode(id, lineId, dto.code, user.id);
   }
 
+  /** read only: how many countable variants the count has no line for (stock-take review point 18) */
+  @Get(":id/missing-lines")
+  @RequirePermissions(PERMISSIONS.INVENTORY_VIEW)
+  missingLines(@Param("id") id: string) {
+    return this.counts.missingLineCount(id);
+  }
+
+  /** adds them, with the stock now and the user; only on the button's click (acrobot 75670) */
+  @Post(":id/missing-lines")
+  @RequirePermissions(PERMISSIONS.INVENTORY_MANAGE)
+  addMissingLines(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.counts.addMissingLines(id, user.id);
+  }
+
   @Post(":id/apply")
   @RequirePermissions(PERMISSIONS.INVENTORY_MANAGE)
   apply(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {

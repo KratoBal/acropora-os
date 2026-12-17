@@ -183,6 +183,31 @@ export class InventoryCountService {
     return this.requireCount(id);
   }
 
+  /** How many countable variants the open count has no line for (stock-take review point 18); read only. */
+  async missingLineCount(id: string): Promise<{ count: number }> {
+    const current = await this.requireCount(id);
+    if (current.status === "CORRECTED") return { count: 0 };
+    return { count: await this.counts.missingLineCount(id) };
+  }
+
+  /**
+   * Adds the variants the open count has no line for, with their stock now and who added them when (stock-take review point 18,
+   * acrobot 75670). Only on the button's click; a second click adds only what is still missing.
+   */
+  async addMissingLines(
+    id: string,
+    actorUserId: string,
+  ): Promise<{ count: number; detail: InventoryCountDetail }> {
+    const current = await this.requireCount(id);
+    if (current.status === "CORRECTED") {
+      throw new ConflictException(
+        "A leltár már le lett zárva, új tétel nem vehető fel.",
+      );
+    }
+    const count = await this.counts.addMissingLines(id, actorUserId);
+    return { count, detail: await this.requireCount(id) };
+  }
+
   async updateLineCount(
     id: string,
     lineId: string,

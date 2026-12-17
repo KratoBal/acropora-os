@@ -440,5 +440,58 @@ describe(
       });
       assert.equal(line.expectedQty.toNumber(), 9);
     });
+
+    /*
+      A LELTÁR KÖZBEN FELVETT TERMÉK (leltár-átnézés 18. pont, acrobot 75670). MI PIROSÍT: a később felvett termék nem kerül be;
+      a kiinduló készlet nem a felvételkori; a sor nem mondja meg, ki és mikor vette fel; a második kattintás duplikál; az
+      indításkori sorok is felvettnek látszanak; a lezárt leltárba is felvehető.
+    */
+    it("adds a product created during the count with its stock at that moment, marked, once; not on a closed count", async () => {
+      const id = await startedCount();
+      const later = await product("LATER", 4);
+      const before = Date.now();
+      assert.ok((await service.missingLineCount(id)).count >= 1);
+      // the stock moved after the product was created: the line takes the stock at the click
+      await prisma.stockItem.updateMany({
+        where: { variantId: later.id },
+        data: { onHand: 6 },
+      });
+      const first = await service.addMissingLines(id, userId);
+      assert.ok(first.count >= 1);
+      const added = await prisma.inventoryCountLine.findFirstOrThrow({
+        where: { inventoryCountId: id, variantId: later.id },
+        select: { expectedQty: true, addedById: true, addedAt: true },
+      });
+      assert.equal(added.expectedQty.toNumber(), 6);
+      assert.equal(added.addedById, userId);
+      assert.ok(added.addedAt && added.addedAt.getTime() >= before - 1000);
+      assert.equal(
+        first.detail.lines.find((line) => line.sku === later.sku)?.addedByName,
+        `${PREFIX} aktor`,
+      );
+      // a line made at the start is not marked as added
+      const original = await prisma.inventoryCountLine.findFirstOrThrow({
+        where: { inventoryCountId: id, variantId: positive.id },
+        select: { addedAt: true },
+      });
+      assert.equal(original.addedAt, null);
+
+      // a second click adds nothing, and there is one line for the product
+      assert.equal((await service.addMissingLines(id, userId)).count, 0);
+      assert.equal((await service.missingLineCount(id)).count, 0);
+      assert.equal(
+        await prisma.inventoryCountLine.count({
+          where: { inventoryCountId: id, variantId: later.id },
+        }),
+        1,
+      );
+
+      await upload(id, {});
+      await service.applyCorrection(id, userId);
+      await assert.rejects(
+        service.addMissingLines(id, userId),
+        (error: unknown) => error instanceof ConflictException,
+      );
+    });
   },
 );

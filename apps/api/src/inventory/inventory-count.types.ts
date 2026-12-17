@@ -31,6 +31,8 @@ export interface InventoryCountWithRelations {
     syncError: string | null;
     countedAt: Date | null;
     countedBy: { displayName: string } | null;
+    addedAt: Date | null;
+    addedBy: { displayName: string } | null;
     variant: {
       sku: string;
       product: { name: string };
@@ -75,6 +77,8 @@ function toLineDetail(
     barcodes: line.variant.barcodes.map((barcode) => barcode.code),
     countedByName: line.countedBy?.displayName ?? null,
     countedAt: line.countedAt?.toISOString() ?? null,
+    addedByName: line.addedBy?.displayName ?? null,
+    addedAt: line.addedAt?.toISOString() ?? null,
   };
 }
 

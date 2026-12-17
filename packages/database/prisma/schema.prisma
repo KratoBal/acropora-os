@@ -1083,6 +1083,7 @@ model User {
   stockMovements                      StockMovement[]
   startedInventoryCounts              InventoryCount[]
   countedInventoryCountLines          InventoryCountLine[]                @relation("InventoryCountLineCountedBy")
+  addedInventoryCountLines            InventoryCountLine[]                @relation("InventoryCountLineAddedBy")
   posSales                            SalesOrder[]
   createdPurchaseInvoices             PurchaseInvoice[]
   unasCredentialsUpdated              UnasConnectionSetting[]             @relation("UnasCredentialUpdatedBy")
@@ -3179,10 +3180,15 @@ model InventoryCountLine {
   /// Ki és mikor írta be a számolt mennyiséget utoljára (a felületen vagy egy lap feltöltésével; leltár-átnézés 7. pont).
   countedById      String?
   countedAt        DateTime?
+  /// Leltár közben felvett tétel (leltár-átnézés 18. pont): ki és mikor vette fel; az `expectedQty` ilyenkor a felvételkori
+  /// készlet, nem az indításkori. NULL az indításkor létrejött tételeken.
+  addedById        String?
+  addedAt          DateTime?
 
   inventoryCount InventoryCount @relation(fields: [inventoryCountId], references: [id], onDelete: Cascade)
   variant        ProductVariant @relation(fields: [variantId], references: [id])
   countedBy      User?          @relation("InventoryCountLineCountedBy", fields: [countedById], references: [id], onDelete: SetNull)
+  addedBy        User?          @relation("InventoryCountLineAddedBy", fields: [addedById], references: [id], onDelete: SetNull)
 
   @@unique([inventoryCountId, variantId])
   @@index([inventoryCountId])

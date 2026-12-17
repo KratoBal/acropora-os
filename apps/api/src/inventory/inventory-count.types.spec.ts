@@ -20,6 +20,8 @@ function line(
     syncError: null,
     countedAt: null,
     countedBy: null,
+    addedAt: null,
+    addedBy: null,
     variant: { sku, product: { name: `Termék ${sku}` }, barcodes: [] },
   };
 }

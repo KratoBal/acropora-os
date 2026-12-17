@@ -2,6 +2,7 @@ import type {
   InventoryCountApplyResult,
   InventoryCountDetail,
   InventoryCountListResponse,
+  InventoryCountMissingLines,
   InventoryCountSortField,
   InventoryCountUploadResult,
   StockItemReconciliationPage,
@@ -120,6 +121,21 @@ export const inventoryApi = {
         body: JSON.stringify({ code }),
       },
     );
+  },
+  /** How many countable variants the count has no line for (stock-take review point 18); read only. */
+  missingLines(token: string, id: string) {
+    return apiRequest<InventoryCountMissingLines>(
+      `/inventory/counts/${encodeURIComponent(id)}/missing-lines`,
+      token,
+    );
+  },
+  /** Adds them, with the stock now and the user; the button's click only (acrobot 75670). */
+  addMissingLines(token: string, id: string) {
+    return apiRequest<
+      InventoryCountMissingLines & { detail: InventoryCountDetail }
+    >(`/inventory/counts/${encodeURIComponent(id)}/missing-lines`, token, {
+      method: "POST",
+    });
   },
   apply(token: string, id: string) {
     return apiRequest<InventoryCountApplyResult>(

@@ -1108,6 +1108,7 @@ export type {
   InventoryCountLineSyncStatus,
   InventoryCountListItem,
   InventoryCountListResponse,
+  InventoryCountMissingLines,
   InventoryCountSortField,
   InventoryCountStatus,
   InventoryCountUploadResult,

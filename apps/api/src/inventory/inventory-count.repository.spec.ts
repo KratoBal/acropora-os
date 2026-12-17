@@ -29,6 +29,9 @@ interface FakeLine {
   /// the line's counter (stock-take review point 7); the real include always returns both
   countedAt: Date | null;
   countedBy: { displayName: string } | null;
+  /// a line added during the count (stock-take review point 18); the real include always returns both
+  addedAt: Date | null;
+  addedBy: { displayName: string } | null;
   variant: {
     sku: string;
     unit: string;
@@ -225,6 +228,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
       syncError: null,
       countedAt: null,
       countedBy: null,
+      addedAt: null,
+      addedBy: null,
       variant: {
         sku: "sku-1",
         unit: "db",
@@ -274,6 +279,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
       syncError: null,
       countedAt: null,
       countedBy: null,
+      addedAt: null,
+      addedBy: null,
       variant: {
         sku: "BUNDLE-1",
         unit: "db",
@@ -304,6 +311,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
       syncError: null,
       countedAt: null,
       countedBy: null,
+      addedAt: null,
+      addedBy: null,
       variant: {
         sku: "LOCAL-1",
         unit: "db",
@@ -335,6 +344,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
       syncError: null,
       countedAt: null,
       countedBy: null,
+      addedAt: null,
+      addedBy: null,
       variant: {
         sku: "sku-1",
         unit: "db",
@@ -380,6 +391,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
       syncError: null,
       countedAt: null,
       countedBy: null,
+      addedAt: null,
+      addedBy: null,
       variant: {
         sku: "AI-PFAN",
         unit: "db",
@@ -425,6 +438,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
       syncError: null,
       countedAt: null,
       countedBy: null,
+      addedAt: null,
+      addedBy: null,
       variant: {
         sku: "AI-PFAN",
         unit: "db",
@@ -462,6 +477,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
       syncError: null,
       countedAt: null,
       countedBy: null,
+      addedAt: null,
+      addedBy: null,
       variant: {
         sku: "sku-1",
         unit: "db",
@@ -496,6 +513,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
         syncError: null,
         countedAt: null,
         countedBy: null,
+        addedAt: null,
+        addedBy: null,
         variant: {
           sku: "sku-1",
           unit: "db",
@@ -517,6 +536,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
         syncError: null,
         countedAt: null,
         countedBy: null,
+        addedAt: null,
+        addedBy: null,
         variant: {
           sku: "sku-2",
           unit: "db",
@@ -556,6 +577,8 @@ describe("InventoryCountRepository.applyCorrection", () => {
       syncError: null,
       countedAt: null,
       countedBy: null,
+      addedAt: null,
+      addedBy: null,
       variant: {
         sku: "sku-1",
         unit: "db",
