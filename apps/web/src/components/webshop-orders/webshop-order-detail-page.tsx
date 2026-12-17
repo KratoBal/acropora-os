@@ -47,6 +47,7 @@ import {
   type WebshopInvoiceSummary,
   type WebshopProformaAdvance,
   type WebshopProformaSummary,
+  WEBSHOP_INVOICE_BUYER_MISMATCH_PREFIX,
 } from "@acropora/types";
 import Link from "next/link";
 import {
@@ -517,6 +518,9 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     setInvoiceMail(result.mail);
     setNow(Date.now());
   };
+  const syncInvoiceBuyer = async () => {
+    await webshopOrdersApi.syncInvoiceBuyer(token, id);
+  };
   const invoiceSummary = (paymentMethod?: string | null) =>
     paymentMethod
       ? webshopOrdersApi.invoiceSummary(token, id, paymentMethod)
@@ -778,6 +782,7 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           onIssueInvoice={issueInvoice}
           invoiceMail={invoiceMail}
           onInvoiceSummary={invoiceSummary}
+          onSyncBuyer={syncInvoiceBuyer}
           onIssueAdvanceInvoice={issueAdvanceInvoice}
           onAdvanceInvoiceSummary={advanceInvoiceSummary}
           onIssueFinalInvoice={issueFinalInvoice}
@@ -828,6 +833,7 @@ function InvoiceCard({
   onIssue,
   mail,
   onSummary,
+  onSyncBuyer,
   onIssueAdvance,
   onAdvanceSummary,
   onIssueFinal,
@@ -842,6 +848,8 @@ function InvoiceCard({
   onIssue: (confirmation: WebshopInvoiceConfirmation) => Promise<void>;
   /** The pay-at-store order's payment method pick (Készpénz or Bankkártya) asks for the summary with it. */
   onSummary: (paymentMethod?: string | null) => Promise<WebshopInvoiceSummary>;
+  /** "Partner frissítése a rendelés adataival" (75969): the partner takes the order's billing data; the window then asks again. */
+  onSyncBuyer: () => Promise<void>;
   /** The advance invoice of an advance transfer (card d31a66a3, S2): the same window, its own draft. */
   onIssueAdvance: (confirmation: WebshopInvoiceConfirmation) => Promise<void>;
   onAdvanceSummary: () => Promise<WebshopInvoiceSummary>;
@@ -864,6 +872,7 @@ function InvoiceCard({
     szállítólevél nem számla: annál a régi megerősítés marad.
   */
   const [summary, setSummary] = useState<WebshopInvoiceSummary | null>(null);
+  const [syncingBuyer, setSyncingBuyer] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [send, setSend] = useState(false);
   // the invoice's payment method pick, when the summary offers one (a pay-at-store order); null: the order's own
@@ -880,6 +889,23 @@ function InvoiceCard({
           ? cause.message
           : "A számla adatai nem tölthetők be.",
       );
+    }
+  };
+  // "Partner frissítése a rendelés adataival" (75969): the partner takes the order's billing data, then the window asks again
+  const syncBuyer = async () => {
+    setSyncingBuyer(true);
+    try {
+      await onSyncBuyer();
+      setSummaryError(null);
+      setSummary(await onSummary(paymentMethod));
+    } catch (cause) {
+      setSummaryError(
+        cause instanceof Error
+          ? cause.message
+          : "A partner frissítése nem sikerült.",
+      );
+    } finally {
+      setSyncingBuyer(false);
     }
   };
   const openInvoiceConfirm = async (
@@ -1104,6 +1130,21 @@ function InvoiceCard({
         busy={busy}
         paymentMethodChoices={
           confirming === "invoice" ? summary?.paymentMethodChoices : null
+        }
+        customerHref={
+          confirming === "invoice" && order.osCustomer
+            ? `/vevok?search=${encodeURIComponent(order.osCustomer.customerNumber)}`
+            : undefined
+        }
+        loadErrorAction={
+          confirming === "invoice" &&
+          summaryError?.startsWith(WEBSHOP_INVOICE_BUYER_MISMATCH_PREFIX)
+            ? {
+                label: "Partner frissítése a rendelés adataival",
+                onClick: () => void syncBuyer(),
+                busy: syncingBuyer,
+              }
+            : undefined
         }
         onPaymentMethodChange={(method) => void pickPaymentMethod(method)}
         onConfirm={(confirmation, sendIt) =>
@@ -2775,6 +2816,7 @@ function OrderBody({
   onIssueInvoice,
   invoiceMail,
   onInvoiceSummary,
+  onSyncBuyer,
   onIssueAdvanceInvoice,
   onIssueFinalInvoice,
   onFinalInvoiceSummary,
@@ -2831,7 +2873,11 @@ function OrderBody({
   onResendStatusMail: () => Promise<void>;
   onIssueInvoice: (confirmation: WebshopInvoiceConfirmation) => Promise<void>;
   invoiceMail: WebshopInvoiceIssueResult<WebshopOrderDetail>["mail"];
-  onInvoiceSummary: () => Promise<WebshopInvoiceSummary>;
+  onInvoiceSummary: (
+    paymentMethod?: string | null,
+  ) => Promise<WebshopInvoiceSummary>;
+  /** "Partner frissítése a rendelés adataival" (75969). */
+  onSyncBuyer: () => Promise<void>;
   onIssueAdvanceInvoice: (
     confirmation: WebshopInvoiceConfirmation,
   ) => Promise<void>;
@@ -3490,6 +3536,7 @@ function OrderBody({
             onIssue={onIssueInvoice}
             mail={invoiceMail}
             onSummary={onInvoiceSummary}
+            onSyncBuyer={onSyncBuyer}
             onIssueAdvance={onIssueAdvanceInvoice}
             onIssueFinal={onIssueFinalInvoice}
             onFinalSummary={onFinalInvoiceSummary}

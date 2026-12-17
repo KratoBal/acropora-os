@@ -16,6 +16,7 @@ import {
   type BillingDocumentLineInput,
   type WebshopOrderStatus,
   type WebshopProformaAdvance,
+  WEBSHOP_INVOICE_BUYER_MISMATCH_PREFIX,
 } from "@acropora/types";
 
 import {
@@ -918,6 +919,62 @@ const taxComparable = (value: string | null | undefined) =>
  * számlázási cím eltér, a számla nem készül el, és a mondat megnevezi az
  * eltérést. A partnert a kezelő javítja; magától nem írjuk át.
  */
+/**
+ * AZ ÜRES PARTNER-MEZŐ HIÁNYZÓ ADAT, NEM ELTÉRÉS (Balázs 2026-12-17 10:51 UTC, acrobot 75969): egy webshop-rendeléshez kötött
+ * partner, akinek nincs címe (vagy csak üres címsora van), a kiállítást eddig eltérésként tiltotta ("cím: „, ” helyett …"). Ilyenkor a
+ * rendelés számlázási címe és adószáma csendben a partnerre kerül; ami a partneren már áll, azt ez nem írja felül (az valódi eltérés,
+ * azt a "Partner frissítése a rendelés adataival" gomb dönti el). A név nem: a partnernek mindig van neve, és egy cégnév rá-írása a
+ * partner kilétét változtatná meg. `null`: nincs mit kitölteni.
+ */
+export function missingBuyerFill(
+  order: MedusaOrderDetailRow,
+  buyer: {
+    taxNumber: string | null;
+    postalCode: string | null;
+    city: string | null;
+    line: string | null;
+  },
+): {
+  address?: {
+    name?: string;
+    country: string;
+    postalCode: string;
+    city: string;
+    line1: string;
+    line2?: string;
+  };
+  taxNumber?: string;
+} | null {
+  const wanted = newCustomerOf(order);
+  if (!wanted.ok) return null;
+  const empty = (value: string | null | undefined) => !value?.trim();
+  const fill: {
+    address?: {
+      name?: string;
+      country: string;
+      postalCode: string;
+      city: string;
+      line1: string;
+      line2?: string;
+    };
+    taxNumber?: string;
+  } = {};
+  if (empty(buyer.postalCode) && empty(buyer.city) && empty(buyer.line)) {
+    const {
+      type: _type,
+      isDefault: _isDefault,
+      ...address
+    } = wanted.customer.addresses[0]!;
+    fill.address = address;
+  }
+  if (empty(buyer.taxNumber) && wanted.customer.taxNumber)
+    fill.taxNumber = wanted.customer.taxNumber;
+  return fill.address || fill.taxNumber ? fill : null;
+}
+
+/** A partner hibaüzenetének eleje, amiről a felület a "Partner frissítése a rendelés adataival" gombot kínálja. */
+const BUYER_MISMATCH_PREFIX = WEBSHOP_INVOICE_BUYER_MISMATCH_PREFIX;
+
 export function buyerMismatch(
   order: MedusaOrderDetailRow,
   buyer: {
@@ -950,7 +1007,7 @@ export function buyerMismatch(
       `cím: „${[buyer.postalCode, buyer.city].filter(Boolean).join(" ")}, ${buyer.line ?? ""}” helyett „${address.postalCode} ${address.city}, ${line}”`,
     );
   return differences.length
-    ? `Az OS-partner adatai eltérnek a rendelés számlázási adataitól (${differences.join("; ")}). Javítsd a partnert, és utána állítsd ki a számlát.`
+    ? `${BUYER_MISMATCH_PREFIX} (${differences.join("; ")}). Javítsd a partnert, vagy frissítsd a rendelés adataival, és utána állítsd ki a számlát.`
     : null;
 }
 

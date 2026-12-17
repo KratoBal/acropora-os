@@ -102,6 +102,8 @@ function setup(
     /** A rendelés (alapból a magánszemélyes ORDER). */
     orderOverride?: MedusaOrderDetailRow;
     buyer?: typeof SAME_BUYER;
+    /** The partner after the silent fill of its empty fields (75969); absent: the same `buyer`. */
+    buyerAfterFill?: typeof SAME_BUYER;
     /** A rendelés fizetési munkamenetének szolgáltatója (függő fizetés). */
     provider?: string;
     /** The summary's send address (card 7ba97e0d, S2); null: the partner has none. */
@@ -141,6 +143,7 @@ function setup(
   } = {},
 ) {
   const calls: string[] = [];
+  let filled = false;
   const orders = {
     source: async () => {
       calls.push("source");
@@ -233,7 +236,36 @@ function setup(
       calls.push(`link ${customerId} ${key}`);
       return customerId;
     },
-    customerBuyer: async () => over.buyer ?? SAME_BUYER,
+    customerBuyer: async () =>
+      filled && over.buyerAfterFill
+        ? over.buyerAfterFill
+        : (over.buyer ?? SAME_BUYER),
+    fillCustomerBuyer: async (
+      customerId: string,
+      fill: {
+        address?: { postalCode: string; city: string; line1: string };
+        taxNumber?: string;
+      },
+    ) => {
+      filled = true;
+      calls.push(
+        `fill ${customerId}${fill.address ? ` cim ${fill.address.postalCode} ${fill.address.city} ${fill.address.line1}` : ""}${fill.taxNumber ? ` adoszam ${fill.taxNumber}` : ""}`,
+      );
+    },
+    syncCustomerBuyer: async (
+      customerId: string,
+      wanted: {
+        type: string;
+        displayName: string;
+        companyName?: string;
+        taxNumber?: string;
+        address: { postalCode: string; line1: string };
+      },
+    ) => {
+      calls.push(
+        `sync ${customerId} ${wanted.type} ${wanted.companyName ?? wanted.displayName} ${wanted.taxNumber ?? "-"} ${wanted.address.postalCode} ${wanted.address.line1}`,
+      );
+    },
     transferReceipts: async (ids: string[]) => {
       calls.push("transferReceipts");
       return new Map(
@@ -773,6 +805,116 @@ describe("WebshopOrderInvoiceService", () => {
     },
   });
 
+  /*
+    AZ ÜRES PARTNER-MEZŐ HIÁNYZÓ ADAT, NEM ELTÉRÉS (Balázs 2026-12-17, acrobot 75969-75971; a teszt #210-es rendelése: a kulcs egy cím
+    nélküli "Acropora Kft." partnerhez kötötte). MI PIROSÍT: az üres cím vagy adószám eltérésként tiltja a kiállítást; a kitöltés egy
+    meglévő, más értéket felülír; egy céges rendelés a kulcs szerinti MAGÁN-partnerre megy, ha annak más (vagy nincs) adószáma; a
+    "Partner frissítése" nem a rendelés adatait írja a kiállítás partnerére.
+  */
+  it("a partner without an address and tax number: both filled from the order, the invoice goes on", async () => {
+    const { calls, service } = setup({
+      orderOverride: COMPANY_ORDER("15509246-2-41"),
+      linked: "cust_acropora",
+      byTax: [
+        {
+          id: "cust_acropora",
+          displayName: "Fővárosi Állat- és Növénykert",
+          linked: true,
+        },
+      ],
+      buyer: {
+        name: "Fővárosi Állat- és Növénykert",
+        taxNumber: null,
+        postalCode: null,
+        city: null,
+        line: null,
+      } as never,
+      buyerAfterFill: {
+        ...SAME_BUYER,
+        name: "Fővárosi Állat- és Növénykert",
+        taxNumber: "15509246-2-41",
+      },
+    });
+    await service.issue("order_38", USER, NOW);
+    assert.ok(
+      calls.includes(
+        "fill cust_acropora cim 1117 Budapest Fehérvári út 24. adoszam 15509246-2-41",
+      ),
+      calls.join(" | "),
+    );
+    assert.ok(
+      calls.some(
+        (c) => c.startsWith("create draft") && c.includes("for cust_acropora"),
+      ),
+    );
+  });
+
+  it("a partner with an OTHER address: nothing overwritten, the mismatch stays (409)", async () => {
+    const { calls, service } = setup({
+      buyer: {
+        ...SAME_BUYER,
+        postalCode: "1106",
+        city: "Budapest",
+        line: "Pesti Gábor utca 35",
+      },
+    });
+    await assert.rejects(service.invoiceSummary("order_38", USER, NOW), {
+      status: 409,
+      message: /Az OS-partner adatai eltérnek a rendelés számlázási adataitól/,
+    });
+    assert.equal(
+      calls.some((c) => c.startsWith("fill")),
+      false,
+    );
+  });
+
+  it("a company order whose key holds a partner with another tax number: the tax number decides, the key is not relinked", async () => {
+    const { calls, service } = setup({
+      orderOverride: COMPANY_ORDER("15509246-2-41"),
+      linked: "cust_privat",
+      byTax: [
+        {
+          id: "cust_fank",
+          displayName: "Fővárosi Állat- és Növénykert",
+          linked: false,
+        },
+      ],
+      buyer: {
+        ...SAME_BUYER,
+        name: "Fővárosi Állat- és Növénykert",
+        taxNumber: "15509246-2-41",
+      },
+    });
+    await service.issue("order_38", USER, NOW);
+    assert.ok(
+      calls.some(
+        (c) => c.startsWith("create draft") && c.includes("for cust_fank"),
+      ),
+      calls.join(" | "),
+    );
+    assert.equal(
+      calls.some((c) => c.startsWith("link ")),
+      false,
+    );
+  });
+
+  it("Partner frissítése a rendelés adataival: the issue's partner takes the order's name, tax number and billing address", async () => {
+    const { calls, service } = setup({
+      orderOverride: COMPANY_ORDER("15509246-2-41"),
+      linked: "cust_fank",
+      byTax: [{ id: "cust_fank", displayName: "Régi név", linked: true }],
+    });
+    assert.deepEqual(await service.syncBuyer("order_38", USER), {
+      customerId: "cust_fank",
+    });
+    assert.ok(
+      calls.includes(
+        "sync cust_fank COMPANY Fővárosi Állat- és Növénykert 15509246-2-41 1117 Fehérvári út 24.",
+      ),
+      calls.join(" | "),
+    );
+  });
+
   it("an Állatkert-shaped order: a different e-mail, the SAME tax number: the existing customer row, no new one", async () => {
     const { calls, service } = setup({
       orderOverride: COMPANY_ORDER("15509246-2-41"),
@@ -1010,10 +1152,19 @@ describe("WebshopOrderInvoiceService", () => {
     assert.ok(calls.includes("link cust_emese guest:emese@example.hu"));
   });
 
-  it("an already linked order key still wins over everything: no tax lookup, no e-mail lookup", async () => {
+  // narrowed on 2026-12-17 (75970, 1b): the linked key wins when its partner has the order's tax number; no e-mail lookup, no new
+  // partner, no relink. Before, it won over everything, also with another (or no) tax number.
+  it("an already linked order key wins when its partner carries the order's tax number: no e-mail lookup, no new partner", async () => {
     const { calls, service } = setup({
       orderOverride: COMPANY_ORDER("15509246-2-41"),
       linked: "cust_7",
+      byTax: [
+        {
+          id: "cust_7",
+          displayName: "Fővárosi Állat- és Növénykert",
+          linked: true,
+        },
+      ],
       buyer: {
         ...SAME_BUYER,
         name: "Fővárosi Állat- és Növénykert",
@@ -1021,9 +1172,17 @@ describe("WebshopOrderInvoiceService", () => {
       },
     });
     await service.issue("order_38", USER, NOW);
+    assert.equal(calls.includes("customersByEmail"), false);
     assert.equal(
-      calls.some((c) => c.startsWith("customersBy")),
+      calls.some(
+        (c) => c.startsWith("link ") || c.startsWith("create customer"),
+      ),
       false,
+    );
+    assert.ok(
+      calls.some(
+        (c) => c.startsWith("create draft") && c.includes("for cust_7"),
+      ),
     );
   });
 
