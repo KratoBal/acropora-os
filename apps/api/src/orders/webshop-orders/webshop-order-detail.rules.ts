@@ -28,6 +28,7 @@ import {
 } from "./webshop-order-address.rules.js";
 import { cardPaymentOf } from "./webshop-order-card-payment.rules.js";
 import { lineEditRefusal } from "./webshop-order-lines.rules.js";
+import { shippingGateMissing } from "./webshop-order-shipping-gate.rules.js";
 import { orderCreditsOf } from "./webshop-order-credits.rules.js";
 import {
   isStorePickupMethod,
@@ -557,6 +558,31 @@ export function balanceDueOf(
   return due.greaterThan(0) ? due.toFixed(4) : null;
 }
 
+/**
+ * A „STÁTUSZ MÓDOSÍTÁSA” LISTA (Balázs, 2026-12-17 21:04 UTC: „ha kiállítom a számlát és megcsinálom a csomagot, akkor lehetne
+ * egyből választani a kiszállítást”). A webshop táblája Visszaigazolva állapotból is engedi a Kiszállítást (commerce #1158), de a
+ * lista CSAK akkor kínálja, ha a kiszállítás kapuja már teljesül (kiállított számla ÉS csomagszámos csomag), és a rendelés nem
+ * bolti átvétel. Másképp a Készletezés alatt marad a következő lépés, ahogy eddig: a kapu felülbírálása és a személyes kiszállítás
+ * onnan választható, nem a Visszaigazolva állapotból. A szerver a lépést ettől függetlenül a kapuval őrzi (409, vagy naplózott
+ * felülbírálás); ez a szűrő csak azt dönti el, mit kínál a lista.
+ */
+export function offeredNextStatuses(
+  code: WebshopOrderStatus | null,
+  next: { status: WebshopOrderStatus; label: string }[],
+  storePickup: boolean,
+  facts: Pick<WebshopOrderFacts, "invoiceNumber" | "hasParcel">,
+): { status: WebshopOrderStatus; label: string }[] {
+  if (code !== "confirmed") return next;
+  const ready =
+    !storePickup &&
+    shippingGateMissing("out_for_delivery", {
+      storePickup: false,
+      invoiceNumber: facts.invoiceNumber,
+      hasParcel: facts.hasParcel,
+    }).length === 0;
+  return ready ? next : next.filter((n) => n.status !== "out_for_delivery");
+}
+
 export function toDetail(input: {
   order: MedusaOrderDetailRow;
   status: MedusaOrderBusinessStatus | null;
@@ -611,12 +637,17 @@ export function toDetail(input: {
       changedAt: status?.changed_at ?? null,
       stale: isStale(code, status?.changed_at ?? null, now, input.staleHours),
     },
-    nextStatuses: (status?.next_statuses ?? [])
-      .filter((next) => isStatus(next.status))
-      .map((next) => ({
-        status: next.status as WebshopOrderStatus,
-        label: next.label,
-      })),
+    nextStatuses: offeredNextStatuses(
+      code,
+      (status?.next_statuses ?? [])
+        .filter((next) => isStatus(next.status))
+        .map((next) => ({
+          status: next.status as WebshopOrderStatus,
+          label: next.label,
+        })),
+      shipping.storePickup,
+      facts,
+    ),
     customer: {
       name: delivery?.name ?? billing?.name ?? null,
       email: order.email ?? "",
