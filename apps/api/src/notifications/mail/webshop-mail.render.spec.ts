@@ -374,6 +374,126 @@ describe("renderWebshopMail", () => {
     assert.match(enClosed.text, /the hold on your card is released/);
   });
 
+  /*
+    THE PAYMENT MAILS (card cdb171a9; Balázs's UNAS texts 7 and 8, 2026-12-17). WHAT TURNS THIS RED: the success mail without the order's number
+    and the paid amount, or without Balázs's sentence; the failure mail without the retry link as a button (the customer would not know where to
+    pay again), or with a made-up amount; an English twin that is not English; any unfilled placeholder.
+  */
+  it("the payment succeeded mail says the order number and the amount paid, in both languages", () => {
+    const facts: WebshopMailFacts = {
+      template: "payment-succeeded",
+      customer_name: "Kiss Anna",
+      order_created_at: "2026-12-17T09:00:00.000Z",
+      order_view_url: "https://shop.example/hu/rendeles-megtekintese",
+      display_id: 38,
+      amount: 39400,
+    };
+    const hu = renderWebshopMail(template("WEBSHOP_PAYMENT_SUCCEEDED"), facts);
+    assert.equal(hu.ok, true);
+    if (!hu.ok) return;
+    assert.equal(hu.subject, "Sikeres fizetés (#38)");
+    assert.match(hu.text, /A fizetésed sikeresen lezárult!/);
+    assert.match(hu.text, /Rendelésszám: #38 · fizetett összeg: 39\s?400 Ft/);
+    assert.doesNotMatch(hu.html, /ACROPORABLOCK|\{\{/);
+    const en = renderWebshopMail(template("WEBSHOP_PAYMENT_SUCCEEDED_EN"), {
+      ...facts,
+      locale: "en",
+    });
+    assert.equal(en.ok, true);
+    if (!en.ok) return;
+    assert.equal(en.subject, "Payment successful (#38)");
+    assert.match(en.text, /Your payment is complete!/);
+    assert.match(en.text, /Order number: #38 · amount paid: 39\s?400 Ft/);
+  });
+
+  it("the payment failed mail carries the retry link as a button, in both languages", () => {
+    const facts: WebshopMailFacts = {
+      template: "payment-failed",
+      customer_name: "Kiss Anna",
+      order_created_at: null,
+      order_view_url: null,
+      retry_url: "https://shop.example/hu/cart",
+      amount: 39400,
+    };
+    const hu = renderWebshopMail(template("WEBSHOP_PAYMENT_FAILED"), facts);
+    assert.equal(hu.ok, true);
+    if (!hu.ok) return;
+    assert.equal(hu.subject, "Nem sikerült a fizetés, próbáld újra");
+    assert.match(hu.text, /Ne aggódj, a világ nem dől össze/);
+    assert.match(
+      hu.html,
+      /<a href="https:\/\/shop\.example\/hu\/cart"[^>]*>Fizetés újrapróbálása<\/a>/,
+    );
+    assert.doesNotMatch(hu.html, /ACROPORABLOCK|\{\{/);
+    const en = renderWebshopMail(template("WEBSHOP_PAYMENT_FAILED_EN"), {
+      ...facts,
+      locale: "en",
+    });
+    assert.equal(en.ok, true);
+    if (!en.ok) return;
+    assert.equal(
+      en.subject,
+      "The payment did not go through, please try again",
+    );
+    assert.match(en.html, />Try the payment again<\/a>/);
+  });
+
+  it("the payment mails' facts are checked: a bad amount or a link that is not a clean https address is refused", () => {
+    const common = {
+      customer_name: null,
+      order_created_at: null,
+      order_view_url: null,
+    };
+    for (const amount of [-1, 1.5, "100", null, undefined]) {
+      const parsed = parseWebshopMailFacts("payment-succeeded", {
+        ...common,
+        display_id: 1,
+        amount,
+      });
+      assert.equal(parsed.ok, false, String(amount));
+      if (!parsed.ok) assert.match(parsed.error, /facts\.amount/);
+    }
+    assert.equal(
+      parseWebshopMailFacts("payment-succeeded", {
+        ...common,
+        display_id: 1,
+        amount: 0,
+      }).ok,
+      true,
+    );
+    for (const retry_url of [
+      "http://shop.example/hu/cart",
+      "javascript:alert(1)",
+      'https://shop.example/x"y',
+      "",
+    ]) {
+      const parsed = parseWebshopMailFacts("payment-failed", {
+        ...common,
+        retry_url,
+        amount: 1000,
+      });
+      assert.equal(parsed.ok, false, retry_url);
+      if (!parsed.ok) assert.match(parsed.error, /facts\.retry_url/);
+    }
+    // the amount of a failed payment may be unknown (null), never a bad number
+    assert.equal(
+      parseWebshopMailFacts("payment-failed", {
+        ...common,
+        retry_url: "https://shop.example/hu/cart",
+        amount: null,
+      }).ok,
+      true,
+    );
+    assert.equal(
+      parseWebshopMailFacts("payment-failed", {
+        ...common,
+        retry_url: "https://shop.example/hu/cart",
+        amount: -3,
+      }).ok,
+      false,
+    );
+  });
+
   it("the password reset: the button sets the new password, the link's lifetime and that it works once are said, in both languages (card 7bfca4eb)", () => {
     const facts: WebshopMailFacts = {
       template: "password-reset",

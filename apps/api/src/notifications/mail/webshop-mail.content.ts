@@ -245,6 +245,20 @@ const RAW: Readonly<
       `<p><a href="{{elfelejtett_jelszo_link}}">Elfelejtett jelszó</a></p>`,
     ].join(""),
   },
+  WEBSHOP_PAYMENT_SUCCEEDED: {
+    subject: "Sikeres fizetés (#{{rendeles_szam}})",
+    bodyHtml: [
+      "<p>Gratulálok! A fizetésed sikeresen lezárult! A kedvenc termékeid hamarosan úton lesznek feléd! Mostantól nincs más dolgod, mint gyönyörködni az akváriumodban és lesni az értesítő emailt a csomagod érkezéséről. Köszönjük, hogy minket választottál!</p>",
+      `<p>Rendelésszám: #${v("rendeles_szam")} · fizetett összeg: ${v("fizetett_osszeg")}</p>`,
+    ].join(""),
+  },
+  WEBSHOP_PAYMENT_FAILED: {
+    subject: "Nem sikerült a fizetés, próbáld újra",
+    bodyHtml: [
+      "<p>Ne aggódj, a világ nem dől össze, csak egy kis technikai malőr történt! Lehet, hogy a kártyád épp szünetel vagy a rendszer egy pillanatra pihenőt tartott. Próbáld meg újra, hisz a kedvenc termékeid még mindig várnak rád!</p>",
+      `<p data-cta=""><a href="{{fizetes_ujra_link}}">Fizetés újrapróbálása</a></p>`,
+    ].join(""),
+  },
   WEBSHOP_PASSWORD_RESET: {
     subject: "Új jelszó beállítása",
     bodyHtml: [
@@ -479,6 +493,20 @@ const RAW_EN: typeof RAW = {
       `<p data-cta=""><a href="{{uj_bolt_link}}">The new webshop</a></p>`,
       '<p>At your first sign-in your old password works in the new webshop too, and we save it there: there is nothing else to do. If you do not remember it, ask for a new one on the "Forgot password" page:</p>',
       `<p><a href="{{elfelejtett_jelszo_link}}">Forgot password</a></p>`,
+    ].join(""),
+  },
+  WEBSHOP_PAYMENT_SUCCEEDED: {
+    subject: "Payment successful (#{{rendeles_szam}})",
+    bodyHtml: [
+      "<p>Congratulations! Your payment is complete! Your favourite products will be on their way to you soon. From now on all you have to do is enjoy your aquarium and watch for the e-mail about your parcel. Thank you for choosing us!</p>",
+      `<p>Order number: #${v("rendeles_szam")} · amount paid: ${v("fizetett_osszeg")}</p>`,
+    ].join(""),
+  },
+  WEBSHOP_PAYMENT_FAILED: {
+    subject: "The payment did not go through, please try again",
+    bodyHtml: [
+      "<p>Don't worry, the world is not ending, it was just a small technical hiccup! Maybe your card is on a break or the system took a moment's rest. Try again, your favourite products are still waiting for you!</p>",
+      `<p data-cta=""><a href="{{fizetes_ujra_link}}">Try the payment again</a></p>`,
     ].join(""),
   },
   WEBSHOP_PASSWORD_RESET: {
