@@ -2960,6 +2960,18 @@ export type {
   WebshopShippingSettings,
 } from "./webshop-shipping-settings.js";
 export {
+  parseWebshopMailEventInput,
+  toWebshopMailEvents,
+  WEBSHOP_MAIL_EVENT_SOURCE_LABELS,
+} from "./webshop-mail-events.js";
+export type {
+  WebshopMailEvent,
+  WebshopMailEventFromShop,
+  WebshopMailEventInputParse,
+  WebshopMailEventSource,
+  WebshopMailEvents,
+} from "./webshop-mail-events.js";
+export {
   parseWebshopPriceRulesInput,
   WEBSHOP_PRICE_RULE_SECTIONS,
   WEBSHOP_PRICE_RULES,

@@ -25,6 +25,7 @@ import { BrandsModule } from "./brands/brands.module.js";
 import { HomepageContentModule } from "./homepage-content/homepage-content.module.js";
 import { WebshopCouponsModule } from "./webshop-coupons/webshop-coupons.module.js";
 import { WebshopCustomerDiscountsModule } from "./webshop-customer-discounts/webshop-customer-discounts.module.js";
+import { WebshopMailEventsModule } from "./webshop-mail-events/webshop-mail-events.module.js";
 import { WebshopShippingSettingsModule } from "./webshop-shipping-settings/webshop-shipping-settings.module.js";
 import { WebshopPriceRulesModule } from "./webshop-price-rules/webshop-price-rules.module.js";
 import { AiGlossaryModule } from "./ai-glossary/ai-glossary.module.js";
@@ -137,6 +138,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
     WebshopCouponsModule,
     WebshopCustomerDiscountsModule,
     WebshopShippingSettingsModule,
+    WebshopMailEventsModule,
     WebshopPriceRulesModule,
     WebshopCustomerTextsModule,
     AiGlossaryModule,
