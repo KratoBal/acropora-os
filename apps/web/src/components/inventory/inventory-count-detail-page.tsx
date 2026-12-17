@@ -592,6 +592,12 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   // os-leltar-s4: the scanner, the line it jumped to, an unknown code waiting for its line, and the barcodes typed on lines
   const [scanValue, setScanValue] = useState("");
   const [focusLineId, setFocusLineId] = useState<string | null>(null);
+  /*
+    EGY BEOLVASÁS, EGY FÓKUSZ-KÉRÉS (a teszten mérve 2026-12-17): ugyanazt a tételt kétszer egymás után beolvasva a `focusLineId` nem
+    változott, a fókusz-effekt nem futott le, és a fókusz a szkenner mezőjében maradt, tehát a következő szám oda került. Minden
+    ugrás új kérést ad.
+  */
+  const [focusRequest, setFocusRequest] = useState(0);
   const [pendingCode, setPendingCode] = useState<string | null>(null);
   const [barcodeDrafts, setBarcodeDrafts] = useState<Record<string, string>>(
     {},
@@ -655,7 +661,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       input.focus();
       input.select();
     }
-  }, [focusLineId, linePage, detail]);
+  }, [focusLineId, focusRequest, linePage, detail]);
 
   if (!canView) {
     return (
@@ -770,6 +776,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     setPendingOnly(false);
     setLinePage(pageOfLine(lines, lineId));
     setFocusLineId(lineId);
+    setFocusRequest((previous) => previous + 1);
   };
 
   const scan = (raw: string) => {
