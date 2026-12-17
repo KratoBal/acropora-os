@@ -1136,6 +1136,40 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
     ],
   },
   {
+    id: "WEBSHOP_ORDER_STOCKING",
+    group: "WEBSHOP",
+    name: "Rendelés készletezés alatt",
+    description:
+      "Amikor a rendelés Készletezés alatt státuszba kerül (az OS-ben a Vevő értesítése pipával).",
+    variables: [
+      "rendeles_szam",
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "szallitasi_mod",
+      "osszesen",
+      "fizetendo_doboz",
+      "rendeles_tetelek",
+    ],
+  },
+  {
+    id: "WEBSHOP_ORDER_CLOSED_UNSUCCESSFULLY",
+    group: "WEBSHOP",
+    name: "Rendelés sikertelenül lezárva",
+    description:
+      "Amikor a rendelés Sikertelenül lezárt rendelés státuszba kerül (az OS-ben a Vevő értesítése pipával).",
+    variables: [
+      "rendeles_szam",
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "szallitasi_mod",
+      "osszesen",
+      "fizetendo_doboz",
+      "rendeles_tetelek",
+    ],
+  },
+  {
     id: "WEBSHOP_ORDER_CLOSED",
     group: "WEBSHOP",
     name: "Rendelés lezárva",

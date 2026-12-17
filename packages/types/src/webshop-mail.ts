@@ -158,6 +158,9 @@ export const WEBSHOP_STATUS_TEMPLATES = [
   "order-status-out_for_delivery",
   "order-status-ready_for_pickup",
   "order-status-closed",
+  // card cdb171a9 (nautilus B2, B3; Balázs 2026-12-17: "a vásárlónál is bejelölt esetekben küldünk levelet"): the two statuses that had no mail
+  "order-status-stocking",
+  "order-status-closed_unsuccessfully",
 ] as const;
 
 /**
@@ -451,6 +454,8 @@ export const WEBSHOP_MAIL_KEYS = {
   "order-payment-reminder": "WEBSHOP_PAYMENT_REMINDER",
   "payment-refunded": "WEBSHOP_REFUND",
   "order-status-closed": "WEBSHOP_ORDER_CLOSED",
+  "order-status-stocking": "WEBSHOP_ORDER_STOCKING",
+  "order-status-closed_unsuccessfully": "WEBSHOP_ORDER_CLOSED_UNSUCCESSFULLY",
   "order-split": "WEBSHOP_ORDER_SPLIT",
   "problem-report-received": "WEBSHOP_PROBLEM_REPORT_RECEIVED",
   "withdrawal-received": "WEBSHOP_WITHDRAWAL_RECEIVED",
@@ -1064,7 +1069,9 @@ function templateContent(
     case "order-status-confirmed":
     case "order-status-out_for_delivery":
     case "order-status-ready_for_pickup":
-    case "order-status-closed": {
+    case "order-status-closed":
+    case "order-status-stocking":
+    case "order-status-closed_unsuccessfully": {
       const o = facts.order;
       const method = o.shipping.map((m) => m.name).filter(Boolean)[0] ?? "";
       const dueOnDelivery =
@@ -1496,6 +1503,16 @@ export const WEBSHOP_MAIL_SAMPLE_FACTS: Readonly<
   "order-status-closed": {
     ...SAMPLE_COMMON,
     template: "order-status-closed",
+    order: SAMPLE_ORDER,
+  },
+  "order-status-stocking": {
+    ...SAMPLE_COMMON,
+    template: "order-status-stocking",
+    order: SAMPLE_ORDER,
+  },
+  "order-status-closed_unsuccessfully": {
+    ...SAMPLE_COMMON,
+    template: "order-status-closed_unsuccessfully",
     order: SAMPLE_ORDER,
   },
   "order-shipped": {
@@ -1934,6 +1951,8 @@ function parseTemplateFacts(
     case "order-status-out_for_delivery":
     case "order-status-ready_for_pickup":
     case "order-status-closed":
+    case "order-status-stocking":
+    case "order-status-closed_unsuccessfully":
       return { template, order: order(f.order, "facts.order") };
     case "order-shipped": {
       const s = obj(f.shipped, "facts.shipped");

@@ -296,6 +296,85 @@ describe("renderWebshopMail", () => {
   });
 
   /*
+    THE TWO STATUSES THAT HAD NO MAIL (card cdb171a9; nautilus B2, B3; Balázs 2026-12-17: "a vásárlónál is bejelölt esetekben küldünk levelet"). WHAT TURNS
+    THIS RED: the stocking mail without Balázs's sentence (typo included: it is on his list, nobody fixes it silently); the unsuccessful close saying
+    "one step closer" (untrue for a closed order); either without the order's items; an English twin that is not English.
+  */
+  it("the stocking and the unsuccessful close mails carry the order, in both languages", () => {
+    const order = {
+      display_id: 211,
+      items: [
+        { title: "Aquaforest Reef Salt 22 kg", quantity: 1, total: 28900 },
+      ],
+      shipping: [{ name: "GLS házhoz", amount: 1990 }],
+      total: 30890,
+      payment: "ONLINE_CARD" as const,
+    };
+    const base = {
+      customer_name: "Kiss Anna",
+      order_created_at: "2026-12-17T09:00:00.000Z",
+      order_view_url: null,
+    };
+    const stocking = renderWebshopMail(template("WEBSHOP_ORDER_STOCKING"), {
+      ...base,
+      template: "order-status-stocking",
+      order,
+    } as WebshopMailFacts);
+    assert.equal(stocking.ok, true);
+    if (!stocking.ok) return;
+    assert.equal(stocking.subject, "Egy lépéssel közelebb a rendelésed (#211)");
+    assert.match(stocking.text, /Igen, jól olvastad!/);
+    assert.match(stocking.text, /egy lépéssel közelebb közelebb került hozzád/);
+    assert.match(stocking.text, /Aquaforest Reef Salt 22 kg/);
+    const closed = renderWebshopMail(
+      template("WEBSHOP_ORDER_CLOSED_UNSUCCESSFULLY"),
+      {
+        ...base,
+        template: "order-status-closed_unsuccessfully",
+        order,
+      } as WebshopMailFacts,
+    );
+    assert.equal(closed.ok, true);
+    if (!closed.ok) return;
+    assert.equal(
+      closed.subject,
+      "A rendelésedet nem tudtuk teljesíteni (#211)",
+    );
+    assert.match(closed.text, /nem tudtuk teljesíteni, ezért lezártuk/);
+    assert.match(closed.text, /a zárolás feloldódik a kártyádon/);
+    assert.doesNotMatch(closed.text, /közelebb/);
+    assert.match(closed.text, /Aquaforest Reef Salt 22 kg/);
+    for (const html of [stocking.html, closed.html])
+      assert.doesNotMatch(html, /ACROPORABLOCK|\{\{/);
+    const enStocking = renderWebshopMail(
+      template("WEBSHOP_ORDER_STOCKING_EN"),
+      {
+        ...base,
+        locale: "en",
+        template: "order-status-stocking",
+        order,
+      } as WebshopMailFacts,
+    );
+    assert.equal(enStocking.ok, true);
+    if (!enStocking.ok) return;
+    assert.equal(enStocking.subject, "Your order is a step closer (#211)");
+    assert.match(enStocking.text, /Yes, you read that right!/);
+    const enClosed = renderWebshopMail(
+      template("WEBSHOP_ORDER_CLOSED_UNSUCCESSFULLY_EN"),
+      {
+        ...base,
+        locale: "en",
+        template: "order-status-closed_unsuccessfully",
+        order,
+      } as WebshopMailFacts,
+    );
+    assert.equal(enClosed.ok, true);
+    if (!enClosed.ok) return;
+    assert.equal(enClosed.subject, "We could not fulfil your order (#211)");
+    assert.match(enClosed.text, /the hold on your card is released/);
+  });
+
+  /*
     THE PAYMENT MAILS (card cdb171a9; Balázs's UNAS texts 7 and 8, 2026-12-17). WHAT TURNS THIS RED: the success mail without the order's number
     and the paid amount, or without Balázs's sentence; the failure mail without the retry link as a button (the customer would not know where to
     pay again), or with a made-up amount; an English twin that is not English; any unfilled placeholder.
