@@ -36,6 +36,7 @@ import {
   type EmailRichEditorHandle,
 } from "@acropora/ui/email-rich-editor";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
@@ -194,24 +195,32 @@ export function MailTemplatePage() {
     : false;
 
   /*
+    A CÍM PARAMÉTEREI A ROUTEBŐL JÖNNEK, NEM A `window.location`-BŐL (Balázs, 2026-12-17 21:08 UTC: az Értesítések lap Szerkeszt
+    gombja „nem oda visz, ahol szerkeszteni tudom”; mérve a teszt OS-en: a Szerviz fül nyílt, a Munkalapot aláírták sablonnal). A gomb
+    `next/link`, és egy kliens-navigációnál a komponens ELSŐ renderelésekor a `window.location` még a RÉGI cím (a böngésző előzménye a
+    renderelés után frissül), ezért a kezdőérték olvasása a régi cím paraméterei nélkül indult, és a Szerviz fül maradt. A `useSearchParams` az
+    ÚJ cél paramétereit adja. Teszt a böngésző nélkül (a jsdom nem ad Next-routert): a paraméter hiánya esetén a `window.location` a tartalék.
+  */
+  const routeParams = useSearchParams();
+  const urlParam = (name: string): string | null =>
+    routeParams
+      ? routeParams.get(name)
+      : typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get(name)
+        : null;
+  /*
     A WEBSHOP BEÁLLÍTÁSOK GYŰJTŐOLDALÁRÓL (`?csoport=webshop`) a Webshop fül
     nyílik; minden más úton a Szerviz, mint eddig.
   */
   const [group, setGroup] = useState<MailTemplateGroup>(() =>
-    typeof window !== "undefined" &&
-    new URLSearchParams(window.location.search).get("csoport") === "webshop"
-      ? "WEBSHOP"
-      : "SERVICE",
+    urlParam("csoport") === "webshop" ? "WEBSHOP" : "SERVICE",
   );
   /*
     AZ ÉRTESÍTÉSEK LAP SZERKESZT GOMBJA (`?csoport=webshop&sablon=WEBSHOP_ORDER_PLACED`, kártya cdb171a9) a megnevezett sablonnal
     nyitja a szerkesztőt; egy ismeretlen név az első sablont adja, mint eddig.
   */
   const [esemenyId, setEsemenyId] = useState<string>(() => {
-    const kért =
-      typeof window !== "undefined"
-        ? new URLSearchParams(window.location.search).get("sablon")
-        : null;
+    const kért = urlParam("sablon");
     const csoportban = esemenyekCsoportban(group);
     return csoportban.find((e) => e.id === kért)?.id ?? csoportban[0]?.id ?? "";
   });

@@ -32,6 +32,17 @@ vi.mock("@/lib/api/mail-templates", async () => {
   return { ...valodi, mailTemplatesApi: api };
 });
 
+/*
+  A NEXT-ROUTER A TESZTBEN: a `useSearchParams` az ÚJ cél paramétereit adja (kliens-navigációnál a `window.location` még a régi cím). `null`: nincs
+  router (a jsdom), a komponens a `window.location`-t olvassa tartalékként, ahogy a közvetlen betöltést mérő tesztek elvárják.
+*/
+const route = vi.hoisted(() => ({ params: null as URLSearchParams | null }));
+vi.mock("next/navigation", async () => {
+  const valodi =
+    await vi.importActual<typeof import("next/navigation")>("next/navigation");
+  return { ...valodi, useSearchParams: () => route.params };
+});
+
 const kepApi = vi.hoisted(() => ({
   list: vi.fn(),
   upload: vi.fn(),
@@ -429,6 +440,60 @@ describe("Levélsablonok: Szerviz és Webshop", () => {
         expect.anything(),
       );
     } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  /*
+    A KATTINTÁSOS ÚT (Balázs, 2026-12-17 21:08 UTC; a teszt OS-en mérve: a Szerkeszt gomb a Szerviz fület nyitotta, a Munkalapot aláírták sablonnal).
+    Az Értesítések lap gombja `next/link`: kliens-navigáció, ahol a komponens első renderelésekor a `window.location` MÉG A RÉGI cím (itt: az
+    Értesítések lapé, paraméter nélkül), a cél paramétereit a Next-router adja. A közvetlen betöltést mérő tesztek (alább) ezt NEM fogták meg, mert ott
+    a cím már a cél. MI PIROSÍT: ha a kezdő fül és sablon a `window.location`-ből jön (a Szerviz fül nyílik).
+  */
+  it("a client-side navigation (the router has the target's parameters, window.location is still the old page) opens the Webshop tab on the named template", async () => {
+    window.history.replaceState(null, "", "/webshop/ertesitesek");
+    route.params = new URLSearchParams(
+      "csoport=webshop&sablon=WEBSHOP_ORDER_CONFIRMED",
+    );
+    try {
+      await megjelenit();
+      expect(
+        screen
+          .getByRole("tab", { name: "Webshop" })
+          .getAttribute("aria-selected"),
+      ).toBe("true");
+      expect(api.read).toHaveBeenCalledWith(
+        "token-1",
+        "WEBSHOP_ORDER_CONFIRMED",
+        expect.anything(),
+      );
+      expect(api.read).not.toHaveBeenCalledWith(
+        "token-1",
+        "WORKSHEET_SIGNED",
+        expect.anything(),
+      );
+    } finally {
+      route.params = null;
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("with the router's parameters empty the Szerviz tab stays the default, whatever the old address says", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/beallitasok/levelsablonok?csoport=webshop",
+    );
+    route.params = new URLSearchParams("");
+    try {
+      await megjelenit();
+      expect(
+        screen
+          .getByRole("tab", { name: "Szerviz" })
+          .getAttribute("aria-selected"),
+      ).toBe("true");
+    } finally {
+      route.params = null;
       window.history.replaceState(null, "", "/");
     }
   });
