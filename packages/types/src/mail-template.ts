@@ -401,6 +401,11 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
       "A kosár végösszege forintban, például 39 400 Ft; üres, ha a webshop nem tudta kiolvasni.",
   },
   {
+    name: "koszontes",
+    description:
+      "A köszönés a vevő nevével: „Kedves Kiss Márta!”, név nélkül „Kedves vásárlónk!” (angolul „Dear Márta,” / „Dear customer,”).",
+  },
+  {
     name: "google_megerosito_link",
     description:
       "A Google-belépés összekötésének megerősítő linkje: a webshop megerősítő oldalára visz, ahol a vevő egy gombbal köti össze a Google-fiókját a fiókjával. Csak rövid ideig él (lásd: google_link_ervenyesseg).",
@@ -798,6 +803,7 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
     variables: [
       "rendeles_szam",
       "ugyfel_neve",
+      "koszontes",
       "rendeles_datum",
       "rendeles_megtekintes_mondat",
       "jogi_linkek_mondat",

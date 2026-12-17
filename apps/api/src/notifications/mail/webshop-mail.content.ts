@@ -110,7 +110,11 @@ const RAW: Readonly<
   WEBSHOP_ORDER_PLACED: {
     subject: "Rendelésed visszaigazolása ({{rendeles_szamok}})",
     bodyHtml: [
-      `<p>Köszönjük a rendelésedet! ${v("vegyes_kosar_mondat")}</p>`,
+      // Balázs's UNAS order text (2026-12-17, text 5), word for word; its tail (the contract sentence) closes the mail below
+      own("koszontes"),
+      "<p>A rendelésed megérkezett. Ez nem tréfa, hisz hivatalosan is bekerült a rendszerünkbe és hamarosan elkezdjük a termékek összekészítését.</p>",
+      "<p>Addig pedig nincs más dolgod, mint hátradőlni és gyönyörködni az akváriumodban.</p>",
+      `<p>Köszönjük, hogy nálunk vásároltál! ${v("vegyes_kosar_mondat")}</p>`,
       own("rendeles_tetelek"),
       // a company purchase: the company and its tax number; empty (and no paragraph) for a private one (A15)
       own("ceg_mondat"),
@@ -121,6 +125,7 @@ const RAW: Readonly<
       own("rendeles_megtekintes_mondat"),
       // the shop's ASZF and privacy-notice pages; empty (and no paragraph) when the shop sends no addresses (its Fogyasztóbarát switch is off)
       own("jogi_linkek_mondat"),
+      "<p>Ez egy automata visszaigazolás a megrendelés leadásáról, nem jelenti a szerződés létrejöttét.</p>",
     ].join(""),
   },
   WEBSHOP_ORDER_CONFIRMED: status(
@@ -228,12 +233,13 @@ const RAW: Readonly<
   },
   WEBSHOP_NEWSLETTER_CONFIRM: {
     subject: "Erősítsd meg a feliratkozásodat a hírlevelünkre",
+    // Balázs's UNAS text (2026-12-17, text 9), word for word; the two links are the shop's (the confirmation and the one-click leaving)
     bodyHtml: [
-      "<p>Köszönjük, hogy feliratkoztál az Acropora hírlevelére!</p>",
-      "<p>A feliratkozás akkor él, ha megerősíted a lenti gombbal. Amíg ez nem történik meg, nem küldünk hírlevelet.</p>",
-      `<p data-cta=""><a href="{{hirlevel_megerosito_link}}">Feliratkozás megerősítése</a></p>`,
+      "<p>Most már te is a VIP listánkon vagy! Köszönjük, hogy beléptél a legjobb ajánlatok, újdonságok és a különleges meglepetések világába.</p>",
+      "<p>Ha nem szeretnél lemaradni a legfrissebb hírekről, csak tartsd a szemed a postafiókodon, mi megígérjük, hogy csak különleges alkalmakkor fogunk értesíteni.</p>",
+      `<p data-cta=""><a href="{{hirlevel_megerosito_link}}">A feliratkozás megerősítéséhez kattints IDE »</a></p>`,
       `<p>A link ${v("megerosites_lejarat")} végéig működik. Ha nem te iratkoztál fel, nincs teendőd: megerősítés nélkül a címedre nem megy hírlevél.</p>`,
-      `<p>Ha később nem kérsz több levelet, itt bármikor leiratkozhatsz: <a href="{{hirlevel_leiratkozo_link}}">leiratkozás</a>.</p>`,
+      `<p>A hírlevélről leiratkozni pedig <a href="{{hirlevel_leiratkozo_link}}">IDE kattintva »</a> tudsz. Ezt a későbbiekben is bármikor megteheted.</p>`,
     ].join(""),
   },
   WEBSHOP_UNAS_CLOSING: {
@@ -353,7 +359,10 @@ const RAW_EN: typeof RAW = {
   WEBSHOP_ORDER_PLACED: {
     subject: "Your order confirmation ({{rendeles_szamok}})",
     bodyHtml: [
-      `<p>Thank you for your order! ${v("vegyes_kosar_mondat")}</p>`,
+      own("koszontes"),
+      "<p>Your order has arrived. This is no joke: it is officially in our system, and we will soon start making up your products.</p>",
+      "<p>Until then, all you have to do is sit back and enjoy your aquarium.</p>",
+      `<p>Thank you for shopping with us! ${v("vegyes_kosar_mondat")}</p>`,
       own("rendeles_tetelek"),
       // a company purchase: the company and its tax number; empty (and no paragraph) for a private one (A15)
       own("ceg_mondat"),
@@ -364,6 +373,7 @@ const RAW_EN: typeof RAW = {
       own("rendeles_megtekintes_mondat"),
       // the shop's ASZF and privacy-notice pages; empty (and no paragraph) when the shop sends no addresses (its Fogyasztóbarát switch is off)
       own("jogi_linkek_mondat"),
+      "<p>This is an automatic confirmation that the order was placed; it does not mean that the contract has been concluded.</p>",
     ].join(""),
   },
   WEBSHOP_ORDER_CONFIRMED: status(
@@ -479,11 +489,11 @@ const RAW_EN: typeof RAW = {
   WEBSHOP_NEWSLETTER_CONFIRM: {
     subject: "Confirm your subscription to our newsletter",
     bodyHtml: [
-      "<p>Thank you for subscribing to the Acropora newsletter!</p>",
-      "<p>Your subscription starts once you confirm it with the button below. Until then, we send no newsletter.</p>",
-      `<p data-cta=""><a href="{{hirlevel_megerosito_link}}">Confirm subscription</a></p>`,
+      "<p>You are now on our VIP list too! Thank you for joining the world of the best offers, news and special surprises.</p>",
+      "<p>If you do not want to miss the latest news, just keep an eye on your inbox; we promise to write only on special occasions.</p>",
+      `<p data-cta=""><a href="{{hirlevel_megerosito_link}}">Click HERE to confirm your subscription »</a></p>`,
       `<p>The link works until ${v("megerosites_lejarat")}. If you did not subscribe, there is nothing to do: without a confirmation, no newsletter goes to your address.</p>`,
-      `<p>If you no longer want our mails later, you can leave at any time here: <a href="{{hirlevel_leiratkozo_link}}">unsubscribe</a>.</p>`,
+      `<p>You can unsubscribe by <a href="{{hirlevel_leiratkozo_link}}">clicking HERE »</a>. You can do this at any time later too.</p>`,
     ].join(""),
   },
   WEBSHOP_UNAS_CLOSING: {

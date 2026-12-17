@@ -963,6 +963,15 @@ export function webshopMailContent(
       // default mail) without a usable address pair
       ...(facts.template === "order-placed"
         ? {
+            // the greeting of Balázs's order text (card cdb171a9): the customer's name, or a plain one without it
+            koszontes:
+              facts.locale === "en"
+                ? facts.customer_name
+                  ? `Dear ${facts.customer_name},`
+                  : "Dear customer,"
+                : facts.customer_name
+                  ? `Kedves ${facts.customer_name}!`
+                  : "Kedves vásárlónk!",
             jogi_linkek_mondat: (() => {
               const urls = safeLegalUrls(facts.legal_urls);
               return urls ? t.legalLinksLine(urls.aszf, urls.adatkezeles) : "";
