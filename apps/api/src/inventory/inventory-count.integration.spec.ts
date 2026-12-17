@@ -15,6 +15,7 @@ import { postInventoryMovement } from "../common/inventory-movement-writer.js";
 import { InventoryCountRepository } from "./inventory-count.repository.js";
 import { InventoryCountService } from "./inventory-count.service.js";
 import { InventoryCountXlsx } from "./inventory-count-xlsx.js";
+import { StockReconciliationRepository } from "./stock-reconciliation.repository.js";
 
 /**
  * A LELTÁR A VALÓDI ADATBÁZISON, AZ INDÍTÁSTÓL A LEZÁRÁSIG (os-leltar-s1, 2026-12-16). A #166 óta minden lezárás elbukott: a mozgásszám
@@ -491,6 +492,90 @@ describe(
       await assert.rejects(
         service.addMissingLines(id, userId),
         (error: unknown) => error instanceof ConflictException,
+      );
+    });
+
+    /*
+      A MOZGÁSSOR IRÁNYA MEGMARAD (leltár-átnézés 17. pont, acrobot 75668). Eddig a sor mennyisége abszolút volt, és a lezárás
+      ADJUSTMENT-je után a készlet-egyeztetés a változatot „nem bizonyítható”-nak jelölte. MI PIROSÍT: az előjeles mennyiség hiányzik
+      vagy rossz irányú; az egyeztetés a jelölt sor mellett sem tud összegezni; egy régi, előjel nélküli sor bizonyíthatóvá válik.
+    */
+    it("a close's adjustment keeps its direction, so the reconciliation sums it; an old unsigned line stays unprovable", async () => {
+      await prisma.stockItem.updateMany({
+        where: { variantId: negative.id },
+        data: { onHand: 5 },
+      });
+      await prisma.stockItem.updateMany({
+        where: { variantId: positive.id },
+        data: { onHand: 10 },
+      });
+      const id = await countedCount({ [negative.sku]: 8, [positive.sku]: 7 });
+      await service.applyCorrection(id, userId);
+      const lineOf = (variantId: string) =>
+        prisma.stockMovementLine.findFirstOrThrow({
+          where: {
+            variantId,
+            movement: { referenceType: "InventoryCount", referenceId: id },
+          },
+          select: { quantity: true, signedQuantity: true },
+        });
+      const up = await lineOf(negative.id);
+      const down = await lineOf(positive.id);
+      // the absolute column is unchanged for its readers; the new one carries the direction
+      assert.deepEqual(
+        [up.quantity.toNumber(), up.signedQuantity?.toNumber()],
+        [3, 3],
+      );
+      assert.deepEqual(
+        [down.quantity.toNumber(), down.signedQuantity?.toNumber()],
+        [3, -3],
+      );
+
+      const reconciliation = new StockReconciliationRepository();
+      const stockItemId = (
+        await prisma.stockItem.findFirstOrThrow({
+          where: { variantId: positive.id, locationId: null, lotId: null },
+          select: { id: true },
+        })
+      ).id;
+      const ledger = await prisma.stockMovementLine.findMany({
+        where: {
+          variantId: positive.id,
+          movement: { sourceWarehouseId: warehouseId },
+        },
+        select: { signedQuantity: true },
+      });
+      const row = await reconciliation.reconcileByStockItemId(stockItemId);
+      assert.equal(row?.ledgerProvable, true);
+      assert.equal(
+        Number(row?.ledgerExpectedOnHand),
+        ledger.reduce(
+          (sum, line) => sum + (line.signedQuantity?.toNumber() ?? 0),
+          0,
+        ),
+      );
+
+      // a line written before the column (no signed quantity): the type decides, and an ADJUSTMENT stays unprovable
+      const legacy = `${PREFIX}-LEGACY-${Date.now()}`;
+      countIds.push(legacy);
+      await prisma.stockMovement.create({
+        data: {
+          movementNumber: legacy,
+          type: "ADJUSTMENT",
+          status: "POSTED",
+          sourceWarehouseId: warehouseId,
+          referenceType: "Test",
+          referenceId: legacy,
+          occurredAt: new Date(),
+          lines: {
+            create: { variantId: positive.id, quantity: 1, unit: "db" },
+          },
+        },
+      });
+      assert.equal(
+        (await reconciliation.reconcileByStockItemId(stockItemId))
+          ?.ledgerProvable,
+        false,
       );
     });
   },

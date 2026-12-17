@@ -3025,12 +3025,15 @@ model StockMovement {
 }
 
 model StockMovementLine {
-  id               String  @id @default(cuid())
+  id               String   @id @default(cuid())
   movementId       String
   variantId        String
   sourceLocationId String?
   targetLocationId String?
-  quantity         Decimal @db.Decimal(19, 6)
+  quantity         Decimal  @db.Decimal(19, 6)
+  /// Az előjeles hatás az onHand-re (leltár-átnézés 17. pont): a `quantity` abszolút, az ADJUSTMENT iránya ezért eddig nem volt
+  /// visszafejthető. A közös író minden új sorba kitölti; a régi sorokon NULL (nincs visszatöltés), ott a típus szerinti szabály marad.
+  signedQuantity   Decimal? @db.Decimal(19, 6)
   unit             String
   lotId            String?
   serialNumberId   String?
