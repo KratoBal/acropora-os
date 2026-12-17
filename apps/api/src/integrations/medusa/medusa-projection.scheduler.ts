@@ -1,5 +1,6 @@
 import {
   type ArrivalReceiptSource,
+  latestArrivalCancellations,
   latestArrivalReceipts,
 } from "./medusa-livestock-arrived.js";
 import {
@@ -1468,13 +1469,20 @@ export class MedusaProjectionScheduler
    * A döntés a kötés `lastSyncedAt`-je: ha a termék legutóbbi bevételezése későbbi, esedékes; egy vetítés után már nem. Kötés
    * nélküli termék nem kerül be (`NEVER_PROJECTED`). Minden bevételezett termék bekerül, nem csak az élő állat: a fajtát a
    * vetítés dönti el, és egy fölösleges vetítés csak annyi, hogy a kör a terméket változatlannak látja.
+   *
+   * A SZTORNÓ IS (e4352fe7, a #3476 nyitva hagyott rése): egy már kivetített bevételezés számlájának sztornója nem ír átvételt, csak a
+   * számla `RETURN_OUT`-ját. A vetítés a napot már a sztornózott számla nélkül olvassa, de e nélkül a termék nem lenne esedékes, és a
+   * bolt a sztornózott napot mutatná. Ugyanaz a döntés: a sztornó későbbi, mint a kötés `lastSyncedAt`-je.
    */
   private async bevetelezesAzonositok(): Promise<string[]> {
     const most = this.now();
-    const legutobbi = await latestArrivalReceipts(
-      this.db as unknown as ArrivalReceiptSource,
-      { since: new Date(most.getTime() - AKCIO_ABLAK_MS) },
-    );
+    const ablak = new Date(most.getTime() - AKCIO_ABLAK_MS);
+    const db = this.db as unknown as ArrivalReceiptSource;
+    const legutobbi = await latestArrivalReceipts(db, { since: ablak });
+    for (const [termek, mikor] of await latestArrivalCancellations(db, ablak)) {
+      const elotte = legutobbi.get(termek);
+      if (!elotte || mikor > elotte) legutobbi.set(termek, mikor);
+    }
     if (!legutobbi.size) return [];
     const kotesek = await this.db.externalReference.findMany({
       where: {

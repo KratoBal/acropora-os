@@ -2092,7 +2092,7 @@ describe("a bevételezés mint esedékességi forrás", () => {
         const where = (
           args as {
             where: {
-              quantity: { gt: number };
+              quantity?: { gt: number };
               movement: Record<string, unknown>;
             };
           }
@@ -2109,10 +2109,15 @@ describe("a bevételezés mint esedékességi forrás", () => {
         )
           .filter(
             (sor) =>
-              sor.quantity > where.quantity.gt &&
-              sor.type === where.movement.type &&
-              sor.referenceType === where.movement.referenceType &&
-              sor.status === where.movement.status,
+              // a sztorno lekerdezese nem kerdez mennyiseget
+              (where.quantity === undefined ||
+                sor.quantity > where.quantity.gt) &&
+              // a hianyzo kulcs nem szur (ahogy a Prisma where-je)
+              (["type", "referenceType", "status"] as const).every(
+                (kulcs) =>
+                  where.movement[kulcs] === undefined ||
+                  sor[kulcs] === where.movement[kulcs],
+              ),
           )
           .map((sor) => sor.row);
       };
@@ -2159,12 +2164,40 @@ describe("a bevételezés mint esedékességi forrás", () => {
       [[sor()], []],
       [[sor({ referenceType: "PurchaseInvoiceCorrection" })], ["inv_1"]],
       [[sor({ quantity: 0 })], ["inv_1"]],
-      [[sor({ type: "RETURN_OUT" })], ["inv_1"]],
     ] as const) {
       const { kapott } = await futas(
         sorok as unknown as unknown[],
         elo as unknown as string[],
       );
+      assert.deepEqual(kapott, []);
+    }
+  });
+
+  /*
+    A SZTORNÓ IS ESEDÉKESSÉ TESZI (e4352fe7, a #3476 rése). MI PIROSÍT: egy kivetített bevételezés számlájának utólagos sztornója nem
+    teszi esedékessé a terméket (a bolt a sztornózott napot mutatná); egy vetítés előtti sztornó, egy javítás visszavétele vagy egy
+    nem könyvelt visszavét esedékessé teszi.
+  */
+  const sztorno = (over: Record<string, unknown> = {}, ido: Date = MOST) =>
+    sor({ type: "RETURN_OUT", quantity: -2, ...over }, ido);
+
+  it("a vetítés utáni sztornó esedékessé teszi a terméket, a receipt forrásnál számolva", async () => {
+    // a bevételezés a vetítés előtt, a számla azóta sztornózva (nem él), a RETURN_OUT utána
+    const { kapott, allapot } = await futas(
+      [sor({ status: "REVERSED" }, REGEN), sztorno()],
+      [],
+    );
+    assert.deepEqual(kapott, [["prod-1"]]);
+    assert.equal(allapot.lastRound!.candidates?.receipt, 1);
+  });
+
+  it("nem teszi esedékessé: a vetítés előtti sztornó, a javítás visszavétele, a nem könyvelt", async () => {
+    for (const sorok of [
+      [sztorno({}, REGEN)],
+      [sztorno({ referenceType: "PurchaseInvoiceCorrection" })],
+      [sztorno({ status: "DRAFT" })],
+    ]) {
+      const { kapott } = await futas(sorok, []);
       assert.deepEqual(kapott, []);
     }
   });

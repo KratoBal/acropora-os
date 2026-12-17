@@ -104,6 +104,42 @@ export async function latestArrivalReceipts(
   return latest;
 }
 
+/**
+ * THE CANCELLATION OF A RECEIPT, PER PRODUCT (card e4352fe7, the gap left by #3476): a supplier invoice's cancellation writes no
+ * receipt, only a `RETURN_OUT` of the invoice (`purchase-invoice-cancel.service.ts`; the receipt movement goes `REVERSED`). The
+ * projection already reads the day without the cancelled invoice, but without this the product would not be due, and the shop would
+ * keep showing the cancelled day until the product's next, unrelated projection. The latest such moment per product since `since`;
+ * the scheduler only (the runner reads the arrivals themselves). No quantity rule: the reversal's line is the receipt's negation.
+ */
+export const ARRIVAL_CANCEL_MOVEMENT = {
+  type: "RETURN_OUT",
+  status: "POSTED",
+  referenceType: "PurchaseInvoice",
+} as const;
+
+export async function latestArrivalCancellations(
+  db: ArrivalReceiptSource,
+  since: Date,
+): Promise<Map<string, Date>> {
+  const lines = await db.stockMovementLine.findMany({
+    where: {
+      movement: { ...ARRIVAL_CANCEL_MOVEMENT, createdAt: { gt: since } },
+    },
+    select: {
+      variant: { select: { productId: true } },
+      movement: { select: { createdAt: true, referenceId: true } },
+    },
+  });
+  const latest = new Map<string, Date>();
+  for (const line of lines) {
+    const productId = line.variant.productId;
+    const before = latest.get(productId);
+    if (!before || line.movement.createdAt > before)
+      latest.set(productId, line.movement.createdAt);
+  }
+  return latest;
+}
+
 /** The key's value: only for a live animal (its kind from the category tree) with a real receipt; otherwise none. */
 export function livestockArrivedMetadata(
   arrivedAt: Date | null | undefined,
