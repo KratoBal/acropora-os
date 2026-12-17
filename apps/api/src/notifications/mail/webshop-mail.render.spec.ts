@@ -275,11 +275,13 @@ describe("renderWebshopMail", () => {
     assert.equal(hu.subject, "Erősítsd meg a feliratkozásodat a hírlevelünkre");
     assert.match(
       hu.html,
-      /<a href="https:\/\/shop\.example\/hu\/hirlevel\/megerosites\?token=AbC_9"[^>]*>Feliratkozás megerősítése<\/a>/,
+      /<a href="https:\/\/shop\.example\/hu\/hirlevel\/megerosites\?token=AbC_9"[^>]*>A feliratkozás megerősítéséhez kattints IDE »<\/a>/,
     );
+    // Balázs's UNAS text (2026-12-17, text 9), word for word
+    assert.match(hu.text, /Most már te is a VIP listánkon vagy!/);
     assert.match(
       hu.html,
-      /<a href="https:\/\/shop\.example\/hu\/hirlevel\/leiratkozas\?token=XyZ-1"[^>]*>leiratkozás<\/a>/,
+      /<a href="https:\/\/shop\.example\/hu\/hirlevel\/leiratkozas\?token=XyZ-1"[^>]*>IDE kattintva »<\/a>/,
     );
     assert.match(hu.text, /A link 2026\. november 16\. végéig működik\./);
     assert.doesNotMatch(hu.html, /ACROPORABLOCK|\{\{/);
@@ -291,8 +293,8 @@ describe("renderWebshopMail", () => {
     if (!en.ok) return;
     assert.equal(en.subject, "Confirm your subscription to our newsletter");
     assert.match(en.text, /The link works until 16 November 2026\./);
-    assert.match(en.html, />Confirm subscription<\/a>/);
-    assert.match(en.html, />unsubscribe<\/a>/);
+    assert.match(en.html, />Click HERE to confirm your subscription »<\/a>/);
+    assert.match(en.html, />clicking HERE »<\/a>/);
   });
 
   /*
@@ -1402,6 +1404,49 @@ describe("the acclimatisation section in the order confirmation", () => {
     if (!mail.ok) throw new Error("not ok");
     return mail;
   };
+
+  /*
+    BALÁZS'S ORDER TEXT (card cdb171a9; UNAS text 5, 2026-12-17). WHAT TURNS THIS RED: the greeting without the name (or "Kedves !" without one); his sentences
+    not in the mail; the contract sentence ("nem jelenti a szerződés létrejöttét") missing at the end; the card hold paragraph gone; an English twin that is not English.
+  */
+  it("the order confirmation greets by name, carries Balázs's sentences and ends with the contract sentence, in both languages", () => {
+    const base = JSON.parse(
+      JSON.stringify(WEBSHOP_MAIL_SAMPLE_FACTS["order-placed"]),
+    ) as { customer_name: string | null; locale?: string };
+    base.customer_name = "Kiss Márta";
+    const hu = render(base as unknown as WebshopMailFacts);
+    assert.match(hu.text, /^Kedves Kiss Márta!/);
+    assert.match(
+      hu.text,
+      /A rendelésed megérkezett\. Ez nem tréfa, hisz hivatalosan is bekerült a rendszerünkbe/,
+    );
+    assert.match(hu.text, /hátradőlni és gyönyörködni az akváriumodban/);
+    assert.match(hu.text, /Köszönjük, hogy nálunk vásároltál!/);
+    const contract = hu.text.indexOf(
+      "Ez egy automata visszaigazolás a megrendelés leadásáról, nem jelenti a szerződés létrejöttét.",
+    );
+    assert.ok(
+      contract > hu.text.indexOf("Rendelés #"),
+      "the contract sentence closes the body, after the items",
+    );
+    base.customer_name = null;
+    assert.match(
+      render(base as unknown as WebshopMailFacts).text,
+      /^Kedves vásárlónk!/,
+    );
+    base.customer_name = "Kiss Márta";
+    base.locale = "en";
+    const en = render(
+      base as unknown as WebshopMailFacts,
+      "WEBSHOP_ORDER_PLACED_EN",
+    );
+    assert.match(en.text, /^Dear Kiss Márta,/);
+    assert.match(en.text, /Your order has arrived\./);
+    assert.match(
+      en.text,
+      /it does not mean that the contract has been concluded\./,
+    );
+  });
 
   // adaptive: with the shipped table empty the live order reads exactly like a plain one; once a kind's text is in
   // the table, the same order must carry it (and still no placeholder and no empty paragraph)
