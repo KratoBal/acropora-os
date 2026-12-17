@@ -6,11 +6,14 @@ import type {
 } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { urlNavigation } from "@/test/url-navigation";
+
 import { InventoryCountDetailPage } from "./inventory-count-detail-page";
 
 /*
-  LELTÁR ELVETÉSE (acrobot 75691). MI PIROSÍT: az elvetés megerősítés nélkül fut; a mégse is elvet; az elvetett leltáron még
-  lezárás vagy elvetés kínálkozik, vagy nem látszik, ki vetette el; a lezárt leltáron elvetés kínálkozik.
+  LELTÁR ELVETÉSE = TÖRLÉSE (acrobot 75691, 75930). MI PIROSÍT: az elvetés megerősítés nélkül fut; a mégse is elvet; a megerősítés
+  nem mondja, hogy a leltár törlődik; az elvetés után a lap a (már nem létező) leltáron marad, nem a listára visz; a lezárt
+  leltáron elvetés kínálkozik.
 */
 vi.mock(
   "next/navigation",
@@ -69,21 +72,19 @@ const detail: InventoryCountDetail = {
 beforeEach(() => {
   api.detail.mockReset().mockResolvedValue(detail);
   api.missingLines.mockReset().mockResolvedValue({ count: 0 });
-  api.discard.mockReset().mockResolvedValue({
-    ...detail,
-    status: "DISCARDED",
-    discardedByName: "Kiss Anna",
-    discardedAt: "2026-12-17T01:05:00.000Z",
-  });
+  api.discard
+    .mockReset()
+    .mockResolvedValue({ deleted: true, countNumber: detail.countNumber });
 });
 
 describe("discarding a count", () => {
-  it("asks first, does nothing on cancel, and after the discard shows who did it and offers no close", async () => {
+  it("asks first (saying it deletes), does nothing on cancel, and after the discard goes back to the list", async () => {
     render(<InventoryCountDetailPage countId="count-1" />);
     fireEvent.click(
       await screen.findByRole("button", { name: "Leltár elvetése" }),
     );
     expect(screen.getByText("Elveted a leltárt?")).toBeTruthy();
+    expect(screen.getByText(/a beírt számokkal együtt törlődik/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Mégsem" }));
     expect(api.discard).not.toHaveBeenCalled();
 
@@ -92,17 +93,9 @@ describe("discarding a count", () => {
     await waitFor(() =>
       expect(api.discard).toHaveBeenCalledWith("token-1", "count-1"),
     );
-    expect(await screen.findByText("Elvetve")).toBeTruthy();
-    expect(screen.getByText(/Kiss Anna ·/)).toBeTruthy();
-    expect(
-      screen.queryByRole("button", { name: "Leltár elvetése" }),
-    ).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "Korrekció indítása" }),
-    ).toBeNull();
-    expect(
-      screen.queryByLabelText("Leltározott mennyiség – SKU-0001"),
-    ).toBeNull();
+    await waitFor(() =>
+      expect(urlNavigation.push).toHaveBeenCalledWith("/raktar"),
+    );
   });
 
   it("offers no discard on a closed count", async () => {

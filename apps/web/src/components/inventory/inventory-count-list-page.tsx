@@ -294,7 +294,6 @@ export function InventoryCountListPage() {
           <option value="DRAFT">Piszkozat</option>
           <option value="UPLOADED">Feltöltve</option>
           <option value="CORRECTED">Korrigálva</option>
-          <option value="DISCARDED">Elvetve</option>
         </PilotSelect>
       </div>
 

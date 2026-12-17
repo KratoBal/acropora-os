@@ -166,6 +166,20 @@ export interface InventoryCountDatabase {
   ): Promise<T>;
 }
 
+/** What the discard's transaction needs (the delete and its audit row); the Prisma transaction client, a fake in the spec. */
+export type InventoryCountDiscardTransaction = {
+  inventoryCount: {
+    findUnique(args: unknown): Promise<{
+      countNumber: string;
+      status: string;
+      warehouseId: string;
+    } | null>;
+    deleteMany(args: unknown): Promise<{ count: number }>;
+  };
+  inventoryCountLine: { count(args: unknown): Promise<number> };
+  auditLog: { create(args: unknown): Promise<unknown> };
+};
+
 export const INVENTORY_COUNT_DATABASE = Symbol("INVENTORY_COUNT_DATABASE");
 
 @Injectable()
@@ -185,8 +199,9 @@ export class InventoryCountRepository extends Repository {
   async list(
     query: InventoryCountListQueryDto,
   ): Promise<InventoryCountListResponse> {
-    const where: { status?: string } = {
-      ...(query.status ? { status: query.status } : {}),
+    // a discarded count is deleted (75930); an older DISCARDED row (from before) is not listed either
+    const where: { status: string | { not: string } } = {
+      status: query.status ? query.status : { not: "DISCARDED" },
     };
     const skip = (query.page - 1) * query.pageSize;
     const [items, totalItems] = await Promise.all([
@@ -371,20 +386,50 @@ export class InventoryCountRepository extends Repository {
   }
 
   /**
-   * Discards an open count without a close (acrobot 75691): the status, who and when; the stock, the movements and the lines are
-   * not touched. Only from an open status, in one conditional write, so a close or a discard that got there first wins and this one
-   * changes nothing. Returns whether it discarded.
+   * A DISCARD DELETES THE COUNT (Balázs, 2026-12-17 09:24 UTC: "ha elvetek egy leltárt akkor törölje is le és tűnjön el a
+   * listából"; acrobot 75930). An open count has written nothing yet: no stock, no movement (those come with the close), nothing
+   * locked (the one-open rule is the count itself). So the count goes, its lines with it (the relation cascades), in one
+   * conditional delete: a close or a discard that got there first wins and this one deletes nothing. What stays is an audit row
+   * (number, status, lines, counted lines, who), so the deletion has a trace. The barcodes scanned during the count are product
+   * data and stay. Returns the deleted count's number, or null when nothing was deleted.
    */
-  async discard(id: string, actorUserId: string): Promise<boolean> {
-    const result = (await this.countDatabase.inventoryCount.updateMany({
-      where: { id, status: { in: [...INVENTORY_COUNT_OPEN_STATUSES] } },
-      data: {
-        status: "DISCARDED",
-        discardedAt: new Date(),
-        discardedById: actorUserId,
-      },
-    })) as { count: number };
-    return result.count === 1;
+  async discard(id: string, actorUserId: string): Promise<string | null> {
+    return this.countDatabase.$transaction(async (raw) => {
+      const transaction = raw as unknown as InventoryCountDiscardTransaction;
+      const current = await transaction.inventoryCount.findUnique({
+        where: { id },
+        select: { countNumber: true, status: true, warehouseId: true },
+      });
+      if (!current) return null;
+      const [lines, counted] = await Promise.all([
+        transaction.inventoryCountLine.count({
+          where: { inventoryCountId: id },
+        }),
+        transaction.inventoryCountLine.count({
+          where: { inventoryCountId: id, countedQty: { not: null } },
+        }),
+      ]);
+      const deleted = await transaction.inventoryCount.deleteMany({
+        where: { id, status: { in: [...INVENTORY_COUNT_OPEN_STATUSES] } },
+      });
+      if (deleted.count !== 1) return null;
+      await transaction.auditLog.create({
+        data: {
+          userId: actorUserId,
+          action: "inventory_count.discarded",
+          entityType: "InventoryCount",
+          entityId: id,
+          metadata: {
+            countNumber: current.countNumber,
+            status: current.status,
+            warehouseId: current.warehouseId,
+            lines,
+            countedLines: counted,
+          },
+        },
+      });
+      return current.countNumber;
+    });
   }
 
   async create(actorUserId: string): Promise<InventoryCountDetail> {
@@ -605,8 +650,8 @@ export class InventoryCountRepository extends Repository {
                   where: { id },
                   select: { status: true },
                 });
-                // a discarded count is closed too (acrobot 75691): a discard that committed first wins, the close refuses
-                if (state?.status === "DISCARDED") {
+                // a discarded count is gone (deleted, 75930; or an older DISCARDED row): a discard that committed first wins
+                if (!state || state.status === "DISCARDED") {
                   throw new ConflictException(
                     "A leltárt közben elvetették, nem zárható le.",
                   );

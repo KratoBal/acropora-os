@@ -138,9 +138,9 @@ export const inventoryApi = {
       method: "POST",
     });
   },
-  /** Discards an open count without a close (acrobot 75691). */
+  /** Discards an open count without a close: it is deleted with its lines (acrobot 75691, 75930). */
   discard(token: string, id: string) {
-    return apiRequest<InventoryCountDetail>(
+    return apiRequest<{ deleted: true; countNumber: string }>(
       `/inventory/counts/${encodeURIComponent(id)}/discard`,
       token,
       { method: "POST" },

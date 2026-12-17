@@ -870,9 +870,10 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     setError(null);
     void inventoryApi
       .discard(token, detail.id)
-      .then((updated) => {
-        setDetail(updated);
+      // the discarded count is deleted (Balázs 2026-12-17, acrobot 75930): back to the list, where it is gone
+      .then(() => {
         setConfirmingDiscard(false);
+        backToList.goBack();
       })
       .catch((cause: unknown) => {
         setConfirmingDiscard(false);
@@ -1170,8 +1171,8 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
               <ConfirmDialog
                 open={confirmingDiscard}
                 title="Elveted a leltárt?"
-                consequence="A leltár lezárás nélkül zárul: a készlethez és a mozgásokhoz nem nyúl, a beírt számok nem könyvelődnek. Utána új leltár indítható."
-                recovery="Nem vonható vissza; a tételek és a beírt számok olvashatók maradnak."
+                consequence="A leltár a beírt számokkal együtt törlődik, és eltűnik a listából. A készlethez és a mozgásokhoz nem nyúl, a beírt számok nem könyvelődnek. Utána új leltár indítható."
+                recovery="Nem vonható vissza: a leltár és a tételei nem lesznek meg. A közben beolvasott vonalkódok a termékeknél maradnak."
                 confirmLabel="Elvetés"
                 busy={discarding}
                 onConfirm={discardCount}

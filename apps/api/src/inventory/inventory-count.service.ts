@@ -279,14 +279,14 @@ export class InventoryCountService {
   }
 
   /**
-   * LELTÁR ELVETÉSE (acrobot 75691): egy elhagyott nyitott leltár mellett a #3572 óta új nem indul, törlés nincs, a lezárás pedig
-   * abszolút készletet ír. Az elvetés lezárás nélkül zár: a készlethez és a mozgásokhoz nem nyúl, a tételek maradnak, a leltár
-   * kimarad az egy-nyitott szabályból. Csak nyitott leltárt; a lezárt és a már elvetett 409.
+   * LELTÁR ELVETÉSE = TÖRLÉSE (acrobot 75691, majd Balázs 2026-12-17 09:24 UTC, acrobot 75930): a nyitott leltár a tételeivel együtt
+   * törlődik, és eltűnik a listából; a készlethez és a mozgásokhoz nem nyúl (nyitott leltár még nem írt ilyet), egy auditsor marad
+   * róla. Csak nyitott leltárt; a lezárt és a régi, elvetett állapotú 409.
    */
   async discard(
     id: string,
     actorUserId: string,
-  ): Promise<InventoryCountDetail> {
+  ): Promise<{ deleted: true; countNumber: string }> {
     const current = await this.requireCount(id);
     if (current.status === "CORRECTED")
       throw new ConflictException(
@@ -294,11 +294,12 @@ export class InventoryCountService {
       );
     if (current.status === "DISCARDED")
       throw new ConflictException("A leltár már el van vetve.");
-    if (!(await this.counts.discard(id, actorUserId)))
+    const countNumber = await this.counts.discard(id, actorUserId);
+    if (!countNumber)
       throw new ConflictException(
         "A leltárt közben lezárták vagy elvetették; frissítsd a lapot.",
       );
-    return this.requireCount(id);
+    return { deleted: true, countNumber };
   }
 
   private async requireCount(id: string) {
