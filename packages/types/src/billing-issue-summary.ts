@@ -67,6 +67,12 @@ export interface BillingIssueConfirmation {
  */
 export interface WebshopInvoiceConfirmation extends BillingIssueConfirmation {
   send: boolean;
+  /**
+   * The payment method on the invoice, when the order offers a choice (`paymentMethodChoices`): a pay-at-store order's
+   * invoice is "Készpénz" unless the person picks "Bankkártya" (Balázs, 2026-12-17 08:12:52 UTC). The summary is asked
+   * with the same choice, so the digest covers it.
+   */
+  paymentMethod?: string | null;
 }
 
 /**
@@ -85,6 +91,8 @@ export interface WebshopInvoiceIssueResult<Order> {
 /** The webshop invoice's summary: the billing summary of the order's saved draft, and that draft's id. */
 export interface WebshopInvoiceSummary extends BillingIssueSummary {
   documentId: string;
+  /** The payment methods the person may pick for this invoice; absent or null: none, the order's method stands. */
+  paymentMethodChoices?: string[] | null;
 }
 
 /**

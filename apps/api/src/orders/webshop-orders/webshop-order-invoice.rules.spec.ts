@@ -21,6 +21,7 @@ import {
   customerKeyOf,
   giftCardSaleOf,
   invoiceDraftOf,
+  invoicePaymentMethodChoices,
   invoiceRefusal,
   newCustomerOf,
   proformaDraftOf,
@@ -200,10 +201,15 @@ describe("the invoice draft from a webshop order", () => {
               },
             ],
     });
-  const dueFor = (provider: string | null, now: Date) => {
+  const dueFor = (
+    provider: string | null,
+    now: Date,
+    paymentMethod?: string | null,
+  ) => {
     const result = invoiceDraftOf(paidWith(provider), {
       customerId: "cust_1",
       now,
+      paymentMethod,
     });
     assert.equal(result.ok, true);
     return result.ok ? result.draft : null;
@@ -228,10 +234,10 @@ describe("the invoice draft from a webshop order", () => {
     );
   });
 
-  it("every other payment method (cash on delivery, transfer, nothing recorded, an unknown provider): the issue day + 8", () => {
+  it("every other payment method (cash on delivery, pay at the store, transfer, nothing recorded, an unknown provider): the issue day + 8", () => {
     for (const [provider, method] of [
       ["pp_acropora_cod", "Utánvét"],
-      ["pp_system_default", "Átutalás"],
+      ["pp_system_default", "Készpénz"],
       ["pp_something_new", "Átutalás"],
       [null, "Átutalás"],
     ] as const) {
@@ -240,6 +246,42 @@ describe("the invoice draft from a webshop order", () => {
       assert.equal(draft.dueDate, "2026-11-19", String(provider));
       assert.equal(draft.fulfillmentDate, "2026-11-11", String(provider));
     }
+  });
+
+  /*
+    A PAY-AT-STORE ORDER (Balázs, 2026-12-17 08:12:52 UTC): "Készpénz" by default, "Bankkártya" when the person picks it; it
+    stood as "Átutalás" before (the test purchase, f3d9e083). WHAT TURNS RED: the old "Átutalás"; a pick ignored; a pick that is
+    not offered taking effect; a pick changing another order's method.
+  */
+  it("a pay-at-store order: Készpénz by default, Bankkártya when picked (then due the same day, as a card), nothing else", () => {
+    const now = new Date("2026-11-11T10:00:00.000Z");
+    assert.equal(
+      invoicePaymentMethodChoices(paidWith("pp_system_default"))?.join(","),
+      "Készpénz,Bankkártya",
+    );
+    assert.equal(
+      invoicePaymentMethodChoices(paidWith("pp_stripe_stripe")),
+      null,
+    );
+    assert.equal(invoicePaymentMethodChoices(paidWith(null)), null);
+    const card = dueFor("pp_system_default", now, "Bankkártya")!;
+    assert.deepEqual(
+      [card.paymentMethod, card.dueDate],
+      ["Bankkártya", "2026-11-11"],
+    );
+    const cash = dueFor("pp_system_default", now, "Készpénz")!;
+    assert.deepEqual(
+      [cash.paymentMethod, cash.dueDate],
+      ["Készpénz", "2026-11-19"],
+    );
+    assert.equal(
+      dueFor("pp_system_default", now, "Átutalás")!.paymentMethod,
+      "Készpénz",
+    );
+    assert.equal(
+      dueFor("pp_acropora_cod", now, "Bankkártya")!.paymentMethod,
+      "Utánvét",
+    );
   });
 
   it("the (default, cash on delivery) webshop invoice's due date is the issue day plus 8 days, the fulfilment is the issue day", () => {

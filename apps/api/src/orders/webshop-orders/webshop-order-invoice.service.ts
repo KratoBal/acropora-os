@@ -50,6 +50,7 @@ import {
   cancelledOrderRefusal,
   giftCardSaleOf,
   invoiceDraftOf,
+  invoicePaymentMethodChoices,
   type GiftCardDeduction,
   invoiceRefusal,
   newCustomerOf,
@@ -411,7 +412,8 @@ export class WebshopOrderInvoiceService {
   ): Promise<WebshopInvoiceIssueResult<WebshopOrderDetail>> {
     return this.serial(orderId, () =>
       this.issueNow(
-        (id, by, at) => this.prepareInvoice(id, by, at),
+        (id, by, at) =>
+          this.prepareInvoice(id, by, at, confirmation?.paymentMethod),
         orderId,
         user,
         now,
@@ -505,13 +507,24 @@ export class WebshopOrderInvoiceService {
     orderId: string,
     user: AuthenticatedUser,
     now = new Date(),
+    paymentMethod?: string | null,
   ): Promise<WebshopInvoiceSummary> {
     return this.serial(orderId, async () => {
-      const prepared = await this.prepareInvoice(orderId, user, now);
+      const prepared = await this.prepareInvoice(
+        orderId,
+        user,
+        now,
+        paymentMethod,
+      );
       if (prepared.kind === "issued")
         throw new ConflictException("A rendelés számlája már ki van állítva.");
       const summary = await this.issuing.summary(prepared.saved.id, now);
-      return { ...summary, documentId: prepared.saved.id };
+      const choices = invoicePaymentMethodChoices(prepared.order);
+      return {
+        ...summary,
+        documentId: prepared.saved.id,
+        paymentMethodChoices: choices ? [...choices] : null,
+      };
     });
   }
 
@@ -624,6 +637,8 @@ export class WebshopOrderInvoiceService {
     orderId: string,
     user: AuthenticatedUser,
     now: Date,
+    /** The window's pick of the payment method (a pay-at-store order); anything the order does not offer is refused. */
+    paymentMethod?: string | null,
   ): Promise<
     | { kind: "issued" }
     | {
@@ -651,6 +666,16 @@ export class WebshopOrderInvoiceService {
     const { order, status } = await this.orders.source(orderId);
     const refusal = invoiceRefusal(statusOf(status?.status));
     if (refusal) throw new ConflictException(refusal);
+    // the payment method pick (a pay-at-store order) is refused before any partner or draft is made
+    if (
+      paymentMethod &&
+      !invoicePaymentMethodChoices(order)?.includes(paymentMethod)
+    )
+      throw new BadRequestException(
+        invoicePaymentMethodChoices(order)
+          ? `A(z) „${paymentMethod}” fizetési mód ennél a rendelésnél nem választható.`
+          : "Ennél a rendelésnél a számla fizetési módja a rendelésé, nem választható.",
+      );
     const paid =
       orderPaymentProviderId(
         primaryPaymentCollection(order.payment_collections),
@@ -684,6 +709,7 @@ export class WebshopOrderInvoiceService {
       giftCardShape: GIFT_CARD_INVOICE_SHAPE,
       giftCardDeductions: await this.giftCardDeductions(order),
       ...(paid ? { paidOn: paid.receivedOn } : {}),
+      ...(paymentMethod ? { paymentMethod } : {}),
     });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
 

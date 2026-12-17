@@ -8,6 +8,7 @@ import {
   PilotDataRow,
   PilotFormField,
   PilotInput,
+  PilotSelect,
 } from "@acropora/ui";
 import {
   checkBillingIssueDates,
@@ -42,6 +43,8 @@ export function BillingIssueConfirmDialog({
   send,
   onSendChange,
   busy = false,
+  paymentMethodChoices,
+  onPaymentMethodChange,
   onConfirm,
   onCancel,
 }: {
@@ -66,6 +69,12 @@ export function BillingIssueConfirmDialog({
   send: boolean;
   onSendChange: (send: boolean) => void;
   busy?: boolean;
+  /**
+   * THE PAYMENT METHOD IS A CHOICE when the server offers one (a pay-at-store webshop order: Készpénz or Bankkártya, Balázs
+   * 2026-12-17 08:12:52 UTC). Picking asks the caller for a new summary with it (the digest covers the method); absent: shown only.
+   */
+  paymentMethodChoices?: readonly string[] | null;
+  onPaymentMethodChange?: (method: string) => void;
   onConfirm: (confirmation: BillingIssueConfirmation, send: boolean) => void;
   onCancel: () => void;
 }) {
@@ -208,7 +217,25 @@ export function BillingIssueConfirmDialog({
                 }
                 labelWidth="140px"
               />
-              {summary.showsPaymentFields ? (
+              {summary.showsPaymentFields &&
+              paymentMethodChoices?.length &&
+              onPaymentMethodChange ? (
+                <PilotFormField label="Fizetési mód">
+                  <PilotSelect
+                    aria-label="Fizetési mód"
+                    value={summary.paymentMethod ?? paymentMethodChoices[0]!}
+                    onChange={(next) => onPaymentMethodChange(next)}
+                    disabled={busy}
+                    chevron
+                  >
+                    {paymentMethodChoices.map((method) => (
+                      <option key={method} value={method}>
+                        {method}
+                      </option>
+                    ))}
+                  </PilotSelect>
+                </PilotFormField>
+              ) : summary.showsPaymentFields ? (
                 <PilotDataRow
                   label="Fizetési mód"
                   value={summary.paymentMethod ?? undefined}

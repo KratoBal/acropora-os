@@ -142,3 +142,59 @@ describe("a vevő más nyitott előlege", () => {
     );
   });
 });
+
+/*
+  A FIZETÉSI MÓD VÁLASZTHATÓ, HA A SZERVER KÍNÁL VÁLASZTÁST (átvételkor fizetett webshop-rendelés, Balázs 2026-12-17 08:12:52 UTC):
+  Készpénz alapból, Bankkártya választható. MI PIROSÍT: választás nélkül is legördülő jelenik meg; a kínált módok nem jelennek
+  meg; a választás nem jut el a hívóhoz (az új összegzőt az kéri).
+*/
+describe("a fizetési mód választása", () => {
+  const summary = {
+    buyerName: "Kitalált Vevő",
+    buyerAddress: "1011 Budapest, Fő utca 1.",
+    buyerTaxNumber: null,
+    buyerEuTaxNumber: null,
+    buyerEmail: null,
+    issueDate: "2026-12-17",
+    fulfillmentDate: "2026-12-17",
+    dueDate: "2026-12-25",
+    paymentMethod: "Készpénz",
+    showsPaymentFields: true,
+    dueDateFollowsIssueDate: false,
+    fingerprint: "f".repeat(64),
+  };
+
+  it("offers the server's choices and hands the pick to the caller", () => {
+    const onPaymentMethodChange = vi.fn();
+    render(
+      <BillingIssueConfirmDialog
+        {...props}
+        loadError={null}
+        summary={summary}
+        paymentMethodChoices={["Készpénz", "Bankkártya"]}
+        onPaymentMethodChange={onPaymentMethodChange}
+      />,
+    );
+    const select = screen.getByRole("combobox", { name: "Fizetési mód" });
+    expect(select).toHaveValue("Készpénz");
+    expect(
+      Array.from(select.querySelectorAll("option")).map((o) => o.value),
+    ).toEqual(["Készpénz", "Bankkártya"]);
+    fireEvent.change(select, { target: { value: "Bankkártya" } });
+    expect(onPaymentMethodChange).toHaveBeenCalledWith("Bankkártya");
+  });
+
+  it("without choices the method is only shown", () => {
+    render(
+      <BillingIssueConfirmDialog
+        {...props}
+        loadError={null}
+        summary={{ ...summary, paymentMethod: "Bankkártya" }}
+      />,
+    );
+    expect(
+      screen.queryByRole("combobox", { name: "Fizetési mód" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("Bankkártya")).toBeInTheDocument();
+  });
+});
