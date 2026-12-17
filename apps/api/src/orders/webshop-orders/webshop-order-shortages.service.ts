@@ -16,6 +16,7 @@ import type {
   WebshopShortageStatus,
 } from "@acropora/types";
 
+import { WebshopOrderLinesService } from "./webshop-order-lines.service.js";
 import { WebshopOrdersService } from "./webshop-orders.service.js";
 
 export const WEBSHOP_SHORTAGE_STORE = Symbol("WEBSHOP_SHORTAGE_STORE");
@@ -98,6 +99,7 @@ export class WebshopOrderShortagesService {
     private readonly orders: WebshopOrdersService,
     @Inject(WEBSHOP_SHORTAGE_STORE)
     private readonly store: WebshopShortageStore,
+    private readonly lines: WebshopOrderLinesService,
   ) {}
 
   async list(orderId: string): Promise<WebshopOrderShortageView[]> {
@@ -266,6 +268,8 @@ export class WebshopOrderShortagesService {
         );
       if (current.choice !== "SPLIT" && splitOrderId)
         refuse("Kapcsolt rendelés csak szétbontásnál adható meg.");
+      if (current.choice === "REMOVE")
+        await this.applyRemoval(orderId, current, user, now);
       return this.finish(
         shortageId,
         user,
@@ -294,6 +298,44 @@ export class WebshopOrderShortagesService {
       note,
       now,
     );
+  }
+
+  /**
+   * AZ ELHAGYÁS LEZÁRÁSA VÉGREHAJTJA A CSÖKKENTÉST (a végigkattintás B8-a; acrobot 76066-76067): eddig a lezárás csak a rekordot zárta, a
+   * tételt a kezelőnek kézzel kellett csökkentenie, és ha elmaradt, a kártyáról a teljes összeg jött le. Most minden sor a jóváhagyott
+   * mennyiségre csökken (0: a tétel törlődik), ugyanazzal a tétel-művelettel, mint a "Mennyiség módosítása" (a webshop szerkesztési
+   * útja; a kártyás levonás a csökkentett összegre megy). Amit a kezelő már kézzel csökkentett (a rendelésen annyi vagy kevesebb áll),
+   * azt nem írja újra, így a lezárás ismételhető, ha egy sor elbukott. A művelet hibája a lezárást is megállítja: a hiány megállapodott
+   * marad.
+   */
+  private async applyRemoval(
+    orderId: string,
+    shortage: WebshopOrderShortageView,
+    user: AuthenticatedUser,
+    now: Date,
+  ): Promise<void> {
+    const detail = await this.orders.detail(orderId, now);
+    for (const line of shortage.lines) {
+      const agreed = line.agreedQuantity;
+      if (agreed === null) continue;
+      const onOrder = detail.lines.find((l) => l.id === line.itemId);
+      if (!onOrder) {
+        if (agreed === 0) continue;
+        refuse(
+          `${line.title}: a tétel már nincs a rendelésen, ezért nem csökkenthető ${agreed} darabra. Javítsd a megállapodást.`,
+        );
+      }
+      if (onOrder!.quantity <= agreed) continue;
+      await this.lines.edit(
+        orderId,
+        line.itemId,
+        agreed === 0
+          ? { kind: "remove" }
+          : { kind: "quantity", quantity: agreed },
+        user,
+        now,
+      );
+    }
   }
 
   private async finish(

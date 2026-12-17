@@ -183,14 +183,39 @@ function fakeStore(options: { ignoreExpect?: boolean } = {}) {
   };
 }
 
+/** The line action (`WebshopOrderLinesService.edit`): what it was asked, and an optional refusal. */
+function fakeLines(refusal: Error | null = null) {
+  const edits: string[] = [];
+  return {
+    edits,
+    lines: {
+      edit: async (
+        orderId: string,
+        itemId: string,
+        edit: { kind: string; quantity?: number },
+      ) => {
+        if (refusal) throw refusal;
+        edits.push(
+          `${orderId} ${itemId} ${edit.kind}${edit.quantity !== undefined ? ` ${edit.quantity}` : ""}`,
+        );
+      },
+    },
+  };
+}
+
 function setup(
   lines: OrderLine[] = [line("i1", 5), line("i2", 2)],
-  options: { ignoreExpect?: boolean } = {},
+  options: { ignoreExpect?: boolean; lineRefusal?: Error } = {},
 ) {
   const o = fakeOrders(lines);
   const s = fakeStore(options);
-  const service = new WebshopOrderShortagesService(o.orders as never, s.store);
-  return { service, ...o, ...s };
+  const l = fakeLines(options.lineRefusal ?? null);
+  const service = new WebshopOrderShortagesService(
+    o.orders as never,
+    s.store,
+    l.lines as never,
+  );
+  return { service, ...o, ...s, edits: l.edits };
 }
 
 const agreement = (over: Record<string, unknown> = {}) => ({
@@ -550,6 +575,106 @@ describe("a lezárás és a visszavonás", () => {
     );
     assert.equal(ok.status, "DONE");
     assert.equal(ok.splitOrderId, null);
+  });
+
+  /*
+    AZ ELHAGYÁS LEZÁRÁSA CSÖKKENTI A TÉTELT (B8; acrobot 76067). WHAT TURNS IT RED: a REMOVE close that leaves the line as ordered; a line
+    reduced to another quantity than the agreed one; 0 not removing the line; a line already reduced by hand edited again; a SPLIT or
+    REPLACE close touching the lines; a failed line action still closing the case.
+  */
+  it("a REMOVE close reduces each line to its agreed quantity (0 removes it), once, and only REMOVE does", async () => {
+    const ctx = setup([line("i1", 5), line("i2", 2), line("i3", 1)]);
+    const view = await ctx.service.open(
+      "order_1",
+      {
+        lines: [
+          { itemId: "i1", availableQuantity: 3 },
+          { itemId: "i2", availableQuantity: 0 },
+        ],
+      },
+      user,
+      NOW,
+    );
+    await ctx.service.agree(
+      "order_1",
+      view.id,
+      agreement({
+        choice: "REMOVE",
+        lines: [
+          { itemId: "i1", agreedQuantity: 3 },
+          { itemId: "i2", agreedQuantity: 0 },
+        ],
+      }),
+      user,
+      NOW,
+    );
+    const done = await ctx.service.resolve(
+      "order_1",
+      view.id,
+      { outcome: "done" },
+      user,
+      NOW,
+    );
+    assert.equal(done.status, "DONE");
+    assert.deepEqual(ctx.edits, ["order_1 i1 quantity 3", "order_1 i2 remove"]);
+
+    // reduced by hand already (the order holds the agreed quantity): nothing is edited again
+    const byHand = setup([line("i1", 3), line("i2", 2)]);
+    const handView = await byHand.service.open(
+      "order_1",
+      { lines: [{ itemId: "i1", availableQuantity: 2 }] },
+      user,
+      NOW,
+    );
+    // the order said 3 when recorded; the agreement keeps 3 of it (no reduction needed on the order any more)
+    await byHand.service.agree(
+      "order_1",
+      handView.id,
+      agreement({
+        choice: "REMOVE",
+        lines: [{ itemId: "i1", agreedQuantity: 2 }],
+      }),
+      user,
+      NOW,
+    );
+    byHand.orders.detail = async () =>
+      ({ lines: [line("i1", 2), line("i2", 2)] }) as never;
+    await byHand.service.resolve(
+      "order_1",
+      handView.id,
+      { outcome: "done" },
+      user,
+      NOW,
+    );
+    assert.deepEqual(byHand.edits, []);
+
+    for (const choice of ["SPLIT", "REPLACE"]) {
+      const other = setup();
+      const otherView = await agreed(other, choice);
+      await other.service.resolve(
+        "order_1",
+        otherView.id,
+        choice === "SPLIT"
+          ? { outcome: "done", splitOrderId: "order_2" }
+          : { outcome: "done" },
+        user,
+        NOW,
+      );
+      assert.deepEqual(other.edits, [], choice);
+    }
+  });
+
+  it("a REMOVE close whose line action fails stays AGREED, with the webshop's reason", async () => {
+    const ctx = setup([line("i1", 5), line("i2", 2)], {
+      lineRefusal: new ConflictException("A rendelés már nem szerkeszthető."),
+    });
+    const view = await agreed(ctx, "REMOVE");
+    await assert.rejects(
+      ctx.service.resolve("order_1", view.id, { outcome: "done" }, user, NOW),
+      /már nem szerkeszthető/,
+    );
+    const [after] = await ctx.service.list("order_1");
+    assert.equal(after!.status, "AGREED");
   });
 
   it("an OPEN case (no agreement yet) cannot be done, but can be withdrawn with a reason; a finished one cannot be withdrawn", async () => {
