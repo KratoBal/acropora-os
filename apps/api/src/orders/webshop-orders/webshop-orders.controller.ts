@@ -393,6 +393,25 @@ export class WebshopOrdersController {
   }
 
   /**
+   * "PARTNER FRISSÍTÉSE A RENDELÉS ADATAIVAL" (Balázs 2026-12-17, acrobot 75969): a kiállítás ablakából, ha az OS-partner adatai
+   * eltérnek a rendelés számlázási adataitól. A partner (a kiállítás által választott) a rendelés nevét, adószámát és számlázási címét
+   * kapja; az előzőek az auditsorba kerülnek. A számla jogai, és a partneré is.
+   */
+  @Post(":id/invoice/buyer-sync")
+  @HttpCode(200)
+  @RequirePermissions(
+    PERMISSIONS.ORDERS_MANAGE,
+    PERMISSIONS.BILLING_ISSUE,
+    PERMISSIONS.CUSTOMERS_MANAGE,
+  )
+  syncInvoiceBuyer(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.invoices.syncBuyer(id, user);
+  }
+
+  /**
    * THE CONFIRMATION WINDOW'S VALUES FOR THE ORDER'S INVOICE (card 7ba97e0d, S2). POST, not GET: it makes and saves the
    * order's invoice draft (and the customer, if missing) the way the issue does, so what it shows is what is issued.
    * The same two rights as the issue.

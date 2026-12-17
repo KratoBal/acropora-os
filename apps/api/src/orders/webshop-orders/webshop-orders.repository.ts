@@ -1422,6 +1422,225 @@ export class WebshopOrdersRepository {
    * A KÖTÉS. Ha a kulcsot közben más kötötte be (egyedi megkötés), az ő
    * partnerét adjuk vissza: a két kérés ugyanazt a vevőt kapja.
    */
+  /**
+   * A PARTNER HIÁNYZÓ SZÁMLÁZÁSI ADATAI A RENDELÉSBŐL (75969, `missingBuyerFill`): az üres cím (a kiállítás által választott sor, ha
+   * az számlázási; különben egy új, alapértelmezett számlázási cím) és az üres adószám. Ami a partneren áll, azt nem írja felül; az
+   * adószám feltételesen (csak ha közben sem lett). Egy auditsor marad, a rendeléssel és a kitöltött mezőkkel.
+   */
+  async fillCustomerBuyer(
+    customerId: string,
+    fill: {
+      address?: {
+        name?: string;
+        country: string;
+        postalCode: string;
+        city: string;
+        line1: string;
+        line2?: string;
+      };
+      taxNumber?: string;
+    },
+    meta: { orderId: string; userId: string },
+  ): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+      if (fill.address) {
+        const addresses = await tx.customerAddress.findMany({
+          where: { customerId },
+          orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+          select: { id: true, type: true, isDefault: true },
+        });
+        const chosen =
+          addresses.find((a) => a.type === "BILLING" && a.isDefault) ??
+          addresses.find((a) => a.type === "BILLING");
+        if (chosen)
+          await tx.customerAddress.update({
+            where: { id: chosen.id },
+            data: { ...fill.address, line2: fill.address.line2 ?? null },
+          });
+        else
+          await tx.customerAddress.create({
+            data: {
+              customerId,
+              type: "BILLING",
+              isDefault: true,
+              ...fill.address,
+            },
+          });
+      }
+      if (fill.taxNumber)
+        await tx.customer.updateMany({
+          where: {
+            id: customerId,
+            OR: [{ taxNumber: null }, { taxNumber: "" }],
+          },
+          data: { taxNumber: fill.taxNumber },
+        });
+      await tx.auditLog.create({
+        data: {
+          userId: meta.userId,
+          action: "customer.billing_filled_from_webshop_order",
+          entityType: "Customer",
+          entityId: customerId,
+          metadata: {
+            orderId: meta.orderId,
+            fields: [
+              ...(fill.address ? ["address"] : []),
+              ...(fill.taxNumber ? ["taxNumber"] : []),
+            ],
+          },
+        },
+      });
+    });
+  }
+
+  /**
+   * "PARTNER FRISSÍTÉSE A RENDELÉS ADATAIVAL" (75969): egy valódi eltérésnél a dolgozó dönt, a kiállítás ablakából. A partner neve
+   * (cégnél a cégnév, magánszemélynél a megjelenített név), adószáma és a választott számlázási címe a rendelésé lesz; az előző értékek
+   * az auditsorba kerülnek, hogy visszanézhető legyen, mi volt.
+   */
+  async syncCustomerBuyer(
+    customerId: string,
+    wanted: {
+      type: "PERSON" | "COMPANY";
+      displayName: string;
+      companyName?: string;
+      taxNumber?: string;
+      address: {
+        name?: string;
+        country: string;
+        postalCode: string;
+        city: string;
+        line1: string;
+        line2?: string;
+      };
+    },
+    meta: { orderId: string; userId: string },
+  ): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+      const before = await tx.customer.findUnique({
+        where: { id: customerId },
+        select: {
+          displayName: true,
+          companyName: true,
+          taxNumber: true,
+          addresses: {
+            where: { type: "BILLING" },
+            orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+            select: {
+              id: true,
+              postalCode: true,
+              city: true,
+              line1: true,
+              line2: true,
+            },
+          },
+        },
+      });
+      if (!before) throw new Error("A partner nem található.");
+      await tx.customer.update({
+        where: { id: customerId },
+        // a person's order has no tax number: the partner's is not touched (barracuda 75994; a partner with company data does not
+        // get here, `separatePersonBuyer` takes that case)
+        data:
+          wanted.type === "COMPANY"
+            ? {
+                companyName: wanted.companyName ?? wanted.displayName,
+                taxNumber: wanted.taxNumber ?? null,
+              }
+            : { displayName: wanted.displayName },
+      });
+      const chosen = before.addresses[0];
+      if (chosen)
+        await tx.customerAddress.update({
+          where: { id: chosen.id },
+          data: { ...wanted.address, line2: wanted.address.line2 ?? null },
+        });
+      else
+        await tx.customerAddress.create({
+          data: {
+            customerId,
+            type: "BILLING",
+            isDefault: true,
+            ...wanted.address,
+          },
+        });
+      await tx.auditLog.create({
+        data: {
+          userId: meta.userId,
+          action: "customer.billing_synced_from_webshop_order",
+          entityType: "Customer",
+          entityId: customerId,
+          metadata: {
+            orderId: meta.orderId,
+            before: {
+              displayName: before.displayName,
+              companyName: before.companyName,
+              taxNumber: before.taxNumber,
+              address: chosen
+                ? [chosen.postalCode, chosen.city, chosen.line1, chosen.line2]
+                    .filter(Boolean)
+                    .join(", ")
+                : null,
+            },
+          },
+        },
+      });
+    });
+  }
+
+  /** Áll-e a partneren cégadat (adószám vagy cégnév): magánszemély rendelése ilyenkor nem írja át (`separatePersonBuyer`). */
+  async customerHasCompanyData(customerId: string): Promise<boolean> {
+    const customer = await prisma.customer.findUnique({
+      where: { id: customerId },
+      select: { taxNumber: true, companyName: true },
+    });
+    return Boolean(
+      customer?.taxNumber?.trim() || customer?.companyName?.trim(),
+    );
+  }
+
+  /**
+   * A RENDELÉS KULCSA AZ ÚJ MAGÁNSZEMÉLY-PARTNERRE KERÜL (barracuda 75994): a kulcs szerinti vagy e-mail alapján talált partner cégadattal
+   * állt, és egy magánszemély rendelése azt nem írhatja át. A kulcs (a webshop-vevő vagy a vendég e-mailje) innen az új partneré, a régi
+   * partner változatlan; egy auditsor mondja meg, honnan jött.
+   */
+  async moveCustomerKey(
+    key: string,
+    fromCustomerId: string,
+    toCustomerId: string,
+    meta: { orderId: string; userId: string },
+    /** The caller's transaction (the new partner's, barracuda 76076); absent: an own one. */
+    within?: Prisma.TransactionClient,
+  ): Promise<void> {
+    const move = async (tx: Prisma.TransactionClient) => {
+      await tx.externalReference.upsert({
+        where: {
+          system_entityType_externalId: {
+            ...CUSTOMER_REFERENCE,
+            externalId: key,
+          },
+        },
+        update: { entityId: toCustomerId },
+        create: {
+          ...CUSTOMER_REFERENCE,
+          entityId: toCustomerId,
+          externalId: key,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          userId: meta.userId,
+          action: "customer.webshop_person_separated",
+          entityType: "Customer",
+          entityId: toCustomerId,
+          metadata: { orderId: meta.orderId, fromCustomerId },
+        },
+      });
+    };
+    if (within) await move(within);
+    else await prisma.$transaction(move);
+  }
+
   async linkCustomer(customerId: string, key: string): Promise<string> {
     try {
       await prisma.externalReference.create({

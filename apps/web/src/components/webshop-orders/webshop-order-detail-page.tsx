@@ -47,6 +47,7 @@ import {
   type WebshopInvoiceSummary,
   type WebshopProformaAdvance,
   type WebshopProformaSummary,
+  WEBSHOP_INVOICE_BUYER_MISMATCH_PREFIX,
 } from "@acropora/types";
 import Link from "next/link";
 import {
@@ -67,6 +68,7 @@ import { formatStatusAge } from "@/components/webshop/webshop-orders-page";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
 import { webshopOrdersApi } from "@/lib/api/webshop-orders";
 import { BillingIssueConfirmDialog } from "@/components/billing/billing-issue-confirm-dialog";
+import { useBillingTestIssuer } from "@/components/billing/use-billing-test-issuer";
 import { useLineSelection } from "./line-selection";
 import {
   AddressDialog,
@@ -467,6 +469,7 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     hasPermission(session.user, PERMISSIONS.ORDERS_SHIPPING_OVERRIDE),
   );
   const token = session?.token ?? "";
+  const testIssuer = useBillingTestIssuer(token, canIssue || canSendProforma);
   const [mailNotice, setMailNotice] = useState<string | null>(null);
   const changeStatus = async (
     status: WebshopOrderStatus,
@@ -516,6 +519,9 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     setOrder(result.order);
     setInvoiceMail(result.mail);
     setNow(Date.now());
+  };
+  const syncInvoiceBuyer = async () => {
+    await webshopOrdersApi.syncInvoiceBuyer(token, id);
   };
   const invoiceSummary = (paymentMethod?: string | null) =>
     paymentMethod
@@ -764,6 +770,7 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           canManage={canManage}
           canOverrideShipping={canOverrideShipping}
           canIssue={canIssue}
+          testIssuer={testIssuer}
           canSendProforma={canSendProforma}
           canRecordTransfer={canRecordTransfer}
           onSendProforma={sendProforma}
@@ -778,6 +785,7 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           onIssueInvoice={issueInvoice}
           invoiceMail={invoiceMail}
           onInvoiceSummary={invoiceSummary}
+          onSyncBuyer={syncInvoiceBuyer}
           onIssueAdvanceInvoice={issueAdvanceInvoice}
           onAdvanceInvoiceSummary={advanceInvoiceSummary}
           onIssueFinalInvoice={issueFinalInvoice}
@@ -825,9 +833,11 @@ const NOT_INVOICEABLE: readonly (WebshopOrderStatus | null)[] = [
 function InvoiceCard({
   order,
   canIssue,
+  testIssuer,
   onIssue,
   mail,
   onSummary,
+  onSyncBuyer,
   onIssueAdvance,
   onAdvanceSummary,
   onIssueFinal,
@@ -837,11 +847,14 @@ function InvoiceCard({
 }: {
   order: WebshopOrderDetail;
   canIssue: boolean;
+  testIssuer: boolean;
   /** What happened to the sending of the invoice just issued; null: no sending was asked. */
   mail: WebshopInvoiceIssueResult<WebshopOrderDetail>["mail"];
   onIssue: (confirmation: WebshopInvoiceConfirmation) => Promise<void>;
   /** The pay-at-store order's payment method pick (Készpénz or Bankkártya) asks for the summary with it. */
   onSummary: (paymentMethod?: string | null) => Promise<WebshopInvoiceSummary>;
+  /** "Partner frissítése a rendelés adataival" (75969): the partner takes the order's billing data; the window then asks again. */
+  onSyncBuyer: () => Promise<void>;
   /** The advance invoice of an advance transfer (card d31a66a3, S2): the same window, its own draft. */
   onIssueAdvance: (confirmation: WebshopInvoiceConfirmation) => Promise<void>;
   onAdvanceSummary: () => Promise<WebshopInvoiceSummary>;
@@ -864,6 +877,7 @@ function InvoiceCard({
     szállítólevél nem számla: annál a régi megerősítés marad.
   */
   const [summary, setSummary] = useState<WebshopInvoiceSummary | null>(null);
+  const [syncingBuyer, setSyncingBuyer] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [send, setSend] = useState(false);
   // the invoice's payment method pick, when the summary offers one (a pay-at-store order); null: the order's own
@@ -880,6 +894,23 @@ function InvoiceCard({
           ? cause.message
           : "A számla adatai nem tölthetők be.",
       );
+    }
+  };
+  // "Partner frissítése a rendelés adataival" (75969): the partner takes the order's billing data, then the window asks again
+  const syncBuyer = async () => {
+    setSyncingBuyer(true);
+    try {
+      await onSyncBuyer();
+      setSummaryError(null);
+      setSummary(await onSummary(paymentMethod));
+    } catch (cause) {
+      setSummaryError(
+        cause instanceof Error
+          ? cause.message
+          : "A partner frissítése nem sikerült.",
+      );
+    } finally {
+      setSyncingBuyer(false);
     }
   };
   const openInvoiceConfirm = async (
@@ -1097,6 +1128,7 @@ function InvoiceCard({
         confirmLabel="Kiállítom"
         summary={summary}
         loadError={summaryError}
+        testIssuer={testIssuer}
         recipients={summary?.buyerEmail ? [summary.buyerEmail] : []}
         delivery="OPTIONAL"
         send={send}
@@ -1104,6 +1136,21 @@ function InvoiceCard({
         busy={busy}
         paymentMethodChoices={
           confirming === "invoice" ? summary?.paymentMethodChoices : null
+        }
+        customerHref={
+          confirming === "invoice" && order.osCustomer
+            ? `/vevok?search=${encodeURIComponent(order.osCustomer.customerNumber)}`
+            : undefined
+        }
+        loadErrorAction={
+          confirming === "invoice" &&
+          summaryError?.startsWith(WEBSHOP_INVOICE_BUYER_MISMATCH_PREFIX)
+            ? {
+                label: "Partner frissítése a rendelés adataival",
+                onClick: () => void syncBuyer(),
+                busy: syncingBuyer,
+              }
+            : undefined
         }
         onPaymentMethodChange={(method) => void pickPaymentMethod(method)}
         onConfirm={(confirmation, sendIt) =>
@@ -1259,6 +1306,7 @@ function ProformaSection({
   order,
   now,
   canSend,
+  testIssuer,
   canRecord,
   onSend,
   onSummary,
@@ -1269,6 +1317,7 @@ function ProformaSection({
   order: WebshopOrderDetail;
   now: number;
   canSend: boolean;
+  testIssuer: boolean;
   /** Az „Utalás beérkezett” joga (a rendelés kezelése és a kiállítás joga). */
   canRecord: boolean;
   onSend: (
@@ -1634,6 +1683,7 @@ function ProformaSection({
         confirmLabel={label}
         summary={summary}
         loadError={summaryError}
+        testIssuer={testIssuer}
         recipients={summary?.buyerEmail ? [summary.buyerEmail] : []}
         delivery="REQUIRED"
         send
@@ -2761,6 +2811,7 @@ function OrderBody({
   canManage,
   canOverrideShipping,
   canIssue,
+  testIssuer,
   canSendProforma,
   canRecordTransfer,
   onSendProforma,
@@ -2775,6 +2826,7 @@ function OrderBody({
   onIssueInvoice,
   invoiceMail,
   onInvoiceSummary,
+  onSyncBuyer,
   onIssueAdvanceInvoice,
   onIssueFinalInvoice,
   onFinalInvoiceSummary,
@@ -2806,6 +2858,8 @@ function OrderBody({
   canManage: boolean;
   canOverrideShipping: boolean;
   canIssue: boolean;
+  /** The server issues through the stub: the confirm windows say so in every state (barracuda 76010). */
+  testIssuer: boolean;
   canSendProforma: boolean;
   canRecordTransfer: boolean;
   onSendProforma: (
@@ -2831,7 +2885,11 @@ function OrderBody({
   onResendStatusMail: () => Promise<void>;
   onIssueInvoice: (confirmation: WebshopInvoiceConfirmation) => Promise<void>;
   invoiceMail: WebshopInvoiceIssueResult<WebshopOrderDetail>["mail"];
-  onInvoiceSummary: () => Promise<WebshopInvoiceSummary>;
+  onInvoiceSummary: (
+    paymentMethod?: string | null,
+  ) => Promise<WebshopInvoiceSummary>;
+  /** "Partner frissítése a rendelés adataival" (75969). */
+  onSyncBuyer: () => Promise<void>;
   onIssueAdvanceInvoice: (
     confirmation: WebshopInvoiceConfirmation,
   ) => Promise<void>;
@@ -3429,6 +3487,7 @@ function OrderBody({
                 order={order}
                 now={now}
                 canSend={canSendProforma}
+                testIssuer={testIssuer}
                 canRecord={canRecordTransfer}
                 onSend={onSendProforma}
                 onSummary={onProformaSummary}
@@ -3487,9 +3546,11 @@ function OrderBody({
           <InvoiceCard
             order={order}
             canIssue={canIssue}
+            testIssuer={testIssuer}
             onIssue={onIssueInvoice}
             mail={invoiceMail}
             onSummary={onInvoiceSummary}
+            onSyncBuyer={onSyncBuyer}
             onIssueAdvance={onIssueAdvanceInvoice}
             onIssueFinal={onIssueFinalInvoice}
             onFinalSummary={onFinalInvoiceSummary}

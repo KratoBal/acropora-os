@@ -1304,6 +1304,16 @@ describe("the invoice confirmation (card 7ba97e0d)", () => {
   const tag = (xml: string, name: string) =>
     new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml)?.[1] ?? null;
 
+  // the test server's stub issuer (75969): the window says no real document is made; the live one says nothing new
+  it("the stub issuer marks the summary as the test issuer; the live one does not", async () => {
+    const stub = await setup({
+      env: { SZAMLAZZ_AGENT_MODE: "stub" },
+    }).service.summary("doc-1", NOW);
+    assert.equal(stub.testIssuer, true);
+    const live = await setup().service.summary("doc-1", NOW);
+    assert.equal("testIssuer" in live, false);
+  });
+
   it("the summary is the builder's: buyer, address, tax number, today as the issue date, the draft's dates and method; a past due date from today", async () => {
     const { service } = setup();
     const summary = await service.summary("doc-1", NOW);

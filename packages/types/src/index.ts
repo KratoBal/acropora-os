@@ -2790,6 +2790,7 @@ export {
   checkBillingIssueDates,
   isCardPayment,
   OPEN_ADVANCES_SHOWN,
+  WEBSHOP_INVOICE_BUYER_MISMATCH_PREFIX,
   proposedIssueDueDate,
 } from "./billing-issue-summary.js";
 export type {

@@ -44,6 +44,7 @@ import type { CreateCustomerDto } from "../../customers/dto/customer.dto.js";
 import type { MedusaOrderDetailRow } from "../../integrations/medusa/medusa-admin.client.js";
 import {
   buyerMismatch,
+  missingBuyerFill,
   customerKeyOf,
   deliveryNoteDraftOf,
   cancelledOrderOf,
@@ -266,9 +267,7 @@ export class WebshopOrderInvoiceService {
     if (taxRefusal) throw new ConflictException(taxRefusal);
 
     const customerId = await this.customerFor(order, user);
-    const buyer = await this.repository.customerBuyer(customerId);
-    if (!buyer)
-      throw new ConflictException("A rendelés OS-partnere nem található.");
+    const buyer = await this.filledBuyer(order, customerId, user);
     const mismatch = buyerMismatch(order, buyer);
     if (mismatch) throw new ConflictException(mismatch);
     // an advance proforma asks for part of the total (card d31a66a3, 2a); without one, the whole order as before
@@ -697,9 +696,7 @@ export class WebshopOrderInvoiceService {
     if (taxRefusal) throw new ConflictException(taxRefusal);
 
     const customerId = await this.customerFor(order, user);
-    const buyer = await this.repository.customerBuyer(customerId);
-    if (!buyer)
-      throw new ConflictException("A rendelés OS-partnere nem található.");
+    const buyer = await this.filledBuyer(order, customerId, user);
     const mismatch = buyerMismatch(order, buyer);
     if (mismatch) throw new ConflictException(mismatch);
     const draft = invoiceDraftOf(order, {
@@ -1126,7 +1123,20 @@ export class WebshopOrderInvoiceService {
       );
     // (1) a rendelés kulcsa már kötött egy vevőhöz
     const linked = await this.repository.customerByKey(key);
-    if (linked) return linked;
+    const taxKey = orderTaxKeyOf(order);
+    if (linked && !taxKey) return linked;
+    /*
+      (1b) A CÉGES RENDELÉS SZÁMLÁJA A RENDELÉS CÉGÉÉ, NEM A VEVŐ SAJÁT PARTNERÉÉ (Balázs 2026-12-17 10:53 UTC, acrobot 75970): egy belépett
+      vevő céges rendelésének kulcsa a magán-partneréhez volt kötve, és a számla oda ment volna (a kiállítást csak az eltérés-ellenőrzés
+      állította meg). Ha a rendelésen adószám áll, a kulcs szerinti partner csak akkor marad, ha ugyanaz az adószáma; különben az
+      adószám dönt (2), a kulcs a magán-partneren marad, és nem kötjük át.
+    */
+    if (linked && taxKey) {
+      const sameTax = (await this.repository.customersByTaxKey(taxKey)).some(
+        (match) => match.id === linked,
+      );
+      if (sameTax) return linked;
+    }
 
     /*
       (2) A CÉGET AZ ADÓSZÁM AZONOSÍTJA, NEM AZ E-MAIL (kártya c499739d, Balázs 2026-11-11 10:54 UTC, joggal): egy webshopos céges
@@ -1134,7 +1144,6 @@ export class WebshopOrderInvoiceService {
       rendelésen van adószám, az adószám kulcsa (magyar: az első nyolc számjegy; közösségi: országkóddal) dönt: egy találat az a vevő,
       TÖBB találat nem készül el számla (a vevők összevonása dönt, nem mi), nincs találat: új vevő, az e-mail NEM számít.
     */
-    const taxKey = orderTaxKeyOf(order);
     if (taxKey) {
       const allByTax = await this.repository.customersByTaxKey(taxKey);
       /*
@@ -1155,11 +1164,12 @@ export class WebshopOrderInvoiceService {
             )}). Vond össze vagy archiváld a fölöslegeset, utána állítsd ki a számlát.`,
         );
       const found = byTax[0];
+      // the key stays where it is (1b): a company partner found by the tax number is not linked to a key another partner holds
       if (found)
-        return found.linked
+        return found.linked || linked
           ? found.id
           : this.repository.linkCustomer(found.id, key);
-      return this.newCustomer(order, user, key);
+      return this.newCustomer(order, user, linked ? null : key);
     }
 
     // (3) adószám NÉLKÜL (magánszemély): az e-mail cím, mint eddig
@@ -1183,10 +1193,83 @@ export class WebshopOrderInvoiceService {
     return this.newCustomer(order, user, key);
   }
 
+  /**
+   * A partner számlázási adatai, az üres mezők a rendelésből kitöltve (75969, 75970; `missingBuyerFill`): az üres partner-mező hiányzó
+   * adat, nem eltérés. Ami a partneren más értékkel áll, azt nem írja felül: az eltérés marad, és a dolgozó dönt.
+   */
+  private async filledBuyer(
+    order: MedusaOrderDetailRow,
+    customerId: string,
+    user: AuthenticatedUser,
+  ) {
+    const buyer = await this.repository.customerBuyer(customerId);
+    if (!buyer)
+      throw new ConflictException("A rendelés OS-partnere nem található.");
+    const fill = missingBuyerFill(order, buyer);
+    if (!fill) return buyer;
+    await this.repository.fillCustomerBuyer(customerId, fill, {
+      orderId: order.id,
+      userId: user.id,
+    });
+    return (await this.repository.customerBuyer(customerId)) ?? buyer;
+  }
+
+  /**
+   * "PARTNER FRISSÍTÉSE A RENDELÉS ADATAIVAL" (75969): a kiállítás ablakából, egy valódi eltérésnél. Ugyanaz a partner, amit a kiállítás
+   * választana (`customerFor`), és a rendelés számlázási adatai rá kerülnek. A válasz a friss összegző-hiba nélküli állapotot nem
+   * ígéri: az ablak utána újra kéri az összegzőt.
+   */
+  async syncBuyer(
+    orderId: string,
+    user: AuthenticatedUser,
+  ): Promise<{ customerId: string }> {
+    return this.serial(orderId, async () => {
+      const { order } = await this.orders.source(orderId);
+      const wanted = newCustomerOf(order);
+      if (!wanted.ok) throw new ConflictException(wanted.message);
+      const customerId = await this.customerFor(order, user);
+      /*
+        MAGÁNSZEMÉLY RENDELÉSE CÉGADATOS PARTNEREN (barracuda 75994): az e-mail alapján talált partner egy cég (adószám vagy cégnév
+        áll rajta). Átírva egy gombnyomás vinné el a cég adószámát, és a név-eltérés a cégnév miatt meg is maradna. Ehelyett a rendelés
+        saját magánszemély-partnert kap a rendelés adataiból, és a kulcsa oda kerül; a cég változatlan.
+      */
+      const key = customerKeyOf(order);
+      if (
+        wanted.customer.type === "PERSON" &&
+        key &&
+        (await this.repository.customerHasCompanyData(customerId))
+      ) {
+        // the new partner and its key in ONE transaction: a failed move leaves no key-less partner behind (barracuda 76076)
+        const created = await this.customers.create(
+          wanted.customer as CreateCustomerDto,
+          user.id,
+          (tx, newId) =>
+            this.repository.moveCustomerKey(
+              key,
+              customerId,
+              newId,
+              { orderId, userId: user.id },
+              tx,
+            ),
+        );
+        return { customerId: created.id };
+      }
+      const { addresses, ...customer } = wanted.customer;
+      const { type: _type, isDefault: _isDefault, ...address } = addresses[0]!;
+      await this.repository.syncCustomerBuyer(
+        customerId,
+        { ...customer, address },
+        { orderId, userId: user.id },
+      );
+      return { customerId };
+    });
+  }
+
   private async newCustomer(
     order: MedusaOrderDetailRow,
     user: AuthenticatedUser,
-    key: string,
+    /** null: the key is another partner's (1b), the new company partner is not linked */
+    key: string | null,
   ): Promise<string> {
     const wanted = newCustomerOf(order);
     if (!wanted.ok) throw new ConflictException(wanted.message);
@@ -1194,6 +1277,6 @@ export class WebshopOrderInvoiceService {
       wanted.customer as CreateCustomerDto,
       user.id,
     );
-    return this.repository.linkCustomer(created.id, key);
+    return key ? this.repository.linkCustomer(created.id, key) : created.id;
   }
 }

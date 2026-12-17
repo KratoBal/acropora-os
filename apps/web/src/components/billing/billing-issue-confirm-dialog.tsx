@@ -45,6 +45,8 @@ export function BillingIssueConfirmDialog({
   busy = false,
   paymentMethodChoices,
   onPaymentMethodChange,
+  loadErrorAction,
+  testIssuer,
   onConfirm,
   onCancel,
 }: {
@@ -63,6 +65,16 @@ export function BillingIssueConfirmDialog({
    * and the draft behind it stay. Absent: no link.
    */
   customerHref?: string;
+  /**
+   * A FIX NEXT TO THE SERVER'S REASON (Balázs 2026-12-17, acrobot 75969): "Partner frissítése a rendelés adataival", so the person
+   * does not have to leave the window. The caller decides when it applies (the reason it can fix) and asks for a new summary after.
+   */
+  loadErrorAction?: { label: string; onClick: () => void; busy?: boolean };
+  /**
+   * The server issues through the stub (`useBillingTestIssuer`): the TESZT notice shows in every state of the window, also while the
+   * summary loads or after it was refused (barracuda 76010). The summary's own flag still counts.
+   */
+  testIssuer?: boolean;
   /** The address(es) the invoice goes to, as the letter will carry them. */
   recipients: readonly string[];
   delivery: BillingIssueDelivery;
@@ -168,13 +180,32 @@ export function BillingIssueConfirmDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <p className="text-sm font-semibold text-pilot-grey-900">{title}</p>
-        {consequence ? (
+        {testIssuer || summary?.testIssuer ? (
+          <p
+            role="note"
+            data-testid="billing-issue-test-issuer"
+            className="rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-900"
+          >
+            TESZT-SZERVER: a kiállítás nem hívja a Számlázz.hu-t, valódi
+            bizonylat nem készül. Az álszámlázó TESZT- kezdetű sorszámot ad, a
+            PDF-en is az áll, hogy nem valódi.
+          </p>
+        ) : consequence ? (
           <p className="text-sm text-pilot-grey-700">{consequence}</p>
         ) : null}
 
         {loadError ? (
           <div role="alert" className="space-y-1 text-sm text-rose-700">
             <p>{loadError}</p>
+            {loadErrorAction ? (
+              <PilotButton
+                variant="secondary"
+                onClick={loadErrorAction.onClick}
+                disabled={loadErrorAction.busy}
+              >
+                {loadErrorAction.busy ? "Frissítés…" : loadErrorAction.label}
+              </PilotButton>
+            ) : null}
             {customerHref ? (
               <p>
                 Ha a hiba a vevő adatairól szól (például a címről), az

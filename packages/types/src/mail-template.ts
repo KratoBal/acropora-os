@@ -385,6 +385,22 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
       "Meddig működik a jelszó-visszaállító link, a kérés pillanatától, például 15 perc.",
   },
   {
+    name: "fizetett_osszeg",
+    description:
+      "A kifizetett összeg forintban, például 39 400 Ft: kártyánál a tényleges terhelés, átutalásnál a beérkezett összeg.",
+  },
+  {
+    name: "fizetes_ujra_link",
+    description:
+      "A sikertelen fizetés újrapróbálásának linkje: a kosár oldalára visz, ahol a vevő újra fizethet. Nem jár le.",
+    kind: "link",
+  },
+  {
+    name: "fizetendo_osszeg",
+    description:
+      "A kosár végösszege forintban, például 39 400 Ft; üres, ha a webshop nem tudta kiolvasni.",
+  },
+  {
     name: "google_megerosito_link",
     description:
       "A Google-belépés összekötésének megerősítő linkje: a webshop megerősítő oldalára visz, ahol a vevő egy gombbal köti össze a Google-fiókját a fiókjával. Csak rövid ideig él (lásd: google_link_ervenyesseg).",
@@ -939,6 +955,35 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "rendeles_megtekintes_mondat",
       "jelszo_visszaallito_link",
       "jelszo_link_ervenyesseg",
+    ],
+  },
+  {
+    id: "WEBSHOP_PAYMENT_SUCCEEDED",
+    group: "WEBSHOP",
+    name: "Sikeres fizetés",
+    description:
+      "Amikor a pénz tényleg megérkezett: a kártya terhelésekor (a kártyát az összekészítés után terheljük, nem a rendeléskor) vagy az átutalás beérkezésekor. A rendeléskor a megrendelés-levél megy, nem ez.",
+    variables: [
+      "rendeles_szam",
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "fizetett_osszeg",
+    ],
+  },
+  {
+    id: "WEBSHOP_PAYMENT_FAILED",
+    group: "WEBSHOP",
+    name: "Sikertelen fizetés",
+    description:
+      "Amikor a kártyás fizetés a pénztárban elbukik: rendelés még nincs, a levél az újrapróbálás linkjét adja.",
+    // rendeles_datum and rendeles_megtekintes_mondat are every webshop mail's; here they are always empty (no order yet)
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "fizetes_ujra_link",
+      "fizetendo_osszeg",
     ],
   },
   {

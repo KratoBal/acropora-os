@@ -30,6 +30,10 @@ vi.mock("@/lib/api/completion-certificates", () => ({
 vi.mock("@/lib/api/maintenance-invoice", () => ({
   maintenanceInvoiceApi: invoiceApi,
 }));
+// the confirm window asks the issue mode on open (barracuda 76010): the live issuer here
+vi.mock("@/lib/api/billing-documents", () => ({
+  billingDocumentsApi: { issueMode: async () => ({ testIssuer: false }) },
+}));
 
 function session(token: string | undefined): Session {
   return {

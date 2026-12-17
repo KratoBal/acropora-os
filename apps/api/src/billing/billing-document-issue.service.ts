@@ -319,16 +319,21 @@ export class BillingDocumentIssueService {
     );
     if (!result.ok) throw new BadRequestException(result.message);
     const openAdvances = await this.openAdvancesOfBuyer(row);
+    // the stub issuer (75969): the window says no real document is made
+    const summary =
+      this.issueMode() === "stub"
+        ? { ...result.summary, testIssuer: true }
+        : result.summary;
     // the newest first, the first five named, the rest as a number (barracuda's gate 6.2, acrobot 75249)
     return openAdvances.length > 0
       ? {
-          ...result.summary,
+          ...summary,
           openAdvances: openAdvances.slice(0, OPEN_ADVANCES_SHOWN),
           ...(openAdvances.length > OPEN_ADVANCES_SHOWN
             ? { openAdvancesMore: openAdvances.length - OPEN_ADVANCES_SHOWN }
             : {}),
         }
-      : result.summary;
+      : summary;
   }
 
   /**

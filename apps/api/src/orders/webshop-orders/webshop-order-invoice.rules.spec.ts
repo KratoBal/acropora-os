@@ -22,6 +22,7 @@ import {
   giftCardSaleOf,
   invoiceDraftOf,
   invoicePaymentMethodChoices,
+  missingBuyerFill,
   invoiceRefusal,
   newCustomerOf,
   proformaDraftOf,
@@ -1408,6 +1409,64 @@ describe("ajándékkártya beváltása (S5)", () => {
     assert.match(
       overUsed.ok ? "" : overUsed.message,
       /6000 HUF értékben fogyott/,
+    );
+  });
+});
+
+/*
+  AZ ÜRES PARTNER-MEZŐ HIÁNYZÓ ADAT (75969-75971). MI PIROSÍT: egy meglévő cím vagy adószám felülíródna; az üres cím vagy adószám nem
+  töltődik; egy hiányzó rendelés-cím mellett is kitöltés készül.
+*/
+describe("missingBuyerFill", () => {
+  const company = order({
+    billing_address: {
+      first_name: "Anna",
+      last_name: "Kiss",
+      company: "Kitalált Kft.",
+      address_1: "Fő utca 1.",
+      city: "Budapest",
+      postal_code: "1011",
+      country_code: "hu",
+      metadata: { tax_id: "12345678-2-42" },
+    },
+  });
+  const empty = { taxNumber: null, postalCode: null, city: null, line: null };
+  it("fills the empty address and tax number from the order", () => {
+    const fill = missingBuyerFill(company, empty);
+    assert.equal(fill?.address?.postalCode, "1011");
+    assert.equal(fill?.address?.line1, "Fő utca 1.");
+    assert.equal(fill?.taxNumber, "12345678-2-42");
+    assert.equal(
+      missingBuyerFill(company, {
+        ...empty,
+        postalCode: " ",
+        city: "",
+        line: "",
+      })?.address?.city,
+      "Budapest",
+    );
+  });
+  it("leaves what the partner has, and fills nothing without an order address", () => {
+    assert.equal(
+      missingBuyerFill(company, {
+        taxNumber: "99999999-2-41",
+        postalCode: "1106",
+        city: "Budapest",
+        line: "Pesti Gábor utca 35",
+      }),
+      null,
+    );
+    assert.equal(
+      missingBuyerFill(company, { ...empty, taxNumber: "99999999-2-41" })
+        ?.taxNumber,
+      undefined,
+    );
+    assert.equal(
+      missingBuyerFill(
+        order({ billing_address: null, shipping_address: null }),
+        empty,
+      ),
+      null,
     );
   });
 });

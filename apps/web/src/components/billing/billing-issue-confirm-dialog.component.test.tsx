@@ -198,3 +198,104 @@ describe("a fizetési mód választása", () => {
     expect(screen.getByText("Bankkártya")).toBeInTheDocument();
   });
 });
+
+/*
+  A TESZT-SZERVER ÉS A PARTNER-JAVÍTÁS (Balázs 2026-12-17, acrobot 75969). MI PIROSÍT: a teszten is a "valódi számla készül" mondat
+  áll; élesen a teszt-mondat jelenik meg; a hiba melletti javító gomb nem jelenik meg, vagy nem hívja a hívót.
+*/
+describe("a teszt-szerver és a partner-javítás", () => {
+  const summary = {
+    buyerName: "Kitalált Vevő",
+    buyerAddress: "1011 Budapest, Fő utca 1.",
+    buyerTaxNumber: null,
+    buyerEuTaxNumber: null,
+    buyerEmail: null,
+    issueDate: "2026-12-17",
+    fulfillmentDate: "2026-12-17",
+    dueDate: "2026-12-25",
+    paymentMethod: "Átutalás",
+    showsPaymentFields: true,
+    dueDateFollowsIssueDate: false,
+    fingerprint: "f".repeat(64),
+  };
+  const real = "A kiállítással valódi számla készül a Számlázz.hu-n.";
+
+  it("says TESZT instead of the real-invoice sentence on the stub issuer, and only there", () => {
+    const { unmount } = render(
+      <BillingIssueConfirmDialog
+        {...props}
+        consequence={real}
+        loadError={null}
+        summary={{ ...summary, testIssuer: true }}
+      />,
+    );
+    expect(screen.getByTestId("billing-issue-test-issuer")).toHaveTextContent(
+      /valódi\s+bizonylat nem készül/,
+    );
+    expect(screen.queryByText(real)).not.toBeInTheDocument();
+    unmount();
+    render(
+      <BillingIssueConfirmDialog
+        {...props}
+        consequence={real}
+        loadError={null}
+        summary={summary}
+      />,
+    );
+    expect(screen.getByText(real)).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("billing-issue-test-issuer"),
+    ).not.toBeInTheDocument();
+  });
+
+  /*
+    A TESZT-JELZÉS AZ ABLAK MINDEN ÁLLAPOTÁBAN (barracuda 76010). MI PIROSÍT: ha egy elutasított vagy még töltődő összegzőnél a
+    teszt-szerveren a valódi-számla mondat áll, nem a TESZT-jelzés.
+  */
+  it("says TESZT on the stub issuer also when the summary was refused, or is still loading", () => {
+    const { unmount } = render(
+      <BillingIssueConfirmDialog
+        {...props}
+        consequence={real}
+        testIssuer
+        summary={null}
+        loadError="Az OS-ben több partner is ezzel az adószámmal áll."
+      />,
+    );
+    expect(screen.getByTestId("billing-issue-test-issuer")).toBeInTheDocument();
+    expect(screen.queryByText(real)).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("több partner");
+    unmount();
+    render(
+      <BillingIssueConfirmDialog
+        {...props}
+        consequence={real}
+        testIssuer
+        summary={null}
+        loadError={null}
+      />,
+    );
+    expect(screen.getByTestId("billing-issue-test-issuer")).toBeInTheDocument();
+    expect(screen.queryByText(real)).not.toBeInTheDocument();
+  });
+
+  it("offers the fix next to the reason, and calls it", () => {
+    const onClick = vi.fn();
+    render(
+      <BillingIssueConfirmDialog
+        {...props}
+        loadError="Az OS-partner adatai eltérnek a rendelés számlázási adataitól (cím: …)."
+        loadErrorAction={{
+          label: "Partner frissítése a rendelés adataival",
+          onClick,
+        }}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Partner frissítése a rendelés adataival",
+      }),
+    );
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+});

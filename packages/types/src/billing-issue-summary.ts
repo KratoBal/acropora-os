@@ -46,7 +46,19 @@ export interface BillingIssueSummary {
   openAdvances?: { invoiceNumber: string | null; reference: string | null }[];
   /** How many more open advances the buyer has beyond the named ones (`openAdvances`, the newest `OPEN_ADVANCES_SHOWN`). */
   openAdvancesMore?: number;
+  /**
+   * THE TEST SERVER'S STUB ISSUER (Balázs 2026-12-17, acrobot 75969): no real Számlázz.hu document is made, the number starts with
+   * TESZT-. The window says so instead of "valódi számla készül". Absent or false: the live issuer.
+   */
+  testIssuer?: boolean;
 }
+
+/**
+ * The start of the webshop invoice's partner-mismatch reason (`buyerMismatch`): next to it the window offers "Partner frissítése a
+ * rendelés adataival" (75969). One string, both sides.
+ */
+export const WEBSHOP_INVOICE_BUYER_MISMATCH_PREFIX =
+  "Az OS-partner adatai eltérnek a rendelés számlázási adataitól";
 
 /** How many of the buyer's open advances the window names; the rest it counts (`openAdvancesMore`). */
 export const OPEN_ADVANCES_SHOWN = 5;
