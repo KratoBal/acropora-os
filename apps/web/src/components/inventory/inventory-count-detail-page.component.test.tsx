@@ -79,12 +79,16 @@ describe("countLineColumns", () => {
       countedByName: "Kiss Anna",
       countedAt: "2026-12-16T19:05:00.000Z",
     });
-    expect(countedByLabel(counted)).toBe("Kiss Anna · 12. 16. 20:05");
+    expect(countedByLabel(counted)).toBe("12. 16. 20:05 · Kiss Anna");
     const view = renderTable({ status: "UPLOADED", lines: [counted] });
-    expect(screen.getByText("Kiss Anna · 12. 16. 20:05")).toBeTruthy();
+    const label = screen.getByText("12. 16. 20:05 · Kiss Anna");
+    // one line, cut with the full text in its title (seen wrapping to three lines on the test, 2026-12-17)
+    expect(label.className).toContain("whitespace-nowrap");
+    expect(label.className).toContain("truncate");
+    expect(label.getAttribute("title")).toBe("12. 16. 20:05 · Kiss Anna");
     view.unmount();
     renderTable({ status: "CORRECTED", lines: [counted] });
-    expect(screen.getByText("Kiss Anna · 12. 16. 20:05")).toBeTruthy();
+    expect(screen.getByText("12. 16. 20:05 · Kiss Anna")).toBeTruthy();
     // no name, no label (not counted yet, or an older API)
     expect(countedByLabel(line({ countedQty: "9" }))).toBeNull();
   });
