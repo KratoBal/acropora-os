@@ -234,10 +234,9 @@ describe("the invoice draft from a webshop order", () => {
     );
   });
 
-  it("every other payment method (cash on delivery, pay at the store, transfer, nothing recorded, an unknown provider): the issue day + 8", () => {
+  it("every other payment method (cash on delivery, transfer, nothing recorded, an unknown provider): the issue day + 8", () => {
     for (const [provider, method] of [
       ["pp_acropora_cod", "Utánvét"],
-      ["pp_system_default", "Készpénz"],
       ["pp_something_new", "Átutalás"],
       [null, "Átutalás"],
     ] as const) {
@@ -253,7 +252,7 @@ describe("the invoice draft from a webshop order", () => {
     stood as "Átutalás" before (the test purchase, f3d9e083). WHAT TURNS RED: the old "Átutalás"; a pick ignored; a pick that is
     not offered taking effect; a pick changing another order's method.
   */
-  it("a pay-at-store order: Készpénz by default, Bankkártya when picked (then due the same day, as a card), nothing else", () => {
+  it("a pay-at-store order: Készpénz by default, Bankkártya when picked, both due the same day (paid at the counter), nothing else", () => {
     const now = new Date("2026-11-11T10:00:00.000Z");
     assert.equal(
       invoicePaymentMethodChoices(paidWith("pp_system_default"))?.join(","),
@@ -269,11 +268,15 @@ describe("the invoice draft from a webshop order", () => {
       [card.paymentMethod, card.dueDate],
       ["Bankkártya", "2026-11-11"],
     );
-    const cash = dueFor("pp_system_default", now, "Készpénz")!;
-    assert.deepEqual(
-      [cash.paymentMethod, cash.dueDate],
-      ["Készpénz", "2026-11-19"],
-    );
+    // paid at the counter on the fulfilment: due the same day, cash or card (acrobot 75865)
+    for (const pick of ["Készpénz", null]) {
+      const cash = dueFor("pp_system_default", now, pick)!;
+      assert.deepEqual(
+        [cash.paymentMethod, cash.dueDate],
+        ["Készpénz", "2026-11-11"],
+        String(pick),
+      );
+    }
     assert.equal(
       dueFor("pp_system_default", now, "Átutalás")!.paymentMethod,
       "Készpénz",

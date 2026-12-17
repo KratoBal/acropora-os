@@ -883,9 +883,12 @@ export function invoiceDraftOf(
       // más fizetési módnál (előreutalás, utánvét ...) a kiállítás napja + 8 nap, a vevő saját napjaitól függetlenül. A nap Budapest
       // szerint számít, mint a díjbekérőnél.
       // A paid transfer's invoice (S1) is due the day the money came in.
+      // AZ ÁTVÉTELKOR FIZETETT RENDELÉS (acrobot 75865, Balázs A-döntésén belül, 2026-12-17): a pultnál fizetik, a teljesítéskor
+      // fizetve, tehát a határidő AZNAPI, készpénznél és bankkártyánál is.
       dueDate:
         paidOn ??
-        (paymentMethod === CARD_PAYMENT_METHOD
+        (paymentMethod === CARD_PAYMENT_METHOD ||
+        invoicePaymentMethodChoices(order) !== null
           ? today
           : budapestDayKey(
               startOfBudapestDay(input.now, WEBSHOP_INVOICE_DUE_DAYS),
