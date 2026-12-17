@@ -37,14 +37,18 @@ const STATUS_LABEL: Record<InventoryCountStatus, string> = {
   DRAFT: "Piszkozat",
   UPLOADED: "Feltöltve",
   CORRECTED: "Korrigálva",
+  DISCARDED: "Elvetve",
 };
 
-const STATUS_BADGE: Record<InventoryCountStatus, "amber" | "blue" | "success"> =
-  {
-    DRAFT: "amber",
-    UPLOADED: "blue",
-    CORRECTED: "success",
-  };
+const STATUS_BADGE: Record<
+  InventoryCountStatus,
+  "amber" | "blue" | "success" | "grey"
+> = {
+  DRAFT: "amber",
+  UPLOADED: "blue",
+  CORRECTED: "success",
+  DISCARDED: "grey",
+};
 
 function InventoryCountTableSkeleton() {
   return (
@@ -187,7 +191,7 @@ export function InventoryCountListPage() {
   const status = urlChoice<InventoryCountStatus | "all">(
     params,
     "status",
-    ["all", "DRAFT", "UPLOADED", "CORRECTED"],
+    ["all", "DRAFT", "UPLOADED", "CORRECTED", "DISCARDED"],
     "all",
   );
   const page = urlPage(params);
@@ -290,6 +294,7 @@ export function InventoryCountListPage() {
           <option value="DRAFT">Piszkozat</option>
           <option value="UPLOADED">Feltöltve</option>
           <option value="CORRECTED">Korrigálva</option>
+          <option value="DISCARDED">Elvetve</option>
         </PilotSelect>
       </div>
 

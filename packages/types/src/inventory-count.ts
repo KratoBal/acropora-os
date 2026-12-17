@@ -1,4 +1,16 @@
-export type InventoryCountStatus = "DRAFT" | "UPLOADED" | "CORRECTED";
+export type InventoryCountStatus =
+  | "DRAFT"
+  | "UPLOADED"
+  | "CORRECTED"
+  /** discarded without a close: stock and movements untouched, the lines kept (acrobot 75691) */
+  | "DISCARDED";
+
+/** The statuses of a count still being counted: it can be edited, closed or discarded, and it blocks a new start (#3572). */
+export const INVENTORY_COUNT_OPEN_STATUSES = ["DRAFT", "UPLOADED"] as const;
+
+export function isOpenInventoryCount(status: InventoryCountStatus): boolean {
+  return (INVENTORY_COUNT_OPEN_STATUSES as readonly string[]).includes(status);
+}
 
 export type InventoryCountLineSyncStatus = "PENDING" | "OK" | "FAILED";
 
@@ -82,6 +94,9 @@ export interface InventoryCountDetail {
   createdAt: string;
   uploadedAt: string | null;
   correctedAt: string | null;
+  /** Who discarded it without a close, and when (ISO); null unless DISCARDED. Missing in an older API's answer. */
+  discardedAt?: string | null;
+  discardedByName?: string | null;
   lines: InventoryCountLineDetail[];
 }
 

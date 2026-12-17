@@ -304,10 +304,12 @@ enum StockMovementStatus {
 /// DRAFT: az Excel sablon kiment, számlálásra vár.
 /// UPLOADED: a leltározott mennyiségek visszatöltve, korrekcióra várnak.
 /// CORRECTED: a korrekció lefutott (StockItem frissült, UNAS push megtörtént).
+/// DISCARDED: lezárás nélkül elvetve (leltár-átnézés, acrobot 75691): a készlethez és a mozgásokhoz nem nyúlt, a tételek maradnak.
 enum InventoryCountStatus {
   DRAFT
   UPLOADED
   CORRECTED
+  DISCARDED
 }
 
 /// Soronkénti UNAS setStock push kimenetele a korrekció során.
@@ -1081,7 +1083,8 @@ model User {
   auditLogs                           AuditLog[]
   domainEvents                        DomainEvent[]
   stockMovements                      StockMovement[]
-  startedInventoryCounts              InventoryCount[]
+  startedInventoryCounts              InventoryCount[]                    @relation("InventoryCountStartedBy")
+  discardedInventoryCounts            InventoryCount[]                    @relation("InventoryCountDiscardedBy")
   countedInventoryCountLines          InventoryCountLine[]                @relation("InventoryCountLineCountedBy")
   addedInventoryCountLines            InventoryCountLine[]                @relation("InventoryCountLineAddedBy")
   posSales                            SalesOrder[]
@@ -3155,19 +3158,23 @@ model UnasStockSyncOutbox {
 /// kitöltött, majd visszatöltött darabszám-számlálás, amiből egy StockMovement
 /// (ADJUSTMENT) korrekció és UNAS setStock push készül.
 model InventoryCount {
-  id          String               @id @default(cuid())
-  countNumber String               @unique
-  warehouseId String
-  status      InventoryCountStatus @default(DRAFT)
-  startedById String?
-  uploadedAt  DateTime?
-  correctedAt DateTime?
-  createdAt   DateTime             @default(now())
-  updatedAt   DateTime             @updatedAt
+  id            String               @id @default(cuid())
+  countNumber   String               @unique
+  warehouseId   String
+  status        InventoryCountStatus @default(DRAFT)
+  startedById   String?
+  uploadedAt    DateTime?
+  correctedAt   DateTime?
+  /// Ki és mikor vetette el lezárás nélkül (DISCARDED).
+  discardedAt   DateTime?
+  discardedById String?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
 
-  warehouse Warehouse            @relation(fields: [warehouseId], references: [id])
-  startedBy User?                @relation(fields: [startedById], references: [id], onDelete: SetNull)
-  lines     InventoryCountLine[]
+  warehouse   Warehouse            @relation(fields: [warehouseId], references: [id])
+  startedBy   User?                @relation("InventoryCountStartedBy", fields: [startedById], references: [id], onDelete: SetNull)
+  discardedBy User?                @relation("InventoryCountDiscardedBy", fields: [discardedById], references: [id], onDelete: SetNull)
+  lines       InventoryCountLine[]
 
   @@index([status, createdAt])
 }

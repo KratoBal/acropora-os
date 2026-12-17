@@ -38,8 +38,10 @@ function count(
     createdAt: new Date("2026-07-21T10:00:00.000Z"),
     uploadedAt: null,
     correctedAt: null,
+    discardedAt: null,
     warehouse: { name: "Fő raktár" },
     startedBy: { displayName: "Teszt Felhasználó" },
+    discardedBy: null,
     lines,
   };
 }

@@ -1113,7 +1113,11 @@ export type {
   InventoryCountStatus,
   InventoryCountUploadResult,
 } from "./inventory-count.js";
-export { INVENTORY_COUNT_SORT_FIELDS } from "./inventory-count.js";
+export {
+  INVENTORY_COUNT_OPEN_STATUSES,
+  INVENTORY_COUNT_SORT_FIELDS,
+  isOpenInventoryCount,
+} from "./inventory-count.js";
 export { IMPORT_ISSUE_SEVERITIES } from "./integrations/import-staging.js";
 export type {
   BrandResolutionCandidate,

@@ -22,6 +22,7 @@ import {
 } from "@acropora/ui";
 import {
   hasPermission,
+  isOpenInventoryCount,
   PERMISSIONS,
   type InventoryCountDetail,
   type InventoryCountStatus,
@@ -36,14 +37,18 @@ const STATUS_LABEL: Record<InventoryCountStatus, string> = {
   DRAFT: "Piszkozat",
   UPLOADED: "Feltöltve",
   CORRECTED: "Korrigálva",
+  DISCARDED: "Elvetve",
 };
 
-const STATUS_BADGE: Record<InventoryCountStatus, "amber" | "blue" | "success"> =
-  {
-    DRAFT: "amber",
-    UPLOADED: "blue",
-    CORRECTED: "success",
-  };
+const STATUS_BADGE: Record<
+  InventoryCountStatus,
+  "amber" | "blue" | "success" | "grey"
+> = {
+  DRAFT: "amber",
+  UPLOADED: "blue",
+  CORRECTED: "success",
+  DISCARDED: "grey",
+};
 
 type CountLine = InventoryCountDetail["lines"][number];
 
@@ -63,7 +68,8 @@ export function isPendingLine(
   maradt beírható. A lezárásig minden sor szerkeszthető (az API ezt mindig is engedte).
 */
 export function isEditableCount(status: InventoryCountStatus): boolean {
-  return status !== "CORRECTED";
+  // a discarded count is closed too (acrobot 75691)
+  return isOpenInventoryCount(status);
 }
 
 /*
@@ -572,6 +578,8 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   const [pendingOnly, setPendingOnly] = useState(false);
   const [linePage, setLinePage] = useState(1);
   const [confirmingClose, setConfirmingClose] = useState(false);
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   // the countable variants the open count has no line for (review point 18): read with the page, added only on the click
   const [missingCount, setMissingCount] = useState(0);
   const [addingMissing, setAddingMissing] = useState(false);
@@ -612,7 +620,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
         setLineOrder(loaded.lines.map((line) => line.id));
         // only the number: nothing is added until the button is clicked (acrobot 75670); its own chain, so a failed read only
         // leaves the button out and never puts an error on the page
-        if (loaded.status !== "CORRECTED")
+        if (isEditableCount(loaded.status))
           void Promise.resolve()
             .then(() => inventoryApi.missingLines(token, countId))
             .then((result) => setMissingCount(result.count))
@@ -662,7 +670,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   const lines = keepLineOrder(lineOrder, detail?.lines ?? []);
 
   const downloadTemplate = () => {
-    // Matches the surrounding `detail.status !== "CORRECTED" && canManage`
+    // Matches the surrounding `isEditableCount(detail.status) && canManage`
     // rendering guard for this whole action block.
     if (!canManage || !detail || downloading) return;
     setDownloading(true);
@@ -838,6 +846,27 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       .finally(() => setAddingMissing(false));
   };
 
+  const discardCount = () => {
+    if (!canManage || !detail || discarding) return;
+    setDiscarding(true);
+    setError(null);
+    void inventoryApi
+      .discard(token, detail.id)
+      .then((updated) => {
+        setDetail(updated);
+        setConfirmingDiscard(false);
+      })
+      .catch((cause: unknown) => {
+        setConfirmingDiscard(false);
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "A leltár elvetése nem sikerült.",
+        );
+      })
+      .finally(() => setDiscarding(false));
+  };
+
   const applyCorrection = () => {
     // Matches the rendering guard: an uploaded count, or a draft counted line by line in the UI.
     if (!canManage || !detail || applying) return;
@@ -926,9 +955,20 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                       : "—"}
                   </dd>
                 </div>
+                {detail.status === "DISCARDED" ? (
+                  <div>
+                    <dt className="text-dusk-500">Elvetette</dt>
+                    <dd className="mt-1 text-dusk-700">
+                      {detail.discardedByName ?? "—"}
+                      {detail.discardedAt
+                        ? ` · ${new Date(detail.discardedAt).toLocaleString("hu-HU")}`
+                        : ""}
+                    </dd>
+                  </div>
+                ) : null}
               </dl>
 
-              {detail.status !== "CORRECTED" && canManage ? (
+              {isEditableCount(detail.status) && canManage ? (
                 <div className="flex flex-col gap-3 rounded-lg border border-dusk-200 bg-dusk-50 p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="space-y-1 text-xs text-dusk-700">
                     <p className="font-semibold text-dusk-900">
@@ -1095,6 +1135,30 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                   </PilotButton>
                 </div>
               ) : null}
+
+              {/* an abandoned open count blocks a new start (#3572): it can be discarded without a close (acrobot 75691) */}
+              {canManage && isEditableCount(detail.status) ? (
+                <div className="flex justify-end">
+                  <PilotButton
+                    variant="ghost"
+                    onClick={() => setConfirmingDiscard(true)}
+                    disabled={discarding || applying}
+                  >
+                    Leltár elvetése
+                  </PilotButton>
+                </div>
+              ) : null}
+
+              <ConfirmDialog
+                open={confirmingDiscard}
+                title="Elveted a leltárt?"
+                consequence="A leltár lezárás nélkül zárul: a készlethez és a mozgásokhoz nem nyúl, a beírt számok nem könyvelődnek. Utána új leltár indítható."
+                recovery="Nem vonható vissza; a tételek és a beírt számok olvashatók maradnak."
+                confirmLabel="Elvetés"
+                busy={discarding}
+                onConfirm={discardCount}
+                onCancel={() => setConfirmingDiscard(false)}
+              />
 
               {confirmingClose
                 ? (() => {

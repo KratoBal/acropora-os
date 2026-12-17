@@ -86,6 +86,8 @@ class FakeDb {
     createdAt: new Date("2026-07-20T10:00:00.000Z"),
     uploadedAt: new Date("2026-07-20T10:05:00.000Z"),
     correctedAt: null as Date | null,
+    // the discard (acrobot 75691); the real include always returns both
+    discardedAt: null as Date | null,
   };
 
   inventoryCount = {
@@ -93,6 +95,7 @@ class FakeDb {
       ...this.count,
       warehouse: { name: "Fő raktár" },
       startedBy: null,
+      discardedBy: null,
       lines: this.lines,
     }),
     update: async (args: any) => {
@@ -101,6 +104,7 @@ class FakeDb {
         ...this.count,
         warehouse: { name: "Fő raktár" },
         startedBy: null,
+        discardedBy: null,
         lines: this.lines,
       };
     },
@@ -108,6 +112,7 @@ class FakeDb {
       ...this.count,
       warehouse: { name: "Fő raktár" },
       startedBy: null,
+      discardedBy: null,
       lines: [],
     }),
     findMany: async () => [],

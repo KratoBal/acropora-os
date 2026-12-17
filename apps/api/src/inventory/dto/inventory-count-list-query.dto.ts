@@ -9,6 +9,7 @@ export const INVENTORY_COUNT_STATUSES = [
   "DRAFT",
   "UPLOADED",
   "CORRECTED",
+  "DISCARDED",
 ] as const;
 export type InventoryCountStatusValue =
   (typeof INVENTORY_COUNT_STATUSES)[number];
