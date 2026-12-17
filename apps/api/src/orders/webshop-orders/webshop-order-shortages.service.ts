@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  HttpException,
   Inject,
   Injectable,
   NotFoundException,
@@ -315,6 +316,8 @@ export class WebshopOrderShortagesService {
     now: Date,
   ): Promise<void> {
     const detail = await this.orders.detail(orderId, now);
+    // what already went through in the webshop, for the sentence of a later failure (barracuda 76093)
+    const done: string[] = [];
     for (const line of shortage.lines) {
       const agreed = line.agreedQuantity;
       if (agreed === null) continue;
@@ -326,14 +329,31 @@ export class WebshopOrderShortagesService {
         );
       }
       if (onOrder!.quantity <= agreed) continue;
-      await this.lines.edit(
-        orderId,
-        line.itemId,
+      try {
+        await this.lines.edit(
+          orderId,
+          line.itemId,
+          agreed === 0
+            ? { kind: "remove" }
+            : { kind: "quantity", quantity: agreed },
+          user,
+          now,
+        );
+      } catch (error) {
+        if (!done.length || !(error instanceof HttpException)) throw error;
+        /*
+          A TÖBBSOROS LEZÁRÁS FÉLÚTON ÁLLT MEG (barracuda 76093): a korábbi sorok a webshopban már csökkentek, ez a sor nem. A mondat
+          megnevezi, mi ment át, mi nem, és hogy az újrapróba csak a hátralévőt végzi; a válasz kódja a webshop-hibáé marad.
+        */
+        throw new HttpException(
+          `Már módosítva: ${done.join(", ")}. A(z) ${line.title} tétel nem változott: ${error.message} A hiány megállapodott maradt; a lezárás újrapróbálása csak a hátralévő tételeket módosítja.`,
+          error.getStatus(),
+        );
+      }
+      done.push(
         agreed === 0
-          ? { kind: "remove" }
-          : { kind: "quantity", quantity: agreed },
-        user,
-        now,
+          ? `${line.title} (törölve)`
+          : `${line.title} (${agreed} db)`,
       );
     }
   }
