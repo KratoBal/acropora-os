@@ -56,6 +56,8 @@ const detailInclude = {
       },
       // who wrote the count, and when (stock-take review point 7)
       countedBy: { select: { displayName: true } },
+      // a line added during the count: who added it (stock-take review point 18)
+      addedBy: { select: { displayName: true } },
     },
   },
 } as const;
@@ -152,6 +154,8 @@ export interface InventoryCountDatabase {
   inventoryCountLine: {
     updateMany(args: unknown): Promise<unknown>;
     update(args: unknown): Promise<unknown>;
+    createMany(args: unknown): Promise<{ count: number }>;
+    findMany(args: unknown): Promise<Array<{ variantId: string }>>;
   };
   $transaction<T>(
     operation: (transaction: InventoryCountApplyTransaction) => Promise<T>,
@@ -255,7 +259,14 @@ export class InventoryCountRepository extends Repository {
     return open?.countNumber ?? null;
   }
 
-  async create(actorUserId: string): Promise<InventoryCountDetail> {
+  /**
+   * The variants a count takes, each with its stock now: the same rule at the count's start and when lines are added during it
+   * (stock-take review point 18). Active, stock-tracked, not a package product; the stock from the StockItem row, else UNAS's.
+   */
+  private async countableVariants(): Promise<{
+    warehouseId: string;
+    variants: { id: string; expectedQty: Prisma.Decimal }[];
+  }> {
     const warehouse = await ensureMainWarehouse(this.countDatabase);
     const variants = await this.countDatabase.productVariant.findMany({
       where: {
@@ -304,6 +315,61 @@ export class InventoryCountRepository extends Repository {
       variant.product.unasSnapshot?.reportedStock ??
       new Prisma.Decimal(0);
 
+    return {
+      warehouseId: warehouse.id,
+      variants: variants.map((variant) => ({
+        id: variant.id,
+        expectedQty: expectedQtyFor(variant),
+      })),
+    };
+  }
+
+  /** How many countable variants the open count has no line for (stock-take review point 18): read only. */
+  async missingLineCount(id: string): Promise<number> {
+    const [{ variants }, existing] = await Promise.all([
+      this.countableVariants(),
+      this.lineVariantIds(id),
+    ]);
+    return variants.filter((variant) => !existing.has(variant.id)).length;
+  }
+
+  /**
+   * Adds the countable variants the count has no line for, each with its stock NOW and who added it when (stock-take review point
+   * 18, acrobot 75670). Only on a click; a second click adds only what is still missing (the line is unique per count and
+   * variant, `skipDuplicates`), so it never doubles a line.
+   */
+  async addMissingLines(id: string, actorUserId: string): Promise<number> {
+    const [{ variants }, existing] = await Promise.all([
+      this.countableVariants(),
+      this.lineVariantIds(id),
+    ]);
+    const missing = variants.filter((variant) => !existing.has(variant.id));
+    if (missing.length === 0) return 0;
+    const addedAt = new Date();
+    const { count } = await this.countDatabase.inventoryCountLine.createMany({
+      data: missing.map((variant) => ({
+        inventoryCountId: id,
+        variantId: variant.id,
+        expectedQty: variant.expectedQty,
+        addedById: actorUserId,
+        addedAt,
+      })),
+      skipDuplicates: true,
+    });
+    return count;
+  }
+
+  private async lineVariantIds(id: string): Promise<Set<string>> {
+    const lines = await this.countDatabase.inventoryCountLine.findMany({
+      where: { inventoryCountId: id },
+      select: { variantId: true },
+    });
+    return new Set(lines.map((line) => line.variantId));
+  }
+
+  async create(actorUserId: string): Promise<InventoryCountDetail> {
+    const { warehouseId, variants } = await this.countableVariants();
+
     /**
      * A LELTARSZAM UTKOZESE UJRAPROBALKOZAST KAP. Ket leltar akkor kap azonos
      * szamot, ha ugyanabban a masodpercben indul es a generator ugyanazt a
@@ -316,12 +382,12 @@ export class InventoryCountRepository extends Repository {
         this.countDatabase.inventoryCount.create({
           data: {
             countNumber,
-            warehouseId: warehouse.id,
+            warehouseId,
             startedById: actorUserId,
             lines: {
               create: variants.map((variant) => ({
                 variantId: variant.id,
-                expectedQty: expectedQtyFor(variant),
+                expectedQty: variant.expectedQty,
               })),
             },
           },

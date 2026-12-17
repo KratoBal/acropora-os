@@ -294,6 +294,19 @@ export function countedByLabel(line: CountLine): string | null {
   return `${line.countedByName} · ${at}`;
 }
 
+/** Who added the line during the count and when, its stock taken then (review point 18); null on a line from the start. */
+export function addedDuringLabel(line: CountLine): string | null {
+  if (!line.addedAt) return null;
+  const at = new Date(line.addedAt).toLocaleString("hu-HU", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Budapest",
+  });
+  return `Felvette ${line.addedByName ?? "ismeretlen"} · ${at}; a Jelenlegi a felvételkori készlet`;
+}
+
 /*
   A TÉTELEK OSZLOPAI A KÖZÖS TÁBLÁN (UI-áttekintés, 3. csomag, 2026-11-03). Telefonon a tábla
   kártyalistává alakul: a cikkszám a kártya címe, a "Nincs megszámolva" jelzés mellette áll
@@ -342,6 +355,12 @@ export function countLineColumns({
           <span className="font-mono text-xs text-dusk-700">{line.sku}</span>
           {isPendingLine(status, line) ? (
             <PilotBadge variant="amber">Nincs megszámolva</PilotBadge>
+          ) : null}
+          {addedDuringLabel(line) ? (
+            // added during the count: its "Jelenlegi" is the stock at that moment, not at the start (review point 18)
+            <span title={addedDuringLabel(line) ?? undefined}>
+              <PilotBadge variant="blue">Leltár közben felvéve</PilotBadge>
+            </span>
           ) : null}
         </span>
       ),
@@ -553,6 +572,10 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   const [pendingOnly, setPendingOnly] = useState(false);
   const [linePage, setLinePage] = useState(1);
   const [confirmingClose, setConfirmingClose] = useState(false);
+  // the countable variants the open count has no line for (review point 18): read with the page, added only on the click
+  const [missingCount, setMissingCount] = useState(0);
+  const [addingMissing, setAddingMissing] = useState(false);
+  const [missingNotice, setMissingNotice] = useState<string | null>(null);
   // the unsaved entries are kept in this browser only after the stored ones were read back (so the first render does not wipe them)
   const [draftsRestored, setDraftsRestored] = useState(false);
   const [restoredCount, setRestoredCount] = useState(0);
@@ -587,6 +610,13 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
         setRestoredCount(Object.keys(restored).length);
         setDraftsRestored(true);
         setLineOrder(loaded.lines.map((line) => line.id));
+        // only the number: nothing is added until the button is clicked (acrobot 75670); its own chain, so a failed read only
+        // leaves the button out and never puts an error on the page
+        if (loaded.status !== "CORRECTED")
+          void Promise.resolve()
+            .then(() => inventoryApi.missingLines(token, countId))
+            .then((result) => setMissingCount(result.count))
+            .catch(() => setMissingCount(0));
       })
       .catch((cause: unknown) =>
         setError(
@@ -781,6 +811,31 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
         ),
       )
       .finally(() => setSavingBarcodeLineId(null));
+  };
+
+  const addMissingLines = () => {
+    if (!canManage || !detail || addingMissing) return;
+    setAddingMissing(true);
+    setError(null);
+    void inventoryApi
+      .addMissingLines(token, detail.id)
+      .then((result) => {
+        setDetail(result.detail);
+        setMissingCount(0);
+        setMissingNotice(
+          result.count > 0
+            ? `${result.count} tétel felvéve a leltárba, a mostani készlettel; a lista végén állnak.`
+            : "Nincs hiányzó termék.",
+        );
+      })
+      .catch((cause: unknown) =>
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "A hiányzó termékek felvétele nem sikerült.",
+        ),
+      )
+      .finally(() => setAddingMissing(false));
   };
 
   const applyCorrection = () => {
@@ -986,6 +1041,31 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                   title="Vannak még meg nem számolt tételek"
                   description={`${detail.lines.filter((line) => line.countedQty === null).length} tétel Leltározott mennyisége üres, ezek a lista tetején, sárgával vannak kiemelve. A mennyiség közvetlenül itt is beírható, az eltérés azonnal kiszámolódik. A korrekció csak akkor indítható, ha mindegyiknél meg van adva az érték.`}
                 />
+              ) : null}
+
+              {canManage &&
+              isEditableCount(detail.status) &&
+              missingCount > 0 ? (
+                <div className="flex flex-col gap-2 rounded-lg border border-dusk-200 p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-xs text-dusk-700">
+                    {missingCount.toLocaleString("hu-HU")} termék a leltár
+                    indítása után került a rendszerbe, ezért nincs a tételek
+                    között. Felvéve a mostani készlettel indulnak.
+                  </p>
+                  <PilotButton
+                    variant="secondary"
+                    onClick={addMissingLines}
+                    disabled={addingMissing}
+                  >
+                    {addingMissing
+                      ? "Felvétel…"
+                      : `Hiányzó termékek felvétele (${missingCount.toLocaleString("hu-HU")})`}
+                  </PilotButton>
+                </div>
+              ) : null}
+
+              {missingNotice ? (
+                <Alert variant="info" title={missingNotice} />
               ) : null}
 
               {applySummary ? (
