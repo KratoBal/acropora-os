@@ -501,6 +501,19 @@ export function reminderFileName(fileName: string | null | undefined): boolean {
 }
 
 /**
+ * A FELADÓ CÍME FIZETÉSI EMLÉKEZTETŐÉ (kártya 67fb09ca): a GLS felszólítása `dunning@gls-hungary.com`-ról jön, `100031291_<nap>.pdf`
+ * néven, a címében szó nélkül, és ugyanazt a számlaszámot olvassa ki, mint a számla. Csak a cím HELYI része (a `@` előtti) számít: egy
+ * domain, ami a szót tartalmazza, nem mond semmit a levélről. A "Név <cím>" alak is.
+ */
+export function reminderSender(sender: string | null | undefined): boolean {
+  const address = /<([^>]+)>/.exec(sender ?? "")?.[1] ?? sender ?? "";
+  const local = address.includes("@")
+    ? address.slice(0, address.indexOf("@"))
+    : "";
+  return REMINDER_WORD.test(local.replace(/[_.+-]+/g, " "));
+}
+
+/**
  * SZERZŐDÉS, AJÁNLAT, VÁMNYILATKOZAT (acrobot 25784, barracuda vak címkéi a Jev
  * levél-válogatás DEV-eltérésein): a gyűjtő ezeket számlaként tárolta, mert a
  * szövegükben a partner egy NAV-számlaszáma vagy egy banki hivatkozás is

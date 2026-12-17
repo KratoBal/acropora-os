@@ -24,6 +24,7 @@ import {
   sellerName,
   withSellerName,
   type KnownInvoiceNumber,
+  reminderSender,
 } from "./invoice-text.js";
 
 /**
@@ -2294,5 +2295,25 @@ describe("sellerName", () => {
       ).sellerName,
       "EPODEX GmbH",
     );
+  });
+});
+
+describe("reminderSender (card 67fb09ca)", () => {
+  it("reads the local part of the address only, in any form", () => {
+    for (const sender of [
+      "dunning@gls-hungary.com",
+      "GLS Hungary <dunning@gls-hungary.com>",
+      "payment.reminder@example.com",
+      "Mahnung@lieferant.de",
+    ])
+      assert.equal(reminderSender(sender), true, sender);
+    for (const sender of [
+      "szamlamelleklet@gls-hungary.com",
+      "szamla@dunning-tools.hu",
+      "dunning",
+      null,
+      "",
+    ])
+      assert.equal(reminderSender(sender), false, String(sender));
   });
 });
