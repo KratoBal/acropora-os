@@ -104,11 +104,40 @@ describe("WebshopMailEventsPage", () => {
     expect(hrefOf("Megrendelés: szerkesztés")).toBe(
       "/beallitasok/levelsablonok?csoport=webshop&sablon=WEBSHOP_ORDER_PLACED",
     );
-    expect(hrefOf("Státusz módosítás: szerkesztés (1. levél)")).toBe(
+    expect(
+      hrefOf("Státusz módosítás: szerkesztés (Rendelés visszaigazolva)"),
+    ).toBe(
       "/beallitasok/levelsablonok?csoport=webshop&sablon=WEBSHOP_ORDER_CONFIRMED",
     );
-    expect(hrefOf("Státusz módosítás: szerkesztés (2. levél)")).toBe(
+    expect(
+      hrefOf("Státusz módosítás: szerkesztés (Csomag átadva a szállítónak)"),
+    ).toBe(
       "/beallitasok/levelsablonok?csoport=webshop&sablon=WEBSHOP_ORDER_SHIPPED",
+    );
+  });
+
+  it("the buttons of an event with several mails say WHICH mail (its name), and a single one says Szerkeszt; the switch and the buttons sit in the same columns as the header (md grid)", async () => {
+    render(<WebshopMailEventsPage />);
+    await screen.findByText("Megrendelés");
+    expect(
+      screen.getByRole("link", {
+        name: "Státusz módosítás: szerkesztés (Rendelés visszaigazolva)",
+      }).textContent,
+    ).toBe("Rendelés visszaigazolva");
+    expect(
+      screen.getByRole("link", { name: "Megrendelés: szerkesztés" })
+        .textContent,
+    ).toBe("Szerkeszt");
+    // a row's grid is the header's: the same class, so a row with many buttons cannot move the switch column
+    const header = screen.getByText("Vásárló e-mail")
+      .parentElement as HTMLElement;
+    for (const row of screen.getAllByTestId("mail-event-row")) {
+      expect(row.className).toContain(
+        "md:grid-cols-[minmax(0,1fr)_5.5rem_minmax(0,22rem)]",
+      );
+    }
+    expect(header.className).toContain(
+      "md:grid-cols-[minmax(0,1fr)_5.5rem_minmax(0,22rem)]",
     );
   });
 

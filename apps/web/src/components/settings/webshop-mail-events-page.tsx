@@ -3,6 +3,7 @@
 import { PilotCard, PilotPageHeader, PilotThemeRoot } from "@acropora/ui";
 import {
   hasPermission,
+  MAIL_TEMPLATE_EVENTS,
   PERMISSIONS,
   WEBSHOP_MAIL_EVENT_SOURCE_LABELS,
   type WebshopMailEvent,
@@ -25,6 +26,18 @@ const message = (cause: unknown, fallback: string) =>
   cause instanceof Error ? cause.message : fallback;
 
 /** A Szerkeszt gomb: a Levélsablonok Webshop füle, az esemény sablonjával megnyitva (több sablon esetén mindegyikhez külön gomb). */
+/**
+ * THE COLUMNS ARE ONE LAYOUT FOR THE HEADER AND EVERY ROW (measured on the test OS, 2026-12-17: with an `auto` column per row the switch moved
+ * left on a row with many Szerkeszt buttons, and the header's columns met no row's): the switch has a fixed column, the buttons a bounded one that
+ * wraps inside itself. Under `md` the row stacks: the event, then the switch and the buttons under it.
+ */
+const ROW_GRID =
+  "md:grid md:grid-cols-[minmax(0,1fr)_5.5rem_minmax(0,22rem)] md:items-center md:gap-4";
+
+/** The mail's own name (the Levélsablonok list's), so the buttons of an event with several mails say WHICH mail they open. */
+const templateName = (template: string) =>
+  MAIL_TEMPLATE_EVENTS.find((entry) => entry.id === template)?.name ?? template;
+
 const editHref = (template: string) =>
   `/beallitasok/levelsablonok?csoport=webshop&sablon=${encodeURIComponent(template)}`;
 
@@ -111,16 +124,18 @@ export function WebshopMailEventsPage() {
 
       {data ? (
         <PilotCard className="divide-y divide-pilot-grey-100 p-0">
-          <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-4 px-5 py-3 text-xs font-semibold uppercase tracking-wide text-pilot-grey-500">
+          <div
+            className={`hidden px-5 py-3 text-xs font-semibold uppercase tracking-wide text-pilot-grey-500 ${ROW_GRID}`}
+          >
             <span>Esemény</span>
-            <span>Vásárló e-mail</span>
-            <span>Szöveg</span>
+            <span className="text-center">Vásárló e-mail</span>
+            <span className="text-right">Szöveg</span>
           </div>
           {data.events.map((event) => (
             <div
               key={event.id}
               data-testid="mail-event-row"
-              className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-4 px-5 py-4"
+              className={`space-y-3 px-5 py-4 md:space-y-0 ${ROW_GRID}`}
             >
               <div className="space-y-1">
                 <p className="text-sm font-medium text-pilot-grey-900">
@@ -133,26 +148,30 @@ export function WebshopMailEventsPage() {
                     : ""}
                 </p>
               </div>
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label={`${event.label}: levél a vevőnek`}
-                checked={event.enabled}
-                disabled={busyId !== null}
-                onChange={(input) => void toggle(event, input.target.checked)}
-              />
-              <div className="flex flex-wrap justify-end gap-2">
-                {event.osTemplates.map((template, index) => (
-                  <Link
-                    key={template}
-                    href={editHref(template)}
-                    className="rounded-lg bg-pilot-grey-900 px-3 py-1.5 text-xs font-semibold text-white"
-                    aria-label={`${event.label}: szerkesztés${event.osTemplates.length > 1 ? ` (${index + 1}. levél)` : ""}`}
-                  >
-                    Szerkeszt
-                    {event.osTemplates.length > 1 ? ` ${index + 1}` : ""}
-                  </Link>
-                ))}
+              <div className="flex items-center gap-3 md:contents">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={`${event.label}: levél a vevőnek`}
+                  className="justify-self-center"
+                  checked={event.enabled}
+                  disabled={busyId !== null}
+                  onChange={(input) => void toggle(event, input.target.checked)}
+                />
+                <div className="flex flex-wrap gap-2 md:justify-end">
+                  {event.osTemplates.map((template) => (
+                    <Link
+                      key={template}
+                      href={editHref(template)}
+                      className="rounded-lg bg-pilot-grey-900 px-3 py-1.5 text-xs font-semibold text-white"
+                      aria-label={`${event.label}: szerkesztés${event.osTemplates.length > 1 ? ` (${templateName(template)})` : ""}`}
+                    >
+                      {event.osTemplates.length > 1
+                        ? templateName(template)
+                        : "Szerkeszt"}
+                    </Link>
+                  ))}
+                </div>
               </div>
             </div>
           ))}
