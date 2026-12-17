@@ -331,6 +331,26 @@ type WebshopTemplateFacts =
     }
   | {
       /**
+       * THE PAYMENT REACHED US (card cdb171a9; Balázs 2026-12-17, UNAS "Sikeres fizetés"): the money is really there, a card charge (the card is
+       * charged when the parcel is made up, not when the order is placed) or a bank transfer that arrived. NOT the order confirmation: that goes
+       * when the order is placed. The order's number and the amount paid.
+       */
+      readonly template: "payment-succeeded";
+      readonly display_id: number | string;
+      readonly amount: number;
+    }
+  | {
+      /**
+       * THE CARD PAYMENT FAILED AT THE CHECKOUT (card cdb171a9; Balázs 2026-12-17, UNAS "Sikertelen fizetés"): there is no order behind it (the
+       * order is placed after a good payment), so the common `order_created_at` and `order_view_url` are null. `retry_url` is the page the customer
+       * pays again from (the cart), `amount` what the cart came to, or null when the shop could not read it.
+       */
+      readonly template: "payment-failed";
+      readonly retry_url: string;
+      readonly amount: number | null;
+    }
+  | {
+      /**
        * THE OLD SHOP CLOSES (V1 K6, slice 3; commerce task commerce-vevo-migracio): the mail to a customer moved over from the UNAS
        * who has not signed in to the new shop yet. It carries NO reset token (Medusa's lives a fixed 15 minutes, and this mail is
        * read days later): the link is the storefront's "Elfelejtett jelszó" page, where the customer asks for a fresh one, and the
@@ -436,6 +456,8 @@ export const WEBSHOP_MAIL_KEYS = {
   "withdrawal-received": "WEBSHOP_WITHDRAWAL_RECEIVED",
   "newsletter-confirm": "WEBSHOP_NEWSLETTER_CONFIRM",
   "password-reset": "WEBSHOP_PASSWORD_RESET",
+  "payment-succeeded": "WEBSHOP_PAYMENT_SUCCEEDED",
+  "payment-failed": "WEBSHOP_PAYMENT_FAILED",
   "unas-closing": "WEBSHOP_UNAS_CLOSING",
   "google-link-confirm": "WEBSHOP_GOOGLE_LINK_CONFIRM",
   "google-linked": "WEBSHOP_GOOGLE_LINKED",
@@ -1303,6 +1325,25 @@ function templateContent(
         blocks: {},
       };
 
+    case "payment-succeeded":
+      return {
+        values: {
+          rendeles_szam: String(facts.display_id),
+          fizetett_osszeg: mailForint(facts.amount),
+        },
+        blocks: {},
+      };
+
+    case "payment-failed":
+      return {
+        values: {
+          fizetes_ujra_link: facts.retry_url,
+          fizetendo_osszeg:
+            facts.amount === null ? "" : mailForint(facts.amount),
+        },
+        blocks: {},
+      };
+
     case "unas-closing":
       return {
         values: {
@@ -1532,6 +1573,20 @@ export const WEBSHOP_MAIL_SAMPLE_FACTS: Readonly<
     template: "password-reset",
     reset_url: "https://shop.example/hu/uj-jelszo?token=minta",
     valid_minutes: 15,
+  },
+  "payment-succeeded": {
+    ...SAMPLE_COMMON,
+    template: "payment-succeeded",
+    display_id: 38,
+    amount: 39400,
+  },
+  "payment-failed": {
+    ...SAMPLE_COMMON,
+    order_created_at: null,
+    order_view_url: null,
+    template: "payment-failed",
+    retry_url: "https://shop.example/hu/cart",
+    amount: 39400,
   },
   "unas-closing": {
     ...SAMPLE_COMMON,
@@ -2052,6 +2107,32 @@ function parseTemplateFacts(
           "facts.valid_minutes: 1 és 1440 közötti egész kell",
         );
       return { template, reset_url, valid_minutes };
+    }
+    case "payment-succeeded": {
+      const amount = num(f.amount, "facts.amount");
+      if (!Number.isInteger(amount) || amount < 0)
+        throw new FactsError("facts.amount: nemnegatív egész forint kell");
+      return {
+        template,
+        display_id: id(f.display_id, "facts.display_id"),
+        amount,
+      };
+    }
+    case "payment-failed": {
+      // the link goes into an href: a clean https address or the mail is refused (422), never sent without it
+      const retry_url = safeOrderViewUrl(f.retry_url);
+      if (!retry_url)
+        throw new FactsError("facts.retry_url: tiszta https cím kell");
+      // what the cart came to: a whole non-negative amount, or null when the shop could not read it
+      let amount: number | null = null;
+      if (f.amount !== null && f.amount !== undefined) {
+        amount = num(f.amount, "facts.amount");
+        if (!Number.isInteger(amount) || amount < 0)
+          throw new FactsError(
+            "facts.amount: nemnegatív egész forint vagy null kell",
+          );
+      }
+      return { template, retry_url, amount };
     }
     case "google-link-confirm": {
       // the link carries the shop's signed token (the address and two ids in it): as long as the reset link's, so the same limit
