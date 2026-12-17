@@ -203,9 +203,18 @@ export function MailTemplatePage() {
       ? "WEBSHOP"
       : "SERVICE",
   );
-  const [esemenyId, setEsemenyId] = useState<string>(
-    () => esemenyekCsoportban(group)[0]?.id ?? "",
-  );
+  /*
+    AZ ÉRTESÍTÉSEK LAP SZERKESZT GOMBJA (`?csoport=webshop&sablon=WEBSHOP_ORDER_PLACED`, kártya cdb171a9) a megnevezett sablonnal
+    nyitja a szerkesztőt; egy ismeretlen név az első sablont adja, mint eddig.
+  */
+  const [esemenyId, setEsemenyId] = useState<string>(() => {
+    const kért =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("sablon")
+        : null;
+    const csoportban = esemenyekCsoportban(group);
+    return csoportban.find((e) => e.id === kért)?.id ?? csoportban[0]?.id ?? "";
+  });
   const [allapotok, setAllapotok] = useState<
     readonly MailTemplateState[] | null
   >(null);

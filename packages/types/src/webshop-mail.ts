@@ -686,7 +686,13 @@ export interface WebshopMailText {
   readonly payment: string;
   readonly shipping: string;
   readonly paymentLabel: Record<WebshopPaymentRole, string>;
-  readonly paymentSentence: Record<WebshopPaymentRole, string>;
+  /** The card sentence names the amount held on the card (card cdb171a9: Balázs 2026-12-17, the hold mail); the others are fixed texts. */
+  readonly paymentSentence: Record<
+    Exclude<WebshopPaymentRole, "ONLINE_CARD">,
+    string
+  > & {
+    readonly ONLINE_CARD: (heldTotal: string) => string;
+  };
   readonly splitPayment: Record<WebshopSplitPayment, string>;
   readonly dueAtPickupBox: string;
   readonly dueOnDeliveryBox: string;
@@ -743,8 +749,8 @@ const HU_TEXT: WebshopMailText = {
     BANK_TRANSFER: "Előre utalás",
   },
   paymentSentence: {
-    ONLINE_CARD:
-      "A kártyádon most zároltuk az összeget; a terhelés akkor történik, amikor a rendelést teljesítjük.",
+    ONLINE_CARD: (heldTotal) =>
+      `A kártyádon most zároltuk a rendelés végösszegét: ${heldTotal}. Ez még nem terhelés. A tényleges összeget a rendelés összekészítése után vonjuk le; ha valami nincs készleten, csak a ténylegesen szállított termékek árát terheljük, a különbözet pedig felszabadul a kártyádon.`,
     COD: "Az összeget a csomag átvételekor fizeted.",
     PAY_AT_STORE: "Az összeget a boltban, átvételkor fizeted.",
     // bb3a6bd5: the commerce wording (#506), letter for letter
@@ -823,8 +829,8 @@ const EN_TEXT: WebshopMailText = {
     BANK_TRANSFER: "Bank transfer in advance",
   },
   paymentSentence: {
-    ONLINE_CARD:
-      "We have placed a hold on the amount on your card; the charge is made when we fulfil the order.",
+    ONLINE_CARD: (heldTotal) =>
+      `We have placed a hold on your card for the order total: ${heldTotal}. This is not a charge yet. We charge the actual amount after your order has been made up; if something is out of stock, we charge only the products we actually ship, and the difference is released on your card.`,
     COD: "You pay the amount when you receive the parcel.",
     PAY_AT_STORE:
       "You pay the amount at the store, when you pick up your order.",
@@ -909,7 +915,14 @@ const priced = (order: WebshopMailOrder, t: WebshopMailText) => [
 const paymentSentence = (
   role: WebshopPaymentRole | null,
   t: WebshopMailText,
-): string | null => (role === null ? null : t.paymentSentence[role]);
+  /** the amount held on the card: the card orders' total, which one hold covers */
+  heldTotal: number,
+): string | null =>
+  role === null
+    ? null
+    : role === "ONLINE_CARD"
+      ? t.paymentSentence.ONLINE_CARD(mailForint(heldTotal))
+      : t.paymentSentence[role];
 
 const ordersLabel = (
   id: number | string,
@@ -982,14 +995,22 @@ function templateContent(
               : []),
           ].join(" ")
         : "";
-      const sections = orders.map((o) => ({
+      // ONE card hold covers every card order of the mail (a mixed cart has one card payment): its sentence stands under the FIRST card order only
+      const heldTotal = orders
+        .filter((o) => o.payment === "ONLINE_CARD")
+        .reduce((sum, o) => sum + o.total, 0);
+      const firstCard = orders.findIndex((o) => o.payment === "ONLINE_CARD");
+      const sections = orders.map((o, index) => ({
         title: t.orderSection(o.display_id, o.pickup),
         lines: [
           ...priced(o, t),
           `${t.toPay}: ${mailForint(o.total)}`,
           ...(o.payment ? [`${t.payment}: ${t.paymentLabel[o.payment]}`] : []),
         ],
-        after: paymentSentence(o.payment, t),
+        after:
+          o.payment === "ONLINE_CARD" && index !== firstCard
+            ? null
+            : paymentSentence(o.payment, t, heldTotal),
       }));
       const items = listBlock(sections, false);
       const total = orders.reduce((sum, o) => sum + o.total, 0);

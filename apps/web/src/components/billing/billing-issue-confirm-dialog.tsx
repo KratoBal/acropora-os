@@ -46,6 +46,7 @@ export function BillingIssueConfirmDialog({
   paymentMethodChoices,
   onPaymentMethodChange,
   loadErrorAction,
+  testIssuer,
   onConfirm,
   onCancel,
 }: {
@@ -69,6 +70,11 @@ export function BillingIssueConfirmDialog({
    * does not have to leave the window. The caller decides when it applies (the reason it can fix) and asks for a new summary after.
    */
   loadErrorAction?: { label: string; onClick: () => void; busy?: boolean };
+  /**
+   * The server issues through the stub (`useBillingTestIssuer`): the TESZT notice shows in every state of the window, also while the
+   * summary loads or after it was refused (barracuda 76010). The summary's own flag still counts.
+   */
+  testIssuer?: boolean;
   /** The address(es) the invoice goes to, as the letter will carry them. */
   recipients: readonly string[];
   delivery: BillingIssueDelivery;
@@ -174,7 +180,7 @@ export function BillingIssueConfirmDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <p className="text-sm font-semibold text-pilot-grey-900">{title}</p>
-        {summary?.testIssuer ? (
+        {testIssuer || summary?.testIssuer ? (
           <p
             role="note"
             data-testid="billing-issue-test-issuer"

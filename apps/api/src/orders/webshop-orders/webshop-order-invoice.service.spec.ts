@@ -102,6 +102,8 @@ function setup(
     /** A rendelés (alapból a magánszemélyes ORDER). */
     orderOverride?: MedusaOrderDetailRow;
     buyer?: typeof SAME_BUYER;
+    /** The issue's partner carries company data (a tax number or a company name; barracuda 75994). */
+    companyData?: boolean;
     /** The partner after the silent fill of its empty fields (75969); absent: the same `buyer`. */
     buyerAfterFill?: typeof SAME_BUYER;
     /** A rendelés fizetési munkamenetének szolgáltatója (függő fizetés). */
@@ -252,6 +254,16 @@ function setup(
         `fill ${customerId}${fill.address ? ` cim ${fill.address.postalCode} ${fill.address.city} ${fill.address.line1}` : ""}${fill.taxNumber ? ` adoszam ${fill.taxNumber}` : ""}`,
       );
     },
+    customerHasCompanyData: async () => over.companyData ?? false,
+    moveCustomerKey: async (
+      key: string,
+      from: string,
+      to: string,
+      _meta: unknown,
+      tx?: unknown,
+    ) => {
+      calls.push(`move key ${key} ${from} -> ${to}${tx ? " in tx" : ""}`);
+    },
     syncCustomerBuyer: async (
       customerId: string,
       wanted: {
@@ -310,9 +322,15 @@ function setup(
     },
   } as unknown as WebshopOrdersRepository;
   const customers = {
-    create: async (input: { displayName: string }) => {
+    create: async (
+      input: { displayName: string },
+      _actorId: string,
+      within?: (tx: unknown, customerId: string) => Promise<void>,
+    ) => {
       await new Promise((resolve) => setTimeout(resolve, 5));
       calls.push(`create customer ${input.displayName}`);
+      // the in-transaction step runs inside the create (barracuda 76076)
+      if (within) await within("tx", "cust_new");
       return { id: "cust_new" };
     },
   } as unknown as CustomersRepository;
@@ -912,6 +930,56 @@ describe("WebshopOrderInvoiceService", () => {
         "sync cust_fank COMPANY Fővárosi Állat- és Növénykert 15509246-2-41 1117 Fehérvári út 24.",
       ),
       calls.join(" | "),
+    );
+  });
+
+  /*
+    MAGÁNSZEMÉLY RENDELÉSE CÉGADATOS PARTNEREN (barracuda 75994). MI PIROSÍT: ha a gomb a céges partnert írja át (a cég adószáma
+    elveszne, és a cégnév miatt a név-eltérés meg is maradna); ha az új partner nem jön létre, vagy a rendelés kulcsa nem kerül rá.
+  */
+  it("Partner frissítése on a person's order whose partner is a company: a person partner of its own, the key moves, the company stays", async () => {
+    const { calls, service } = setup({
+      byEmail: [
+        { id: "cust_ceg", displayName: "Valódi Cég Kft.", linked: true },
+      ],
+      companyData: true,
+    });
+    assert.deepEqual(await service.syncBuyer("order_38", USER), {
+      customerId: "cust_new",
+    });
+    assert.ok(
+      calls.some((c) => c.startsWith("create customer ")),
+      calls.join(" | "),
+    );
+    assert.ok(
+      // inside the new partner's transaction (barracuda 76076): a failed move leaves no key-less partner
+      calls.includes(
+        "move key guest:emese@example.hu cust_ceg -> cust_new in tx",
+      ),
+      calls.join(" | "),
+    );
+    assert.equal(
+      calls.some((c) => c.startsWith("sync ")),
+      false,
+    );
+  });
+
+  it("Partner frissítése on a person's order whose partner is a person: the partner itself is updated, no new one", async () => {
+    const { calls, service } = setup({
+      byEmail: [{ id: "cust_emese", displayName: "Régi Emese", linked: true }],
+    });
+    assert.deepEqual(await service.syncBuyer("order_38", USER), {
+      customerId: "cust_emese",
+    });
+    assert.ok(
+      calls.some((c) => c.startsWith("sync cust_emese PERSON ")),
+      calls.join(" | "),
+    );
+    assert.equal(
+      calls.some(
+        (c) => c.startsWith("create customer ") || c.startsWith("move key "),
+      ),
+      false,
     );
   });
 

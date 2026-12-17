@@ -9,6 +9,7 @@ import {
 } from "@acropora/types";
 
 import { BillingIssueConfirmDialog } from "@/components/billing/billing-issue-confirm-dialog";
+import { useBillingTestIssuer } from "@/components/billing/use-billing-test-issuer";
 import { maintenanceInvoiceApi } from "@/lib/api/maintenance-invoice";
 
 /**
@@ -35,6 +36,7 @@ export function useMaintenanceInvoiceIssue({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [send, setSend] = useState(false);
   const [busy, setBusy] = useState(false);
+  const testIssuer = useBillingTestIssuer(token, open);
 
   const start = async () => {
     if (!invoice) return;
@@ -56,6 +58,7 @@ export function useMaintenanceInvoiceIssue({
   const dialog = invoice ? (
     <BillingIssueConfirmDialog
       open={open}
+      testIssuer={testIssuer}
       title={`Kiállítod a számlát (${formatMoney(invoice.grossAmount, invoice.currency)})?`}
       consequence="Valódi, a NAV-nak bejelentett számla készül a Számlázz.hu-n, pontosan a piszkozat tételeivel és összegével. Nem vonható vissza: egy kiállított számla csak sztornó számlával javítható."
       confirmLabel="Számla kiállítása"
