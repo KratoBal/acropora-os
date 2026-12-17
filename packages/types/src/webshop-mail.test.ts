@@ -40,7 +40,8 @@ describe("the webshop events and their derivation", () => {
     );
     // twenty templates (the seventeenth: the password reset; the eighteenth and nineteenth: Google sign-in's confirmation and notice;
     // the twentieth: the old shop's closing), each with its English twin
-    assert.equal(webshop.length, 40);
+    // the twenty-first and twenty-second: the payment succeeded and the payment failed mails (card cdb171a9)
+    assert.equal(webshop.length, 44);
   });
 
   /*
