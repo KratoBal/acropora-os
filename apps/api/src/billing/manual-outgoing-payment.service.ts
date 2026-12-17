@@ -9,7 +9,7 @@ import {
   BadGatewayException,
 } from "@nestjs/common";
 import { Repository, prisma, Prisma } from "@acropora/database";
-import type { AuthenticatedUser } from "@acropora/types";
+import { formatMoney, type AuthenticatedUser } from "@acropora/types";
 
 import {
   applyPaidMarks,
@@ -325,7 +325,8 @@ function refusal(outcome: PaymentMarkOutcome): Error {
           );
     case "OVER_OPEN":
       return new BadRequestException(
-        `Az összeg több, mint a számla nyitott összege (${outcome.open}).`,
+        // the open amount as money, not a machine number (card 1826a465: "1270.00" -> "1 270 Ft")
+        `Az összeg több, mint a számla nyitott összege (${formatMoney(outcome.open, outcome.currency, { fractionDigits: 2 })}).`,
       );
     case "FAILED":
       return new BadGatewayException(

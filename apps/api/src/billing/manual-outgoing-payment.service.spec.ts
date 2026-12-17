@@ -208,7 +208,7 @@ describe("ManualOutgoingPaymentService.record", () => {
         ),
       (e: unknown) =>
         e instanceof BadRequestException &&
-        e.message.includes("nyitott összege (0.00)"),
+        e.message.replace(/\s/g, " ").includes("nyitott összege (0 Ft)"),
     );
     assert.equal(
       calls.length,
@@ -242,7 +242,10 @@ describe("ManualOutgoingPaymentService.record", () => {
       () => service.record(input({ amount: "100003" }), USER, NOW),
       (e: unknown) =>
         e instanceof BadRequestException &&
-        e.message.includes("több, mint a számla nyitott összege (100000.00)"),
+        // forintban, nem gépi számként (kártya 1826a465)
+        e.message
+          .replace(/\s/g, " ")
+          .includes("több, mint a számla nyitott összege (100 000 Ft)"),
     );
     assert.equal(calls.length, 0);
     const ok = await service.record(
@@ -354,7 +357,7 @@ describe("a feedben még nem látszó, az OS által kiállított számla", () =>
       ),
       (error: unknown) =>
         error instanceof BadRequestException &&
-        /nyitott összege \(285006\.00\)/.test(error.message),
+        /nyitott összege \(285\s006\sFt\)/.test(error.message),
     );
     assert.equal(calls.length, 0);
   });
@@ -394,7 +397,7 @@ describe("a feedben még nem látszó, az OS által kiállított számla", () =>
       ),
       (error: unknown) =>
         error instanceof BadRequestException &&
-        /nyitott összege \(785006\.00\)/.test(error.message),
+        /nyitott összege \(785\s006\sFt\)/.test(error.message),
     );
   });
 
