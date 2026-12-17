@@ -111,7 +111,7 @@ export function WebshopMailEventsPage() {
 
       {data ? (
         <PilotCard className="divide-y divide-pilot-grey-100 p-0">
-          <div className="grid grid-cols-[1fr_auto_auto] items-center gap-4 px-5 py-3 text-xs font-semibold uppercase tracking-wide text-pilot-grey-500">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-4 px-5 py-3 text-xs font-semibold uppercase tracking-wide text-pilot-grey-500">
             <span>Esemény</span>
             <span>Vásárló e-mail</span>
             <span>Szöveg</span>
@@ -120,7 +120,7 @@ export function WebshopMailEventsPage() {
             <div
               key={event.id}
               data-testid="mail-event-row"
-              className="grid grid-cols-[1fr_auto_auto] items-center gap-4 px-5 py-4"
+              className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-4 px-5 py-4"
             >
               <div className="space-y-1">
                 <p className="text-sm font-medium text-pilot-grey-900">
