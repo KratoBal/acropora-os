@@ -412,6 +412,13 @@ export const WEBSHOP_SETTINGS_AREAS: SettingsArea[] = [
         href: "/beallitasok/levelsablonok?csoport=webshop",
         permission: PERMISSIONS.SETTINGS_MANAGE,
       },
+      {
+        label: "Értesítések",
+        description:
+          "Melyik eseményről megy levél a vevőnek (megrendelés, státusz, visszatérítés, jelszó, hírlevél, űrlap), egy lapon a kapcsolóval és a Szerkeszt gombbal.",
+        href: "/webshop/ertesitesek",
+        entryId: "webshop-mail-events",
+      },
     ],
   },
   {

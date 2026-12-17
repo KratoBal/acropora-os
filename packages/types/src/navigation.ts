@@ -100,6 +100,7 @@ export const NAVIGATION_FEATURES = [
   "reefclub-linking",
   "webshop-coupons",
   "webshop-shipping-settings",
+  "webshop-mail-events",
   "webshop-price-rules",
   "webshop-customer-texts",
   "webshop-customer-texts-shop",
@@ -759,6 +760,17 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     surfaces: ["web"],
     visibility: permission(PERMISSIONS.SETTINGS_MANAGE),
     feature: "webshop-shipping-settings",
+  },
+  {
+    /**
+     * A WEBSHOP VEVŐI LEVELEINEK KAPCSOLÓI (/webshop/ertesitesek; kártya cdb171a9, az UNAS "Értesítések" táblája). Nem menüpont: a
+     * Webshop beállítások lap kártyája. Ugyanaz a jog, mint a végpontoké (`settings.manage`), és csak ahol az OS a teszt-webshop
+     * beállításaiba írhat (`webshop-mail-events`).
+     */
+    id: "webshop-mail-events",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.SETTINGS_MANAGE),
+    feature: "webshop-mail-events",
   },
   {
     /**

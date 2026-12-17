@@ -400,6 +400,7 @@ describe("AuthController", () => {
         REEFCLUB_LINKING_ENABLED: "true",
         MEDUSA_WEBSHOP_COUPONS: "true",
         MEDUSA_WEBSHOP_SHIPPING_SETTINGS: "true",
+        MEDUSA_WEBSHOP_MAIL_EVENTS: "true",
         MEDUSA_WEBSHOP_PRICE_RULES: "true",
         MEDUSA_WEBSHOP_CUSTOMER_TEXTS: "true",
         AI_GLOSSARY_EDITOR: "true",
