@@ -82,6 +82,16 @@ const HTTP_OF: Record<CarrierErrorCode, number> = {
  * TESZT-CSOMAGSZÁMRÓL NEM MEGY LEVÉL. Az alszolgáltató (`STUB-`) csomagszáma
  * nem valódi; a webshop nem szűri, tehát itt nem hívjuk (murena 26397).
  */
+/**
+ * A STUB CSOMAGSZÁM LEVELE A TESZT OS-EN (nautilus B6, acrobot 76051: "teszt-kapcsoló a stub csomagszám levelére, alapból ki, a teszten be, élesen nem
+ * létezik vagy ki"). A stub szállító (`STUB-...` csomagszám) nem valódi csomag: a vevőnek menő "Feladtuk" levél csomagszámmal és követési linkkel ezért
+ * alapból NEM megy rá, hogy egy kitalált számot senki ne kapjon meg. A teszt OS-en, ahol a szállítók stubok, ez a kapcsoló (`WEBSHOP_PARCEL_NOTICE_STUB=true`)
+ * engedi, hogy a teljes út (címke, csomagszám, levél a követési linkkel) kipróbálható legyen. Pontosan a `true` érték kapcsol; éles OS-en nincs ilyen változó.
+ */
+export const stubNoticeAllowed = (
+  env: Record<string, string | undefined> = process.env,
+): boolean => env.WEBSHOP_PARCEL_NOTICE_STUB === "true";
+
 @Injectable()
 export class WebshopOrderParcelService {
   private readonly logger = new Logger(WebshopOrderParcelService.name);
@@ -220,7 +230,7 @@ export class WebshopOrderParcelService {
 
     let notice: WebshopShippingNoticeOutcome;
     const carrier = input.carrier;
-    if (parcel.stub || !parcel.parcelNumber) {
+    if ((parcel.stub && !stubNoticeAllowed()) || !parcel.parcelNumber) {
       notice = { sent: false, reason: "stub" };
     } else {
       try {

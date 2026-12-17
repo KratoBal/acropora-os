@@ -18,7 +18,10 @@ import type {
   MedusaOrderPayment,
   MedusaShippingNotice,
 } from "../../integrations/medusa/medusa-admin.client.js";
-import { WebshopOrderParcelService } from "./webshop-order-parcel.service.js";
+import {
+  stubNoticeAllowed,
+  WebshopOrderParcelService,
+} from "./webshop-order-parcel.service.js";
 import type {
   WebshopOrderInvoiceRow,
   WebshopOrdersRepository,
@@ -311,6 +314,40 @@ describe("WebshopOrderParcelService", () => {
     const result = await service.create("order_38", {}, USER);
     assert.deepEqual(notices, []);
     assert.deepEqual(result.notice, { sent: false, reason: "stub" });
+  });
+
+  /*
+    THE TEST SWITCH (nautilus B6, acrobot 76051). MI PIROSÍT: a kapcsoló nélkül a stub csomagszám levele kimegy (egy kitalált szám a vevőnek); a kapcsolóval
+    nem megy ki a levél, így a teljes út nem próbálható; a kapcsoló nem pontosan a `true` értéknél is nyit; a levél a stub számot és a követési linket nem viszi.
+  */
+  it("with the test switch a stub parcel number is mailed with its tracking number, and only the exact value of `true` opens it", async () => {
+    const before = process.env.WEBSHOP_PARCEL_NOTICE_STUB;
+    try {
+      for (const off of [undefined, "", "false", "TRUE", "1", "yes"]) {
+        if (off === undefined) delete process.env.WEBSHOP_PARCEL_NOTICE_STUB;
+        else process.env.WEBSHOP_PARCEL_NOTICE_STUB = off;
+        const { notices, service } = setup({
+          invoice: ISSUED,
+          parcelNumber: "STUB-GLS-1",
+        });
+        const result = await service.create("order_38", {}, USER);
+        assert.deepEqual(notices, [], String(off));
+        assert.deepEqual(result.notice, { sent: false, reason: "stub" });
+      }
+      process.env.WEBSHOP_PARCEL_NOTICE_STUB = "true";
+      assert.equal(stubNoticeAllowed(), true);
+      const { notices, service } = setup({
+        invoice: ISSUED,
+        parcelNumber: "STUB-GLS-1",
+      });
+      const result = await service.create("order_38", {}, USER);
+      assert.equal(notices.length, 1);
+      assert.equal(notices[0]!.tracking_number, "STUB-GLS-1");
+      assert.equal(result.notice.sent, true);
+    } finally {
+      if (before === undefined) delete process.env.WEBSHOP_PARCEL_NOTICE_STUB;
+      else process.env.WEBSHOP_PARCEL_NOTICE_STUB = before;
+    }
   });
 
   it("a failed mail keeps the parcel: the answer is the page and the reason", async () => {
