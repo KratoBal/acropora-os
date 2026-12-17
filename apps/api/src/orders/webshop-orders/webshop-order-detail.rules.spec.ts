@@ -10,6 +10,7 @@ import {
   historyOf,
   linesOf,
   manualRefundOf,
+  offeredNextStatuses,
   outstandingCapturedOf,
   shippingOf,
   stepsOf,
@@ -1013,5 +1014,78 @@ describe("an MPL order", () => {
       pointEditOf({ status: "confirmed", parcel: null, hasPoint: true }),
       { allowed: true, reason: null },
     );
+  });
+});
+
+/*
+  KISZÁLLÍTÁS RÖGTÖN A VISSZAIGAZOLVA ÁLLAPOTBÓL (Balázs, 2026-12-17 21:04 UTC; commerce #1158). MI PIROSÍT: a lista Visszaigazolva
+  állapotban számla vagy csomag nélkül is kínálja a Kiszállítást; számlával és csomaggal sem kínálja; bolti átvételnél kínálja; a
+  Készletezés alatt vagy a lezárás eltűnik a listából; egy másik állapot listája megváltozik (a szűrő csak a Visszaigazolvára szól).
+*/
+describe("Kiszállítás straight from Visszaigazolva", () => {
+  const all = [
+    { status: "stocking" as const, label: "Készletezés alatt" },
+    { status: "out_for_delivery" as const, label: "Kiszállítás" },
+    { status: "closed_unsuccessfully" as const, label: "Sikertelenül lezárt" },
+  ];
+  const codes = (list: { status: string }[]) => list.map((n) => n.status);
+  const ready = { invoiceNumber: "ACR-2026-0042", hasParcel: true };
+
+  it("is offered once the invoice and the parcel stand, next to Készletezés alatt", () => {
+    assert.deepEqual(
+      codes(offeredNextStatuses("confirmed", all, false, ready)),
+      ["stocking", "out_for_delivery", "closed_unsuccessfully"],
+    );
+  });
+
+  it("is not offered without the invoice, without the parcel, or for a store pickup", () => {
+    for (const facts of [
+      { invoiceNumber: null, hasParcel: true },
+      { invoiceNumber: "ACR-2026-0042", hasParcel: false },
+      { invoiceNumber: null, hasParcel: false },
+    ])
+      assert.deepEqual(
+        codes(offeredNextStatuses("confirmed", all, false, facts)),
+        ["stocking", "closed_unsuccessfully"],
+      );
+    assert.deepEqual(
+      codes(offeredNextStatuses("confirmed", all, true, ready)),
+      ["stocking", "closed_unsuccessfully"],
+    );
+  });
+
+  it("leaves every other status's list as the webshop sent it", () => {
+    const fromStocking = [
+      { status: "out_for_delivery" as const, label: "Kiszállítás" },
+      { status: "ready_for_pickup" as const, label: "Átvehető" },
+    ];
+    assert.deepEqual(
+      offeredNextStatuses("stocking", fromStocking, false, {
+        invoiceNumber: null,
+        hasParcel: false,
+      }),
+      fromStocking,
+    );
+  });
+
+  it("the detail page's list goes through the filter", () => {
+    const withShipping = (facts: typeof NO_FACTS) =>
+      toDetail({
+        order: order(),
+        status: status("confirmed", { next_statuses: all }),
+        facts,
+        customerOrderCount: 1,
+        relatedDisplayId: 39,
+        now: NOW,
+      }).nextStatuses.map((n) => n.status);
+    assert.deepEqual(withShipping(NO_FACTS), [
+      "stocking",
+      "closed_unsuccessfully",
+    ]);
+    assert.deepEqual(withShipping({ ...NO_FACTS, ...ready }), [
+      "stocking",
+      "out_for_delivery",
+      "closed_unsuccessfully",
+    ]);
   });
 });
