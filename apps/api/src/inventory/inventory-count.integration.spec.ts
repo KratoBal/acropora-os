@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, describe, it } from "node:test";
 
 import ExcelJS from "exceljs";
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, NotFoundException } from "@nestjs/common";
 import { Prisma, prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
@@ -142,6 +142,10 @@ describe(
       await prisma.inventoryCount.deleteMany({
         where: { id: { in: countIds } },
       });
+      // the discard's audit rows (75930) of this suite's counts
+      await prisma.auditLog.deleteMany({
+        where: { entityType: "InventoryCount", entityId: { in: countIds } },
+      });
     });
 
     after(async () => {
@@ -182,6 +186,12 @@ describe(
           nev: "a suite leltárai bent maradtak",
           darab: await prisma.inventoryCount.count({
             where: { id: { in: countIds } },
+          }),
+        },
+        {
+          nev: "a suite leltárainak auditsorai bent maradtak",
+          darab: await prisma.auditLog.count({
+            where: { entityType: "InventoryCount", entityId: { in: countIds } },
           }),
         },
         {
@@ -580,11 +590,11 @@ describe(
     });
 
     /*
-      LELTÁR ELVETÉSE (acrobot 75691). MI PIROSÍT: az elvetés a készlethez vagy a mozgásokhoz nyúl; a tételek eltűnnek; nem
-      rögzül, ki és mikor vetette el; utána sem indul új leltár (az egy-nyitott szabály az elvetettet is számolja); az elvetett még
-      szerkeszthető vagy lezárható; a lezárt elvethető.
+      LELTÁR ELVETÉSE = TÖRLÉSE (acrobot 75691, Balázs 2026-12-17 09:24 UTC, acrobot 75930). MI PIROSÍT: az elvetés a készlethez
+      vagy a mozgásokhoz nyúl; a leltár vagy a tételei megmaradnak; a lista még mutatja; nem marad auditsor (szám, ki, hány tétel);
+      utána sem indul új leltár; a törölt még szerkeszthető, lezárható vagy újra elvethető; a lezárt elvethető.
     */
-    it("discards an open count without touching the stock, and a new one starts; a discarded one is closed for edits", async () => {
+    it("discards an open count by deleting it with its lines, without touching the stock, leaving an audit row", async () => {
       await prisma.stockItem.updateMany({
         where: { variantId: positive.id },
         data: { onHand: 10 },
@@ -593,14 +603,62 @@ describe(
       const lineCount = await prisma.inventoryCountLine.count({
         where: { inventoryCountId: id },
       });
-      const before = Date.now();
-      const detail = await service.discard(id, userId);
-      assert.equal(detail.status, "DISCARDED");
-      assert.equal(detail.discardedByName, `${PREFIX} aktor`);
-      assert.ok(
-        detail.discardedAt && Date.parse(detail.discardedAt) >= before - 1000,
+      const { countNumber } = await prisma.inventoryCount.findUniqueOrThrow({
+        where: { id },
+        select: { countNumber: true },
+      });
+      const line = await prisma.inventoryCountLine.findFirstOrThrow({
+        where: { inventoryCountId: id, variantId: positive.id },
+        select: { id: true },
+      });
+      const countedBefore = await prisma.inventoryCountLine.count({
+        where: { inventoryCountId: id, countedQty: { not: null } },
+      });
+      const answer = await service.discard(id, userId);
+      assert.deepEqual(answer, { deleted: true, countNumber });
+      // the count and its lines are gone, and the list does not show it
+      assert.equal(await prisma.inventoryCount.count({ where: { id } }), 0);
+      assert.equal(
+        await prisma.inventoryCountLine.count({
+          where: { inventoryCountId: id },
+        }),
+        0,
       );
-      // the stock and the movements are untouched, the lines kept
+      // an older discarded count (a DISCARDED row from before the deletion) is not listed either
+      const old = await prisma.inventoryCount.create({
+        data: {
+          countNumber: `${PREFIX}-REGI-ELVETETT`,
+          warehouseId,
+          status: "DISCARDED",
+        },
+        select: { id: true },
+      });
+      countIds.push(old.id);
+      const listed = await service.list({ page: 1, pageSize: 100 } as never);
+      assert.equal(
+        listed.items.some((item) => item.id === id || item.id === old.id),
+        false,
+      );
+      // the trace: number, status, lines, counted lines, who
+      const audit = await prisma.auditLog.findFirstOrThrow({
+        where: {
+          entityType: "InventoryCount",
+          entityId: id,
+          action: "inventory_count.discarded",
+        },
+        select: { userId: true, metadata: true },
+      });
+      assert.equal(audit.userId, userId);
+      assert.deepEqual(
+        {
+          countNumber: (audit.metadata as Record<string, unknown>).countNumber,
+          lines: (audit.metadata as Record<string, unknown>).lines,
+          countedLines: (audit.metadata as Record<string, unknown>)
+            .countedLines,
+        },
+        { countNumber, lines: lineCount, countedLines: countedBefore },
+      );
+      // the stock and the movements are untouched
       const stock = await prisma.stockItem.findFirstOrThrow({
         where: { variantId: positive.id, locationId: null, lotId: null },
         select: { onHand: true },
@@ -612,18 +670,8 @@ describe(
         }),
         0,
       );
-      assert.equal(
-        await prisma.inventoryCountLine.count({
-          where: { inventoryCountId: id },
-        }),
-        lineCount,
-      );
 
-      // closed for edits and for the close, and not discarded twice
-      const line = await prisma.inventoryCountLine.findFirstOrThrow({
-        where: { inventoryCountId: id, variantId: positive.id },
-        select: { id: true },
-      });
+      // gone for edits, for the close and for a second discard
       for (const attempt of [
         () => service.updateLineCount(id, line.id, 5, userId),
         () => service.applyCorrection(id, userId),
@@ -631,7 +679,9 @@ describe(
       ])
         await assert.rejects(
           attempt(),
-          (error: unknown) => error instanceof ConflictException,
+          (error: unknown) =>
+            error instanceof NotFoundException ||
+            error instanceof ConflictException,
         );
 
       // a new one starts; a closed one cannot be discarded

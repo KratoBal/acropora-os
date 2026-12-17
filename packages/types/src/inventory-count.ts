@@ -2,7 +2,7 @@ export type InventoryCountStatus =
   | "DRAFT"
   | "UPLOADED"
   | "CORRECTED"
-  /** discarded without a close: stock and movements untouched, the lines kept (acrobot 75691) */
+  /** an older discarded count (75691); since 75930 a discard deletes the count, and this status is not listed */
   | "DISCARDED";
 
 /** The statuses of a count still being counted: it can be edited, closed or discarded, and it blocks a new start (#3572). */
