@@ -40,7 +40,8 @@ describe("the webshop events and their derivation", () => {
     );
     // twenty templates (the seventeenth: the password reset; the eighteenth and nineteenth: Google sign-in's confirmation and notice;
     // the twentieth: the old shop's closing), each with its English twin
-    assert.equal(webshop.length, 40);
+    // every template has its English twin: the count follows the key list, so a new template does not edit this number
+    assert.equal(webshop.length, keys.length * 2);
   });
 
   /*

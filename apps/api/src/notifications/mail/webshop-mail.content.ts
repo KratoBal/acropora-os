@@ -154,6 +154,28 @@ const RAW: Readonly<
     ["A rendelésedet lezártuk. Köszönjük, hogy nálunk vásároltál!"],
     false,
   ),
+  WEBSHOP_ORDER_STOCKING: status(
+    "KÉSZLETEZÉS",
+    "A rendelésed egy lépéssel közelebb került",
+    "Egy lépéssel közelebb a rendelésed (#{{rendeles_szam}})",
+    [
+      // Balázs's UNAS status text (2026-12-17, text 6), word for word, the typo included: it is on his list
+      "Igen, jól olvastad!",
+      "A rendelésed egy lépéssel közelebb közelebb került hozzád! Gőzerővel dolgozunk, hogy mihamarabb megkapd a szuper termékeket, amiket választottál.",
+    ],
+    false,
+  ),
+  WEBSHOP_ORDER_CLOSED_UNSUCCESSFULLY: status(
+    "RENDELÉS LEZÁRVA",
+    "A rendelésedet nem tudtuk teljesíteni",
+    "A rendelésedet nem tudtuk teljesíteni (#{{rendeles_szam}})",
+    [
+      // ours, a proposal (Balázs's status text does not fit a closed order: "one step closer" would be untrue); he approves it
+      "A rendelésedet sajnos nem tudtuk teljesíteni, ezért lezártuk.",
+      "Kártyás fizetésnél a zárolt összeget nem vonjuk le, a zárolás feloldódik a kártyádon.",
+    ],
+    false,
+  ),
   WEBSHOP_ORDER_SHIPPED: {
     subject: "Feladtuk a csomagodat (#{{rendeles_szam}})",
     bodyHtml: [
@@ -365,6 +387,28 @@ const RAW_EN: typeof RAW = {
     "Thank you for your purchase!",
     "Thank you for your purchase (#{{rendeles_szam}})",
     ["Your order is now closed. Thank you for shopping with us!"],
+    false,
+    EN,
+  ),
+  WEBSHOP_ORDER_STOCKING: status(
+    "STOCKING",
+    "Your order is a step closer",
+    "Your order is a step closer (#{{rendeles_szam}})",
+    [
+      "Yes, you read that right!",
+      "Your order has come a step closer to you! We are working at full steam so that you get the great products you chose as soon as possible.",
+    ],
+    false,
+    EN,
+  ),
+  WEBSHOP_ORDER_CLOSED_UNSUCCESSFULLY: status(
+    "ORDER CLOSED",
+    "We could not fulfil your order",
+    "We could not fulfil your order (#{{rendeles_szam}})",
+    [
+      "Unfortunately we could not fulfil your order, so we have closed it.",
+      "For a card payment the amount held is not charged: the hold on your card is released.",
+    ],
     false,
     EN,
   ),
