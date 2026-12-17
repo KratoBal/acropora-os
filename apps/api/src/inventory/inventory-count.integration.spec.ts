@@ -578,5 +578,70 @@ describe(
         false,
       );
     });
+
+    /*
+      LELTÁR ELVETÉSE (acrobot 75691). MI PIROSÍT: az elvetés a készlethez vagy a mozgásokhoz nyúl; a tételek eltűnnek; nem
+      rögzül, ki és mikor vetette el; utána sem indul új leltár (az egy-nyitott szabály az elvetettet is számolja); az elvetett még
+      szerkeszthető vagy lezárható; a lezárt elvethető.
+    */
+    it("discards an open count without touching the stock, and a new one starts; a discarded one is closed for edits", async () => {
+      await prisma.stockItem.updateMany({
+        where: { variantId: positive.id },
+        data: { onHand: 10 },
+      });
+      const id = await countedCount({ [positive.sku]: 4 });
+      const lineCount = await prisma.inventoryCountLine.count({
+        where: { inventoryCountId: id },
+      });
+      const before = Date.now();
+      const detail = await service.discard(id, userId);
+      assert.equal(detail.status, "DISCARDED");
+      assert.equal(detail.discardedByName, `${PREFIX} aktor`);
+      assert.ok(
+        detail.discardedAt && Date.parse(detail.discardedAt) >= before - 1000,
+      );
+      // the stock and the movements are untouched, the lines kept
+      const stock = await prisma.stockItem.findFirstOrThrow({
+        where: { variantId: positive.id, locationId: null, lotId: null },
+        select: { onHand: true },
+      });
+      assert.equal(stock.onHand.toNumber(), 10);
+      assert.equal(
+        await prisma.stockMovement.count({
+          where: { referenceType: "InventoryCount", referenceId: id },
+        }),
+        0,
+      );
+      assert.equal(
+        await prisma.inventoryCountLine.count({
+          where: { inventoryCountId: id },
+        }),
+        lineCount,
+      );
+
+      // closed for edits and for the close, and not discarded twice
+      const line = await prisma.inventoryCountLine.findFirstOrThrow({
+        where: { inventoryCountId: id, variantId: positive.id },
+        select: { id: true },
+      });
+      for (const attempt of [
+        () => service.updateLineCount(id, line.id, 5, userId),
+        () => service.applyCorrection(id, userId),
+        () => service.discard(id, userId),
+      ])
+        await assert.rejects(
+          attempt(),
+          (error: unknown) => error instanceof ConflictException,
+        );
+
+      // a new one starts; a closed one cannot be discarded
+      const next = await startedCount();
+      await upload(next, {});
+      await service.applyCorrection(next, userId);
+      await assert.rejects(
+        service.discard(next, userId),
+        (error: unknown) => error instanceof ConflictException,
+      );
+    });
   },
 );

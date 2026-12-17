@@ -20,8 +20,10 @@ export interface InventoryCountWithRelations {
   createdAt: Date;
   uploadedAt: Date | null;
   correctedAt: Date | null;
+  discardedAt: Date | null;
   warehouse: { name: string };
   startedBy: { displayName: string } | null;
+  discardedBy: { displayName: string } | null;
   lines: Array<{
     id: string;
     variantId: string;
@@ -95,6 +97,8 @@ export function toInventoryCountDetail(
     createdAt: count.createdAt.toISOString(),
     uploadedAt: count.uploadedAt?.toISOString() ?? null,
     correctedAt: count.correctedAt?.toISOString() ?? null,
+    discardedAt: count.discardedAt?.toISOString() ?? null,
+    discardedByName: count.discardedBy?.displayName ?? null,
     // Not-yet-counted lines (blank "Leltározott mennyiség") float to the
     // top so they're impossible to miss before a correction is started.
     lines: count.lines.map(toLineDetail).sort((left, right) => {

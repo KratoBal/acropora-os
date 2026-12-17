@@ -5,9 +5,10 @@ import {
   Optional,
 } from "@nestjs/common";
 import { Prisma, Repository, prisma } from "@acropora/database";
-import type {
-  InventoryCountDetail,
-  InventoryCountListResponse,
+import {
+  INVENTORY_COUNT_OPEN_STATUSES,
+  type InventoryCountDetail,
+  type InventoryCountListResponse,
 } from "@acropora/types";
 
 import { retryOnSerializationConflict } from "../common/transaction-retry.util.js";
@@ -42,6 +43,7 @@ import {
 const detailInclude = {
   warehouse: true,
   startedBy: true,
+  discardedBy: true,
   lines: {
     include: {
       variant: {
@@ -146,6 +148,7 @@ export interface InventoryCountDatabase {
     ): Promise<Array<{ variantId: string; onHand: Prisma.Decimal }>>;
   };
   inventoryCount: {
+    updateMany(args: unknown): Promise<unknown>;
     create(args: unknown): Promise<InventoryCountWithRelations>;
     findMany(args: unknown): Promise<InventoryCountListWithRelations[]>;
     findUnique(args: unknown): Promise<InventoryCountWithRelations | null>;
@@ -251,7 +254,7 @@ export class InventoryCountRepository extends Repository {
   /** An open (not yet closed) count's number, if there is one (stock-take review point 18). */
   async openCountNumber(): Promise<string | null> {
     const [open] = await this.countDatabase.inventoryCount.findMany({
-      where: { status: { in: ["DRAFT", "UPLOADED"] } },
+      where: { status: { in: [...INVENTORY_COUNT_OPEN_STATUSES] } },
       include: listInclude,
       orderBy: { createdAt: "asc" },
       take: 1,
@@ -365,6 +368,23 @@ export class InventoryCountRepository extends Repository {
       select: { variantId: true },
     });
     return new Set(lines.map((line) => line.variantId));
+  }
+
+  /**
+   * Discards an open count without a close (acrobot 75691): the status, who and when; the stock, the movements and the lines are
+   * not touched. Only from an open status, in one conditional write, so a close or a discard that got there first wins and this one
+   * changes nothing. Returns whether it discarded.
+   */
+  async discard(id: string, actorUserId: string): Promise<boolean> {
+    const result = (await this.countDatabase.inventoryCount.updateMany({
+      where: { id, status: { in: [...INVENTORY_COUNT_OPEN_STATUSES] } },
+      data: {
+        status: "DISCARDED",
+        discardedAt: new Date(),
+        discardedById: actorUserId,
+      },
+    })) as { count: number };
+    return result.count === 1;
   }
 
   async create(actorUserId: string): Promise<InventoryCountDetail> {
@@ -585,6 +605,12 @@ export class InventoryCountRepository extends Repository {
                   where: { id },
                   select: { status: true },
                 });
+                // a discarded count is closed too (acrobot 75691): a discard that committed first wins, the close refuses
+                if (state?.status === "DISCARDED") {
+                  throw new ConflictException(
+                    "A leltárt közben elvetették, nem zárható le.",
+                  );
+                }
                 if (state?.status === "CORRECTED") {
                   throw new ConflictException(
                     "A leltár korrekciója közben egy másik feldolgozás már lekönyvelte ezt a leltárt.",

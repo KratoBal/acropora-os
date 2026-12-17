@@ -126,6 +126,13 @@ export class InventoryCountController {
     return this.counts.addMissingLines(id, user.id);
   }
 
+  /** discards an open count without a close; the same right as the close (acrobot 75691) */
+  @Post(":id/discard")
+  @RequirePermissions(PERMISSIONS.INVENTORY_MANAGE)
+  discard(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.counts.discard(id, user.id);
+  }
+
   @Post(":id/apply")
   @RequirePermissions(PERMISSIONS.INVENTORY_MANAGE)
   apply(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {

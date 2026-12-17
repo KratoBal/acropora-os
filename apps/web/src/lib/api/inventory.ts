@@ -4,6 +4,7 @@ import type {
   InventoryCountListResponse,
   InventoryCountMissingLines,
   InventoryCountSortField,
+  InventoryCountStatus,
   InventoryCountUploadResult,
   StockItemReconciliationPage,
   StockItemReconciliationSummary,
@@ -16,7 +17,7 @@ import { uploadWithProgress } from "./upload-with-progress";
 export interface InventoryCountListQuery {
   page?: number;
   pageSize?: number;
-  status?: "DRAFT" | "UPLOADED" | "CORRECTED";
+  status?: InventoryCountStatus;
   sort?: InventoryCountSortField;
   direction?: "asc" | "desc";
 }
@@ -136,6 +137,14 @@ export const inventoryApi = {
     >(`/inventory/counts/${encodeURIComponent(id)}/missing-lines`, token, {
       method: "POST",
     });
+  },
+  /** Discards an open count without a close (acrobot 75691). */
+  discard(token: string, id: string) {
+    return apiRequest<InventoryCountDetail>(
+      `/inventory/counts/${encodeURIComponent(id)}/discard`,
+      token,
+      { method: "POST" },
+    );
   },
   apply(token: string, id: string) {
     return apiRequest<InventoryCountApplyResult>(

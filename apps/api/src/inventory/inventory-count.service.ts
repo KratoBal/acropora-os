@@ -4,10 +4,11 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import type {
-  InventoryCountApplyResult,
-  InventoryCountDetail,
-  InventoryCountUploadResult,
+import {
+  isOpenInventoryCount,
+  type InventoryCountApplyResult,
+  type InventoryCountDetail,
+  type InventoryCountUploadResult,
 } from "@acropora/types";
 
 import type { InventoryCountListQueryDto } from "./dto/inventory-count-list-query.dto.js";
@@ -20,6 +21,8 @@ function barcodeRowOf(
 ): { sku: string; row: number; code: string } {
   return { sku: request.sku, row: request.row ?? 0, code };
 }
+
+const DISCARDED_MESSAGE = "A leltár el lett vetve, nem módosítható.";
 
 @Injectable()
 export class InventoryCountService {
@@ -64,6 +67,8 @@ export class InventoryCountService {
     actorUserId: string,
   ): Promise<InventoryCountUploadResult> {
     const current = await this.requireCount(id);
+    if (current.status === "DISCARDED")
+      throw new ConflictException(DISCARDED_MESSAGE);
     if (current.status === "CORRECTED") {
       throw new ConflictException(
         "A leltár már le lett zárva, nem tölthető fel újra.",
@@ -162,6 +167,7 @@ export class InventoryCountService {
     actorUserId: string,
   ): Promise<InventoryCountDetail> {
     const { status, line } = await this.requireLine(id, lineId);
+    if (status === "DISCARDED") throw new ConflictException(DISCARDED_MESSAGE);
     if (status === "CORRECTED") {
       throw new ConflictException(
         "A leltár már le lett zárva, a tételeihez nem vehető fel vonalkód.",
@@ -186,7 +192,7 @@ export class InventoryCountService {
   /** How many countable variants the open count has no line for (stock-take review point 18); read only. */
   async missingLineCount(id: string): Promise<{ count: number }> {
     const current = await this.requireCount(id);
-    if (current.status === "CORRECTED") return { count: 0 };
+    if (!isOpenInventoryCount(current.status)) return { count: 0 };
     return { count: await this.counts.missingLineCount(id) };
   }
 
@@ -199,6 +205,8 @@ export class InventoryCountService {
     actorUserId: string,
   ): Promise<{ count: number; detail: InventoryCountDetail }> {
     const current = await this.requireCount(id);
+    if (current.status === "DISCARDED")
+      throw new ConflictException(DISCARDED_MESSAGE);
     if (current.status === "CORRECTED") {
       throw new ConflictException(
         "A leltár már le lett zárva, új tétel nem vehető fel.",
@@ -215,6 +223,7 @@ export class InventoryCountService {
     actorUserId: string,
   ): Promise<InventoryCountDetail> {
     const { status } = await this.requireLine(id, lineId);
+    if (status === "DISCARDED") throw new ConflictException(DISCARDED_MESSAGE);
     if (status === "CORRECTED") {
       throw new ConflictException(
         "A leltár már le lett zárva, a mennyiségek nem módosíthatók.",
@@ -246,6 +255,8 @@ export class InventoryCountService {
     const current = await this.requireCount(id);
     // a count recorded line by line in the UI, with no sheet uploaded, closes too (os-leltar-s1): the guard is that every line is
     // counted, not how the numbers got in
+    if (current.status === "DISCARDED")
+      throw new ConflictException(DISCARDED_MESSAGE);
     if (current.status === "CORRECTED") {
       throw new ConflictException("A leltár korrekciója már megtörtént.");
     }
@@ -265,6 +276,29 @@ export class InventoryCountService {
     if (!state.line)
       throw new NotFoundException("A leltár tétel nem található.");
     return { status: state.status, line: state.line };
+  }
+
+  /**
+   * LELTÁR ELVETÉSE (acrobot 75691): egy elhagyott nyitott leltár mellett a #3572 óta új nem indul, törlés nincs, a lezárás pedig
+   * abszolút készletet ír. Az elvetés lezárás nélkül zár: a készlethez és a mozgásokhoz nem nyúl, a tételek maradnak, a leltár
+   * kimarad az egy-nyitott szabályból. Csak nyitott leltárt; a lezárt és a már elvetett 409.
+   */
+  async discard(
+    id: string,
+    actorUserId: string,
+  ): Promise<InventoryCountDetail> {
+    const current = await this.requireCount(id);
+    if (current.status === "CORRECTED")
+      throw new ConflictException(
+        "Lezárt leltár nem vethető el: a korrekciója már lekönyvelődött.",
+      );
+    if (current.status === "DISCARDED")
+      throw new ConflictException("A leltár már el van vetve.");
+    if (!(await this.counts.discard(id, actorUserId)))
+      throw new ConflictException(
+        "A leltárt közben lezárták vagy elvetették; frissítsd a lapot.",
+      );
+    return this.requireCount(id);
   }
 
   private async requireCount(id: string) {
