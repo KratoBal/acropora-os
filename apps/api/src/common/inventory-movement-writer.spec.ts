@@ -165,6 +165,52 @@ describe("postInventoryMovement", () => {
     assert.deepEqual(fake.lockedKeys, ["variant-1:warehouse-1"]);
   });
 
+  it("writes the line's absolute quantity as before, and the signed one beside it (stock-take review point 17)", async () => {
+    const fake = createFakeDatabase();
+    await postInventoryMovement(fake.database, {
+      idempotencyKey: "INVENTORY_COUNT:C-1",
+      movementNumber: "KORR-1",
+      type: "ADJUSTMENT",
+      warehouseId: "warehouse-1",
+      referenceType: "InventoryCount",
+      referenceId: "count-1",
+      sourceProcess: "INVENTORY_COUNT",
+      lines: [
+        {
+          variantId: "variant-1",
+          sku: "SKU-1",
+          unit: "db",
+          quantityDelta: new Prisma.Decimal(-3),
+          syncToUnas: false,
+        },
+        {
+          variantId: "variant-2",
+          sku: "SKU-2",
+          unit: "db",
+          quantityDelta: new Prisma.Decimal(6),
+          syncToUnas: false,
+        },
+      ],
+    });
+    const written = (
+      fake.movementLines as {
+        data: {
+          variantId: string;
+          quantity: Prisma.Decimal;
+          signedQuantity: Prisma.Decimal;
+        };
+      }[]
+    ).map(({ data }) => [
+      data.variantId,
+      data.quantity.toString(),
+      data.signedQuantity.toString(),
+    ]);
+    assert.deepEqual(written, [
+      ["variant-1", "3", "-3"],
+      ["variant-2", "6", "6"],
+    ]);
+  });
+
   /// The two directions of the baseline guard. The first alone would pass for
   /// an implementation that dead-letters EVERY outbox row; the second alone
   /// would pass for one that never dead-letters anything. Only together do

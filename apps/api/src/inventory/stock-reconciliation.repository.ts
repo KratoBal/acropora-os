@@ -72,6 +72,8 @@ export interface StockReconciliationDatabase {
       Array<{
         variantId: string;
         quantity: Prisma.Decimal;
+        /// the signed effect since the stock-take review's point 17; null on the lines written before
+        signedQuantity: Prisma.Decimal | null;
         movement: {
           type: string;
           sourceWarehouseId: string | null;
@@ -218,6 +220,8 @@ export class StockReconciliationRepository extends Repository {
         select: {
           variantId: true,
           quantity: true,
+          // the signed effect, on the lines written since the stock-take review's point 17 (null before)
+          signedQuantity: true,
           // the key lets a known-sign ADJUSTMENT (a supplier invoice cancel before it wrote RETURN_OUT) stay provable
           movement: {
             select: {
@@ -283,7 +287,13 @@ export class StockReconciliationRepository extends Repository {
       bucket.push({
         type: line.movement.type,
         idempotencyKey: line.movement.idempotencyKey ?? null,
-        lines: [{ variantId: line.variantId, quantity: line.quantity }],
+        lines: [
+          {
+            variantId: line.variantId,
+            quantity: line.quantity,
+            signedQuantity: line.signedQuantity,
+          },
+        ],
       });
       movementsByPair.set(key, bucket);
     }

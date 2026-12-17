@@ -31,6 +31,13 @@ import { Prisma } from "@acropora/database";
 /// reported as such (see stock-reconciliation.service.ts's
 /// INVALID_LEDGER_DATA status), not silently assigned a guessed sign.
 ///
+/// SINCE THE STOCK-TAKE REVIEW'S POINT 17 (migration 20261217010000): the
+/// writer also stores the signed delta, `StockMovementLine.signedQuantity`,
+/// on every new line, and a line that has it is summed by it, whatever its
+/// type. The paragraphs above still hold for every line written before:
+/// those keep `signedQuantity` NULL (no backfill), and for them the type
+/// (or a known key prefix) decides, an ADJUSTMENT staying ambiguous.
+///
 /// TRANSFER, RESERVATION, RESERVATION_RELEASE, DAMAGE and OPENING_BALANCE
 /// exist in the Prisma enum but - confirmed by a full-repo search - have no
 /// producer anywhere in the current codebase. PURCHASE_RECEIPT, SALE,
@@ -93,6 +100,12 @@ export const KNOWN_SIGN_ADJUSTMENT_KEY_PREFIXES: Readonly<
 export interface LedgerMovementLine {
   variantId: string;
   quantity: Prisma.Decimal;
+  /**
+   * The signed effect on onHand, written by `postInventoryMovement` since the stock-take review's point 17; `null` or absent on a
+   * line written before. When present it IS the delta the writer applied, so the line is provable whatever its movement's type
+   * (an ADJUSTMENT included); without it the type decides, as before.
+   */
+  signedQuantity?: Prisma.Decimal | null;
 }
 
 export interface LedgerMovement {
@@ -147,6 +160,15 @@ export function classifyLedgerMovements(
   for (const movement of movements) {
     const sign = provableSign(movement);
     for (const line of movement.lines) {
+      if (line.signedQuantity !== null && line.signedQuantity !== undefined) {
+        provableNetByVariant.set(
+          line.variantId,
+          (
+            provableNetByVariant.get(line.variantId) ?? new Prisma.Decimal(0)
+          ).plus(line.signedQuantity),
+        );
+        continue;
+      }
       if (sign === undefined) {
         unprovableVariantIds.add(line.variantId);
         continue;
