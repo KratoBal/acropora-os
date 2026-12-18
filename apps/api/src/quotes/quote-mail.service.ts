@@ -11,11 +11,12 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { prisma } from "@acropora/database";
-import type {
-  AuthenticatedUser,
-  QuoteDetailDto,
-  QuoteSendDraftDto,
-  QuoteSendInput,
+import {
+  QUOTE_SEND_COLLECTED,
+  type AuthenticatedUser,
+  type QuoteDetailDto,
+  type QuoteSendDraftDto,
+  type QuoteSendInput,
 } from "@acropora/types";
 
 import { billingEmailRecipients } from "../billing/billing-document-email.js";
@@ -55,10 +56,14 @@ const GATE_SENTENCE = {
   "no-sender": "A levélküldő (Gmail) nincs beállítva ebben a környezetben.",
 } as const;
 
-/** The test address every mail goes to instead, or null (acrobot, #1610). */
+/**
+ * The test address every mail goes to instead, or null (acrobot, #1610). A collecting test site sends it to nobody: the log says so
+ * with `QUOTE_SEND_COLLECTED`, not with the redirect address (barracuda 76674).
+ */
 function redirectedTo(environment: NodeJS.ProcessEnv): string | null {
   const redirect = mailDestination(environment);
-  return redirect.kind === "on" ? redirect.to : null;
+  if (redirect.kind !== "on") return null;
+  return redirect.sink === "collect" ? QUOTE_SEND_COLLECTED : redirect.to;
 }
 
 /** A quote that is still in play may be sent; a closed one may not. */

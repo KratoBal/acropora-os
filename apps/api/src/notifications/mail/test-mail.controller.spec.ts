@@ -42,14 +42,18 @@ const DETAIL: TestMailDetail = {
 
 function controller(env: NodeJS.ProcessEnv) {
   const calls: unknown[] = [];
+  const forwarded: string[] = [];
   const c = new TestMailController(
     {
       list: async (input) => (calls.push(input), [ROW]),
       get: async (id) => (id === "tm_1" ? DETAIL : null),
     },
     env,
+    {
+      forward: async (id) => (forwarded.push(id), { forwarded: true as const }),
+    },
   );
-  return { c, calls };
+  return { c, calls, forwarded };
 }
 
 const TEST = { TICKET_MAIL_REDIRECT_TO: "proba@acropora.hu" };
@@ -64,6 +68,7 @@ describe("notifications/test-mails", () => {
       const { c, calls } = controller(env);
       await assert.rejects(c.list(), NotFoundException);
       await assert.rejects(c.get("tm_1"), NotFoundException);
+      await assert.rejects(c.forward("tm_1"), NotFoundException);
       assert.equal(calls.length, 0);
     }
   });
@@ -108,13 +113,19 @@ describe("notifications/test-mails", () => {
   });
 
   it("both endpoints need the admin permission of the mail templates", () => {
-    for (const method of ["list", "get"] as const) {
+    for (const method of ["list", "get", "forward"] as const) {
       const required = Reflect.getMetadata(
         REQUIRED_PERMISSIONS_KEY,
         TestMailController.prototype[method],
       ) as unknown;
       assert.deepEqual(required, [PERMISSIONS.SETTINGS_MANAGE], method);
     }
+  });
+
+  it("forward hands the id to the service, nothing else (the service sends to the redirect address only)", async () => {
+    const { c, forwarded } = controller(TEST);
+    assert.deepEqual(await c.forward("tm_1"), { forwarded: true });
+    assert.deepEqual(forwarded, ["tm_1"]);
   });
 
   it("the mask keeps the first letter and the domain only", () => {

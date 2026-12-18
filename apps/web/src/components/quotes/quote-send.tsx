@@ -11,10 +11,11 @@ import {
   PilotInput,
   Skeleton,
 } from "@acropora/ui";
-import type {
-  QuoteDetailDto,
-  QuoteInternalVersion,
-  QuoteSendDraftDto,
+import {
+  QUOTE_SEND_COLLECTED,
+  type QuoteDetailDto,
+  type QuoteInternalVersion,
+  type QuoteSendDraftDto,
 } from "@acropora/types";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -102,7 +103,11 @@ export function QuoteDeliveryLog({ quote }: { quote: QuoteDetailDto }) {
               {d.isResend ? " · újraküldés" : ""}
             </span>
             <span className="text-pilot-grey-700">{d.to.join(", ")}</span>
-            {d.redirectedTo ? (
+            {d.redirectedTo === QUOTE_SEND_COLLECTED ? (
+              <span className="text-xs text-pilot-amber-700">
+                teszt-gyűjtőbe került, senkinek nem ment ki
+              </span>
+            ) : d.redirectedTo ? (
               <span className="text-xs text-pilot-amber-700">
                 próbacímre irányítva: {d.redirectedTo}
               </span>

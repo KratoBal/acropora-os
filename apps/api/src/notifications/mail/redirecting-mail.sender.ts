@@ -118,20 +118,34 @@ export class RedirectingMailSender implements MailSender {
       a valodi `cc` es `bcc` cimre is kimenne egy peldany. Ezert mindketto
       KIFEJEZETTEN urul, es a cimuk jelolve kerul a targyba es a torzsbe.
     */
-    const eredeti = [
-      ...mail.to,
-      ...(mail.cc ?? []).map((cim) => `cc: ${cim}`),
-      ...(mail.bcc ?? []).map((cim) => `bcc: ${cim}`),
-    ];
     this.logger.warn(
-      `A level ATIRANYITVA megy ki: ${eredeti.length} valodi cimzett helyett egy probacimre.`,
+      `A level ATIRANYITVA megy ki: ${originalRecipients(mail).length} valodi cimzett helyett egy probacimre.`,
     );
-    return this.inner.send({
-      ...mail,
-      to: [redirect.to],
-      cc: [],
-      bcc: [],
-      /*
+    return this.inner.send(redirectedMail(mail, redirect.to));
+  }
+}
+
+/** The real recipients of a mail, cc and bcc named as such: what a redirected mail says it was meant for. */
+export function originalRecipients(mail: OutgoingMail): string[] {
+  return [
+    ...mail.to,
+    ...(mail.cc ?? []).map((cim) => `cc: ${cim}`),
+    ...(mail.bcc ?? []).map((cim) => `bcc: ${cim}`),
+  ];
+}
+
+/**
+ * THE MAIL AS IT GOES TO THE REDIRECT ADDRESS: the one address instead of every real recipient, the real ones named in the subject and
+ * at the top of both bodies. A function, so the collector's forward (`TestMailService.forward`) sends exactly what the redirect would.
+ */
+export function redirectedMail(mail: OutgoingMail, to: string): OutgoingMail {
+  const eredeti = originalRecipients(mail);
+  return {
+    ...mail,
+    to: [to],
+    cc: [],
+    bcc: [],
+    /*
         A VALODI CIMZETT A TARGY ELEJEN, NEM CSAK A TORZSBEN.
 
         Balazs kerese (2026-09-25 21:03 UTC, emlek 1842): a teszt szerveren "a
@@ -140,20 +154,19 @@ export class RedirectingMailSender implements MailSender {
         konnyen atsiklik rajta), de aki csak a levellistat pergeti at, a
         targybol lassa, kinek ment volna.
       */
-      subject: `[eredeti: ${eredeti.join(", ")}] ${mail.subject}`,
-      text: `${redirectHeader(eredeti)}\n\n${mail.text}`,
-      /*
+    subject: `[eredeti: ${eredeti.join(", ")}] ${mail.subject}`,
+    text: `${redirectHeader(eredeti)}\n\n${mail.text}`,
+    /*
         A HTML TORZS ELE IS KERUL, NEM CSAK A SZOVEGES ELE. A levelezo a HTML
         alternativat mutatja; ha a blokk csak a `text`-ben allna, a probalevel
         olvasoja pont azt nem latna, kinek ment volna.
       */
-      ...(mail.html === undefined
-        ? {}
-        : {
-            html: `<p>${escapeHtml(redirectHeader(eredeti)).replace(/\n/g, "<br>")}</p><hr>${mail.html}`,
-          }),
-    });
-  }
+    ...(mail.html === undefined
+      ? {}
+      : {
+          html: `<p>${escapeHtml(redirectHeader(eredeti)).replace(/\n/g, "<br>")}</p><hr>${mail.html}`,
+        }),
+  };
 }
 
 /**

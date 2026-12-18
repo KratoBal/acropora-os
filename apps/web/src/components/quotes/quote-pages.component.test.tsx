@@ -15,7 +15,7 @@ import type {
   Permission,
   UserRole,
 } from "@acropora/types";
-import { CUSTOMER_LIST_PAGE_SIZE } from "@acropora/types";
+import { CUSTOMER_LIST_PAGE_SIZE, QUOTE_SEND_COLLECTED } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api/client";
@@ -1720,6 +1720,19 @@ describe("Az ajánlat kiküldése (P3)", () => {
     expect(
       screen.getByText("próbacímre irányítva: proba@example.test"),
     ).toBeTruthy();
+  });
+
+  it("a teszt-gyűjtőbe tett kiküldésnél a napló nem próbacímet ír, hanem hogy senkinek nem ment ki (teszt-levelgyujto-os)", async () => {
+    api.detail.mockResolvedValue(
+      quote([published()], {
+        deliveries: [{ ...DELIVERY, redirectedTo: QUOTE_SEND_COLLECTED }],
+      }),
+    );
+    render(<QuoteDetailPage quoteId="q1" />);
+    expect(
+      await screen.findByText("teszt-gyűjtőbe került, senkinek nem ment ki"),
+    ).toBeTruthy();
+    expect(screen.queryByText(/próbacímre irányítva/)).toBeNull();
   });
 
   it("csak piszkozattal nincs Kiküldés", async () => {
