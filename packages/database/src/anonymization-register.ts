@@ -1703,6 +1703,17 @@ export const ANONYMIZATION_REGISTER: Readonly<
     body: "freeText",
     bodyHtml: "freeText",
   },
+  // a test mail kept instead of sent (task teszt-levelgyujto-os): the addresses, the subject and the bodies may carry customer data
+  TestMailCapture: {
+    fromAddress: "email",
+    to: "email",
+    cc: "email",
+    bcc: "email",
+    subject: "freeText",
+    text: "freeText",
+    html: "freeText",
+    attachments: "freeText",
+  },
   MailImage: {
     fileName: "business",
     contentType: "business",

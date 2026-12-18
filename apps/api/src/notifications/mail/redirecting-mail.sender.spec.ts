@@ -26,11 +26,15 @@ function gyujto(): MailSender & { kapott: OutgoingMail[] } {
   };
 }
 
+// these cases measure the REDIRECT itself, so the sink is the explicit `redirect`; the collecting default is measured below
 function kuldo(env: NodeJS.ProcessEnv) {
   const belso = gyujto();
   return {
     belso,
-    sender: new RedirectingMailSender(belso, env),
+    sender: new RedirectingMailSender(belso, {
+      TICKET_MAIL_SINK: "redirect",
+      ...env,
+    }),
   };
 }
 
@@ -255,5 +259,104 @@ describe("a levél-átirányító burok, formázott levéllel", () => {
     });
     await sender.send(LEVEL);
     assert.equal("html" in (belso.kapott[0] ?? {}), false);
+  });
+});
+
+/*
+  THE TEST MAIL COLLECTOR (acrobot 76657, task teszt-levelgyujto-os). WHAT TURNS THIS RED: a collected mail reaching the inner sender
+  (the redirect inbox or anybody); a collecting site without a collector sending instead of throwing; production (`off`) collecting,
+  or a missing redirect sending, whatever the sink says; the caller not getting the collector's id.
+*/
+function tarolo() {
+  const tarolt: OutgoingMail[] = [];
+  return {
+    tarolt,
+    async capture(mail: OutgoingMail) {
+      tarolt.push(mail);
+      return { id: `tm_${tarolt.length}` };
+    },
+  };
+}
+
+describe("a teszt-gyűjtő ága", () => {
+  it("cím + alapértelmezett sink: a levél a gyűjtőbe kerül, a belső küldő SEMMIT nem kap", async () => {
+    for (const sink of [undefined, "", "collect", "elgepelt"]) {
+      const belso = gyujto();
+      const gy = tarolo();
+      const env = {
+        TICKET_MAIL_REDIRECT_TO: "proba@acropora.hu",
+        ...(sink === undefined ? {} : { TICKET_MAIL_SINK: sink }),
+      };
+      const eredmeny = await new RedirectingMailSender(belso, env, gy).send({
+        ...LEVEL,
+        cc: ["cc@partner.hu"],
+        bcc: ["bcc@partner.hu"],
+      });
+      assert.equal(belso.kapott.length, 0, `sink: ${JSON.stringify(sink)}`);
+      assert.equal(gy.tarolt.length, 1);
+      // the collector keeps the ORIGINAL mail: the real recipients, not the redirect address
+      assert.deepEqual(gy.tarolt[0]?.to, LEVEL.to);
+      assert.deepEqual(gy.tarolt[0]?.bcc, ["bcc@partner.hu"]);
+      assert.deepEqual(eredmeny, { id: "tm_1" });
+    }
+  });
+
+  it("gyűjtő nélkül DOB, nem küld", async () => {
+    const belso = gyujto();
+    await assert.rejects(
+      new RedirectingMailSender(
+        belso,
+        { TICKET_MAIL_REDIRECT_TO: "proba@acropora.hu" },
+        null,
+      ).send(LEVEL),
+      /nincs teszt-gyujto/,
+    );
+    assert.equal(belso.kapott.length, 0);
+  });
+
+  it("élesen (`off`) a sink semmit nem változtat: a levél a valódi címzettnek megy, a gyűjtő üres", async () => {
+    for (const sink of [undefined, "collect", "redirect"]) {
+      const belso = gyujto();
+      const gy = tarolo();
+      await new RedirectingMailSender(
+        belso,
+        {
+          TICKET_MAIL_REDIRECT_TO: "off",
+          ...(sink ? { TICKET_MAIL_SINK: sink } : {}),
+        },
+        gy,
+      ).send(LEVEL);
+      assert.deepEqual(belso.kapott, [LEVEL], `sink: ${String(sink)}`);
+      assert.equal(gy.tarolt.length, 0);
+    }
+  });
+
+  it("beállítatlan átirányításnál a `collect` sem nyit: DOB, a gyűjtő és a küldő is üres", async () => {
+    const belso = gyujto();
+    const gy = tarolo();
+    await assert.rejects(
+      new RedirectingMailSender(
+        belso,
+        { TICKET_MAIL_SINK: "collect" },
+        gy,
+      ).send(LEVEL),
+    );
+    assert.equal(belso.kapott.length, 0);
+    assert.equal(gy.tarolt.length, 0);
+  });
+
+  it("a kimondott `redirect` a régi út: a próbacímre megy, a gyűjtő üres", async () => {
+    const belso = gyujto();
+    const gy = tarolo();
+    await new RedirectingMailSender(
+      belso,
+      {
+        TICKET_MAIL_REDIRECT_TO: "proba@acropora.hu",
+        TICKET_MAIL_SINK: "redirect",
+      },
+      gy,
+    ).send(LEVEL);
+    assert.deepEqual(belso.kapott[0]?.to, ["proba@acropora.hu"]);
+    assert.equal(gy.tarolt.length, 0);
   });
 });

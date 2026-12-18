@@ -18,7 +18,7 @@ import { partnerTicketLink } from "./partner-portal-link.js";
 import {
   isMailEnvironmentReason,
   mailModeOf,
-  mailRedirect,
+  mailDestination,
 } from "./ticket-mail.rules.js";
 import {
   handoverMailBody,
@@ -160,7 +160,7 @@ export class HandoverMailService {
       job,
       decision: handoverMailDecision({
         mode: mailModeOf(this.environment.TICKET_MAIL_MODE),
-        redirect: mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+        redirect: mailDestination(this.environment),
         pathMode: mailModeOf(this.environment.TICKET_MAIL_HANDOVER),
         departmentId: job.departmentId,
         customerId,
@@ -377,7 +377,7 @@ export class HandoverMailService {
       serviceJobId: job.id,
       note: handoverMailAuditNote(
         decision,
-        mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+        mailDestination(this.environment),
         portalLink === "",
       ),
       actorUserId: input.actorUserId,
@@ -423,7 +423,7 @@ export class HandoverMailService {
         serviceJobId: job.id,
         note: handoverMailAuditNote(
           decision,
-          mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+          mailDestination(this.environment),
         ),
         actorUserId: input.actorUserId,
       });

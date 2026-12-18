@@ -20,6 +20,11 @@ import { MailImageService } from "./mail/mail-image.service.js";
 import { MailTemplateController } from "./mail/mail-template.controller.js";
 import { MAIL_SENDER } from "./mail/mail.port.js";
 import { RedirectingMailSender } from "./mail/redirecting-mail.sender.js";
+import {
+  TEST_MAIL_COLLECTOR,
+  TestMailCaptureRepository,
+} from "./mail/test-mail-capture.repository.js";
+import { TestMailController } from "./mail/test-mail.controller.js";
 import { TicketMailRepository } from "./mail/ticket-mail.repository.js";
 import { TicketMailService } from "./mail/ticket-mail.service.js";
 
@@ -28,6 +33,7 @@ import { TicketMailService } from "./mail/ticket-mail.service.js";
     DeviceTokenController,
     MailTemplateController,
     MailImageController,
+    TestMailController,
   ],
   providers: [
     // A KÜLDŐ a tokenen át érkezik, nem osztályként. MA MÁR KETTŐ VAN, és a
@@ -64,6 +70,9 @@ import { TicketMailService } from "./mail/ticket-mail.service.js";
     MailImageRepository,
     MailImageService,
     { provide: MAIL_SENDER, useClass: RedirectingMailSender },
+    // the test site's mails land here instead of a human inbox (task teszt-levelgyujto-os)
+    TestMailCaptureRepository,
+    { provide: TEST_MAIL_COLLECTOR, useExisting: TestMailCaptureRepository },
     TicketMailRepository,
     TicketMailService,
     HandoverMailRepository,

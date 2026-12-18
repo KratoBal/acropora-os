@@ -20,7 +20,7 @@ import { mailBodyFields, renderMailBody } from "./mail-body.js";
 import { MAIL_SENDER, type MailSender } from "./mail.port.js";
 import { formatMailFrom } from "./mime.js";
 import { TicketMailRepository } from "./ticket-mail.repository.js";
-import { mailRedirect } from "./ticket-mail.rules.js";
+import { mailDestination } from "./ticket-mail.rules.js";
 
 /** Üres/hiányzó AQUARIUM_MEASUREMENT_MAIL_FROM_NAME esetén ez a feladó neve. */
 const DEFAULT_AQUARIUM_MEASUREMENT_MAIL_FROM_NAME = "Acropora Kft.";
@@ -179,7 +179,7 @@ export class AquariumMeasurementMailService {
       Gmail-kulcs eddig "Internal server error"-ként ért a kezelőhöz, és a naplót nem látta senki. Az átirányítás
       hiányát a küldő is megfogja (dob), de itt előbb mondjuk ki, hogy a kezelő a kulcs nevét lássa.
     */
-    if (mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO).kind === "block")
+    if (mailDestination(this.environment).kind === "block")
       throw new ServiceUnavailableException(
         "A levél nem ment ki: a próbacím-átirányítás (TICKET_MAIL_REDIRECT_TO) nincs beállítva ebben a környezetben.",
       );
