@@ -54,6 +54,16 @@ describe("the saved copies of the old description images", () => {
     });
   });
 
+  it("rewrites the src and not a data-src that stands before it", () => {
+    const html = `<img data-src="${URL1}" src="${URL1}">`;
+    const result = rewriteSavedImageSources(html);
+    assert.equal(result.rewritten, 1);
+    assert.equal(
+      result.text,
+      `<img data-src="${URL1}" src="/images/leiras/unas-catalog-07.jpeg">`,
+    );
+  });
+
   it("does not take a prototype property for a table entry", () => {
     const html = `<img src="constructor"><img src="toString">`;
     assert.equal(rewriteSavedImageSources(html).rewritten, 0);

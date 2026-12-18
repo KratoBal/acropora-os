@@ -32,7 +32,7 @@ export const SAVED_IMAGE_COPIES: Readonly<Record<string, string>> = {
     "/images/leiras/unas-r5-highlight-1.jpeg",
 };
 
-const IMG_SRC = /(<img\b[^>]*?\bsrc\s*=\s*)(["'])([^"']*)\2/gi;
+const IMG_SRC = /(<img\b[^>]*?(?<![-\w])src\s*=\s*)(["'])([^"']*)\2/gi;
 
 export interface SavedImageResult {
   text: string | null;
