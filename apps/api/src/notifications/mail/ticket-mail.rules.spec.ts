@@ -4,8 +4,11 @@ import { describe, it } from "node:test";
 import {
   mailAuditNote,
   mailGate,
+  mailDestination,
   mailRedirect,
   mailModeOf,
+  redirectAuditSuffix,
+  testMailSink,
   ticketMailDecision,
   type TicketOpener,
 } from "./ticket-mail.rules.js";
@@ -140,7 +143,7 @@ describe("a ket reteg SORRENDJE", () => {
   it("a hiányzó és az ÜRES érték BLOKKOL, nem irányít át és nem is nyit", () => {
     for (const ertek of [undefined, null, "", "   "]) {
       assert.deepEqual(
-        mailRedirect(ertek),
+        mailRedirect(ertek, "redirect"),
         { kind: "block" },
         `érték: ${JSON.stringify(ertek)}`,
       );
@@ -149,14 +152,19 @@ describe("a ket reteg SORRENDJE", () => {
 
   it("a kimondott `off` és `none` NYIT, bármilyen betűzéssel", () => {
     for (const ertek of ["off", "OFF", " none ", "None"]) {
-      assert.deepEqual(mailRedirect(ertek), { kind: "off" }, `érték: ${ertek}`);
+      assert.deepEqual(
+        mailRedirect(ertek, "redirect"),
+        { kind: "off" },
+        `érték: ${ertek}`,
+      );
     }
   });
 
   it("minden más értéket CÍMNEK vesz, a körülötte álló szóköz nélkül", () => {
-    assert.deepEqual(mailRedirect(" proba@acropora.hu "), {
+    assert.deepEqual(mailRedirect(" proba@acropora.hu ", undefined), {
       kind: "on",
       to: "proba@acropora.hu",
+      sink: "collect",
     });
   });
 });
@@ -342,7 +350,7 @@ describe("a naplo-sor nem szivarogtat cimet", () => {
   it("az ATIRANYITOTT kiküldés sora kimondja, hogy a címzett NEM kapta meg", () => {
     const sor = mailAuditNote(
       { kind: "send", to: "nyito@partner.hu", name: "Nyitó Nóra" },
-      { kind: "on", to: "proba@acropora.hu" },
+      { kind: "on", to: "proba@acropora.hu", sink: "redirect" },
     );
 
     assert.match(sor, /ÁTIRÁNYÍTVA/);
@@ -362,10 +370,82 @@ describe("a naplo-sor nem szivarogtat cimet", () => {
   it("a kihagyás sora akkor sem beszél átirányításról, ha a kapcsoló áll", () => {
     const sor = mailAuditNote(
       { kind: "skip", reason: "opener-inactive" },
-      { kind: "on", to: "proba@acropora.hu" },
+      { kind: "on", to: "proba@acropora.hu", sink: "redirect" },
     );
 
     assert.doesNotMatch(sor, /ÁTIRÁNYÍTVA/);
     assert.match(sor, /opener-inactive/);
+  });
+});
+
+/*
+  THE TEST MAIL SINK (acrobot 76657, task teszt-levelgyujto-os). WHAT TURNS THIS RED: a missing or mistyped sink that sends (anything
+  but exactly `redirect` must collect); the sink read when the redirect is `off` or missing (production must not depend on it); a
+  collected mail's audit line claiming a redirect, or carrying an address.
+*/
+describe("TICKET_MAIL_SINK", () => {
+  it("only an exact `redirect` sends to the redirect address; everything else collects", () => {
+    for (const ertek of ["redirect", " REDIRECT ", "Redirect"])
+      assert.equal(testMailSink(ertek), "redirect", ertek);
+    for (const ertek of [
+      undefined,
+      null,
+      "",
+      "collect",
+      "redirct",
+      "off",
+      "send",
+      "proba@acropora.hu",
+    ])
+      assert.equal(testMailSink(ertek), "collect", JSON.stringify(ertek));
+  });
+
+  it("production (`off`) and a missing redirect ignore the sink entirely", () => {
+    for (const sink of [undefined, "collect", "redirect"]) {
+      assert.deepEqual(
+        mailDestination({
+          TICKET_MAIL_REDIRECT_TO: "off",
+          TICKET_MAIL_SINK: sink,
+        }),
+        { kind: "off" },
+      );
+      assert.deepEqual(mailDestination({ TICKET_MAIL_SINK: sink }), {
+        kind: "block",
+      });
+    }
+  });
+
+  it("with the redirect an address, the environment's sink is the destination's", () => {
+    assert.deepEqual(
+      mailDestination({ TICKET_MAIL_REDIRECT_TO: "proba@acropora.hu" }),
+      {
+        kind: "on",
+        to: "proba@acropora.hu",
+        sink: "collect",
+      },
+    );
+    assert.deepEqual(
+      mailDestination({
+        TICKET_MAIL_REDIRECT_TO: "proba@acropora.hu",
+        TICKET_MAIL_SINK: "redirect",
+      }),
+      {
+        kind: "on",
+        to: "proba@acropora.hu",
+        sink: "redirect",
+      },
+    );
+  });
+
+  it("a collected mail's audit line says it reached nobody, without a redirect claim or an address", () => {
+    const sor = mailAuditNote(
+      { kind: "send", to: "nyito@partner.hu", name: "Nyitó Nóra" },
+      { kind: "on", to: "proba@acropora.hu", sink: "collect" },
+    );
+    assert.match(sor, /TESZT-GYŰJTŐBE/);
+    assert.match(sor, /NEM kapta meg/);
+    assert.doesNotMatch(sor, /ÁTIRÁNYÍTVA/);
+    assert.doesNotMatch(sor, /@/);
+    assert.equal(redirectAuditSuffix({ kind: "off" }), "");
   });
 });

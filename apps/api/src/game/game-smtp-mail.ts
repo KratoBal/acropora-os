@@ -1,4 +1,8 @@
 import type { MailSender } from "../notifications/mail/mail.port.js";
+import {
+  TestMailCaptureRepository,
+  type TestMailCollector,
+} from "../notifications/mail/test-mail-capture.repository.js";
 import { RedirectingMailSender } from "../notifications/mail/redirecting-mail.sender.js";
 import {
   ReefClubSmtpMailSender,
@@ -93,11 +97,14 @@ export function gameSmtpConfig(
 export function createGameMailSender(
   environment: NodeJS.ProcessEnv = process.env,
   createSmtpTransport?: SmtpTransportFactory,
+  // on the test site the game's mails are collected too (task teszt-levelgyujto-os)
+  collector: TestMailCollector = new TestMailCaptureRepository(),
 ): MailSender | null {
   const config = gameSmtpConfig(environment);
   if (!config) return null;
   return new RedirectingMailSender(
     new ReefClubSmtpMailSender(config, createSmtpTransport),
     environment,
+    collector,
   );
 }

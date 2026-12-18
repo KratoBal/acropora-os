@@ -9815,6 +9815,26 @@ model MailImage {
   @@index([uploadedById])
 }
 
+/// A TEST MAIL, KEPT INSTEAD OF SENT (acrobot 76650, 76657; task teszt-levelgyujto-os). On the test site (`TICKET_MAIL_REDIRECT_TO`
+/// an address, `TICKET_MAIL_SINK` not `redirect`) every mail through `MAIL_SENDER` lands here and goes to nobody. Production runs with
+/// the redirect off and never writes a row. The body may carry customer data copied from production: read only by an admin
+/// (`notifications/test-mails`), the list without the body. Attachments and inline images: name, type and size only, no bytes.
+model TestMailCapture {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+  fromAddress String?
+  to          String[]
+  cc          String[]
+  bcc         String[]
+  subject     String
+  text        String
+  html        String?
+  /// [{ filename, contentType, sizeBytes, inline }]
+  attachments Json     @default("[]")
+
+  @@index([createdAt])
+}
+
 /// A JEV-DONTES AUDIT- ES MERESI REKORDJA (V1, eszkoz-kategoria elotoltes).
 ///
 /// Szerzodes: KratoBal/acropora-os #1199 -- ACD-003 Q-003 (a REQUIRED IN V1

@@ -14,7 +14,7 @@ import { ticketMailContent } from "./ticket-mail.content.js";
 import {
   isMailEnvironmentReason,
   mailAuditNote,
-  mailRedirect,
+  mailDestination,
   mailModeOf,
   redirectAuditSuffix,
   serviceJobOpenedMailDecision,
@@ -338,7 +338,7 @@ export class TicketMailService {
 
     const decision = ticketMailDecision({
       mode: mailModeOf(this.environment.TICKET_MAIL_MODE),
-      redirect: mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+      redirect: mailDestination(this.environment),
       pathMode: mailModeOf(this.environment.TICKET_MAIL_WORKSHEET_SIGNED),
       openedById: context.openedById,
       opener: context.opener,
@@ -355,10 +355,7 @@ export class TicketMailService {
       if (!isMailEnvironmentReason(decision.reason))
         await this.repository.recordNotification({
           serviceJobId: input.serviceJobId,
-          note: mailAuditNote(
-            decision,
-            mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
-          ),
+          note: mailAuditNote(decision, mailDestination(this.environment)),
           actorUserId: input.actorUserId,
         });
       this.logger.log(
@@ -445,7 +442,7 @@ export class TicketMailService {
       serviceJobId: input.serviceJobId,
       note: mailAuditNote(
         decision,
-        mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+        mailDestination(this.environment),
         context.kind,
       ),
       actorUserId: input.actorUserId,
@@ -485,7 +482,7 @@ export class TicketMailService {
 
     const decision = serviceJobOpenedMailDecision({
       mode: mailModeOf(this.environment.TICKET_MAIL_MODE),
-      redirect: mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+      redirect: mailDestination(this.environment),
       pathMode: mailModeOf(this.environment.TICKET_MAIL_JOB_OPENED),
       recipients: input.recipients,
     });
@@ -623,7 +620,7 @@ export class TicketMailService {
   }): Promise<TicketMailOutcome> {
     const decision = worksheetSendForSignatureMailDecision({
       mode: mailModeOf(this.environment.TICKET_MAIL_MODE),
-      redirect: mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+      redirect: mailDestination(this.environment),
       pathMode: mailModeOf(
         this.environment.TICKET_MAIL_WORKSHEET_SEND_FOR_SIGNATURE,
       ),
@@ -681,7 +678,7 @@ export class TicketMailService {
       await this.repository.recordNotification({
         serviceJobId: input.serviceJobId,
         note: `Aláírási felkérő levél kiment: ${input.signerName}.${redirectAuditSuffix(
-          mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+          mailDestination(this.environment),
         )}`,
         actorUserId: input.actorUserId,
       });
@@ -709,7 +706,7 @@ export class TicketMailService {
   }): Promise<TicketMailOutcome> {
     const decision = serviceJobOpenedMailDecision({
       mode: mailModeOf(this.environment.TICKET_MAIL_MODE),
-      redirect: mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+      redirect: mailDestination(this.environment),
       pathMode: mailModeOf(this.environment[`TICKET_MAIL_${input.eventId}`]),
       recipients: input.recipients,
     });

@@ -35,7 +35,7 @@ import { richHtmlToText, sanitizeRichHtml } from "@acropora/rich-text";
 import {
   mailGate,
   mailModeOf,
-  mailRedirect,
+  mailDestination,
 } from "../notifications/mail/ticket-mail.rules.js";
 import { DOCUMENT_STORE } from "../service-assets/document-store/document-store.provider.js";
 import type { DocumentStore } from "../service-assets/document-store/document-store.js";
@@ -112,7 +112,7 @@ export class BillingDocumentEmailService {
     const gate = mailGate({
       mode: mailModeOf(this.environment.TICKET_MAIL_MODE),
       pathMode: mailModeOf(this.environment.TICKET_MAIL_BILLING_DOCUMENT),
-      redirect: mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+      redirect: mailDestination(this.environment),
     });
     if (gate.kind === "closed") return GATE_SENTENCE[gate.reason];
     if (!this.sender) return GATE_SENTENCE["no-sender"];

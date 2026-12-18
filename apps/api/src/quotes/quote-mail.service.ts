@@ -35,7 +35,7 @@ import {
 import {
   mailGate,
   mailModeOf,
-  mailRedirect,
+  mailDestination,
 } from "../notifications/mail/ticket-mail.rules.js";
 import { TicketMailRepository } from "../notifications/mail/ticket-mail.repository.js";
 import { DOCUMENT_STORE } from "../service-assets/document-store/document-store.provider.js";
@@ -57,7 +57,7 @@ const GATE_SENTENCE = {
 
 /** The test address every mail goes to instead, or null (acrobot, #1610). */
 function redirectedTo(environment: NodeJS.ProcessEnv): string | null {
-  const redirect = mailRedirect(environment.TICKET_MAIL_REDIRECT_TO);
+  const redirect = mailDestination(environment);
   return redirect.kind === "on" ? redirect.to : null;
 }
 
@@ -124,7 +124,7 @@ export class QuoteMailService {
     const gate = mailGate({
       mode: mailModeOf(this.environment.TICKET_MAIL_MODE),
       pathMode: mailModeOf(this.environment.TICKET_MAIL_QUOTE),
-      redirect: mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+      redirect: mailDestination(this.environment),
     });
     if (gate.kind === "closed") return GATE_SENTENCE[gate.reason];
     if (!this.sender) return GATE_SENTENCE["no-sender"];

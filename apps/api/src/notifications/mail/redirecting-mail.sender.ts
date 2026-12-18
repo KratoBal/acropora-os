@@ -4,7 +4,11 @@ import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { TICKET_MAIL_ENV } from "./gmail-mail.sender.js";
 import { InlineImageMailSender } from "./inline-image.mail-sender.js";
 import type { MailSender, MailSent, OutgoingMail } from "./mail.port.js";
-import { mailRedirect } from "./ticket-mail.rules.js";
+import {
+  TEST_MAIL_COLLECTOR,
+  type TestMailCollector,
+} from "./test-mail-capture.repository.js";
+import { mailDestination } from "./ticket-mail.rules.js";
 
 /**
  * MINDEN KIMENO LEVELET EGY PROBACIMRE TERIT, HA A KAPCSOLO ALL.
@@ -59,10 +63,17 @@ export class RedirectingMailSender implements MailSender {
     @Optional()
     @Inject(TICKET_MAIL_ENV)
     private readonly environment: NodeJS.ProcessEnv = process.env,
+    /*
+      THE TEST MAIL COLLECTOR (task teszt-levelgyujto-os). Optional for the DI only: without it a collecting environment THROWS, it
+      never falls back to sending (see below).
+    */
+    @Optional()
+    @Inject(TEST_MAIL_COLLECTOR)
+    private readonly collector: TestMailCollector | null = null,
   ) {}
 
   async send(mail: OutgoingMail): Promise<MailSent | void> {
-    const redirect = mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO);
+    const redirect = mailDestination(this.environment);
 
     /*
       A MASODIK RETEG, ES SOHA NEM SZABAD ELSULNIE.
@@ -83,6 +94,23 @@ export class RedirectingMailSender implements MailSender {
       );
 
     if (redirect.kind === "off") return this.inner.send(mail);
+
+    /*
+      A TEST MAIL GOES TO NOBODY (acrobot 76657). With the sink `collect` (the default) the mail is kept in the collector, the inner
+      sender is never called, and the caller gets an id like after a send, so its outbox and audit go on unchanged (the audit line
+      says it was collected, `redirectAuditSuffix`). Without a collector it throws: "keep it" must never turn into "send it".
+    */
+    if (redirect.sink === "collect") {
+      if (!this.collector)
+        throw new Error(
+          "TICKET_MAIL_SINK=collect, de nincs teszt-gyujto: a level nem megy ki.",
+        );
+      const { id } = await this.collector.capture(mail);
+      this.logger.warn(
+        `A level a TESZT-GYUJTOBE kerult (${id}), senkinek nem ment ki.`,
+      );
+      return { id };
+    }
 
     /*
       A MASOLAT ES A REJTETT MASOLAT IS A VALODI CIMZETTEK KOZE TARTOZIK. A
