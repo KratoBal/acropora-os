@@ -47,6 +47,7 @@ import {
   MEDUSA_SIMILAR_IDS_KEY,
   relationIdsMetadataValue,
 } from "./medusa-relations.policy.js";
+import { MEDUSA_PACKAGE_COMPONENTS_KEY } from "./medusa-package-components.policy.js";
 import {
   DISCONTINUED_KEY,
   mergeProductMetadata,
@@ -200,6 +201,13 @@ export interface ProjectableProduct {
    * ketto a metaadatban megkulonboztethetetlen lenne.
    */
   medusaAccessoryIds: string[];
+  /**
+   * A PACKAGE PRODUCT'S COMPONENTS AS `medusaProductId:qty` PAIRS, comma-joined (`medusa-package-components.policy.ts`), or
+   * absent/empty when the product is no package or none of its components is in the shop. OPTIONAL on purpose, unlike the two
+   * lists above: most callers (and every older fixture) build a product that is no package. An empty value leaves the key out,
+   * and the merge takes a key that is no longer written off the shop's side (`unas_` prefix).
+   */
+  medusaPackageComponents?: string;
   /**
    * A MARKA MEDUSA-OLDALI GYUJTEMENY-AZONOSITOJA, vagy `null`.
    *
@@ -894,6 +902,10 @@ export class MedusaProductProjectionService {
               product.medusaAccessoryIds,
             ),
           }
+        : {}),
+      // the package contents; the key is left out when there is nothing to say (the merge then takes it off the shop's side)
+      ...(product.medusaPackageComponents
+        ? { [MEDUSA_PACKAGE_COMPONENTS_KEY]: product.medusaPackageComponents }
         : {}),
     };
     /**

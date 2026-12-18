@@ -123,6 +123,13 @@ import {
   describeMissingSimilarMapping,
 } from "./medusa-relations.policy.js";
 import {
+  buildSkuLookup,
+  decidePackageComponents,
+  describeMissingPackageComponents,
+  packageComponentRows,
+  packageComponentsMetadataValue,
+} from "./medusa-package-components.policy.js";
+import {
   parseBatchArguments,
   selectBatchTargets,
 } from "./medusa-projection-batch.js";
@@ -1058,6 +1065,9 @@ export async function runProjectionCli(
             minimumOrderQuantity: true,
             maximumOrderQuantity: true,
             orderQuantityStep: true,
+            // the package contents (card b89be7de): the components go to the shop as ids
+            isPackageProduct: true,
+            packageComponents: true,
           },
         },
         categories: { select: { categoryId: true } },
@@ -1667,6 +1677,44 @@ export async function runProjectionCli(
       );
 
     /**
+     * THE PACKAGE CONTENTS (card b89be7de): the component SKUs of a UNAS package product, resolved to Medusa product ids by the
+     * rule in `medusa-package-components.policy.ts`. A product that is no package asks nothing and gives the empty value, so the key
+     * is left out (and the merge takes a stale one off the shop's side). The line for a component not yet in the shop goes to stdout:
+     * it is not a failure.
+     */
+    const packageRows = product.unasSnapshot?.isPackageProduct
+      ? packageComponentRows(product.unasSnapshot.packageComponents)
+      : [];
+    let packageComponentsValue = "";
+    if (packageRows.length > 0) {
+      const componentVariants = await db.productVariant.findMany({
+        where: {
+          OR: packageRows.map((row) => ({
+            sku: { equals: row.sku.trim(), mode: "insensitive" as const },
+          })),
+        },
+        select: { sku: true, productId: true },
+        orderBy: { id: "asc" },
+      });
+      const productIdBySku = buildSkuLookup(componentVariants);
+      const medusaIdByProductId = componentVariants.length
+        ? await productLinks.findManyByProductIds(
+            componentVariants.map((variant) => variant.productId),
+          )
+        : new Map<string, string>();
+      const decision = decidePackageComponents(
+        packageRows,
+        productIdBySku,
+        medusaIdByProductId,
+      );
+      if (decision.kind === "incomplete")
+        out.stdout(
+          `${describeMissingPackageComponents(product.id, decision.missing.length, packageRows.length)}\n`,
+        );
+      packageComponentsValue = packageComponentsMetadataValue(decision.entries);
+    }
+
+    /**
      * A TERMEKISMERET (#1431): a jovahagyott, nem elavult OS-szoveg a leiras
      * es a SEO helyere, de CSAK a mi torzsadatunkon (ACROPORA). Ha nincs mit
      * mondania, `null`, es a leiras pontosan a mai marad.
@@ -1738,6 +1786,7 @@ export async function runProjectionCli(
         medusaCategoryIds: categories.medusaCategoryIds,
         primaryMedusaCategoryId: primaryCategoryId,
         ...relationFieldsForProjection(similar, accessory),
+        medusaPackageComponents: packageComponentsValue,
         /**
          * A JELZO A MI KATEGORIA-FANKBOL JON, nem a forras jelzoibol es nem a
          * Medusa-oldali besorolasbol. A szabaly a `medusa-wysiwyg.policy.ts`

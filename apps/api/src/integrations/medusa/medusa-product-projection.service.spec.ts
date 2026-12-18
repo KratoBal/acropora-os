@@ -51,6 +51,7 @@ const product: ProjectableProduct = {
   medusaCategoryIds: null,
   primaryMedusaCategoryId: null,
   medusaSimilarIds: [],
+  medusaPackageComponents: "",
   medusaAccessoryIds: [],
   uniquePiece: false,
   medusaCollectionId: null,
@@ -207,6 +208,7 @@ const MEZO_SORSA: Record<string, "atmegy" | "szandekosan-nem"> = {
   primaryMedusaCategoryId: "atmegy", // -> metadata.primary_category_id, ha van
   medusaSimilarIds: "atmegy", // -> metadata.unas_similar_ids, ha nem ures
   medusaAccessoryIds: "atmegy", // -> metadata.unas_accessory_ids, ha nem ures
+  medusaPackageComponents: "atmegy", // -> metadata.unas_package_components, ha nem ures
   medusaCollectionId: "atmegy", // -> collection_id (a marka gyujtemenye)
   barcode: "atmegy", // -> a valtozat ean vagy upc mezoje, hossz szerint
   // -> a valtozatok ean/upc mezoje a frissites-agon es a tobbvaltozatos
@@ -269,6 +271,7 @@ describe("MedusaProductProjectionService -- nem ejt mezot csendben", () => {
         medusaCategoryIds: ["cat_1"],
         primaryMedusaCategoryId: "cat_1",
         medusaSimilarIds: ["prod_medusa_9", "prod_medusa_8"],
+        medusaPackageComponents: "prod_medusa_5:2,prod_medusa_4:1",
         medusaAccessoryIds: ["prod_medusa_7", "prod_medusa_6"],
         medusaCollectionId: "pcol_1",
         barcode: { field: "ean" as const, value: "4006381333931" },
@@ -348,6 +351,10 @@ describe("MedusaProductProjectionService -- nem ejt mezot csendben", () => {
        */
       medusaAccessoryIds:
         torzs.metadata?.unas_accessory_ids === "prod_medusa_7,prod_medusa_6",
+      /** The package contents travel as `id:qty` pairs, and their ORDER is the UNAS row order the storefront shows. */
+      medusaPackageComponents:
+        torzs.metadata?.unas_package_components ===
+        "prod_medusa_5:2,prod_medusa_4:1",
       medusaCollectionId: torzs.collection_id === "pcol_1",
       barcode: torzs.variants[0]?.ean === "4006381333931",
       variantBarcodes:
