@@ -91,6 +91,27 @@ export function packageComponentsMetadataValue(
     .join(SEPARATOR);
 }
 
+/**
+ * SKU -> OS product id, from the variants a case-insensitive search found. `ProductVariant.sku` is unique only in its exact
+ * spelling, so two variants may differ only in case ("ABC" and "abc"): which one a lookup returned then depended on the query's row
+ * order, and the written value could alternate between runs (barracuda, #3605). A SKU that maps to two different products is left OUT
+ * of the lookup, so the component counts as missing instead of pointing at either one.
+ */
+export function buildSkuLookup(
+  variants: readonly { sku: string; productId: string }[],
+): Map<string, string> {
+  const lookup = new Map<string, string>();
+  const ambiguous = new Set<string>();
+  for (const variant of variants) {
+    const key = variant.sku.trim().toLowerCase();
+    const known = lookup.get(key);
+    if (known !== undefined && known !== variant.productId) ambiguous.add(key);
+    else lookup.set(key, variant.productId);
+  }
+  for (const key of ambiguous) lookup.delete(key);
+  return lookup;
+}
+
 /** The one line the projection prints when components are left out; the count matters, not the list. */
 export function describeMissingPackageComponents(
   productId: string,

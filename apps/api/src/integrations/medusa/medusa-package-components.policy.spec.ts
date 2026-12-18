@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  buildSkuLookup,
   decidePackageComponents,
   describeMissingPackageComponents,
   MEDUSA_PACKAGE_COMPONENTS_KEY,
@@ -109,6 +110,40 @@ describe("the package components of the shop's metadata", () => {
         { sku: "c", qty: "3" },
       ],
     );
+  });
+
+  it("leaves a SKU out of the lookup when two products differ only in its case, in any row order", () => {
+    const rows = [
+      { sku: "ABC", productId: "os-1" },
+      { sku: "abc", productId: "os-2" },
+      { sku: "xyz", productId: "os-3" },
+    ];
+    for (const order of [rows, [...rows].reverse()]) {
+      const lookup = buildSkuLookup(order);
+      assert.equal(lookup.has("abc"), false);
+      assert.equal(lookup.get("xyz"), "os-3");
+      const decision = decidePackageComponents(
+        [
+          { sku: "ABC", qty: "1" },
+          { sku: "xyz", qty: "1" },
+        ],
+        lookup,
+        new Map([["os-3", "prod_3"]]),
+      );
+      assert.deepEqual(decision.missing, ["ABC"]);
+      assert.equal(
+        packageComponentsMetadataValue(decision.entries),
+        "prod_3:1",
+      );
+    }
+  });
+
+  it("keeps one product's two variants with the same SKU spelling as one lookup entry", () => {
+    const lookup = buildSkuLookup([
+      { sku: "abc", productId: "os-1" },
+      { sku: "ABC", productId: "os-1" },
+    ]);
+    assert.equal(lookup.get("abc"), "os-1");
   });
 
   it("names the count in the missing line", () => {

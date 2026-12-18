@@ -123,6 +123,7 @@ import {
   describeMissingSimilarMapping,
 } from "./medusa-relations.policy.js";
 import {
+  buildSkuLookup,
   decidePackageComponents,
   describeMissingPackageComponents,
   packageComponentRows,
@@ -1693,13 +1694,9 @@ export async function runProjectionCli(
           })),
         },
         select: { sku: true, productId: true },
+        orderBy: { id: "asc" },
       });
-      const productIdBySku = new Map(
-        componentVariants.map((variant) => [
-          variant.sku.trim().toLowerCase(),
-          variant.productId,
-        ]),
-      );
+      const productIdBySku = buildSkuLookup(componentVariants);
       const medusaIdByProductId = componentVariants.length
         ? await productLinks.findManyByProductIds(
             componentVariants.map((variant) => variant.productId),
