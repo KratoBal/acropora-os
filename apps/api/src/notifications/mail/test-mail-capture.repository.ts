@@ -108,6 +108,14 @@ export class TestMailCaptureRepository
     }));
   }
 
+  /** The 30-day retention (`TestMailRetentionScheduler`): rows kept before the cutoff are deleted; the count is returned. */
+  async deleteOlderThan(cutoff: Date): Promise<number> {
+    const { count } = await this.database.testMailCapture.deleteMany({
+      where: { createdAt: { lt: cutoff } },
+    });
+    return count;
+  }
+
   async get(id: string): Promise<TestMailDetail | null> {
     const row = await this.database.testMailCapture.findUnique({
       where: { id },

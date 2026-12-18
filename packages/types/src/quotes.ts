@@ -187,7 +187,10 @@ export interface QuoteMailDeliveryDto {
   outcome: "SENT" | "FAILED" | "INDETERMINATE";
   error: string | null;
   isResend: boolean;
-  /** the test address it went to instead of the recipients (stage) */
+  /**
+   * the test address it went to instead of the recipients (stage); `QUOTE_SEND_COLLECTED` when the test site kept it in its
+   * collector and it went to nobody (task teszt-levelgyujto-os)
+   */
   redirectedTo: string | null;
   initiatedByName: string | null;
   createdAt: string;
@@ -648,3 +651,6 @@ export interface PublicQuoteAcceptInput {
   /** a retry with the same id is the same acceptance */
   requestId?: string;
 }
+
+/** A quote send log's `redirectedTo` when the test site collected the mail: it reached nobody (task teszt-levelgyujto-os). */
+export const QUOTE_SEND_COLLECTED = "teszt-gyujto";

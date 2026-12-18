@@ -4,8 +4,10 @@ import {
   Get,
   Inject,
   NotFoundException,
+  HttpCode,
   Optional,
   Param,
+  Post,
   Query,
 } from "@nestjs/common";
 import { PERMISSIONS } from "@acropora/types";
@@ -13,6 +15,7 @@ import { PERMISSIONS } from "@acropora/types";
 import { RequirePermissions } from "../../auth/decorators/require-permissions.decorator.js";
 import { TICKET_MAIL_ENV } from "./gmail-mail.sender.js";
 import { TestMailCaptureRepository } from "./test-mail-capture.repository.js";
+import { TestMailService } from "./test-mail.service.js";
 import { mailDestination } from "./ticket-mail.rules.js";
 
 /**
@@ -20,6 +23,7 @@ import { mailDestination } from "./ticket-mail.rules.js";
  *
  *   GET notifications/test-mails?since=<ISO>&limit=<1..200>   newest first, WITHOUT the body
  *   GET notifications/test-mails/:id                         one mail, with its body
+ *   POST notifications/test-mails/:id/forward                to the redirect address ONLY (`TestMailService.forward`)
  *
  * The body may carry customer data copied from production, so both need the same admin permission as the mail templates, and the
  * list never carries a body. The addresses are masked in both. ONLY ON A COLLECTING SITE: where the redirect is not an address
@@ -51,6 +55,9 @@ export class TestMailController {
     @Optional()
     @Inject(TICKET_MAIL_ENV)
     private readonly environment: NodeJS.ProcessEnv = process.env,
+    @Optional()
+    @Inject(TestMailService)
+    private readonly actions: Pick<TestMailService, "forward"> | null = null,
   ) {}
 
   private onlyOnATestSite(): void {
@@ -89,5 +96,15 @@ export class TestMailController {
     const row = await this.repository.get(id);
     if (!row) throw new NotFoundException();
     return masked(row);
+  }
+
+  /** One collected mail to the redirect address only; nobody else can be named (no body). */
+  @Post(":id/forward")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.SETTINGS_MANAGE)
+  async forward(@Param("id") id: string) {
+    this.onlyOnATestSite();
+    if (!this.actions) throw new NotFoundException();
+    return this.actions.forward(id);
   }
 }

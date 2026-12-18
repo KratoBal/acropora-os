@@ -10,6 +10,7 @@ import { APP_GUARD, NestFactory } from "@nestjs/core";
 import { prisma } from "@acropora/database";
 import {
   PERMISSIONS,
+  QUOTE_SEND_COLLECTED,
   type AuthenticatedUser,
   type Permission,
 } from "@acropora/types";
@@ -598,7 +599,12 @@ describe(
 
     it("a mail sent to the test address says so in its row", async () => {
       const q = await publishedQuote("P3 redirect");
-      setGate({ ...OPEN_GATE, TICKET_MAIL_REDIRECT_TO: "proba@example.test" });
+      // the old redirect way names the test address; a collecting test site (the default) says it reached nobody (barracuda 76674)
+      setGate({
+        ...OPEN_GATE,
+        TICKET_MAIL_REDIRECT_TO: "proba@example.test",
+        TICKET_MAIL_SINK: "redirect",
+      });
       let res;
       try {
         res = await request(
@@ -614,6 +620,24 @@ describe(
         res.body!.deliveries[0].redirectedTo,
         "proba@example.test",
         "REDIRECT-RECORDED",
+      );
+      const kept = await publishedQuote("P3 collected");
+      setGate({ ...OPEN_GATE, TICKET_MAIL_REDIRECT_TO: "proba@example.test" });
+      let collected;
+      try {
+        collected = await request(
+          `/quotes/${kept.quoteId}/versions/${kept.versionId}/send`,
+          "POST",
+          sendBody(),
+        );
+      } finally {
+        setGate(OPEN_GATE);
+      }
+      assert.equal(collected.status, 200);
+      assert.equal(
+        collected.body!.deliveries[0].redirectedTo,
+        QUOTE_SEND_COLLECTED,
+        "COLLECTED-RECORDED",
       );
       const direct = await publishedQuote("P3 direct");
       const plain = await request(

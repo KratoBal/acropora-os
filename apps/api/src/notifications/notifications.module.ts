@@ -25,6 +25,8 @@ import {
   TestMailCaptureRepository,
 } from "./mail/test-mail-capture.repository.js";
 import { TestMailController } from "./mail/test-mail.controller.js";
+import { TestMailRetentionScheduler } from "./mail/test-mail-retention.scheduler.js";
+import { TestMailService } from "./mail/test-mail.service.js";
 import { TicketMailRepository } from "./mail/ticket-mail.repository.js";
 import { TicketMailService } from "./mail/ticket-mail.service.js";
 
@@ -73,6 +75,8 @@ import { TicketMailService } from "./mail/ticket-mail.service.js";
     // the test site's mails land here instead of a human inbox (task teszt-levelgyujto-os)
     TestMailCaptureRepository,
     { provide: TEST_MAIL_COLLECTOR, useExisting: TestMailCaptureRepository },
+    TestMailService,
+    TestMailRetentionScheduler,
     TicketMailRepository,
     TicketMailService,
     HandoverMailRepository,

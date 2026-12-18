@@ -2357,6 +2357,7 @@ export type {
   QuoteSendDraftDto,
   QuoteSendInput,
 } from "./quotes.js";
+export { QUOTE_SEND_COLLECTED } from "./quotes.js";
 export type {
   QuoteHandoffReservationDto,
   QuoteHandoffLineDto,
