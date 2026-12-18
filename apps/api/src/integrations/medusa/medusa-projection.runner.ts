@@ -122,6 +122,7 @@ import {
   describeMissingAccessoryMapping,
   describeMissingSimilarMapping,
 } from "./medusa-relations.policy.js";
+import { rewriteSavedImageSources } from "./medusa-description-images.js";
 import {
   parseBatchArguments,
   selectBatchTargets,
@@ -1708,6 +1709,16 @@ export async function runProjectionCli(
     const hosszuLink = linkSzabaly
       ? rewriteOldShopLinks(product.descriptionLong, linkSzabaly)
       : null;
+    /*
+      THE OLD PLATFORM'S DESCRIPTION IMAGES -> THE SAVED COPIES (K4, c49fa456): the same projection-time rewrite as the links, on the text
+      the links just left (so both apply), table in `medusa-description-images.ts`. Nothing changes where no table address occurs.
+    */
+    const rovidKep = rewriteSavedImageSources(
+      rovidLink ? rovidLink.text : product.description,
+    );
+    const hosszuKep = rewriteSavedImageSources(
+      hosszuLink ? hosszuLink.text : product.descriptionLong,
+    );
     const termekLinkAtirt =
       (rovidLink?.rewritten ?? 0) + (hosszuLink?.rewritten ?? 0);
     const termekLinkNemLekepezett = [
@@ -1721,8 +1732,8 @@ export async function runProjectionCli(
         id: product.id,
         name: product.name,
         knowledgeCopy: tudasSzoveg,
-        description: rovidLink ? rovidLink.text : product.description,
-        descriptionLong: hosszuLink ? hosszuLink.text : product.descriptionLong,
+        description: rovidKep.text,
+        descriptionLong: hosszuKep.text,
         primarySku: product.variants[0]?.sku ?? null,
         /**
          * MIND AZ AKTIV VALTOZAT, es nem csak az elso.
