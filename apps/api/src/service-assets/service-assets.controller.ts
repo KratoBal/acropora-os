@@ -10,7 +10,6 @@ import {
   ForbiddenException,
   Get,
   Header,
-  Headers,
   Param,
   Patch,
   Post,
@@ -40,10 +39,6 @@ import {
   UploadAssetDocumentDto,
 } from "./dto/asset.dto.js";
 import { MaintenanceDueQueryDto } from "./dto/maintenance-due.dto.js";
-import {
-  carriesLegacyPowerConsumption,
-  recordDroppedLegacyPowerConsumption,
-} from "./legacy-power-consumption-audit.js";
 import { ServiceAssetsService } from "./service-assets.service.js";
 import { XLSX_MIME } from "../missing-invoices/missing-invoices-xlsx.js";
 
@@ -435,21 +430,8 @@ export class ServiceAssetsController {
   async create(
     @Body() input: CreateAssetDto,
     @CurrentUser() user: AuthenticatedUser,
-    @Headers("user-agent") userAgent?: string,
   ) {
-    const created = await this.service.create(
-      input,
-      user.id,
-      partnerScopeOf(user),
-    );
-    if (carriesLegacyPowerConsumption(input))
-      await recordDroppedLegacyPowerConsumption(
-        "create",
-        user.id,
-        created.id,
-        userAgent,
-      );
-    return created;
+    return this.service.create(input, user.id, partnerScopeOf(user));
   }
 
   @Patch(":id")
@@ -458,17 +440,8 @@ export class ServiceAssetsController {
     @Param("id") id: string,
     @Body() input: UpdateAssetDto,
     @CurrentUser() user: AuthenticatedUser,
-    @Headers("user-agent") userAgent?: string,
   ) {
-    const updated = await this.service.update(id, input, user.id, user);
-    if (carriesLegacyPowerConsumption(input))
-      await recordDroppedLegacyPowerConsumption(
-        "update",
-        user.id,
-        id,
-        userAgent,
-      );
-    return updated;
+    return this.service.update(id, input, user.id, user);
   }
 
   /**
