@@ -22,11 +22,12 @@ import {
   MedusaPricingProjectionService,
   type PricingProjectionReport,
 } from "./medusa-pricing-projection.service.js";
+// from the credentials module, not the projection command: that one now runs pricing too (f368acfc), and the import would be a cycle
 import {
   describeCredentialFailure,
   medusaClientForProjection,
   storedCredentialProvider,
-} from "./medusa-projection.cli.js";
+} from "./medusa-projection.credentials.js";
 import {
   describeBatchSize,
   parseBatchArguments,
