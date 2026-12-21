@@ -127,3 +127,62 @@ describe("a két leírás összerakása a bolt számára", () => {
     assert.equal(out.metadata.unas_long_description, "<p>Hosszú</p>");
   });
 });
+
+/**
+ * KÖZÖS BEKEZDÉSEK (kártya 78496f0d, mérve 2026-12-21 a teszt bolton): ha egyik szöveg sem tartalmazza a másikat, de közös
+ * bekezdéseik vannak, a közöset csak a hosszú viszi. MI PIROSÍT: a közös bekezdés kétszer megy ki; a rövid saját bekezdése elvész;
+ * egy rövid (40 jel alatti) közös sor, ami fejléc lehet, kiesik; egy listaelem kiesik; a kiesett sor <br>-je üres sort hagy.
+ */
+describe("a közös bekezdés csak egyszer megy ki", () => {
+  const kozos =
+    "Felhívjuk szíves figyelmét, hogy a jelen hatályos törvények értelmében élő állat nem küldhető.";
+  const sajatRovid =
+    "Egy rövid bevezető, ami csak a rövid leírásban áll, elég hosszan.";
+  const sajatHosszu =
+    "A hosszú leírás saját bekezdése az adagolásról és a tartásról.";
+
+  it("bekezdésben: a rövid saját része elöl, a közös csak a hosszúban", () => {
+    const out = buildProductDescription(
+      `<p>${sajatRovid}</p><p>${kozos}</p>`,
+      `<p>${sajatHosszu}</p><p>${kozos}</p>`,
+    );
+    assert.equal(
+      out.description,
+      `<p>${sajatRovid}</p>\n<p>${sajatHosszu}</p><p>${kozos}</p>`,
+    );
+    assert.equal(out.description?.split(kozos).length, 2, "egyszer áll benne");
+  });
+
+  it("sortöréses sorokban: a közös sor a saját <br>-jével együtt esik ki", () => {
+    const out = buildProductDescription(
+      `${sajatRovid}<br />${kozos}<br />`,
+      `${kozos}<br />${sajatHosszu}`,
+    );
+    assert.equal(
+      out.description,
+      `${sajatRovid}<br />\n${kozos}<br />${sajatHosszu}`,
+    );
+  });
+
+  it("ha a rövid MINDEN bekezdése megvan a hosszúban (más sorrendben), csak a hosszú megy", () => {
+    const out = buildProductDescription(
+      `<p>${kozos}</p><p>${sajatHosszu}</p>`,
+      `<p>${sajatHosszu}</p><p>Közbülső saját mondat.</p><p>${kozos}</p>`,
+    );
+    assert.equal(
+      out.description,
+      `<p>${sajatHosszu}</p><p>Közbülső saját mondat.</p><p>${kozos}</p>`,
+    );
+  });
+
+  it("a rövid közös sor (fejléc lehet) és a listaelem marad", () => {
+    const out = buildProductDescription(
+      `<p>Méretek:</p><ul><li>${kozos}</li></ul><p>${sajatRovid}</p>`,
+      `<p>Méretek:</p><p>${kozos}</p><p>${sajatHosszu}</p>`,
+    );
+    assert.equal(
+      out.description,
+      `<p>Méretek:</p><ul><li>${kozos}</li></ul><p>${sajatRovid}</p>\n<p>Méretek:</p><p>${kozos}</p><p>${sajatHosszu}</p>`,
+    );
+  });
+});
