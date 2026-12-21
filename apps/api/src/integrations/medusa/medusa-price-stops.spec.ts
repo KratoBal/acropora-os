@@ -196,9 +196,22 @@ describe("storedPriceStops reads what recordPriceAttempt writes", () => {
   });
 });
 
+type Where = {
+  id: { in: string[] };
+  isActive?: boolean;
+  webshopSellable?: boolean;
+  webshopExcluded?: boolean;
+};
+/** True when the call is the in-shop filter (the three shop flags), not the page's name and SKU query. */
+const isShopFilter = (where: Where) =>
+  where.isActive === true &&
+  where.webshopSellable === true &&
+  where.webshopExcluded === false;
+
 function serviceOver(
   stored: Row[],
   products: { id: string; name: string; variants: { sku: string }[] }[],
+  outOfShop: string[] = [],
 ) {
   const calls: string[] = [];
   const db: PriceStopsDatabase = {
@@ -213,9 +226,14 @@ function serviceOver(
     },
     product: {
       findMany: async (args: unknown) => {
-        calls.push("product.findMany");
-        const ids = (args as { where: { id: { in: string[] } } }).where.id.in;
-        return products.filter((p) => ids.includes(p.id));
+        const where = (args as { where: Where }).where;
+        const filter = isShopFilter(where);
+        calls.push(filter ? "product.findMany(shop)" : "product.findMany");
+        return products.filter(
+          (p) =>
+            where.id.in.includes(p.id) &&
+            (!filter || !outOfShop.includes(p.id)),
+        );
       },
     },
   };
@@ -307,8 +325,12 @@ describe("the list the endpoint serves", () => {
       },
       product: {
         findMany: async (args: unknown) => {
-          const ids = (args as { where: { id: { in: string[] } } }).where.id.in;
+          const where = (args as { where: Where }).where;
+          const ids = where.id.in;
           asked.push(ids.length);
+          // the in-shop filter: every stored product is in the shop
+          if (isShopFilter(where))
+            return ids.map((id) => ({ id, name: id, variants: [] }));
           assert.ok(
             ids.includes("p0"),
             "the one human data state is the OLDEST row and is among the asked ids: only the person-first order keeps it in the page",
@@ -318,23 +340,70 @@ describe("the list the endpoint serves", () => {
       },
     };
     const view = await new MedusaPriceStopsService(db).list();
-    assert.deepEqual(asked, [PRICE_STOPS_LIMIT]);
+    // the in-shop filter in slices of the limit (1200 = 500 + 500 + 200), then the page once
+    assert.deepEqual(asked, [
+      PRICE_STOPS_LIMIT,
+      PRICE_STOPS_LIMIT,
+      1200 - 2 * PRICE_STOPS_LIMIT,
+      PRICE_STOPS_LIMIT,
+    ]);
     assert.deepEqual(
       [view.total, view.needingPerson, view.truncated, view.stops.length],
       [1200, 1, true, PRICE_STOPS_LIMIT],
     );
   });
 
-  it("a reference whose product is gone is listed with no skus and a null name, not dropped and not an error", async () => {
+  it("a reference whose product is gone is counted out of the shop, not listed and not an error", async () => {
     const { service } = serviceOver(
       [stopRow("gone", "X: MEGÁLLT (own-price-missing) y")],
       [],
     );
     const view = await service.list();
     assert.deepEqual(
-      [view.stops[0]!.skus, view.stops[0]!.name, view.total],
-      [[], null, 1],
+      [view.stops, view.total, view.needingPerson, view.outOfShop],
+      [[], 0, 0, 1],
     );
+  });
+
+  /*
+    THE STOPS OF PRODUCTS THE SHOP NO LONGER PRICES (acrobot 77452; the test OS on 2026-12-21: 13 stops, 10 on products no longer
+    webshop-sellable, from November). WHAT TURNS RED: such a stop listed or counted in `total` or `needingPerson`; or dropped without
+    being counted in `outOfShop`; or the filter asking other flags than the scheduler's price retry.
+  */
+  it("a stop on a product out of the shop is counted in outOfShop, not in the list or its counts", async () => {
+    const { service, calls } = serviceOver(
+      [
+        stopRow(
+          "shop",
+          "S: MEGÁLLT (own-price-missing) y",
+          "2026-12-21T19:28:00.000Z",
+        ),
+        stopRow(
+          "left",
+          "L: MEGÁLLT (own-price-missing) y",
+          "2026-11-15T18:41:00.000Z",
+        ),
+      ],
+      [
+        { id: "shop", name: "Boltban", variants: [{ sku: "S" }] },
+        { id: "left", name: "Kikerult", variants: [{ sku: "L" }] },
+      ],
+      ["left"],
+    );
+    const view = await service.list();
+    assert.deepEqual(
+      [view.total, view.needingPerson, view.outOfShop, view.truncated],
+      [1, 1, 1, false],
+    );
+    assert.deepEqual(
+      view.stops.map((s) => s.productId),
+      ["shop"],
+    );
+    assert.deepEqual(calls, [
+      "reference.findMany",
+      "product.findMany(shop)",
+      "product.findMany",
+    ]);
   });
 
   it("an empty table is an empty list, and the product table is not even asked", async () => {
@@ -342,6 +411,7 @@ describe("the list the endpoint serves", () => {
     const view = await service.list();
     assert.deepEqual(view, {
       total: 0,
+      outOfShop: 0,
       needingPerson: 0,
       truncated: false,
       stops: [],
@@ -359,7 +429,14 @@ describe("the list the endpoint serves", () => {
         `2026-11-17T10:${String(i % 60).padStart(2, "0")}:00.000Z`,
       ),
     );
-    const { service } = serviceOver(stored, []);
+    const { service } = serviceOver(
+      stored,
+      stored.map((row) => ({
+        id: row.entityId,
+        name: row.entityId,
+        variants: [],
+      })),
+    );
     const view = await service.list();
     assert.deepEqual(
       [view.total, view.stops.length, view.truncated],
