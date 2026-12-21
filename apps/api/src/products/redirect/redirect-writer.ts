@@ -62,14 +62,31 @@ export type RedirectErrorKind =
   | "cycle"
   | "case-collision";
 
-/** Egy szabály, ami nem írható; a `kind` mondja meg, miért. */
+/**
+ * Egy szabály, ami nem írható; a `kind` mondja meg, miért. A `case-collision` az ütköző MEGLÉVŐ forrást külön mezőben is hordozza
+ * (`existingSource`): a hívónak nem kell az üzenet szövegéből kiszedegetnie (a 2026-12-17-i teszt-futás regexe a JSON-törzs
+ * farkát is a forrásba vitte, és hat szemét szabály lett belőle).
+ */
 export class RedirectError extends Error {
   constructor(
     readonly kind: RedirectErrorKind,
     message: string,
+    readonly existingSource?: string,
   ) {
     super(message);
   }
+}
+
+/**
+ * EGY ÚT, AMI SOHA NEM LEHET RÉGI VAGY ÚJ CÍM (karakterek). Egy URL-útban az idézőjel, a kapcsos zárójelek, a kisebb/nagyobb jel, a visszaidézőjel,
+ * a függőleges vonal és a kalap nem fordulhat elő kódolatlanul, a mért 2359 szabály között pedig egyetlen jogos sorban sincs. Ha mégis ilyen jön,
+ * az egy elrontott kliens-oldali feldolgozás nyoma (egy hibatörzs lett forrássá), nem cím: elutasítjuk, mielőtt szabály lenne belőle.
+ */
+const TILTOTT_UT_KARAKTER = /["{}<>`|^]/;
+
+/** A forrás és a cél normalizált alakjára: az első tiltott karaktert adja vissza, vagy null. */
+export function tiltottKarakter(path: string): string | null {
+  return TILTOTT_UT_KARAKTER.exec(path)?.[0] ?? null;
 }
 
 export interface WriteRedirectInput {
@@ -119,6 +136,17 @@ export async function writeRedirect(
       "invalid-path",
       `not a path: "${forras ? input.destination : input.source}"`,
     );
+  for (const [ut, nyers] of [
+    [forras, input.source],
+    [cel, input.destination],
+  ] as const) {
+    const tiltott = tiltottKarakter(ut);
+    if (tiltott !== null)
+      throw new RedirectError(
+        "invalid-path",
+        `not a path: "${nyers}" (the character ${tiltott} cannot be part of an address)`,
+      );
+  }
   /*
     A CÉL CSAK SAJÁT ÚT LEHET (barracuda, #1597 1.). A kiszolgálás (PR 7) a célt
     `Location`-ként adja ki, és a böngésző a `//idegen.hu/x`-et és a
@@ -141,6 +169,7 @@ export async function writeRedirect(
     throw new RedirectError(
       "case-collision",
       `${forras} differs only in case from the existing source ${meglevo.sourcePath}`,
+      meglevo.sourcePath,
     );
   let vegso = cel;
   if (input.destinationIsLive) {

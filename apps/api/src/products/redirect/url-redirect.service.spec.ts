@@ -80,6 +80,50 @@ describe("UrlRedirectService.create", () => {
   });
 });
 
+describe("a betűméret-ütközés 409 törzse", () => {
+  it("strukturált: a meglévő forrás külön mezőben, nem csak az üzenetben", async () => {
+    const { s } = szolgaltatas(
+      new MemoryRedirectStore([
+        {
+          id: "r1",
+          sourcePath: "/Pumpa",
+          destinationPath: "/x",
+          isActive: true,
+        },
+      ]),
+    );
+    await assert.rejects(
+      s.create({ source: "/pumpa", destination: "/y", replace: true }, "u1"),
+      (error: unknown) => {
+        assert.ok(error instanceof ConflictException);
+        assert.deepEqual(error.getResponse(), {
+          message:
+            "/pumpa differs only in case from the existing source /Pumpa",
+          error: "Conflict",
+          statusCode: 409,
+          kind: "case-collision",
+          existingSource: "/Pumpa",
+        });
+        return true;
+      },
+    );
+  });
+  it("egy hibatörzs-töredék forrásként 400, és nem lesz belőle szabály", async () => {
+    const { store, s } = szolgaltatas();
+    await assert.rejects(
+      s.create(
+        {
+          source: '/x","error":"conflict","statuscode":409}',
+          destination: "/y",
+        },
+        "u1",
+      ),
+      BadRequestException,
+    );
+    assert.equal(store.created().length, 0);
+  });
+});
+
 describe("seo.redirects.manage (D2)", () => {
   it("csak OWNER és ADMIN kapja, a MANAGER nem", () => {
     const kapja = Object.entries(ROLE_PERMISSIONS)

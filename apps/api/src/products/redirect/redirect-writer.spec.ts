@@ -113,6 +113,42 @@ describe("writeRedirect: kör és hibás szabály", () => {
     assert.deepEqual(await szabalyok(store), ["/Pumpa -> /x"]);
   });
 
+  it("egy hibatörzsből kiszedett út nem lesz szabály: idézőjel, kapcsos zárójel és társaik elutasítva forrásnál és célnál", async () => {
+    const store = new MemoryRedirectStore();
+    const szemet =
+      '/aquaforest-polyglue-250gr","error":"conflict","statuscode":409}';
+    await assert.rejects(
+      ir(store, szemet, "/hu/termek/x"),
+      hibaja("invalid-path"),
+    );
+    await assert.rejects(
+      ir(store, "/a", `/hu/termek/x${"}"}`),
+      hibaja("invalid-path"),
+    );
+    for (const jel of ['"', "{", "}", "<", ">", "`", "|", "^"])
+      await assert.rejects(
+        ir(store, `/a${jel}b`, "/y"),
+        hibaja("invalid-path"),
+        jel,
+      );
+    // a jogos írásjelek maradnak: vessző, zárójel, pont, százalék, kötőjel
+    await ir(store, "/Termek,(1).2-3_4", "/hu/termek/ok");
+    assert.deepEqual(await szabalyok(store), [
+      "/Termek,(1).2-3_4 -> /hu/termek/ok",
+    ]);
+  });
+
+  it("a betűméret-ütközés a meglévő forrást külön mezőben adja (existingSource)", async () => {
+    const store = new MemoryRedirectStore();
+    await ir(store, "/Pumpa", "/x");
+    await assert.rejects(ir(store, "/pumpa", "/y"), (error: unknown) => {
+      assert.ok(error instanceof RedirectError);
+      assert.equal(error.kind, "case-collision");
+      assert.equal(error.existingSource, "/Pumpa");
+      return true;
+    });
+  });
+
   it("a cél csak saját út: //, /\\, kódolt // és sémás URL elutasítva (barracuda, #1597 1.)", async () => {
     const store = new MemoryRedirectStore();
     for (const cel of [
