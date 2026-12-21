@@ -432,26 +432,26 @@ describe(
     it("a switched-off PARENT is refused when a purchasable product stands only in its child, and a second category under an inactive parent does not protect", async () => {
       const parent = await repo.create({
         name: `${PREFIX}Szülő`,
-        slug: slug("szulo"),
+        slug: slug("kk-szulo"),
       });
       const child = await repo.create({
         name: `${PREFIX}Gyerek`,
-        slug: slug("gyerek"),
+        slug: slug("kk-gyerek"),
         parentId: parent.id,
       });
       const deadParent = await repo.create({
         name: `${PREFIX}Holt szülő`,
-        slug: slug("holt-szulo"),
+        slug: slug("kk-holt-szulo"),
         isActive: false,
       });
       const underDead = await repo.create({
         name: `${PREFIX}Holt alatt`,
-        slug: slug("holt-alatt"),
+        slug: slug("kk-holt-alatt"),
         parentId: deadParent.id,
       });
       const flat = await repo.create({
         name: `${PREFIX}Lapos`,
-        slug: slug("lapos"),
+        slug: slug("kk-lapos"),
       });
       const make = async (label: string, categoryIds: string[]) => {
         const product = await prisma.product.create({
