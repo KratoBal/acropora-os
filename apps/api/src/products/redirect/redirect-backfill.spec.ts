@@ -232,6 +232,39 @@ describe("a redirect-backfill parancs", () => {
     assert.deepEqual(irasok, []);
   });
 
+  /*
+    A TESZT --apply BUKASA (2026-12-21): a kezzel felvitt, kisbetus forras (`/pumpa`) mar ugyanoda mutat, ahova a backfill a vegyes betus UNAS-cimet (`/Pumpa`) iranyitana.
+    MI PIROSIT: ha ez case-collision elutasitas marad, az --apply nem ir, es nem nullaval lep ki (a cutover napjan ugyanigy); ha mas celnal a hiba elmarad.
+  */
+  it("a mar ugyanoda mutato kisbetus szabaly nem utkozes: --apply 0-val kilep; mas celnal tovabbra is elutasit", async () => {
+    const egyezo = adatbazis(
+      [{ id: "c1", unas: `${SHOP}/Pumpa`, slug: "pumpa" }],
+      [
+        {
+          id: "r1",
+          sourcePath: "/pumpa",
+          destinationPath: "/hu/termek/pumpa",
+          isActive: true,
+        },
+      ],
+    );
+    assert.equal(await main(["--apply"], csend, egyezo.db as never), 0);
+    assert.deepEqual(egyezo.irasok, [["transaction", 0]]);
+    const masCel = adatbazis(
+      [{ id: "c1", unas: `${SHOP}/Pumpa`, slug: "pumpa" }],
+      [
+        {
+          id: "r1",
+          sourcePath: "/pumpa",
+          destinationPath: "/hu/kategoria/pumpak",
+          isActive: true,
+        },
+      ],
+    );
+    assert.equal(await main(["--apply"], csend, masCel.db as never), 1);
+    assert.deepEqual(masCel.irasok, []);
+  });
+
   it("ismeretlen kapcsolóra nem fut", async () => {
     const { db, irasok } = adatbazis([]);
     assert.equal(await main(["--aply"], csend, db as never), 1);
