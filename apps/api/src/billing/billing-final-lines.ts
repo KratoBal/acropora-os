@@ -280,9 +280,13 @@ export function finalDraftLinesOf(
     case "EMPTY":
       return [];
     case "PROFORMA_AND_CHANGES":
-      return proforma
-        ? [...draftLinesOf(proforma), ...source.changes]
-        : [...source.changes];
+      // only the proforma's lines carry the deducted amount: a draft of the difference lines alone would bill a wrong total
+      // (barracuda, #3614). finalLinesSource gives this branch only with proforma lines, so this is a broken caller.
+      if (!proforma)
+        throw new Error(
+          "A végszámla különbözet-sorai díjbekérő nélkül nem állíthatók össze.",
+        );
+      return [...draftLinesOf(proforma), ...source.changes];
     case "PROFORMA":
       return proforma ? draftLinesOf(proforma) : [];
   }
