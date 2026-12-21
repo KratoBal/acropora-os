@@ -951,6 +951,14 @@ export async function runProjectionCli(
 
     megnezettTermek += 1;
 
+    /*
+      A FUTÁS ÓRÁJA A BEOLVASÁS ELŐTT INDUL (kártya 25155727, barracuda 77287). Ebből lesz a kötés `lastSyncedAt`-je, és az ütemező
+      egy terméket akkor vesz újra elő, ha valami EZUTÁN változott (az akció határa, egy akció-esemény, a termék sora). Eddig az óra a
+      beolvasás UTÁN indult: ami a kettő között változott (például egy levett akció), azt a kör vetítettnek látta, pedig a régi
+      állapotot vitte ki. A beolvasás előtti idő legfeljebb egy fölösleges újra-vetítést okoz, egy elmaradtat soha.
+    */
+    const futasIdeje = new Date();
+
     const betoltott = await db.product.findUnique({
       where: { id: productId },
       select: {
@@ -1440,8 +1448,6 @@ export async function runProjectionCli(
     */
     if (vonalkod.kind === "blocked") tiltottVonalkod += 1;
     if (vonalkod.kind === "skipped") kihagyottVonalkod += 1;
-
-    const futasIdeje = new Date();
 
     /**
      * A MESTER ELOSZOR, A FELTOLTES UTANA -- ES A SORREND NEM CSERELHETO FEL.
