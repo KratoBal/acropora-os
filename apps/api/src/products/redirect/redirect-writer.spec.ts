@@ -113,6 +113,60 @@ describe("writeRedirect: kör és hibás szabály", () => {
     assert.deepEqual(await szabalyok(store), ["/Pumpa -> /x"]);
   });
 
+  /*
+    UGYANAZ A SZABALY, CSAK A FORRAS BETUMERETE MAS (a teszt redirect-backfill --apply 2026-12-21-i bukasa). MI PIROSIT: ha egy kisbetusen tarolt aktiv szabaly, amely mar ugyanoda mutat,
+    a regi bolt vegyes betus cimere utkozesnek szamit (a backfill --apply tobbe nem ir, es nem nullaval lep ki); ha ugyanaz a forras MAS celra tovabbra is atmegy; ha egy
+    INAKTIV szabaly, vagy a slug-csere (destinationIsLive) szabalya kerul "valtozatlan" ala; ha a tarolt betumeret elveszne.
+  */
+  it("a mar ugyanoda mutato, csak kisbetus forras nem utkozes: unchanged, nincs iras, a tarolt alak marad", async () => {
+    const store = new MemoryRedirectStore([
+      {
+        id: "r1",
+        sourcePath: "/aquaforest-polyglue-250gr",
+        destinationPath: "/hu/termek/aquaforest-polyglue-250gr",
+        isActive: true,
+      },
+    ] as never);
+    const eredmeny = await ir(
+      store,
+      "/Aquaforest-PolyGlue-250gr",
+      "/hu/termek/aquaforest-polyglue-250gr",
+      { reason: "UNAS_PRODUCT" },
+    );
+    assert.deepEqual(eredmeny, { status: "unchanged", repointed: 0 });
+    assert.deepEqual(await szabalyok(store), [
+      "/aquaforest-polyglue-250gr -> /hu/termek/aquaforest-polyglue-250gr",
+    ]);
+    assert.equal(store.created().length, 0);
+    assert.equal(store.updated().length, 0);
+  });
+
+  it("a betumeret-eltereshez MAS cel, inaktiv szabaly vagy elo cel (slug-csere) tovabbra is utkozes", async () => {
+    const aktiv = () =>
+      new MemoryRedirectStore([
+        {
+          id: "r1",
+          sourcePath: "/pumpa",
+          destinationPath: "/x",
+          isActive: true,
+        },
+      ] as never);
+    await assert.rejects(ir(aktiv(), "/Pumpa", "/y"), hibaja("case-collision"));
+    await assert.rejects(
+      ir(aktiv(), "/Pumpa", "/x", { destinationIsLive: true }),
+      hibaja("case-collision"),
+    );
+    const inaktiv = new MemoryRedirectStore([
+      {
+        id: "r1",
+        sourcePath: "/pumpa",
+        destinationPath: "/x",
+        isActive: false,
+      },
+    ] as never);
+    await assert.rejects(ir(inaktiv, "/Pumpa", "/x"), hibaja("case-collision"));
+  });
+
   it("egy hibatörzsből kiszedett út nem lesz szabály: idézőjel, kapcsos zárójel és társaik elutasítva forrásnál és célnál", async () => {
     const store = new MemoryRedirectStore();
     const szemet =

@@ -165,6 +165,20 @@ export async function writeRedirect(
 
   // minden ellenőrzés az első írás előtt: a szárazfutás tárolója nem görget vissza
   const meglevo = await store.findBySourceLower(forrasKis);
+  /*
+    UGYANAZ A SZABALY, CSAK A FORRAS BETUMERETE MAS (2026-12-21, a teszt redirect-backfill --apply bukasa): egy kezzel gepelt, kisbetus forras
+    (`/aquaforest-polyglue-250gr`) es a regi bolt vegyes betus cime (`/Aquaforest-PolyGlue-250gr`) UGYANAZ a kulcs (a `sourcePathLower` egyedi), es ha az aktiv
+    szabaly mar PONT ODA mutat, ahova most irnank, nincs mit irni: `unchanged`, nem utkozes. Az utkozes a MAS celu (vagy inaktiv) szabaly marad: ott a ket
+    alak kozul az egyik hamis, es egy ember dont.
+  */
+  if (
+    meglevo &&
+    meglevo.sourcePath !== forras &&
+    meglevo.isActive &&
+    !input.destinationIsLive &&
+    redirectPathLower(meglevo.destinationPath) === redirectPathLower(cel)
+  )
+    return { status: "unchanged", repointed: 0 };
   if (meglevo && meglevo.sourcePath !== forras)
     throw new RedirectError(
       "case-collision",
