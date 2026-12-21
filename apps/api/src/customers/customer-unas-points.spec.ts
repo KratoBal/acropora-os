@@ -17,6 +17,7 @@ import {
   type UnasPointsCustomer,
 } from "../imports/unas/unas-api.client.js";
 import type { UnasAuthService } from "../imports/unas/unas-auth.service.js";
+import { UNAS_IMPORT_OFF_MESSAGE } from "../imports/unas/unas-import-switch.js";
 import { CustomersController } from "./customers.controller.js";
 import {
   customerOrderHref,
@@ -200,6 +201,35 @@ describe("refreshing one customer's balance", () => {
         expected,
       );
       assert.deepEqual(unas.asked, []);
+    }
+  });
+
+  // T7 (barracuda 77229): the page's Frissítés writes the UNAS balance into the OS; under UNAS_IMPORT=off it says the switch's
+  // sentence (409), not a 503 "the UNAS does not answer", and it neither logs in to the UNAS nor saves anything
+  it("under UNAS_IMPORT=off: the switch's 409, no UNAS call, nothing saved", async () => {
+    const saved = process.env.UNAS_IMPORT;
+    process.env.UNAS_IMPORT = "off";
+    try {
+      const customers = fakeCustomers({
+        email: "vevo@example.test",
+        unasExternalId: "41704472",
+      });
+      const unas = fakeUnas([account("41704472", 3520)]);
+      await assert.rejects(
+        new CustomerUnasPointsService(
+          customers.repository,
+          unas.api,
+          unas.auth,
+        ).refresh("c1", NOW),
+        (error: unknown) =>
+          error instanceof ConflictException &&
+          error.message === UNAS_IMPORT_OFF_MESSAGE,
+      );
+      assert.deepEqual(unas.asked, []);
+      assert.deepEqual(customers.saved, []);
+    } finally {
+      if (saved === undefined) delete process.env.UNAS_IMPORT;
+      else process.env.UNAS_IMPORT = saved;
     }
   });
 });

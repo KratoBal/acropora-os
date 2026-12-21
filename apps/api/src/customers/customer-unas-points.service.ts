@@ -8,6 +8,7 @@ import {
 
 import { UnasApiClient } from "../imports/unas/unas-api.client.js";
 import { UnasAuthService } from "../imports/unas/unas-auth.service.js";
+import { assertUnasImportOn } from "../imports/unas/unas-import-switch.js";
 import { CustomersRepository } from "./customers.repository.js";
 
 /**
@@ -31,6 +32,8 @@ export class CustomerUnasPointsService {
     customerId: string,
     now: Date = new Date(),
   ): Promise<{ balance: number; readAt: string }> {
+    // a UNAS -> OS write (the balance mirror): UNAS_IMPORT=off refuses with its sentence before the UNAS login (T7, barracuda 77229)
+    assertUnasImportOn();
     const target = await this.customers.unasPointsTarget(customerId);
     if (!target) throw new NotFoundException("Nincs ilyen vevő.");
     if (!target.email)
