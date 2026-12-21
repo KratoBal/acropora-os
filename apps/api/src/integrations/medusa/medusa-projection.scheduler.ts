@@ -265,6 +265,8 @@ export type ProjectionSchedulerDatabase = Pick<
   /** A bevételezés (e4352fe7): a valódi átvételek sorai, és a számla állapota (a sztornózott nem számít). */
   | "stockMovementLine"
   | "purchaseInvoice"
+  /** A saját akció kézi beállítása és levétele (K11): a levett akció mezői üresek, a nyoma az eseménynaplóban áll. */
+  | "domainEvent"
 >;
 
 /** A futtato, amit a `runOnce` hiv. Parameter, hogy cserelheto legyen. */
@@ -1353,6 +1355,38 @@ export class MedusaProjectionScheduler
         sellingSaleEndsAt: true,
       },
     });
+    /*
+      A SAJÁT AKCIÓ KÉZI VÁLTOZÁSA IS HATÁR (K11, mérve a teszten 2026-12-21). Egy LEVETT akció mezői üresek, tehát a fenti
+      lekérdezés nem látja; egy futó akció ÁRÁNAK módosítása pedig nem határ. Mindkettő csak az általános esedékességbe
+      került, ami a teli márka-sor mögött körökig nem jutott sorra (a 14:13 és a 14:27 kör: márka 98 a 100-as keretből,
+      általános 0): a vevő közben a levett akció árát látta. A beállítás és a levétel eseményt ír (`touchAndRead`), és az
+      esemény ideje a határ: a vetítés után nem esedékes újra (a döntés ugyanaz a `lastSyncedAt`, mint fent).
+    */
+    const keziEsemenyek = await this.db.domainEvent.findMany({
+      where: {
+        aggregateType: "Product",
+        eventType: { in: [...OWN_SALE_EVENT_TYPES] },
+        occurredAt: ablak,
+      },
+      select: { aggregateId: true, occurredAt: true },
+    });
+    const keziTermekek = keziEsemenyek.length
+      ? new Set(
+          (
+            await this.db.product.findMany({
+              where: {
+                id: {
+                  in: [...new Set(keziEsemenyek.map((e) => e.aggregateId))],
+                },
+                isActive: true,
+                webshopExcluded: false,
+                catalogAuthority: "ACROPORA",
+              },
+              select: { id: true },
+            })
+          ).map((termek) => termek.id),
+        )
+      : new Set<string>();
     const sorok = [
       ...tukor,
       ...sajat.map((sor) => ({
@@ -1360,6 +1394,14 @@ export class MedusaProjectionScheduler
         saleStartsAt: sor.sellingSaleStartsAt,
         saleEndsAt: sor.sellingSaleEndsAt,
       })),
+      // az esemény ideje ZÁRÓ határként: a futó-akció ág (kezdet nélkül) nem fut rá, csak a „határ a vetítés után” szabály
+      ...keziEsemenyek
+        .filter((esemeny) => keziTermekek.has(esemeny.aggregateId))
+        .map((esemeny) => ({
+          productId: esemeny.aggregateId,
+          saleStartsAt: null,
+          saleEndsAt: esemeny.occurredAt,
+        })),
     ];
     if (!sorok.length) return [];
 
@@ -2056,3 +2098,8 @@ const KIFUTOTT_JELOLO_OTA = new Date("2026-11-09T00:00:00.000Z");
  * forrás-változás viszi ki.
  */
 const AKCIO_ABLAK_MS = 7 * 24 * 60 * 60 * 1000;
+/** Az OS saját akciójának kézi változásai (`ProductRepository.setVariantSale`): a beállítás és a levétel. */
+export const OWN_SALE_EVENT_TYPES = [
+  "product.variant.sale.set",
+  "product.variant.sale.cleared",
+] as const;
