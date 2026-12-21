@@ -13,6 +13,7 @@ import {
 import { lockStoreCategoryTree } from "./store-category-tree-lock.js";
 import {
   deleteProblem,
+  leftWithoutCategory,
   reorderProblem,
   sortOrdersFor,
   wouldCreateCycle,
@@ -47,8 +48,14 @@ export class StoreCategoryAdminError extends Error {
       | "HAS_CHILDREN"
       | "HAS_PRODUCTS"
       | "PROJECTED"
-      | "REORDER",
+      | "REORDER"
+      | "HAS_SELLABLE_PRODUCTS",
     readonly detail?: ReorderProblem,
+    /** HAS_SELLABLE_PRODUCTS: how many purchasable products would be left without a category, and the first few of them. */
+    readonly affected?: {
+      count: number;
+      sample: { sku: string | null; name: string }[];
+    },
   ) {
     super(code);
   }
@@ -162,7 +169,7 @@ export class StoreCategoryAdminRepository {
       await lockStoreCategoryTree(tx);
       const current = await tx.storeCategory.findUnique({
         where: { id },
-        select: { slug: true, updatedAt: true },
+        select: { slug: true, updatedAt: true, isActive: true },
       });
       if (!current) throw new StoreCategoryAdminError("NOT_FOUND");
       // someone saved in between: the form would overwrite what it never saw
@@ -182,6 +189,9 @@ export class StoreCategoryAdminRepository {
         )
           throw new StoreCategoryAdminError("CYCLE");
       }
+      // switching a category off for everybody: say which purchasable products it would leave without a category (card 94f8e5d0)
+      if (data.isActive === false && current.isActive)
+        await this.assertNoSellableLeftWithout(tx, id);
       await this.testHooks.afterRead?.();
       if (data.slug !== undefined && data.slug !== current.slug) {
         await this.assertSlugFree(tx, data.slug, id);
@@ -207,6 +217,46 @@ export class StoreCategoryAdminRepository {
       });
       return toDetail(row);
     });
+  }
+
+  /** The purchasable products that stand only in this category; read under the tree lock, so no assignment moves between the read and the write. */
+  private async assertNoSellableLeftWithout(
+    tx: Prisma.TransactionClient,
+    id: string,
+  ): Promise<void> {
+    const rows = await tx.product.findMany({
+      where: {
+        webshopSellable: true,
+        storeCategories: { some: { storeCategoryId: id } },
+      },
+      select: {
+        name: true,
+        variants: { select: { sku: true }, orderBy: { sku: "asc" }, take: 1 },
+        storeCategories: {
+          select: {
+            storeCategoryId: true,
+            storeCategory: { select: { isActive: true } },
+          },
+        },
+      },
+      orderBy: { name: "asc" },
+    });
+    const left = leftWithoutCategory(
+      id,
+      rows.map((row) => ({
+        sku: row.variants[0]?.sku ?? null,
+        name: row.name,
+        links: row.storeCategories.map((link) => ({
+          storeCategoryId: link.storeCategoryId,
+          isActive: link.storeCategory.isActive,
+        })),
+      })),
+    );
+    if (left.length > 0)
+      throw new StoreCategoryAdminError("HAS_SELLABLE_PRODUCTS", undefined, {
+        count: left.length,
+        sample: left.slice(0, 10).map((p) => ({ sku: p.sku, name: p.name })),
+      });
   }
 
   /** One parent's children in a new order: every child exactly once (decided on the rows inside the transaction). */

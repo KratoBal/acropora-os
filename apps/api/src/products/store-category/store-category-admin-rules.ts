@@ -64,6 +64,32 @@ export function deleteProblem(category: {
   return null;
 }
 
+/**
+ * A PURCHASABLE PRODUCT THAT WOULD BE LEFT WITHOUT AN ACTIVE STORE CATEGORY (card 94f8e5d0, the last edge of S2). The product page refuses to
+ * take the last category from a purchasable product (`SELLABLE_NEEDS_CATEGORY`) and refuses an inactive category as an assignment; this is the
+ * third door to the same state: the category is switched off for everybody, and the purchasable products that stand ONLY in it would be
+ * projected with no category. `links` is every store-category link of the product with that category's active flag as it stands now.
+ * A product with no link at all is not affected (it falls back to the UNAS tree), and a product that keeps another ACTIVE category is not either.
+ */
+export interface SellableProductLinks {
+  sku: string | null;
+  name: string;
+  links: readonly { storeCategoryId: string; isActive: boolean }[];
+}
+
+export function leftWithoutCategory(
+  deactivatingId: string,
+  products: readonly SellableProductLinks[],
+): SellableProductLinks[] {
+  return products.filter(
+    (product) =>
+      product.links.some((link) => link.storeCategoryId === deactivatingId) &&
+      !product.links.some(
+        (link) => link.storeCategoryId !== deactivatingId && link.isActive,
+      ),
+  );
+}
+
 /** A slug the shop takes as a handle: lower-case ASCII words joined by single hyphens. */
 export function slugProblem(slug: string): "empty" | "shape" | null {
   if (!slug) return "empty";

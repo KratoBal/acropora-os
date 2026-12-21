@@ -327,6 +327,108 @@ describe(
         },
       );
     });
+    it("refuses to switch off a category that holds purchasable products only there, names them, and lets it go once they have another active category", async () => {
+      const off = await repo.create({
+        name: `${PREFIX}Kikapcs`,
+        slug: slug("kikapcs"),
+      });
+      const other = await repo.create({
+        name: `${PREFIX}Másik`,
+        slug: slug("masik"),
+      });
+      const make = async (
+        label: string,
+        sellable: boolean,
+        categoryIds: string[],
+      ) => {
+        const product = await prisma.product.create({
+          data: {
+            name: `${PREFIX}${label} ${suffix}`,
+            webshopSellable: sellable,
+          },
+          select: { id: true },
+        });
+        await prisma.productVariant.create({
+          data: {
+            productId: product.id,
+            sku: `${PREFIX}${label}-${suffix}`,
+            name: label,
+          },
+        });
+        for (const [index, categoryId] of categoryIds.entries())
+          await prisma.storeCategoryProduct.create({
+            data: {
+              productId: product.id,
+              storeCategoryId: categoryId,
+              isPrimary: index === 0,
+            },
+          });
+        return product.id;
+      };
+      await make("Csak itt", true, [off.id]);
+      await make("Nem vásárolható", false, [off.id]);
+      const both = await make("Itt és ott", true, [off.id, other.id]);
+      const current = async () => (await repo.detail(off.id))!.updatedAt;
+      let affected: unknown = null;
+      let code = "none";
+      try {
+        await repo.update(off.id, { isActive: false }, await current(), null);
+      } catch (error) {
+        if (!(error instanceof StoreCategoryAdminError)) throw error;
+        code = error.code;
+        affected = error.affected;
+      }
+      assert.deepEqual(
+        { code, affected, stillActive: (await repo.detail(off.id))!.isActive },
+        {
+          code: "HAS_SELLABLE_PRODUCTS",
+          affected: {
+            count: 1,
+            sample: [
+              {
+                sku: `${PREFIX}Csak itt-${suffix}`,
+                name: `${PREFIX}Csak itt ${suffix}`,
+              },
+            ],
+          },
+          stillActive: true,
+        },
+      );
+      // the one product that stood only here moves to the other category: now the category may go
+      await prisma.storeCategoryProduct.deleteMany({
+        where: {
+          storeCategoryId: off.id,
+          product: { name: `${PREFIX}Csak itt ${suffix}` },
+        },
+      });
+      await prisma.storeCategoryProduct.create({
+        data: {
+          productId: (
+            await prisma.product.findFirstOrThrow({
+              where: { name: `${PREFIX}Csak itt ${suffix}` },
+              select: { id: true },
+            })
+          ).id,
+          storeCategoryId: other.id,
+          isPrimary: true,
+        },
+      });
+      const done = await repo.update(
+        off.id,
+        { isActive: false },
+        await current(),
+        null,
+      );
+      assert.deepEqual(
+        {
+          active: done.isActive,
+          bothKept: await prisma.storeCategoryProduct.count({
+            where: { productId: both },
+          }),
+        },
+        { active: false, bothKept: 2 },
+      );
+    });
     /*
       TWO SAVES AT ONCE (barracuda, #3479 CHANGES). READ COMMITTED lets two transactions read the same tree; without the tree lock and
       the conditional write, both checks pass and the second save silently wins, or two cross moves leave a cycle. A two-party barrier

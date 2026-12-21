@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   deleteProblem,
+  leftWithoutCategory,
   normalizeInput,
   reorderProblem,
   slugForCreate,
@@ -125,5 +126,44 @@ describe("deleteProblem, slugs and normalisation", () => {
         },
       },
     );
+  });
+});
+
+/*
+  A PURCHASABLE PRODUCT LEFT WITHOUT AN ACTIVE CATEGORY (card 94f8e5d0). WHAT TURNS RED: a product that stands ONLY in the category being switched
+  off passing as unaffected; a product that keeps another ACTIVE category counted as affected; a product whose only other category is already
+  inactive counted as safe; a product with no link to the category at all counted.
+*/
+describe("leftWithoutCategory", () => {
+  const link = (storeCategoryId: string, isActive = true) => ({
+    storeCategoryId,
+    isActive,
+  });
+  const products = [
+    { sku: "ONLY", name: "Only here", links: [link("k")] },
+    { sku: "BOTH", name: "Here and elsewhere", links: [link("k"), link("m")] },
+    {
+      sku: "DEAD",
+      name: "Other one already off",
+      links: [link("k"), link("n", false)],
+    },
+    { sku: "ELSE", name: "Not in k", links: [link("m")] },
+    { sku: null, name: "No sku, only here", links: [link("k")] },
+  ];
+  it("names the products that stand only in the category, counting an inactive other category as no category", () => {
+    assert.deepEqual(
+      leftWithoutCategory("k", products).map((p) => p.sku),
+      ["ONLY", "DEAD", null],
+    );
+  });
+  it("finds nothing when every product keeps an active category, or the category holds none", () => {
+    assert.deepEqual(
+      leftWithoutCategory(
+        "k",
+        products.filter((p) => p.sku === "BOTH"),
+      ),
+      [],
+    );
+    assert.deepEqual(leftWithoutCategory("zzz", products), []);
   });
 });
