@@ -1999,7 +1999,27 @@ const MAIL_STATE: Record<
   sent: { label: "Értesítő elküldve", className: "text-pilot-green-700" },
   failed: { label: "Értesítő nem ment ki", className: "text-pilot-red-700" },
   pending: { label: "Értesítő küldés alatt", className: "text-pilot-grey-500" },
+  // a collecting test shop kept it (task teszt-levelgyujto-commerce): it went to nobody, the customer did NOT get it
+  collected: {
+    label: "Értesítő a teszt-gyűjtőbe került, senkinek nem ment ki",
+    className: "text-pilot-amber-700",
+  },
 };
+
+/**
+ * A state the commerce sends but this page does not know yet (a newer shop than the OS) shows as "pending" instead of breaking the
+ * page: `MAIL_STATE[unknown]` was undefined, and reading its `className` threw (task teszt-levelgyujto-commerce).
+ */
+export function mailStateOf(status: string): {
+  label: string;
+  className: string;
+} {
+  return (
+    (MAIL_STATE as Record<string, { label: string; className: string }>)[
+      status
+    ] ?? MAIL_STATE.pending
+  );
+}
 
 /** A státuszlevél sorsa egy mondatban (commerce #479 okai). */
 export function statusMailText(mail: WebshopStatusMailOutcome): string {
@@ -3705,9 +3725,9 @@ function OrderBody({
                 <span className="text-pilot-grey-800">{entry.text}</span>
                 {entry.mail ? (
                   <span
-                    className={`text-xs ${MAIL_STATE[entry.mail.status].className}`}
+                    className={`text-xs ${mailStateOf(entry.mail.status).className}`}
                   >
-                    {MAIL_STATE[entry.mail.status].label}
+                    {mailStateOf(entry.mail.status).label}
                     {entry.mail.at
                       ? ` · ${TIME.format(new Date(entry.mail.at))}`
                       : ""}
