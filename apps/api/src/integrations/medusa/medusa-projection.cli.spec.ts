@@ -2423,6 +2423,51 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
   });
 
   /**
+   * A KÖTÉS IDEJE A BEOLVASÁSÉ, NEM AZ ÍRÁSÉ (kártya 25155727, barracuda 77287). MI PIROSÍT: a kötés `lastSyncedAt`-je a termék
+   * beolvasása UTÁNI idő; akkor egy, a beolvasás és az írás között levett akció vetítettnek látszana, és az ütemező nem venné elő
+   * újra. A teszt a beolvasás után 20 ms-ot vár, hogy a két idő biztosan szétváljon.
+   */
+  it("a kötés lastSyncedAt-je nem későbbi a termék beolvasásánál", async () => {
+    const { out, stdout, stderr } = collector();
+    const { db, hivasok } = adatbazis();
+    const termekek = (
+      db as unknown as {
+        product: { findUnique: (a: unknown) => Promise<unknown> };
+      }
+    ).product;
+    const eredeti = termekek.findUnique;
+    let olvasva: number | null = null;
+    termekek.findUnique = async (args: unknown) => {
+      olvasva ??= Date.now();
+      const sor = await eredeti(args);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return sor;
+    };
+
+    const code = await boltiKorben(() =>
+      runProjectionCli(
+        ["prod-1"],
+        out,
+        provider(environmentSetting),
+        boltiKornyezet,
+        db,
+        boltiFetch([]),
+      ),
+    );
+
+    assert.equal(code, 0, stderr.join("") + stdout.join(""));
+    const iras = hivasok.find((h) => h.metodus === "externalReference.create");
+    const ido = (iras?.args as { data: { lastSyncedAt: Date } } | undefined)
+      ?.data.lastSyncedAt;
+    assert.ok(ido instanceof Date, "a kötés sora megszületik");
+    assert.ok(olvasva !== null);
+    assert.ok(
+      ido.getTime() <= olvasva,
+      `a kötés ideje (${ido.toISOString()}) a beolvasás (${new Date(olvasva).toISOString()}) után áll`,
+    );
+  });
+
+  /**
    * AZ INAKTIVALT TERMEK AKTIV VALTOZAT NELKUL (kartya ca422e92).
    *
    * MI PIROSIT: az inaktiv termek, amelynek a valtozata is inaktiv, `no-sku`
