@@ -388,6 +388,14 @@ function Chooser({ token }: { token: string }) {
             {error}
           </p>
         ) : null}
+        {/*
+          THE GRAND PRIZE FIRST (Balázs 12-21 07:36 UTC, acrobot 76860, 76865): as the last of eight tiles it started below the
+          bottom edge of both a laptop and a Full HD screen (measured), and on the stream it would need a scroll.
+        */}
+        <a className="live-draw-choice" href="/sorsolas?kind=CHRISTMAS">
+          <strong>Karácsonyi fődíj sorsolás</strong>
+          <span>az összes hét játékosai, súlyozva</span>
+        </a>
         {weeks.sorted.map((question) => {
           const latest = question.id === weeks.latestClosedId;
           return (
@@ -409,10 +417,6 @@ function Chooser({ token }: { token: string }) {
             </a>
           );
         })}
-        <a className="live-draw-choice" href="/sorsolas?kind=CHRISTMAS">
-          <strong>Karácsonyi fődíj sorsolás</strong>
-          <span>az összes hét játékosai, súlyozva</span>
-        </a>
       </section>
     </main>
   );

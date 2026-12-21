@@ -302,6 +302,33 @@ describe("the live draw page", () => {
     expect(screen.getAllByText("legutóbb lezárult")).toHaveLength(1);
   });
 
+  it("the Christmas grand prize is the FIRST tile, above every week (Balázs 12-21: as the last one it was below the screen)", async () => {
+    search.value = "";
+    api.questions.mockResolvedValue([
+      {
+        id: "q51",
+        week: "2026-W51",
+        closesAt: "2026-12-18T20:00:00.000Z",
+        prizeName: null,
+      },
+      {
+        id: "q50",
+        week: "2026-W50",
+        closesAt: "2026-12-11T20:00:00.000Z",
+        prizeName: null,
+      },
+    ]);
+    await mount();
+    const links = [
+      ...screen.getByTestId("elo-sorsolas").querySelectorAll("a"),
+    ].map((link) => link.getAttribute("href"));
+    expect(links).toEqual([
+      "/sorsolas?kind=CHRISTMAS",
+      "/sorsolas?kind=WEEKLY&kerdes=q51",
+      "/sorsolas?kind=WEEKLY&kerdes=q50",
+    ]);
+  });
+
   it("no week is marked while none has closed", async () => {
     search.value = "";
     vi.setSystemTime(new Date("2026-11-20T12:00:00.000Z"));
