@@ -709,6 +709,41 @@ describe("Ajánlat adatlap: egy elsődleges gomb, a többi a Továbbiak mögött
     ).toBeInTheDocument();
   });
 
+  /*
+    AZ ELFOGADOTT AJÁNLAT MÓDOSÍTÁSA (kártya a105f221, barracuda kapujának 12. lépése): v1 publikált, v2 piszkozat. MI PIROSÍT: a
+    részleteken nincs Publikálás (csak a PDF-lapon), vagy a v1 Kiküldése marad az elsődleges, vagy a Publikálás nem a v2-t publikálja.
+  */
+  it("a draft next to a published version: Publikálás of the draft is primary, the send stays as a secondary one", async () => {
+    const amended = () =>
+      quote(
+        [
+          version({
+            id: "v1",
+            versionNumber: 1,
+            status: "PUBLISHED",
+            publishedAt: "2026-10-07T10:42:00Z",
+          }),
+          version({ id: "v2", versionNumber: 2, status: "DRAFT" }),
+        ],
+        { status: "ACCEPTED" },
+      );
+    api.detail.mockResolvedValue(amended());
+    api.publish.mockResolvedValue(amended());
+    render(<QuoteDetailPage quoteId="q1" />);
+    await screen.findByRole("button", { name: "Publikálás" });
+    expect(isPrimary("Publikálás")).toBe(true);
+    expect(
+      screen.getByRole("button", { name: "Kiküldés" }),
+    ).toBeInTheDocument();
+    expect(isPrimary("Kiküldés")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Publikálás" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Publikálás" }));
+    await waitFor(() =>
+      expect(api.publish).toHaveBeenCalledWith("token-1", "q1", "v2"),
+    );
+  });
+
   it("without the publish permission the Szerkesztés stays the primary button and there is no Publikálás", async () => {
     auth.permissions = ["quotes.view", "quotes.manage"] as Permission[];
     api.detail.mockResolvedValue(draftOnly());
