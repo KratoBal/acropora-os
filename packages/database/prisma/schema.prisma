@@ -8619,6 +8619,8 @@ model DomainEvent {
   @@index([aggregateType, aggregateId, occurredAt])
   @@index([publishedAt, occurredAt])
   @@index([correlationId])
+  /// the own-sale events by type and time, for the Medusa projection's sale boundary (card 25155727)
+  @@index([eventType, occurredAt])
 }
 
 enum TaskStatus {
