@@ -79,13 +79,35 @@ function adatbazis(
     sellingSaleStartsAt: Date | null;
     sellingSaleEndsAt: Date | null;
   }[] = [],
+  /** A saját akció kézi beállításának és levételének eseményei (`DomainEvent`, K11). Alapból üres. */
+  akcioEsemenyek: { aggregateId: string; occurredAt: Date }[] = [],
+  /** Az eseményes termékek közül, amelyek aktívak, nem kizártak és ACROPORA gazdájúak (a szűrő lekérdezés válasza). */
+  akcioEsemenyTermekek: string[] = [],
 ) {
   const hivasok: { metodus: string; args: unknown }[] = [];
   const db = {
     product: {
       findMany: async (args: unknown) => {
         hivasok.push({ metodus: "product.findMany", args });
+        // the own-sale event filter (by id AND the ACROPORA owner): it gets the products that pass it
+        const where = (
+          args as {
+            where?: { id?: { in?: string[] }; catalogAuthority?: string };
+          }
+        ).where;
+        const kert =
+          where?.catalogAuthority === "ACROPORA" ? where.id?.in : undefined;
+        if (kert)
+          return akcioEsemenyTermekek
+            .filter((id) => kert.includes(id))
+            .map((id) => ({ id }));
         return termekek;
+      },
+    },
+    domainEvent: {
+      findMany: async (args: unknown) => {
+        hivasok.push({ metodus: "domainEvent.findMany", args });
+        return akcioEsemenyek;
       },
     },
     externalReference: {
@@ -540,6 +562,7 @@ describe("MedusaProjectionScheduler ures kor naploja", () => {
       },
       unasProductSnapshot: { findMany: async () => [] },
       productVariant: { findMany: async () => [] },
+      domainEvent: { findMany: async () => [] },
       productKnowledgeFact: { findMany: async () => [] },
       attributeDefinition: { findMany: async () => [] },
       brand: { findMany: async () => [] },
@@ -4057,5 +4080,130 @@ describe("a hiányzó márka-gyűjtemények köre (kártya ec82b629)", () => {
       ),
       n.sorok.join("\n"),
     );
+  });
+});
+
+/**
+ * A SAJÁT AKCIÓ KÉZI VÁLTOZÁSA (K11, mérve a teszten 2026-12-21: a levett akció ára 30 percnél tovább a boltban maradt, mert
+ * a termék csak az általános sorba került, és a teli márka-sor kiszorította). MI PIROSÍT: a levétel vagy a beállítás eseménye
+ * a vetítés után nem teszi a terméket akció-jelöltté; egy már vetített esemény, egy nem ACROPORA gazdájú vagy kizárt termék,
+ * vagy egy kötés nélküli újra esedékes; a teli kör kiszorítja; a lekérdezés nem a két eseménytípusra és az ablakra szól.
+ */
+describe("MedusaProjectionScheduler, a saját akció kézi változása", () => {
+  const MOST_ORA = new Date("2026-12-21T14:30:00.000Z");
+  const ORAJA = (perc: number) => new Date(MOST_ORA.getTime() + perc * 60_000);
+
+  const kor = async (
+    esemenyek: { aggregateId: string; occurredAt: Date }[],
+    lekepezesek: { entityId: string; lastSyncedAt: Date | null }[],
+    aktiv: string[],
+    termekek: Record<string, unknown>[] = [],
+    environment: NodeJS.ProcessEnv = BEKAPCSOLVA,
+  ) => {
+    const { db, hivasok } = adatbazis(
+      termekek,
+      lekepezesek,
+      undefined,
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      esemenyek,
+      aktiv,
+    );
+    const { run, kapott } = futtato();
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: run,
+      runPricing: arFuttato().run,
+      environment,
+      logger: naplo().logger,
+      now: () => MOST_ORA,
+    });
+    await scheduler.runOnce();
+    return { kapott, hivasok };
+  };
+
+  it("a levett (vagy módosított) akció a vetítés után akció-jelölt, a termék egyszer", async () => {
+    const { kapott } = await kor(
+      [
+        { aggregateId: "levett", occurredAt: ORAJA(-8) },
+        { aggregateId: "levett", occurredAt: ORAJA(-10) },
+      ],
+      [{ entityId: "levett", lastSyncedAt: ORAJA(-9) }],
+      ["levett"],
+    );
+    assert.deepEqual(kapott, [["levett"]]);
+  });
+
+  it("a már vetített esemény, a nem ACROPORA vagy kizárt termék, és a kötés nélküli nem esedékes", async () => {
+    const { kapott } = await kor(
+      [
+        { aggregateId: "vetitve", occurredAt: ORAJA(-30) },
+        { aggregateId: "unas-gazda", occurredAt: ORAJA(-5) },
+        { aggregateId: "kotetlen", occurredAt: ORAJA(-5) },
+      ],
+      [
+        { entityId: "vetitve", lastSyncedAt: ORAJA(-5) },
+        { entityId: "unas-gazda", lastSyncedAt: ORAJA(-60) },
+      ],
+      ["vetitve", "kotetlen"],
+    );
+    assert.deepEqual(kapott, []);
+  });
+
+  it("a teli kör nem szorítja ki: elöl áll a friss termékek előtt", async () => {
+    const tele = Array.from({ length: 3 }, (_, i) => termek({ id: `uj-${i}` }));
+    const { kapott } = await kor(
+      [{ aggregateId: "levett", occurredAt: ORAJA(-5) }],
+      [{ entityId: "levett", lastSyncedAt: ORAJA(-60) }],
+      ["levett"],
+      tele,
+      {
+        ...BEKAPCSOLVA,
+        MEDUSA_PROJECTION_SCHEDULE_BATCH_SIZE: "2",
+      } as NodeJS.ProcessEnv,
+    );
+    assert.equal(kapott[0]?.[0], "levett");
+    assert.equal(kapott[0]?.length, 2);
+  });
+
+  it("a lekérdezés a két eseménytípusra és az ablakra szól, a szűrő az aktív, nem kizárt ACROPORA termékre", async () => {
+    const { hivasok } = await kor(
+      [{ aggregateId: "levett", occurredAt: ORAJA(-5) }],
+      [],
+      [],
+    );
+    const ablak = {
+      gt: new Date(MOST_ORA.getTime() - 7 * 24 * 60 * 60 * 1000),
+      lte: MOST_ORA,
+    };
+    assert.deepEqual(
+      (
+        hivasok.find((h) => h.metodus === "domainEvent.findMany")?.args as {
+          where: unknown;
+        }
+      ).where,
+      {
+        aggregateType: "Product",
+        eventType: {
+          in: ["product.variant.sale.set", "product.variant.sale.cleared"],
+        },
+        occurredAt: ablak,
+      },
+    );
+    const szuro = hivasok.find(
+      (h) =>
+        h.metodus === "product.findMany" &&
+        (h.args as { where?: { id?: unknown } }).where?.id !== undefined,
+    )?.args as { where: unknown };
+    assert.deepEqual(szuro.where, {
+      id: { in: ["levett"] },
+      isActive: true,
+      webshopExcluded: false,
+      catalogAuthority: "ACROPORA",
+    });
   });
 });

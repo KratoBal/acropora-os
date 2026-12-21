@@ -63,6 +63,10 @@ import {
   toProductListItem,
   type ProductWithRelations,
 } from "./product.types.js";
+import {
+  OWN_SALE_CLEARED_EVENT,
+  OWN_SALE_SET_EVENT,
+} from "./product-sale-events.js";
 
 const productInclude = {
   brand: true,
@@ -1756,9 +1760,7 @@ export class ProductRepository extends Repository {
             },
           });
           return this.touchAndRead(transaction, productId, actorUserId, {
-            eventType: sale
-              ? "product.variant.sale.set"
-              : "product.variant.sale.cleared",
+            eventType: sale ? OWN_SALE_SET_EVENT : OWN_SALE_CLEARED_EVENT,
             payload: {
               variantId,
               from: saleImage(before),
