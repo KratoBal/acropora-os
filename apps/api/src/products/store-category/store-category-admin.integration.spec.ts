@@ -429,6 +429,86 @@ describe(
         { active: false, bothKept: 2 },
       );
     });
+    it("a switched-off PARENT is refused when a purchasable product stands only in its child, and a second category under an inactive parent does not protect", async () => {
+      const parent = await repo.create({
+        name: `${PREFIX}Szülő`,
+        slug: slug("szulo"),
+      });
+      const child = await repo.create({
+        name: `${PREFIX}Gyerek`,
+        slug: slug("gyerek"),
+        parentId: parent.id,
+      });
+      const deadParent = await repo.create({
+        name: `${PREFIX}Holt szülő`,
+        slug: slug("holt-szulo"),
+        isActive: false,
+      });
+      const underDead = await repo.create({
+        name: `${PREFIX}Holt alatt`,
+        slug: slug("holt-alatt"),
+        parentId: deadParent.id,
+      });
+      const flat = await repo.create({
+        name: `${PREFIX}Lapos`,
+        slug: slug("lapos"),
+      });
+      const make = async (label: string, categoryIds: string[]) => {
+        const product = await prisma.product.create({
+          data: { name: `${PREFIX}${label} ${suffix}`, webshopSellable: true },
+          select: { id: true },
+        });
+        await prisma.productVariant.create({
+          data: {
+            productId: product.id,
+            sku: `${PREFIX}${label}-${suffix}`,
+            name: label,
+          },
+        });
+        for (const [index, categoryId] of categoryIds.entries())
+          await prisma.storeCategoryProduct.create({
+            data: {
+              productId: product.id,
+              storeCategoryId: categoryId,
+              isPrimary: index === 0,
+            },
+          });
+      };
+      await make("Csak gyerek", [child.id]);
+      await make("Holt alatti másik", [flat.id, underDead.id]);
+      const attempt = async (id: string) => {
+        try {
+          await repo.update(
+            id,
+            { isActive: false },
+            (await repo.detail(id))!.updatedAt,
+            null,
+          );
+          return { code: "none", names: [] as string[] };
+        } catch (error) {
+          if (!(error instanceof StoreCategoryAdminError)) throw error;
+          return {
+            code: error.code,
+            names: (error.affected?.sample ?? []).map((p) => p.name),
+          };
+        }
+      };
+      assert.deepEqual(
+        { parent: await attempt(parent.id), flat: await attempt(flat.id) },
+        {
+          parent: {
+            code: "HAS_SELLABLE_PRODUCTS",
+            names: [`${PREFIX}Csak gyerek ${suffix}`],
+          },
+          flat: {
+            code: "HAS_SELLABLE_PRODUCTS",
+            names: [`${PREFIX}Holt alatti másik ${suffix}`],
+          },
+        },
+      );
+      assert.equal((await repo.detail(parent.id))!.isActive, true);
+      assert.equal((await repo.detail(flat.id))!.isActive, true);
+    });
     /*
       TWO SAVES AT ONCE (barracuda, #3479 CHANGES). READ COMMITTED lets two transactions read the same tree; without the tree lock and
       the conditional write, both checks pass and the second save silently wins, or two cross moves leave a cycle. A two-party barrier

@@ -12,6 +12,7 @@ import {
 } from "./store-category-slug-change.js";
 import { lockStoreCategoryTree } from "./store-category-tree-lock.js";
 import {
+  categorySubtreeIds,
   deleteProblem,
   leftWithoutCategory,
   reorderProblem,
@@ -219,25 +220,38 @@ export class StoreCategoryAdminRepository {
     });
   }
 
-  /** The purchasable products that stand only in this category; read under the tree lock, so no assignment moves between the read and the write. */
+  /**
+   * The purchasable products this switch-off would leave without a visible category, read under the tree lock (no assignment moves between the
+   * read and the write). The whole tree is read once: the shop hides a category under an inactive PARENT too, so the answer is the effective
+   * activity before and after, not the category's own flag (barracuda, #3612).
+   */
   private async assertNoSellableLeftWithout(
     tx: Prisma.TransactionClient,
     id: string,
   ): Promise<void> {
+    const nodes = await tx.storeCategory.findMany({
+      select: { id: true, parentId: true, isActive: true },
+    });
+    const tree = new Map(
+      nodes.map(
+        (node) =>
+          [
+            node.id,
+            { parentId: node.parentId, isActive: node.isActive },
+          ] as const,
+      ),
+    );
     const rows = await tx.product.findMany({
       where: {
         webshopSellable: true,
-        storeCategories: { some: { storeCategoryId: id } },
+        storeCategories: {
+          some: { storeCategoryId: { in: categorySubtreeIds(id, tree) } },
+        },
       },
       select: {
         name: true,
         variants: { select: { sku: true }, orderBy: { sku: "asc" }, take: 1 },
-        storeCategories: {
-          select: {
-            storeCategoryId: true,
-            storeCategory: { select: { isActive: true } },
-          },
-        },
+        storeCategories: { select: { storeCategoryId: true } },
       },
       orderBy: { name: "asc" },
     });
@@ -246,11 +260,9 @@ export class StoreCategoryAdminRepository {
       rows.map((row) => ({
         sku: row.variants[0]?.sku ?? null,
         name: row.name,
-        links: row.storeCategories.map((link) => ({
-          storeCategoryId: link.storeCategoryId,
-          isActive: link.storeCategory.isActive,
-        })),
+        categoryIds: row.storeCategories.map((link) => link.storeCategoryId),
       })),
+      tree,
     );
     if (left.length > 0)
       throw new StoreCategoryAdminError("HAS_SELLABLE_PRODUCTS", undefined, {

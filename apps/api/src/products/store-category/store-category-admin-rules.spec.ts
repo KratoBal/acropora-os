@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  categorySubtreeIds,
   deleteProblem,
   leftWithoutCategory,
   normalizeInput,
@@ -130,40 +131,82 @@ describe("deleteProblem, slugs and normalisation", () => {
 });
 
 /*
-  A PURCHASABLE PRODUCT LEFT WITHOUT AN ACTIVE CATEGORY (card 94f8e5d0). WHAT TURNS RED: a product that stands ONLY in the category being switched
-  off passing as unaffected; a product that keeps another ACTIVE category counted as affected; a product whose only other category is already
-  inactive counted as safe; a product with no link to the category at all counted.
+  A PURCHASABLE PRODUCT LEFT WITHOUT A VISIBLE CATEGORY (card 94f8e5d0, barracuda #3612). WHAT TURNS RED: a product that stands only in the
+  category being switched off passing as unaffected; a product that keeps another effectively active category counted; a product whose only
+  other category is flagged inactive, or sits under an inactive PARENT, counted as safe; a switched-off PARENT not reaching a product that
+  stands only in a child; a product with no link, or one that had no visible category before, counted.
 */
 describe("leftWithoutCategory", () => {
-  const link = (storeCategoryId: string, isActive = true) => ({
-    storeCategoryId,
-    isActive,
+  // root (active) > mid (active) > leaf (active); side (active); dead (flag off); under-dead > kid (both flagged active)
+  const tree = new Map([
+    ["root", { parentId: null, isActive: true }],
+    ["mid", { parentId: "root", isActive: true }],
+    ["leaf", { parentId: "mid", isActive: true }],
+    ["side", { parentId: null, isActive: true }],
+    ["dead", { parentId: null, isActive: false }],
+    ["kid", { parentId: "dead", isActive: true }],
+  ]);
+  const product = (sku: string | null, ...categoryIds: string[]) => ({
+    sku,
+    name: `P ${sku}`,
+    categoryIds,
   });
-  const products = [
-    { sku: "ONLY", name: "Only here", links: [link("k")] },
-    { sku: "BOTH", name: "Here and elsewhere", links: [link("k"), link("m")] },
-    {
-      sku: "DEAD",
-      name: "Other one already off",
-      links: [link("k"), link("n", false)],
-    },
-    { sku: "ELSE", name: "Not in k", links: [link("m")] },
-    { sku: null, name: "No sku, only here", links: [link("k")] },
-  ];
-  it("names the products that stand only in the category, counting an inactive other category as no category", () => {
-    assert.deepEqual(
-      leftWithoutCategory("k", products).map((p) => p.sku),
-      ["ONLY", "DEAD", null],
-    );
+  const skus = (rows: { sku: string | null }[]) => rows.map((p) => p.sku);
+  it("names the products that stand only in the category, and counts an inactive other category as no category", () => {
+    const rows = [
+      product("ONLY", "side"),
+      product("BOTH", "side", "root"),
+      product("FLAG", "side", "dead"),
+      product("ELSE", "root"),
+      product(null, "side"),
+    ];
+    assert.deepEqual(skus(leftWithoutCategory("side", rows, tree)), [
+      "ONLY",
+      "FLAG",
+      null,
+    ]);
   });
-  it("finds nothing when every product keeps an active category, or the category holds none", () => {
+  it("a switched-off PARENT reaches a product that stands only in its child", () => {
+    const rows = [
+      product("CHILD", "leaf"),
+      product("SPREAD", "leaf", "side"),
+      product("HIGH", "mid"),
+    ];
+    assert.deepEqual(skus(leftWithoutCategory("root", rows, tree)), [
+      "CHILD",
+      "HIGH",
+    ]);
+    assert.deepEqual(skus(leftWithoutCategory("mid", rows, tree)), [
+      "CHILD",
+      "HIGH",
+    ]);
+  });
+  it("a second category under an already inactive parent protects nothing", () => {
+    const rows = [product("UNDER", "side", "kid"), product("WAS", "kid")];
+    assert.deepEqual(skus(leftWithoutCategory("side", rows, tree)), ["UNDER"]);
+  });
+  it("finds nothing for a product with no link, or an unrelated category", () => {
+    assert.deepEqual(leftWithoutCategory("side", [product("NONE")], tree), []);
     assert.deepEqual(
-      leftWithoutCategory(
-        "k",
-        products.filter((p) => p.sku === "BOTH"),
-      ),
+      leftWithoutCategory("zzz", [product("X", "side")], tree),
       [],
     );
-    assert.deepEqual(leftWithoutCategory("zzz", products), []);
+  });
+});
+
+describe("categorySubtreeIds", () => {
+  it("is the category and every descendant, and survives a cycle", () => {
+    const tree = new Map([
+      ["a", { parentId: null, isActive: true }],
+      ["b", { parentId: "a", isActive: true }],
+      ["c", { parentId: "b", isActive: true }],
+      ["x", { parentId: null, isActive: true }],
+    ]);
+    assert.deepEqual(categorySubtreeIds("a", tree).sort(), ["a", "b", "c"]);
+    const loop = new Map([
+      ["p", { parentId: "q", isActive: true }],
+      ["q", { parentId: "p", isActive: true }],
+    ]);
+    assert.deepEqual(categorySubtreeIds("p", loop).sort(), ["p", "q"]);
   });
 });
