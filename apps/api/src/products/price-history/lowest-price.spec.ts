@@ -477,5 +477,44 @@ describe("the own sale of a taken-over variant", () => {
     const lowest = await lowestPriceBeforeCurrentReduction(database, "v1", NOW);
     assert.equal(lowest?.amount.toString(), "900");
     assert.equal(lowest?.reductionStart.getTime(), day(38).getTime());
+    // the own sale's end goes with it (barracuda 77278, 3.): the Omnibus key can say when the reduction stops
+    assert.equal(lowest?.reductionEnd?.getTime(), day(45).getTime());
+  });
+
+  it("a mirror reduction carries no end", async () => {
+    const database: LowestPriceDatabase = {
+      productVariant: {
+        findUnique: async () => ({
+          productId: "p1",
+          unasVariantExtraGrossPrice: null,
+          sellingSaleGrossPrice: null,
+          sellingSaleStartsAt: null,
+          sellingSaleEndsAt: null,
+        }),
+      },
+      productPriceHistory: {
+        findMany: async () => [
+          row({
+            observedAt: day(0),
+            variantId: null,
+            grossPrice: D("1000"),
+            saleGrossPrice: null,
+          }),
+          row({
+            observedAt: day(38),
+            variantId: null,
+            grossPrice: D("1000"),
+            saleGrossPrice: D("850"),
+          }),
+        ],
+      },
+    };
+    const lowest = await lowestPriceBeforeCurrentReduction(database, "v1", NOW);
+    assert.equal(
+      lowest?.reductionStart.getTime(),
+      day(38).getTime(),
+      "control: a mirror reduction runs",
+    );
+    assert.equal(lowest?.reductionEnd, null);
   });
 });

@@ -193,6 +193,46 @@ describe("omnibusMetadataValue and planOmnibusWrite", () => {
   });
 });
 
+describe("the reduction's end in the key (barracuda 77278, 3.)", () => {
+  const base: LowestPrice = {
+    amount: D(3290),
+    currency: "HUF",
+    since: new Date("2026-11-14T00:00:00Z"),
+    windowStart: new Date("2026-11-21T13:49:40Z"),
+    reductionStart: new Date("2026-12-21T13:49:40Z"),
+    complete: true,
+    unknownInWindow: false,
+    historyBegins: new Date("2026-11-14T00:00:00Z"),
+  };
+
+  it("an own sale's end goes into the key as an exact instant", () => {
+    const value = JSON.parse(
+      omnibusMetadataValue({
+        ...base,
+        reductionEnd: new Date("2026-12-23T13:49:40.629Z"),
+      }),
+    ) as Record<string, unknown>;
+    assert.equal(value.reduction_end, "2026-12-23T13:49:40.629Z");
+    assert.equal(value.reduction_start, "2026-12-21");
+  });
+
+  it("without a known end there is no reduction_end field (the text is as before)", () => {
+    for (const reductionEnd of [undefined, null]) {
+      const value = JSON.parse(
+        omnibusMetadataValue({ ...base, reductionEnd }),
+      ) as Record<string, unknown>;
+      assert.equal("reduction_end" in value, false);
+      assert.deepEqual(Object.keys(value), [
+        "amount",
+        "currency",
+        "history_begins",
+        "complete",
+        "reduction_start",
+      ]);
+    }
+  });
+});
+
 describe("a gap in the window gets no value", () => {
   it("an unknown-price stretch before the reduction: the value is empty, the input is marked, the key is cleared", async () => {
     const fake = database([

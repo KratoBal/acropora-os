@@ -7,7 +7,7 @@ import {
   type HistoryRow,
   type LowestPrice,
 } from "./lowest-price.js";
-import type { OwnSaleRow } from "../own-sale.js";
+import { isOwnSaleActive, type OwnSaleRow } from "../own-sale.js";
 
 /**
  * THE LOWEST PRICE OF ONE VARIANT IN THE 30 DAYS BEFORE A REDUCTION, READ FROM THE DATABASE (V0.2,
@@ -104,5 +104,18 @@ export async function lowestPriceBeforeCurrentReduction(
     now,
     mirrorReductions,
   );
-  return start ? lowestPriceInWindow(read.series, start) : null;
+  if (!start) return null;
+  const lowest = lowestPriceInWindow(read.series, start);
+  if (!lowest) return null;
+  /*
+    THE END OF THE REDUCTION, WHEN IT IS KNOWN (barracuda 77278, 3.): the own sale's end, by the clock. The shop's price list ends at
+    that moment by itself, while the projection clears this key only in its next round: with the end in the key, a reader can
+    stop announcing the reduction at the same moment the price list stops. A mirror reduction carries no end here (its rows do not
+    store one, and it does not go to the shop today).
+  */
+  const reductionEnd =
+    read.ownSale && isOwnSaleActive(read.ownSale, now)
+      ? read.ownSale.sellingSaleEndsAt
+      : null;
+  return { ...lowest, reductionEnd };
 }

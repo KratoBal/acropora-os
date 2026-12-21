@@ -22,6 +22,9 @@ import {
  *                          product became available)
  *   complete               the history reaches back 30 days
  *   reduction_start        YYYY-MM-DD: the day the running reduction began
+ *   reduction_end          ISO instant, only when the running reduction's end is known (an own sale's end): the shop's sale
+ *                          price list ends at that moment by the clock, while this key is cleared only by the next round, so a
+ *                          reader can drop the reference at the same moment (barracuda 77278, 3.)
  * A `computed_at` is deliberately NOT here: it would change every run, and every run would write
  * every variant. The value changes only when the reference or the reduction does, and the key is
  * cleared when the reduction ends: the reference is tied to the reduction, so it does not age on
@@ -130,6 +133,10 @@ export function omnibusMetadataValue(
     history_begins: day(lowest.historyBegins),
     complete: lowest.complete,
     reduction_start: day(lowest.reductionStart),
+    // the exact end of the running reduction (ISO), when known: the shop's price list stops then, the key's reader may too
+    ...(lowest.reductionEnd
+      ? { reduction_end: lowest.reductionEnd.toISOString() }
+      : {}),
   });
 }
 
