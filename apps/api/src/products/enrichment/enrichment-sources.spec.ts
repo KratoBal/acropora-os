@@ -7,7 +7,9 @@ import {
   manufacturerSites,
   pageKey,
   sourceUrlProblem,
+  unasLinkIsManufacturerSite,
 } from "./enrichment-sources.js";
+import { sourcesFor, type ProductFacts } from "./enrichment-run.js";
 
 const SITES = {
   manufacturer: ["gyarto.example.invalid"],
@@ -377,5 +379,208 @@ describe("egy lap, egy kulcs", () => {
     ])
       assert.equal(pageKey(url), key, url);
     assert.notEqual(pageKey("https://gyarto.example.invalid/p/ca-plus"), key);
+  });
+});
+
+/*
+  A UNAS GYARTOI CIM CSAK AKKOR GYARTOI OLDAL, HA NEM A SAJAT BOLTUNK ES ISMERT GYARTOI HOSTRA MUTAT (card ee6b25a8, acrobot 77177). MI PIROSIT: ha egy acropora.hu-s
+  cim (akarmelyik aldomain) gyartoi oldalnak szamit; ha egy idegen ceg domainje (Microsoft, Intel ...) gyartoi oldalnak szamit; ha a marka WEBOLDALA vagy a kategoria
+  listazott domainje melletti link kiesik (a jogos eset); ha egy hasonlo nevu domain (acropora.hu.evil.com, kisacropora.hu) a sajatunknak latszik; ha az elveszett link a
+  forrasok koze kerul.
+*/
+describe("a UNAS gyartoi cim", () => {
+  it("a sajat domainunk (barmelyik aldomain) soha nem gyartoi oldal, a marka weboldala mellett sem", () => {
+    for (const cim of [
+      "https://shop.acropora.hu/Aquaforest-PolyGlue-250gr",
+      "https://acropora.hu/x",
+      "https://www.acropora.hu/x",
+      "https://regi.shop.acropora.hu/x",
+    ])
+      assert.equal(
+        unasLinkIsManufacturerSite(cim, "https://acropora.hu", ["acropora.hu"]),
+        false,
+        cim,
+      );
+  });
+
+  it("csak az ismert gyartoi hostra mutato link az: marka weboldala vagy a kategoria listazott domainje, azonos host vagy aldomain (a szulo NEM)", () => {
+    const marka = "https://www.faunamarin.de/en/";
+    assert.equal(
+      unasLinkIsManufacturerSite("https://www.faunamarin.de/x", marka),
+      true,
+    );
+    assert.equal(
+      unasLinkIsManufacturerSite("https://faunamarin.de/x", marka),
+      true,
+    );
+    assert.equal(
+      unasLinkIsManufacturerSite("https://shop.faunamarin.de/x", marka),
+      true,
+    );
+    // a SZULO nem illik (barracuda, #3617): egy nagyon rovid alapdomain (pl. egy "co.uk"-ra mutato link) igy sem illeszkedhet semelyik markahoz
+    assert.equal(
+      unasLinkIsManufacturerSite(
+        "https://faunamarin.de/x",
+        "https://shop.faunamarin.de",
+      ),
+      false,
+    );
+    assert.equal(
+      unasLinkIsManufacturerSite(
+        "https://co.uk/x",
+        "https://www.faunamarin.co.uk",
+      ),
+      false,
+    );
+    assert.equal(
+      unasLinkIsManufacturerSite("https://de/x", "https://www.faunamarin.de"),
+      false,
+    );
+    assert.equal(
+      unasLinkIsManufacturerSite("https://aquaforest.eu/p", null, [
+        "aquaforest.eu",
+      ]),
+      true,
+    );
+    assert.equal(
+      unasLinkIsManufacturerSite("https://microsoft.com/x", marka),
+      false,
+    );
+    assert.equal(
+      unasLinkIsManufacturerSite("https://faunamarin.de.evil.com/x", marka),
+      false,
+    );
+    assert.equal(
+      unasLinkIsManufacturerSite("https://notfaunamarin.de/x", marka),
+      false,
+    );
+  });
+
+  it("ismert gyartoi host nelkul (nincs marka-weboldal, nincs kategoria-domain) nem szamit, es egy hibas vagy ures cim sem", () => {
+    assert.equal(
+      unasLinkIsManufacturerSite("https://modernreef.eu/p", null),
+      false,
+    );
+    assert.equal(
+      unasLinkIsManufacturerSite("https://modernreef.eu/p", null, []),
+      false,
+    );
+    for (const cim of [
+      null,
+      undefined,
+      "",
+      "   ",
+      "nem url",
+      "ftp://modernreef.eu/p",
+    ])
+      assert.equal(
+        unasLinkIsManufacturerSite(cim, "https://modernreef.eu"),
+        false,
+        String(cim),
+      );
+  });
+
+  it("a manufacturerSites csak a megengedett cimet viszi a gyartoi hostok koze, a marka es a kategoria domainjeit mindig", () => {
+    assert.deepEqual(
+      manufacturerSites("https://faunamarin.de", "https://shop.acropora.hu/x", [
+        "aquaforest.eu",
+      ]),
+      ["faunamarin.de", "aquaforest.eu"],
+    );
+    assert.deepEqual(
+      manufacturerSites(
+        "https://faunamarin.de",
+        "https://shop.faunamarin.de/x",
+        [],
+      ),
+      ["faunamarin.de", "shop.faunamarin.de"],
+    );
+    assert.deepEqual(
+      manufacturerSites(null, "https://microsoft.com/x", []),
+      [],
+    );
+  });
+
+  /*
+    A 153-AS LISTA KALIBRACIOJA (polip merese, 2026-09-08, a UNAS-export 406 kitoltott gyartoi cimebol). Elotte: a regi szabaly a 153 mindegyiket gyartoi
+    oldalnak vette (a viszonteladokon kivul semmi nem esett ki), utana: egyiket sem. A 112 onhivatkozas es a 41 idegen domain darabszama a lapbol; a hostok a lap listaja.
+  */
+  it("a 153 hibas link: elotte mind gyartoi oldal volt, utana egy sem, akarmilyen marka-weboldal mellett", () => {
+    const idegen: [string, number][] = [
+      ["scitecnutrition.com", 11],
+      ["microsoft.com", 5],
+      ["intel.com", 4],
+      ["sony.com", 4],
+      ["samsung.com", 2],
+      ["pioneer.eu", 2],
+      ["harmankardon.com", 2],
+      ["biotechusa.com", 3],
+      ["pioneer.com", 1],
+      ["apacer.com", 1],
+      ["asus.com", 1],
+      ["jbl.com", 1],
+      ["kef.com", 1],
+      ["onkyo.com", 1],
+      ["panasonic.com", 1],
+      ["philips.com", 1],
+    ];
+    const hibas = [
+      ...Array.from(
+        { length: 112 },
+        (_, i) => `https://shop.acropora.hu/termek-${i}`,
+      ),
+      ...idegen.flatMap(([host, n]) =>
+        Array.from({ length: n }, (_, i) => `https://www.${host}/p/${i}`),
+      ),
+    ];
+    assert.equal(hibas.length, 153);
+    const regiSzabaly = (cim: string) => baseDomainOf(cim) !== null;
+    assert.equal(hibas.filter(regiSzabaly).length, 153);
+    for (const marka of [
+      null,
+      "https://www.faunamarin.de/en/",
+      "https://modernreef.eu",
+    ]) {
+      for (const kategoria of [
+        [],
+        ["faunamarin.de"],
+        ["modernreef.eu", "aquaforest.eu"],
+      ]) {
+        const marad = hibas.filter((cim) =>
+          unasLinkIsManufacturerSite(cim, marka, kategoria),
+        );
+        assert.deepEqual(marad, [], `marka ${marka} kategoria ${kategoria}`);
+      }
+    }
+  });
+
+  it("a forrasok koze csak a megengedett UNAS-link kerul: sajat bolt es idegen domain nem, a marka oldalan allo igen", () => {
+    const tenyek = (
+      unasManufacturerUrl: string | null,
+      brandWebsiteUrl: string | null,
+    ): ProductFacts => ({
+      productId: "p-1",
+      name: "Termek",
+      brandWebsiteUrl,
+      unasManufacturerUrl,
+      current: {},
+    });
+    const urlek = (f: ProductFacts) =>
+      sourcesFor({ productId: "p-1", sources: [] }, f).map(
+        (x) => `${x.kind} ${x.url}`,
+      );
+    assert.deepEqual(
+      urlek(tenyek("https://shop.acropora.hu/x", "https://faunamarin.de")),
+      [],
+    );
+    assert.deepEqual(
+      urlek(tenyek("https://www.microsoft.com/x", "https://faunamarin.de")),
+      [],
+    );
+    assert.deepEqual(urlek(tenyek("https://faunamarin.de/p/1", null)), []);
+    assert.deepEqual(
+      urlek(tenyek("https://faunamarin.de/p/1", "https://www.faunamarin.de")),
+      ["MANUFACTURER https://faunamarin.de/p/1"],
+    );
   });
 });

@@ -231,11 +231,44 @@ export function brandSitesFromCategories(
   return brands.size === 1 ? [...BRAND_CATEGORY_SITES[[...brands][0]!]!] : [];
 }
 
+/** Our own shop's domain: the UNAS "manufacturer" link of 112 products points at a page of it (card ee6b25a8). */
+export const OWN_DOMAIN = "acropora.hu";
+
+/**
+ * MAY THE UNAS MANUFACTURER LINK STAND AS THE MANUFACTURER'S SITE? (card ee6b25a8, acrobot 77177, 2026-12-21.)
+ *
+ * The UNAS `ManufacturerUrl` field is typed by hand in the old shop and is wrong on 153 of the 406 products that carry it (a measured count,
+ * `agents/polip/output/2026-09-08_manufacturerurl_hibabontas.md`): 112 point at a page of OUR OWN shop (`shop.acropora.hu`), 41 at a company with
+ * no connection to aquaristics (Microsoft, Intel, Sony, Scitec Nutrition ...). Taken at face value it made our own old shop and those companies
+ * "the manufacturer" of a coral product, and the run fetched them and stored what it read as `MANUFACTURER_PAGE` evidence.
+ *
+ * It now counts only when BOTH hold:
+ * - it is not our own domain (`acropora.hu` or any subdomain), and
+ * - its host belongs with a site we already know for the product's maker: the brand's website (`Brand.websiteUrl`) or the brand's listed
+ *   domains (`BRAND_CATEGORY_SITES`, through `categorySites`), as the same host or a subdomain of it (NOT the parent: a link on a very short base domain, say a bare public suffix, would then match any brand site; barracuda, #3617).
+ * Nothing else is guessed: a link on a host that matches no known site of the maker is left out, not trusted by default. The cost: a brand
+ * whose website is not filled in loses its UNAS link as a source until it is (the brand's own site and the listed domains are still used).
+ */
+export function unasLinkIsManufacturerSite(
+  unasManufacturerUrl: string | null | undefined,
+  brandWebsiteUrl: string | null | undefined,
+  categorySites: readonly string[] = [],
+): boolean {
+  const base = baseDomainOf(unasManufacturerUrl);
+  if (!base) return false;
+  if (hostBelongsTo(base, OWN_DOMAIN)) return false;
+  const known = [
+    baseDomainOf(brandWebsiteUrl),
+    ...categorySites.map((site) => baseDomainOf(site)),
+  ].filter((site): site is string => site !== null);
+  return known.some((site) => hostBelongsTo(base, site));
+}
+
 /**
  * The manufacturer's base domains for a product: the brand's website, the
- * UNAS manufacturer link, and the brand category's listed domains. A link
- * that points at one of the retailers is not a manufacturer site, so it is
- * left out.
+ * UNAS manufacturer link (only when it passes `unasLinkIsManufacturerSite`),
+ * and the brand category's listed domains. A link that points at one of the
+ * retailers is not a manufacturer site, so it is left out.
  */
 export function manufacturerSites(
   brandWebsiteUrl: string | null | undefined,
@@ -247,7 +280,13 @@ export function manufacturerSites(
     ...new Set(
       [
         baseDomainOf(brandWebsiteUrl),
-        baseDomainOf(unasManufacturerUrl),
+        unasLinkIsManufacturerSite(
+          unasManufacturerUrl,
+          brandWebsiteUrl,
+          categorySites,
+        )
+          ? baseDomainOf(unasManufacturerUrl)
+          : null,
         ...categorySites.map((site) => baseDomainOf(site)),
       ]
         .filter((base): base is string => base !== null)
