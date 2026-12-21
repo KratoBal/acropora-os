@@ -91,6 +91,10 @@ import {
   projectUrlRedirects,
   type RedirectProjectionOutcome,
 } from "./medusa-redirect-projection.js";
+import {
+  OWN_SALE_EVENT_TYPES,
+  PRODUCT_EVENT_AGGREGATE_TYPE,
+} from "../../products/product-sale-events.js";
 
 /**
  * AZ ÁTIRÁNYÍTÁS-LISTA A KÖRBEN (SEO P0 PR 7b), kapcsolóval, alapból KI: a
@@ -1364,7 +1368,7 @@ export class MedusaProjectionScheduler
     */
     const keziEsemenyek = await this.db.domainEvent.findMany({
       where: {
-        aggregateType: "Product",
+        aggregateType: PRODUCT_EVENT_AGGREGATE_TYPE,
         eventType: { in: [...OWN_SALE_EVENT_TYPES] },
         occurredAt: ablak,
       },
@@ -2098,8 +2102,3 @@ const KIFUTOTT_JELOLO_OTA = new Date("2026-11-09T00:00:00.000Z");
  * forrás-változás viszi ki.
  */
 const AKCIO_ABLAK_MS = 7 * 24 * 60 * 60 * 1000;
-/** Az OS saját akciójának kézi változásai (`ProductRepository.setVariantSale`): a beállítás és a levétel. */
-export const OWN_SALE_EVENT_TYPES = [
-  "product.variant.sale.set",
-  "product.variant.sale.cleared",
-] as const;
