@@ -41,11 +41,10 @@ import {
 import { draftLinesOf, proformaRateSources } from "./billing-draft-lines.js";
 import { budapestDayKey } from "../dashboard/budapest-day.js";
 import {
+  finalDraftLinesOf,
   finalInvoiceNoticeOf,
-  finalLineOfQuoteItem,
   quoteAmendedNotice,
   finalLinesSource,
-  type FinalDraftLine,
   type QuoteBasis,
 } from "./billing-final-lines.js";
 import type { BillingDocumentDraftDto } from "./dto/billing-document-draft.dto.js";
@@ -128,14 +127,7 @@ export class BillingDocumentsService {
       note: row.note,
       sourceType: row.sourceType as BillingSourceType | null,
       sourceId: row.sourceId,
-      lines:
-        source.kind === "QUOTE"
-          ? source.items.map(finalLineOfQuoteItem)
-          : source.kind === "EMPTY"
-            ? []
-            : source.kind === "PROFORMA_AND_CHANGES"
-              ? [...draftLinesOf(proforma), ...source.changes]
-              : draftLinesOf(proforma),
+      lines: finalDraftLinesOf(source, proforma),
     });
     const outcome = await this.repository.update({
       id,
@@ -491,19 +483,9 @@ export class BillingDocumentsService {
     );
     if (source.kind === "REFUSED") throw new ConflictException(source.message);
     const finalLines:
-      | ReturnType<typeof draftLinesOf>
-      | FinalDraftLine[]
-      | BillingDocumentDraftInput["lines"] = options.lines
-      ? options.lines
-      : source.kind === "QUOTE"
-        ? source.items.map(finalLineOfQuoteItem)
-        : source.kind === "EMPTY"
-          ? []
-          : source.kind === "PROFORMA_AND_CHANGES"
-            ? [...draftLinesOf(proforma!), ...source.changes]
-            : proforma
-              ? draftLinesOf(proforma)
-              : [];
+      | ReturnType<typeof finalDraftLinesOf>
+      | BillingDocumentDraftInput["lines"] =
+      options.lines ?? finalDraftLinesOf(source, proforma);
     const { draft, partner } = await this.prepare({
       id,
       documentType: "FINAL_INVOICE",
