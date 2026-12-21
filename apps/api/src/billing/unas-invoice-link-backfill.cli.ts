@@ -15,6 +15,7 @@ import {
   newInvoiceLinkReport,
   type InvoiceLinkStore,
 } from "./unas-invoice-link-backfill.js";
+import { exitIfUnasImportOff } from "../imports/unas/unas-import-switch.js";
 
 /** A UNAS egy getOrder-lapja legfeljebb ennyi rendelés (a UNAS saját felső határa). */
 export const PAGE_SIZE = 500;
@@ -219,6 +220,7 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
+  exitIfUnasImportOff();
   main(process.argv.slice(2), {
     out: (text) => process.stdout.write(text),
     err: (text) => process.stderr.write(text),

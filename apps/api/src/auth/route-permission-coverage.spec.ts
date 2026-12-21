@@ -29,6 +29,8 @@ import { describe, it } from "node:test";
  */
 
 const CONTROLLERS = [
+  // The UNAS import switch's state (T7, b7b882ec): read only, behind orders.view like the store points' UNAS health.
+  "src/imports/unas/unas-import-health.controller.ts",
   // The Mediatar's video projects (mediatar-projektek-s1): every route behind mediatar.view, the list, one project, making and changing one.
   "src/mediatar/media-project.controller.ts",
   // The share links' log, read (mediatar-megosztas-naplo): mediatar.view and mediatar.share.

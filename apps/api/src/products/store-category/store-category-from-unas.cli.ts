@@ -7,6 +7,7 @@ import {
   storeTreeFromUnas,
   type FromUnasReport,
 } from "./store-category-from-unas.js";
+import { exitIfUnasImportOff } from "../../imports/unas/unas-import-switch.js";
 
 /**
  * THE STORE TREE FROM THE UNAS TREE, AS A LOAD FILE (category manager slice 4, card adf9ee85). It READS the database and WRITES A FILE:
@@ -157,6 +158,7 @@ export async function main(
 
 const invokedPath = process.argv[1];
 if (invokedPath && import.meta.url === pathToFileURL(invokedPath).href) {
+  exitIfUnasImportOff();
   main(process.argv.slice(2))
     .then(async (code) => {
       await prisma.$disconnect();

@@ -12,6 +12,7 @@ import {
   AUTOMATIC_MAX_TO_FALSE,
   UnasWebshopSellableReconciler,
 } from "./unas-webshop-sellable-reconcile.js";
+import { unasImportState } from "./unas-import-switch.js";
 
 export interface UnasSyncScheduleConfig {
   enabled: boolean;
@@ -36,7 +37,10 @@ function boundedInteger(
 export function unasSyncScheduleConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): UnasSyncScheduleConfig {
-  const enabled = environment.UNAS_PRODUCT_SYNC_ENABLED === "true";
+  // UNAS_IMPORT=off stops it whatever its own flag says (T7)
+  const enabled =
+    environment.UNAS_PRODUCT_SYNC_ENABLED === "true" &&
+    unasImportState(environment) === "on";
   if (!enabled) return { enabled: false, intervalMs: 0, startupDelayMs: 0 };
   const intervalMinutes = boundedInteger(
     environment.UNAS_PRODUCT_SYNC_INTERVAL_MINUTES,

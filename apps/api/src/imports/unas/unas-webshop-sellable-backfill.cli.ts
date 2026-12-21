@@ -5,6 +5,7 @@ import {
   summarizeSellableBackfill,
   type SellableBackfillRow,
 } from "./unas-webshop-sellable-backfill.js";
+import { exitIfUnasImportOff } from "./unas-import-switch.js";
 
 /** Csak a már UNAS-pillanatképpel rendelkező, leképezett termékeket olvassa. */
 export async function runWebshopSellableBackfill(): Promise<void> {
@@ -42,6 +43,7 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
+  exitIfUnasImportOff();
   await runWebshopSellableBackfill();
   await prisma.$disconnect();
 }

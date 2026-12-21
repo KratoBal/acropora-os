@@ -7,6 +7,10 @@ import {
   type CliOutput,
   type UjraepitesDeps,
 } from "./unas-kapcsolat-ujraepites.mag.js";
+import {
+  UNAS_IMPORT_OFF_MESSAGE,
+  unasImportState,
+} from "./unas-import-switch.js";
 
 /**
  * A KAPCSOLAT-UJRAEPITES VALODI ADATBAZIS-BEKOTESE, EGY HELYEN.
@@ -135,5 +139,10 @@ export function runKapcsolatUjraepites(
   argv: readonly string[],
   out: CliOutput,
 ): Promise<number> {
+  // UNAS_IMPORT=off: the relations come from the UNAS snapshot, so a rebuild is a UNAS -> OS write (T7)
+  if (unasImportState() === "off") {
+    out.stderr(`${UNAS_IMPORT_OFF_MESSAGE}\n`);
+    return Promise.resolve(1);
+  }
   return runKapcsolatUjraepitesCli(argv, out, prismaUjraepitesDeps());
 }
