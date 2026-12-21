@@ -37,6 +37,8 @@ const MESSAGES: Record<StoreCategoryAdminError["code"], string> = {
     "Ez a kategória már kint van a webshopban, ezért nem törölhető: kapcsold ki (nem publikus).",
   REORDER:
     "A sorrend nem a szülő összes alkategóriáját sorolja fel pontosan egyszer.",
+  HAS_SELLABLE_PRODUCTS:
+    "Ez a kategória nem kapcsolható ki: vásárolható termékek csak ebben állnak, kategória nélkül maradnának a webshopban. Tedd át őket másik kategóriába, utána kapcsold ki.",
 };
 
 /**
@@ -155,6 +157,22 @@ export class StoreCategoryAdminService {
       if (!(error instanceof StoreCategoryAdminError)) throw error;
       const message = MESSAGES[error.code];
       if (error.code === "NOT_FOUND") throw new NotFoundException(message);
+      // the products it would leave without a category are named in the message itself (the editor shows the message), and in `affected` for the screen (card 94f8e5d0)
+      if (error.code === "HAS_SELLABLE_PRODUCTS" && error.affected) {
+        const { count, sample } = error.affected;
+        const names = sample
+          .map((product) =>
+            product.sku ? `${product.name} (${product.sku})` : product.name,
+          )
+          .join(", ");
+        const more =
+          count > sample.length ? ` és még ${count - sample.length}` : "";
+        throw new ConflictException({
+          message: `${message} Érintett (${count}): ${names}${more}.`,
+          code: error.code,
+          affected: error.affected,
+        });
+      }
       if (error.code === "PARENT_NOT_FOUND" || error.code === "REORDER")
         throw new BadRequestException({
           message,
