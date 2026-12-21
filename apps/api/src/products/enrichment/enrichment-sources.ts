@@ -245,7 +245,7 @@ export const OWN_DOMAIN = "acropora.hu";
  * It now counts only when BOTH hold:
  * - it is not our own domain (`acropora.hu` or any subdomain), and
  * - its host belongs with a site we already know for the product's maker: the brand's website (`Brand.websiteUrl`) or the brand's listed
- *   domains (`BRAND_CATEGORY_SITES`, through `categorySites`), either as the same host, a subdomain of it, or the parent of it.
+ *   domains (`BRAND_CATEGORY_SITES`, through `categorySites`), as the same host or a subdomain of it (NOT the parent: a link on a very short base domain, say a bare public suffix, would then match any brand site; barracuda, #3617).
  * Nothing else is guessed: a link on a host that matches no known site of the maker is left out, not trusted by default. The cost: a brand
  * whose website is not filled in loses its UNAS link as a source until it is (the brand's own site and the listed domains are still used).
  */
@@ -261,9 +261,7 @@ export function unasLinkIsManufacturerSite(
     baseDomainOf(brandWebsiteUrl),
     ...categorySites.map((site) => baseDomainOf(site)),
   ].filter((site): site is string => site !== null);
-  return known.some(
-    (site) => hostBelongsTo(base, site) || hostBelongsTo(site, base),
-  );
+  return known.some((site) => hostBelongsTo(base, site));
 }
 
 /**

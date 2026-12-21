@@ -403,7 +403,7 @@ describe("a UNAS gyartoi cim", () => {
       );
   });
 
-  it("csak az ismert gyartoi hostra mutato link az: marka weboldala vagy a kategoria listazott domainje, azonos host, aldomain vagy szulo", () => {
+  it("csak az ismert gyartoi hostra mutato link az: marka weboldala vagy a kategoria listazott domainje, azonos host vagy aldomain (a szulo NEM)", () => {
     const marka = "https://www.faunamarin.de/en/";
     assert.equal(
       unasLinkIsManufacturerSite("https://www.faunamarin.de/x", marka),
@@ -417,12 +417,24 @@ describe("a UNAS gyartoi cim", () => {
       unasLinkIsManufacturerSite("https://shop.faunamarin.de/x", marka),
       true,
     );
+    // a SZULO nem illik (barracuda, #3617): egy nagyon rovid alapdomain (pl. egy "co.uk"-ra mutato link) igy sem illeszkedhet semelyik markahoz
     assert.equal(
       unasLinkIsManufacturerSite(
         "https://faunamarin.de/x",
         "https://shop.faunamarin.de",
       ),
-      true,
+      false,
+    );
+    assert.equal(
+      unasLinkIsManufacturerSite(
+        "https://co.uk/x",
+        "https://www.faunamarin.co.uk",
+      ),
+      false,
+    );
+    assert.equal(
+      unasLinkIsManufacturerSite("https://de/x", "https://www.faunamarin.de"),
+      false,
     );
     assert.equal(
       unasLinkIsManufacturerSite("https://aquaforest.eu/p", null, [
