@@ -6,6 +6,8 @@ import {
   Optional,
 } from "@nestjs/common";
 
+import { escapeHtml } from "@acropora/rich-text";
+
 import { TICKET_MAIL_ENV } from "./gmail-mail.sender.js";
 import { InlineImageMailSender } from "./inline-image.mail-sender.js";
 import type { MailSender } from "./mail.port.js";
@@ -55,9 +57,11 @@ export class TestMailService {
     const row = await this.repository.get(id);
     if (!row) throw new NotFoundException();
     const missing = row.attachments.filter((a) => !a.inline);
-    const note = missing.length
-      ? `\n\n[A gyűjtő a mellékleteket nem őrzi, ezek kimaradtak: ${missing.map((a) => a.filename).join(", ")}]`
+    const noteText = missing.length
+      ? `[A gyűjtő a mellékleteket nem őrzi, ezek kimaradtak: ${missing.map((a) => a.filename).join(", ")}]`
       : "";
+    // the HTML body too (barracuda on #3607): a mail client shows the HTML, and the note must not be where nobody reads it
+    const noteHtml = noteText ? `<hr><p>${escapeHtml(noteText)}</p>` : "";
     await this.sender.send(
       redirectedMail(
         {
@@ -65,8 +69,8 @@ export class TestMailService {
           cc: row.cc,
           bcc: row.bcc,
           subject: row.subject,
-          text: `${row.text}${note}`,
-          ...(row.html === null ? {} : { html: row.html }),
+          text: noteText ? `${row.text}\n\n${noteText}` : row.text,
+          ...(row.html === null ? {} : { html: `${row.html}${noteHtml}` }),
           ...(row.fromAddress ? { from: row.fromAddress } : {}),
         },
         destination.to,

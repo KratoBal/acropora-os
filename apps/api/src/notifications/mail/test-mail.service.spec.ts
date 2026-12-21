@@ -76,7 +76,12 @@ describe("TestMailService.forward", () => {
     assert.match(mail.text, /ÁTIRÁNYÍTOTT PRÓBALEVÉL/);
     assert.match(mail.text, /kimaradtak: jegy\.pdf\]$/);
     assert.doesNotMatch(mail.text, /logo\.png/);
-    assert.match(mail.html ?? "", /<p>A hibajegy lezárult\.<\/p>$/);
+    // the note is in the HTML body too (barracuda on #3607), escaped, after the original body; the inline image is not named
+    assert.match(
+      mail.html ?? "",
+      /<p>A hibajegy lezárult\.<\/p><hr><p>\[A gyűjtő a mellékleteket nem őrzi, ezek kimaradtak: jegy\.pdf\]<\/p>$/,
+    );
+    assert.doesNotMatch(mail.html ?? "", /logo\.png/);
   });
 
   it("the old redirect sink forwards the same way (the redirect address is set)", async () => {
@@ -127,5 +132,36 @@ describe("the 30-day retention", () => {
     live.onModuleInit();
     live.onModuleDestroy();
     assert.equal(started, false);
+  });
+});
+
+describe("TestMailService.forward, the attachment note", () => {
+  it("without missing attachments the bodies are unchanged; a file name is escaped in the HTML", async () => {
+    const plain = { ...ROW, attachments: [] };
+    const odd = {
+      ...ROW,
+      attachments: [
+        {
+          filename: "<b>x</b>.pdf",
+          contentType: "application/pdf",
+          sizeBytes: 1,
+          inline: false,
+        },
+      ],
+    };
+    for (const [row, expectHtml] of [
+      [plain, /<p>A hibajegy lezárult\.<\/p>$/],
+      [odd, /&lt;b&gt;x&lt;\/b&gt;\.pdf\]<\/p>$/],
+    ] as const) {
+      const sent: OutgoingMail[] = [];
+      await new TestMailService(
+        { get: async () => row, deleteOlderThan: async () => 0 },
+        { send: async (mail) => void sent.push(mail) },
+        TEST,
+      ).forward("tm_1");
+      assert.match(sent[0]?.html ?? "", expectHtml);
+      if (row === plain)
+        assert.match(sent[0]?.text ?? "", /A hibajegy lezárult\.$/);
+    }
   });
 });
