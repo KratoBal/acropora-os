@@ -1,6 +1,7 @@
 import type { UnasApiCustomer } from "@acropora/types";
 
 import { mergedFrom } from "./unas-customer-fill.js";
+import { unasImportState } from "../../imports/unas/unas-import-switch.js";
 
 /**
  * A PONT-ONLY SZINKRON TERVE (kártya 5cb844bf; acrobot 65526, Balázs 2026-12-03 07:59 UTC): a UNAS-vevők teljes listájából
@@ -115,7 +116,11 @@ function bounded(
 export function unasCustomerPointsSyncConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): UnasCustomerPointsSyncConfig {
-  if (environment.UNAS_CUSTOMER_POINTS_SYNC?.trim() !== "on")
+  // UNAS_IMPORT=off stops it whatever its own flag says (T7)
+  if (
+    environment.UNAS_CUSTOMER_POINTS_SYNC?.trim() !== "on" ||
+    unasImportState(environment) === "off"
+  )
     return { enabled: false, intervalMs: 0, startupDelayMs: 0 };
   return {
     enabled: true,

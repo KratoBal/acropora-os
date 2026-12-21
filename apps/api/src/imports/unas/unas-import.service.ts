@@ -14,6 +14,7 @@ import { UnasXlsxParser } from "./unas-xlsx.parser.js";
 import { BrandResolutionEngine } from "./brand-resolution/brand-resolution.engine.js";
 import { summarizeBrandResolution } from "./brand-resolution/brand-resolution.report.js";
 import { BRAND_RESOLUTION_VERSIONS } from "./brand-resolution/brand-resolution.config.js";
+import { assertUnasImportOn } from "./unas-import-switch.js";
 
 @Injectable()
 export class UnasImportService {
@@ -26,6 +27,7 @@ export class UnasImportService {
   ) {}
 
   async stageAndDryRun(file: Express.Multer.File): Promise<UnasImportReport> {
+    assertUnasImportOn();
     const hash = createHash("sha256").update(file.buffer).digest("hex");
     const existing = await this.repository.findReportByHash(
       hash,

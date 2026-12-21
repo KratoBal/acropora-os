@@ -19,6 +19,7 @@ import { unasOrderDeletionReconciliationConfig } from "./unas-order-deletion-rec
 import { UnasOrderDeletionReconciliationScheduler } from "./unas-order-deletion-reconciliation.scheduler.js";
 import { UnasOrderSyncRepository } from "./unas-order-sync.repository.js";
 import { UnasOrderSyncService } from "./unas-order-sync.service.js";
+import { assertUnasImportOn } from "../../imports/unas/unas-import-switch.js";
 
 @Controller("integrations/unas/orders")
 export class UnasOrderSyncController {
@@ -32,6 +33,8 @@ export class UnasOrderSyncController {
   @Post("sync")
   @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
   async run() {
+    // the switch first: after the switchover the UNAS login itself may fail, and that error would hide the real reason (barracuda, #3615)
+    assertUnasImportOn();
     const token = await this.auth.getToken();
     return this.sync.runIncremental(token);
   }
@@ -45,6 +48,8 @@ export class UnasOrderSyncController {
   @Post(":id/refresh")
   @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
   async refresh(@Param("id") id: string) {
+    // the switch first: after the switchover the UNAS login itself may fail, and that error would hide the real reason (barracuda, #3615)
+    assertUnasImportOn();
     const token = await this.auth.getToken();
     return this.sync.refreshOrder(token, id);
   }

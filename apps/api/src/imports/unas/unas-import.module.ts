@@ -31,15 +31,21 @@ import { UnasCredentialProvider } from "./unas-credential.provider.js";
 import { UnasConnectionStartupValidator } from "./unas-connection-startup.validator.js";
 import { UnasClock } from "./unas-login-expiry.js";
 import { UnasWebshopSellableReconciler } from "./unas-webshop-sellable-reconcile.js";
+import {
+  UnasImportHealthController,
+  UnasImportSwitchAnnouncer,
+} from "./unas-import-health.controller.js";
 
 @Module({
   controllers: [
     UnasImportController,
+    UnasImportHealthController,
     UnasProductSyncController,
     UnasRelationRebuildRunsController,
     UnasConnectionController,
   ],
   providers: [
+    UnasImportSwitchAnnouncer,
     UnasXlsxParser,
     UnasApiClient,
     UnasAuthService,

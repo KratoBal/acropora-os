@@ -11,6 +11,7 @@ import {
   type BrandBackfillRow,
   type ExistingBrand,
 } from "./unas-brand-backfill.js";
+import { exitIfUnasImportOff } from "./unas-import-switch.js";
 
 /**
  * MARKA A TAROLT PILLANATKEPBOL A TERMEKRE, VISSZAMENOLEG -- EGYSZER FUTO PARANCS.
@@ -333,6 +334,11 @@ async function main(): Promise<void> {
   );
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  exitIfUnasImportOff();
   await main();
+}
 /* c8 ignore stop */
