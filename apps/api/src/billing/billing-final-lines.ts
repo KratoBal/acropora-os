@@ -2,6 +2,8 @@ import { Prisma } from "@acropora/database";
 import type { BillingDocumentFinalInvoiceNotice } from "@acropora/types";
 
 import { acceptedItemIds } from "../quotes/quote-accepted-items.js";
+import { draftLinesOf } from "./billing-draft-lines.js";
+import type { BillingDocumentRow } from "./billing-documents.repository.js";
 import { allocateMilestone } from "../quotes/quote-billing.js";
 
 /**
@@ -261,4 +263,31 @@ export function finalLinesSource(
       message: `A(z) ${basis.quoteNumber} ajánlat elfogadott tételei nem találhatók, ezért a végszámla tételei nem állíthatók össze belőle.`,
     };
   return { kind: "QUOTE", items: basis.items };
+}
+
+/**
+ * THE FINAL DRAFT'S LINES BY THE DECISION, in one place: the draft's creation and its refresh from the quote both build them here, so
+ * a test of the whole chain (proforma -> difference lines -> issue) runs through the same assembly (barracuda 77078, f1adf305).
+ * `PROFORMA_AND_CHANGES`: the proforma's own lines, then the difference lines; `PROFORMA` without a proforma: no lines.
+ */
+export function finalDraftLinesOf(
+  source: Exclude<FinalLinesSource, { kind: "REFUSED" }>,
+  proforma: BillingDocumentRow | null,
+): (ReturnType<typeof draftLinesOf>[number] | FinalDraftLine)[] {
+  switch (source.kind) {
+    case "QUOTE":
+      return source.items.map(finalLineOfQuoteItem);
+    case "EMPTY":
+      return [];
+    case "PROFORMA_AND_CHANGES":
+      // only the proforma's lines carry the deducted amount: a draft of the difference lines alone would bill a wrong total
+      // (barracuda, #3614). finalLinesSource gives this branch only with proforma lines, so this is a broken caller.
+      if (!proforma)
+        throw new Error(
+          "A végszámla különbözet-sorai díjbekérő nélkül nem állíthatók össze.",
+        );
+      return [...draftLinesOf(proforma), ...source.changes];
+    case "PROFORMA":
+      return proforma ? draftLinesOf(proforma) : [];
+  }
 }

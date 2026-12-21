@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { Prisma } from "@acropora/database";
 
 import {
+  finalDraftLinesOf,
   finalLineOfQuoteItem,
   quoteBasisFrom,
   finalInvoiceNoticeOf,
@@ -311,6 +312,23 @@ describe("finalLineOfQuoteItem", () => {
         discountPercent: null,
         comment: null,
       },
+    );
+  });
+});
+
+describe("finalDraftLinesOf", () => {
+  // barracuda, #3614: a draft of the difference lines alone would bill a wrong total; a broken caller fails loudly instead
+  it("the difference branch without a proforma throws, it does not return the difference lines alone", () => {
+    assert.throws(
+      () =>
+        finalDraftLinesOf({ kind: "PROFORMA_AND_CHANGES", changes: [] }, null),
+      /díjbekérő nélkül/,
+    );
+    // control: the other branches without a proforma stay empty
+    assert.deepEqual(finalDraftLinesOf({ kind: "PROFORMA" }, null), []);
+    assert.deepEqual(
+      finalDraftLinesOf({ kind: "EMPTY", reason: "MULTIPLE_ADVANCES" }, null),
+      [],
     );
   });
 });
