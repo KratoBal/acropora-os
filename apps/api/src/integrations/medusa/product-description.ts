@@ -99,5 +99,44 @@ export function buildProductDescription(
   if (shortContent.includes(longContent))
     return { description: shortText, metadata };
 
-  return { description: `${shortText}\n${longText}`, metadata };
+  /**
+   * NEITHER CONTAINS THE OTHER, BUT THEY SHARE PARAGRAPHS (card 78496f0d, measured 2026-12-21 on the test shop): 23 of the 32 products
+   * whose page repeats a paragraph word for word got it from here, the short and the long text sharing whole paragraphs. Such a
+   * paragraph of the SHORT text is left out (the long one keeps it, so nothing is lost); the rest of the short text stays first.
+   */
+  const shortWithoutShared = withoutParagraphsIn(shortText ?? "", longContent);
+  if (!descriptionTextContent(shortWithoutShared))
+    return { description: longText, metadata };
+  return { description: `${shortWithoutShared}\n${longText}`, metadata };
+}
+
+/** A paragraph this long or longer is a repetition when the other text holds it; a shorter one ("Méretek:") may be a heading. */
+export const SHARED_PARAGRAPH_MIN_CHARS = 40;
+
+/**
+ * The paragraphs of an HTML text that another text already holds word for word, left out. A paragraph is what a `</p>`, `</div>`,
+ * `</h1-6>` or `<br>` closes; list items are kept whole (dropping one would leave an empty bullet). The tags of a dropped paragraph
+ * stay, so a wrapper opened in it still closes; an emptied `<p></p>` goes.
+ */
+export function withoutParagraphsIn(
+  html: string,
+  otherContent: string,
+): string {
+  const pieces = html.split(/(<\/(?:p|div|h[1-6])>|<br\s*\/?>)/i);
+  let out = "";
+  for (let i = 0; i < pieces.length; i += 2) {
+    const body = pieces[i] ?? "";
+    const closer = pieces[i + 1] ?? "";
+    const text = descriptionTextContent(body);
+    const shared =
+      text.length >= SHARED_PARAGRAPH_MIN_CHARS &&
+      !/<li[\s>]/i.test(body) &&
+      otherContent.includes(text);
+    // a dropped line's own <br> goes with it; a closing tag stays for the wrapper
+    const kept = /^<br/i.test(closer) ? "" : closer;
+    out += shared
+      ? `${(body.match(/<[^>]+>/g) ?? []).join("")}${kept}`
+      : body + closer;
+  }
+  return out.replace(/<p[^>]*>(?:\s|&nbsp;)*<\/p>/gi, "");
 }
