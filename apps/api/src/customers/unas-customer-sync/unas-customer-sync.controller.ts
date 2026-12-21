@@ -7,6 +7,7 @@ import { UnasCustomerSyncRunsQueryDto } from "./dto/unas-customer-sync-runs-quer
 import { UnasCustomerPointsScheduler } from "./unas-customer-points.scheduler.js";
 import { UnasCustomerSyncRepository } from "./unas-customer-sync.repository.js";
 import { UnasCustomerSyncService } from "./unas-customer-sync.service.js";
+import { assertUnasImportOn } from "../../imports/unas/unas-import-switch.js";
 
 @Controller("integrations/unas/customers")
 export class UnasCustomerSyncController {
@@ -20,6 +21,8 @@ export class UnasCustomerSyncController {
   @Post("sync")
   @RequirePermissions(PERMISSIONS.CUSTOMERS_MANAGE)
   async run() {
+    // the switch first: after the switchover the UNAS login itself may fail, and that error would hide the real reason (barracuda, #3615)
+    assertUnasImportOn();
     const token = await this.auth.getToken();
     return this.sync.runIncremental(token);
   }
@@ -31,6 +34,7 @@ export class UnasCustomerSyncController {
   @Post("points-sync")
   @RequirePermissions(PERMISSIONS.CUSTOMERS_MANAGE)
   runPoints() {
+    assertUnasImportOn();
     return this.points.runByHand();
   }
 

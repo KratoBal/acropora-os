@@ -10,6 +10,9 @@ import { unasStockSyncWorkerConfig } from "../../inventory/unas-stock-sync-outbo
 import { unasOrderDeletionReconciliationConfig } from "../../orders/unas-order-sync/unas-order-deletion-reconciliation.service.js";
 import { unasOrderSyncScheduleConfig } from "../../orders/unas-order-sync/unas-order-sync.scheduler.js";
 import { UnasOrderSyncService } from "../../orders/unas-order-sync/unas-order-sync.service.js";
+import { UnasOrderSyncController } from "../../orders/unas-order-sync/unas-order-sync.controller.js";
+import { UnasCustomerSyncController } from "../../customers/unas-customer-sync/unas-customer-sync.controller.js";
+import { UnasProductSyncController } from "./unas-product-sync.controller.js";
 import { UnasApplyService } from "./unas-apply.service.js";
 import { unasImportHealth } from "./unas-import-health.controller.js";
 import { UnasImportService } from "./unas-import.service.js";
@@ -199,6 +202,27 @@ describe("the manual entry points under UNAS_IMPORT=off", () => {
     });
     assert.equal(code, 1);
     assert.deepEqual(out, [`ERR ${UNAS_IMPORT_OFF_MESSAGE}\n`]);
+  });
+
+  it("the controllers refuse BEFORE the UNAS login: after the switchover that login may fail and hide the reason", async () => {
+    process.env.UNAS_IMPORT = "off";
+    const deps = {
+      auth: untouchable("auth"),
+      sync: untouchable("sync"),
+      points: untouchable("points"),
+    };
+    const orders = instance(UnasOrderSyncController, deps);
+    const products = instance(UnasProductSyncController, deps);
+    const customers = instance(UnasCustomerSyncController, deps);
+    const calls: [string, () => unknown][] = [
+      ["orders.run", () => orders.run()],
+      ["orders.refresh", () => orders.refresh("order-1")],
+      ["products.run", () => products.run({} as never)],
+      ["customers.run", () => customers.run()],
+      ["customers.runPoints", () => customers.runPoints()],
+    ];
+    for (const [name, call] of calls)
+      await assert.rejects(async () => call(), conflict, name);
   });
 
   it("control: with the switch on, the same entry point goes past the gate (it reaches its dependency)", async () => {

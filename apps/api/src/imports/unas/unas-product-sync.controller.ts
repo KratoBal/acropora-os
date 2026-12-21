@@ -9,6 +9,7 @@ import { UnasAuthService } from "./unas-auth.service.js";
 import { UnasProductSyncRepository } from "./unas-product-sync.repository.js";
 import { UnasProductSyncService } from "./unas-product-sync.service.js";
 import { UnasWebshopSellableReconciler } from "./unas-webshop-sellable-reconcile.js";
+import { assertUnasImportOn } from "./unas-import-switch.js";
 
 @Controller("integrations/unas/products")
 export class UnasProductSyncController {
@@ -41,6 +42,8 @@ export class UnasProductSyncController {
   @Post("sync")
   @RequirePermissions(PERMISSIONS.PRODUCTS_MANAGE)
   async run(@Query() query: UnasProductSyncQueryDto) {
+    // the switch first: after the switchover the UNAS login itself may fail, and that error would hide the real reason (barracuda, #3615)
+    assertUnasImportOn();
     const token = await this.auth.getToken();
     return this.sync.runIncremental(token, undefined, undefined, query.full);
   }
