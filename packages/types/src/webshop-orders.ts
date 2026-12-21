@@ -389,7 +389,8 @@ export interface WebshopOrderHistoryEntry {
 }
 
 export interface WebshopOrderMailState {
-  status: "sent" | "failed" | "pending";
+  /** `collected`: a collecting test shop kept the mail, it reached nobody (task teszt-levelgyujto-commerce). */
+  status: "sent" | "failed" | "pending" | "collected";
   at: string;
   /** Hányszor küldték újra (az első küldésen felül). */
   resent: number;

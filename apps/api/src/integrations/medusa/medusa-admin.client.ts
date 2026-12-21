@@ -979,7 +979,7 @@ export interface MedusaOrderBusinessStatus {
     created_at: string;
     /** A sor levele (commerce #479); `null`: nem ment, vagy a levélküldés ki van kapcsolva. */
     notification?: {
-      status: "sent" | "failed" | "pending";
+      status: "sent" | "failed" | "pending" | "collected";
       at: string;
       template: string;
       resent: number;

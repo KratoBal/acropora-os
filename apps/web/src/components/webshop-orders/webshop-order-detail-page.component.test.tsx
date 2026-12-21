@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   WebshopOrderDetailPage,
+  mailStateOf,
   methodChangeText,
 } from "./webshop-order-detail-page";
 
@@ -848,6 +849,42 @@ describe("WebshopOrderDetailPage", () => {
       "stocking",
       false,
     );
+  });
+
+  it("a collected test mail says it reached nobody; a state the page does not know shows as pending, the page does not break", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      history: [
+        {
+          at: "2026-12-18T12:05:00.000Z",
+          text: "Rendelés létrejött · Feldolgozásra vár",
+          mail: {
+            status: "collected" as const,
+            at: "2026-12-18T12:05:42.000Z",
+            resent: 0,
+          },
+        },
+        {
+          at: "2026-12-18T12:06:00.000Z",
+          text: "Feldolgozásra vár → Visszaigazolva",
+          // a newer commerce than this page
+          mail: {
+            status: "valami-uj" as never,
+            at: "2026-12-18T12:06:02.000Z",
+            resent: 0,
+          },
+        },
+      ],
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Előzmények" });
+    expect(
+      within(card).getByText(
+        /^Értesítő a teszt-gyűjtőbe került, senkinek nem ment ki · /,
+      ),
+    ).toBeTruthy();
+    expect(within(card).getByText(/^Értesítő küldés alatt · /)).toBeTruthy();
+    expect(mailStateOf("collected").label).toContain("teszt-gyűjtőbe");
   });
 
   it("the history shows each row's mail, and the latest one can be resent", async () => {
