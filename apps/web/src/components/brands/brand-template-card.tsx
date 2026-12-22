@@ -237,13 +237,14 @@ export function BrandTemplateCard({
                 <p className="text-xs text-dusk-500">
                   Azt állítja, a kép melyik részét hagyja meg a hero, ha
                   vízszintesen le kell vágnia (0: a kép bal széle, 50: közép,
-                  100: jobb széle). Csak ott hat, ahol a kép szélesebbre nő a
-                  keretnél: telefonon, ha nincs külön telefonos kép, és keskeny
-                  ablaknál. Az asztali nézeten a 16:9-es gyártói banner a keret
-                  szélességéhez illeszkedik, ott vízszintesen nincs mit levágni,
-                  ezért a fókusz nem mozdít semmit (mérve). Telefonos képpel a
-                  fókusz csak 820 pixel felett hat. A beállítás a kép címének
-                  végére kerül (#fokusz-70), a kép fájlja érintetlen.
+                  100: jobb széle). Csak ott hat, ahol a kép szélesebb arányú a
+                  keretnél: telefonon és keskeny ablaknál, ha nincs külön
+                  telefonos kép. Az asztali nézeten a 16:9-es gyártói banner a
+                  keret szélességéhez illeszkedik, ott vízszintesen nincs mit
+                  levágni, ezért a fókusz nem mozdít semmit. Ha van külön
+                  telefonos kép, azt a fókusz nem mozdítja, így 16:9-es
+                  bannernél gyakorlatilag nincs hatása. A beállítás a kép
+                  címének végére kerül (#fokusz-70), a kép fájlja érintetlen.
                 </p>
               </div>
             </div>
