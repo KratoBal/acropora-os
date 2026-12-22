@@ -13,6 +13,8 @@ import {
 import {
   WEBSHOP_MAIL_KEYS,
   parseWebshopMailFacts,
+  WEBSHOP_LEGAL_TEST_VERSION,
+  WEBSHOP_LEGAL_VERSIONS,
   webshopLegalSendRefusal,
   webshopMailKey,
 } from "@acropora/types";
@@ -93,10 +95,16 @@ export class WebshopMailController {
       parsed.facts.template === "order-placed"
         ? ((await this.legal?.texts()) ?? {})
         : {};
+    const legalVersions =
+      parsed.facts.template === "order-placed"
+        ? ((await this.legal?.versionLabels()) ?? {})
+        : {};
     if (parsed.facts.template === "order-placed") {
       const refusal = webshopLegalSendRefusal(
         parsed.facts.legal_version,
         legalTexts,
+        undefined,
+        legalVersions,
       );
       if (refusal) {
         this.logger.warn(
@@ -152,8 +160,23 @@ export class WebshopMailController {
     /* every webshop key has a default; a missing one is a code error, a 500 */
     if (!template) throw new Error(`No default template for ${key}`);
 
-    const mail = renderWebshopMail(template, facts, legalTexts);
+    const mail = renderWebshopMail(template, facts, legalTexts, legalVersions);
     if (!mail.ok) throw new UnprocessableEntityException(mail.reason);
+    /*
+      A LIVE CONFIRMATION IS GOING OUT WITH THIS VERSION: it is locked from now on (acrobot 77794, 2026-12-22). The stamp is written BEFORE the mail is handed back,
+      under the version's row lock a text save takes too, so a save cannot slip in between. If the stamp cannot be written this throws (a 5xx: the shop retries), because
+      sending without it would leave a version that has gone out and is still editable. The test shop's version is never locked (it sends all day with marked placeholders).
+    */
+    if (parsed.facts.template === "order-placed") {
+      const sent = parsed.facts.legal_version?.trim();
+      if (sent && sent !== WEBSHOP_LEGAL_TEST_VERSION)
+        await this.legal?.markUsed(
+          sent,
+          legalVersions[sent]?.label ??
+            WEBSHOP_LEGAL_VERSIONS[sent]?.label ??
+            sent,
+        );
+    }
     return {
       subject: mail.subject,
       html: mail.html,

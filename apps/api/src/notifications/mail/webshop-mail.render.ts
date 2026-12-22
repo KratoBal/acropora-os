@@ -11,6 +11,7 @@ import {
 import {
   renderWebshopMail as render,
   type WebshopLegalTexts,
+  type WebshopLegalVersions,
   type WebshopMailFacts,
   type WebshopMailRender,
   type WebshopRenderSteps,
@@ -28,6 +29,7 @@ export function renderWebshopMail(
   template: WebshopTemplateText,
   facts: WebshopMailFacts,
   legalTexts: WebshopLegalTexts = {},
+  legalVersions: WebshopLegalVersions = {},
 ): WebshopMailRender {
-  return render(template, facts, webshopMailSteps, legalTexts);
+  return render(template, facts, webshopMailSteps, legalTexts, legalVersions);
 }

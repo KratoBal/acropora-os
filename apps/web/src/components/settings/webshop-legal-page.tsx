@@ -6,6 +6,7 @@ import {
   PilotBadge,
   PilotButton,
   PilotCard,
+  PilotInput,
   PilotThemeRoot,
   Skeleton,
   Textarea,
@@ -45,6 +46,10 @@ export function WebshopLegalPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  /** The version whose "Új verzió ebből" form is open, and its two fields. */
+  const [copyOf, setCopyOf] = useState<string | null>(null);
+  const [newId, setNewId] = useState("");
+  const [newLabel, setNewLabel] = useState("");
 
   /** A mentett állapot a szerkesztők kezdőértéke; a még el nem mentett szöveg (`drafts`) nem veszik el egy újratöltésnél. */
   const apply = useCallback((overview: WebshopLegalOverview) => {
@@ -88,6 +93,43 @@ export function WebshopLegalPage() {
       );
     } catch (cause) {
       setError(message(cause, "A mentés nem sikerült."));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const createVersion = async (from: string) => {
+    setBusy(`new|${from}`);
+    setError(null);
+    setSaved(null);
+    try {
+      apply(
+        await webshopLegalApi.createVersion(token, {
+          id: newId.trim(),
+          label: newLabel.trim(),
+          copyFrom: from,
+        }),
+      );
+      setSaved(`Új verzió: ${newId.trim()} (a(z) ${from} szövegével indul).`);
+      setCopyOf(null);
+      setNewId("");
+      setNewLabel("");
+    } catch (cause) {
+      setError(message(cause, "Az új verzió létrehozása nem sikerült."));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const makeActive = async (version: string, label: string) => {
+    setBusy(`active|${version}`);
+    setError(null);
+    setSaved(null);
+    try {
+      apply(await webshopLegalApi.activate(token, version));
+      setSaved(`${label}: ez az aktív verzió, a kassza ezt rögzíti.`);
+    } catch (cause) {
+      setError(message(cause, "Az aktiválás nem sikerült."));
     } finally {
       setBusy(null);
     }
@@ -145,7 +187,107 @@ export function WebshopLegalPage() {
                         ? "Helyőrzővel megy (teszt)"
                         : `Hiányzik: ${version.missing.join(", ")}`}
                   </PilotBadge>
+                  {version.active ? (
+                    <PilotBadge variant="teal">
+                      Aktív: a kassza ezt rögzíti
+                    </PilotBadge>
+                  ) : null}
+                  {version.locked ? (
+                    <PilotBadge variant="blue">
+                      Zárolva:{" "}
+                      {version.firstUsedAt
+                        ? new Date(version.firstUsedAt).toLocaleDateString(
+                            "hu-HU",
+                          )
+                        : ""}{" "}
+                      óta ment ki vele levél
+                    </PilotBadge>
+                  ) : null}
                 </div>
+                {version.locked ? (
+                  <p className="text-xs text-pilot-grey-500">
+                    Ezzel a verzióval már ment ki visszaigazoló, ezért a szövege
+                    nem módosítható: hozz létre belőle új verziót, és azt
+                    szerkeszd.
+                  </p>
+                ) : null}
+                {!version.testShop ? (
+                  <div className="flex flex-wrap items-center gap-3">
+                    {!version.active ? (
+                      <PilotButton
+                        type="button"
+                        disabled={!version.complete || busy !== null}
+                        aria-label={`${version.label}: aktívvá tétel`}
+                        onClick={() =>
+                          void makeActive(version.version, version.label)
+                        }
+                      >
+                        Aktívvá teszem
+                      </PilotButton>
+                    ) : null}
+                    <PilotButton
+                      type="button"
+                      disabled={busy !== null}
+                      aria-label={`${version.label}: új verzió ebből`}
+                      onClick={() => {
+                        setCopyOf(
+                          copyOf === version.version ? null : version.version,
+                        );
+                        setNewId("");
+                        setNewLabel("");
+                      }}
+                    >
+                      Új verzió ebből
+                    </PilotButton>
+                    {!version.active && !version.complete ? (
+                      <span className="text-xs text-pilot-grey-500">
+                        Aktívvá csak kész verzió tehető.
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+                {copyOf === version.version ? (
+                  <div className="grid max-w-xl gap-3 rounded-lg bg-pilot-grey-50 p-4">
+                    <label
+                      htmlFor={`new-id-${version.version}`}
+                      className="text-sm font-medium text-pilot-grey-900"
+                    >
+                      Az új verzió azonosítója
+                    </label>
+                    <PilotInput
+                      id={`new-id-${version.version}`}
+                      value={newId}
+                      onChange={setNewId}
+                    />
+                    <p className="text-xs text-pilot-grey-500">
+                      Kisbetű, szám és kötőjel (3-63 karakter): ezt rögzíti a
+                      kassza a rendelésen, később nem változtatható.
+                    </p>
+                    <label
+                      htmlFor={`new-label-${version.version}`}
+                      className="text-sm font-medium text-pilot-grey-900"
+                    >
+                      Megnevezése
+                    </label>
+                    <PilotInput
+                      id={`new-label-${version.version}`}
+                      value={newLabel}
+                      onChange={setNewLabel}
+                    />
+                    <div>
+                      <PilotButton
+                        type="button"
+                        disabled={
+                          busy !== null || !newId.trim() || !newLabel.trim()
+                        }
+                        aria-label={`${version.label}: új verzió létrehozása`}
+                        onClick={() => void createVersion(version.version)}
+                      >
+                        Létrehozás
+                      </PilotButton>
+                    </div>
+                  </div>
+                ) : null}
                 {version.testShop ? (
                   <p className="text-xs text-pilot-grey-500">
                     A teszt kirakat verziója: a levele a megjelölt helyőrzővel
@@ -181,6 +323,7 @@ export function WebshopLegalPage() {
                         id={`legal-${id}`}
                         aria-label={`${version.label}: ${block.title}`}
                         className="min-h-40"
+                        readOnly={version.locked}
                         value={value}
                         onChange={(event) =>
                           setDrafts((all) => ({
@@ -192,7 +335,7 @@ export function WebshopLegalPage() {
                       <div className="flex flex-wrap items-center gap-3">
                         <PilotButton
                           type="button"
-                          disabled={!dirty || busy !== null}
+                          disabled={!dirty || busy !== null || version.locked}
                           aria-label={`${version.label}: ${block.title}, mentés`}
                           onClick={() =>
                             void save(version.version, block.id, block.title)

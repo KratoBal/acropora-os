@@ -110,6 +110,33 @@ export const WEBSHOP_LEGAL_VERSIONS: Readonly<
 };
 
 /**
+ * THE VERSIONS THE OS STORES BESIDE THE CODE'S THREE (acrobot 77794 / 77796, 2026-12-22): a legal text a confirmation has gone out with is LOCKED, and a change is a NEW
+ * version, which the OS creates (a stored id and label) and the checkout then records. The functions below take those stored ids as a last parameter (`versions`);
+ * without it only the three of `WEBSHOP_LEGAL_VERSIONS` are known, as before. A stored version has the same four blocks as any other, empty until saved.
+ */
+export type WebshopLegalVersions = Readonly<
+  Record<string, { readonly label: string }>
+>;
+
+/** A version the OS knows: one of the code's three, or one it stores. Own properties only (`__proto__` is no version). */
+const knownVersion = (
+  key: string,
+  versions: WebshopLegalVersions = {},
+): WebshopLegalVersion | undefined => {
+  if (Object.prototype.hasOwnProperty.call(WEBSHOP_LEGAL_VERSIONS, key))
+    return WEBSHOP_LEGAL_VERSIONS[key];
+  if (Object.prototype.hasOwnProperty.call(versions, key))
+    return { label: versions[key]!.label, blocks: blocksOfVersion() };
+  return undefined;
+};
+
+/** Whether the OS knows this version (code or stored). */
+export const webshopLegalVersionKnown = (
+  key: string,
+  versions: WebshopLegalVersions = {},
+): boolean => knownVersion(key, versions) !== undefined;
+
+/**
  * THE TEXTS THE OS SETTINGS HOLD: version, then block id, then the text (paragraphs separated by a blank line). Plain text: the mail
  * escapes it and makes the paragraphs, so a saved text cannot carry markup into a customer's mail.
  */
@@ -150,8 +177,9 @@ export const webshopLegalHasOpenMark = (
 export function webshopLegalBlocks(
   version: string,
   stored: WebshopLegalTexts = {},
+  versions: WebshopLegalVersions = {},
 ): readonly WebshopLegalBlock[] {
-  const known = WEBSHOP_LEGAL_VERSIONS[version];
+  const known = knownVersion(version, versions);
   if (!known) return [];
   const own = Object.prototype.hasOwnProperty.call(stored, version)
     ? stored[version]
@@ -199,16 +227,17 @@ export type WebshopLegalPart =
 export function webshopLegalPart(
   version: string | null | undefined,
   stored: WebshopLegalTexts = {},
+  versions: WebshopLegalVersions = {},
 ): WebshopLegalPart | null {
   const key = version?.trim();
   if (!key) return null;
-  const known = WEBSHOP_LEGAL_VERSIONS[key];
+  const known = knownVersion(key, versions);
   if (!known)
     return {
       ok: false,
       reason: `A rendelés jogi tájékoztatójának verziója (${key}) ismeretlen, ezért a visszaigazoló nem küldhető el: a vevő más szöveget kapna, mint amit elfogadott.`,
     };
-  const blocks = webshopLegalBlocks(key, stored);
+  const blocks = webshopLegalBlocks(key, stored, versions);
 
   const blockHtml = blocks.map((block) => {
     const body = block.placeholder
@@ -266,10 +295,11 @@ const missingCompanyLines = (): readonly string[] =>
 export function webshopLegalMissing(
   version: string,
   stored: WebshopLegalTexts = {},
+  versions: WebshopLegalVersions = {},
 ): readonly string[] {
-  if (!WEBSHOP_LEGAL_VERSIONS[version]) return [];
+  if (!knownVersion(version, versions)) return [];
   return [
-    ...missingBlocks(webshopLegalBlocks(version, stored)),
+    ...missingBlocks(webshopLegalBlocks(version, stored, versions)),
     ...missingCompanyLines(),
   ];
 }
@@ -281,9 +311,10 @@ export function webshopLegalMissing(
 export function webshopLegalIsComplete(
   version: string,
   stored: WebshopLegalTexts = {},
+  versions: WebshopLegalVersions = {},
 ): boolean {
-  if (!WEBSHOP_LEGAL_VERSIONS[version]) return false;
-  return webshopLegalMissing(version, stored).length === 0;
+  if (!knownVersion(version, versions)) return false;
+  return webshopLegalMissing(version, stored, versions).length === 0;
 }
 
 /** The version the TEST shop records (commerce `LEGAL_TEST_MODE_VERSION`). */
@@ -319,13 +350,14 @@ export function webshopLegalSendRefusal(
   version: string | null | undefined,
   stored: WebshopLegalTexts = {},
   isComplete: (version: string) => boolean = (v) =>
-    webshopLegalIsComplete(v, stored),
+    webshopLegalIsComplete(v, stored, versions),
+  versions: WebshopLegalVersions = {},
 ): string | null {
   const key = version?.trim();
   if (!key || key === WEBSHOP_LEGAL_TEST_VERSION) return null;
-  const known = WEBSHOP_LEGAL_VERSIONS[key];
+  const known = knownVersion(key, versions);
   if (!known || isComplete(key)) return null;
-  const missing = webshopLegalMissing(key, stored);
+  const missing = webshopLegalMissing(key, stored, versions);
   return `A rendelés jogi tájékoztatójában (${key}) még helyőrző áll, ezért a visszaigazoló nem küldhető el. Hiányzik: ${missing.join(", ")}. A Beállítások / Webshop jogi szövegek lapon a szövegek mentése után a levél újra sorba tehető.`;
 }
 
@@ -345,6 +377,14 @@ export interface WebshopLegalBlockView {
 export interface WebshopLegalVersionView {
   readonly version: string;
   readonly label: string;
+  /** The version the live checkout records now (the OS holds it; the commerce reads it). At most one; never the test shop's. */
+  readonly active: boolean;
+  /** A confirmation has gone out with this version: its texts cannot change, a change is a new version. */
+  readonly locked: boolean;
+  /** When the first live confirmation was rendered with it (ISO), or null while it is free to edit. */
+  readonly firstUsedAt: string | null;
+  /** One of the code's three (never deleted, its label fixed) as against one an editor created. */
+  readonly builtIn: boolean;
   /** The test shop's version: its mail keeps going with the marked placeholders, so a gap here holds nothing. */
   readonly testShop: boolean;
   /** Every block has a text and the company lines have no gap: a live confirmation of this version goes out. */

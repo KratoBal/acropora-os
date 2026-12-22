@@ -7,6 +7,7 @@ import {
 import {
   WEBSHOP_MAIL_SAMPLE_FACTS,
   type WebshopLegalTexts,
+  type WebshopLegalVersions,
 } from "@acropora/types";
 
 import type { TicketMailRepository } from "../../notifications/mail/ticket-mail.repository.js";
@@ -16,14 +17,24 @@ import { WebshopMailController } from "./webshop-mail.controller.js";
 const controller = (
   stored: { subject: string; body: string; bodyHtml: string | null } | null,
   asked: string[] = [],
-  legal?: { texts: () => Promise<WebshopLegalTexts> },
+  legal?: {
+    texts: () => Promise<WebshopLegalTexts>;
+    versionLabels?: () => Promise<WebshopLegalVersions>;
+    markUsed?: (id: string, label: string) => Promise<void>;
+  },
 ) =>
   new WebshopMailController(
     {
       template: async (id: string) => (asked.push(id), stored),
     } as unknown as TicketMailRepository,
     undefined,
-    legal as unknown as WebshopLegalRepository,
+    legal
+      ? ({
+          versionLabels: async () => ({}),
+          markUsed: async () => undefined,
+          ...legal,
+        } as unknown as WebshopLegalRepository)
+      : undefined,
   );
 
 const request = (template: string, extra: Record<string, unknown> = {}) => ({
@@ -407,5 +418,97 @@ describe("WebshopMailController.render: the saved legal texts", () => {
     assert.equal(reads, 0);
     await controller(null, [], legal).render(placed(live));
     assert.equal(reads, 1);
+  });
+});
+
+/*
+  THE LOCK'S STAMP AND THE STORED VERSIONS (acrobot 77794, 77796). What turns these red: a live confirmation rendered without stamping its version as used (it would stay
+  editable after going out); the stamp written for the test shop's version, for a held (422) mail, for an unknown version, or for a mail that is no confirmation; a stamp
+  failure that still hands the mail back (the version would have gone out unlocked); a stored version (one an editor created) unknown to the renderer; the stored version's
+  label not reaching the stamp.
+*/
+describe("WebshopMailController.render: the version's first use", () => {
+  const live = "fogyasztobarat-JPNFMVH0";
+  const texts = (version: string): WebshopLegalTexts => ({
+    [version]: Object.fromEntries(
+      [
+        "aszf",
+        "elallasi-tajekoztato",
+        "elallasi-nyilatkozat",
+        "adatkezeles",
+      ].map((b) => [b, `A(z) ${b} szövege.`]),
+    ),
+  });
+  const placed = (version: string) => {
+    const asked = request("order-placed");
+    asked.facts.legal_version = version;
+    return asked;
+  };
+  const recorder = (
+    t: WebshopLegalTexts,
+    versions: WebshopLegalVersions = {},
+  ) => {
+    const used: [string, string][] = [];
+    return {
+      used,
+      legal: {
+        texts: async () => t,
+        versionLabels: async () => versions,
+        markUsed: async (id: string, label: string) => {
+          used.push([id, label]);
+        },
+      },
+    };
+  };
+
+  it("stamps the version as used when a live confirmation goes out, with the code's label", async () => {
+    const { used, legal } = recorder(texts(live));
+    await controller(null, [], legal).render(placed(live));
+    assert.deepEqual(used, [[live, "a Fogyasztóbarát dokumentumai"]]);
+  });
+
+  it("a version an editor created is known, renders its saved texts and is stamped with its own label", async () => {
+    const mine = "fogyasztobarat-jpnfmvh0-r2";
+    const { used, legal } = recorder(texts(mine), {
+      [mine]: { label: "Tavaszi módosítás" },
+    });
+    const mail = await controller(null, [], legal).render(placed(mine));
+    assert.match(mail.text, /A\(z\) aszf szövege\./);
+    assert.deepEqual(used, [[mine, "Tavaszi módosítás"]]);
+    // without the stored version the same id is unknown: a 422
+    await assert.rejects(
+      controller(null, [], { texts: async () => texts(mine) }).render(
+        placed(mine),
+      ),
+      UnprocessableEntityException,
+    );
+  });
+
+  it("no stamp for the test shop's version, a held mail, an unknown version or a mail that is no confirmation", async () => {
+    const { used, legal } = recorder(texts(live));
+    await controller(null, [], legal).render(placed("teszt-mod"));
+    await assert.rejects(
+      controller(null, [], legal).render(placed("unas-shop-2026-09-29")),
+      UnprocessableEntityException,
+    ); // its texts are not saved: held
+    await assert.rejects(
+      controller(null, [], legal).render(placed("regi-bolt-2020")),
+      UnprocessableEntityException,
+    );
+    await controller(null, [], legal).render(request("order-shipped"));
+    assert.deepEqual(used, []);
+  });
+
+  it("a failed stamp fails the render: the mail is not handed back, so no version goes out unlocked", async () => {
+    const legal = {
+      texts: async () => texts(live),
+      markUsed: async () => {
+        throw new Error("db down");
+      },
+    };
+    await assert.rejects(
+      controller(null, [], legal).render(placed(live)),
+      /db down/,
+    );
   });
 });

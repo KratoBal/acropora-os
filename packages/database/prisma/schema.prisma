@@ -1179,6 +1179,7 @@ model User {
   supplier                            Supplier?                           @relation("SupplierPortalUser", fields: [supplierId], references: [id], onDelete: Restrict)
   ticketMailTemplates                 TicketMailTemplate[]                @relation("TicketMailTemplateUpdatedBy")
   webshopLegalTexts                   WebshopLegalText[]                  @relation("WebshopLegalTextUpdatedBy")
+  webshopLegalVersions                WebshopLegalVersion[]               @relation("WebshopLegalVersionCreatedBy")
   mailImages                          MailImage[]                         @relation("MailImageUploadedBy")
   invoicesCreated                     Invoice[]                           @relation("InvoiceCreatedBy")
   invoicesIssued                      Invoice[]                           @relation("InvoiceIssuedBy")
@@ -9752,6 +9753,31 @@ model TicketMailDelivery {
 /// jogi verzio (a vevo a kasszan ezt fogadta el: `legal_version`) egy dokumentumanak szovege. A kodban allo alapertelmezes a megjelolt
 /// helyorzo; amig egy verzio barmelyik blokkjanak nincs szovege, az ELES verzioju visszaigazolo NEM megy ki (`webshopLegalSendRefusal`).
 /// Az atallas napja ezert egy mentes, nem kodkiadas. Egy sor csak a mentesig ures: az uresre mentett szoveg a sort torli.
+/// A JOGI VERZIOK (acrobot 77794 / 77796, 2026-12-22): a vevo a kasszan egy VERZIOT fogad el (`legal_version`), es a visszaigazolo ennek a verzionak a szoveget viszi.
+/// Egy verzio, amellyel mar kiment ELES visszaigazolo (`firstUsedAt`), ZAROLT: a szovege nem valtozhat, a valtozas uj verzio. Az OS tartja, melyik az AKTIV
+/// (amelyiket a kassza ma rogzit); a kassza onnan olvassa, tehat egy uj verzio aktivalasa egy mentes, nem telepites. A kodban allo harom verzio
+/// (`WEBSHOP_LEGAL_VERSIONS`) a migracioval kerul ide; az uj verziot az OS szerkesztoje hozza letre.
+model WebshopLegalVersion {
+  /// A kassza altal rogzitett azonosito (`unas-shop-2026-09-29`, `fogyasztobarat-<bolt>`, `teszt-mod`, vagy egy uj).
+  id String @id
+
+  label String
+
+  /// Az a verzio, amelyet a kassza MOST rogzit. Legfeljebb egy; a teszt verzio sosem (a kodban allitja: egy tranzakcioban).
+  active Boolean @default(false)
+
+  /// Az elso ELES (nem teszt) visszaigazolo renderelese: innen zarolt. A render-vegpont allitja be, a sort zarolva.
+  firstUsedAt DateTime?
+
+  createdByUserId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  createdBy User? @relation("WebshopLegalVersionCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([createdByUserId])
+}
+
 model WebshopLegalText {
   id String @id @default(cuid())
 

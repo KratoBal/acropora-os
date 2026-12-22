@@ -5,6 +5,7 @@ import { ServiceTokenRepository } from "../../tasks/service-token.repository.js"
 import { WebshopLegalRepository } from "../../webshop-legal/webshop-legal.repository.js";
 import { WebshopCustomerDeletedController } from "./webshop-customer-deleted.controller.js";
 import { WebshopCustomerDeletedRepository } from "./webshop-customer-deleted.repository.js";
+import { WebshopLegalActiveController } from "./webshop-legal-active.controller.js";
 import { WebshopMailController } from "./webshop-mail.controller.js";
 import { WebshopMailGuard } from "./webshop-mail.guard.js";
 
@@ -14,7 +15,11 @@ import { WebshopMailGuard } from "./webshop-mail.guard.js";
  * notifications module but the template table.
  */
 @Module({
-  controllers: [WebshopMailController, WebshopCustomerDeletedController],
+  controllers: [
+    WebshopMailController,
+    WebshopLegalActiveController,
+    WebshopCustomerDeletedController,
+  ],
   providers: [
     WebshopMailGuard,
     ServiceTokenRepository,

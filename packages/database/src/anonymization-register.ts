@@ -1709,6 +1709,11 @@ export const ANONYMIZATION_REGISTER: Readonly<
     blockId: "identifier",
     text: "ownCompany",
   },
+  // the legal versions the checkout can record (the company's own, no customer data)
+  WebshopLegalVersion: {
+    id: "identifier",
+    label: "ownCompany",
+  },
   // a test mail kept instead of sent (task teszt-levelgyujto-os): the addresses, the subject and the bodies may carry customer data
   TestMailCapture: {
     fromAddress: "email",

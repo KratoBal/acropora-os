@@ -14,7 +14,9 @@ import {
   webshopLegalParagraphs,
   webshopLegalPart,
   webshopLegalSendRefusal,
+  webshopLegalVersionKnown,
   type WebshopLegalTexts,
+  type WebshopLegalVersions,
 } from "./webshop-legal.js";
 import { parseWebshopMailFacts } from "./webshop-mail.js";
 
@@ -353,6 +355,90 @@ describe("a saved text that still carries an open mark", () => {
     }
     assert.equal(webshopLegalHasOpenMark(null), false);
     assert.equal(webshopLegalHasOpenMark(undefined), false);
+  });
+});
+
+/*
+  THE VERSIONS THE OS STORES (acrobot 77794 / 77796, 2026-12-22): a version an editor created is known to every legal function once it is passed as `versions`. What turns
+  these red: a stored version unknown (its mails refused) or the three code versions needing it; an object property name ("constructor", "__proto__", "toString") taken for a
+  version; a stored version's label not reaching the mail; a stored version complete without its own four texts; a stored label overriding a code version's.
+*/
+describe("stored legal versions", () => {
+  const mine = "fogyasztobarat-jpnfmvh0-r2";
+  const versions: WebshopLegalVersions = {
+    [mine]: { label: "Tavaszi módosítás" },
+  };
+
+  it("is known only when passed, the code's three always, and an object property name never", () => {
+    assert.equal(webshopLegalVersionKnown(mine), false);
+    assert.equal(webshopLegalVersionKnown(mine, versions), true);
+    for (const v of Object.keys(WEBSHOP_LEGAL_VERSIONS))
+      assert.equal(webshopLegalVersionKnown(v), true, v);
+    for (const bad of [
+      "constructor",
+      "__proto__",
+      "toString",
+      "hasOwnProperty",
+      "valueOf",
+    ]) {
+      assert.equal(webshopLegalVersionKnown(bad), false, bad);
+      assert.equal(webshopLegalVersionKnown(bad, versions), false, bad);
+      assert.equal(webshopLegalIsComplete(bad, {}, versions), false, bad);
+      assert.deepEqual(webshopLegalBlocks(bad, {}, versions), [], bad);
+    }
+  });
+
+  it("the part carries its label and saved texts; without being passed the version is a refusal", () => {
+    const part = webshopLegalPart(mine, TEXTS([mine]), versions);
+    assert.ok(part && part.ok);
+    assert.match(part.html, /Tavaszi módosítás/);
+    assert.match(part.text, /A\(z\) aszf első bekezdése\./);
+    assert.doesNotMatch(part.text, /\[HELYŐRZŐ\]/);
+    const refused = webshopLegalPart(mine, TEXTS([mine]));
+    assert.ok(refused && !refused.ok);
+    assert.match(refused.reason, /ismeretlen/);
+  });
+
+  it("is complete only with its own four texts, and the send gate follows", () => {
+    assert.equal(webshopLegalIsComplete(mine, TEXTS([mine]), versions), true);
+    assert.equal(
+      webshopLegalIsComplete(
+        mine,
+        TEXTS(["fogyasztobarat-JPNFMVH0"]),
+        versions,
+      ),
+      false,
+    );
+    assert.equal(
+      webshopLegalIsComplete(mine, TEXTS([mine], ["aszf"]), versions),
+      false,
+    );
+    assert.equal(
+      webshopLegalSendRefusal(mine, TEXTS([mine]), undefined, versions),
+      null,
+    );
+    const refusal = webshopLegalSendRefusal(
+      mine,
+      TEXTS([mine], ["aszf", "adatkezeles"]),
+      undefined,
+      versions,
+    );
+    assert.ok(refusal);
+    assert.match(refusal, /Tájékoztató az elállási jogról/);
+    assert.deepEqual(webshopLegalMissing(mine, {}, versions).length, 4);
+    // not passed: the gate leaves an unknown version to the renderer, as before
+    assert.equal(webshopLegalSendRefusal(mine, TEXTS([mine])), null);
+  });
+
+  it("a code version keeps its own label whatever a stored row says", () => {
+    const part = webshopLegalPart(
+      "teszt-mod",
+      {},
+      { "teszt-mod": { label: "ÁTÍRT CÍMKE" } },
+    );
+    assert.ok(part && part.ok);
+    assert.doesNotMatch(part.html, /ÁTÍRT CÍMKE/);
+    assert.match(part.html, /teszt kirakat/);
   });
 });
 
