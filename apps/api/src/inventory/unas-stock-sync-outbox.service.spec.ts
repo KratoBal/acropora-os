@@ -323,7 +323,9 @@ describe("a stock count the old shop does not get", () => {
       assert.equal(setStockCalls.length, 0);
       assert.equal(summary.succeeded, 0);
       assert.ok(
-        JSON.stringify(calls).includes("STOCK_COUNT_LINE_WITHOUT_SIGN"),
+        JSON.stringify(calls, (_key, value: unknown) =>
+          typeof value === "bigint" ? value.toString() : value,
+        ).includes("STOCK_COUNT_LINE_WITHOUT_SIGN"),
       );
     });
   });

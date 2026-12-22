@@ -471,9 +471,17 @@ describe(
           else delete process.env[NEW_SHOP_ONLY_FROM];
 
           const old = await product(newShopOnly ? "REGI" : "REGIKI", 10);
-          await prisma.product.updateMany({
-            where: { variants: { some: { id: old.id } } },
-            data: { catalogAuthority: "UNAS" },
+          // an imported UNAS product: a count takes it only with its (non-package) snapshot
+          const { productId } = await prisma.productVariant.findUniqueOrThrow({
+            where: { id: old.id },
+            select: { productId: true },
+          });
+          await prisma.product.update({
+            where: { id: productId },
+            data: {
+              catalogAuthority: "UNAS",
+              unasSnapshot: { create: { rawPayload: {} } },
+            },
           });
           const id = await countedCount({ [old.sku]: 7 });
           await service.applyCorrection(id, userId);

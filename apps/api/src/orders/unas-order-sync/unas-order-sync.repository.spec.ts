@@ -88,9 +88,6 @@ class FakeDb implements UnasOrderSyncDatabase {
     variantId: string;
     signedQuantity: Prisma.Decimal;
   }> = [];
-  stockMovementLine = {
-    findMany: async (_args: unknown) => this.heldCountLines,
-  };
   orders: FakeOrder[] = [];
   externalReferences: ExternalReferenceRow[] = [];
   movements: FakeMovement[] = [];
@@ -470,6 +467,7 @@ class FakeDb implements UnasOrderSyncDatabase {
   };
 
   stockMovementLine = {
+    findMany: async (_args: unknown) => this.heldCountLines,
     create: async (args: any) => {
       const movement = this.movements.find(
         (movement_) => movement_.id === args.data.movementId,
