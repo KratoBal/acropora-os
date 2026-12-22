@@ -481,6 +481,17 @@ describe("Brand management UI", () => {
     api.update.mockResolvedValue({ ...brand });
     render(<BrandEditorPage brandId="b1" />);
     await screen.findByText("Márkaoldal sablon");
+    // A SÚGÓ A MÉRT VISELKEDÉST MONDJA (acrobot 77984): nem ígéri, hogy az asztali nézeten eltol, mert a 16:9-es banner ott a keret szélességéhez illeszkedik (a kirakaton mérve a
+    // vízszintes pozíció 0, 50 és 100 között azonos képet ad), és megmondja, hol hat: telefonon és keskeny ablaknál, telefonos kép nélkül. Telefonos képpel 16:9-nél csak egy keskeny sávban vágna, ezért nem ígér hatást
+    const sugo =
+      screen.getByText(/Azt állítja, a kép melyik részét/).textContent ?? "";
+    expect(sugo).toMatch(/nem mozdít\s+semmit/);
+    expect(sugo).toMatch(
+      /telefonon\s+és keskeny ablaknál, ha nincs\s+külön telefonos kép/,
+    );
+    expect(sugo).toMatch(/16:9-es bannernél gyakorlatilag nincs\s+hatása/);
+    expect(sugo).not.toMatch(/820/);
+    expect(sugo).not.toMatch(/tolj jobbra|eltol/i);
     const focus = screen.getByLabelText("Hero fókusz") as HTMLInputElement;
     const address = screen.getByLabelText("Hero kép címe") as HTMLInputElement;
     expect(focus.value).toBe("70");
