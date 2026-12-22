@@ -1,5 +1,6 @@
 import {
   ACROPORA_COMPANY,
+  SHOP_CONTACT,
   WEBSHOP_LEGAL_BLOCK_IDS,
   WEBSHOP_LEGAL_TEST_VERSION,
   WEBSHOP_LEGAL_VERSIONS,
@@ -28,7 +29,8 @@ const COMPANY_LINES = [
     label: "Cégjegyzékszám",
     value: ACROPORA_COMPANY.companyRegistrationNumber,
   },
-  { label: "E-mail", value: ACROPORA_COMPANY.email },
+  // the address the customer is told to write to: the shop's (Balázs, 2026-12-22, #14), the same as in every webshop mail (`SHOP_CONTACT`)
+  { label: "E-mail", value: SHOP_CONTACT },
   { label: "Telefon", value: ACROPORA_COMPANY.phone },
   { label: "Web", value: ACROPORA_COMPANY.web },
 ];

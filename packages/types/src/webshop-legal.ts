@@ -42,6 +42,7 @@
  * something to paper over with a guessed text.
  */
 import { ACROPORA_COMPANY } from "./company.js";
+import { SHOP_CONTACT } from "./webshop-mail.js";
 
 export const WEBSHOP_LEGAL_BLOCK_IDS = [
   "aszf",
@@ -208,7 +209,8 @@ function companyLines(): readonly string[] {
     `Székhely: ${ACROPORA_COMPANY.address}`,
     `Adószám: ${value(ACROPORA_COMPANY.taxNumber)}`,
     `Cégjegyzékszám: ${value(ACROPORA_COMPANY.companyRegistrationNumber)}`,
-    `E-mail: ${ACROPORA_COMPANY.email}`,
+    // THE CUSTOMER'S CONTACT ADDRESS IS THE SHOP'S, webshop@ (Balázs, 2026-12-22, #14): not the office's info@ that the quote and service documents carry
+    `E-mail: ${SHOP_CONTACT}`,
     `Telefon: ${ACROPORA_COMPANY.phone}`,
     `Web: ${ACROPORA_COMPANY.web}`,
   ];

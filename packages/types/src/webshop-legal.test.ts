@@ -18,7 +18,7 @@ import {
   type WebshopLegalTexts,
   type WebshopLegalVersions,
 } from "./webshop-legal.js";
-import { parseWebshopMailFacts } from "./webshop-mail.js";
+import { SHOP_CONTACT, parseWebshopMailFacts } from "./webshop-mail.js";
 
 /*
   THE LEGAL PART OF THE ORDER CONFIRMATION (P0 #2). What turns these red: a
@@ -86,7 +86,11 @@ describe("webshopLegalPart", () => {
       assert.ok(part.text.toUpperCase().includes(title.toUpperCase()), title);
     }
     assert.ok(part.html.includes(ACROPORA_COMPANY.address));
-    assert.ok(part.text.includes(ACROPORA_COMPANY.email));
+    // THE CUSTOMER'S CONTACT ADDRESS IS webshop@ (Balázs, 2026-12-22, #14), never the office's info@
+    assert.ok(part.text.includes(`E-mail: ${SHOP_CONTACT}`));
+    assert.ok(part.html.includes(SHOP_CONTACT));
+    assert.doesNotMatch(part.text, /info@acropora\.hu/);
+    assert.doesNotMatch(part.html, /info@acropora\.hu/);
     // the company's full tax number and registration number are known (acrobot, 2026-12-22): no gap on those two lines
     assert.match(part.text, /Adószám: 23916229-2-42/);
     assert.match(part.text, /Cégjegyzékszám: 01-09-984032/);
