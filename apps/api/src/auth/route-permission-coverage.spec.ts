@@ -29,6 +29,9 @@ import { describe, it } from "node:test";
  */
 
 const CONTROLLERS = [
+  // The Live Studio's draw keys (task os-sorsolas-studio-kulcs-20261222): users.manage. The studio routes themselves are
+  // behind their own key guard, not a permission (game-studio.http.spec.ts).
+  "src/game/game-studio-key.controller.ts",
   // One variant's stock set by hand (acrobot 77877): inventory.manage, like the leltar.
   "src/inventory/stock-correction.controller.ts",
   // The order confirmation's legal texts (acrobot 77757): both routes behind settings.manage, like the mail templates.

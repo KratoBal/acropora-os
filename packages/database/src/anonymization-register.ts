@@ -1337,6 +1337,11 @@ export const ANONYMIZATION_REGISTER: Readonly<
     winnerEmail: "email",
     createdById: "identifier",
   },
+  GameStudioKey: {
+    name: "business",
+    tokenHash: "secret",
+    createdById: "identifier",
+  },
   LivestockArrival: {
     label: "business",
     note: "freeText",
