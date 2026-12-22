@@ -1141,6 +1141,14 @@ időponttól lezárt leltár:
 
 A készlet-egyeztetés és a rendelés-szinkron eltérés-listája ugyanezzel a levonással számol. Az időpontot az első ilyen leltár után
 nem szabad kiüríteni vagy későbbre tenni, amíg a készletküldés fut. Állapot: `GET /health/unas-import`, `osToUnas.stockCountsHeldFrom`.
+
+Ugyanez áll a kód visszaállítására: a #3640 előtti verzió nem ismeri a levonást, ezért az első ilyen leltár után visszaállva a termékek
+következő mozgása a leltározott számot küldi a régi boltba. Ha mégis vissza kell állni, előbb a készletküldést kell leállítani
+(`UNAS_STOCK_SYNC_WORKER_ENABLED=false`), és csak a levonást ismerő verzióval szabad újra bekapcsolni.
+
+A kiküldött szám negatív is lehet: ha a leltár többet talált, mint amennyit a régi bolt tudott, és abból eladás történik (régi szám 0,
+leltározva 5, eladva 2: a régi bolt -2-t kap). A UNAS a negatív készletet ma is megkapja, a levonás nem vágja nullára.
+
 A szabály helye: `apps/api/src/inventory/stock-count-new-shop-only.ts`.
 
 ## Ismert korlátok (folyamatosan frissül)

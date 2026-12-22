@@ -299,6 +299,19 @@ describe("a stock count the old shop does not get", () => {
     });
   });
 
+  it("sends a negative number, not zero, once more is sold than the old shop knew of", async () => {
+    await withFrom("2027-01-02T00:00:00Z", async () => {
+      const { service, setStockCalls } = buildService({
+        claimed: [row()],
+        // the old shop knew of 0, counted 5 (+5), then two sold: 3
+        onHandByVariant: new Map([["variant-1", new Prisma.Decimal("3")]]),
+        countLines: [line("5")],
+      });
+      await service.processBatch(config());
+      assert.equal(setStockCalls[0]?.qty, "-2");
+    });
+  });
+
   it("without the setting asks for no count and publishes the stock as it stands", async () => {
     await withFrom(undefined, async () => {
       const { service, setStockCalls, countLineQueries } = buildService({
