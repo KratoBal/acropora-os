@@ -13,6 +13,14 @@
  * the shop only says WHICH version the customer accepted at checkout (the cart's
  * `aszf_elfogadas.verzio`, carried in the facts as `legal_version`).
  *
+ * === THE TEXTS ARE EDITED IN THE OS, AND A GAP HOLDS THE MAIL (2026-12-22, acrobot 77757) ===
+ *
+ * The four blocks no longer have to be loaded as code: the OS settings page "Webshop jogi szövegek" stores a text per version and block (`WebshopLegalText`),
+ * and every function below takes those stored texts (`WebshopLegalTexts`) as a parameter. A block with no stored text is still a marked placeholder, and
+ * `webshopLegalSendRefusal` still holds a live confirmation while ANY block of its version is empty or a placeholder. So the cut-over day is a save, not a release.
+ *
+ * (The part below is the original reasoning, kept because it is why a gap holds the mail.)
+ *
  * === THE TEXTS ARE PLACEHOLDERS ON PURPOSE ===
  *
  * Acrobot, 36693: do not copy the Fogyasztóbarát texts now; the blocks carry a
@@ -101,6 +109,62 @@ export const WEBSHOP_LEGAL_VERSIONS: Readonly<
   },
 };
 
+/**
+ * THE TEXTS THE OS SETTINGS HOLD: version, then block id, then the text (paragraphs separated by a blank line). Plain text: the mail
+ * escapes it and makes the paragraphs, so a saved text cannot carry markup into a customer's mail.
+ */
+export type WebshopLegalTexts = Readonly<
+  Record<string, Partial<Record<WebshopLegalBlockId, string>>>
+>;
+
+/** A stored text as paragraphs: split on blank lines, line breaks inside a paragraph kept as spaces, empty ones dropped. */
+export function webshopLegalParagraphs(
+  text: string | null | undefined,
+): string[] {
+  return (text ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split(/\n[ \t]*\n/)
+    .map((paragraph) =>
+      paragraph
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .join(" "),
+    )
+    .filter(Boolean);
+}
+
+/**
+ * A SAVED TEXT THAT STILL CARRIES AN OPEN MARK IS NO TEXT (barracuda 77792): a draft with `[KITÖLTENDŐ: ...]` (or `[HELYŐRZŐ`, `[TO BE FILLED IN`) in it is exactly
+ * what the send gate exists to keep from the customer, and the draft of a legal text is made with that very mark (the shop's dictionary uses it too). The mark is
+ * the bracket and the capitals, so a prose "kitöltendő" or a lower-case "helyőrző" is not one.
+ */
+export const webshopLegalHasOpenMark = (
+  text: string | null | undefined,
+): boolean => /\[\s*(?:KITÖLTENDŐ|HELYŐRZŐ|TO BE FILLED IN)/.test(text ?? "");
+
+/**
+ * THE BLOCKS OF A KNOWN VERSION AS THEY STAND: the stored text where there is one, the code's marked placeholder where there is not
+ * (a block whose stored text has no paragraph, or still has an open mark, is a gap, not a text).
+ */
+export function webshopLegalBlocks(
+  version: string,
+  stored: WebshopLegalTexts = {},
+): readonly WebshopLegalBlock[] {
+  const known = WEBSHOP_LEGAL_VERSIONS[version];
+  if (!known) return [];
+  const own = Object.prototype.hasOwnProperty.call(stored, version)
+    ? stored[version]
+    : undefined;
+  return known.blocks.map((block) => {
+    const saved = own?.[block.id];
+    const paragraphs = webshopLegalParagraphs(saved);
+    return paragraphs.length > 0 && !webshopLegalHasOpenMark(saved)
+      ? { id: block.id, title: block.title, paragraphs, placeholder: false }
+      : block;
+  });
+}
+
 const escapeHtml = (value: string): string =>
   value
     .replace(/&/g, "&amp;")
@@ -108,13 +172,14 @@ const escapeHtml = (value: string): string =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 
-/** The company's lines: what the OS knows, and a marked gap for what it does not. */
+/** The company's lines: what the OS knows, and a marked gap for what it does not (an empty constant is a gap too). */
 function companyLines(): readonly string[] {
+  const value = (v: string) => (v.trim() ? v : WEBSHOP_LEGAL_PLACEHOLDER_MARK);
   return [
     `Név: ${ACROPORA_COMPANY.name}`,
     `Székhely: ${ACROPORA_COMPANY.address}`,
-    `Adószám: ${WEBSHOP_LEGAL_PLACEHOLDER_MARK} (az OS-ben csak a törzsszám áll: ${ACROPORA_COMPANY.taxNumberBase})`,
-    `Cégjegyzékszám: ${WEBSHOP_LEGAL_PLACEHOLDER_MARK}`,
+    `Adószám: ${value(ACROPORA_COMPANY.taxNumber)}`,
+    `Cégjegyzékszám: ${value(ACROPORA_COMPANY.companyRegistrationNumber)}`,
     `E-mail: ${ACROPORA_COMPANY.email}`,
     `Telefon: ${ACROPORA_COMPANY.phone}`,
     `Web: ${ACROPORA_COMPANY.web}`,
@@ -129,9 +194,11 @@ export type WebshopLegalPart =
  * The legal part of one confirmation, for the version the customer accepted.
  * `null` (or an empty string) is no part: see the header. An unknown version is
  * a refusal with a one-sentence reason the OS shows next to the held mail.
+ * `stored` is what the settings page holds; without it every block is the code's placeholder.
  */
 export function webshopLegalPart(
   version: string | null | undefined,
+  stored: WebshopLegalTexts = {},
 ): WebshopLegalPart | null {
   const key = version?.trim();
   if (!key) return null;
@@ -141,8 +208,9 @@ export function webshopLegalPart(
       ok: false,
       reason: `A rendelés jogi tájékoztatójának verziója (${key}) ismeretlen, ezért a visszaigazoló nem küldhető el: a vevő más szöveget kapna, mint amit elfogadott.`,
     };
+  const blocks = webshopLegalBlocks(key, stored);
 
-  const blockHtml = known.blocks.map((block) => {
+  const blockHtml = blocks.map((block) => {
     const body = block.placeholder
       ? `<p><em>${escapeHtml(
           `${WEBSHOP_LEGAL_PLACEHOLDER_MARK} Ide kerül a(z) „${block.title}” szövege.`,
@@ -163,7 +231,7 @@ export function webshopLegalPart(
   const text = [
     "JOGI TÁJÉKOZTATÓK",
     `A rendeléskor elfogadott feltételek szerint: ${known.label}.`,
-    ...known.blocks.map((block) =>
+    ...blocks.map((block) =>
       [
         "",
         block.title.toUpperCase(),
@@ -181,8 +249,10 @@ export function webshopLegalPart(
 }
 
 /** The blocks of a version that still carry no text, by title. */
-const missingBlocks = (known: WebshopLegalVersion): readonly string[] =>
-  known.blocks
+const missingBlocks = (
+  blocks: readonly WebshopLegalBlock[],
+): readonly string[] =>
+  blocks
     .filter((b) => b.placeholder || b.paragraphs.length === 0)
     .map((b) => b.title);
 
@@ -192,16 +262,28 @@ const missingCompanyLines = (): readonly string[] =>
     .filter((line) => line.includes(WEBSHOP_LEGAL_PLACEHOLDER_MARK))
     .map((line) => line.split(":")[0]!);
 
+/** What a version still lacks, by name: its empty blocks, then the company lines that are gaps. Empty when nothing. */
+export function webshopLegalMissing(
+  version: string,
+  stored: WebshopLegalTexts = {},
+): readonly string[] {
+  if (!WEBSHOP_LEGAL_VERSIONS[version]) return [];
+  return [
+    ...missingBlocks(webshopLegalBlocks(version, stored)),
+    ...missingCompanyLines(),
+  ];
+}
+
 /**
  * Whether a version carries real texts in every block, and its company lines
- * carry no gap: the go-live check (card f6cb0a51). False today, on purpose.
+ * carry no gap: the go-live check (card f6cb0a51). A version the OS does not know is never complete.
  */
-export function webshopLegalIsComplete(version: string): boolean {
-  const known = WEBSHOP_LEGAL_VERSIONS[version];
-  if (!known) return false;
-  return (
-    missingBlocks(known).length === 0 && missingCompanyLines().length === 0
-  );
+export function webshopLegalIsComplete(
+  version: string,
+  stored: WebshopLegalTexts = {},
+): boolean {
+  if (!WEBSHOP_LEGAL_VERSIONS[version]) return false;
+  return webshopLegalMissing(version, stored).length === 0;
 }
 
 /** The version the TEST shop records (commerce `LEGAL_TEST_MODE_VERSION`). */
@@ -218,27 +300,65 @@ export const WEBSHOP_LEGAL_TEST_VERSION = "teszt-mod";
  * So the render endpoint (the one path a sent mail takes) refuses it, and the
  * shop holds the mail as a permanent failure: it is raised at once on the
  * Levélsablonok page and to acrobot, and it can be put back in the queue once
- * the texts are loaded. The editor's preview does not ask this: it shows the
- * placeholders, as before.
+ * the texts are saved in the settings. The editor's preview does not ask this:
+ * it shows the placeholders.
  *
  * KEYED ON THE VERSION, NOT ON THE ENVIRONMENT: `teszt-mod` is recorded only
  * on the test shop (the commerce grants test mode on its host allowlist alone)
  * and its mail already says it is the test shop's, so it keeps sending with the
  * marked placeholders. Every other version is a live one, on any OS.
  *
- * A missing version (`null`) and an unknown one are not this function's: the
- * first gets no legal part (see the header), the second the renderer refuses
- * with its own reason. `isComplete` is a seam for the test of the passing
- * branch, which no version reaches today.
+ * `stored` is what the settings page holds (see `WebshopLegalTexts`): a block
+ * with a saved text is no longer a gap, and the mail goes as soon as every block
+ * of the version has one. A missing version (`null`) and an unknown one are not
+ * this function's: the first gets no legal part, the second the renderer
+ * refuses with its own reason. `isComplete` is a seam for the test of the
+ * passing branch.
  */
 export function webshopLegalSendRefusal(
   version: string | null | undefined,
-  isComplete: (version: string) => boolean = webshopLegalIsComplete,
+  stored: WebshopLegalTexts = {},
+  isComplete: (version: string) => boolean = (v) =>
+    webshopLegalIsComplete(v, stored),
 ): string | null {
   const key = version?.trim();
   if (!key || key === WEBSHOP_LEGAL_TEST_VERSION) return null;
   const known = WEBSHOP_LEGAL_VERSIONS[key];
   if (!known || isComplete(key)) return null;
-  const missing = [...missingBlocks(known), ...missingCompanyLines()];
-  return `A rendelés jogi tájékoztatójában (${key}) még helyőrző áll, ezért a visszaigazoló nem küldhető el. Hiányzik: ${missing.join(", ")}. A szövegek betöltése után a levél újra sorba tehető.`;
+  const missing = webshopLegalMissing(key, stored);
+  return `A rendelés jogi tájékoztatójában (${key}) még helyőrző áll, ezért a visszaigazoló nem küldhető el. Hiányzik: ${missing.join(", ")}. A Beállítások / Webshop jogi szövegek lapon a szövegek mentése után a levél újra sorba tehető.`;
+}
+
+/** What the settings page shows of one document of a version (the API answers it, the page reads it). */
+export interface WebshopLegalBlockView {
+  readonly id: WebshopLegalBlockId;
+  readonly title: string;
+  /** The saved text as typed (paragraphs separated by a blank line); empty while the block is a gap. */
+  readonly text: string;
+  /** True when the block has a text with no open mark: false is the marked placeholder in the mail. */
+  readonly filled: boolean;
+  /** The saved text still carries a `[KITÖLTENDŐ...]` mark: it is saved, but it counts as a gap until the mark is gone. */
+  readonly open: boolean;
+  readonly updatedAt: string | null;
+}
+
+export interface WebshopLegalVersionView {
+  readonly version: string;
+  readonly label: string;
+  /** The test shop's version: its mail keeps going with the marked placeholders, so a gap here holds nothing. */
+  readonly testShop: boolean;
+  /** Every block has a text and the company lines have no gap: a live confirmation of this version goes out. */
+  readonly complete: boolean;
+  /** What still lacks, by name (the documents, then any company gap). */
+  readonly missing: readonly string[];
+  readonly blocks: readonly WebshopLegalBlockView[];
+}
+
+export interface WebshopLegalOverview {
+  readonly versions: readonly WebshopLegalVersionView[];
+  /** The seller's data the mail carries under "Az eladó adatai" (from the company constants, not editable here). */
+  readonly company: readonly {
+    readonly label: string;
+    readonly value: string;
+  }[];
 }

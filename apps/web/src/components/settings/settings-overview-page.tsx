@@ -413,6 +413,13 @@ export const WEBSHOP_SETTINGS_AREAS: SettingsArea[] = [
         permission: PERMISSIONS.SETTINGS_MANAGE,
       },
       {
+        label: "Webshop jogi szövegek",
+        description:
+          "A visszaigazoló levél jogi része (ÁSZF, elállási tájékoztató és nyilatkozat, adatkezelés), jogi verziónként. Amíg üres, az éles rendelés levele nem megy ki.",
+        href: "/beallitasok/webshop-jogi-szovegek",
+        permission: PERMISSIONS.SETTINGS_MANAGE,
+      },
+      {
         label: "Értesítések",
         description:
           "Melyik eseményről megy levél a vevőnek (megrendelés, státusz, visszatérítés, jelszó, hírlevél, űrlap), egy lapon a kapcsolóval és a Szerkeszt gombbal.",

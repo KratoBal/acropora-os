@@ -50,6 +50,7 @@ import { AiChatSettingsModule } from "./integrations/ai-chat-settings/ai-chat-se
 import { CustomerCandidatesModule } from "./customer-candidates/customer-candidates.module.js";
 import { AiContactRequestsModule } from "./integrations/ai-contact-requests/ai-contact-requests.module.js";
 import { WebshopMailModule } from "./integrations/webshop-mail/webshop-mail.module.js";
+import { WebshopLegalModule } from "./webshop-legal/webshop-legal.module.js";
 import { WebshopTaxModule } from "./integrations/webshop-tax/webshop-tax.module.js";
 import { WebshopWalletModule } from "./integrations/webshop-wallet/webshop-wallet.module.js";
 import { WebshopUnasLoginModule } from "./integrations/webshop-unas-login/webshop-unas-login.module.js";
@@ -163,6 +164,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
     AiContactRequestsModule,
     CustomerCandidatesModule,
     WebshopMailModule,
+    WebshopLegalModule,
     WebshopTaxModule,
     WebshopWalletModule,
     WebshopUnasLoginModule,

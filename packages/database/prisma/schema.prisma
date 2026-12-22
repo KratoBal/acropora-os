@@ -1178,6 +1178,7 @@ model User {
   customer                            Customer?                           @relation("CustomerPortalUser", fields: [customerId], references: [id], onDelete: Restrict)
   supplier                            Supplier?                           @relation("SupplierPortalUser", fields: [supplierId], references: [id], onDelete: Restrict)
   ticketMailTemplates                 TicketMailTemplate[]                @relation("TicketMailTemplateUpdatedBy")
+  webshopLegalTexts                   WebshopLegalText[]                  @relation("WebshopLegalTextUpdatedBy")
   mailImages                          MailImage[]                         @relation("MailImageUploadedBy")
   invoicesCreated                     Invoice[]                           @relation("InvoiceCreatedBy")
   invoicesIssued                      Invoice[]                           @relation("InvoiceIssuedBy")
@@ -9745,6 +9746,32 @@ model TicketMailDelivery {
   createdAt DateTime @default(now())
 
   @@index([serviceJobId, createdAt])
+}
+
+/// A VISSZAIGAZOLO LEVEL JOGI SZOVEGEI, a Beallitasok / Webshop jogi szovegek lapon szerkesztve (acrobot 77757, 2026-12-22): egy sor egy
+/// jogi verzio (a vevo a kasszan ezt fogadta el: `legal_version`) egy dokumentumanak szovege. A kodban allo alapertelmezes a megjelolt
+/// helyorzo; amig egy verzio barmelyik blokkjanak nincs szovege, az ELES verzioju visszaigazolo NEM megy ki (`webshopLegalSendRefusal`).
+/// Az atallas napja ezert egy mentes, nem kodkiadas. Egy sor csak a mentesig ures: az uresre mentett szoveg a sort torli.
+model WebshopLegalText {
+  id String @id @default(cuid())
+
+  /// A jogi verzio azonositoja, ahogy a kassza rogziti (`unas-shop-2026-09-29`, `fogyasztobarat-<bolt>`, `teszt-mod`).
+  version String
+
+  /// A dokumentum: `aszf`, `elallasi-tajekoztato`, `elallasi-nyilatkozat`, `adatkezeles`.
+  blockId String
+
+  /// A szoveg: sima szoveg, a bekezdesek ures sorral elvalasztva. A level kimenete kiescapeli, ezert nem hordozhat jelolest a vevo levelebe.
+  text String
+
+  updatedByUserId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  updatedBy User? @relation("WebshopLegalTextUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([version, blockId])
+  @@index([updatedByUserId])
 }
 
 model TicketMailTemplate {

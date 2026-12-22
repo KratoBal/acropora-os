@@ -304,15 +304,23 @@ export {
   WEBSHOP_LEGAL_PLACEHOLDER_MARK,
   WEBSHOP_LEGAL_VERSIONS,
   WEBSHOP_LEGAL_TEST_VERSION,
+  webshopLegalBlocks,
+  webshopLegalHasOpenMark,
   webshopLegalIsComplete,
+  webshopLegalMissing,
+  webshopLegalParagraphs,
   webshopLegalPart,
   webshopLegalSendRefusal,
 } from "./webshop-legal.js";
 export type {
   WebshopLegalBlock,
   WebshopLegalBlockId,
+  WebshopLegalBlockView,
+  WebshopLegalOverview,
   WebshopLegalPart,
+  WebshopLegalTexts,
   WebshopLegalVersion,
+  WebshopLegalVersionView,
 } from "./webshop-legal.js";
 export {
   WEBSHOP_ACCLIMATION_TEXTS,
