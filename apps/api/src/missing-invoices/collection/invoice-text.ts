@@ -323,20 +323,37 @@ export function referencedNumbers(lines: readonly string[]): Set<string> {
   return found;
 }
 
+/**
+ * A CÍMKE SZAVAI KÖZÖTT A CELLA-ELVÁLASZTÓ IS ÁLLHAT (kártya 4bdac1e0, mérve 2026-12-22 az ECAMM-számlán a kód saját olvasójával):
+ * a PDF-szöveg tokenjei „ | ”-vel kapcsolódnak, és az „Invoice # 964086” sor „... | Invoice | # | 964086” alakban jött, ezért az
+ * „invoice #” címke szó szerinti keresése soha nem illeszkedett, és a szám a fájlnévből lett (`invoice_964086`). A címke szóközei
+ * így szóközt VAGY elválasztót engednek; a szavak sorrendje és betűi ugyanazok.
+ */
+const labelPattern = (label: string): RegExp =>
+  new RegExp(
+    label
+      .split(" ")
+      .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join(String.raw`(?:\s*\|\s*|\s+)`),
+    "gu",
+  );
+
 function labelledValue(lines: readonly string[], label: string): string | null {
+  const pattern = labelPattern(label);
   for (let i = 0; i < lines.length; i++) {
     const lower = lines[i]!.toLowerCase();
-    let at = lower.indexOf(label);
     // a címke önálló szó legyen: a „bankszámlaszám” nem „számlaszám”; és
     // nem egy hivatkozott MÁSIK számla címkéje („Eredeti számla száma”)
-    while (
-      at >= 0 &&
-      ((at > 0 && /\p{L}/u.test(lower[at - 1]!)) ||
-        REFERENCE_BEFORE.test(lower.slice(0, at)))
-    )
-      at = lower.indexOf(label, at + 1);
-    if (at < 0) continue;
-    const rest = lines[i]!.slice(at + label.length);
+    const hit = [...lower.matchAll(pattern)].find(
+      (m) =>
+        !(m.index > 0 && /\p{L}/u.test(lower[m.index - 1]!)) &&
+        // the same separator before the label too: „Previous | Invoice | # | 9” is a referenced number, not ours
+        !REFERENCE_BEFORE.test(
+          lower.slice(0, m.index).replace(/\s*\|\s*/g, " "),
+        ),
+    );
+    if (!hit) continue;
+    const rest = lines[i]!.slice(hit.index + hit[0].length);
     const sameLine = cellValue(rest);
     if (sameLine) return sameLine;
     // a címke alatti sorban áll az érték (táblázatos fejléc)
