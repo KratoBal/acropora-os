@@ -298,6 +298,8 @@ export type BillingPaymentSource =
   | "MARK_MANUAL"
   /** egy banki jóváírás több saját számlára, a közleményből (kártya aeddb2c3) */
   | "MARK_BANK_TRANSFER"
+  /** a webshop kártyás (Stripe) fizetése, a Stripe-elszámolás feloldott sorából (E8, acrobot 77664) */
+  | "MARK_STRIPE"
   /** Bejövő számla: a Hiányzó számlák banki párosítása (acrobot 25988). */
   | "BANK_PAIRING"
   /**
@@ -316,7 +318,8 @@ export type BillingPaymentSource =
  * Az adatlap mindig mutatja; ha a feed már kifizetettet mond, kiegészítő adat.
  */
 export interface BillingOwnPaymentMark {
-  source: "GLS_COD" | "SIMPLEPAY" | "FOXPOST" | "MANUAL" | "BANK_TRANSFER";
+  source:
+    "GLS_COD" | "SIMPLEPAY" | "FOXPOST" | "MANUAL" | "BANK_TRANSFER" | "STRIPE";
   /** `YYYY-MM-DD`, a kifizetés napja, ahogy a Számlázz.hu-ba került. */
   date: string;
   amount: DecimalText;
