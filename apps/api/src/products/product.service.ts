@@ -264,6 +264,37 @@ export class ProductService {
   }
 
   /**
+   * AZ OS SAJAT RENDELESI KORLATA (acrobot 77810, kartya 53e6be68). NINCS `assertLocallyManaged`: a ket mezo Acropora-tulajdonu, a UNAS-szinkron nem
+   * irja, ezert a UNAS-gazdaju termeken is irhato. A hianyzo termek 404.
+   */
+  async setOrderLimits(
+    id: string,
+    limits: {
+      minimumOrderQuantity: number | null;
+      orderQuantityStep: number | null;
+    },
+    actorUserId?: string,
+  ) {
+    const product = await this.requireProduct(id);
+    // a minimum above the maximum the shop applies (the mirror's: there is no own maximum) would let an order through above the maximum
+    // (the storefront takes the minimum then; barracuda on #3633): named at the save, not found in the shop
+    const maximum = Number(product.unasMirror?.maximumOrderQuantity ?? NaN);
+    if (
+      limits.minimumOrderQuantity !== null &&
+      Number.isFinite(maximum) &&
+      limits.minimumOrderQuantity > maximum
+    )
+      throw new BadRequestException({
+        code: "ORDER_LIMIT_ABOVE_MAXIMUM",
+        message: `A legkisebb rendelhető mennyiség (${limits.minimumOrderQuantity}) nagyobb, mint a legnagyobb (${maximum}).`,
+        maximum,
+      });
+    const updated = await this.products.setOrderLimits(id, limits, actorUserId);
+    if (!updated) throw new NotFoundException("A termék nem található.");
+    return updated;
+  }
+
+  /**
    * A NEVEK (kartya 20b0dd47): a magyar, angol es nemet nev az adatlapon. NINCS `assertLocallyManaged`: a nevek
    * Acropora-tulajdonuak, a UNAS-szinkron nem irja oket, ezert a UNAS-gazdaju termeken is irhatok (a termek tobbi
    * mezoje ott tovabbra is 409). A termek sorat az iras nem erinti, tehat a boltba sem viszi (lasd a repository metodust).

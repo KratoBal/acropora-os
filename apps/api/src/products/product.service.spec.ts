@@ -1242,6 +1242,82 @@ describe("ProductService.posQrSheet", () => {
 /*
   AZ OS ELREJTÉSE A SZOLGÁLTATÁSON (task os-webshop-kategoria-felulir). MI PIROSÍTJA: a UNAS-gazdájú terméken is megy (nincs `assertLocallyManaged`); a hiányzó termék 404.
 */
+/*
+  AZ OS SAJAT RENDELESI KORLATA A SZOLGALTATASON (acrobot 77810). MI PIROSITJA: a UNAS-gazdaju terméken nem megy (nem kell `assertLocallyManaged`);
+  a hianyzo termek nem 404.
+*/
+describe("ProductService.setOrderLimits", () => {
+  const setup = (
+    options: { found?: boolean; maximum?: string | null } = {},
+  ) => {
+    const calls: unknown[] = [];
+    const repository = {
+      findById: async () =>
+        options.found === false
+          ? null
+          : {
+              id: "p1",
+              catalogAuthority: "UNAS",
+              unasMirror: { maximumOrderQuantity: options.maximum ?? null },
+            },
+      setOrderLimits: async (_id: string, limits: unknown) => {
+        calls.push(limits);
+        return { id: "p1", ownOrderLimits: limits };
+      },
+    } as unknown as ProductRepository;
+    return { service: new ProductService(repository, {}), calls };
+  };
+
+  it("writes the limits on a UNAS-owned product", async () => {
+    const { service, calls } = setup();
+    await service.setOrderLimits(
+      "p1",
+      { minimumOrderQuantity: 1, orderQuantityStep: 1 },
+      "u1",
+    );
+    assert.deepEqual(calls, [
+      { minimumOrderQuantity: 1, orderQuantityStep: 1 },
+    ]);
+  });
+
+  it("refuses a minimum above the maximum the shop applies (the mirror's), naming it, and writes nothing", async () => {
+    const { service, calls } = setup({ maximum: "400.000000" });
+    await assert.rejects(
+      service.setOrderLimits(
+        "p1",
+        { minimumOrderQuantity: 500, orderQuantityStep: 1 },
+        "u1",
+      ),
+      (error: { response?: { code?: string; maximum?: number } }) =>
+        error.response?.code === "ORDER_LIMIT_ABOVE_MAXIMUM" &&
+        error.response.maximum === 400,
+    );
+    assert.deepEqual(calls, []);
+    await service.setOrderLimits(
+      "p1",
+      { minimumOrderQuantity: 400, orderQuantityStep: 1 },
+      "u1",
+    );
+    await service.setOrderLimits(
+      "p1",
+      { minimumOrderQuantity: null, orderQuantityStep: 5 },
+      "u1",
+    );
+    assert.equal(calls.length, 2);
+  });
+
+  it("is 404 for a missing product", async () => {
+    await assert.rejects(
+      setup({ found: false }).service.setOrderLimits(
+        "p1",
+        { minimumOrderQuantity: 1, orderQuantityStep: 1 },
+        "u1",
+      ),
+      /nem található/,
+    );
+  });
+});
+
 describe("ProductService.setWebshopHidden", () => {
   const setup = (options: { found?: boolean } = {}) => {
     const calls: string[] = [];

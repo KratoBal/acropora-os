@@ -79,6 +79,8 @@ const INTERNAL_NAMES = new Set([
   "REDIS_URL",
   // the bank-transfer paid marks' switch (card aeddb2c3): it turns on writes to Számlázz.hu
   "BANK_TRANSFER_MARK_PAID",
+  // the Stripe card paid marks' switch (E8): it turns on writes to Számlázz.hu
+  "STRIPE_MARK_PAID",
 ]);
 
 /** Why `name` must not be in the ReefClub environment, or null if it may. */

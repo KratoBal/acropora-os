@@ -540,10 +540,11 @@ export interface ExternalListRow {
 /**
  * EGY SAJÁT KIFIZETETT-JELÖLÉS, AMIT A SZÁMLÁZZ.HU ELFOGADOTT (`OutgoingPaymentMark`,
  * WRITTEN; acrobot 26027). A forrás a jelölés oka: GLS utánvét, SimplePay,
- * Foxpost.
+ * Foxpost, Stripe.
  */
 export interface OwnPaymentMark {
-  source: "GLS_COD" | "SIMPLEPAY" | "FOXPOST" | "MANUAL" | "BANK_TRANSFER";
+  source:
+    "GLS_COD" | "SIMPLEPAY" | "FOXPOST" | "MANUAL" | "BANK_TRANSFER" | "STRIPE";
   markDate: Date;
   amount: Prisma.Decimal;
 }

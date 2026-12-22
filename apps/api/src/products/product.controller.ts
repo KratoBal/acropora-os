@@ -28,6 +28,7 @@ import {
 import { ProductListQueryDto } from "./dto/product-list-query.dto.js";
 import { SetProductStockTrackedDto } from "./dto/set-product-stock-tracked.dto.js";
 import { SetProductWebshopExcludedDto } from "./dto/set-product-webshop-excluded.dto.js";
+import { SetProductOrderLimitsDto } from "./dto/set-product-order-limits.dto.js";
 import { SetProductWebshopHiddenDto } from "./dto/set-product-webshop-hidden.dto.js";
 import { SetVariantPriceDto } from "./dto/set-variant-price.dto.js";
 import { SetVariantUnitDto } from "./dto/set-variant-unit.dto.js";
@@ -133,6 +134,27 @@ export class ProductController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.products.setWebshopHidden(id, input.hidden, user.id);
+  }
+
+  /**
+   * Az OS saját rendelési korlátja (minimum, lépésköz), BÁRMELY gazdájú terméken (acrobot 77810): a vetítés mezőnként ezt nézi előbb, a `null` a
+   * UNAS-tükröt hagyja. A UNAS-szinkron nem írja, ezért a T7 után is megmarad.
+   */
+  @Put(":id/order-limits")
+  @RequirePermissions(PERMISSIONS.PRODUCTS_MANAGE)
+  setOrderLimits(
+    @Param("id") id: string,
+    @Body() input: SetProductOrderLimitsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.products.setOrderLimits(
+      id,
+      {
+        minimumOrderQuantity: input.minimumOrderQuantity,
+        orderQuantityStep: input.orderQuantityStep,
+      },
+      user.id,
+    );
   }
 
   /** Az OS-ben felvett termék változatának mértékegysége (kártya 94f8e5d0): csak készlet nélkül. */
