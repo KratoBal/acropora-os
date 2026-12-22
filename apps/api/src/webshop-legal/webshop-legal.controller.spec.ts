@@ -150,6 +150,8 @@ describe("WebshopLegalController: texts", () => {
       view.company.map((c) => [c.label, c.value]),
     );
     assert.equal(company["Adószám"], "23916229-2-42");
+    // the customer-facing contact is the shop's, not the office's info@ (Balázs, 2026-12-22, #14)
+    assert.equal(company["E-mail"], "webshop@acropora.hu");
     assert.equal(company["Cégjegyzékszám"], "01-09-984032");
   });
 
