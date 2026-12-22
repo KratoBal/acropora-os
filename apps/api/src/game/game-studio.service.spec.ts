@@ -126,6 +126,28 @@ describe("the studio's view of a draw", () => {
   });
 });
 
+describe("the grand prize's picture", () => {
+  it("the Christmas draw has one without a question, in the same closed list", async () => {
+    const view = await studio(
+      live({
+        kind: "CHRISTMAS",
+        questionId: null,
+        week: null,
+        prizeImageId: null,
+      }),
+    ).service.draw({ kind: "CHRISTMAS" });
+    assert.deepEqual(Object.keys(view), FIELDS);
+    assert.equal(view.prizeImagePath, "/jatek/nyeremeny-kep/fodij");
+  });
+
+  it("a week without its own picture does not borrow it", async () => {
+    const view = await studio(live({ prizeImageId: null })).service.draw({
+      kind: "WEEKLY",
+    });
+    assert.equal(view.prizeImagePath, null);
+  });
+});
+
 describe("starting a draw", () => {
   it("runs the existing draw in the issuer's name, on record first", async () => {
     const { service, started, audit } = studio(live());
