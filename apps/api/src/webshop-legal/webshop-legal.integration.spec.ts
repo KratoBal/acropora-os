@@ -27,6 +27,8 @@ describe(
     const n = Date.now() % 1_000_000;
     const id = (k: string) => `${PREFIX}${k}-${n}`;
     let activeBefore: string | null = null;
+    const stamp = (v: string, label: string) =>
+      repository.stampAndRead(v, label, () => true);
 
     async function removeLeftovers() {
       await prisma.webshopLegalText.deleteMany({
@@ -124,7 +126,7 @@ describe(
         text: "Eredeti.",
         updatedByUserId: null,
       });
-      await repository.markUsed(v, "Használt");
+      await stamp(v, "Használt");
       const first = (await repository.versionRows()).find(
         (r) => r.id === v,
       )!.firstUsedAt;
@@ -148,7 +150,7 @@ describe(
         "locked",
       );
       assert.equal((await repository.texts())[v]?.aszf, "Eredeti.");
-      await repository.markUsed(v, "Használt");
+      await stamp(v, "Használt");
       const second = (await repository.versionRows()).find(
         (r) => r.id === v,
       )!.firstUsedAt;
@@ -157,7 +159,7 @@ describe(
 
     it("a stamp for a version the table lacks creates it, stamped and inactive, with the given label; an unknown version takes no text", async () => {
       const v = id("missing");
-      await repository.markUsed(v, "Hiányzó sor");
+      await stamp(v, "Hiányzó sor");
       const row = (await repository.versionRows()).find((r) => r.id === v)!;
       assert.equal(row.label, "Hiányzó sor");
       assert.equal(row.active, false);
@@ -251,14 +253,14 @@ describe(
           copyFrom: null,
           createdByUserId: null,
         });
-        const [saved] = await Promise.all([
+        const [saved, read] = await Promise.all([
           repository.saveText({
             version: v,
             blockId: "aszf",
             text: "Verseny szöveg.",
             updatedByUserId: null,
           }),
-          repository.markUsed(v, "Verseny"),
+          repository.stampAndRead(v, "Verseny", () => true),
         ]);
         const stored = (await repository.texts())[v]?.aszf;
         assert.equal(
@@ -267,9 +269,107 @@ describe(
           `round ${i}`,
         );
         assert.ok(saved === "ok" || saved === "locked", `round ${i}: ${saved}`);
+        // THE MAIL'S TEXT IS THE LOCKED VERSION'S: what the stamp read is exactly what the version ended with, whichever side won the lock
+        assert.equal(read.texts[v]?.aszf, stored, `round ${i}: read`);
         const row = (await repository.versionRows()).find((r) => r.id === v)!;
         assert.ok(row.firstUsedAt, `round ${i}`);
       }
+    });
+
+    it("the stamp reads the texts under the lock and judges THEM: a version that is not ready is not stamped, and a ready one returns what it holds", async () => {
+      const v = id("ready");
+      await repository.createVersion({
+        id: v,
+        label: "Készenlét",
+        copyFrom: null,
+        createdByUserId: null,
+      });
+      await repository.saveText({
+        version: v,
+        blockId: "aszf",
+        text: "Szöveg.",
+        updatedByUserId: null,
+      });
+      const held = await repository.stampAndRead(
+        v,
+        "Készenlét",
+        (t) => Object.keys(t[v] ?? {}).length === 4,
+      );
+      assert.equal(held.stamped, false);
+      assert.equal(held.texts[v]?.aszf, "Szöveg.");
+      assert.equal(
+        (await repository.versionRows()).find((r) => r.id === v)!.firstUsedAt,
+        null,
+      );
+      assert.equal(
+        await repository.saveText({
+          version: v,
+          blockId: "adatkezeles",
+          text: "Még egy.",
+          updatedByUserId: null,
+        }),
+        "ok",
+      );
+      const sent = await repository.stampAndRead(v, "Készenlét", () => true);
+      assert.equal(sent.stamped, true);
+      assert.equal(sent.texts[v]?.adatkezeles, "Még egy.");
+    });
+
+    it("two parallel stamps of a version the table lacks end with one row and both stamped (the primary key decides, the loser retries)", async () => {
+      const v = id("twice");
+      const [a, b] = await Promise.all([
+        repository.stampAndRead(v, "Kétszer", () => true),
+        repository.stampAndRead(v, "Kétszer", () => true),
+      ]);
+      assert.equal(a.stamped && b.stamped, true);
+      assert.equal(
+        (await repository.versionRows()).filter((r) => r.id === v).length,
+        1,
+      );
+    });
+
+    it("at most one version is active, the database keeps it: a second active row is refused by the index, and parallel activations end with exactly one", async () => {
+      const x = id("act-x");
+      const y = id("act-y");
+      for (const v of [x, y])
+        await repository.createVersion({
+          id: v,
+          label: v,
+          copyFrom: null,
+          createdByUserId: null,
+        });
+      await repository.activate(x);
+      await assert.rejects(
+        prisma.webshopLegalVersion.update({
+          where: { id: y },
+          data: { active: true },
+        }),
+        (e: unknown) => (e as { code?: string }).code === "P2002",
+      );
+      for (let i = 0; i < 6; i++) {
+        await Promise.all([repository.activate(x), repository.activate(y)]);
+        const active = (await repository.versionRows()).filter((r) => r.active);
+        assert.equal(active.length, 1, `round ${i}`);
+      }
+    });
+
+    it("creating the same id twice in parallel is 'exists' for the loser, not an error", async () => {
+      const v = id("dup");
+      const results = await Promise.all([
+        repository.createVersion({
+          id: v,
+          label: "Egy",
+          copyFrom: null,
+          createdByUserId: null,
+        }),
+        repository.createVersion({
+          id: v,
+          label: "Kettő",
+          copyFrom: null,
+          createdByUserId: null,
+        }),
+      ]);
+      assert.deepEqual([...results].sort(), ["exists", "ok"]);
     });
   },
 );

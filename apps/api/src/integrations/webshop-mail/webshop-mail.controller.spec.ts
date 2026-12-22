@@ -20,7 +20,11 @@ const controller = (
   legal?: {
     texts: () => Promise<WebshopLegalTexts>;
     versionLabels?: () => Promise<WebshopLegalVersions>;
-    markUsed?: (id: string, label: string) => Promise<void>;
+    stampAndRead?: (
+      id: string,
+      label: string,
+      ready: (texts: WebshopLegalTexts) => boolean,
+    ) => Promise<{ texts: WebshopLegalTexts; stamped: boolean }>;
   },
 ) =>
   new WebshopMailController(
@@ -31,7 +35,15 @@ const controller = (
     legal
       ? ({
           versionLabels: async () => ({}),
-          markUsed: async () => undefined,
+          // the default: the locked read sees what texts() sees
+          stampAndRead: async (
+            _id: string,
+            _label: string,
+            ready: (texts: WebshopLegalTexts) => boolean,
+          ) => {
+            const t = await legal.texts();
+            return { texts: t, stamped: ready(t) };
+          },
           ...legal,
         } as unknown as WebshopLegalRepository)
       : undefined,
@@ -417,26 +429,31 @@ describe("WebshopMailController.render: the saved legal texts", () => {
     await controller(null, [], legal).render(request("order-shipped"));
     assert.equal(reads, 0);
     await controller(null, [], legal).render(placed(live));
-    assert.equal(reads, 1);
+    assert.ok(reads >= 1);
   });
 });
 
 /*
-  THE LOCK'S STAMP AND THE STORED VERSIONS (acrobot 77794, 77796). What turns these red: a live confirmation rendered without stamping its version as used (it would stay
-  editable after going out); the stamp written for the test shop's version, for a held (422) mail, for an unknown version, or for a mail that is no confirmation; a stamp
-  failure that still hands the mail back (the version would have gone out unlocked); a stored version (one an editor created) unknown to the renderer; the stored version's
-  label not reaching the stamp.
+  THE LOCK'S STAMP AND THE STORED VERSIONS (acrobot 77794, 77796; barracuda #3634). What turns these red: a live confirmation rendered without stamping its version as used
+  (it would stay editable after going out); the stamp written for the test shop's version, for a held (422) mail, for an unknown version, or for a mail that is no
+  confirmation; a stamp failure that still hands the mail back (the version would have gone out unlocked); a stored version (one an editor created) unknown to the
+  renderer; the stored version's label not reaching the stamp; THE MAIL CARRYING THE TEXT READ BEFORE THE LOCK (a save landing between the unlocked read and the stamp
+  would leave the mail with the old text and the version locked with the new one), and a version stamped although its locked texts turned out incomplete.
 */
 describe("WebshopMailController.render: the version's first use", () => {
   const live = "fogyasztobarat-JPNFMVH0";
-  const texts = (version: string): WebshopLegalTexts => ({
+  const BLOCKS = [
+    "aszf",
+    "elallasi-tajekoztato",
+    "elallasi-nyilatkozat",
+    "adatkezeles",
+  ];
+  const texts = (
+    version: string,
+    over: Record<string, string> = {},
+  ): WebshopLegalTexts => ({
     [version]: Object.fromEntries(
-      [
-        "aszf",
-        "elallasi-tajekoztato",
-        "elallasi-nyilatkozat",
-        "adatkezeles",
-      ].map((b) => [b, `A(z) ${b} szövege.`]),
+      BLOCKS.map((b) => [b, over[b] ?? `A(z) ${b} szövege.`]),
     ),
   });
   const placed = (version: string) => {
@@ -444,18 +461,26 @@ describe("WebshopMailController.render: the version's first use", () => {
     asked.facts.legal_version = version;
     return asked;
   };
+  /** `seen` is what the unlocked read returns; `locked` (default: the same) is what the version holds when the lock is taken. */
   const recorder = (
-    t: WebshopLegalTexts,
+    seen: WebshopLegalTexts,
     versions: WebshopLegalVersions = {},
+    locked: WebshopLegalTexts = seen,
   ) => {
     const used: [string, string][] = [];
     return {
       used,
       legal: {
-        texts: async () => t,
+        texts: async () => seen,
         versionLabels: async () => versions,
-        markUsed: async (id: string, label: string) => {
-          used.push([id, label]);
+        stampAndRead: async (
+          id: string,
+          label: string,
+          ready: (texts: WebshopLegalTexts) => boolean,
+        ) => {
+          const stamped = ready(locked);
+          if (stamped) used.push([id, label]);
+          return { texts: locked, stamped };
         },
       },
     };
@@ -484,6 +509,32 @@ describe("WebshopMailController.render: the version's first use", () => {
     );
   });
 
+  it("the mail carries the text read UNDER the lock: a save between the unlocked read and the stamp is in the mail, not the old text", async () => {
+    const { used, legal } = recorder(
+      texts(live, { aszf: "RÉGI ÁSZF." }),
+      {},
+      texts(live, { aszf: "ÚJ ÁSZF." }),
+    );
+    const mail = await controller(null, [], legal).render(placed(live));
+    assert.match(mail.text, /ÚJ ÁSZF\./);
+    assert.doesNotMatch(mail.text, /RÉGI ÁSZF/);
+    assert.doesNotMatch(mail.html, /RÉGI ÁSZF/);
+    assert.deepEqual(used, [[live, "a Fogyasztóbarát dokumentumai"]]);
+  });
+
+  it("texts that turn incomplete under the lock hold the mail (422) and do not stamp the version", async () => {
+    const { used, legal } = recorder(
+      texts(live),
+      {},
+      texts(live, { adatkezeles: "" }),
+    );
+    await assert.rejects(
+      controller(null, [], legal).render(placed(live)),
+      UnprocessableEntityException,
+    );
+    assert.deepEqual(used, []);
+  });
+
   it("no stamp for the test shop's version, a held mail, an unknown version or a mail that is no confirmation", async () => {
     const { used, legal } = recorder(texts(live));
     await controller(null, [], legal).render(placed("teszt-mod"));
@@ -502,7 +553,7 @@ describe("WebshopMailController.render: the version's first use", () => {
   it("a failed stamp fails the render: the mail is not handed back, so no version goes out unlocked", async () => {
     const legal = {
       texts: async () => texts(live),
-      markUsed: async () => {
+      stampAndRead: async () => {
         throw new Error("db down");
       },
     };

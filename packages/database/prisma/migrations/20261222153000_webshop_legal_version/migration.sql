@@ -15,6 +15,10 @@ CREATE TABLE "WebshopLegalVersion" (
 -- CreateIndex
 CREATE INDEX "WebshopLegalVersion_createdByUserId_idx" ON "WebshopLegalVersion"("createdByUserId");
 
+-- AT MOST ONE ACTIVE VERSION, kept by the database and not only by the activation transaction: two parallel activations under READ COMMITTED could each
+-- clear the other's not yet visible row and leave two (barracuda, #3634). Prisma cannot express a partial index, so it lives here only.
+CREATE UNIQUE INDEX "WebshopLegalVersion_one_active_key" ON "WebshopLegalVersion"("active") WHERE "active";
+
 -- AddForeignKey
 ALTER TABLE "WebshopLegalVersion" ADD CONSTRAINT "WebshopLegalVersion_createdByUserId_fkey" FOREIGN KEY ("createdByUserId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 

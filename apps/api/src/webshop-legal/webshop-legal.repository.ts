@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { prisma } from "@acropora/database";
+import { Prisma, prisma } from "@acropora/database";
 import type { WebshopLegalTexts, WebshopLegalVersions } from "@acropora/types";
 
 /** One saved text: a legal version's one document. */
@@ -111,6 +111,31 @@ export class WebshopLegalRepository {
     copyFrom: string | null;
     createdByUserId: string | null;
   }): Promise<LegalWriteResult> {
+    return this.guardUniqueId(() => this.createVersionOnce(input));
+  }
+
+  /** The id is the primary key: a parallel creation of the same id loses on it (P2002), and that is "exists", not a 500. */
+  private async guardUniqueId(
+    run: () => Promise<LegalWriteResult>,
+  ): Promise<LegalWriteResult> {
+    try {
+      return await run();
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      )
+        return "exists";
+      throw error;
+    }
+  }
+
+  private async createVersionOnce(input: {
+    id: string;
+    label: string;
+    copyFrom: string | null;
+    createdByUserId: string | null;
+  }): Promise<LegalWriteResult> {
     const { id, label, copyFrom, createdByUserId } = input;
     return prisma.$transaction(async (tx) => {
       if (await tx.webshopLegalVersion.findUnique({ where: { id } }))
@@ -146,6 +171,26 @@ export class WebshopLegalRepository {
    * complete and not the test shop's; here only the row's existence and the exclusivity.
    */
   async activate(id: string): Promise<LegalWriteResult> {
+    /*
+      The partial unique index (`WebshopLegalVersion_one_active_key`) is the invariant; the transaction below keeps the common case clean. Two parallel activations
+      can still each clear a row the other has not committed: the second to commit loses on the index (P2002), and is retried once against the first's committed state.
+    */
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.activateOnce(id);
+      } catch (error) {
+        if (
+          attempt === 0 &&
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2002"
+        )
+          continue;
+        throw error;
+      }
+    }
+  }
+
+  private async activateOnce(id: string): Promise<LegalWriteResult> {
     return prisma.$transaction(async (tx) => {
       if (!(await tx.webshopLegalVersion.findUnique({ where: { id } })))
         return "unknown-version";
@@ -162,14 +207,52 @@ export class WebshopLegalRepository {
   }
 
   /**
-   * A LIVE CONFIRMATION WAS RENDERED WITH THIS VERSION: stamp its first use (idempotent), under the same row lock a text save takes. A version the
-   * table lacks (a code-known one without its seeded row) is created, stamped, with the code's label.
+   * THE FIRST USE OF A VERSION, AND ITS TEXTS, UNDER ONE LOCK (barracuda, #3634). A live confirmation is rendered with the version's texts and the version is
+   * locked because of it; if the texts were read before the lock and the stamp written after it, a save landing in between would leave the mail carrying the OLD text
+   * while the version locks with the NEW one: exactly what the lock exists to prevent. So the row is locked FIRST, the version's texts are read inside the same
+   * transaction, `ready` judges THEM (a version whose texts are not complete is not stamped: its confirmation is held, and holding must not lock it), and only then
+   * is `firstUsedAt` set (idempotent). The caller renders with the returned texts. A version the table lacks (a code-known one without its seeded row) is created,
+   * stamped, with the given label; two parallel creations meet on the primary key (P2002) and the loser retries against the winner's row.
    */
-  async markUsed(id: string, label: string): Promise<void> {
-    await prisma.$transaction(async (tx) => {
+  async stampAndRead(
+    id: string,
+    label: string,
+    ready: (texts: WebshopLegalTexts) => boolean,
+  ): Promise<{ texts: WebshopLegalTexts; stamped: boolean }> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.stampAndReadOnce(id, label, ready);
+      } catch (error) {
+        if (
+          attempt === 0 &&
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2002"
+        )
+          continue;
+        throw error;
+      }
+    }
+  }
+
+  private async stampAndReadOnce(
+    id: string,
+    label: string,
+    ready: (texts: WebshopLegalTexts) => boolean,
+  ): Promise<{ texts: WebshopLegalTexts; stamped: boolean }> {
+    return prisma.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<
         { id: string; firstUsedAt: Date | null }[]
       >`SELECT "id", "firstUsedAt" FROM "WebshopLegalVersion" WHERE "id" = ${id} FOR UPDATE`;
+      const saved = await tx.webshopLegalText.findMany({
+        where: { version: id },
+        select: { blockId: true, text: true },
+      });
+      const block: Record<string, string> = Object.create(null);
+      for (const row of saved) block[row.blockId] = row.text;
+      const texts: Record<string, Record<string, string>> = Object.create(null);
+      texts[id] = block;
+      const read = texts as WebshopLegalTexts;
+      if (!ready(read)) return { texts: read, stamped: false };
       if (rows.length === 0)
         await tx.webshopLegalVersion.create({
           data: { id, label, active: false, firstUsedAt: new Date() },
@@ -179,6 +262,7 @@ export class WebshopLegalRepository {
           where: { id },
           data: { firstUsedAt: new Date() },
         });
+      return { texts: read, stamped: true };
     });
   }
 }
