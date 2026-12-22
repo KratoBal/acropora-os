@@ -210,6 +210,11 @@ export function toProductDetail(
     stockTracked: product.stockTracked,
     webshopExcluded: product.webshopExcluded,
     webshopHiddenByOs: product.webshopHiddenByOs,
+    // the OS's own order limits (acrobot 77810): null = the product follows the UNAS mirror's (unasMirror.minimumOrderQuantity, orderQuantityStep)
+    ownOrderLimits: {
+      minimumOrderQuantity: product.ownMinimumOrderQuantity?.toString() ?? null,
+      orderQuantityStep: product.ownOrderQuantityStep?.toString() ?? null,
+    },
     advisorKind: product.advisorKind,
     fenyIgeny: product.datasheet?.fenyIgeny ?? null,
     aramlasIgeny: product.datasheet?.aramlasIgeny ?? null,

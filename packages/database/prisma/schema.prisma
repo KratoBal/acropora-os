@@ -1533,6 +1533,11 @@ model Product {
   /// AZ OS ELREJTETTE A WEBSHOPBOL (task os-webshop-kategoria-felulir, acrobot 74679): Acropora-tulajdonu FELULIRAS, amit a UNAS-szinkron es a `webshopSellable` ujraszamolasa (reconcile)
   /// SOHA nem ir. Igaz: a termek a UNAS szerint vasarolhato akar, a vetites nem teszi ki (piszkozat, nincs ertekesitesi csatorna). Alapertek hamis: a termek koveti a UNAS-t.
   webshopHiddenByOs Boolean                 @default(false)
+  /// AZ OS SAJAT RENDELESI KORLATA (acrobot 77810, kartya 53e6be68): a legkisebb rendelheto mennyiseg es a lepeskoz, amit az OS ir, a UNAS-szinkron
+  /// SOHA. A vetites mezonkent ezt nezi eloszor, es csak ures ertek mellett a UNAS-tukret (`UnasProductSnapshot.minimumOrderQuantity`, `orderQuantityStep`).
+  /// A T7 utan a tukor befagy, tehat ez az egyetlen javitasi ut (a Triton "kimert" termekek egysege). Ures: a termek koveti a tukret, ahogy eddig.
+  ownMinimumOrderQuantity Decimal?          @db.Decimal(19, 6)
+  ownOrderQuantityStep    Decimal?          @db.Decimal(19, 6)
   /// KESZLETKEZELT-E A TERMEK (Balazs, 2026-12-12 12:27 UTC, az OS "Uj termek" urlap: "Nem kell ra keszlet"; acrobot 70958).
   /// Hamis: a termek eladasa nem ir keszletmozgast, a leltar nem veszi fel, a keszlet-kijelzes nem allit nullat. Egy vizmeres
   /// (szolgaltatas) vagy az ozmoviz (fizikai, de keszlet nelkul) ezt hasznalja; a `type` SERVICE ERTEKE NEM ELEG, mert az ozmoviz
