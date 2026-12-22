@@ -346,6 +346,14 @@ export interface ProductDetail extends ProductListItem {
   webshopExcluded?: boolean;
   /** Az OS elrejtette a webshopból (`Product.webshopHiddenByOs`, task os-webshop-kategoria-felulir): a UNAS szerint vásárolható is lehet, a bolt nem mutatja. Opcionális: egy régebbi szerver nem küldi (hiányában hamis). */
   webshopHiddenByOs?: boolean;
+  /**
+   * Az OS saját rendelési korlátja (`Product.ownMinimumOrderQuantity`, `ownOrderQuantityStep`; acrobot 77810): a vetítés mezőnként ezt nézi előbb, a
+   * `null` a UNAS-tükröt hagyja (`unasMirror.minimumOrderQuantity`, `orderQuantityStep`). Decimális szövegként.
+   */
+  ownOrderLimits?: {
+    minimumOrderQuantity: string | null;
+    orderQuantityStep: string | null;
+  };
   advisorKind: ProductAdvisorKind | null;
   fenyIgeny: ElhelyezesiIgeny | null;
   aramlasIgeny: ElhelyezesiIgeny | null;

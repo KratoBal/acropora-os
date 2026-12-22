@@ -2991,6 +2991,78 @@ describe("ProductRepository webshop switches (S1)", () => {
     );
   });
 
+  /*
+    AZ OS SAJAT RENDELESI KORLATA (acrobot 77810, kartya 53e6be68). MI PIROSITJA: a UNAS-gazdaju terméken nem irhato; a valtozatlan ertek ir; a
+    valtas nem ir esemenyt vagy nem mozditja a termek sorat; a torles (null) nem torol; a tarolt alak (Decimal 19,6) szamma alakulva kerekit.
+  */
+  const limitsProduct = (min: string | null, step: string | null) => ({
+    ...unasProduct(false),
+    ownMinimumOrderQuantity: min === null ? null : { toString: () => min },
+    ownOrderQuantityStep: step === null ? null : { toString: () => step },
+  });
+
+  it("writes the OS's own order limits on a UNAS product, once, with the event and the row moved", async () => {
+    const { database, calls } = createDatabase({
+      localProduct: limitsProduct(null, null),
+    });
+    const detail = await new ProductRepository(database).setOrderLimits(
+      "product-1",
+      { minimumOrderQuantity: 1, orderQuantityStep: 0.25 },
+      "user-1",
+    );
+    assert.ok(detail);
+    assert.deepEqual(
+      writes(calls).map((call) => call.operation),
+      ["transactionUpdate", "event"],
+    );
+    const update = calls.find((call) => call.operation === "transactionUpdate")!
+      .args as {
+      data: {
+        ownMinimumOrderQuantity: { toString(): string } | null;
+        ownOrderQuantityStep: { toString(): string } | null;
+        updatedAt: Date;
+      };
+    };
+    assert.equal(update.data.ownMinimumOrderQuantity?.toString(), "1");
+    assert.equal(update.data.ownOrderQuantityStep?.toString(), "0.25");
+    assert.ok(update.data.updatedAt instanceof Date);
+    const event = calls.find((call) => call.operation === "event")!.args as {
+      data: { eventType: string; payload: unknown };
+    };
+    assert.equal(event.data.eventType, "product.order-limits.set");
+    assert.deepEqual(event.data.payload, {
+      from: { minimumOrderQuantity: null, orderQuantityStep: null },
+      to: { minimumOrderQuantity: "1", orderQuantityStep: "0.25" },
+    });
+  });
+
+  it("writes nothing when the limits are unchanged (the stored 1.000000 equals 1), and clears them with null", async () => {
+    const same = createDatabase({
+      localProduct: limitsProduct("1.000000", "0.250000"),
+    });
+    await new ProductRepository(same.database).setOrderLimits(
+      "product-1",
+      { minimumOrderQuantity: 1, orderQuantityStep: 0.25 },
+      "user-1",
+    );
+    assert.deepEqual(writes(same.calls), []);
+    const clear = createDatabase({
+      localProduct: limitsProduct("1.000000", "0.250000"),
+    });
+    await new ProductRepository(clear.database).setOrderLimits(
+      "product-1",
+      { minimumOrderQuantity: null, orderQuantityStep: null },
+      "user-1",
+    );
+    const update = clear.calls.find(
+      (call) => call.operation === "transactionUpdate",
+    )!.args as {
+      data: { ownMinimumOrderQuantity: unknown; ownOrderQuantityStep: unknown };
+    };
+    assert.equal(update.data.ownMinimumOrderQuantity, null);
+    assert.equal(update.data.ownOrderQuantityStep, null);
+  });
+
   it("answers null for a missing product", async () => {
     const missing = createDatabase({ missingProduct: true });
     assert.equal(

@@ -1541,6 +1541,89 @@ export class ProductRepository extends Repository {
     );
   }
 
+  /**
+   * AZ OS SAJAT RENDELESI KORLATA (`ownMinimumOrderQuantity`, `ownOrderQuantityStep`; acrobot 77810, kartya 53e6be68), barmely gazdaju termeken.
+   * Serializable tranzakcioban, mint az elrejtes: a valtozas egy `product.order-limits.set` esemeny (elotte es utana, szovegkent), es a termek sora
+   * mozdul (`updatedAt`), hogy a vetites esedekesseg-vizsgalata lassa. A valtozatlan ertek nem ir semmit.
+   */
+  setOrderLimits(
+    productId: string,
+    next: {
+      minimumOrderQuantity: number | null;
+      orderQuantityStep: number | null;
+    },
+    actorUserId?: string,
+    now: Date = new Date(),
+  ): Promise<ProductDetail | null> {
+    const text = (value: { toString(): string } | number | null | undefined) =>
+      value === null || value === undefined
+        ? null
+        : new Prisma.Decimal(value.toString()).toString();
+    return retryOnSerializationConflict(() =>
+      this.productDatabase.$transaction(
+        async (transaction) => {
+          const current = (await transaction.product.findUnique({
+            where: { id: productId },
+            select: {
+              ownMinimumOrderQuantity: true,
+              ownOrderQuantityStep: true,
+            },
+          })) as unknown as {
+            ownMinimumOrderQuantity: { toString(): string } | null;
+            ownOrderQuantityStep: { toString(): string } | null;
+          } | null;
+          if (!current) return null;
+          const from = {
+            minimumOrderQuantity: text(current.ownMinimumOrderQuantity),
+            orderQuantityStep: text(current.ownOrderQuantityStep),
+          };
+          const to = {
+            minimumOrderQuantity: text(next.minimumOrderQuantity),
+            orderQuantityStep: text(next.orderQuantityStep),
+          };
+          if (
+            from.minimumOrderQuantity !== to.minimumOrderQuantity ||
+            from.orderQuantityStep !== to.orderQuantityStep
+          ) {
+            await transaction.product.update({
+              where: { id: productId },
+              data: {
+                ownMinimumOrderQuantity:
+                  to.minimumOrderQuantity === null
+                    ? null
+                    : new Prisma.Decimal(to.minimumOrderQuantity),
+                ownOrderQuantityStep:
+                  to.orderQuantityStep === null
+                    ? null
+                    : new Prisma.Decimal(to.orderQuantityStep),
+                updatedAt: now,
+              },
+            });
+            await transaction.domainEvent.create({
+              data: {
+                id: randomUUID(),
+                eventType: "product.order-limits.set",
+                aggregateType: "Product",
+                aggregateId: productId,
+                actorUserId,
+                occurredAt: now,
+                schemaVersion: 1,
+                payload: { from, to } satisfies Prisma.JsonObject,
+              },
+            });
+          }
+          const product = await transaction.product.findUnique({
+            where: { id: productId },
+            include: productInclude,
+          });
+          if (!product) throw new Error("A termék nem található.");
+          return toProductDetail(product);
+        },
+        { isolationLevel: "Serializable" },
+      ),
+    );
+  }
+
   private async localFacts(
     transaction: ProductTransaction,
     productId: string,

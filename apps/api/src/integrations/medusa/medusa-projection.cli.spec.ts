@@ -895,6 +895,51 @@ describe("projectRendelesiKorlatok", () => {
    * termeknek egyszeruen nem lehet tukre. Ilyenkor mind a harom `null`, es a
    * vetites oldalan ebbol az kovetkezik, hogy a kulcsok ki sem mennek.
    */
+  /**
+   * AZ OS SAJAT KORLATA ELOBB, MEZONKENT (acrobot 77810): a kimondott minimum es lepeskoz felulirja a tukret, az ures sajat ertek a tukret hagyja,
+   * a maximumnak nincs sajat mezoje.
+   */
+  it("az OS sajat korlatja mezonkent elobb all a tukornel; az ures sajat ertek a tukret hagyja", () => {
+    const tukor = {
+      minimumOrderQuantity: { toString: () => "100" },
+      maximumOrderQuantity: { toString: () => "400" },
+      orderQuantityStep: { toString: () => "100" },
+    };
+    assert.deepEqual(
+      projectRendelesiKorlatok(tukor, {
+        ownMinimumOrderQuantity: { toString: () => "1.000000" },
+        ownOrderQuantityStep: { toString: () => "1.000000" },
+      }),
+      {
+        minimumOrderQuantity: "1.000000",
+        maximumOrderQuantity: "400",
+        orderQuantityStep: "1.000000",
+      },
+    );
+    assert.deepEqual(
+      projectRendelesiKorlatok(tukor, {
+        ownMinimumOrderQuantity: { toString: () => "1" },
+        ownOrderQuantityStep: null,
+      }),
+      {
+        minimumOrderQuantity: "1",
+        maximumOrderQuantity: "400",
+        orderQuantityStep: "100",
+      },
+    );
+    assert.deepEqual(
+      projectRendelesiKorlatok(null, {
+        ownMinimumOrderQuantity: null,
+        ownOrderQuantityStep: { toString: () => "5" },
+      }),
+      {
+        minimumOrderQuantity: null,
+        maximumOrderQuantity: null,
+        orderQuantityStep: "5",
+      },
+    );
+  });
+
   it("tukor nelkul mind a harom ertek null", () => {
     assert.deepEqual(projectRendelesiKorlatok(null), {
       minimumOrderQuantity: null,

@@ -321,13 +321,31 @@ export interface KorlatProjekcio {
   orderQuantityStep: string | null;
 }
 
+/** The OS's own order limits on the product (`Product.ownMinimumOrderQuantity`, `ownOrderQuantityStep`), written only by the OS. */
+export interface SajatKorlatok {
+  ownMinimumOrderQuantity?: { toString(): string } | null;
+  ownOrderQuantityStep?: { toString(): string } | null;
+}
+
+/**
+ * AZ OS SAJAT KORLATA ELOBB, MEZONKENT (acrobot 77810, kartya 53e6be68): a minimum es a lepeskoz, ha az OS kimondta, felulirja a tukret; az
+ * ures sajat ertek a tukret hagyja. A maximumnak nincs sajat mezoje. A T7 utan a tukor befagy, ezert ez a Triton "kimert" termekek egyetlen
+ * javitasi utja.
+ */
 export function projectRendelesiKorlatok(
   snapshot: TukorKorlatok | null | undefined,
+  own?: SajatKorlatok | null,
 ): KorlatProjekcio {
   return {
-    minimumOrderQuantity: snapshot?.minimumOrderQuantity?.toString() ?? null,
+    minimumOrderQuantity:
+      own?.ownMinimumOrderQuantity?.toString() ??
+      snapshot?.minimumOrderQuantity?.toString() ??
+      null,
     maximumOrderQuantity: snapshot?.maximumOrderQuantity?.toString() ?? null,
-    orderQuantityStep: snapshot?.orderQuantityStep?.toString() ?? null,
+    orderQuantityStep:
+      own?.ownOrderQuantityStep?.toString() ??
+      snapshot?.orderQuantityStep?.toString() ??
+      null,
   };
 }
 
@@ -971,6 +989,9 @@ export async function runProjectionCli(
         webshopSellable: true,
         webshopHiddenByOs: true,
         webshopExcluded: true,
+        // the OS's own order limits: read before the UNAS mirror's (projectRendelesiKorlatok)
+        ownMinimumOrderQuantity: true,
+        ownOrderQuantityStep: true,
         // a kep-blokkolas mostani allapota: csak valtozaskor irjuk (lent)
         medusaImageBlockReason: true,
         medusaImageBlockDetails: true,
@@ -1864,7 +1885,7 @@ export async function runProjectionCli(
          * pontossagot adja vissza, nem egy talalgatast.
          */
         ...projectValtozatMezok(product.variants[0]),
-        ...projectRendelesiKorlatok(product.unasSnapshot),
+        ...projectRendelesiKorlatok(product.unasSnapshot, product),
         ...csatornaBemenet(product.channelListings, env),
         /**
          * A KEPEK BOLTI URL-JEI, vagy `null`.

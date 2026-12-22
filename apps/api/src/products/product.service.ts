@@ -264,6 +264,24 @@ export class ProductService {
   }
 
   /**
+   * AZ OS SAJAT RENDELESI KORLATA (acrobot 77810, kartya 53e6be68). NINCS `assertLocallyManaged`: a ket mezo Acropora-tulajdonu, a UNAS-szinkron nem
+   * irja, ezert a UNAS-gazdaju termeken is irhato. A hianyzo termek 404.
+   */
+  async setOrderLimits(
+    id: string,
+    limits: {
+      minimumOrderQuantity: number | null;
+      orderQuantityStep: number | null;
+    },
+    actorUserId?: string,
+  ) {
+    await this.requireProduct(id);
+    const updated = await this.products.setOrderLimits(id, limits, actorUserId);
+    if (!updated) throw new NotFoundException("A termék nem található.");
+    return updated;
+  }
+
+  /**
    * A NEVEK (kartya 20b0dd47): a magyar, angol es nemet nev az adatlapon. NINCS `assertLocallyManaged`: a nevek
    * Acropora-tulajdonuak, a UNAS-szinkron nem irja oket, ezert a UNAS-gazdaju termeken is irhatok (a termek tobbi
    * mezoje ott tovabbra is 409). A termek sorat az iras nem erinti, tehat a boltba sem viszi (lasd a repository metodust).
