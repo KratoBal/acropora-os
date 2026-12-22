@@ -311,6 +311,7 @@ export {
   webshopLegalParagraphs,
   webshopLegalPart,
   webshopLegalSendRefusal,
+  webshopLegalVersionKnown,
 } from "./webshop-legal.js";
 export type {
   WebshopLegalBlock,
@@ -320,6 +321,7 @@ export type {
   WebshopLegalPart,
   WebshopLegalTexts,
   WebshopLegalVersion,
+  WebshopLegalVersions,
   WebshopLegalVersionView,
 } from "./webshop-legal.js";
 export {

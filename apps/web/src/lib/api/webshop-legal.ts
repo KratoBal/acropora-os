@@ -9,6 +9,23 @@ export const webshopLegalApi = {
       signal,
     });
   },
+  createVersion(
+    token: string,
+    input: { id: string; label: string; copyFrom?: string },
+  ) {
+    return apiRequest<WebshopLegalOverview>(
+      "/settings/webshop-legal/versions",
+      token,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+  activate(token: string, version: string) {
+    return apiRequest<WebshopLegalOverview>(
+      "/settings/webshop-legal/active",
+      token,
+      { method: "PUT", body: JSON.stringify({ version }) },
+    );
+  },
   save(token: string, version: string, blockId: string, text: string) {
     return apiRequest<WebshopLegalOverview>(
       `/settings/webshop-legal/${encodeURIComponent(version)}/${encodeURIComponent(blockId)}`,
