@@ -16,6 +16,8 @@ import { InventoryCountRepository } from "./inventory-count.repository.js";
 import { InventoryCountService } from "./inventory-count.service.js";
 import { InventoryCountXlsx } from "./inventory-count-xlsx.js";
 import { StockReconciliationRepository } from "./stock-reconciliation.repository.js";
+import { UnasStockSyncOutboxRepository } from "./unas-stock-sync-outbox.repository.js";
+import { UnasStockSyncOutboxService } from "./unas-stock-sync-outbox.service.js";
 
 /**
  * A LELTÁR A VALÓDI ADATBÁZISON, AZ INDÍTÁSTÓL A LEZÁRÁSIG (os-leltar-s1, 2026-12-16). A #166 óta minden lezárás elbukott: a mozgásszám
@@ -30,6 +32,7 @@ import { StockReconciliationRepository } from "./stock-reconciliation.repository
  */
 const gate = integrationDatabaseGate(process.env);
 const PREFIX = "LELTARINT";
+const NEW_SHOP_ONLY_FROM = "STOCK_COUNT_NEW_SHOP_ONLY_FROM";
 
 describe(
   "a leltár a valódi adatbázison",
@@ -451,6 +454,95 @@ describe(
       });
       assert.equal(line.expectedQty.toNumber(), 9);
     });
+
+    /*
+      A LELTÁR CSAK AZ ÚJ BOLTBA MEGY (acrobot 78096, 2026-12-22): 10 volt, 7-et számolnak, utána a régi boltban eladnak egyet.
+      A helyi készlet 6, a régi boltnak 9 megy ki. MI PIROSÍT: a zárás kiküldendő sort ír a régi bolt felé; az eladás utáni,
+      abszolút szám magával viszi a leltár korrekcióját (6). Az ellenpróba küszöb nélkül: a zárás sort ír, és 6 megy ki.
+    */
+    for (const newShopOnly of [true, false])
+      it(`${newShopOnly ? "from the set instant a close sends nothing to the old shop, and the next sale's number leaves the correction out" : "without the instant the close is queued for the old shop, and the next sale's number contains the correction"}`, async () => {
+        const saved = process.env[NEW_SHOP_ONLY_FROM];
+        try {
+          if (newShopOnly)
+            process.env[NEW_SHOP_ONLY_FROM] = new Date(
+              Date.now() - 60_000,
+            ).toISOString();
+          else delete process.env[NEW_SHOP_ONLY_FROM];
+
+          const old = await product(newShopOnly ? "REGI" : "REGIKI", 10);
+          await prisma.product.updateMany({
+            where: { variants: { some: { id: old.id } } },
+            data: { catalogAuthority: "UNAS" },
+          });
+          const id = await countedCount({ [old.sku]: 7 });
+          await service.applyCorrection(id, userId);
+          assert.equal(
+            await prisma.unasStockSyncOutbox.count({
+              where: { variantId: old.id },
+            }),
+            newShopOnly ? 0 : 1,
+          );
+          assert.equal(
+            (
+              await prisma.inventoryCountLine.findFirstOrThrow({
+                where: { inventoryCountId: id, variantId: old.id },
+                select: { syncStatus: true },
+              })
+            ).syncStatus,
+            newShopOnly ? "OK" : "PENDING",
+          );
+
+          // the sale from the old shop, after the close; claimed by its own reference, so no other suite's row is touched
+          await prisma.$transaction((transaction) =>
+            postInventoryMovement(transaction, {
+              idempotencyKey: `${old.sku}-SALE`,
+              movementNumber: `${old.sku}-SALE`,
+              type: "SALE",
+              warehouseId,
+              referenceType: "Test",
+              referenceId: id,
+              performedById: userId,
+              sourceProcess: "UNAS_ORDER_IMPORT",
+              lines: [
+                {
+                  variantId: old.id,
+                  sku: old.sku,
+                  unit: "db",
+                  quantityDelta: new Prisma.Decimal(-1),
+                  syncToUnas: true,
+                },
+              ],
+            }),
+          );
+          const sent: Array<{ sku: string; qty: string }> = [];
+          const summary = await new UnasStockSyncOutboxService(
+            new UnasStockSyncOutboxRepository(),
+            {
+              setStock: async (
+                _token: string,
+                input: { sku: string; qty: string },
+              ) => {
+                sent.push({ sku: input.sku, qty: input.qty });
+              },
+            } as never,
+            {} as never,
+          ).processForUnasOrder(id, "test-token");
+          assert.equal(summary.succeeded, 1);
+          assert.deepEqual(sent, [
+            { sku: old.sku, qty: newShopOnly ? "9" : "6" },
+          ]);
+          const stock = await prisma.stockItem.findFirstOrThrow({
+            where: { variantId: old.id, locationId: null, lotId: null },
+            select: { onHand: true },
+          });
+          assert.equal(stock.onHand.toNumber(), 6);
+        } finally {
+          if (saved === undefined)
+            delete process.env[NEW_SHOP_ONLY_FROM];
+          else process.env[NEW_SHOP_ONLY_FROM] = saved;
+        }
+      });
 
     /*
       A LELTÁR KÖZBEN FELVETT TERMÉK (leltár-átnézés 18. pont, acrobot 75670). MI PIROSÍT: a később felvett termék nem kerül be;
