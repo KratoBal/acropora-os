@@ -742,6 +742,66 @@ describe("renderWebshopMail", () => {
     assert.match(en.html, />Forgot password<\/a>/);
   });
 
+  it("the password setup: says the old password no longer works, leads to the forgot-password page and the new shop, no token, in both languages", () => {
+    const facts: WebshopMailFacts = {
+      template: "unas-password-setup",
+      customer_name: "Kiss Anna",
+      order_created_at: null,
+      order_view_url: null,
+      new_shop_url: "https://shop.example/hu",
+      forgot_password_url: "https://shop.example/hu/elfelejtett-jelszo",
+    };
+    const hu = renderWebshopMail(
+      template("WEBSHOP_UNAS_PASSWORD_SETUP"),
+      facts,
+    );
+    assert.equal(hu.ok, true);
+    if (!hu.ok) return;
+    assert.equal(hu.subject, "Állíts be jelszót az Acropora webáruházában");
+    assert.match(hu.text, /a régi jelszavaddal már nem tudsz/);
+    assert.match(
+      hu.html,
+      /<a href="https:\/\/shop\.example\/hu\/elfelejtett-jelszo"[^>]*>Jelszó beállítása<\/a>/,
+    );
+    assert.match(
+      hu.html,
+      /<a href="https:\/\/shop\.example\/hu"[^>]*>Az új webáruház<\/a>/,
+    );
+    assert.doesNotMatch(hu.html, /ACROPORABLOCK|\{\{|token=/);
+    const en = renderWebshopMail(template("WEBSHOP_UNAS_PASSWORD_SETUP_EN"), {
+      ...facts,
+      locale: "en",
+    });
+    assert.equal(en.ok, true);
+    if (!en.ok) return;
+    assert.equal(en.subject, "Set your password at the Acropora webshop");
+    assert.match(en.text, /your old password no longer works there/);
+    assert.match(en.html, />Set your password<\/a>/);
+    assert.doesNotMatch(en.html, /ACROPORABLOCK|\{\{|token=/);
+  });
+
+  it("the password setup is refused without its two clean https links", () => {
+    const base = {
+      customer_name: null,
+      order_created_at: null,
+      order_view_url: null,
+      locale: "hu",
+      new_shop_url: "https://shop.example/hu",
+      forgot_password_url: "https://shop.example/hu/elfelejtett-jelszo",
+    };
+    assert.equal(parseWebshopMailFacts("unas-password-setup", base).ok, true);
+    for (const bad of [
+      { new_shop_url: "http://shop.example/hu" },
+      { new_shop_url: undefined },
+      { forgot_password_url: "javascript:alert(1)" },
+      { forgot_password_url: "" },
+    ])
+      assert.equal(
+        parseWebshopMailFacts("unas-password-setup", { ...base, ...bad }).ok,
+        false,
+      );
+  });
+
   it("the old shop's closing is refused without a clean https link or a real date: a mail without them is never sent", () => {
     const base = {
       customer_name: null,

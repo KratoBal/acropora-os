@@ -390,6 +390,17 @@ type WebshopTemplateFacts =
     }
   | {
       /**
+       * THE PASSWORD SETUP (commerce task commerce-jelszobeallito-level; Balázs 2026-12-13): to a customer moved over from the UNAS
+       * who has not signed in by the time the old passwords stop being taken over, before the UNAS is terminated. NO reset token,
+       * for the closing mail's reason: the link is the "Elfelejtett jelszó" page. No order behind it. The text is a proposal, Balázs
+       * or Luca approves it; the shop sends it only behind its own switch.
+       */
+      readonly template: "unas-password-setup";
+      readonly new_shop_url: string;
+      readonly forgot_password_url: string;
+    }
+  | {
+      /**
        * Google sign-in's confirmation link (commerce card 28d69de0, slice 3):
        * a Google address the shop cannot take as proof of a mailbox (anything
        * but gmail) is tied to the existing account only after this link is
@@ -523,6 +534,7 @@ export const WEBSHOP_MAIL_KEYS = {
   "newsletter-unsubscribed": "WEBSHOP_NEWSLETTER_UNSUBSCRIBED",
   "customer-deleted": "WEBSHOP_CUSTOMER_DELETED",
   "unas-closing": "WEBSHOP_UNAS_CLOSING",
+  "unas-password-setup": "WEBSHOP_UNAS_PASSWORD_SETUP",
   "google-link-confirm": "WEBSHOP_GOOGLE_LINK_CONFIRM",
   "google-linked": "WEBSHOP_GOOGLE_LINKED",
   "stock-alert-confirm": "WEBSHOP_STOCK_ALERT_CONFIRM",
@@ -1519,6 +1531,15 @@ function templateContent(
         blocks: {},
       };
 
+    case "unas-password-setup":
+      return {
+        values: {
+          uj_bolt_link: facts.new_shop_url,
+          elfelejtett_jelszo_link: facts.forgot_password_url,
+        },
+        blocks: {},
+      };
+
     case "google-link-confirm":
       return {
         values: {
@@ -1849,6 +1870,14 @@ export const WEBSHOP_MAIL_SAMPLE_FACTS: Readonly<
     new_shop_url: "https://shop.example/hu",
     forgot_password_url: "https://shop.example/hu/elfelejtett-jelszo",
     closes_at: "2027-02-15",
+  },
+  "unas-password-setup": {
+    ...SAMPLE_COMMON,
+    order_created_at: null,
+    order_view_url: null,
+    template: "unas-password-setup",
+    new_shop_url: "https://shop.example/hu",
+    forgot_password_url: "https://shop.example/hu/elfelejtett-jelszo",
   },
   "google-link-confirm": {
     ...SAMPLE_COMMON,
@@ -2365,6 +2394,18 @@ function parseTemplateFacts(
       )
         throw new FactsError("facts.closes_at: ISO dátum kell");
       return { template, new_shop_url, forgot_password_url, closes_at };
+    }
+    case "unas-password-setup": {
+      // both links go into an href: a clean https address or the mail is refused (422), never sent without it
+      const new_shop_url = safeOrderViewUrl(f.new_shop_url);
+      if (!new_shop_url)
+        throw new FactsError("facts.new_shop_url: tiszta https cím kell");
+      const forgot_password_url = safeOrderViewUrl(f.forgot_password_url);
+      if (!forgot_password_url)
+        throw new FactsError(
+          "facts.forgot_password_url: tiszta https cím kell",
+        );
+      return { template, new_shop_url, forgot_password_url };
     }
     case "password-reset": {
       // the link goes into an href: a clean https address or the mail is refused (422), never sent without it
