@@ -759,6 +759,7 @@ describe("renderWebshopMail", () => {
     if (!hu.ok) return;
     assert.equal(hu.subject, "Állíts be jelszót az Acropora webáruházában");
     assert.match(hu.text, /a régi jelszavaddal már nem tudsz/);
+    assert.match(hu.text, /Írj nekünk: webshop@acropora\.hu/);
     assert.match(
       hu.html,
       /<a href="https:\/\/shop\.example\/hu\/elfelejtett-jelszo"[^>]*>Jelszó beállítása<\/a>/,
@@ -776,6 +777,7 @@ describe("renderWebshopMail", () => {
     if (!en.ok) return;
     assert.equal(en.subject, "Set your password at the Acropora webshop");
     assert.match(en.text, /your old password no longer works there/);
+    assert.match(en.text, /Write to us: webshop@acropora\.hu/);
     assert.match(en.html, />Set your password<\/a>/);
     assert.doesNotMatch(en.html, /ACROPORABLOCK|\{\{|token=/);
   });

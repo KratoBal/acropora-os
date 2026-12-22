@@ -258,6 +258,7 @@ const RAW: Readonly<
       `<p data-cta=""><a href="{{elfelejtett_jelszo_link}}">Jelszó beállítása</a></p>`,
       "<p>Az „Elfelejtett jelszó” oldalon add meg az e-mail-címedet, és küldünk egy linket, amellyel új jelszót állíthatsz be. Utána be tudsz lépni:</p>",
       `<p><a href="{{uj_bolt_link}}">Az új webáruház</a></p>`,
+      contact,
     ].join(""),
   },
   WEBSHOP_PAYMENT_SUCCEEDED: {
@@ -569,6 +570,7 @@ const RAW_EN: typeof RAW = {
       `<p data-cta=""><a href="{{elfelejtett_jelszo_link}}">Set your password</a></p>`,
       '<p>On the "Forgot password" page, give your e-mail address and we will send you a link to set a new password. Then you can sign in:</p>',
       `<p><a href="{{uj_bolt_link}}">The new webshop</a></p>`,
+      EN.contact,
     ].join(""),
   },
   WEBSHOP_PAYMENT_SUCCEEDED: {
