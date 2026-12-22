@@ -69,6 +69,9 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   // the OCR of a scanned asset document (card 126f9b92): exactly "true" turns it on, a boolean, not a secret
   "ASSET_DOCUMENT_OCR",
   "BILLING_ISSUE_ENABLED",
+  // the Live Studio's draw routes (task os-sorsolas-studio-kulcs-20261222): exactly "true" opens them, a boolean, not a secret; the
+  // keys live hashed in the database, not in the environment
+  "GAME_STUDIO_DRAW_ENABLED",
   // the paid proforma's automatic advance (card ac1ac9b8): off, observe or on, a switch, not a secret
   "BILLING_AUTO_ADVANCE",
   // the final invoice's own issue switch (2026-12-16): exactly "true" turns it on, a boolean, not a secret

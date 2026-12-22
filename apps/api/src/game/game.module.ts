@@ -5,6 +5,13 @@ import { GameAdminController } from "./game-admin.controller.js";
 import { GameAdminService } from "./game-admin.service.js";
 import { GameErasureScheduler } from "./game-erasure.scheduler.js";
 import { GameMailQueueScheduler } from "./game-mail-queue.scheduler.js";
+import { GameStudioKeyController } from "./game-studio-key.controller.js";
+import { GameStudioController } from "./game-studio.controller.js";
+import {
+  GameStudioEnabledGuard,
+  GameStudioKeyGuard,
+} from "./game-studio.guards.js";
+import { GameStudioService } from "./game-studio.service.js";
 import { GameWeekNoticeScheduler } from "./game-week-notice.scheduler.js";
 import { GameErasureService } from "./game-erasure.service.js";
 import { GamePublicController } from "./game-public.controller.js";
@@ -17,12 +24,20 @@ import { GAME_MAIL_SENDER, GameService } from "./game.service.js";
  */
 @Module({
   imports: [NotificationsModule],
-  controllers: [GamePublicController, GameAdminController],
+  controllers: [
+    GamePublicController,
+    GameAdminController,
+    GameStudioController,
+    GameStudioKeyController,
+  ],
   providers: [
     // the giveaway's own mail sender (Brevo SMTP from jatek@), not the shared Gmail one; null when it is not configured
     { provide: GAME_MAIL_SENDER, useFactory: () => createGameMailSender() },
     GameService,
     GameAdminService,
+    GameStudioService,
+    GameStudioEnabledGuard,
+    GameStudioKeyGuard,
     GameErasureService,
     GameErasureScheduler,
     GameMailQueueScheduler,

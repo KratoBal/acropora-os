@@ -14081,6 +14081,20 @@ model GameDraw {
   @@index([kind, createdAt])
 }
 
+/// The Live Studio's key for the three draw operations only (GameStudioKeyGuard). Not a session and not a ServiceToken:
+/// only its SHA-256 is kept, it always expires, and it is refused once its issuer is inactive or may no longer draw.
+model GameStudioKey {
+  id          String    @id @default(cuid())
+  name        String
+  tokenHash   String    @unique
+  /// who issued it; the draw started with it is recorded in their name
+  createdById String
+  expiresAt   DateTime
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+}
+
 /// A NYEREMÉNYJÁTÉK LEVELEINEK NAPI SZÁMLÁLÓJA (acrobot, 2026-11-05 22:57): egy budapesti napra hány megerősítő levél ment.
 /// A növelés atomi (upsert increment); a plafon fölötti beküldés levele sorba áll (`GameEntry.mailPendingSince`).
 model GameMailDay {
