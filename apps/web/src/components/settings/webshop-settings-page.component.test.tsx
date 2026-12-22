@@ -91,6 +91,8 @@ describe("Webshop beállítások", () => {
       "/admin/integrations/medusa/redirect-plan",
       "/beallitasok/rendeles-elavulas",
       "/beallitasok/levelsablonok?csoport=webshop",
+      // the legal texts of the order confirmation (acrobot 77757): saved in the OS, a live confirmation holds until all four are there
+      "/beallitasok/webshop-jogi-szovegek",
       // the customer mail switches (card cdb171a9): behind their own served switch
       "/webshop/ertesitesek",
       // the coupons (card 393ae5cb): behind their own served switch, like the home page
