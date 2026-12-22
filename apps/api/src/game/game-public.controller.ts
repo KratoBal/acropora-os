@@ -15,6 +15,7 @@ import {
 
 import { Public } from "../auth/decorators/public.decorator.js";
 import { type callerAddress, IpRateLimiter } from "../common/ip-rate-limit.js";
+import { grandPrizePicture } from "./game-grand-prize-picture.js";
 import { GameConfirmDto, GameEntryDto } from "./game-public.dto.js";
 import { gameError, GameService } from "./game.service.js";
 
@@ -121,6 +122,22 @@ export class GamePublicController {
   winners(@Req() request: CallerRequest) {
     limit(GamePublicController.reads, request);
     return this.game.winners();
+  }
+
+  /**
+   * The grand prize's picture (`GAME_GRAND_PRIZE_PICTURE_PATH`): the Christmas draw has no question to hang one on.
+   * Declared before the route below, which would otherwise read `fodij` as a question's id.
+   */
+  @Public()
+  @Get("nyeremeny-kep/fodij")
+  @Header("Cache-Control", "public, max-age=300")
+  grandPrizeImage(@Req() request: CallerRequest) {
+    limit(GamePublicController.reads, request);
+    const bytes = grandPrizePicture();
+    return new StreamableFile(bytes, {
+      type: "image/jpeg",
+      length: bytes.byteLength,
+    });
   }
 
   /** A question's prize picture, only for a question that is public (it has opened, or is the next one). */

@@ -1,6 +1,18 @@
+import "reflect-metadata";
+
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
+import { Module } from "@nestjs/common";
+import { APP_GUARD, NestFactory, Reflector } from "@nestjs/core";
+
+import { configureApp } from "../app.configuration.js";
+import { AuthService } from "../auth/auth.service.js";
+import { AuthGuard } from "../auth/guards/auth.guard.js";
+import { PermissionGuard } from "../auth/guards/permission.guard.js";
+import { GAME_GRAND_PRIZE_PICTURE_PATH } from "./game-grand-prize-picture.js";
+import { GameService } from "./game.service.js";
 import {
   clientKey,
   GamePublicController,
@@ -14,6 +26,24 @@ import {
   page's one server sharing one allowance (the 61st page load of a campaign minute answered 429).
 */
 const SECRET = "teszt-titok-0123456789";
+
+const asked: string[] = [];
+@Module({
+  controllers: [GamePublicController],
+  providers: [
+    {
+      provide: GameService,
+      useValue: {
+        prizeImage: async (id: string) => (asked.push(id), null),
+      },
+    },
+    { provide: AuthService, useValue: {} },
+    Reflector,
+    { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_GUARD, useClass: PermissionGuard },
+  ],
+})
+class PublicTestModule {}
 const viaPage = (ip: string, secret = SECRET) => ({
   headers: {
     "x-forwarded-for": `${ip}, 10.0.0.7`,
@@ -64,6 +94,33 @@ describe("the key of the public limits", () => {
     } finally {
       if (before === undefined) delete process.env.JATEK_PROXY_SECRET;
       else process.env.JATEK_PROXY_SECRET = before;
+    }
+  });
+});
+
+/* What turns this red: the picture behind a login, or `fodij` read as a question's id, or other bytes than the stored photo. */
+describe("the grand prize's picture over HTTP", () => {
+  it("answers 200 without any credential, and is not looked up as a question", async () => {
+    const app = await NestFactory.create(PublicTestModule, { logger: false });
+    configureApp(app);
+    await app.listen(0);
+    try {
+      const base = (await app.getUrl()).replace("[::1]", "127.0.0.1");
+      const answer = await fetch(`${base}${GAME_GRAND_PRIZE_PICTURE_PATH}`);
+      assert.equal(answer.status, 200);
+      assert.equal(answer.headers.get("content-type"), "image/jpeg");
+      const bytes = Buffer.from(await answer.arrayBuffer());
+      assert.deepEqual([...bytes.subarray(0, 3)], [0xff, 0xd8, 0xff]);
+      assert.ok(
+        bytes.equals(
+          readFileSync(
+            new URL("../../assets/game/grand-prize.jpg", import.meta.url),
+          ),
+        ),
+      );
+      assert.deepEqual(asked, []);
+    } finally {
+      await app.close();
     }
   });
 });

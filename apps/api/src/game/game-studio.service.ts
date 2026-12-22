@@ -9,6 +9,7 @@ import {
 } from "@acropora/types";
 
 import { GameAdminService } from "./game-admin.service.js";
+import { GAME_GRAND_PRIZE_PICTURE_PATH } from "./game-grand-prize-picture.js";
 import { gameError } from "./game.service.js";
 
 export type StudioDrawTarget = {
@@ -113,8 +114,12 @@ export class GameStudioService {
     };
   }
 
-  /** The public picture route, only where it answers: a question that has opened, or the one that opens next. */
+  /**
+   * The public picture route, only where it answers: the grand prize's own for the Christmas draw; for a week, a question
+   * that has opened or the one that opens next.
+   */
   private async prizeImagePath(live: LiveDraw): Promise<string | null> {
+    if (live.kind === "CHRISTMAS") return GAME_GRAND_PRIZE_PICTURE_PATH;
     const { questionId, prizeImageId } = live;
     if (!questionId || !prizeImageId) return null;
     const question = await this.database.gameQuestion.findUnique({
