@@ -709,6 +709,7 @@ describe("renderWebshopMail", () => {
     const hu = renderWebshopMail(template("WEBSHOP_UNAS_CLOSING"), facts);
     assert.equal(hu.ok, true);
     if (!hu.ok) return;
+    assert.match(hu.text, /Írj nekünk: webshop@acropora\.hu/);
     assert.equal(hu.subject, "Új helyre költözik az Acropora webáruháza");
     assert.match(
       hu.html,
@@ -732,6 +733,7 @@ describe("renderWebshopMail", () => {
     });
     assert.equal(en.ok, true);
     if (!en.ok) return;
+    assert.match(en.text, /Write to us: webshop@acropora\.hu/);
     assert.equal(en.subject, "The Acropora webshop is moving");
     assert.match(en.text, /the old shop closes on 15 February 2027\./);
     assert.match(

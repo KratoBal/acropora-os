@@ -249,6 +249,7 @@ const RAW: Readonly<
       `<p data-cta=""><a href="{{uj_bolt_link}}">Az új webáruház</a></p>`,
       "<p>Az első belépéskor a régi jelszavad az új webáruházban is működik, és ott el is mentjük, nincs más teendőd. Ha nem emlékszel rá, az „Elfelejtett jelszó” oldalon kérhetsz újat:</p>",
       `<p><a href="{{elfelejtett_jelszo_link}}">Elfelejtett jelszó</a></p>`,
+      contact,
     ].join(""),
   },
   WEBSHOP_UNAS_PASSWORD_SETUP: {
@@ -561,6 +562,7 @@ const RAW_EN: typeof RAW = {
       `<p data-cta=""><a href="{{uj_bolt_link}}">The new webshop</a></p>`,
       '<p>At your first sign-in your old password works in the new webshop too, and we save it there: there is nothing else to do. If you do not remember it, ask for a new one on the "Forgot password" page:</p>',
       `<p><a href="{{elfelejtett_jelszo_link}}">Forgot password</a></p>`,
+      EN.contact,
     ].join(""),
   },
   WEBSHOP_UNAS_PASSWORD_SETUP: {
