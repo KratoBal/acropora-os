@@ -60,6 +60,7 @@
       "effect@3.21.0": "3.22.1",
       "wasm-feature-detect": "1.8.0",
       "vite@8.1.6": "8.1.7",
+      "parse5@8.0.1": "8.1.1",
       "pptxgenjs>https": "-",
       "pptxgenjs>image-size": "-"
     }
