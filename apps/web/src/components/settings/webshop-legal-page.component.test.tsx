@@ -194,12 +194,26 @@ describe("WebshopLegalPage", () => {
   });
 
   it("a saved text with an open mark shows that it does not count", async () => {
-    const o = overview();
-    o.versions[1]!.blocks[0] = {
-      ...o.versions[1]!.blocks[0]!,
-      text: "Vázlat. [KITÖLTENDŐ: jogi ellenőrzés]",
-      filled: false,
-      open: true,
+    const base = overview();
+    const o: WebshopLegalOverview = {
+      ...base,
+      versions: base.versions.map((v) =>
+        v.version === "fogyasztobarat-JPNFMVH0"
+          ? {
+              ...v,
+              blocks: v.blocks.map((b, i) =>
+                i === 0
+                  ? {
+                      ...b,
+                      text: "Vázlat. [KITÖLTENDŐ: jogi ellenőrzés]",
+                      filled: false,
+                      open: true,
+                    }
+                  : b,
+              ),
+            }
+          : v,
+      ),
     };
     api.get.mockResolvedValue(o);
     render(<WebshopLegalPage />);
