@@ -236,6 +236,46 @@ describe("Brand management UI", () => {
     );
   });
 
+  /*
+    A LIGHT LOGO'S FLAG (acrobot 77587, barracuda 77579): the webshop reads `#logo-vilagos` at the END of the logo address. WHAT TURNS THIS RED: a flagged address without the
+    sentence; the sentence on an unflagged logo; a re-upload that drops the flag and says nothing (the exact silent loss the sentence exists for).
+  */
+  it("tells the editor about the light-logo flag, and when a replacement dropped it", async () => {
+    api.detail.mockResolvedValue({
+      ...brand,
+      logoUrl: "https://shop.example/static/eco.png#logo-vilagos",
+    });
+    state.session = {
+      ...owner,
+      navigation: [{ id: "homepage-content", surfaces: ["web"] }],
+    } as Session;
+    homepage.uploadImage.mockResolvedValue({
+      url: "https://shop.example/static/eco2.png",
+    });
+    render(<BrandEditorPage brandId="b1" />);
+    await screen.findByText("Használat és források");
+    expect(screen.getByTestId("brand-logo-hint").textContent).toContain(
+      "vissza kell tenni",
+    );
+    const file = new File(["png"], "eco2.png", { type: "image/png" });
+    fireEvent.change(screen.getByLabelText("Logó feltöltése"), {
+      target: { files: [file] },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("brand-logo-hint").textContent).toContain(
+        "ez elveszett",
+      ),
+    );
+    cleanup();
+    api.detail.mockResolvedValue({
+      ...brand,
+      logoUrl: "https://shop.example/static/a.png",
+    });
+    render(<BrandEditorPage brandId="b1" />);
+    await screen.findByText("Használat és források");
+    expect(screen.queryByTestId("brand-logo-hint")).toBeNull();
+  });
+
   it("says so when the logo upload fails", async () => {
     state.session = {
       ...owner,

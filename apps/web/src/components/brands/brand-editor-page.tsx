@@ -39,6 +39,25 @@ import {
 } from "./brand-template-card";
 
 /** The alias source in words: the stored values are `MANUAL` and `UNAS`, any other value shows as it is. */
+/**
+ * The webshop reads a light (white) logo from the END of its address: `#logo-vilagos` makes the brand page put it on a chip in the brand's colour. The flag is part of
+ * the stored address, so a re-upload or a retyped address silently drops it (the white logo is then invisible on the white chip).
+ */
+const LIGHT_LOGO_FLAG = "#logo-vilagos";
+
+export function lightLogoHint(
+  savedLogoUrl: string | null | undefined,
+  logoUrl: string,
+): string | null {
+  if (logoUrl.endsWith(LIGHT_LOGO_FLAG)) {
+    return `A cím végén álló ${LIGHT_LOGO_FLAG} jelzi a webshopnak, hogy a logó világos (fehér): a márkaoldalon a márka színén áll. Logócsere után a jelzőt vissza kell tenni a cím végére.`;
+  }
+  if (savedLogoUrl?.endsWith(LIGHT_LOGO_FLAG)) {
+    return `A mentett logó világos jelzővel (${LIGHT_LOGO_FLAG}) állt, a cím végéről ez elveszett. Ha az új logó is világos (fehér), tedd vissza, különben a márkaoldalon láthatatlan lesz.`;
+  }
+  return null;
+}
+
 export function aliasSourceLabel(source: string): string {
   return source === "MANUAL" ? "Kézi" : source;
 }
@@ -61,6 +80,7 @@ export function BrandEditorPage({ brandId }: { brandId?: string }) {
   const [description, setDescription] = useState("");
   const [websiteUrl, setWebsiteUrl] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
+  const logoHint = lightLogoHint(brand?.logoUrl, logoUrl);
   const [seoTitle, setSeoTitle] = useState("");
   const [metaDescription, setMetaDescription] = useState("");
   const [intro, setIntro] = useState("");
@@ -323,6 +343,14 @@ export function BrandEditorPage({ brandId }: { brandId?: string }) {
                 <PilotInput type="url" value={logoUrl} onChange={setLogoUrl} />
               </PilotFormField>
             </div>
+            {logoHint ? (
+              <p
+                className="text-xs text-dusk-500"
+                data-testid="brand-logo-hint"
+              >
+                {logoHint}
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center gap-4">
               {logoUrl ? (
                 <img
