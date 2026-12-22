@@ -336,6 +336,7 @@ export interface CountLineBarcodeActions {
 
 export function countLineColumns({
   status,
+  newShopOnly,
   canManage,
   lineDrafts,
   savingLineId,
@@ -344,6 +345,8 @@ export function countLineColumns({
   barcode,
 }: {
   status: InventoryCountStatus;
+  /** the count is kept out of the old (UNAS) shop: there is no sync to show */
+  newShopOnly?: boolean;
   canManage: boolean;
   lineDrafts: Record<string, string>;
   savingLineId: string | null;
@@ -519,7 +522,7 @@ export function countLineColumns({
       },
     },
   ];
-  if (status === "CORRECTED") {
+  if (status === "CORRECTED" && !newShopOnly) {
     columns.push({
       id: "sync",
       header: "UNAS szinkron",
@@ -1131,7 +1134,11 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                 <Alert
                   variant="info"
                   title={`Korrekció mozgásszám: ${applySummary.movementNumber}`}
-                  description={`Készlet helyileg lekönyvelve ${applySummary.successCount} tételnél. A UNAS-szinkron a háttérben, ettől függetlenül fut - ennek állapota itt (lásd a UNAS szinkron oszlopot) frissül, ahogy lezajlik.`}
+                  description={
+                    detail.newShopOnly
+                      ? `Készlet helyileg lekönyvelve ${applySummary.successCount} tételnél. A korrekció a régi (UNAS) webshopba nem megy.`
+                      : `Készlet helyileg lekönyvelve ${applySummary.successCount} tételnél. A UNAS-szinkron a háttérben, ettől függetlenül fut - ennek állapota itt (lásd a UNAS szinkron oszlopot) frissül, ahogy lezajlik.`
+                  }
                 />
               ) : null}
 
@@ -1190,7 +1197,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                       <ConfirmDialog
                         open
                         title="Lezárod a leltárt?"
-                        consequence={`Minden tétel készlete a leltározott mennyiségre áll. A leltár indításához képest ${summary.changed.toLocaleString("hu-HU")} tételnél van eltérés: többlet +${quantity(summary.plus)}, hiány ${quantity(summary.minus)}.`}
+                        consequence={`Minden tétel készlete a leltározott mennyiségre áll. A leltár indításához képest ${summary.changed.toLocaleString("hu-HU")} tételnél van eltérés: többlet +${quantity(summary.plus)}, hiány ${quantity(summary.minus)}.${detail.newShopOnly ? " A korrekció a régi (UNAS) webshopba nem megy." : ""}`}
                         recovery="A lezárás nem vonható vissza, a leltár utána nem szerkeszthető. Egy hibás számot egy új leltár javít."
                         confirmLabel="Lezárás"
                         busy={applying}
@@ -1319,6 +1326,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
             <PilotDataTable
               columns={countLineColumns({
                 status: detail.status,
+                newShopOnly: detail.newShopOnly,
                 canManage,
                 lineDrafts,
                 savingLineId,

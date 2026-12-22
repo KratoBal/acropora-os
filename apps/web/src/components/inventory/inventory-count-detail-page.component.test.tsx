@@ -40,6 +40,7 @@ function line(
 
 function renderTable({
   status = "UPLOADED",
+  newShopOnly,
   canManage = true,
   lines = [line()],
   lineDrafts = {},
@@ -47,6 +48,7 @@ function renderTable({
   setDraft = vi.fn(),
 }: {
   status?: InventoryCountStatus;
+  newShopOnly?: boolean;
   canManage?: boolean;
   lines?: InventoryCountLineDetail[];
   lineDrafts?: Record<string, string>;
@@ -57,6 +59,7 @@ function renderTable({
     <PilotDataTable
       columns={countLineColumns({
         status,
+        newShopOnly,
         canManage,
         lineDrafts,
         savingLineId: null,
@@ -135,7 +138,11 @@ describe("countLineColumns", () => {
     expect(screen.getByText("Hiba")).toBeTruthy();
     expect(screen.getByText("hiba")).toBeTruthy();
     corrected.unmount();
-    renderTable({ status: "UPLOADED" });
+    const open = renderTable({ status: "UPLOADED" });
+    expect(screen.queryByText("UNAS szinkron")).toBeNull();
+    open.unmount();
+    // a count kept out of the old shop has no sync to show
+    renderTable({ status: "CORRECTED", newShopOnly: true });
     expect(screen.queryByText("UNAS szinkron")).toBeNull();
   });
 

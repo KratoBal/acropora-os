@@ -27,6 +27,9 @@ interface FakeMovementLine {
   signedQuantity?: Prisma.Decimal;
   type: string;
   sourceWarehouseId: string;
+  /// only a stock count's correction carries these here
+  referenceType?: string;
+  occurredAt?: Date;
 }
 
 interface FakeProductLink {
@@ -133,11 +136,35 @@ class FakeDb implements StockReconciliationDatabase {
     findMany: async (args: {
       where: {
         variantId: { in: string[] };
-        movement: { sourceWarehouseId: { in: string[] } };
+        movement: {
+          sourceWarehouseId?: { in: string[] };
+          referenceType?: string;
+          occurredAt?: { gte: Date };
+        };
       };
     }) => {
+      const { referenceType, occurredAt } = args.where.movement;
+      if (referenceType)
+        return this.movementLines
+          .filter(
+            (line) =>
+              args.where.variantId.in.includes(line.variantId) &&
+              line.referenceType === referenceType &&
+              line.occurredAt! >= occurredAt!.gte,
+          )
+          .map((line) => ({
+            variantId: line.variantId,
+            quantity: line.quantity,
+            signedQuantity: line.signedQuantity ?? null,
+            movement: {
+              type: line.type,
+              sourceWarehouseId: line.sourceWarehouseId,
+            },
+          }));
       const variantIds = new Set(args.where.variantId.in);
-      const warehouseIds = new Set(args.where.movement.sourceWarehouseId.in);
+      const warehouseIds = new Set(
+        args.where.movement.sourceWarehouseId?.in ?? [],
+      );
       return this.movementLines
         .filter(
           (line) =>
@@ -404,6 +431,84 @@ describe("StockReconciliationRepository.reconcilePage", () => {
     // their ledger/local figures never leak into each other.
     assert.equal(wh1.status, "MISSING_UNAS_LINK");
     assert.equal(wh2.status, "MISSING_UNAS_LINK");
+  });
+
+  it("expects UNAS behind the local stock by a held stock count, says so in the notes, and only from the set instant", async () => {
+    const db = new FakeDb();
+    db.stockItems.push({
+      id: "si-1",
+      variantId: "v1",
+      warehouseId: "wh-1",
+      onHand: d("7"),
+      sku: "sku-1",
+      warehouseCode: "FO",
+    });
+    db.movementLines.push(
+      {
+        variantId: "v1",
+        quantity: d("10"),
+        type: "PURCHASE_RECEIPT",
+        sourceWarehouseId: "wh-1",
+      },
+      {
+        variantId: "v1",
+        quantity: d("3"),
+        signedQuantity: d("-3"),
+        type: "ADJUSTMENT",
+        sourceWarehouseId: "wh-1",
+        referenceType: "InventoryCount",
+        occurredAt: new Date("2027-01-02T18:00:00Z"),
+      },
+    );
+    db.productLinks.push({
+      variantId: "v1",
+      productId: "p1",
+      reportedStock: d("10"),
+      firstVariantId: "v1",
+      variantCount: 1,
+    });
+    // published before the count, at the stock of that time
+    db.outboxRows.push({
+      variantId: "v1",
+      warehouseId: "wh-1",
+      targetOnHand: d("10"),
+      status: "SUCCEEDED",
+      resolutionNote: null,
+      leaseExpiresAt: null,
+      lastError: null,
+      processedAt: new Date("2027-01-02T10:00:00Z"),
+      updatedAt: new Date("2027-01-02T10:00:00Z"),
+      sequence: 1n,
+    });
+    const read = async () =>
+      (
+        await new StockReconciliationRepository(db).reconcilePage({
+          page: 1,
+          pageSize: 10,
+        })
+      ).items[0]!;
+    const name = "STOCK_COUNT_NEW_SHOP_ONLY_FROM";
+    const before = process.env[name];
+    try {
+      process.env[name] = "2027-01-02T00:00:00Z";
+      const held = await read();
+      assert.equal(held.localOnHand, "7");
+      assert.equal(held.unasVsLocalDelta, "0");
+      assert.equal(held.outbox.latestSuccessMatchesCurrentLocal, true);
+      assert.ok(held.notes.some((note) => note.includes("régi (UNAS) boltba")));
+
+      // the count closed before the instant went to the old shop: nothing is held
+      process.env[name] = "2027-01-03T00:00:00Z";
+      const sent = await read();
+      assert.equal(sent.unasVsLocalDelta, "3");
+      assert.equal(sent.outbox.latestSuccessMatchesCurrentLocal, false);
+
+      delete process.env[name];
+      assert.equal((await read()).unasVsLocalDelta, "3");
+    } finally {
+      if (before === undefined) delete process.env[name];
+      else process.env[name] = before;
+    }
   });
 
   it("compares UNAS reportedStock against the SUM of localOnHand across ALL warehouses, not just one row's warehouse", async () => {

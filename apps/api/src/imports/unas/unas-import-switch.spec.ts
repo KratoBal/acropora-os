@@ -108,6 +108,17 @@ describe("the schedulers read the switch", () => {
     assert.equal(health.osToUnas.stockPush, true);
   });
 
+  it("the health answer says from when the stock counts stay out of the old shop", () => {
+    assert.equal(unasImportHealth(ALL_ON).osToUnas.stockCountsHeldFrom, null);
+    assert.equal(
+      unasImportHealth({
+        ...ALL_ON,
+        STOCK_COUNT_NEW_SHOP_ONLY_FROM: "2027-01-02T01:00:00+01:00",
+      }).osToUnas.stockCountsHeldFrom,
+      "2027-01-02T00:00:00.000Z",
+    );
+  });
+
   it("the health answer: the switch and every scheduler's effective state", () => {
     assert.deepEqual(
       unasImportHealth({ ...ALL_ON, UNAS_IMPORT: "off" }).unasToOs,

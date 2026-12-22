@@ -21,6 +21,12 @@ import {
   type InventoryMovementLineInput,
   type InventoryMovementSourceProcess,
 } from "../../common/inventory-movement-writer.js";
+import {
+  heldStockCountLinesWhere,
+  stockCountNewShopOnlyFrom,
+  sumHeldStockCountLines,
+  type HeldStockCountLine,
+} from "../../inventory/stock-count-new-shop-only.js";
 import { isUnasMasteredVariant } from "../../products/catalog-authority.js";
 import { isPrismaErrorCode } from "../../common/prisma-error.util.js";
 import { sumOrderBookedOut } from "../../common/stock-ledger.util.js";
@@ -463,6 +469,9 @@ export interface UnasOrderSyncDatabase {
     findMany(
       args: unknown,
     ): Promise<Array<{ variantId: string; onHand: Prisma.Decimal }>>;
+  };
+  stockMovementLine: {
+    findMany(args: unknown): Promise<HeldStockCountLine[]>;
   };
   externalReference: {
     findUnique(args: unknown): Promise<ExternalReferenceRow | null>;
@@ -2094,6 +2103,20 @@ export class UnasOrderSyncRepository extends Repository {
       onHandByVariant.set(item.variantId, running.plus(item.onHand));
     }
 
+    // a stock count the old shop does not get is not a mismatch (stock-count-new-shop-only.ts)
+    const newShopOnlyFrom = stockCountNewShopOnlyFrom();
+    const heldByVariant = sumHeldStockCountLines(
+      newShopOnlyFrom === null
+        ? []
+        : await this.syncDatabase.stockMovementLine.findMany({
+            where: heldStockCountLinesWhere({
+              from: newShopOnlyFrom,
+              variantIds,
+            }),
+            select: { variantId: true, signedQuantity: true },
+          }),
+    );
+
     const epsilon = new Prisma.Decimal(RECONCILIATION_EPSILON);
     const mismatches = products.flatMap((product) =>
       product.variants.flatMap((variant) => {
@@ -2102,7 +2125,9 @@ export class UnasOrderSyncRepository extends Repository {
           variant.unasReportedStock ?? product.unasSnapshot?.reportedStock;
         if (reportedStock === null || reportedStock === undefined) return [];
         const localOnHand = onHandByVariant.get(variant.id)!;
-        const difference = localOnHand.minus(reportedStock);
+        const difference = localOnHand
+          .minus(heldByVariant.get(variant.id) ?? new Prisma.Decimal(0))
+          .minus(reportedStock);
         if (difference.abs().lessThanOrEqualTo(epsilon)) return [];
         return [
           {

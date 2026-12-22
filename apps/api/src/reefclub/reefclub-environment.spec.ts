@@ -77,6 +77,8 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "WEBSHOP_LOYALTY_INVOICE_SHAPE",
   // the daily buyer tax-number check of the issued invoices (card aaf4f09d): a switch, not a secret
   "BUYER_TAX_CHECK_ENABLED",
+  // the instant from which a closed stock count stays out of the old shop (card faac4e7e): a date, not a secret
+  "STOCK_COUNT_NEW_SHOP_ONLY_FROM",
   // the one-partner-register duplicate measurement (step 1): a switch, not a secret
   "PARTNER_DUPLICATE_REPORT_ENABLED",
   // the test-only switch for the Brands page catalog buttons: a boolean, not a secret

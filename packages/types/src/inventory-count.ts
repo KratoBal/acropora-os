@@ -97,6 +97,11 @@ export interface InventoryCountDetail {
   /** Who discarded it without a close, and when (ISO); null unless DISCARDED. Missing in an older API's answer. */
   discardedAt?: string | null;
   discardedByName?: string | null;
+  /**
+   * The count's corrections do not go to the old (UNAS) shop, only to the new one: of a closed count what happened, of an open one
+   * what a close now would do. Missing in an older API's answer.
+   */
+  newShopOnly?: boolean;
   lines: InventoryCountLineDetail[];
 }
 

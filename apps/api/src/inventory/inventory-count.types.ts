@@ -7,6 +7,8 @@ import type {
   InventoryCountStatus,
 } from "@acropora/types";
 
+import { isStockCountNewShopOnly } from "./stock-count-new-shop-only.js";
+
 // Hand-written instead of `Prisma.InventoryCountGetPayload<...>`: the model
 // is brand new and the Prisma Client checked into node_modules here hasn't
 // been regenerated against it (sandbox has no network access to the Prisma
@@ -99,6 +101,7 @@ export function toInventoryCountDetail(
     correctedAt: count.correctedAt?.toISOString() ?? null,
     discardedAt: count.discardedAt?.toISOString() ?? null,
     discardedByName: count.discardedBy?.displayName ?? null,
+    newShopOnly: isStockCountNewShopOnly(count.correctedAt ?? new Date()),
     // Not-yet-counted lines (blank "Leltározott mennyiség") float to the
     // top so they're impossible to miss before a correction is started.
     lines: count.lines.map(toLineDetail).sort((left, right) => {
