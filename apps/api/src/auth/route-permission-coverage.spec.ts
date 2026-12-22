@@ -29,6 +29,8 @@ import { describe, it } from "node:test";
  */
 
 const CONTROLLERS = [
+  // One variant's stock set by hand (acrobot 77877): inventory.manage, like the leltar.
+  "src/inventory/stock-correction.controller.ts",
   // The order confirmation's legal texts (acrobot 77757): both routes behind settings.manage, like the mail templates.
   "src/webshop-legal/webshop-legal.controller.ts",
   // The UNAS import switch's state (T7, b7b882ec): read only, behind orders.view like the store points' UNAS health.
