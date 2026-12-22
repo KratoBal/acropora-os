@@ -23,7 +23,7 @@ import {
   mailTemplateEventVariables,
   renderMailTemplate,
 } from "./mail-template.js";
-import { webshopLegalPart } from "./webshop-legal.js";
+import { webshopLegalPart, type WebshopLegalTexts } from "./webshop-legal.js";
 import {
   SHOP_NAME,
   WEBSHOP_MAIL_KEYS,
@@ -80,6 +80,8 @@ export function renderWebshopMail(
   template: WebshopTemplateText,
   facts: WebshopMailFacts,
   steps: WebshopRenderSteps,
+  /** The legal texts the settings page holds (`WebshopLegalTexts`); without them every legal block is the code's marked placeholder. */
+  legalTexts: WebshopLegalTexts = {},
 ): WebshopMailRender {
   const key = WEBSHOP_MAIL_KEYS[facts.template];
   const { values, blocks } = webshopMailContent(facts);
@@ -120,7 +122,7 @@ export function renderWebshopMail(
   */
   const legal =
     facts.template === "order-placed"
-      ? webshopLegalPart(facts.legal_version)
+      ? webshopLegalPart(facts.legal_version, legalTexts)
       : null;
   if (legal && !legal.ok) return { ok: false, reason: legal.reason };
 

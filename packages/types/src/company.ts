@@ -7,6 +7,10 @@ export const ACROPORA_COMPANY = {
   name: "Acropora Kft.",
   /** Az adószám törzsszáma (az első nyolc számjegy). */
   taxNumberBase: "23916229",
+  /** A TELJES adószám (törzsszám-áfakód-megyekód), ahogy a vevő felé kimenő jogi részen áll (Balázs javítása, 2026-10-01; acrobot, 2026-12-22). */
+  taxNumber: "23916229-2-42",
+  /** A cégjegyzékszám (nyilvános cégadat; acrobot, 2026-12-22). */
+  companyRegistrationNumber: "01-09-984032",
   /** A székhely, ahogy a kimenő dokumentumokon áll (Balázs, 2026-10-08). */
   address: "1106 Budapest, Pesti Gábor utca 35",
   phone: "+36-20-2676801",

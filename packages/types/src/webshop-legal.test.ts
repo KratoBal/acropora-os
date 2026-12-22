@@ -7,9 +7,13 @@ import {
   WEBSHOP_LEGAL_PLACEHOLDER_MARK,
   WEBSHOP_LEGAL_TEST_VERSION,
   WEBSHOP_LEGAL_VERSIONS,
+  webshopLegalBlocks,
   webshopLegalIsComplete,
+  webshopLegalMissing,
+  webshopLegalParagraphs,
   webshopLegalPart,
   webshopLegalSendRefusal,
+  type WebshopLegalTexts,
 } from "./webshop-legal.js";
 import { parseWebshopMailFacts } from "./webshop-mail.js";
 
@@ -37,7 +41,7 @@ describe("the legal versions", () => {
     }
   });
 
-  it("no version is complete today: every block is a marked placeholder", () => {
+  it("no version is complete without saved texts: every block of the code is a marked placeholder", () => {
     for (const version of Object.keys(WEBSHOP_LEGAL_VERSIONS)) {
       assert.equal(webshopLegalIsComplete(version), false, version);
       assert.ok(
@@ -80,9 +84,11 @@ describe("webshopLegalPart", () => {
     }
     assert.ok(part.html.includes(ACROPORA_COMPANY.address));
     assert.ok(part.text.includes(ACROPORA_COMPANY.email));
-    // the OS knows only the tax number's base and no registration number: both are marked gaps
-    assert.match(part.text, /Adószám: \[HELYŐRZŐ\]/);
-    assert.match(part.text, /Cégjegyzékszám: \[HELYŐRZŐ\]/);
+    // the company's full tax number and registration number are known (acrobot, 2026-12-22): no gap on those two lines
+    assert.match(part.text, /Adószám: 23916229-2-42/);
+    assert.match(part.text, /Cégjegyzékszám: 01-09-984032/);
+    assert.doesNotMatch(part.text, /(Adószám|Cégjegyzékszám): \[HELYŐRZŐ\]/);
+    // the four blocks are still placeholders until the settings page holds their texts
     assert.ok(part.html.includes(WEBSHOP_LEGAL_PLACEHOLDER_MARK));
   });
 
@@ -100,7 +106,7 @@ describe("webshopLegalPart", () => {
   version answered here instead of by the renderer; a complete version held.
 */
 describe("webshopLegalSendRefusal", () => {
-  it("holds every live version today, naming the documents and the company gaps", () => {
+  it("holds every live version without saved texts, naming the four documents (the company lines are no gap any more)", () => {
     for (const version of Object.keys(WEBSHOP_LEGAL_VERSIONS)) {
       if (version === WEBSHOP_LEGAL_TEST_VERSION) continue;
       const refusal = webshopLegalSendRefusal(` ${version} `);
@@ -108,7 +114,8 @@ describe("webshopLegalSendRefusal", () => {
       assert.ok(refusal.includes(version), version);
       for (const block of WEBSHOP_LEGAL_VERSIONS[version]!.blocks)
         assert.ok(refusal.includes(block.title), `${version}: ${block.title}`);
-      assert.match(refusal, /Adószám, Cégjegyzékszám/);
+      assert.doesNotMatch(refusal, /Adószám|Cégjegyzékszám/);
+      assert.match(refusal, /Webshop jogi szövegek/);
     }
   });
 
@@ -127,7 +134,7 @@ describe("webshopLegalSendRefusal", () => {
 
   it("lets a complete version through", () => {
     assert.equal(
-      webshopLegalSendRefusal("fogyasztobarat-JPNFMVH0", () => true),
+      webshopLegalSendRefusal("fogyasztobarat-JPNFMVH0", {}, () => true),
       null,
     );
   });
@@ -165,5 +172,135 @@ describe("the facts carry the version", () => {
     });
     assert.equal(bad.ok, false);
     if (!bad.ok) assert.match(bad.error, /legal_version/);
+  });
+});
+
+/*
+  THE TEXTS THE OS SETTINGS HOLD (acrobot 77757, 2026-12-22): the four blocks are saved text, not code. What turns these red: a saved text that does not reach the
+  mail; a saved text that carries markup into the mail; a version complete with one block empty (or only blank lines); a version sending while a block is still a gap; a
+  version complete only by ANOTHER version's texts; the test shop's version held; a gap that no longer names the block that is missing.
+*/
+const TEXTS = (
+  versions: string[],
+  blocks: readonly string[] = WEBSHOP_LEGAL_BLOCK_IDS,
+): WebshopLegalTexts =>
+  Object.fromEntries(
+    versions.map((v) => [
+      v,
+      Object.fromEntries(
+        blocks.map((b) => [
+          b,
+          `A(z) ${b} első bekezdése.\n\nMásodik bekezdés, sortöréssel\nés folytatással.`,
+        ]),
+      ),
+    ]),
+  ) as WebshopLegalTexts;
+
+describe("saved legal texts", () => {
+  it("paragraphs are split on blank lines, a line break inside one becomes a space, empty ones are dropped", () => {
+    assert.deepEqual(
+      webshopLegalParagraphs("Egy.\n\nKettő\nsoronként.\r\n\r\n  \n\nHárom."),
+      ["Egy.", "Kettő soronként.", "Három."],
+    );
+    for (const none of [null, undefined, "", "  \n \n\n  "])
+      assert.deepEqual(webshopLegalParagraphs(none), [], String(none));
+  });
+
+  it("a saved text reaches the mail in html and text, and what it carries as markup is escaped", () => {
+    const stored: WebshopLegalTexts = {
+      "fogyasztobarat-JPNFMVH0": {
+        aszf: "Első <b>bekezdés</b> & több.\n\nMásodik.",
+      },
+    };
+    const part = webshopLegalPart("fogyasztobarat-JPNFMVH0", stored);
+    assert.ok(part && part.ok);
+    assert.ok(
+      part.html.includes(
+        "<p>Első &lt;b&gt;bekezdés&lt;/b&gt; &amp; több.</p><p>Második.</p>",
+      ),
+    );
+    assert.doesNotMatch(part.html, /<b>/);
+    assert.ok(part.text.includes("Első <b>bekezdés</b> & több.\n\nMásodik."));
+    // the other three blocks are still the marked placeholders
+    assert.equal((part.text.match(/\[HELYŐRZŐ\]/g) ?? []).length, 3);
+  });
+
+  it("a version is complete only when every one of the four blocks has a text of its own version", () => {
+    const live = "fogyasztobarat-JPNFMVH0";
+    assert.equal(webshopLegalIsComplete(live, TEXTS([live])), true);
+    // three of four, or a blank text: still a gap
+    assert.equal(
+      webshopLegalIsComplete(
+        live,
+        TEXTS([live], ["aszf", "elallasi-tajekoztato", "elallasi-nyilatkozat"]),
+      ),
+      false,
+    );
+    assert.equal(
+      webshopLegalIsComplete(live, {
+        [live]: { ...TEXTS([live])[live], adatkezeles: "  \n\n " },
+      }),
+      false,
+    );
+    // another version's texts do not complete this one
+    assert.equal(
+      webshopLegalIsComplete(live, TEXTS(["unas-shop-2026-09-29"])),
+      false,
+    );
+    assert.deepEqual(
+      webshopLegalMissing(
+        live,
+        TEXTS([live], ["aszf", "elallasi-tajekoztato", "elallasi-nyilatkozat"]),
+      ),
+      ["Adatkezelési tájékoztató"],
+    );
+    assert.equal(
+      webshopLegalIsComplete("ismeretlen", TEXTS(["ismeretlen"])),
+      false,
+    );
+  });
+
+  it("the send gate lets a live version go exactly when its four blocks are saved, and names the missing one until then", () => {
+    const live = "unas-shop-2026-09-29";
+    assert.equal(webshopLegalSendRefusal(live, TEXTS([live])), null);
+    const refusal = webshopLegalSendRefusal(
+      live,
+      TEXTS([live], ["aszf", "elallasi-nyilatkozat", "adatkezeles"]),
+    );
+    assert.ok(refusal);
+    assert.match(refusal, /Tájékoztató az elállási jogról/);
+    assert.doesNotMatch(
+      refusal,
+      /Általános szerződési feltételek|Adatkezelési|Elállási nyilatkozat/,
+    );
+    // a version whose texts are saved still sends in the other live version's absence: they are separate
+    assert.ok(
+      webshopLegalSendRefusal("fogyasztobarat-JPNFMVH0", TEXTS([live])),
+    );
+  });
+
+  it("the test shop's version stays through whatever is saved or not, and the blocks keep their order", () => {
+    assert.equal(webshopLegalSendRefusal(WEBSHOP_LEGAL_TEST_VERSION, {}), null);
+    assert.deepEqual(
+      webshopLegalBlocks(
+        "fogyasztobarat-JPNFMVH0",
+        TEXTS(["fogyasztobarat-JPNFMVH0"]),
+      ).map((b) => b.id),
+      [...WEBSHOP_LEGAL_BLOCK_IDS],
+    );
+    assert.deepEqual(webshopLegalBlocks("ismeretlen", {}), []);
+  });
+});
+
+describe("the company's full numbers", () => {
+  it("the full tax number begins with the base the OS always had, and the registration number has the court's form", () => {
+    assert.ok(
+      ACROPORA_COMPANY.taxNumber.startsWith(ACROPORA_COMPANY.taxNumberBase),
+    );
+    assert.match(ACROPORA_COMPANY.taxNumber, /^\d{8}-[1-5]-\d{2}$/);
+    assert.match(
+      ACROPORA_COMPANY.companyRegistrationNumber,
+      /^\d{2}-\d{2}-\d{6}$/,
+    );
   });
 });

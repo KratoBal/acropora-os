@@ -29,6 +29,8 @@ import { describe, it } from "node:test";
  */
 
 const CONTROLLERS = [
+  // The order confirmation's legal texts (acrobot 77757): both routes behind settings.manage, like the mail templates.
+  "src/webshop-legal/webshop-legal.controller.ts",
   // The UNAS import switch's state (T7, b7b882ec): read only, behind orders.view like the store points' UNAS health.
   "src/imports/unas/unas-import-health.controller.ts",
   // The Mediatar's video projects (mediatar-projektek-s1): every route behind mediatar.view, the list, one project, making and changing one.

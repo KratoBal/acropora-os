@@ -26,6 +26,7 @@ import {
   WEBSHOP_MAIL_FACTS_VERSION,
   webshopMailUsageGuidesOn,
 } from "./webshop-mail.config.js";
+import { WebshopLegalRepository } from "../../webshop-legal/webshop-legal.repository.js";
 import { WebshopMailGuard } from "./webshop-mail.guard.js";
 
 /**
@@ -58,6 +59,12 @@ export class WebshopMailController {
     @Optional()
     @Inject(WEBSHOP_MAIL_ENVIRONMENT)
     environment?: NodeJS.ProcessEnv,
+    /*
+      THE LEGAL TEXTS THE SETTINGS PAGE SAVES (acrobot 77757). Optional only so a test can build the controller without a database: with none
+      every legal block is the code's marked placeholder, which holds a live confirmation (the safe side).
+    */
+    @Optional()
+    private readonly legal?: Pick<WebshopLegalRepository, "texts">,
   ) {
     this.environment = environment ?? process.env;
   }
@@ -82,8 +89,15 @@ export class WebshopMailController {
       the shop holds the mail and raises it instead of retrying. Logged here
       with the version only, no customer data: the shop's queue has the order.
     */
+    const legalTexts =
+      parsed.facts.template === "order-placed"
+        ? ((await this.legal?.texts()) ?? {})
+        : {};
     if (parsed.facts.template === "order-placed") {
-      const refusal = webshopLegalSendRefusal(parsed.facts.legal_version);
+      const refusal = webshopLegalSendRefusal(
+        parsed.facts.legal_version,
+        legalTexts,
+      );
       if (refusal) {
         this.logger.warn(
           `order-placed held: legal version ${JSON.stringify(parsed.facts.legal_version)} still has placeholders`,
@@ -138,7 +152,7 @@ export class WebshopMailController {
     /* every webshop key has a default; a missing one is a code error, a 500 */
     if (!template) throw new Error(`No default template for ${key}`);
 
-    const mail = renderWebshopMail(template, facts);
+    const mail = renderWebshopMail(template, facts, legalTexts);
     if (!mail.ok) throw new UnprocessableEntityException(mail.reason);
     return {
       subject: mail.subject,
