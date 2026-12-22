@@ -1088,6 +1088,21 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
     ],
   },
   {
+    id: "WEBSHOP_UNAS_PASSWORD_SETUP",
+    group: "WEBSHOP",
+    name: "Jelszó beállítása átvett vevőnek",
+    description:
+      "A régi (UNAS) webáruházból átvett vevőnek, aki az új boltba még nem lépett be, a régi jelszavak átvételének lezárása után: a régi jelszó már nem működik, az „Elfelejtett jelszó” oldalon lehet újat kérni. A Brevo küldi, kézzel indítva; a szöveget Balázs vagy Luca hagyja jóvá.",
+    // rendeles_datum and rendeles_megtekintes_mondat are every webshop mail's; here they are always empty (no order)
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "uj_bolt_link",
+      "elfelejtett_jelszo_link",
+    ],
+  },
+  {
     id: "WEBSHOP_GOOGLE_LINK_CONFIRM",
     group: "WEBSHOP",
     name: "Google-belépés megerősítése",

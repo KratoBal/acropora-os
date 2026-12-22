@@ -249,6 +249,17 @@ const RAW: Readonly<
       `<p data-cta=""><a href="{{uj_bolt_link}}">Az új webáruház</a></p>`,
       "<p>Az első belépéskor a régi jelszavad az új webáruházban is működik, és ott el is mentjük, nincs más teendőd. Ha nem emlékszel rá, az „Elfelejtett jelszó” oldalon kérhetsz újat:</p>",
       `<p><a href="{{elfelejtett_jelszo_link}}">Elfelejtett jelszó</a></p>`,
+      contact,
+    ].join(""),
+  },
+  WEBSHOP_UNAS_PASSWORD_SETUP: {
+    subject: "Állíts be jelszót az Acropora webáruházában",
+    bodyHtml: [
+      "<p>Az Acropora webáruháza új rendszerre költözött. A fiókodat és a címeidet áthoztuk, de az új webáruházba még nem léptél be, és a régi jelszavaddal már nem tudsz.</p>",
+      `<p data-cta=""><a href="{{elfelejtett_jelszo_link}}">Jelszó beállítása</a></p>`,
+      "<p>Az „Elfelejtett jelszó” oldalon add meg az e-mail-címedet, és küldünk egy linket, amellyel új jelszót állíthatsz be. Utána be tudsz lépni:</p>",
+      `<p><a href="{{uj_bolt_link}}">Az új webáruház</a></p>`,
+      contact,
     ].join(""),
   },
   WEBSHOP_PAYMENT_SUCCEEDED: {
@@ -551,6 +562,17 @@ const RAW_EN: typeof RAW = {
       `<p data-cta=""><a href="{{uj_bolt_link}}">The new webshop</a></p>`,
       '<p>At your first sign-in your old password works in the new webshop too, and we save it there: there is nothing else to do. If you do not remember it, ask for a new one on the "Forgot password" page:</p>',
       `<p><a href="{{elfelejtett_jelszo_link}}">Forgot password</a></p>`,
+      EN.contact,
+    ].join(""),
+  },
+  WEBSHOP_UNAS_PASSWORD_SETUP: {
+    subject: "Set your password at the Acropora webshop",
+    bodyHtml: [
+      "<p>The Acropora webshop has moved to a new system. We brought your account and your addresses over, but you have not signed in to the new webshop yet, and your old password no longer works there.</p>",
+      `<p data-cta=""><a href="{{elfelejtett_jelszo_link}}">Set your password</a></p>`,
+      '<p>On the "Forgot password" page, give your e-mail address and we will send you a link to set a new password. Then you can sign in:</p>',
+      `<p><a href="{{uj_bolt_link}}">The new webshop</a></p>`,
+      EN.contact,
     ].join(""),
   },
   WEBSHOP_PAYMENT_SUCCEEDED: {
