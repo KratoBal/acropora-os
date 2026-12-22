@@ -8,6 +8,8 @@ import { InventoryCountService } from "./inventory-count.service.js";
 import { StockReconciliationRepairController } from "./stock-reconciliation-repair.controller.js";
 import { StockReconciliationRepairRepository } from "./stock-reconciliation-repair.repository.js";
 import { StockReconciliationRepairService } from "./stock-reconciliation-repair.service.js";
+import { StockCorrectionController } from "./stock-correction.controller.js";
+import { StockCorrectionService } from "./stock-correction.service.js";
 import { StockReconciliationController } from "./stock-reconciliation.controller.js";
 import { StockReconciliationRepository } from "./stock-reconciliation.repository.js";
 import { StockReconciliationService } from "./stock-reconciliation.service.js";
@@ -23,6 +25,7 @@ import { UnasStockSyncOutboxService } from "./unas-stock-sync-outbox.service.js"
     UnasStockSyncOutboxController,
     StockReconciliationController,
     StockReconciliationRepairController,
+    StockCorrectionController,
   ],
   providers: [
     InventoryCountRepository,
@@ -35,6 +38,7 @@ import { UnasStockSyncOutboxService } from "./unas-stock-sync-outbox.service.js"
     StockReconciliationService,
     StockReconciliationRepairRepository,
     StockReconciliationRepairService,
+    StockCorrectionService,
   ],
   // StockReconciliationService is also consumed by health/health.module.ts
   // (StockDiagnosticsService) - the checkpoint-6 diagnostics report reuses

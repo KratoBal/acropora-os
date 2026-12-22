@@ -1,0 +1,79 @@
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from "@nestjs/common";
+import { Prisma, prisma } from "@acropora/database";
+
+import {
+  ensureMainWarehouse,
+  type WarehouseLookupDatabase,
+} from "../common/warehouse.util.js";
+import type { StockCorrectionRequestDto } from "./dto/stock-correction.dto.js";
+import {
+  StockCorrectionConflict,
+  StockCorrectionVariantNotFound,
+  postStockCorrection,
+  type StockCorrectionDatabase,
+  type StockCorrectionResult,
+} from "./stock-correction.js";
+
+export type StockCorrectionTransactionDatabase = {
+  $transaction<T>(
+    operation: (
+      tx: StockCorrectionDatabase & WarehouseLookupDatabase,
+    ) => Promise<T>,
+  ): Promise<T>;
+};
+
+export const STOCK_CORRECTION_DATABASE = Symbol("STOCK_CORRECTION_DATABASE");
+
+/** The main warehouse's one-variant stock correction (stock-correction.ts); the rules' refusals as 409 with their code. */
+@Injectable()
+export class StockCorrectionService {
+  private readonly database: StockCorrectionTransactionDatabase;
+
+  constructor(
+    @Optional()
+    @Inject(STOCK_CORRECTION_DATABASE)
+    database?: StockCorrectionTransactionDatabase,
+  ) {
+    this.database =
+      database ?? (prisma as unknown as StockCorrectionTransactionDatabase);
+  }
+
+  async correct(
+    body: StockCorrectionRequestDto,
+    actorUserId: string,
+  ): Promise<StockCorrectionResult> {
+    try {
+      return await this.database.$transaction(async (tx) =>
+        postStockCorrection(tx, {
+          variantId: body.variantId,
+          expectedOnHand: new Prisma.Decimal(body.expectedOnHand),
+          onHand: new Prisma.Decimal(body.onHand),
+          reason: body.reason,
+          actorUserId,
+          warehouseId: (await ensureMainWarehouse(tx)).id,
+        }),
+      );
+    } catch (error) {
+      if (error instanceof StockCorrectionVariantNotFound)
+        throw new NotFoundException({
+          code: "STOCK_CORRECTION_VARIANT_NOT_FOUND",
+          message: "Nincs ilyen változat.",
+        });
+      if (error instanceof StockCorrectionConflict)
+        throw new ConflictException({
+          code: `STOCK_CORRECTION_${error.code}`,
+          message: error.detail,
+          ...(error.currentOnHand !== null
+            ? { currentOnHand: error.currentOnHand }
+            : {}),
+        });
+      throw error;
+    }
+  }
+}
