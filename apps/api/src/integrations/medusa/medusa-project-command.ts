@@ -1,4 +1,4 @@
-import { runPricingCli } from "./medusa-pricing.cli.js";
+import { runPricingCommand } from "./medusa-pricing.cli.js";
 import { runProjectionCli } from "./medusa-projection.runner.js";
 
 /** Skip the price run after the product projection (by hand, when only the product's data should go). */
@@ -27,7 +27,7 @@ export async function runProjectCommand(
   },
   runners: { projection: Runner; pricing: Runner } = {
     projection: (a, o) => runProjectionCli(a, o),
-    pricing: (a, o) => runPricingCli(a, o),
+    pricing: (a, o) => runPricingCommand(a, o),
   },
 ): Promise<number> {
   const productOnly = args.includes(PRODUCT_ONLY_FLAG);

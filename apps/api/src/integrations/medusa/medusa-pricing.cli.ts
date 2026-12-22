@@ -17,7 +17,11 @@ import {
 import { MedusaConfigurationError } from "./medusa-admin.client.js";
 import { MedusaConnectionError } from "./medusa-connection.types.js";
 import { MedusaProductLinkRepository } from "./medusa-product-link.repository.js";
-import type { PriceConflictShape } from "./medusa-price-sync.js";
+import {
+  priceFailureIsRunFailure,
+  priceFailureKind,
+  type PriceConflictShape,
+} from "./medusa-price-sync.js";
 import {
   MedusaPricingProjectionService,
   type PricingProjectionReport,
@@ -466,6 +470,66 @@ export async function priceTargets(
 }
 
 /**
+ * A PARANCS KILÉPÉSE UGYANAZZAL A MÉRCÉVEL, MINT AZ ÜTEMEZŐ KÖRÉ (a T7a főpróbája a teszten, 2026-12-22, acrobot 77603): a kézi
+ * `medusa:project` 1611 terméken végigment, és a Coolify mégis FAILED-et mutatott, mert a `triton_Ca100` tört ára (`price-not-whole-forint`)
+ * a `priceTargets` nyers kódját 1-re tette. Az ütemező ugyanezt a megállást #2665 óta nem tekinti futási hibának
+ * (`priceFailureIsRunFailure`): a termék ára nem megy ki, a fajta látszik, de a kör nem bukik. A parancs most ugyanígy dönt:
+ *
+ *   nyers 0                                       0
+ *   nyers nem 0, ok nélkül (a futás egésze: hitelesítés, bolt)   a nyers kód
+ *   minden ok emberi adat-állapot (a zárt lista)  0, és egy mondat kimondja, hány termék állt meg és miért
+ *   bármelyik ok futási hiba (vagy ismeretlen)    a nyers kód
+ *
+ * A NYERS KÓD AZ ÜTEMEZŐNEK MARAD: az a `runPricingCli`-t hívja, és a `pricingExit`-et nyersen mutatja. Ez a burok csak a parancssori
+ * belépési pontoké (`medusa:pricing`, `medusa:project`).
+ */
+export function pricingCommandExit(
+  code: number,
+  reasons: readonly string[],
+  out: { stdout(value: string): void },
+): number {
+  if (code === 0) return 0;
+  if (
+    reasons.length === 0 ||
+    reasons.some((reason) => priceFailureIsRunFailure(priceFailureKind(reason)))
+  )
+    return code;
+  const kinds = [...new Set(reasons.map((reason) => priceFailureKind(reason)))];
+  out.stdout(
+    `${reasons.length} ár emberi adat-állapot miatt állt meg (${kinds.join(", ")}): ez nem futási hiba, a kilépési kód 0. ` +
+      "Az ár akkor megy ki, ha valaki az adatot javítja.\n",
+  );
+  return 0;
+}
+
+/** A `runPricingCli` a parancssor számára: az okokat gyűjti, és a kilépést a `pricingCommandExit` dönti el. */
+export async function runPricingCommand(
+  targets: string[],
+  out: {
+    stdout(value: string): void;
+    stderr(value: string): void;
+    failed?(
+      target: string,
+      reason: string,
+      conflict?: PriceConflictShape,
+    ): void;
+  } = {
+    stdout: (value) => process.stdout.write(value),
+    stderr: (value) => process.stderr.write(value),
+  },
+): Promise<number> {
+  const reasons: string[] = [];
+  const code = await runPricingCli(targets, {
+    ...out,
+    failed: (target, reason, conflict) => {
+      reasons.push(reason);
+      out.failed?.(target, reason, conflict);
+    },
+  });
+  return pricingCommandExit(code, reasons, out);
+}
+
+/**
  * A SAJÁT ÁRÚ VÁLTOZAT BOLTI ÁRA AZ ELŐZMÉNYBE (`recordOwnPrice`: sor csak
  * változáskor). A tükörből vetített árnál nem ír: annak az előzménye a UNAS
  * szinkroné. Az időpont a rögzítésé: ekkor már a bolt mutatja az árat.
@@ -490,7 +554,7 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  const code = await runPricingCli(process.argv.slice(2));
+  const code = await runPricingCommand(process.argv.slice(2));
   await prisma.$disconnect();
   process.exit(code);
 }
