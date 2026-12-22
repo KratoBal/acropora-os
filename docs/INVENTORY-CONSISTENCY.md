@@ -1136,8 +1136,8 @@ időponttól lezárt leltár:
 - nem ír outbox-sort, a tételek szinkron-állapota „OK", a leltárlapon nincs „UNAS szinkron" oszlop;
 - a helyi készletet és az új boltot (Medusa) ugyanúgy a leltározott számra állítja;
 - a későbbi küldésekből levonódik. A UNAS abszolút számot kap, amit a worker küldéskor olvas vissza a `StockItem`-ből, ezért a
-  következő eladás a leltározott számot vinné át. A kiküldött szám így `onHand - reserved - (a visszatartott leltári korrekciók
-  összege)`: a régi bolt a leltár előtti számából megy tovább, a valódi mozgásokkal.
+  következő eladás a leltározott számot vinné át. A kiküldött szám így a szabad készlet (`onHand - reserved`) mínusz a
+  visszatartott leltári korrekciók összege: a régi bolt a leltár előtti számából megy tovább, a valódi mozgásokkal.
 
 A készlet-egyeztetés és a rendelés-szinkron eltérés-listája ugyanezzel a levonással számol. Az időpontot az első ilyen leltár után
 nem szabad kiüríteni vagy későbbre tenni, amíg a készletküldés fut. Állapot: `GET /health/unas-import`, `osToUnas.stockCountsHeldFrom`.

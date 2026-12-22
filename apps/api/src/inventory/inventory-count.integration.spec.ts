@@ -546,8 +546,7 @@ describe(
           });
           assert.equal(stock.onHand.toNumber(), 6);
         } finally {
-          if (saved === undefined)
-            delete process.env[NEW_SHOP_ONLY_FROM];
+          if (saved === undefined) delete process.env[NEW_SHOP_ONLY_FROM];
           else process.env[NEW_SHOP_ONLY_FROM] = saved;
         }
       });
