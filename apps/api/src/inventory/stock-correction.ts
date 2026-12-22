@@ -23,6 +23,11 @@ import {
  * ONLY AN ACROPORA-OWNED PRODUCT (taken over from UNAS included): an UNAS-owned product's stock is UNAS's, and the next mirror
  * round would write over a local change. Not a package (its stock is its parts'), not a product without stock tracking, not an
  * inactive variant.
+ *
+ * ONLY THE WAREHOUSE-LEVEL ROW (barracuda on #3636): the guard and the movement read and write the row with no location and no lot,
+ * like every shared writer. A variant that also has a located or lot row in the warehouse is refused (LOCATED_STOCK): its total
+ * would be wrong. Setting the stock under the reserved quantity is allowed (a count does the same) and said in the answer
+ * (`belowReserved`): the free stock goes negative.
  */
 
 export const STOCK_CORRECTION_REFERENCE_TYPE = "StockCorrection";
@@ -33,6 +38,7 @@ export type StockCorrectionCode =
   | "PACKAGE"
   | "NOT_STOCKED"
   | "INACTIVE_VARIANT"
+  | "LOCATED_STOCK"
   | "STOCK_CHANGED";
 
 export class StockCorrectionConflict extends Error {
@@ -90,6 +96,9 @@ export function stockCorrectionVerdict(
 
 export type StockCorrectionDatabase = InventoryMovementDatabase & {
   productVariant: { findUnique(args: unknown): Promise<unknown> };
+  stockItem: InventoryMovementDatabase["stockItem"] & {
+    count(args: unknown): Promise<number>;
+  };
   stockMovement: InventoryMovementDatabase["stockMovement"] & {
     count(args: unknown): Promise<number>;
   };
@@ -110,6 +119,9 @@ export interface StockCorrectionResult {
   sku: string;
   previousOnHand: string;
   onHand: string;
+  reserved: string;
+  /** the new stock is under the reserved quantity: the free stock is negative (allowed, as in a count) */
+  belowReserved: boolean;
   /** `null` when the stock already was the target: nothing was written */
   movementNumber: string | null;
 }
@@ -170,6 +182,18 @@ export async function postStockCorrection(
     },
     select: { id: true, onHand: true, reserved: true },
   });
+  const located = await tx.stockItem.count({
+    where: {
+      variantId: variant.id,
+      warehouseId: input.warehouseId,
+      OR: [{ locationId: { not: null } }, { lotId: { not: null } }],
+    },
+  });
+  if (located > 0)
+    throw new StockCorrectionConflict(
+      "LOCATED_STOCK",
+      "A változat készlete helyhez vagy tételhez kötött sorban is áll: így a teljes készlet nem állítható egy összeggel.",
+    );
   const current = new Prisma.Decimal(item?.onHand ?? 0);
   if (!current.equals(input.expectedOnHand))
     throw new StockCorrectionConflict(
@@ -177,11 +201,14 @@ export async function postStockCorrection(
       `A készlet közben változott: most ${current.toString()}, nem ${input.expectedOnHand.toString()}. Nézd meg újra, és a mostani értékkel küldd.`,
       current.toString(),
     );
+  const reserved = new Prisma.Decimal(item?.reserved ?? 0);
   const result = {
     variantId: variant.id,
     sku: variant.sku,
     previousOnHand: current.toString(),
     onHand: input.onHand.toString(),
+    reserved: reserved.toString(),
+    belowReserved: input.onHand.lessThan(reserved),
   };
   if (current.equals(input.onHand)) return { ...result, movementNumber: null };
 

@@ -64,7 +64,12 @@ async function newProduct(
 const onHandOf = async (variantId: string): Promise<string | null> =>
   (
     await prisma.stockItem.findFirst({
-      where: { variantId, warehouseId: WAREHOUSE },
+      where: {
+        variantId,
+        warehouseId: WAREHOUSE,
+        locationId: null,
+        lotId: null,
+      },
       select: { onHand: true },
     })
   )?.onHand.toString() ?? null;
@@ -278,6 +283,45 @@ describe(
         .value.onHand;
       assert.equal(await onHandOf(variant), winner);
       assert.equal((await movementsOf(variant)).length, 1);
+    });
+
+    it("a variant with a located or lot row in the warehouse is refused; under the reserved quantity is allowed and said", async () => {
+      const lotted = await newProduct(
+        { origin: "LOCAL", catalogAuthority: "ACROPORA" },
+        "4",
+      );
+      await prisma.stockItem.create({
+        data: {
+          variantId: lotted,
+          warehouseId: WAREHOUSE,
+          lotId: `${PREFIX}-lot`,
+          onHand: new Prisma.Decimal(3),
+        },
+      });
+      assert.equal(
+        await refusal(() => correct(lotted, "4", "2")),
+        "LOCATED_STOCK",
+      );
+      assert.equal(await onHandOf(lotted), "4");
+      assert.equal((await movementsOf(lotted)).length, 0);
+
+      const reservedVariant = await newProduct(
+        { origin: "LOCAL", catalogAuthority: "ACROPORA" },
+        null,
+      );
+      await prisma.stockItem.create({
+        data: {
+          variantId: reservedVariant,
+          warehouseId: WAREHOUSE,
+          onHand: new Prisma.Decimal(5),
+          reserved: new Prisma.Decimal(3),
+        },
+      });
+      const under = await correct(reservedVariant, "5", "2");
+      assert.equal(under.reserved, "3");
+      assert.equal(under.belowReserved, true);
+      const over = await correct(reservedVariant, "2", "3");
+      assert.equal(over.belowReserved, false);
     });
 
     it("an UNAS-owned or untracked product is refused, an unknown variant is not found; nothing is written", async () => {
