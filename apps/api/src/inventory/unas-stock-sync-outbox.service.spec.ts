@@ -9,6 +9,7 @@ import type {
   ClaimedUnasStockSyncOutboxRow,
   UnasStockSyncOutboxRepository,
 } from "./unas-stock-sync-outbox.repository.js";
+import type { HeldStockCountLine } from "./stock-count-new-shop-only.js";
 import {
   computeNextAttemptDelayMs,
   UnasStockSyncOutboxService,
@@ -128,8 +129,17 @@ function buildFakeStockLookup(
     string,
     { baseSku: string; values: Array<{ name: string; value: string }> }
   > = new Map(),
+  countLines: HeldStockCountLine[] = [],
+  countLineQueries: unknown[] = [],
 ): StockLookupDatabase {
-  return {
+  const database: StockLookupDatabase = {
+    $transaction: (operation) => operation(database),
+    stockMovementLine: {
+      findMany: async (args: unknown) => {
+        countLineQueries.push(args);
+        return countLines;
+      },
+    },
     productVariant: {
       findUnique: async (args: unknown) => {
         const variantId = (args as { where: { id: string } }).where.id;
@@ -161,6 +171,7 @@ function buildFakeStockLookup(
       },
     },
   };
+  return database;
 }
 
 function buildService(params: {
@@ -176,6 +187,7 @@ function buildService(params: {
     { baseSku: string; values: Array<{ name: string; value: string }> }
   >;
   setStock?: (sku: string, qty: string) => Promise<unknown>;
+  countLines?: HeldStockCountLine[];
 }) {
   const { repository, calls } = buildFakeRepository({
     claimed: params.claimed,
@@ -207,11 +219,14 @@ function buildService(params: {
       return "token";
     },
   } as unknown as UnasAuthService;
+  const countLineQueries: unknown[] = [];
   const stockLookup = buildFakeStockLookup(
     params.onHandByVariant ?? new Map(),
     params.reservedByVariant ?? new Map(),
     params.packageVariantIds ?? new Set(),
     params.variantMappings ?? new Map(),
+    params.countLines,
+    countLineQueries,
   );
   const service = new UnasStockSyncOutboxService(
     repository,
@@ -223,6 +238,7 @@ function buildService(params: {
     service,
     calls,
     setStockCalls,
+    countLineQueries,
     getAuthCallCount: () => authCallCount,
   };
 }
@@ -234,6 +250,82 @@ describe("computeNextAttemptDelayMs", () => {
     assert.equal(computeNextAttemptDelayMs(2, 1000, 60_000, noJitter), 2000);
     assert.equal(computeNextAttemptDelayMs(3, 1000, 60_000, noJitter), 4000);
     assert.equal(computeNextAttemptDelayMs(20, 1000, 60_000, noJitter), 60_000);
+  });
+});
+
+describe("a stock count the old shop does not get", () => {
+  const NAME = "STOCK_COUNT_NEW_SHOP_ONLY_FROM";
+  const line = (signedQuantity: string | null): HeldStockCountLine => ({
+    variantId: "variant-1",
+    signedQuantity:
+      signedQuantity === null ? null : new Prisma.Decimal(signedQuantity),
+  });
+  async function withFrom(value: string | undefined, run: () => Promise<void>) {
+    const before = process.env[NAME];
+    if (value === undefined) delete process.env[NAME];
+    else process.env[NAME] = value;
+    try {
+      await run();
+    } finally {
+      if (before === undefined) delete process.env[NAME];
+      else process.env[NAME] = before;
+    }
+  }
+
+  it("publishes the stock without the counts' corrections, the reservation still off", async () => {
+    await withFrom("2027-01-02T00:00:00Z", async () => {
+      const { service, setStockCalls, countLineQueries } = buildService({
+        claimed: [row()],
+        // 10 before, counted 7 (−3), a recount to 8 (+1), then one sold: 7
+        onHandByVariant: new Map([["variant-1", new Prisma.Decimal("7")]]),
+        reservedByVariant: new Map([["variant-1", new Prisma.Decimal("2")]]),
+        countLines: [line("-3"), line("1")],
+      });
+      await service.processBatch(config());
+      assert.equal(setStockCalls[0]?.qty, "7");
+      assert.deepEqual(countLineQueries, [
+        {
+          where: {
+            variantId: { in: ["variant-1"] },
+            movement: {
+              referenceType: "InventoryCount",
+              occurredAt: { gte: new Date("2027-01-02T00:00:00Z") },
+              sourceWarehouseId: "warehouse-1",
+            },
+          },
+          select: { variantId: true, signedQuantity: true },
+        },
+      ]);
+    });
+  });
+
+  it("without the setting asks for no count and publishes the stock as it stands", async () => {
+    await withFrom(undefined, async () => {
+      const { service, setStockCalls, countLineQueries } = buildService({
+        claimed: [row()],
+        onHandByVariant: new Map([["variant-1", new Prisma.Decimal("7")]]),
+        countLines: [line("-3")],
+      });
+      await service.processBatch(config());
+      assert.equal(setStockCalls[0]?.qty, "7");
+      assert.equal(countLineQueries.length, 0);
+    });
+  });
+
+  it("publishes nothing when a count line has no direction", async () => {
+    await withFrom("2027-01-02T00:00:00Z", async () => {
+      const { service, setStockCalls, calls } = buildService({
+        claimed: [row()],
+        onHandByVariant: new Map([["variant-1", new Prisma.Decimal("7")]]),
+        countLines: [line(null)],
+      });
+      const summary = await service.processBatch(config());
+      assert.equal(setStockCalls.length, 0);
+      assert.equal(summary.succeeded, 0);
+      assert.ok(
+        JSON.stringify(calls).includes("STOCK_COUNT_LINE_WITHOUT_SIGN"),
+      );
+    });
   });
 });
 

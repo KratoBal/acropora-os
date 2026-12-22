@@ -1125,7 +1125,23 @@ UNAS_STOCK_SYNC_WORKER_LEASE_SECONDS=120
 UNAS_STOCK_SYNC_WORKER_MAX_ATTEMPTS=8
 UNAS_STOCK_SYNC_WORKER_BASE_BACKOFF_SECONDS=30
 UNAS_STOCK_SYNC_WORKER_MAX_BACKOFF_SECONDS=1800
+STOCK_COUNT_NEW_SHOP_ONLY_FROM=
 ```
+
+### Leltár, ami a régi (UNAS) boltba nem megy
+
+`STOCK_COUNT_NEW_SHOP_ONLY_FROM` (ISO időpont eltolással, például `2027-01-02T00:00:00Z`; üresen a mai működés). Az ettől az
+időponttól lezárt leltár:
+
+- nem ír outbox-sort, a tételek szinkron-állapota „OK", a leltárlapon nincs „UNAS szinkron" oszlop;
+- a helyi készletet és az új boltot (Medusa) ugyanúgy a leltározott számra állítja;
+- a későbbi küldésekből levonódik. A UNAS abszolút számot kap, amit a worker küldéskor olvas vissza a `StockItem`-ből, ezért a
+  következő eladás a leltározott számot vinné át. A kiküldött szám így `onHand - reserved - (a visszatartott leltári korrekciók
+  összege)`: a régi bolt a leltár előtti számából megy tovább, a valódi mozgásokkal.
+
+A készlet-egyeztetés és a rendelés-szinkron eltérés-listája ugyanezzel a levonással számol. Az időpontot az első ilyen leltár után
+nem szabad kiüríteni vagy későbbre tenni, amíg a készletküldés fut. Állapot: `GET /health/unas-import`, `osToUnas.stockCountsHeldFrom`.
+A szabály helye: `apps/api/src/inventory/stock-count-new-shop-only.ts`.
 
 ## Ismert korlátok (folyamatosan frissül)
 

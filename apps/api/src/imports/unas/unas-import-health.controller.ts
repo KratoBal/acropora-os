@@ -10,6 +10,7 @@ import { PERMISSIONS } from "@acropora/types";
 import { RequirePermissions } from "../../auth/decorators/require-permissions.decorator.js";
 import { unasCustomerPointsSyncConfig } from "../../customers/unas-customer-sync/unas-customer-points.js";
 import { unasCustomerSyncScheduleConfig } from "../../customers/unas-customer-sync/unas-customer-sync.scheduler.js";
+import { stockCountNewShopOnlyFrom } from "../../inventory/stock-count-new-shop-only.js";
 import { unasStockSyncWorkerConfig } from "../../inventory/unas-stock-sync-outbox.service.js";
 import { unasOrderDeletionReconciliationConfig } from "../../orders/unas-order-sync/unas-order-deletion-reconciliation.service.js";
 import { unasOrderSyncScheduleConfig } from "../../orders/unas-order-sync/unas-order-sync.scheduler.js";
@@ -38,6 +39,8 @@ export interface UnasImportHealth {
   osToUnas: {
     stockPush: boolean;
     storePointsOnUnas: boolean;
+    /** The stock counts closed from this instant on stay out of the old shop (ISO); null: every count goes to it. */
+    stockCountsHeldFrom: string | null;
   };
 }
 
@@ -63,6 +66,8 @@ export function unasImportHealth(
     osToUnas: {
       stockPush: unasStockSyncWorkerConfig(environment).enabled,
       storePointsOnUnas: posLoyaltyUnasConfig(environment).enabled,
+      stockCountsHeldFrom:
+        stockCountNewShopOnlyFrom(environment)?.toISOString() ?? null,
     },
   };
 }
@@ -76,12 +81,20 @@ export class UnasImportHealthController {
   }
 }
 
-/** The start log says it once when the switch is off, so the state is in the log too, not only behind a route. */
+/**
+ * The start log says it once when a switch is set, so the state is in the log too, not only behind a route. Reading them here also
+ * makes a mistyped value fail the start, instead of the first stock-count close or publish.
+ */
 @Injectable()
 export class UnasImportSwitchAnnouncer implements OnModuleInit {
   private readonly logger = new Logger("UnasImportSwitch");
 
   onModuleInit() {
     if (unasImportState() === "off") this.logger.warn(UNAS_IMPORT_OFF_MESSAGE);
+    const from = stockCountNewShopOnlyFrom();
+    if (from !== null)
+      this.logger.warn(
+        `A ${from.toISOString()} után lezárt leltárak korrekciója nem megy a régi (UNAS) boltba (STOCK_COUNT_NEW_SHOP_ONLY_FROM).`,
+      );
   }
 }

@@ -39,6 +39,10 @@ import {
   type InventoryCountListWithRelations,
   type InventoryCountWithRelations,
 } from "./inventory-count.types.js";
+import {
+  STOCK_COUNT_REFERENCE_TYPE,
+  isStockCountNewShopOnly,
+} from "./stock-count-new-shop-only.js";
 
 const detailInclude = {
   warehouse: true,
@@ -696,6 +700,9 @@ export class InventoryCountRepository extends Repository {
                 alap: ilyenkor a készletsor előbb ezen az értéken jön létre (mint eddig), és a mozgás ehhez képest mutatja az
                 eltérést, nem a teljes számolt mennyiséget.
               */
+                // one instant for the movement and the count: the publish side finds the held corrections by it
+                const closedAt = new Date();
+                const newShopOnly = isStockCountNewShopOnly(closedAt);
                 const closeQtyByLineId = new Map<string, Prisma.Decimal>();
                 const changedLines: typeof inventoryLines = [];
                 const baselineOnlyLines: typeof inventoryLines = [];
@@ -738,9 +745,10 @@ export class InventoryCountRepository extends Repository {
                     movementNumber: code,
                     type: "ADJUSTMENT",
                     warehouseId,
-                    referenceType: "InventoryCount",
+                    referenceType: STOCK_COUNT_REFERENCE_TYPE,
                     referenceId: id,
                     performedById: actorUserId,
+                    occurredAt: closedAt,
                     sourceProcess: "INVENTORY_COUNT",
                     lines: changedLines.map((line) => ({
                       variantId: line.variantId,
@@ -750,6 +758,7 @@ export class InventoryCountRepository extends Repository {
                         closeQtyByLineId.get(line.id)!,
                       ),
                       syncToUnas:
+                        !newShopOnly &&
                         isUnasMasteredVariant(line.variant) &&
                         !line.variant.product.unasSnapshot?.isPackageProduct,
                     })),
@@ -781,11 +790,11 @@ export class InventoryCountRepository extends Repository {
                       movementNumber: code,
                       type: "ADJUSTMENT",
                       status: "POSTED",
-                      referenceType: "InventoryCount",
+                      referenceType: STOCK_COUNT_REFERENCE_TYPE,
                       referenceId: id,
                       performedById: actorUserId,
-                      occurredAt: new Date(),
-                      postedAt: new Date(),
+                      occurredAt: closedAt,
+                      postedAt: closedAt,
                     },
                   });
                 }
@@ -822,12 +831,10 @@ export class InventoryCountRepository extends Repository {
                   // worker's job and hasn't necessarily happened yet by the time
                   // this transaction commits. syncStatus therefore no longer
                   // claims a (possibly false) synchronous OK/FAILED outcome - see
-                  // docs/INVENTORY-CONSISTENCY.md.
-                  const syncStatus = !hasCount
-                    ? "OK"
-                    : changed
-                      ? "PENDING"
-                      : "OK";
+                  // docs/INVENTORY-CONSISTENCY.md. A count kept out of the old
+                  // shop has no publication to wait for.
+                  const syncStatus =
+                    hasCount && changed && !newShopOnly ? "PENDING" : "OK";
                   // Always "successful" at this synchronous layer - a real
                   // failure throws and aborts the whole transaction instead of
                   // producing a per-line FAILED status (see failedCount's doc
@@ -849,7 +856,7 @@ export class InventoryCountRepository extends Repository {
 
                 await transaction.inventoryCount.update({
                   where: { id },
-                  data: { status: "CORRECTED", correctedAt: new Date() },
+                  data: { status: "CORRECTED", correctedAt: closedAt },
                 });
               },
               // Large leltárs can have thousands of lines, each needing its own

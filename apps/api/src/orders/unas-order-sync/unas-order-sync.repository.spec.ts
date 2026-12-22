@@ -83,6 +83,14 @@ class FakeDb implements UnasOrderSyncDatabase {
     warehouseId: string;
     onHand: Prisma.Decimal;
   }> = [];
+  /// the corrections of the stock counts the old shop does not get
+  heldCountLines: Array<{
+    variantId: string;
+    signedQuantity: Prisma.Decimal;
+  }> = [];
+  stockMovementLine = {
+    findMany: async (_args: unknown) => this.heldCountLines,
+  };
   orders: FakeOrder[] = [];
   externalReferences: ExternalReferenceRow[] = [];
   movements: FakeMovement[] = [];
@@ -3053,6 +3061,49 @@ describe("UnasOrderSyncRepository.findStockDiscrepancies", () => {
     assert.equal(report.mismatches.length, 1);
     assert.equal(report.mismatches[0]?.sku, "pump_1");
     assert.equal(report.mismatches[0]?.difference, "3");
+  });
+
+  it("a stock count kept out of the old shop is not a discrepancy; the rest of the difference is", async () => {
+    const db = new FakeDb();
+    for (const [n, onHand] of [
+      ["1", 8],
+      ["2", 9],
+    ] as const) {
+      db.products.push({
+        id: `p${n}`,
+        name: `Counted ${n}`,
+        unasSnapshot: {
+          reportedStock: new Prisma.Decimal(5),
+          reportedStockSyncedAt: new Date(),
+          isPackageProduct: false,
+        },
+        variants: [{ id: `variant-${n}`, sku: `counted_${n}` }],
+      });
+      db.stockItems.push({
+        id: `s${n}`,
+        variantId: `variant-${n}`,
+        warehouseId: "wh-1",
+        onHand: new Prisma.Decimal(onHand),
+      });
+      db.heldCountLines.push({
+        variantId: `variant-${n}`,
+        signedQuantity: new Prisma.Decimal(3),
+      });
+    }
+    const name = "STOCK_COUNT_NEW_SHOP_ONLY_FROM";
+    const before = process.env[name];
+    try {
+      process.env[name] = "2027-01-02T00:00:00Z";
+      const report = await repositoryWith(db).findStockDiscrepancies();
+      assert.equal(report.checkedCount, 2);
+      assert.deepEqual(
+        report.mismatches.map((row) => [row.sku, row.difference]),
+        [["counted_2", "1"]],
+      );
+    } finally {
+      if (before === undefined) delete process.env[name];
+      else process.env[name] = before;
+    }
   });
 
   it("skips products that have never had a StockItem row instead of treating them as zero stock", async () => {

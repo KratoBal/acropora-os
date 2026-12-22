@@ -6,6 +6,11 @@ import {
   type LedgerMovement,
 } from "../common/stock-ledger.util.js";
 import { availableToSell } from "./available-to-sell.js";
+import {
+  heldStockCountLinesWhere,
+  stockCountNewShopOnlyFrom,
+  sumHeldStockCountLines,
+} from "./stock-count-new-shop-only.js";
 import { computeReconciliationStatus } from "./stock-reconciliation-status.util.js";
 import type {
   OutboxDiagnosis,
@@ -325,6 +330,26 @@ export class StockReconciliationRepository extends Repository {
           )
         : new Map<string, Prisma.Decimal>();
 
+    // The corrections of the counts the old shop does not get: UNAS is
+    // expected to be behind the local stock by exactly this much.
+    const newShopOnlyFrom = stockCountNewShopOnlyFrom();
+    const heldLines =
+      newShopOnlyFrom !== null && unasVariantIds.length > 0
+        ? await this.reconciliationDatabase.stockMovementLine.findMany({
+            where: heldStockCountLinesWhere({
+              from: newShopOnlyFrom,
+              variantIds: unasVariantIds,
+            }),
+            select: {
+              variantId: true,
+              quantity: true,
+              signedQuantity: true,
+              movement: { select: { type: true, sourceWarehouseId: true } },
+            },
+          })
+        : [];
+    const heldByVariant = sumHeldStockCountLines(heldLines);
+
     // Outbox: group all fetched rows by pair, newest-first (already
     // ordered by sequence desc from the query above).
     const outboxByPair = new Map<string, OutboxRow[]>();
@@ -362,6 +387,8 @@ export class StockReconciliationRepository extends Repository {
       const localSumAcrossWarehouses = requiresUnasSync
         ? (localSumByVariant.get(item.variantId) ?? new Prisma.Decimal(0))
         : null;
+      const heldFromUnas =
+        heldByVariant.get(item.variantId) ?? new Prisma.Decimal(0);
 
       const notes: string[] = [];
       if (!hasAnyMovement) {
@@ -383,9 +410,22 @@ export class StockReconciliationRepository extends Repository {
         );
       }
 
+      if (!heldFromUnas.isZero()) {
+        notes.push(
+          `Leltári korrekció, ami szándékosan nem megy a régi (UNAS) boltba: ${heldFromUnas.toString()} - a UNAS-eltérés ennek levonásával értendő.`,
+        );
+      }
+
       const outboxDiagnosis = this.diagnoseOutbox(
         outboxByPair.get(pairKey) ?? [],
         availableToSell(item),
+        sumHeldStockCountLines(
+          heldLines.filter(
+            (line) =>
+              line.variantId === item.variantId &&
+              line.movement.sourceWarehouseId === item.warehouseId,
+          ),
+        ).get(item.variantId) ?? new Prisma.Decimal(0),
       );
 
       const localVsLedgerDelta =
@@ -394,7 +434,7 @@ export class StockReconciliationRepository extends Repository {
           : null;
       const unasVsLocalDelta =
         unasOnHand !== null && localSumAcrossWarehouses !== null
-          ? unasOnHand.minus(localSumAcrossWarehouses)
+          ? unasOnHand.minus(localSumAcrossWarehouses.minus(heldFromUnas))
           : null;
 
       const status = computeReconciliationStatus({
@@ -429,6 +469,7 @@ export class StockReconciliationRepository extends Repository {
   private diagnoseOutbox(
     rowsNewestFirst: OutboxRow[],
     localOnHand: Prisma.Decimal,
+    heldFromUnas: Prisma.Decimal,
   ): OutboxDiagnosis {
     const openRows = rowsNewestFirst.filter((row) =>
       SUPERSEDABLE_STATUSES.has(row.status),
@@ -461,8 +502,11 @@ export class StockReconciliationRepository extends Repository {
           (row) => row.status === "SUCCEEDED" && row.resolutionNote !== null,
         ),
       latestRecordedTargetOnHand: latest?.targetOnHand.toString() ?? null,
+      // a held count moves the local stock without a row: the last success
+      // before it still stands when it matches the stock without the count
       latestSuccessMatchesCurrentLocal: latestSuccess
-        ? latestSuccess.targetOnHand.equals(localOnHand)
+        ? latestSuccess.targetOnHand.equals(localOnHand) ||
+          latestSuccess.targetOnHand.equals(localOnHand.minus(heldFromUnas))
         : null,
       competingOpenRowCount: openRows.length,
       lastSuccessfulPublishAt:
