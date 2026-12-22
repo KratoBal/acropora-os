@@ -719,6 +719,7 @@ describe("the daily schedule", () => {
         "FOXPOST_MARK_PAID",
         "SIMPLEPAY_MARK_PAID",
         "BANK_TRANSFER_MARK_PAID",
+        "STRIPE_MARK_PAID",
       ])
         delete process.env[s];
       try {

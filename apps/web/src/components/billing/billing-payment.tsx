@@ -52,7 +52,7 @@ export const PAYMENT_STATE_TONE: Readonly<
  * „Fizetve (GLS utánvét)” és az adatlap jelölés-sora ugyanazt mondja.
  */
 export const OWN_MARK_SOURCE_LABELS: Record<
-  "GLS_COD" | "SIMPLEPAY" | "FOXPOST" | "MANUAL" | "BANK_TRANSFER",
+  "GLS_COD" | "SIMPLEPAY" | "FOXPOST" | "MANUAL" | "BANK_TRANSFER" | "STRIPE",
   string
 > = {
   GLS_COD: "GLS utánvét",
@@ -60,6 +60,7 @@ export const OWN_MARK_SOURCE_LABELS: Record<
   FOXPOST: "Foxpost",
   MANUAL: "kézi rögzítés",
   BANK_TRANSFER: "banki átutalás",
+  STRIPE: "Stripe kártyás fizetés",
 };
 
 const AT_ORDER: Record<string, string> = {
@@ -73,6 +74,7 @@ const AT_ORDER: Record<string, string> = {
   MARK_FOXPOST: OWN_MARK_SOURCE_LABELS.FOXPOST,
   MARK_MANUAL: OWN_MARK_SOURCE_LABELS.MANUAL,
   MARK_BANK_TRANSFER: OWN_MARK_SOURCE_LABELS.BANK_TRANSFER,
+  MARK_STRIPE: OWN_MARK_SOURCE_LABELS.STRIPE,
   // bejövő számla: a Hiányzó számlák banki párosítása (acrobot 25988)
   BANK_PAIRING: "banki párosítás",
   // bejövő számla: a futár levonta a díját az utánvét-utalásból (acrobot 58315, 58343)

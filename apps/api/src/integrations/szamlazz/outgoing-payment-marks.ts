@@ -30,7 +30,7 @@ import type { SzamlazzAgentPaymentClient } from "./szamlazz-agent.client.js";
  *      timeout, HTTP, unreadable answer) is UNKNOWN.
  */
 export type PaymentMarkSource =
-  "GLS_COD" | "SIMPLEPAY" | "FOXPOST" | "MANUAL" | "BANK_TRANSFER";
+  "GLS_COD" | "SIMPLEPAY" | "FOXPOST" | "MANUAL" | "BANK_TRANSFER" | "STRIPE";
 
 export type PaymentMarkState =
   "PLANNED" | "WRITTEN" | "ALREADY_PAID" | "FAILED" | "UNKNOWN";
