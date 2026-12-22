@@ -137,6 +137,43 @@ describe("readInvoiceText", () => {
     helyesbített, sztornózott, hivatkozott és korrigált szót ismerte. MI PIROSIT: ha az „Előző havi számla száma” vagy a „Korábbi számla”
     utáni szám a dokumentum saját számává válik (a párosító a PDF-et a ROSSZ sorhoz kötné).
   */
+  /*
+    A CÍMKE SZAVAI A CELLA-ELVÁLASZTÓVAL (kártya 4bdac1e0, mérve 2026-12-22 az ECAMM-számla PDF-jén a kód saját olvasójával; a
+    sorok alakja a mért, a tartalom kitalált). A PDF tokenjei „ | ”-vel kapcsolódnak, és az „Invoice # 964086” sor egy cím
+    mögött, darabokban jött; az „invoice #” címke nem illeszkedett, és a szám a fájlnévből lett. MI PIROSÍT: a darabolt címke
+    nem ad számot; vagy a „Previous | Invoice | #” sor a hivatkozott számot adja a dokumentuménak.
+  */
+  it("reads a label split by the cell separator (the ECAMM invoice), and still refuses a referenced one so split", () => {
+    const lines = [
+      "Acme | Network | Invoice",
+      "1 | Main | St | Invoice | # | 123456",
+      "United | States | Terms | On-Receipt",
+      "Total | $10.00",
+    ];
+    assert.deepEqual(
+      [readInvoiceText(lines).invoiceNumber, readInvoiceText(lines).numberFrom],
+      ["123456", "LABEL"],
+    );
+    assert.equal(
+      readInvoiceText(["Invoice | Number | AB-2026-77", "Total | $10.00"])
+        .invoiceNumber,
+      "AB-2026-77",
+    );
+    // the referenced one, split the same way: not the document's (a plain own label stays the positive control)
+    assert.equal(
+      readInvoiceText(["Previous | Invoice | # | 999999", "Total | $10.00"])
+        .invoiceNumber,
+      null,
+    );
+    assert.equal(
+      readInvoiceText([
+        "Invoice | # | 123456",
+        "Previous | Invoice | # | 999999",
+      ]).invoiceNumber,
+      "123456",
+    );
+  });
+
   it("never takes the previous or an earlier invoice's number for the document's own", () => {
     for (const label of [
       "Előző havi számla száma: DN26/00041",
