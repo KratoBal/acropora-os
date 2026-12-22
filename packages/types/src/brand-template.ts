@@ -24,6 +24,43 @@ export interface BrandGalleryImage {
   alt: string;
 }
 
+/**
+ * THE HERO IMAGE'S FOCUS (acrobot 77940, 2026-12-22): a manufacturer's banner is not always composed for our hero (the Red Sea image has three cabinets exactly where the text stands), and the
+ * file must stay untouched. The webshop's hero crops the image to its frame (`object-fit: cover`), so WHERE the crop sits is the one thing that can be set: the horizontal position, in percent
+ * (0 = the left edge of the picture stays in view, 50 = the middle, the default, 100 = the right edge). It rides at the END of the desktop hero image's address, as `#fokusz-70`, the same way the
+ * light logo's `#logo-vilagos` does: a fragment is no part of the image's address, the browser never sends it, and neither the OS nor the webshop's brand module needs a new column.
+ * The mobile image takes no flag (its crop is vertical, and it is cut to the phone on its own).
+ */
+export const BRAND_HERO_FOCUS_PREFIX = "fokusz-";
+export const BRAND_HERO_FOCUS_DEFAULT = 50;
+const HERO_FOCUS_FLAG = /^fokusz-(\d{1,3})$/;
+
+/** The address without its fragment, and the focus the fragment names: `null` when there is none, `undefined` when there is a fragment that is not a focus flag. */
+export function splitHeroFocus(value: string): {
+  address: string;
+  focus: number | null | undefined;
+} {
+  const i = value.indexOf("#");
+  if (i < 0) return { address: value, focus: null };
+  const flag = HERO_FOCUS_FLAG.exec(value.slice(i + 1));
+  const focus = flag ? Number(flag[1]) : NaN;
+  return {
+    address: value.slice(0, i),
+    focus:
+      Number.isInteger(focus) && focus >= 0 && focus <= 100 ? focus : undefined,
+  };
+}
+
+/** The address with the focus set (a percent from 0 to 100), or without any flag for `null` and for the default (50): a stored address carries a flag only when it says something. */
+export function withHeroFocus(value: string, percent: number | null): string {
+  const { address } = splitHeroFocus(value);
+  if (percent === null || !Number.isFinite(percent)) return address;
+  const p = Math.min(100, Math.max(0, Math.round(percent)));
+  return p === BRAND_HERO_FOCUS_DEFAULT || address === ""
+    ? address
+    : `${address}#${BRAND_HERO_FOCUS_PREFIX}${p}`;
+}
+
 /** The template fields as the editor sends them; `undefined` = unchanged, `null` = cleared. */
 export interface BrandTemplateInput {
   accentColor?: string | null;
@@ -122,6 +159,18 @@ export function brandTemplateErrors(
     const value = input[key];
     if (value != null && !image(value))
       errors.push(`${label} ${imageMessage}.`);
+    // THE FRAGMENT: only the desktop image may carry one, and only a focus flag (a typo such as `#fokus-70` would otherwise be stored and silently mean nothing)
+    else if (typeof value === "string" && value.includes("#")) {
+      const { focus } = splitHeroFocus(value);
+      if (key === "heroImageMobileUrl")
+        errors.push(
+          "A hero telefonos képének címe nem kaphat jelzőt (a # utáni rész): a fókusz csak az asztali képen állítható.",
+        );
+      else if (focus === undefined)
+        errors.push(
+          `A hero képe címének végén csak a #${BRAND_HERO_FOCUS_PREFIX}0 és #${BRAND_HERO_FOCUS_PREFIX}100 közötti jelző állhat (például #${BRAND_HERO_FOCUS_PREFIX}70).`,
+        );
+    }
   }
   if (input.tagline != null && !text(input.tagline, BRAND_TAGLINE_MAX))
     errors.push(

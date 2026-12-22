@@ -11,11 +11,14 @@ import {
   BRAND_CATEGORY_IMAGES_MAX,
   BRAND_FACTS_MAX,
   BRAND_GALLERY_MAX,
+  BRAND_HERO_FOCUS_DEFAULT,
   BRAND_TAGLINE_MAX,
   brandTemplateErrors,
   contrastWithWhite,
   formatNumber,
   isBrandHexColor,
+  splitHeroFocus,
+  withHeroFocus,
   type BrandDetail,
   type BrandTemplateInput,
 } from "@acropora/types";
@@ -115,6 +118,12 @@ export function BrandTemplateCard({
         : contrast < BRAND_ACCENT_MIN_CONTRAST
           ? `Túl világos: a fehér szöveg ${formatNumber(contrast, 2)}:1 kontrasztot kap, legalább ${BRAND_ACCENT_MIN_CONTRAST}:1 kell.`
           : null;
+  // a beírt fókusz a cím végén áll (`#fokusz-70`); az alapérték (50) és a jelző nélküli cím ugyanazt jelenti: üres mező
+  const heroFocus = splitHeroFocus(form.heroImageUrl).focus;
+  const heroFocusText =
+    typeof heroFocus === "number" && heroFocus !== BRAND_HERO_FOCUS_DEFAULT
+      ? String(heroFocus)
+      : "";
   const upload = (apply: (url: string) => void) => async (file?: File) => {
     if (!file) return;
     const url = await onUpload(file);
@@ -192,9 +201,47 @@ export function BrandTemplateCard({
                 value={form.heroImageUrl}
                 onChange={(value) => set({ heroImageUrl: value })}
               />
+              {/* a cserélt kép megtartja a beállított fókuszt: a gyártó új bannerének kompozíciója ritkán tér el, és a jelző nélkül a középre vágás térne vissza */}
               {uploadButton("Hero kép feltöltése", (url) =>
-                set({ heroImageUrl: url }),
+                set({
+                  heroImageUrl: withHeroFocus(
+                    url,
+                    splitHeroFocus(form.heroImageUrl).focus ?? null,
+                  ),
+                }),
               )}
+              <div className="grid gap-1">
+                <label
+                  htmlFor="hero-fokusz"
+                  className="text-sm font-medium text-dusk-700"
+                >
+                  Hero fókusz (vízszintes, 0-100)
+                </label>
+                <PilotInput
+                  id="hero-fokusz"
+                  aria-label="Hero fókusz"
+                  inputMode="numeric"
+                  placeholder={`${BRAND_HERO_FOCUS_DEFAULT} (közép)`}
+                  value={heroFocusText}
+                  onChange={(value) =>
+                    set({
+                      heroImageUrl: withHeroFocus(
+                        form.heroImageUrl,
+                        value.trim() === "" || !/^\d{1,3}$/.test(value.trim())
+                          ? null
+                          : Number(value.trim()),
+                      ),
+                    })
+                  }
+                />
+                <p className="text-xs text-dusk-500">
+                  A hero a képet a keretéhez vágja: ez azt állítja, a kép melyik
+                  részét hagyja meg. 0: a kép bal széle, 50: közép, 100: jobb
+                  széle. A szöveg a bal oldalon áll, ezért ha a kép bal oldalán
+                  fontos dolog van, tolj jobbra (például 70). A beállítás a kép
+                  címének végére kerül (#fokusz-70), a kép fájlja érintetlen.
+                </p>
+              </div>
             </div>
           </PilotFormField>
           <PilotFormField label="Hero kép (telefon, álló vágás)">
