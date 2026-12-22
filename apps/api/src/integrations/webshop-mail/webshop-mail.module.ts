@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 
 import { TicketMailRepository } from "../../notifications/mail/ticket-mail.repository.js";
 import { ServiceTokenRepository } from "../../tasks/service-token.repository.js";
+import { WebshopLegalRepository } from "../../webshop-legal/webshop-legal.repository.js";
 import { WebshopCustomerDeletedController } from "./webshop-customer-deleted.controller.js";
 import { WebshopCustomerDeletedRepository } from "./webshop-customer-deleted.repository.js";
 import { WebshopMailController } from "./webshop-mail.controller.js";
@@ -18,6 +19,7 @@ import { WebshopMailGuard } from "./webshop-mail.guard.js";
     WebshopMailGuard,
     ServiceTokenRepository,
     TicketMailRepository,
+    WebshopLegalRepository,
     WebshopCustomerDeletedRepository,
   ],
 })

@@ -1703,6 +1703,12 @@ export const ANONYMIZATION_REGISTER: Readonly<
     body: "freeText",
     bodyHtml: "freeText",
   },
+  // the order confirmation's legal texts (the company's own documents, no customer data): a version, a block and a text
+  WebshopLegalText: {
+    version: "identifier",
+    blockId: "identifier",
+    text: "ownCompany",
+  },
   // a test mail kept instead of sent (task teszt-levelgyujto-os): the addresses, the subject and the bodies may carry customer data
   TestMailCapture: {
     fromAddress: "email",
