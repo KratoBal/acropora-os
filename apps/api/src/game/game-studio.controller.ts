@@ -10,28 +10,27 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { Public } from "../auth/decorators/public.decorator.js";
-import { callerAddress } from "../common/ip-rate-limit.js";
 import { GameDrawDto } from "./game-admin.dto.js";
+import { lastHopAddress } from "./game-public.controller.js";
 import {
   GameStudioEnabledGuard,
   GameStudioKeyGuard,
-  GameStudioLimitGuard,
 } from "./game-studio.guards.js";
 import {
   GameStudioService,
   type StudioKeyHolder,
 } from "./game-studio.service.js";
 
-type StudioRequest = Parameters<typeof callerAddress>[0] & {
+type StudioRequest = Parameters<typeof lastHopAddress>[0] & {
   studioKey: StudioKeyHolder;
 };
 
 /**
  * THE LIVE STUDIO'S THREE OPERATIONS. `@Public()` only steps the session guard aside: the guards below are the whole door,
- * in this order (off: 404; then the brake; then the key). No other route accepts the key.
+ * in this order (off: 404; then the key and its brake). No other route accepts the key.
  */
 @Public()
-@UseGuards(GameStudioEnabledGuard, GameStudioLimitGuard, GameStudioKeyGuard)
+@UseGuards(GameStudioEnabledGuard, GameStudioKeyGuard)
 @Controller("game/studio")
 export class GameStudioController {
   constructor(private readonly studio: GameStudioService) {}
@@ -52,6 +51,6 @@ export class GameStudioController {
   @HttpCode(200)
   @Header("Cache-Control", "no-store")
   start(@Body() input: GameDrawDto, @Req() request: StudioRequest) {
-    return this.studio.start(input, request.studioKey, callerAddress(request));
+    return this.studio.start(input, request.studioKey, lastHopAddress(request));
   }
 }

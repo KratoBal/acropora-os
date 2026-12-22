@@ -10,7 +10,6 @@ import { GameStudioController } from "./game-studio.controller.js";
 import {
   GameStudioEnabledGuard,
   GameStudioKeyGuard,
-  GameStudioLimitGuard,
 } from "./game-studio.guards.js";
 import { GameStudioService } from "./game-studio.service.js";
 import { GameWeekNoticeScheduler } from "./game-week-notice.scheduler.js";
@@ -38,7 +37,6 @@ import { GAME_MAIL_SENDER, GameService } from "./game.service.js";
     GameAdminService,
     GameStudioService,
     GameStudioEnabledGuard,
-    GameStudioLimitGuard,
     GameStudioKeyGuard,
     GameErasureService,
     GameErasureScheduler,

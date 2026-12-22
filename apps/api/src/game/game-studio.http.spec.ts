@@ -16,7 +16,6 @@ import { GameStudioController } from "./game-studio.controller.js";
 import {
   GameStudioEnabledGuard,
   GameStudioKeyGuard,
-  GameStudioLimitGuard,
 } from "./game-studio.guards.js";
 import { GameStudioService } from "./game-studio.service.js";
 import { IpRateLimiter } from "../common/ip-rate-limit.js";
@@ -27,9 +26,14 @@ import { IpRateLimiter } from "../common/ip-rate-limit.js";
   DTO does not know; the brake not braking; the winner route not being a POST.
 */
 const calls: unknown[][] = [];
+const GOOD = `stk_${"g".repeat(43)}`;
+const BAD = `stk_${"b".repeat(43)}`;
+const looked: string[] = [];
 const studio = {
-  authenticate: async (key: string) =>
-    key === "stk_good" ? { keyId: "k1", userId: "u1" } : null,
+  authenticate: async (key: string) => {
+    looked.push(key);
+    return key === GOOD ? { keyId: "k1", userId: "u1" } : null;
+  },
   draws: async () => ({ draws: [] }),
   draw: async (target: unknown) => ({ target }),
   start: async (...args: unknown[]) => {
@@ -52,7 +56,6 @@ const auth = {
     { provide: AuthService, useValue: auth },
     Reflector,
     GameStudioEnabledGuard,
-    GameStudioLimitGuard,
     GameStudioKeyGuard,
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: PermissionGuard },
@@ -78,9 +81,12 @@ describe("the studio routes over HTTP", () => {
   });
   beforeEach(() => {
     process.env.GAME_STUDIO_DRAW_ENABLED = "true";
-    GameStudioLimitGuard.reads = new IpRateLimiter(60, 600);
-    GameStudioLimitGuard.starts = new IpRateLimiter(6, 30);
+    GameStudioKeyGuard.reads = new IpRateLimiter(60, 600);
+    GameStudioKeyGuard.starts = new IpRateLimiter(6, 30);
+    GameStudioKeyGuard.refusedReads = new IpRateLimiter(60, 600);
+    GameStudioKeyGuard.refusedStarts = new IpRateLimiter(6, 30);
     calls.length = 0;
+    looked.length = 0;
   });
 
   const call = (
@@ -93,7 +99,7 @@ describe("the studio routes over HTTP", () => {
       headers: { "content-type": "application/json", ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-  const KEY = { "x-studio-key": "stk_good" };
+  const KEY = { "x-studio-key": GOOD };
   const START = { kind: "WEEKLY", questionId: "q1" };
 
   it("is 404 while the switch is off, with a good key too", async () => {
@@ -109,8 +115,8 @@ describe("the studio routes over HTTP", () => {
   it("needs the studio key and nothing else opens it", async () => {
     for (const headers of [
       {},
-      { "x-studio-key": "stk_bad" },
-      { authorization: "Bearer stk_good" },
+      { "x-studio-key": BAD },
+      { authorization: `Bearer ${GOOD}` },
       { cookie: "acropora_session=anything" },
     ] as Record<string, string>[]) {
       const answer = await call("/game/studio/draw", headers, START);
@@ -154,12 +160,43 @@ describe("the studio routes over HTTP", () => {
     );
   });
 
-  it("brakes the seventh start in a minute, before the key is looked at", async () => {
+  const from = (address: string) => ({ "x-forwarded-for": address });
+  const start = async (headers: Record<string, string>) =>
+    (await call("/game/studio/draw", headers, START)).status;
+
+  it("looks no key up for a header of the wrong shape", async () => {
+    assert.equal(await start({ "x-studio-key": "stk_short" }), 401);
+    assert.equal(await start({ "x-studio-key": `${GOOD}x` }), 401);
+    assert.deepEqual(looked, []);
+  });
+
+  it("strangers spending the whole refused ceiling do not stop the studio's key", async () => {
+    const answers: number[] = [];
+    for (let i = 0; i < 40; i += 1)
+      answers.push(await start(from(`198.51.100.${i}`)));
+    assert.equal(answers.filter((a) => a === 401).length, 30);
+    assert.equal(answers.filter((a) => a === 429).length, 10);
+    assert.equal(await start(KEY), 200);
+    assert.equal(calls.length, 1);
+  });
+
+  it("a forged first hop buys a stranger no extra allowance", async () => {
     for (let i = 0; i < 6; i += 1)
-      assert.equal((await call("/game/studio/draw", {}, START)).status, 401);
+      assert.equal(await start(from(`10.0.0.${i}, 203.0.113.9`)), 401);
+    assert.equal(await start(from("10.0.0.99, 203.0.113.9")), 429);
+  });
+
+  it("brakes the key's seventh start in a minute, on the key, wherever it comes from", async () => {
+    for (let i = 0; i < 6; i += 1)
+      assert.equal(await start({ ...KEY, ...from(`198.51.100.${i}`) }), 200);
     const answer = await call("/game/studio/draw", KEY, START);
     assert.equal(answer.status, 429);
     assert.equal(((await answer.json()) as { code: string }).code, "TOO_MANY");
     assert.equal((await call("/game/studio/draws", KEY)).status, 200);
+  });
+
+  it("records the address our proxy wrote, not the one the caller claims", async () => {
+    await start({ ...KEY, ...from("192.0.2.1, 203.0.113.7") });
+    assert.equal(calls[0]![2], "203.0.113.7");
   });
 });

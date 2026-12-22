@@ -6,7 +6,8 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 
-import { callerAddress, IpRateLimiter } from "../common/ip-rate-limit.js";
+import { IpRateLimiter } from "../common/ip-rate-limit.js";
+import { lastHopAddress } from "./game-public.controller.js";
 import {
   GameStudioService,
   type StudioKeyHolder,
@@ -32,51 +33,60 @@ export class GameStudioEnabledGuard implements CanActivate {
   }
 }
 
-type StudioRequest = Parameters<typeof callerAddress>[0] & {
+type StudioRequest = Parameters<typeof lastHopAddress>[0] & {
   method?: string;
   studioKey?: StudioKeyHolder;
 };
 
-/** Before the key is looked at, so a caller without one is braked too: per address 60 reads and 6 starts a minute. */
-@Injectable()
-export class GameStudioLimitGuard implements CanActivate {
-  static reads = new IpRateLimiter(60, 600);
-  static starts = new IpRateLimiter(6, 30);
+/** What `createKey` hands out: anything else is refused without asking the database. */
+const KEY_SHAPE = /^stk_[A-Za-z0-9_-]{43}$/;
 
-  canActivate(context: ExecutionContext): boolean {
-    const request = context.switchToHttp().getRequest<StudioRequest>();
-    const limiter =
-      request.method === "GET"
-        ? GameStudioLimitGuard.reads
-        : GameStudioLimitGuard.starts;
-    if (!limiter.hit(callerAddress(request)))
-      throw gameError(
-        HttpStatus.TOO_MANY_REQUESTS,
-        "TOO_MANY",
-        "Túl sok kérés. Próbáld újra egy perc múlva.",
-      );
-    return true;
-  }
-}
+const tooMany = () =>
+  gameError(
+    HttpStatus.TOO_MANY_REQUESTS,
+    "TOO_MANY",
+    "Túl sok kérés. Próbáld újra egy perc múlva.",
+  );
 
-/** The studio's own credential and nothing else: no session, no cookie, no other token opens these routes. */
+/**
+ * The studio's own credential and nothing else: no session, no cookie, no other token opens these routes.
+ *
+ * TWO SEPARATE BRAKES (barracuda, #3643): a valid key is counted on the KEY (60 reads, 6 starts a minute), a refused call on
+ * its address and a shared ceiling. So a stranger flooding the routes during the live show cannot spend the studio's
+ * allowance. The address is the LAST forwarded hop, the one our proxy wrote.
+ */
 @Injectable()
 export class GameStudioKeyGuard implements CanActivate {
+  static reads = new IpRateLimiter(60, 600);
+  static starts = new IpRateLimiter(6, 30);
+  static refusedReads = new IpRateLimiter(60, 600);
+  static refusedStarts = new IpRateLimiter(6, 30);
+
   constructor(private readonly studio: GameStudioService) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<StudioRequest>();
+    const reading = request.method === "GET";
     const header = request.headers[STUDIO_KEY_HEADER];
     const holder =
-      typeof header === "string"
+      typeof header === "string" && KEY_SHAPE.test(header)
         ? await this.studio.authenticate(header)
         : null;
-    if (!holder)
+    if (!holder) {
+      const refused = reading
+        ? GameStudioKeyGuard.refusedReads
+        : GameStudioKeyGuard.refusedStarts;
+      if (!refused.hit(lastHopAddress(request))) throw tooMany();
       throw gameError(
         HttpStatus.UNAUTHORIZED,
         "STUDIO_KEY",
         "Érvénytelen stúdió-kulcs.",
       );
+    }
+    const allowance = reading
+      ? GameStudioKeyGuard.reads
+      : GameStudioKeyGuard.starts;
+    if (!allowance.hit(holder.keyId)) throw tooMany();
     request.studioKey = holder;
     return true;
   }
