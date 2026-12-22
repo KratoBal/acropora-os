@@ -275,7 +275,20 @@ export class ProductService {
     },
     actorUserId?: string,
   ) {
-    await this.requireProduct(id);
+    const product = await this.requireProduct(id);
+    // a minimum above the maximum the shop applies (the mirror's: there is no own maximum) would let an order through above the maximum
+    // (the storefront takes the minimum then; barracuda on #3633): named at the save, not found in the shop
+    const maximum = Number(product.unasMirror?.maximumOrderQuantity ?? NaN);
+    if (
+      limits.minimumOrderQuantity !== null &&
+      Number.isFinite(maximum) &&
+      limits.minimumOrderQuantity > maximum
+    )
+      throw new BadRequestException({
+        code: "ORDER_LIMIT_ABOVE_MAXIMUM",
+        message: `A legkisebb rendelhető mennyiség (${limits.minimumOrderQuantity}) nagyobb, mint a legnagyobb (${maximum}).`,
+        maximum,
+      });
     const updated = await this.products.setOrderLimits(id, limits, actorUserId);
     if (!updated) throw new NotFoundException("A termék nem található.");
     return updated;
