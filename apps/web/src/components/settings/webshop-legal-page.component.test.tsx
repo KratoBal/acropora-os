@@ -59,6 +59,7 @@ const version = (
     title,
     text: i < filled ? `A(z) ${blockId} szövege.` : "",
     filled: i < filled,
+    open: false,
     updatedAt: i < filled ? "2026-12-22T12:00:00.000Z" : null,
   })),
 });
@@ -190,6 +191,29 @@ describe("WebshopLegalPage", () => {
     );
     expect(await screen.findByText("A szöveg túl hosszú.")).toBeTruthy();
     expect(editor.value).toBe("Hosszú szöveg");
+  });
+
+  it("a saved text with an open mark shows that it does not count", async () => {
+    const o = overview();
+    o.versions[1]!.blocks[0] = {
+      ...o.versions[1]!.blocks[0]!,
+      text: "Vázlat. [KITÖLTENDŐ: jogi ellenőrzés]",
+      filled: false,
+      open: true,
+    };
+    api.get.mockResolvedValue(o);
+    render(<WebshopLegalPage />);
+    await screen.findAllByTestId("legal-version");
+    expect(
+      within(card("fogyasztobarat-JPNFMVH0")).getAllByText(
+        "Helyőrző van benne: nem számít kitöltöttnek",
+      ),
+    ).toHaveLength(1);
+    expect(
+      within(card("unas-shop-2026-09-29")).queryByText(
+        "Helyőrző van benne: nem számít kitöltöttnek",
+      ),
+    ).toBeNull();
   });
 
   it("without the settings right the page does not load", async () => {

@@ -132,6 +132,33 @@ describe("WebshopLegalController", () => {
     }
   });
 
+  it("a saved draft with an open mark is stored as typed, flagged open, and does not count: the version stays incomplete", async () => {
+    const { repo } = fakeRepository();
+    const c = new WebshopLegalController(repo);
+    for (const block of BLOCKS.slice(1))
+      await c.save(live, block, dto(`A(z) ${block} szövege.`), user);
+    const view = await c.save(
+      live,
+      "aszf",
+      dto("Vázlat. [KITÖLTENDŐ: jogi ellenőrzés]"),
+      user,
+    );
+    const v = view.versions.find((x) => x.version === live)!;
+    const aszf = v.blocks[0]!;
+    assert.equal(aszf.text, "Vázlat. [KITÖLTENDŐ: jogi ellenőrzés]");
+    assert.equal(aszf.filled, false);
+    assert.equal(aszf.open, true);
+    assert.equal(v.complete, false);
+    assert.deepEqual(v.missing, ["Általános szerződési feltételek"]);
+    // the other three are filled and not open
+    assert.ok(v.blocks.slice(1).every((b) => b.filled && !b.open));
+    // the mark taken out, the version is complete
+    const done = await c.save(live, "aszf", dto("Kész szöveg."), user);
+    const d = done.versions.find((x) => x.version === live)!;
+    assert.equal(d.complete, true);
+    assert.equal(d.blocks[0]!.open, false);
+  });
+
   it("404 for a version or a document the OS does not know, and nothing is stored", async () => {
     const { repo, rows } = fakeRepository();
     const c = new WebshopLegalController(repo);

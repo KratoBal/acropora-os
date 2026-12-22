@@ -4,6 +4,7 @@ import {
   WEBSHOP_LEGAL_TEST_VERSION,
   WEBSHOP_LEGAL_VERSIONS,
   webshopLegalBlocks,
+  webshopLegalHasOpenMark,
   webshopLegalIsComplete,
   webshopLegalMissing,
   webshopLegalParagraphs,
@@ -58,6 +59,7 @@ export function legalOverview(
           title: block.title,
           text: webshopLegalParagraphs(saved).length > 0 ? saved : "",
           filled: !block.placeholder,
+          open: webshopLegalHasOpenMark(saved),
           updatedAt: at ? at.toISOString() : null,
         };
       }),

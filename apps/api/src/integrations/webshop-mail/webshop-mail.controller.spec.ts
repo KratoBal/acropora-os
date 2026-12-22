@@ -370,6 +370,17 @@ describe("WebshopMailController.render: the saved legal texts", () => {
     );
   });
 
+  it("422 when a saved text still carries an open mark, naming that document", async () => {
+    const texts = four({ aszf: "ÁSZF vázlat. [KITÖLTENDŐ: jogi ellenőrzés]" });
+    await assert.rejects(
+      controller(null, [], { texts: async () => texts }).render(placed(live)),
+      (e: unknown) =>
+        e instanceof UnprocessableEntityException &&
+        /Általános szerződési feltételek/.test(e.message) &&
+        !/Adatkezelési|elállási/i.test(e.message),
+    );
+  });
+
   it("422 when only ANOTHER live version's texts are saved", async () => {
     await assert.rejects(
       controller(null, [], { texts: async () => four() }).render(

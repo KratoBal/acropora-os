@@ -8,6 +8,7 @@ import {
   WEBSHOP_LEGAL_TEST_VERSION,
   WEBSHOP_LEGAL_VERSIONS,
   webshopLegalBlocks,
+  webshopLegalHasOpenMark,
   webshopLegalIsComplete,
   webshopLegalMissing,
   webshopLegalParagraphs,
@@ -289,6 +290,69 @@ describe("saved legal texts", () => {
       [...WEBSHOP_LEGAL_BLOCK_IDS],
     );
     assert.deepEqual(webshopLegalBlocks("ismeretlen", {}), []);
+  });
+});
+
+/*
+  A SAVED DRAFT WITH AN OPEN MARK IS NO TEXT (barracuda 77792, acrobot 77794). A legal text's draft is made with `[KITÖLTENDŐ: ...]` in it; saved, it must not make
+  the version complete and let the confirmation go out with the mark. What turns these red: a saved mark (any of the three forms, in any paragraph) counting as a
+  text; the gap not naming the block; a prose "kitöltendő" or a lower-case "helyőrző" being taken for a mark; the English form not being one.
+*/
+describe("a saved text that still carries an open mark", () => {
+  const live = "fogyasztobarat-JPNFMVH0";
+  const withBlock = (aszf: string): WebshopLegalTexts => ({
+    [live]: { ...TEXTS([live])[live], aszf },
+  });
+
+  it("is no text: the version stays incomplete, the send gate holds, and the gap names the block", () => {
+    for (const draft of [
+      "Az ÁSZF. [KITÖLTENDŐ: jogi ellenőrzés]",
+      "Első bekezdés.\n\nMásodik. [TO BE FILLED IN: legal check]",
+      "[HELYŐRZŐ] Ide kerül a szöveg.",
+      "Egy.\n\n[ KITÖLTENDŐ ]",
+    ]) {
+      const stored = withBlock(draft);
+      assert.equal(webshopLegalIsComplete(live, stored), false, draft);
+      const refusal = webshopLegalSendRefusal(live, stored);
+      assert.ok(refusal, draft);
+      assert.match(refusal, /Általános szerződési feltételek/);
+      assert.doesNotMatch(
+        refusal,
+        /Tájékoztató az elállási jogról|Adatkezelési/,
+      );
+      assert.equal(
+        webshopLegalBlocks(live, stored)[0]!.placeholder,
+        true,
+        draft,
+      );
+      assert.equal(webshopLegalHasOpenMark(draft), true, draft);
+    }
+  });
+
+  it("the mail prints the placeholder for it, not the draft", () => {
+    const part = webshopLegalPart(
+      live,
+      withBlock("Az ÁSZF. [KITÖLTENDŐ: jogi ellenőrzés]"),
+    );
+    assert.ok(part && part.ok);
+    assert.doesNotMatch(part.text, /Az ÁSZF\. \[KITÖLTENDŐ/);
+    assert.match(
+      part.text,
+      /\[HELYŐRZŐ\] Ide kerül a\(z\) „Általános szerződési feltételek” szövege\./,
+    );
+  });
+
+  it("a prose word or a lower-case mark is no mark, and the same text without the mark is a text", () => {
+    for (const prose of [
+      "A nyilatkozatot a vevő kitöltendő űrlapon adja le.",
+      "A helyőrző szó itt csak magyarázat.",
+      "KITÖLTENDŐ nagybetűvel, de zárójel nélkül.",
+    ]) {
+      assert.equal(webshopLegalHasOpenMark(prose), false, prose);
+      assert.equal(webshopLegalIsComplete(live, withBlock(prose)), true, prose);
+    }
+    assert.equal(webshopLegalHasOpenMark(null), false);
+    assert.equal(webshopLegalHasOpenMark(undefined), false);
   });
 });
 

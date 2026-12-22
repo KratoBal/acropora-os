@@ -171,6 +171,11 @@ export function WebshopLegalPage() {
                         >
                           {block.filled ? "Kitöltve" : "Hiányzik"}
                         </PilotBadge>
+                        {block.open ? (
+                          <PilotBadge variant="danger">
+                            Helyőrző van benne: nem számít kitöltöttnek
+                          </PilotBadge>
+                        ) : null}
                       </div>
                       <Textarea
                         id={`legal-${id}`}

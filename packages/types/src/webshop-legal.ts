@@ -135,8 +135,17 @@ export function webshopLegalParagraphs(
 }
 
 /**
+ * A SAVED TEXT THAT STILL CARRIES AN OPEN MARK IS NO TEXT (barracuda 77792): a draft with `[KITÖLTENDŐ: ...]` (or `[HELYŐRZŐ`, `[TO BE FILLED IN`) in it is exactly
+ * what the send gate exists to keep from the customer, and the draft of a legal text is made with that very mark (the shop's dictionary uses it too). The mark is
+ * the bracket and the capitals, so a prose "kitöltendő" or a lower-case "helyőrző" is not one.
+ */
+export const webshopLegalHasOpenMark = (
+  text: string | null | undefined,
+): boolean => /\[\s*(?:KITÖLTENDŐ|HELYŐRZŐ|TO BE FILLED IN)/.test(text ?? "");
+
+/**
  * THE BLOCKS OF A KNOWN VERSION AS THEY STAND: the stored text where there is one, the code's marked placeholder where there is not
- * (a block whose stored text has no paragraph is a gap, not an empty text).
+ * (a block whose stored text has no paragraph, or still has an open mark, is a gap, not a text).
  */
 export function webshopLegalBlocks(
   version: string,
@@ -148,8 +157,9 @@ export function webshopLegalBlocks(
     ? stored[version]
     : undefined;
   return known.blocks.map((block) => {
-    const paragraphs = webshopLegalParagraphs(own?.[block.id]);
-    return paragraphs.length > 0
+    const saved = own?.[block.id];
+    const paragraphs = webshopLegalParagraphs(saved);
+    return paragraphs.length > 0 && !webshopLegalHasOpenMark(saved)
       ? { id: block.id, title: block.title, paragraphs, placeholder: false }
       : block;
   });
@@ -325,8 +335,10 @@ export interface WebshopLegalBlockView {
   readonly title: string;
   /** The saved text as typed (paragraphs separated by a blank line); empty while the block is a gap. */
   readonly text: string;
-  /** True when the block has at least one paragraph: false is the marked placeholder in the mail. */
+  /** True when the block has a text with no open mark: false is the marked placeholder in the mail. */
   readonly filled: boolean;
+  /** The saved text still carries a `[KITÖLTENDŐ...]` mark: it is saved, but it counts as a gap until the mark is gone. */
+  readonly open: boolean;
   readonly updatedAt: string | null;
 }
 

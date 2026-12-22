@@ -305,6 +305,7 @@ export {
   WEBSHOP_LEGAL_VERSIONS,
   WEBSHOP_LEGAL_TEST_VERSION,
   webshopLegalBlocks,
+  webshopLegalHasOpenMark,
   webshopLegalIsComplete,
   webshopLegalMissing,
   webshopLegalParagraphs,
