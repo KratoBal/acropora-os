@@ -64,7 +64,7 @@ export class WebshopMailController {
       every legal block is the code's marked placeholder, which holds a live confirmation (the safe side).
     */
     @Optional()
-    private readonly legal?: Pick<WebshopLegalRepository, "texts">,
+    private readonly legal?: WebshopLegalRepository,
   ) {
     this.environment = environment ?? process.env;
   }

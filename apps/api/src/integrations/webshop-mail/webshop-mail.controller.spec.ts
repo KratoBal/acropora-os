@@ -10,6 +10,7 @@ import {
 } from "@acropora/types";
 
 import type { TicketMailRepository } from "../../notifications/mail/ticket-mail.repository.js";
+import type { WebshopLegalRepository } from "../../webshop-legal/webshop-legal.repository.js";
 import { WebshopMailController } from "./webshop-mail.controller.js";
 
 const controller = (
@@ -22,7 +23,7 @@ const controller = (
       template: async (id: string) => (asked.push(id), stored),
     } as unknown as TicketMailRepository,
     undefined,
-    legal,
+    legal as unknown as WebshopLegalRepository,
   );
 
 const request = (template: string, extra: Record<string, unknown> = {}) => ({
