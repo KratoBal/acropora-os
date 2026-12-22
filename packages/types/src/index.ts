@@ -669,11 +669,15 @@ export {
   BRAND_FACT_LABEL_MAX,
   BRAND_FACT_VALUE_MAX,
   BRAND_GALLERY_MAX,
+  BRAND_HERO_FOCUS_DEFAULT,
+  BRAND_HERO_FOCUS_PREFIX,
   BRAND_TAGLINE_MAX,
   brandTemplateErrors,
   contrastWithWhite,
   isBrandHexColor,
   isBrandImageUrl,
+  splitHeroFocus,
+  withHeroFocus,
 } from "./brand-template.js";
 export type {
   BrandFact,

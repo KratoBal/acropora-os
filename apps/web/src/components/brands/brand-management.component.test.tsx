@@ -461,6 +461,64 @@ describe("Brand management UI", () => {
     expect(homepage.uploadImage).toHaveBeenCalledWith("token", file);
   });
 
+  /*
+    THE HERO FOCUS (acrobot 77940): a `#fokusz-NN` flag at the end of the desktop hero image's address, edited as a number. What turns these red: the stored flag not shown in the field (an
+    editor would overwrite it blind); typing a number not reaching the address, or doubling the flag; the default (50) and an emptied field leaving a flag behind; a non-number typed
+    into the field changing the address; an upload replacing the image dropping the focus; the saved address losing the flag.
+  */
+  it("the hero focus is read from the address end, typed into the address, kept over an upload, and saved with the image", async () => {
+    state.session = {
+      ...owner,
+      navigation: [{ id: "homepage-content", surfaces: ["web"] }],
+    } as Session;
+    api.detail.mockResolvedValue({
+      ...brand,
+      heroImageUrl: "https://shop.example/static/hero.jpg#fokusz-70",
+    });
+    homepage.uploadImage.mockResolvedValue({
+      url: "https://shop.example/static/uj.jpg",
+    });
+    api.update.mockResolvedValue({ ...brand });
+    render(<BrandEditorPage brandId="b1" />);
+    await screen.findByText("Márkaoldal sablon");
+    const focus = screen.getByLabelText("Hero fókusz") as HTMLInputElement;
+    const address = screen.getByLabelText("Hero kép címe") as HTMLInputElement;
+    expect(focus.value).toBe("70");
+    fireEvent.change(focus, { target: { value: "30" } });
+    expect(address.value).toBe(
+      "https://shop.example/static/hero.jpg#fokusz-30",
+    );
+    // a non-number leaves the focus unset (an address without a flag), nothing else changes
+    fireEvent.change(focus, { target: { value: "bal" } });
+    expect(address.value).toBe("https://shop.example/static/hero.jpg");
+    fireEvent.change(focus, { target: { value: "85" } });
+    expect(address.value).toBe(
+      "https://shop.example/static/hero.jpg#fokusz-85",
+    );
+    // the default and an emptied field are no flag
+    fireEvent.change(focus, { target: { value: "50" } });
+    expect(address.value).toBe("https://shop.example/static/hero.jpg");
+    fireEvent.change(focus, { target: { value: "85" } });
+    // the replaced image keeps the focus
+    const file = new File(["jpg"], "uj.jpg", { type: "image/jpeg" });
+    fireEvent.change(screen.getByLabelText("Hero kép feltöltése"), {
+      target: { files: [file] },
+    });
+    await waitFor(() =>
+      expect(address.value).toBe(
+        "https://shop.example/static/uj.jpg#fokusz-85",
+      ),
+    );
+    expect(
+      (screen.getByLabelText("Hero fókusz") as HTMLInputElement).value,
+    ).toBe("85");
+    fireEvent.click(screen.getByText("Változások mentése"));
+    await waitFor(() => expect(api.update).toHaveBeenCalled());
+    expect(api.update.mock.calls[0]![2]).toMatchObject({
+      heroImageUrl: "https://shop.example/static/uj.jpg#fokusz-85",
+    });
+  });
+
   it("adds and removes aliases", async () => {
     render(<BrandEditorPage brandId="b1" />);
     await screen.findByText("Oase GmbH");
