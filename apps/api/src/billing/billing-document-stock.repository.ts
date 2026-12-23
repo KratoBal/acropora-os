@@ -21,6 +21,89 @@ export interface InvoiceStockResult {
   movedLines: number;
 }
 
+/** The products and package parts `planInvoiceStock` needs for these product ids. */
+export async function stockPlanContext(
+  database: typeof prisma,
+  ids: readonly string[],
+): Promise<{
+  products: Map<string, StockProduct>;
+  componentsBySku: Map<string, StockComponentVariant>;
+}> {
+  const productIds = [...new Set(ids)];
+  const products = await database.product.findMany({
+    where: { id: { in: productIds } },
+    select: {
+      id: true,
+      type: true,
+      stockTracked: true,
+      catalogAuthority: true,
+      variants: {
+        where: { isActive: true },
+        select: { id: true, sku: true, unit: true },
+      },
+      unasSnapshot: {
+        select: { isPackageProduct: true, packageComponents: true },
+      },
+    },
+  });
+  const productById = new Map<string, StockProduct>(
+    products.map((product) => [
+      product.id,
+      {
+        id: product.id,
+        type: product.type,
+        stockTracked: product.stockTracked,
+        catalogAuthority: product.catalogAuthority,
+        variants: product.variants,
+        isPackageProduct: product.unasSnapshot?.isPackageProduct ?? false,
+        packageComponents: product.unasSnapshot?.packageComponents ?? null,
+      },
+    ]),
+  );
+  const componentSkus = [
+    ...new Set(
+      [...productById.values()].flatMap((product) =>
+        product.isPackageProduct
+          ? parseUnasPackageComponents(product.packageComponents).map(
+              (component) => component.sku,
+            )
+          : [],
+      ),
+    ),
+  ];
+  const components =
+    componentSkus.length > 0
+      ? await database.productVariant.findMany({
+          where: { sku: { in: componentSkus }, isActive: true },
+          select: {
+            id: true,
+            sku: true,
+            unit: true,
+            product: {
+              select: {
+                catalogAuthority: true,
+                unasSnapshot: { select: { isPackageProduct: true } },
+              },
+            },
+          },
+        })
+      : [];
+  const componentsBySku = new Map<string, StockComponentVariant>(
+    components.map((variant) => [
+      variant.sku,
+      {
+        id: variant.id,
+        sku: variant.sku,
+        unit: variant.unit,
+        catalogAuthority: variant.product.catalogAuthority,
+        isPackageProduct:
+          variant.product.unasSnapshot?.isPackageProduct ?? false,
+      },
+    ]),
+  );
+  return { products: productById, componentsBySku };
+}
+
 /**
  * A SZÁMLA KÉSZLETKÖNYVELÉSE. Egy tranzakció: a központi író
  * (`postInventoryMovement`, UNAS-terméknél a kimenő sorral együtt) és a sorok
@@ -55,79 +138,9 @@ export class BillingDocumentStockRepository {
     });
     if (!invoice) return null;
 
-    const productIds = [
-      ...new Set(invoice.lines.flatMap((line) => line.productId ?? [])),
-    ];
-    const products = await this.database.product.findMany({
-      where: { id: { in: productIds } },
-      select: {
-        id: true,
-        type: true,
-        stockTracked: true,
-        catalogAuthority: true,
-        variants: {
-          where: { isActive: true },
-          select: { id: true, sku: true, unit: true },
-        },
-        unasSnapshot: {
-          select: { isPackageProduct: true, packageComponents: true },
-        },
-      },
-    });
-    const productById = new Map<string, StockProduct>(
-      products.map((product) => [
-        product.id,
-        {
-          id: product.id,
-          type: product.type,
-          stockTracked: product.stockTracked,
-          catalogAuthority: product.catalogAuthority,
-          variants: product.variants,
-          isPackageProduct: product.unasSnapshot?.isPackageProduct ?? false,
-          packageComponents: product.unasSnapshot?.packageComponents ?? null,
-        },
-      ]),
-    );
-    const componentSkus = [
-      ...new Set(
-        [...productById.values()].flatMap((product) =>
-          product.isPackageProduct
-            ? parseUnasPackageComponents(product.packageComponents).map(
-                (component) => component.sku,
-              )
-            : [],
-        ),
-      ),
-    ];
-    const components =
-      componentSkus.length > 0
-        ? await this.database.productVariant.findMany({
-            where: { sku: { in: componentSkus }, isActive: true },
-            select: {
-              id: true,
-              sku: true,
-              unit: true,
-              product: {
-                select: {
-                  catalogAuthority: true,
-                  unasSnapshot: { select: { isPackageProduct: true } },
-                },
-              },
-            },
-          })
-        : [];
-    const componentsBySku = new Map<string, StockComponentVariant>(
-      components.map((variant) => [
-        variant.sku,
-        {
-          id: variant.id,
-          sku: variant.sku,
-          unit: variant.unit,
-          catalogAuthority: variant.product.catalogAuthority,
-          isPackageProduct:
-            variant.product.unasSnapshot?.isPackageProduct ?? false,
-        },
-      ]),
+    const { products: productById, componentsBySku } = await stockPlanContext(
+      this.database,
+      invoice.lines.flatMap((line) => line.productId ?? []),
     );
 
     const plan = planInvoiceStock({

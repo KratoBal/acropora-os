@@ -8,6 +8,11 @@ import {
   type WebshopTransferReceipt,
 } from "@acropora/types";
 
+import {
+  webshopStockProducts,
+  webshopStockWarnings,
+  type WebshopStockLine,
+} from "../../billing/webshop-stock-settle.js";
 import { isPartnerMirror } from "../../customers/customers.repository.js";
 import {
   euKey,
@@ -564,6 +569,42 @@ export class WebshopOrdersRepository {
    * AZ AKTÍV KÉSZLETHIÁNYOK a megadott rendelésekre (card ac167fc2): rendelésenként a nyitott (OPEN) és a megállapodott (AGREED) hiányok
    * száma. EGY kötegelt olvasás az oldal összes azonosítójára; hiány nélküli rendelés nincs a térképben.
    */
+  /** The OS product of each webshop SKU, for the invoice's lines (`WEBSHOP_STOCK_SETTLE`). */
+  webshopStockProducts(skus: string[]) {
+    return webshopStockProducts(prisma, skus);
+  }
+
+  /** Which goods the invoice will not take from stock, and why. */
+  webshopStockWarnings(lines: WebshopStockLine[]) {
+    return webshopStockWarnings(prisma, lines);
+  }
+
+  /** The issued invoice's goods lines that moved no stock (a goods line carries its "Cikkszám" comment). */
+  async unmovedInvoiceGoods(invoiceId: string): Promise<string[]> {
+    const lines = await prisma.invoiceLine.findMany({
+      where: {
+        invoiceId,
+        comment: { startsWith: "Cikkszám: " },
+        OR: [
+          { stockOutcome: null },
+          {
+            stockOutcome: {
+              in: [
+                "NOT_STOCKED",
+                "VARIANT_NOT_CHOSEN",
+                "PACKAGE_UNRESOLVED",
+                "NO_VARIANT",
+              ],
+            },
+          },
+        ],
+      },
+      select: { description: true },
+      orderBy: { position: "asc" },
+    });
+    return lines.map((line) => line.description);
+  }
+
   /**
    * AZ OS KÉSZLETE CIKKSZÁMONKÉNT (az összes raktár onHand összege, ahogy a termék-lista `stockOnHand` mezője). Csak a követett,
    * nem csomag termékre van érték: a többinél az összevetésnek nincs mit mérnie, ezért a cikkszám kimarad a térképből.

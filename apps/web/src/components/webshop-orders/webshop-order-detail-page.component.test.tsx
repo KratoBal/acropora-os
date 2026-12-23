@@ -364,6 +364,26 @@ beforeEach(() => {
 });
 
 describe("WebshopOrderDetailPage", () => {
+  // card 24a40d20: what the invoice does not take from stock is said on the invoice card
+  it("lists the stock warnings on the invoice card, and none without them", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      stockWarnings: ["„A”: ezt a tételt az OS készletéből nem vonjuk le."],
+    });
+    const view = render(
+      createElement(WebshopOrderDetailPage, { id: "order_38" }),
+    );
+    const card = await screen.findByRole("region", { name: "Számla" });
+    expect(
+      within(card).getByTestId("webshop-stock-warnings").textContent,
+    ).toContain("„A”: ezt a tételt");
+    view.unmount();
+    api.detail.mockResolvedValue(detail);
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    await screen.findByRole("region", { name: "Számla" });
+    expect(screen.queryByTestId("webshop-stock-warnings")).toBeNull();
+  });
+
   it("shows the order the way the design does", async () => {
     api.detail.mockResolvedValue(detail);
     render(createElement(WebshopOrderDetailPage, { id: "order_38" }));

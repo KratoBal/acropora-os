@@ -38,6 +38,7 @@ import {
 } from "../../billing/billing-document-issue.js";
 import { BillingDocumentIssueService } from "../../billing/billing-document-issue.service.js";
 import { BillingDocumentsService } from "../../billing/billing-documents.service.js";
+import { webshopStockSettleEnabled } from "../../billing/webshop-stock-settle.js";
 import type { BillingDocumentDraftDto } from "../../billing/dto/billing-document-draft.dto.js";
 import { CustomersRepository } from "../../customers/customers.repository.js";
 import type { CreateCustomerDto } from "../../customers/dto/customer.dto.js";
@@ -50,6 +51,7 @@ import {
   cancelledOrderOf,
   cancelledOrderRefusal,
   giftCardSaleOf,
+  goodsOf,
   invoiceDraftOf,
   invoicePaymentMethodChoices,
   type GiftCardDeduction,
@@ -476,7 +478,10 @@ export class WebshopOrderInvoiceService {
           "A rendelés végszámlája már ki van állítva.",
         );
       const summary = await this.issuing.summary(prepared.saved.id, now);
-      return { ...summary, documentId: prepared.saved.id };
+      return this.withStockWarnings(
+        { ...summary, documentId: prepared.saved.id },
+        prepared.order,
+      );
     });
   }
 
@@ -519,11 +524,14 @@ export class WebshopOrderInvoiceService {
         throw new ConflictException("A rendelés számlája már ki van állítva.");
       const summary = await this.issuing.summary(prepared.saved.id, now);
       const choices = invoicePaymentMethodChoices(prepared.order);
-      return {
-        ...summary,
-        documentId: prepared.saved.id,
-        paymentMethodChoices: choices ? [...choices] : null,
-      };
+      return this.withStockWarnings(
+        {
+          ...summary,
+          documentId: prepared.saved.id,
+          paymentMethodChoices: choices ? [...choices] : null,
+        },
+        prepared.order,
+      );
     });
   }
 
@@ -707,6 +715,7 @@ export class WebshopOrderInvoiceService {
       giftCardDeductions: await this.giftCardDeductions(order),
       ...(paid ? { paidOn: paid.receivedOn } : {}),
       ...(paymentMethod ? { paymentMethod } : {}),
+      ...(await this.stockProductsOf(order)),
     });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
 
@@ -869,19 +878,29 @@ export class WebshopOrderInvoiceService {
       giftCardShape: GIFT_CARD_INVOICE_SHAPE,
       giftCardDeductions: await this.giftCardDeductions(order),
       paidOn: balance.receivedOn,
+      ...(await this.stockProductsOf(order)),
     });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
-    const made = await this.documents.finalFromAdvance(
-      advanceInvoice.id,
-      user,
-      {
-        lines: draft.draft.lines,
-      },
-    );
+    let made = await this.documents.finalFromAdvance(advanceInvoice.id, user, {
+      lines: draft.draft.lines,
+    });
     if (made.status === "ISSUED") return { kind: "issued" };
     if (made.status !== "DRAFT")
       throw new ConflictException(
         "A rendelés végszámlája kiállítás alatt van vagy elutasítva maradt: nézd meg a Számlázásban.",
+      );
+    // `finalFromAdvance` returns an existing draft as it is: its lines are rewritten from the order, so a draft made
+    // before the lines named products, or before a line was swapped, takes the right stock (card 24a40d20)
+    if (webshopStockSettleEnabled() && existing?.id === made.id)
+      made = await this.documents.update(
+        made.id,
+        this.dto({
+          ...draft.draft,
+          id: undefined,
+          documentType: "FINAL_INVOICE",
+          invoiceFormat: made.invoiceFormat,
+          expectedUpdatedAt: made.updatedAt,
+        }),
       );
     const saved = (await this.repository.setDraftDays(
       made.id,
@@ -1100,6 +1119,30 @@ export class WebshopOrderInvoiceService {
       });
     }
     return result;
+  }
+
+  /** The OS product of each goods line, only with `WEBSHOP_STOCK_SETTLE` on: otherwise no line names a product. */
+  private async stockProductsOf(order: MedusaOrderDetailRow) {
+    if (!webshopStockSettleEnabled()) return {};
+    return {
+      stockProducts: await this.repository.webshopStockProducts(
+        goodsOf(order).flatMap((line) => line.sku ?? []),
+      ),
+    };
+  }
+
+  /** The window says which goods the invoice will not take from stock. */
+  private async withStockWarnings(
+    summary: WebshopInvoiceSummary,
+    order: MedusaOrderDetailRow,
+  ): Promise<WebshopInvoiceSummary> {
+    if (!webshopStockSettleEnabled()) return summary;
+    const warnings = await this.repository.webshopStockWarnings(goodsOf(order));
+    if (!warnings.length) return summary;
+    return {
+      ...summary,
+      stockWarnings: [...(summary.stockWarnings ?? []), ...warnings],
+    };
   }
 
   private dto(draft: BillingDocumentDraftInput): BillingDocumentDraftDto {

@@ -78,6 +78,8 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "BILLING_FINAL_INVOICE_ISSUE_ENABLED",
   // the loyalty point line's shape on the webshop invoice (card e62a1a64): `discount` or `payment`, a switch, not a secret
   "WEBSHOP_LOYALTY_INVOICE_SHAPE",
+  // the webshop invoice takes its lines from stock (card 24a40d20): a switch, not a secret
+  "WEBSHOP_STOCK_SETTLE",
   // the daily buyer tax-number check of the issued invoices (card aaf4f09d): a switch, not a secret
   "BUYER_TAX_CHECK_ENABLED",
   // the instant from which a closed stock count stays out of the old shop (card faac4e7e): a date, not a secret
