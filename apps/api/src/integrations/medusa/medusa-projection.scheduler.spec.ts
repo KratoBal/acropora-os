@@ -1191,9 +1191,15 @@ describe("MedusaProjectionScheduler, a futó akció egyszeri újra-vetítése", 
   minden körben újrapróbál.
 */
 describe("MedusaProjectionScheduler, az elbukott ár", () => {
+  /** Az ár-futás RÖGZÍTETT eredményei: a kör előre írt jele (kártya 90195257) nem eredmény, azt a saját tesztjei mérik. */
   const upsertek = (hivasok: { metodus: string; args: unknown }[]) =>
     hivasok
       .filter((h) => h.metodus === "externalReference.upsert")
+      .filter(
+        (h) =>
+          (h.args as { update: { metadata?: { pending?: boolean } } }).update
+            .metadata?.pending !== true,
+      )
       .map((h) => {
         const a = h.args as {
           where: { system_entityType_entityId: { entityId: string } };
@@ -2640,14 +2646,20 @@ describe("a vetítő sorának állapota kívülről (ca422e92, acrobot 45402)", 
     assert.equal(kor.inactiveDueTotal, 4);
   });
 
-  it("a kiéheztetés látszik: ha az általános sor kitölti a keretet, az inaktív 0, az esedékes áll", async () => {
+  /*
+    A KERET ÖTÖDE AZ INAKTIVÁLTAKÉ (kártya 90195257), tehát a teljes kiéheztetés nem áll elő; ami a fenntartott helyen túl marad, az
+    továbbra is látszik: az `inactiveDueTotal` a vágás ELŐTTI szám, a `taken` a körbe vitt.
+  */
+  it("ami az inaktiváltakból a keretből kimarad, az látszik: a bevitt szám kisebb az esedékesnél", async () => {
     const scheduler = kesz(
       [
         termek({ id: "g1", updatedAt: MOST }),
         termek({ id: "g2", updatedAt: MOST }),
         termek({ id: "i1", isActive: false, updatedAt: MOST }),
+        termek({ id: "i2", isActive: false, updatedAt: MOST }),
+        termek({ id: "i3", isActive: false, updatedAt: MOST }),
       ],
-      ["g1", "g2", "i1"].map((id) => ({
+      ["g1", "g2", "i1", "i2", "i3"].map((id) => ({
         entityId: id,
         lastSyncedAt: korabban,
       })),
@@ -2655,9 +2667,9 @@ describe("a vetítő sorának állapota kívülről (ca422e92, acrobot 45402)", 
     );
     await scheduler.runOnce();
     const kor = scheduler.allapot().lastRound!;
-    assert.equal(kor.taken!.general, 2);
-    assert.equal(kor.taken!.inactive, 0);
-    assert.equal(kor.inactiveDueTotal, 1);
+    assert.equal(kor.taken!.general, 1);
+    assert.equal(kor.taken!.inactive, 1);
+    assert.equal(kor.inactiveDueTotal, 3);
   });
 
   it("egy dobó kör ERROR-ral és befejezési idővel áll; az állapot másolat", async () => {
@@ -4205,5 +4217,322 @@ describe("MedusaProjectionScheduler, a saját akció kézi változása", () => {
       webshopExcluded: false,
       catalogAuthority: "ACROPORA",
     });
+  });
+});
+
+/*
+  A KÖR MEGSZAKADÁSA AZ ÁR ELŐTT (kártya 90195257). A termék-vetítés a termék-kötés `lastSyncedAt`-jét írja, az ár-nyilvántartás viszont
+  eddig csak az ár-futás UTÁN íródott. Ha az API a kettő között állt le (újraindítás, telepítés), a termék se a forrás-jel, se az ár
+  újrapróbája szerint nem jött többé: a boltban ár nélkül maradt. A megszakadást itt egy soha vissza nem térő futtató utánozza, az
+  "újraindulást" pedig egy második ütemező, ami az első által MEGÍRT sorokat kapja vissza.
+*/
+describe("MedusaProjectionScheduler, a kör megszakadása az ár előtt", () => {
+  const megirtArSorok = (hivasok: { metodus: string; args: unknown }[]) => {
+    const sorok = new Map<
+      string,
+      {
+        entityId: string;
+        externalId: string;
+        lastSyncedAt: Date | null;
+        metadata: unknown;
+      }
+    >();
+    for (const h of hivasok) {
+      if (h.metodus !== "externalReference.upsert") continue;
+      const a = h.args as {
+        where: { system_entityType_entityId: { entityId: string } };
+        create: {
+          externalId: string;
+          lastSyncedAt: Date | null;
+          metadata?: unknown;
+        };
+        update: { lastSyncedAt?: Date; metadata?: unknown };
+      };
+      const id = a.where.system_entityType_entityId.entityId;
+      const elozo = sorok.get(id);
+      sorok.set(id, {
+        entityId: id,
+        externalId: elozo?.externalId ?? a.create.externalId,
+        lastSyncedAt:
+          a.update.lastSyncedAt ??
+          elozo?.lastSyncedAt ??
+          a.create.lastSyncedAt ??
+          null,
+        metadata: elozo ? a.update.metadata : a.create.metadata,
+      });
+    }
+    return [...sorok.values()];
+  };
+  /** Megvárja, hogy a futtató meghívódjon; a kör maga sosem ér véget. */
+  function megallo() {
+    let jelez!: () => void;
+    const elerte = new Promise<void>((kesz) => (jelez = kesz));
+    const run: ProjectionRunner = () => {
+      jelez();
+      return new Promise<number>(() => {});
+    };
+    return { run, elerte };
+  }
+  const UTANA = new Date(MOST.getTime() + 5 * 60 * 1000);
+  /** Az újraindult ütemező: a termék vetítése "friss" (nem esedékes), csak az ár-sorok szólhatnak érte. */
+  async function ujraindulas(
+    arSorok: {
+      entityId: string;
+      lastSyncedAt: Date | null;
+      metadata: unknown;
+    }[],
+  ) {
+    const { db, hivasok } = adatbazis(
+      [termek()],
+      [{ entityId: "prod-1", lastSyncedAt: new Date(MOST.getTime() + 1_000) }],
+      [{ entityId: "prod-1", externalId: "prod_m1" }] as never,
+      [],
+      arSorok,
+    );
+    const ar = arFuttato();
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: futtato().run,
+      runPricing: ar.run,
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+      now: () => UTANA,
+    });
+    await scheduler.runOnce();
+    return { ar, hivasok, allapot: scheduler.allapot().lastRound! };
+  }
+
+  it("leállás a termék- és az ár-szakasz között: az újraindulás utáni kör kiviszi az árat", async () => {
+    const { db, hivasok } = adatbazis([termek()], [], [
+      { entityId: "prod-1", externalId: "prod_m1" },
+    ] as never);
+    const ar = megallo();
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: futtato().run,
+      runPricing: ar.run,
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+      now: () => MOST,
+    });
+    void scheduler.runOnce();
+    await ar.elerte;
+    const utana = await ujraindulas(megirtArSorok(hivasok));
+    assert.deepEqual(utana.ar.kapott, [["prod-1"]]);
+    assert.equal(utana.allapot.priceUnsent, 1);
+  });
+
+  it("leállás a termék-vetítés KÖZBEN, még kötés nélküli terméknél: az ára így sem vész el", async () => {
+    const { db, hivasok } = adatbazis([termek()], [], []);
+    const vetites = megallo();
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: vetites.run,
+      runPricing: arFuttato().run,
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+      now: () => MOST,
+    });
+    void scheduler.runOnce();
+    await vetites.elerte;
+    const utana = await ujraindulas(megirtArSorok(hivasok));
+    assert.deepEqual(utana.ar.kapott, [["prod-1"]]);
+  });
+
+  it("a rendesen lefutott kör után nem marad jel: a kötés nélkül maradt terméké sem", async () => {
+    const { db, hivasok } = adatbazis(
+      [termek(), termek({ id: "prod-2" })],
+      [],
+      [{ entityId: "prod-1", externalId: "prod_m1" }] as never,
+    );
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: futtato().run,
+      runPricing: arFuttato().run,
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+      now: () => MOST,
+    });
+    await scheduler.runOnce();
+    assert.deepEqual(
+      megirtArSorok(hivasok).map((s) => [s.entityId, s.metadata]),
+      [
+        ["prod-1", {}],
+        ["prod-2", {}],
+      ],
+    );
+    assert.equal(scheduler.allapot().lastRound!.priceUnsent, 0);
+  });
+});
+
+describe("az inaktivált termék nem várja ki a teli sort (kártya 90195257)", () => {
+  it("teli általános sor mellett is jut hely az inaktivált terméknek, és a keret nem nő", async () => {
+    const korabban = new Date(MOST.getTime() - 60_000);
+    const { run, kapott } = futtato(0);
+    const { db } = adatbazis(
+      [
+        ...[1, 2, 3, 4, 5, 6].map((n) =>
+          termek({ id: `aktiv-${n}`, updatedAt: MOST }),
+        ),
+        termek({ id: "inaktivalt", isActive: false, updatedAt: MOST }),
+      ],
+      [{ entityId: "inaktivalt", lastSyncedAt: korabban }],
+    );
+    csakAKertAllapot(db);
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: run,
+      runPricing: arFuttato().run,
+      environment: {
+        ...BEKAPCSOLVA,
+        MEDUSA_PROJECTION_SCHEDULE_BATCH_SIZE: "5",
+      },
+      logger: naplo().logger,
+      now: () => new Date(MOST.getTime() + 1_000),
+    });
+    await scheduler.runOnce();
+    assert.equal(kapott[0]!.length, 5);
+    assert.ok(
+      kapott[0]!.includes("inaktivalt"),
+      `az inaktivált kimaradt: ${kapott[0]!.join(", ")}`,
+    );
+  });
+});
+
+/*
+  A RÖGZÍTÉS HIBÁJA NEM ÁLLANDÓSULHAT (barracuda, #3647). Az `ExternalReference`-nek KÉT egyedi kulcsa van; egy átkötött bolti termék
+  régi ár-sora a valódi bolti azonosítót még viseli, és az új termék eredményének írása azon P2002-vel elakad. A jel miatt ez nem egyszeri
+  hiba: a fent maradt jel várakozás nélkül újrapróbál, tehát minden kör ERROR lett volna, és a ciklusban utána állók ára is újra kiment.
+  A dupla mindkét kulcsot tartja: nélküle a teszt nem tudna elbukni.
+*/
+describe("MedusaProjectionScheduler, az ár eredményének rögzítése (kártya 90195257)", () => {
+  type Sor = {
+    entityId: string;
+    externalId: string;
+    lastSyncedAt: Date | null;
+    metadata: unknown;
+  };
+  function arTabla(kezdo: Sor[], dob?: (entityId: string) => boolean) {
+    const sorok = new Map(kezdo.map((s) => [s.entityId, { ...s }]));
+    const upsert = async (args: unknown) => {
+      const a = args as {
+        where: { system_entityType_entityId: { entityId: string } };
+        create: Sor;
+        update: Partial<Sor>;
+      };
+      const id = a.where.system_entityType_entityId.entityId;
+      const elozo = sorok.get(id);
+      const uj = elozo
+        ? { ...elozo, ...a.update }
+        : { ...a.create, entityId: id };
+      if (
+        dob?.(id) &&
+        (uj.metadata as { pending?: boolean } | undefined)?.pending !== true
+      )
+        throw Object.assign(new Error("kapcsolat megszakadt"), {
+          code: "P1017",
+        });
+      if (
+        [...sorok.values()].some(
+          (s) => s.entityId !== id && s.externalId === uj.externalId,
+        )
+      )
+        throw Object.assign(new Error("Unique constraint failed"), {
+          code: "P2002",
+        });
+      sorok.set(id, uj);
+      return {};
+    };
+    return { sorok, upsert };
+  }
+  function kor(
+    tabla: ReturnType<typeof arTabla>,
+    esedekes: boolean,
+    most: Date,
+    arHiba?: string,
+  ) {
+    const idk = ["uj", "prod-a", "prod-b"];
+    const { db } = adatbazis(
+      idk.map((id) => termek({ id })),
+      esedekes
+        ? []
+        : idk.map((entityId) => ({
+            entityId,
+            lastSyncedAt: new Date(MOST.getTime() + 1_000),
+          })),
+      [
+        { entityId: "uj", externalId: "prod_m1" },
+        { entityId: "prod-a", externalId: "prod_ma" },
+        { entityId: "prod-b", externalId: "prod_mb" },
+      ] as never,
+    );
+    db.externalReference.upsert = tabla.upsert as never;
+    const eredeti = db.externalReference.findMany;
+    db.externalReference.findMany = (async (args: never) =>
+      (args as { where: { entityType?: string } }).where.entityType ===
+      "ProductPrice"
+        ? [...tabla.sorok.values()]
+        : eredeti(args)) as never;
+    const ar = arFuttato();
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: futtato().run,
+      runPricing: arHiba
+        ? async (ids, out) => {
+            ar.kapott.push(ids);
+            out.failed?.(arHiba, "SKU: medusa-write-failed");
+            return 1;
+          }
+        : ar.run,
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+      now: () => most,
+    });
+    return { scheduler, ar };
+  }
+  const fentMaradtJel = (tabla: ReturnType<typeof arTabla>) =>
+    [...tabla.sorok.values()]
+      .filter((s) => (s.metadata as { pending?: boolean })?.pending === true)
+      .map((s) => s.entityId);
+  const regiSor: Sor = {
+    entityId: "regi-termek",
+    externalId: "prod_m1",
+    lastSyncedAt: REGEN,
+    metadata: {},
+  };
+
+  it("átkötött termék régi ár-sora mellett sem marad fent jel, és a második kör nem ismétel", async () => {
+    const tabla = arTabla([regiSor]);
+    const elso = kor(tabla, true, MOST);
+    assert.equal(await elso.scheduler.runOnce(), "APPLIED");
+    assert.deepEqual(fentMaradtJel(tabla), []);
+    assert.equal(
+      tabla.sorok.get("uj")!.lastSyncedAt?.getTime(),
+      MOST.getTime(),
+    );
+    const masodik = kor(tabla, false, new Date(MOST.getTime() + 60 * 60_000));
+    assert.equal(await masodik.scheduler.runOnce(), "SKIPPED");
+    assert.deepEqual(masodik.ar.kapott, []);
+  });
+
+  it("egy termék rögzítési hibája nem viszi el a többiét: a mögötte álló valódi ár-hibája felíródik, a kör FAILED", async () => {
+    const tabla = arTabla([], (id) => id === "uj");
+    const { scheduler } = kor(tabla, true, MOST, "prod-b");
+    assert.equal(await scheduler.runOnce(), "FAILED");
+    assert.equal(
+      tabla.sorok.get("prod-a")!.lastSyncedAt?.getTime(),
+      MOST.getTime(),
+    );
+    assert.equal(
+      (tabla.sorok.get("prod-b")!.metadata as { reason: string }).reason,
+      "SKU: medusa-write-failed",
+    );
+    // akié nem írható fel, annak a jele marad, a következő kör viszi
+    assert.deepEqual(fentMaradtJel(tabla), ["uj"]);
+  });
+
+  it("ha csak a felírás bukik, a kör akkor is FAILED, nem néma siker", async () => {
+    const tabla = arTabla([], (id) => id === "uj");
+    assert.equal(await kor(tabla, true, MOST).scheduler.runOnce(), "FAILED");
   });
 });
