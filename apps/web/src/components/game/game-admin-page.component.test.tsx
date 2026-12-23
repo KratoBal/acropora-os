@@ -24,6 +24,7 @@ const api = vi.hoisted(() => ({
   testMail: vi.fn(),
   uploadPrizeImage: vi.fn(),
   prizeImageContent: vi.fn(),
+  studioKeys: vi.fn(),
 }));
 vi.mock("@/lib/api/game", () => ({ gameApi: api }));
 vi.mock("next/navigation", () => ({
@@ -73,6 +74,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-20T12:00:00.000Z"));
   auth.session = as("OWNER");
+  api.studioKeys.mockReset().mockResolvedValue({ enabled: true, keys: [] });
   api.createQuestion.mockReset();
   api.updateQuestion.mockReset();
   api.questions.mockReset().mockResolvedValue([
@@ -430,6 +432,18 @@ describe("GameAdminPage", () => {
     expect(api.entries).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Heti sorsolás" })).toBeNull();
   });
+  it("offers the studio key only with users.manage (the key routes ask for it)", async () => {
+    const owner = render(<GameAdminPage />);
+    await screen.findByTestId("game-studio-keys");
+    owner.unmount();
+    api.studioKeys.mockClear();
+    auth.session = as("MANAGER");
+    render(<GameAdminPage />);
+    await screen.findByTestId("game-questions");
+    expect(screen.queryByTestId("game-studio-keys")).toBeNull();
+    expect(api.studioKeys).not.toHaveBeenCalled();
+  });
+
   it("shows the mail waiting past the daily cap, and sends it on a press", async () => {
     render(<GameAdminPage />);
     const queue = await screen.findByTestId("game-mail-queue");

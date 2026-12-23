@@ -154,7 +154,46 @@ export interface GameDrawVerify {
 }
 
 /** A nyereményjáték kezelése (kártya 31445d0f): kérdések, beküldések, kézi döntés, sorsolás. */
+/** A Live Studio kulcsa a listában: maga a kulcs sosem jön vissza, csak a készítéskor egyszer. */
+export interface GameStudioKeyView {
+  id: string;
+  name: string;
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
+export interface GameStudioKeyList {
+  /** nyitva vannak-e a stúdió útjai ezen a szerveren (`GAME_STUDIO_DRAW_ENABLED`) */
+  enabled: boolean;
+  keys: GameStudioKeyView[];
+}
+
+export interface GameStudioKeyMade {
+  id: string;
+  name: string;
+  expiresAt: string;
+  key: string;
+}
+
 export const gameApi = {
+  studioKeys(token: string) {
+    return apiRequest<GameStudioKeyList>("/game/studio-keys", token);
+  },
+  createStudioKey(token: string, input: { name: string; days: number }) {
+    return apiRequest<GameStudioKeyMade>("/game/studio-keys", token, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+  revokeStudioKey(token: string, id: string) {
+    return apiRequest<{ revoked: boolean }>(
+      `/game/studio-keys/${encodeURIComponent(id)}/revoke`,
+      token,
+      { method: "POST" },
+    );
+  },
   questions(token: string) {
     return apiRequest<GameQuestionView[]>("/game/questions", token);
   },
