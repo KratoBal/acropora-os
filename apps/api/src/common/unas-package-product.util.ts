@@ -28,7 +28,8 @@ export function parseUnasPackageComponents(
       return [];
     try {
       const qty = new Prisma.Decimal(rawQty);
-      return qty.isPositive() ? [{ sku: sku.trim(), qty }] : [];
+      // `isPositive()` is true for zero, and a zero quantity divides the shop's package number by zero
+      return qty.greaterThan(0) ? [{ sku: sku.trim(), qty }] : [];
     } catch {
       return [];
     }

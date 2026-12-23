@@ -63,6 +63,14 @@ describe("resolvePackageStock", () => {
       });
   });
 
+  // isPositive() is true for zero: a zero row would divide the shop's package number by zero (barracuda, #3669)
+  it("ignores a zero quantity, so a package of only zero rows is unresolved", () => {
+    assert.deepEqual(
+      resolvePackageStock([{ sku: "a", qty: "0" }], bySku(component("a"))),
+      { kind: "unresolved" },
+    );
+  });
+
   it("leaves a stock-less component alone without failing the package", () => {
     const rows = bySku(
       component("a", { stockTracked: false }),
