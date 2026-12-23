@@ -12,6 +12,10 @@ import {
   postStockCorrection,
   type StockCorrectionDatabase,
 } from "./stock-correction.js";
+import {
+  readStockCorrectionView,
+  type StockCorrectionViewDatabase,
+} from "./stock-correction-view.js";
 
 const gate = integrationDatabaseGate(process.env);
 const runIntegration = gate.mode !== "skip";
@@ -351,6 +355,115 @@ describe(
         (await movementsOf(unasOwned)).length +
           (await movementsOf(untracked)).length,
         0,
+      );
+    });
+
+    /*
+      THE PRODUCT PAGE'S READ (card f4ee9eb6). WHAT TURNS THIS RED: the value shown not being the one the write is guarded by; a
+      refusal the write would give not shown (or shown where it would accept); a package without its components' products; the
+      trace missing who, how much or why. The main warehouse is the database's oldest, so the fixture's rows are written there.
+    */
+    const viewOf = async (variantId: string) => {
+      const { productId } = await prisma.productVariant.findUniqueOrThrow({
+        where: { id: variantId },
+        select: { productId: true },
+      });
+      return (await readStockCorrectionView(
+        prisma as unknown as StockCorrectionViewDatabase,
+        productId,
+      ))!;
+    };
+
+    it("the page's read: the main warehouse's value and the trace of a correction there", async () => {
+      const main = await prisma.warehouse.findFirstOrThrow({
+        orderBy: { createdAt: "asc" },
+        select: { id: true },
+      });
+      const variant = await newProduct(
+        { origin: "LOCAL", catalogAuthority: "ACROPORA" },
+        null,
+      );
+      try {
+        await prisma.$transaction((tx) =>
+          postStockCorrection(tx as unknown as StockCorrectionDatabase, {
+            variantId: variant,
+            expectedOnHand: new Prisma.Decimal(0),
+            onHand: new Prisma.Decimal(3),
+            reason: "visszahozott termék",
+            actorUserId: actorId,
+            warehouseId: main.id,
+          }),
+        );
+        const view = await viewOf(variant);
+        assert.equal(view.variants[0]!.onHand, "3");
+        assert.equal(view.variants[0]!.refusal, null);
+        assert.deepEqual(view.packageComponents, []);
+        assert.equal(view.history.length, 1);
+        const row = view.history[0]!;
+        assert.deepEqual(
+          [row.delta, row.reason, row.performedBy, row.variantId],
+          ["3", "visszahozott termék", `${PREFIX} raktáros`, variant],
+        );
+      } finally {
+        await prisma.stockMovement.deleteMany({
+          where: { referenceId: variant },
+        });
+        await prisma.stockItem.deleteMany({ where: { variantId: variant } });
+      }
+    });
+
+    it("the page's read: the refusal the write would give, and a package's components with their products", async () => {
+      const unasOwned = await newProduct(
+        { origin: "UNAS", catalogAuthority: "UNAS" },
+        null,
+      );
+      assert.equal(
+        (await viewOf(unasOwned)).variants[0]!.refusal?.code,
+        "NOT_ACROPORA",
+      );
+
+      const component = await newProduct(
+        { origin: "LOCAL", catalogAuthority: "ACROPORA" },
+        null,
+      );
+      const { sku, productId } = await prisma.productVariant.findUniqueOrThrow({
+        where: { id: component },
+        select: { sku: true, productId: true },
+      });
+      const bundle = await newProduct(
+        { origin: "UNAS", catalogAuthority: "ACROPORA" },
+        null,
+      );
+      const bundleProduct = await prisma.productVariant.findUniqueOrThrow({
+        where: { id: bundle },
+        select: { productId: true },
+      });
+      await prisma.unasProductSnapshot.create({
+        data: {
+          productId: bundleProduct.productId,
+          isPackageProduct: true,
+          rawPayload: {},
+          packageComponents: [
+            { sku, qty: "2" },
+            { sku: `${PREFIX}-nincs`, qty: "1" },
+          ],
+        },
+      });
+      const view = await viewOf(bundle);
+      assert.equal(view.variants[0]!.refusal?.code, "PACKAGE");
+      assert.deepEqual(
+        view.packageComponents.map((c) => [c.sku, c.qty, c.productId]),
+        [
+          [sku, "2", productId],
+          [`${PREFIX}-nincs`, "1", null],
+        ],
+      );
+      assert.equal(
+        await readStockCorrectionView(
+          prisma as unknown as StockCorrectionViewDatabase,
+          `${PREFIX}-nincs-termek`,
+        ),
+        null,
       );
     });
   },

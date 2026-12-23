@@ -1,4 +1,5 @@
 import { Prisma } from "@acropora/database";
+import type { StockCorrectionResult } from "@acropora/types";
 
 import { generateCode } from "../common/code-generator.util.js";
 import {
@@ -31,6 +32,10 @@ import {
  */
 
 export const STOCK_CORRECTION_REFERENCE_TYPE = "StockCorrection";
+
+/** A located or lot row beside the warehouse-level one: the screen and the write say the same. */
+export const LOCATED_STOCK_DETAIL =
+  "A változat készlete helyhez vagy tételhez kötött sorban is áll: így a teljes készlet nem állítható egy összeggel.";
 
 export type StockCorrectionCode =
   | "NOT_ACROPORA"
@@ -114,17 +119,7 @@ export interface StockCorrectionInput {
   now?: Date;
 }
 
-export interface StockCorrectionResult {
-  variantId: string;
-  sku: string;
-  previousOnHand: string;
-  onHand: string;
-  reserved: string;
-  /** the new stock is under the reserved quantity: the free stock is negative (allowed, as in a count) */
-  belowReserved: boolean;
-  /** `null` when the stock already was the target: nothing was written */
-  movementNumber: string | null;
-}
+export type { StockCorrectionResult };
 
 interface VariantRow {
   id: string;
@@ -190,10 +185,7 @@ export async function postStockCorrection(
     },
   });
   if (located > 0)
-    throw new StockCorrectionConflict(
-      "LOCATED_STOCK",
-      "A változat készlete helyhez vagy tételhez kötött sorban is áll: így a teljes készlet nem állítható egy összeggel.",
-    );
+    throw new StockCorrectionConflict("LOCATED_STOCK", LOCATED_STOCK_DETAIL);
   const current = new Prisma.Decimal(item?.onHand ?? 0);
   if (!current.equals(input.expectedOnHand))
     throw new StockCorrectionConflict(

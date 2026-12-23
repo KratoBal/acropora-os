@@ -167,7 +167,11 @@ export class AiProductSearchWriter extends Repository {
          */
         where: {
           isActive: true,
-          OR: [{ mirrorState: null }, { mirrorState: { not: "MISSING" } }],
+          OR: [
+            { catalogAuthority: "ACROPORA" },
+            { mirrorState: null },
+            { mirrorState: { not: "MISSING" } },
+          ],
         },
       }),
       this.database.aiProductSearchDocument.count({

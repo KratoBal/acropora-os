@@ -13,6 +13,10 @@ import {
 } from "../common/warehouse.util.js";
 import type { StockCorrectionRequestDto } from "./dto/stock-correction.dto.js";
 import {
+  readStockCorrectionView,
+  type StockCorrectionViewDatabase,
+} from "./stock-correction-view.js";
+import {
   StockCorrectionConflict,
   StockCorrectionVariantNotFound,
   postStockCorrection,
@@ -20,7 +24,7 @@ import {
   type StockCorrectionResult,
 } from "./stock-correction.js";
 
-export type StockCorrectionTransactionDatabase = {
+export type StockCorrectionTransactionDatabase = StockCorrectionViewDatabase & {
   $transaction<T>(
     operation: (
       tx: StockCorrectionDatabase & WarehouseLookupDatabase,
@@ -42,6 +46,16 @@ export class StockCorrectionService {
   ) {
     this.database =
       database ?? (prisma as unknown as StockCorrectionTransactionDatabase);
+  }
+
+  async view(productId: string) {
+    const view = await readStockCorrectionView(this.database, productId);
+    if (!view)
+      throw new NotFoundException({
+        code: "STOCK_CORRECTION_PRODUCT_NOT_FOUND",
+        message: "Nincs ilyen termék.",
+      });
+    return view;
   }
 
   async correct(

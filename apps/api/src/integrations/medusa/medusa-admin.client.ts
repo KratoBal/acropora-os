@@ -663,6 +663,14 @@ export interface MedusaOrderAttentionItem {
   retry_stopped?: { at: string; reason: string; by: string | null } | null;
 }
 
+export interface MedusaStockSettlementRequest {
+  invoice_id: string;
+  lines: { item_id: string; quantity: number }[];
+}
+
+/** The slowest settle measured on the test shop was 2.6 s with 20 reservations written beside it (barracuda, 2026-12-23). */
+export const STOCK_SETTLEMENT_TIMEOUT_MS = 30_000;
+
 export interface MedusaOrderAttention {
   generated_at: string;
   count: number;
@@ -1204,6 +1212,16 @@ export interface MedusaAdminClient {
    * /admin/order-attention`). Csak olvasás.
    */
   orderAttention(): Promise<MedusaOrderAttention>;
+  /**
+   * Settle or restore an invoiced order's reservations (commerce `order-stock-settlement`, card 24a40d20). The caller
+   * holds the product lock, so the timeout is short; a timed-out call is NOT a failure (it may still run in the shop) and
+   * is asked again with the same invoice id, which the shop's journal makes safe.
+   */
+  orderStockSettlement(
+    orderId: string,
+    action: "settle" | "restore",
+    body: MedusaStockSettlementRequest,
+  ): Promise<{ status: string }>;
   /**
    * A VEVŐK PROBLÉMA-BEJELENTÉSEI (V1.2; `GET /admin/order-problem-reports`): a boltban tárolt, az OS által
    * még le nem húzott bejelentések, a legrégebbivel kezdve, a fotók címével.
@@ -2236,10 +2254,12 @@ export function medusaClientFromEnvironment(
   apiKey: string,
   env: Record<string, string | undefined> = process.env,
   fetchImpl?: typeof fetch,
+  timeoutMs?: number,
 ): MedusaAdminClient {
   return new HttpMedusaAdminClient(
     { baseUrl: medusaAdminBaseUrlFromEnv(env), apiKey },
     fetchImpl,
+    timeoutMs,
   );
 }
 
@@ -2412,6 +2432,22 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     });
     return this.request<MedusaOrderOverviewPage>(
       `/admin/order-overview?${params.toString()}`,
+    );
+  }
+
+  async orderStockSettlement(
+    orderId: string,
+    action: "settle" | "restore",
+    body: MedusaStockSettlementRequest,
+  ): Promise<{ status: string }> {
+    const path = `/admin/order-stock-settlement/${encodeURIComponent(orderId)}`;
+    return this.request<{ status: string }>(
+      action === "settle" ? path : `${path}/restore`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(STOCK_SETTLEMENT_TIMEOUT_MS),
+      },
     );
   }
 

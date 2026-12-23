@@ -39,6 +39,19 @@ készletmozgás és az outbox az összetevő-variánsokra, a komponensszorzókka
 kerül. Ha bármely komponens nem oldható fel egyértelműen, részleges
 könyvelés helyett a sor kontrollált hibát kap.
 
+A szabály egy helyen van (`apps/api/src/common/package-stock.ts`), a
+pénztár, a számla, a UNAS rendelés-szinkron és az audit ugyanazt hívja:
+
+- az összetevő gazdája nem dönti el, hogy mozog-e, csak azt, hogy megy-e
+  róla szám a régi boltba (UNAS-gazdájú: igen, Acropora-gazdájú: nem);
+- fel nem oldható a csomag, ha egy összetevő hiányzik, inaktív vagy maga is
+  csomag, vagy a csomag egyet sem nevez meg: ekkor semmi nem mozog;
+- a készlet nélküli (nem készletkezelt vagy szolgáltatás) összetevő nem
+  mozog, és nem buktatja meg a csomagot.
+
+A csomag a gazdától függetlenül marad ki a leltárból, a
+készlet-egyeztetésből és a beszerzés keresőjéből.
+
 ## Egységes készletmódosító primitív
 
 `apps/api/src/common/inventory-movement-writer.ts` - `postInventoryMovement`.
@@ -177,6 +190,20 @@ SQL), `unas-stock-sync-outbox.service.ts` (feldolgozási logika,
 konfiguráció, hibaosztályozás), `unas-stock-sync-outbox.scheduler.ts`
 (önütemező poller), `unas-stock-sync-outbox.controller.ts` (admin
 API: lista, összegzés, manuális retry, manuális azonnali futtatás).
+
+### Egy szerver, amely nem írhat a UNAS-ba (kártya 8dddea07)
+
+A teszt szerver UNAS-kulcsa az **élő** boltra mutat, és a worker kikapcsolása
+nem elég: a rendelés frissítése a saját rendelése sorait a workertől
+függetlenül küldi ki. Ezért minden OS → UNAS írás (ütemezett és célzott
+készletküldés, a bolti pont `setCustomer` írása) az `unas-write-switch.ts`
+kapuján megy át: `UNAS_WRITE=off`, vagy a teszt szerver kimondott
+álszámlázója (`SZAMLAZZ_AGENT_MODE=stub`, élesben sosincs) tilt. Tiltva a
+célzott küldés semmit nem foglal le (a sorok `PENDING` maradnak), a worker nem
+indul, a kliens pedig a HTTP hívás előtt `WRITE_DISABLED` hibát ad. Állapot:
+`GET /health/unas-import` (`osToUnas.writeBlockedBy`), a kimenő sor oldala és
+a rendelés frissítésének üzenete kimondja. Beállítás nélkül az éles viselkedés
+a mai.
 
 ### Claim: `FOR UPDATE SKIP LOCKED`
 
@@ -582,6 +609,10 @@ sorrend szerint) van összevetve, a többi variáns `unasOnHand=null`,
 `MISSING_UNAS_LINK` státusszal. `unasVsLocalDelta` az érintett variáns
 ÖSSZES raktárban lévő `onHand`-jét összegzi (nem csak az adott sor
 raktáráét), mert a UNAS is csak egyetlen, raktár-agnosztikus számot ismer.
+
+A rendelés-szinkron végén futó összevetés (`findStockDiscrepancies`) az
+átvett (Acropora-gazdájú) terméket kihagyja: a UNAS-száma befagyott, róla
+készlet már nem megy a régi boltba.
 
 ### Outbox-diagnosztika (`OutboxDiagnosis`)
 
@@ -1161,6 +1192,18 @@ A kiküldött szám negatív is lehet: ha a leltár többet talált, mint amenny
 leltározva 5, eladva 2: a régi bolt -2-t kap). A UNAS a negatív készletet ma is megkapja, a levonás nem vágja nullára.
 
 A szabály helye: `apps/api/src/inventory/stock-count-new-shop-only.ts`.
+
+### Leltár lezárása: hány tétel lesz nulla
+
+A letöltött leltárlap minden sora 0-val indul, tehát egy kitöltött sorral visszatöltve az összes többi nullának számít, és a
+lezárás nem vonható vissza. Ezért (kártya ffe35453):
+
+- a lezárás ablaka megmondja, hány tételnek van most készlete, ami a lezárás után 0 lesz (`GET /inventory/counts/:id/close-preview`);
+- tíz fölött (`INVENTORY_COUNT_ZEROED_WITHOUT_TICK`, `packages/types`) külön pipa kell, és a pipa arra a számra szól;
+- a lezárás a saját tranzakciójában újra megszámolja, és ha több lenne nulla, mint amennyit bepipáltak, 409-cel
+  (`INVENTORY_COUNT_ZEROED_NOT_CONFIRMED`) megáll, könyvelés nélkül.
+
+A csomagtermék sora nem számít bele, mert annak a készletét a leltár nem írja.
 
 ## Ismert korlátok (folyamatosan frissül)
 

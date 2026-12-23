@@ -26,6 +26,7 @@ describe("product list URL state", () => {
       shipping: "",
       husbandry: "",
       shopOnly: false,
+      noShopCategory: false,
       page: 1,
       pageSize: 25,
     });
@@ -102,6 +103,26 @@ describe("product list URL state", () => {
       "bolti=1",
     );
     assert.equal(serializeProductListState(DEFAULT_PRODUCT_LIST_STATE), "");
+  });
+
+  it("the no-shop-category filter goes in the URL as kategoriaNelkul=1, and only that value counts", () => {
+    assert.equal(
+      parseProductListState(new URLSearchParams("kategoriaNelkul=1"))
+        .noShopCategory,
+      true,
+    );
+    assert.equal(
+      parseProductListState(new URLSearchParams("kategoriaNelkul=true"))
+        .noShopCategory,
+      false,
+    );
+    assert.equal(
+      serializeProductListState({
+        ...DEFAULT_PRODUCT_LIST_STATE,
+        noShopCategory: true,
+      }),
+      "kategoriaNelkul=1",
+    );
   });
 
   it("resets the page when filters change and clamps pagination", () => {

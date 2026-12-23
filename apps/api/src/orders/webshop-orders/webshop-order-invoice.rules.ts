@@ -51,6 +51,10 @@ import {
 /** A rendelés vázlatának azonosítója: egy rendeléshez egy vázlat, a dupla kattintás ugyanazt kapja. */
 export const invoiceDraftIdOf = (orderId: string) => `webshop-${orderId}`;
 
+/** A storno made only on the Számlázz.hu site returns nothing in the OS: said on the order page and in the issue window. */
+export const siteStornoStockWarning = (number: string | null) =>
+  `A(z) ${number ?? "korábbi"} számlát csak a Számlázz.hu-n sztornózták: ha az OS levonta a készletét, az nem íródott vissza, és az új számla újra levonja. A készletet kézzel kell helyesbíteni.`;
+
 /**
  * THE GIFT CARD LINE (card fc2b3d19, S5): the shop marks a bought card's line with this kind (commerce `GIFT_CARD_LINE_KIND`,
  * `gift-card-purchase.ts`). A card's cart holds nothing else (commerce `gift-card-purchase-guards.ts`), so a card's order is all
@@ -432,6 +436,25 @@ interface SourceLine {
   comment: string | null;
   /** The shop's own price of an item line (L3), for `lineMatchProblem`; `null` on a shipping line. */
   shop: { unitPrice: number | null; taxInclusive: boolean | null } | null;
+  /** A goods line's SKU: it finds the OS product the line takes from stock; `null` on a fee or shipping line. */
+  stockSku: string | null;
+}
+
+/**
+ * THE ORDER'S GOODS, AS THE STOCK SEES THEM (card 24a40d20): no fee line, and nothing for a gift card sale (a card is
+ * not stock).
+ */
+export function goodsOf(
+  order: MedusaOrderDetailRow,
+): { title: string; sku: string | null; quantity: number }[] {
+  if (giftCardSaleOf(order) === "sale") return [];
+  return (order.items ?? [])
+    .filter((item) => item.metadata?.acropora_line_item_kind !== "fee")
+    .map((item) => ({
+      title: item.product_title || item.title,
+      sku: item.variant_sku ?? null,
+      quantity: Number(item.quantity),
+    }));
 }
 
 /**
@@ -460,6 +483,7 @@ function sourceLinesOf(order: MedusaOrderDetailRow): SourceLine[] {
       taxLines: item.tax_lines,
       comment:
         !fee && item.variant_sku ? `Cikkszám: ${item.variant_sku}` : null,
+      stockSku: !fee ? (item.variant_sku ?? null) : null,
       shop: {
         unitPrice: amountOf(item.unit_price),
         taxInclusive: item.is_tax_inclusive ?? null,
@@ -476,6 +500,7 @@ function sourceLinesOf(order: MedusaOrderDetailRow): SourceLine[] {
       taxLines: method.tax_lines,
       comment: null,
       shop: null,
+      stockSku: null,
     });
   }
   return lines;
@@ -764,6 +789,19 @@ export function invoiceDraftOf(
     giftCardDeductions?: ReadonlyMap<string, GiftCardDeduction | null>;
     /** The person's pick among `invoicePaymentMethodChoices` (a pay-at-store order); the service has refused anything else. */
     paymentMethod?: string | null;
+    /**
+     * The OS product of each goods line's SKU (`WEBSHOP_STOCK_SETTLE`, card 24a40d20): with it the line takes its product
+     * from stock when issued. Absent: no line names a product, so nothing moves.
+     */
+    stockProducts?: ReadonlyMap<
+      string,
+      { productId: string; variantId: string }
+    >;
+    /**
+     * The OS unit of each goods line's SKU (card 243c26b7): a measured product is sold in packs such as "10 ml" or "kg",
+     * and the line says so, as the till's invoice does. A line without one (shipping, fees, an unknown SKU) is "db".
+     */
+    units?: ReadonlyMap<string, string>;
   },
 ): InvoiceDraftResult {
   const currency = (order.currency_code ?? "huf").toUpperCase();
@@ -822,13 +860,21 @@ export function invoiceDraftOf(
     invoiceGross =
       Math.round((invoiceGross + Number(amounts.grossAmount)) * 100) / 100;
     itemParts.push({ rate: Number(rate), gross: Number(amounts.grossAmount) });
+    const stock =
+      source.stockSku && !giftCardAdvance
+        ? input.stockProducts?.get(source.stockSku)
+        : undefined;
     lines.push({
-      productId: null,
+      productId: stock?.productId ?? null,
+      ...(stock ? { variantId: stock.variantId } : {}),
       description: giftCardAdvance
         ? `Előleg: ${source.description} (egycélú utalvány)`
         : source.description,
       quantity: String(source.quantity),
-      unit: "db",
+      unit:
+        (source.stockSku && !giftCardAdvance
+          ? input.units?.get(source.stockSku)
+          : undefined) || "db",
       unitNet: amounts.unitNet,
       vatRatePercent: rate,
       discountPercent: null,
@@ -1023,6 +1069,7 @@ export function proformaDraftOf(
     customerId: string;
     now: Date;
     loyaltyShape?: LoyaltyInvoiceShape;
+    units?: ReadonlyMap<string, string>;
   },
 ): InvoiceDraftResult {
   const invoice = invoiceDraftOf(order, input);

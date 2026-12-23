@@ -79,6 +79,8 @@ interface CartLine {
   vatRate: string | null;
   /** `false`: készlet nélküli, OS-ben felvett termék (kártya 94f8e5d0): nincs készlet-figyelmeztetés. Hiányzó = készletkezelt. */
   stockTracked?: boolean;
+  /** Miért nem adható el; csak belső felhasználásnál kerülhet így a kosárba. */
+  unsellableReason?: string;
   /**
    * KÉZI TÉTEL (hétfői lista M3): nincs mögötte termék. A `variantId` ilyenkor
    * csak a kosár saját kulcsa (`kezi-…`), a szerver nem látja.
@@ -448,6 +450,9 @@ export function PilotPosTerminalPage() {
     () => undefined,
   );
   const addToCart = (product: PosProductSearchResult) => {
+    // ár vagy ÁFA-kulcs nélkül nem adható el (a lista megmondja, mi hiányzik): 0 forintos sorként sem kerül a kosárba.
+    // Belső felhasználás nem eladás, oda ár nélkül is mehet (acrobot 79276).
+    if (product.unsellableReason && paymentMethod !== "INTERNAL_USE") return;
     const existingLine = cart.find(
       (line) => line.variantId === product.variantId,
     );
@@ -493,6 +498,9 @@ export function PilotPosTerminalPage() {
           isPackageProduct: product.isPackageProduct,
           vatRate: product.vatRate,
           stockTracked: product.stockTracked,
+          ...(product.unsellableReason
+            ? { unsellableReason: product.unsellableReason }
+            : {}),
         },
       ];
     });
@@ -701,6 +709,10 @@ export function PilotPosTerminalPage() {
 
   const internalUse = paymentMethod === "INTERNAL_USE";
   const internalUseManualLines = cart.filter((line) => line.manual);
+  // belső felhasználásnál bekerült, de nem adható el: fizetési módra váltva ne mehessen eladásba
+  const unsellableLines = internalUse
+    ? []
+    : cart.filter((line) => line.unsellableReason);
   const internalNoteMissing = internalNote.trim() === "";
   const recordInternalUse = () => {
     if (
@@ -1067,7 +1079,8 @@ export function PilotPosTerminalPage() {
                   key={product.variantId}
                   type="button"
                   onClick={() => addToCart(product)}
-                  className="grid w-full grid-cols-[minmax(0,1fr)_auto_18px] items-center gap-3 px-4 py-4 text-left transition-colors hover:bg-pilot-aqua-50"
+                  disabled={Boolean(product.unsellableReason) && !internalUse}
+                  className="grid w-full grid-cols-[minmax(0,1fr)_auto_18px] items-center gap-3 px-4 py-4 text-left transition-colors hover:bg-pilot-aqua-50 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                 >
                   <span className="min-w-0">
                     <span className="block break-words text-[13px] font-semibold text-pilot-grey-900">
@@ -1076,6 +1089,11 @@ export function PilotPosTerminalPage() {
                     <span className="mt-1 block break-all text-[13px] text-pilot-grey-500">
                       {product.sku}
                     </span>
+                    {product.unsellableReason ? (
+                      <span className="mt-1 block text-[13px] font-semibold text-pilot-amber-700">
+                        Nem adható el: {product.unsellableReason}
+                      </span>
+                    ) : null}
                   </span>
                   <span className="shrink-0 whitespace-nowrap text-right">
                     <span className="block text-[13px] font-semibold tabular-nums text-pilot-grey-900">
@@ -1097,7 +1115,7 @@ export function PilotPosTerminalPage() {
                     aria-hidden="true"
                     className="text-center text-lg font-semibold text-pilot-aqua-700"
                   >
-                    +
+                    {product.unsellableReason && !internalUse ? "" : "+"}
                   </span>
                 </button>
               ))
@@ -1534,6 +1552,14 @@ export function PilotPosTerminalPage() {
                   Negatív készlet engedélyezett, figyelmeztetéssel.
                 </p>
               )}
+              {unsellableLines.length > 0 ? (
+                <Alert
+                  variant="danger"
+                  className="!px-3 !py-2 [&_p]:!text-[13px]"
+                  title="Nem adható el"
+                  description={`Vedd ki a kosárból: ${unsellableLines.map((line) => `${line.productName} (${line.unsellableReason})`).join(", ")}.`}
+                />
+              ) : null}
               {missingVat.length > 0 ? (
                 <Alert
                   variant="danger"
@@ -1566,7 +1592,11 @@ export function PilotPosTerminalPage() {
                     size="regular"
                     fullWidth
                     onClick={sendToInvoice}
-                    disabled={cart.length === 0 || missingVat.length > 0}
+                    disabled={
+                      cart.length === 0 ||
+                      missingVat.length > 0 ||
+                      unsellableLines.length > 0
+                    }
                   >
                     {`Tovább a számlához · ${formatMoney(payableGross, "HUF", { fractionDigits: 2 })}`}
                   </PilotButton>
@@ -1601,6 +1631,7 @@ export function PilotPosTerminalPage() {
                       cart.length === 0 ||
                       checkingOut ||
                       missingVat.length > 0 ||
+                      unsellableLines.length > 0 ||
                       redemptionRefused
                     }
                   >

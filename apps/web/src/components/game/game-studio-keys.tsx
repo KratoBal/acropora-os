@@ -1,7 +1,7 @@
 "use client";
 
 import { Alert, ConfirmDialog, Skeleton } from "@acropora/ui";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 
 import {
   PilotBadge,
@@ -43,6 +43,8 @@ export function GameStudioKeys({ token }: { token: string }) {
   const [revoking, setRevoking] = useState<GameStudioKeyView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nameId = useId();
+  const daysId = useId();
 
   const load = useCallback(async () => {
     try {
@@ -129,11 +131,17 @@ export function GameStudioKeys({ token }: { token: string }) {
         <>
           {list.enabled ? (
             <div className="flex flex-wrap items-end gap-2">
-              <PilotFormField label="Kulcs neve">
-                <PilotInput value={name} onChange={setName} maxLength={80} />
-              </PilotFormField>
-              <PilotFormField label="Érvényes (nap, 1–30)">
+              <PilotFormField label="Kulcs neve" htmlFor={nameId}>
                 <PilotInput
+                  id={nameId}
+                  value={name}
+                  onChange={setName}
+                  maxLength={80}
+                />
+              </PilotFormField>
+              <PilotFormField label="Érvényes (nap, 1–30)" htmlFor={daysId}>
+                <PilotInput
+                  id={daysId}
                   type="number"
                   inputMode="numeric"
                   min={1}

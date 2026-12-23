@@ -22,6 +22,7 @@ import {
   type UnasImportState,
 } from "./unas-import-switch.js";
 import { unasSyncScheduleConfig } from "./unas-product-sync.scheduler.js";
+import { unasWriteBlock, type UnasWriteBlock } from "./unas-write-switch.js";
 
 export interface UnasImportHealth {
   /** `UNAS_IMPORT`: off stops every UNAS -> OS write, scheduled and manual. */
@@ -41,6 +42,8 @@ export interface UnasImportHealth {
     storePointsOnUnas: boolean;
     /** The stock counts closed from this instant on stay out of the old shop (ISO); null: every count goes to it. */
     stockCountsHeldFrom: string | null;
+    /** Why this server writes nothing to UNAS at all (`unas-write-switch.ts`); null: the flags above decide. */
+    writeBlockedBy: UnasWriteBlock | null;
   };
 }
 
@@ -68,6 +71,7 @@ export function unasImportHealth(
       storePointsOnUnas: posLoyaltyUnasConfig(environment).enabled,
       stockCountsHeldFrom:
         stockCountNewShopOnlyFrom(environment)?.toISOString() ?? null,
+      writeBlockedBy: unasWriteBlock(environment),
     },
   };
 }
@@ -91,6 +95,11 @@ export class UnasImportSwitchAnnouncer implements OnModuleInit {
 
   onModuleInit() {
     if (unasImportState() === "off") this.logger.warn(UNAS_IMPORT_OFF_MESSAGE);
+    const writeBlockedBy = unasWriteBlock();
+    if (writeBlockedBy)
+      this.logger.warn(
+        `Ez a szerver semmit nem ír a UNAS-ba (${writeBlockedBy}): sem készletet, sem pontot.`,
+      );
     const from = stockCountNewShopOnlyFrom();
     if (from !== null)
       this.logger.warn(

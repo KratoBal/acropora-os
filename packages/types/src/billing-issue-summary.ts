@@ -38,6 +38,8 @@ export interface BillingIssueSummary {
    * difference (someone changed the buyer meanwhile) stops the issue instead of issuing what was not shown.
    */
   fingerprint: string;
+  /** Webshop goods the invoice will not take from stock (`WEBSHOP_STOCK_SETTLE`), one sentence each. */
+  stockWarnings?: string[];
   /**
    * A SIMA SZÁMLA LÁGY JELZÉSE (barracuda 75116, acrobot 75119): a vevő nyitott előlegei (kiállított, nem sztornózott, élő végszámla
    * nélkül), amelyek NEM ugyanarra a munkára szólnak (az ugyanarra szólót a kiállítás tiltja, L6). Az ablak megnevezi őket, és csak

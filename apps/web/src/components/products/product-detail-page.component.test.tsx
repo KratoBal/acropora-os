@@ -71,6 +71,18 @@ vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({ session: auth.session, isLoading: false }),
 }));
 vi.mock("@/lib/api/products", () => ({ productApi: api }));
+// the stock correction card reads on its own (card f4ee9eb6); unmocked it would call a server
+vi.mock("@/lib/api/stock-corrections", () => ({
+  stockCorrectionApi: {
+    view: vi.fn(async (_token: string, productId: string) => ({
+      productId,
+      variants: [],
+      packageComponents: [],
+      history: [],
+    })),
+    correct: vi.fn(),
+  },
+}));
 vi.mock("@/lib/api/price-lists", () => ({ priceListsApi: priceLists }));
 // the Mediatar pictures card (os-mediatar-menu, slice 3) asks for the product's links: an empty, instant answer
 vi.mock("@/lib/api/mediatar", () => ({
@@ -381,6 +393,8 @@ describe("ProductDetailPage mirror ownership", () => {
       // the manufacturer claims (T5.3) in the same left stack, content rights
       "Gyártói állítások",
       "Készlet és beszerzés",
+      // the hand stock correction (card f4ee9eb6) under it, in the same right stack
+      "Készlet javítása",
       "UNAS terméktükör",
       "Csatornák",
       "Változatok és SKU-k",
@@ -555,6 +569,25 @@ describe("ProductDetailPage mirror ownership", () => {
     } finally {
       window.localStorage.removeItem("acropora-theme-preference");
     }
+  });
+
+  // T7a (card 4ab450d7). WHAT TURNS IT RED: a taken-over product's mirror still saying "Szinkronban", or a shop-mastered one saying "Befagyott".
+  it("az átvett termék tükre befagyottnak látszik, a UNAS-gazdájúé szinkronban", async () => {
+    api.detail.mockResolvedValue({ ...detail, catalogAuthority: "ACROPORA" });
+    const taken = render(<ProductDetailPage productId="product-1" />);
+    await screen.findByText("UNAS terméktükör");
+    expect(screen.getByText("Befagyott")).toBeInTheDocument();
+    expect(
+      screen.getByText(/az átvétel óta nem frissülnek/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Szinkronban")).toBeNull();
+    taken.unmount();
+
+    api.detail.mockResolvedValue({ ...detail, catalogAuthority: "UNAS" });
+    render(<ProductDetailPage productId="product-1" />);
+    await screen.findByText("UNAS terméktükör");
+    expect(screen.getByText("Szinkronban")).toBeInTheDocument();
+    expect(screen.queryByText("Befagyott")).toBeNull();
   });
 
   it("az UNAS terméktükör árai Ft-tal és tizedes kerekítéssel jelennek meg, nem nyers számként", async () => {

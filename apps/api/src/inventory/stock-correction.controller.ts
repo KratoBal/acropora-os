@@ -1,4 +1,4 @@
-import { Body, Controller, Post } from "@nestjs/common";
+import { Body, Controller, Get, Post, Query } from "@nestjs/common";
 import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
 
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
@@ -11,6 +11,13 @@ import { StockCorrectionService } from "./stock-correction.service.js";
 @Controller("inventory/stock-corrections")
 export class StockCorrectionController {
   constructor(private readonly service: StockCorrectionService) {}
+
+  /// What the product page shows before a correction (stock-correction-view.ts); read only, so INVENTORY_VIEW.
+  @Get()
+  @RequirePermissions(PERMISSIONS.INVENTORY_VIEW)
+  view(@Query("productId") productId: string | undefined) {
+    return this.service.view(typeof productId === "string" ? productId : "");
+  }
 
   @Post()
   @RequirePermissions(PERMISSIONS.INVENTORY_MANAGE)

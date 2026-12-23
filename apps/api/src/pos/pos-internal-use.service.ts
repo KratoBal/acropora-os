@@ -99,13 +99,17 @@ export class PosInternalUseService {
       const info = variants.get(variantId);
       if (!info)
         throw new BadRequestException(`Ismeretlen termék: ${variantId}.`);
-      if (!info.syncToUnas)
+      if (info.untracked)
         throw new BadRequestException(
-          `A helyi Acropora OS-termék POS-kezelése még nincs engedélyezve: ${info.sku}.`,
+          `Nem készletkezelt termék, belső felhasználásnál nincs mit levonni: ${info.sku}.`,
+        );
+      if (info.packageUnresolved)
+        throw new BadRequestException(
+          `A csomagtermék összetevői nem oldhatók fel biztonságosan: ${info.sku}.`,
         );
       if (info.stockComponents.length === 0)
         throw new BadRequestException(
-          `A csomagtermék összetevői nem oldhatók fel biztonságosan: ${info.sku}.`,
+          `A csomagban nincs készletkezelt termék, nincs mit levonni: ${info.sku}.`,
         );
       return { info, quantity: new Prisma.Decimal(quantity) };
     });

@@ -57,7 +57,10 @@ import {
 } from "./billing-document-szamlazz.adapter.js";
 import { cancelledOrderRefusal } from "../orders/webshop-orders/webshop-order-invoice.rules.js";
 import { WebshopOrderCancellationService } from "./webshop-order-cancellation.service.js";
-import { BillingDocumentStockRepository } from "./billing-document-stock.repository.js";
+import type { InvoiceStockPoster } from "./billing-document-stock.repository.js";
+import { WebshopInvoiceStockService } from "./webshop-invoice-stock.service.js";
+import { STOCK_MOVING_TYPES } from "./billing-document-stock.js";
+import { webshopStockSettleEnabled } from "./webshop-stock-settle.js";
 import {
   BillingDocumentsRepository,
   type BillingDocumentRow,
@@ -119,7 +122,8 @@ export class BillingDocumentIssueService {
     private readonly repository: BillingDocumentIssueRepository,
     private readonly credentials: SzamlazzCredentialProvider,
     @Inject(DOCUMENT_STORE) private readonly documentStore: DocumentStore,
-    private readonly stock: BillingDocumentStockRepository,
+    @Inject(WebshopInvoiceStockService)
+    private readonly stock: InvoiceStockPoster,
     private readonly cancellation: WebshopOrderCancellationService,
     @Optional()
     @Inject(BILLING_SZAMLAZZ_CLIENT)
@@ -346,16 +350,37 @@ export class BillingDocumentIssueService {
       this.issueMode() === "stub"
         ? { ...result.summary, testIssuer: true }
         : result.summary;
+    const stockWarnings = this.stockWarningsOf(row);
+    const checked = stockWarnings.length
+      ? { ...summary, stockWarnings }
+      : summary;
     // the newest first, the first five named, the rest as a number (barracuda's gate 6.2, acrobot 75249)
     return openAdvances.length > 0
       ? {
-          ...summary,
+          ...checked,
           openAdvances: openAdvances.slice(0, OPEN_ADVANCES_SHOWN),
           ...(openAdvances.length > OPEN_ADVANCES_SHOWN
             ? { openAdvancesMore: openAdvances.length - OPEN_ADVANCES_SHOWN }
             : {}),
         }
-      : summary;
+      : checked;
+  }
+
+  /**
+   * A WEBSHOP ORDER'S DOCUMENT THAT TAKES NOTHING FROM STOCK (card 24a40d20): a final invoice made in Számlázás carries
+   * only the advance line, so no line names a product and no per-line warning could speak.
+   */
+  private stockWarningsOf(row: BillingDocumentRow): string[] {
+    if (
+      !webshopStockSettleEnabled(this.environment) ||
+      row.sourceType !== "WEBSHOP_ORDER" ||
+      !STOCK_MOVING_TYPES.has(row.documentType) ||
+      row.lines.some((line) => line.productId)
+    )
+      return [];
+    return [
+      "Ez a bizonylat nem von le készletet: egyetlen során sincs termék. A webshop rendelés számláját a rendelés lapjáról állítsd ki.",
+    ];
   }
 
   /**

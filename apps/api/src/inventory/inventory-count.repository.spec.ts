@@ -305,6 +305,47 @@ describe("InventoryCountRepository.applyCorrection", () => {
     assert.equal(db.outbox.length, 0);
   });
 
+  // ffe35453: the window's number follows the close: a package product is not zeroed, a line with no stock row is measured by its
+  // expected quantity, and the stock row wins over the expected quantity
+  it("counts the lines a close would turn to zero by the close's own rules", async () => {
+    const db = new FakeDb();
+    const add = (id: string, expected: string, isPackageProduct: boolean) =>
+      db.lines.push({
+        id: `line-${id}`,
+        variantId: id,
+        expectedQty: new Prisma.Decimal(expected),
+        countedQty: new Prisma.Decimal("0"),
+        syncStatus: "PENDING",
+        syncError: null,
+        countedAt: null,
+        countedBy: null,
+        addedAt: null,
+        addedBy: null,
+        variant: {
+          sku: id,
+          unit: "db",
+          barcodes: [],
+          product: {
+            name: id,
+            catalogAuthority: "UNAS",
+            unasSnapshot: { isPackageProduct },
+          },
+        },
+      });
+    add("package", "5", true);
+    add("no-stock-row", "5", false);
+    add("sold-out-since", "5", false);
+    add("negative", "0", false);
+    db.stockItems.push(
+      { id: "s-1", variantId: "sold-out-since", onHand: new Prisma.Decimal(0) },
+      { id: "s-2", variantId: "negative", onHand: new Prisma.Decimal(-2) },
+    );
+    assert.equal(
+      await repositoryWith(db).zeroedLineCount("count-1", "wh-1"),
+      1,
+    );
+  });
+
   it("corrects a local product's stock without creating an UNAS outbox row", async () => {
     const db = new FakeDb();
     db.lines.push({
@@ -632,11 +673,51 @@ describe("InventoryCountRepository.create", () => {
       product: {
         isActive: true,
         stockTracked: true,
+        // a csomag a gazdától függetlenül kimarad (kártya 1010c2ee): átvétel után is
         OR: [
-          { catalogAuthority: "ACROPORA" },
+          { catalogAuthority: "ACROPORA", unasSnapshot: { is: null } },
           { unasSnapshot: { isPackageProduct: false } },
         ],
       },
     });
+  });
+
+  // MI PIROSÍT: ha egy átvett termék készletsor nélkül a befagyott UNAS-számot kapná várt mennyiségnek; ha a UNAS-gazdájú
+  // termék elveszítené a jelentett készletet.
+  it("expects 0 for a taken-over product without a stock row, and the reported stock for a UNAS one", async () => {
+    const db = new FakeDb();
+    db.stockItem.findMany = async () => [];
+    const row = (id: string, catalogAuthority: "UNAS" | "ACROPORA") => ({
+      id,
+      unasReportedStock: new Prisma.Decimal("7"),
+      product: {
+        catalogAuthority,
+        unasSnapshot: { reportedStock: new Prisma.Decimal("7") },
+      },
+    });
+    db.productVariant.findMany = async () =>
+      [row("own", "ACROPORA"), row("unas", "UNAS")] as never[];
+    let data: any;
+    db.inventoryCount.create = (async (args: any) => {
+      data = args.data;
+      return {
+        ...db.count,
+        warehouse: { name: "Fő raktár" },
+        startedBy: null,
+        discardedBy: null,
+        lines: [],
+      };
+    }) as never;
+    await repositoryWith(db).create("user-1");
+    assert.deepEqual(
+      data.lines.create.map((line: any) => [
+        line.variantId,
+        line.expectedQty.toString(),
+      ]),
+      [
+        ["own", "0"],
+        ["unas", "7"],
+      ],
+    );
   });
 });

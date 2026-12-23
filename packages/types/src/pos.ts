@@ -12,7 +12,7 @@ export interface PosProductSearchResult {
   unit: string;
   /** VAT rate percentage, e.g. "27". Null when unknown (blocks checkout). */
   vatRate: string | null;
-  /** Current UNAS gross sell price; prefills the cart line, editable. */
+  /** Gross sell price (UNAS mirror, or the OS's own for an Acropora product); prefills the cart line, editable. */
   grossPrice: string | null;
   /** Best known current quantity (StockItem, falling back to the UNAS snapshot). */
   currentStock: string;
@@ -23,6 +23,11 @@ export interface PosProductSearchResult {
    * `currentStock` nem jelent semmit (a felület nem figyelmeztet). Hiányzó = készletkezelt.
    */
   stockTracked?: boolean;
+  /**
+   * Jelen van, ha a termék a pénztárban nem adható el, és megmondja, mi hiányzik (saját ár, ÁFA-kulcs). Az eladás a szerveren is
+   * elutasítja.
+   */
+  unsellableReason?: string;
   /**
    * `true`: a beírt (vagy a magyar kiosztásból visszafordított) szöveg PONTOSAN ennek a változatnak a cikkszáma, vagyis a pénztár olvasója (QR-lap, vonalkód) találta el, nem a keresés tippje.
    * A felület az egyetlen ilyen találatot rögtön a kosárba teszi.

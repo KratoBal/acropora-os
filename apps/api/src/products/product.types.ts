@@ -9,6 +9,7 @@ import {
 
 import { livestockKindFromRootNames } from "../integrations/medusa/medusa-livestock.policy.js";
 import { parseStoredUnasVariantValues } from "../common/unas-variant.util.js";
+import { shownPrice } from "./shown-price.js";
 
 export type ProductWithRelations = Prisma.ProductGetPayload<{
   include: {
@@ -90,37 +91,6 @@ function packageComponents(
   });
 }
 
-/**
- * WHICH PRICE THE LIST SHOWS, AND WHY THE VALUE DOES NOT CHANGE HERE.
- *
- * The list price has one source and only one: the UNAS snapshot. That is fine
- * while the shop owns the product - the import keeps writing it. After an
- * authority takeover the import stops, so the same column goes on showing the
- * last price the shop had, and nothing on the row says which of the two it is.
- *
- * The product DETAIL screen already solves this by NAME: the same value appears
- * there under `unasMirror.grossPrice`, and a reader cannot mistake it for ours.
- * The list has no such name, so it gets the source as a field. This is the
- * existing habit carried through, not a new one.
- *
- * THE NUMBER IS DELIBERATELY UNCHANGED. We do have a price of our own
- * (`ProductVariant.sellingGrossPrice`, which the Medusa projection uses), and
- * showing it here instead would decide, on the business's behalf, what a
- * colleague sees on a screen they use today. That is a decision for the owner,
- * not a side effect of adding a label. What is forbidden is the SILENCE, not
- * the value.
- */
-export type ProductListPriceSource = "unas" | "unas_frozen" | "own" | "none";
-
-export function listPriceSource(product: {
-  catalogAuthority: string | null;
-  unasSnapshot: { grossPrice: unknown } | null;
-}): ProductListPriceSource {
-  if (!product.unasSnapshot) return "none";
-
-  return product.catalogAuthority === "ACROPORA" ? "unas_frozen" : "unas";
-}
-
 /** A category with as many ancestors as the query loaded. */
 interface CategoryNode {
   name: string;
@@ -141,6 +111,7 @@ export function categoryPath(category: CategoryNode): string[] {
 
 export function toProductListItem(
   product: ProductWithRelations,
+  now: Date = new Date(),
 ): ProductListItem {
   const primaryCategory = product.categories.find((item) => item.isPrimary);
   const unasListing = product.channelListings.find(
@@ -150,6 +121,12 @@ export function toProductListItem(
   const stockItems = product.variants
     .filter((variant) => variant.isActive)
     .flatMap((variant) => variant.stockItems);
+  const price = shownPrice({
+    catalogAuthority: product.catalogAuthority,
+    mirror: product.unasSnapshot,
+    variant: primaryVariant,
+    now,
+  });
 
   return {
     id: product.id,
@@ -178,17 +155,9 @@ export function toProductListItem(
       ? SHIPPING_FLAG_KEYS.filter((key) => product.shippingProfile![key])
       : null,
     unasListing: unasListing ? channelSummary(unasListing) : null,
-    // A TISZTÁN HELYI TERMÉKNEK (nincs UNAS-snapshotja) az ÁRA A VÁLTOZAT SAJÁT ÁRA (acrobot 70994, kártya 94f8e5d0: az OS-ben felvett vízmérésnek az adatlapon
-    // és a listán "Ár: –" állt, pedig a változat ára 1290 volt). Ez NEM írja felül senki számát: a snapshot nélküli terméknél eddig csak null állt. A UNAS-tükrös és az
-    // átvett (befagyott tükrös) terméknél a szám továbbra is a tükör (a fenti megjegyzés döntése: azt a tulajdonos dönti el).
-    grossPrice: product.unasSnapshot
-      ? (product.unasSnapshot.grossPrice?.toString() ?? null)
-      : (primaryVariant?.sellingGrossPrice?.toString() ?? null),
-    saleGrossPrice: product.unasSnapshot?.saleGrossPrice?.toString() ?? null,
-    priceSource:
-      !product.unasSnapshot && primaryVariant?.sellingGrossPrice
-        ? "own"
-        : listPriceSource(product),
+    grossPrice: price.grossPrice,
+    saleGrossPrice: price.saleGrossPrice,
+    priceSource: price.source,
     stockOnHand:
       !product.unasSnapshot?.isPackageProduct && stockItems.length > 0
         ? stockItems
@@ -201,10 +170,11 @@ export function toProductListItem(
 export function toProductDetail(
   product: ProductWithRelations,
   externalId: string | null = null,
+  now: Date = new Date(),
 ): ProductDetail {
   const snapshot = product.unasSnapshot;
   return {
-    ...toProductListItem(product),
+    ...toProductListItem(product, now),
     description: product.description,
     webshopSellable: product.webshopSellable,
     stockTracked: product.stockTracked,

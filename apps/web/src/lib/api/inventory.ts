@@ -1,5 +1,7 @@
 import type {
+  ApplyInventoryCountInput,
   InventoryCountApplyResult,
+  InventoryCountClosePreview,
   InventoryCountDetail,
   InventoryCountListResponse,
   InventoryCountMissingLines,
@@ -146,11 +148,22 @@ export const inventoryApi = {
       { method: "POST" },
     );
   },
-  apply(token: string, id: string) {
+  /** What a close now would do, against the stock now (card ffe35453); read only. */
+  closePreview(token: string, id: string) {
+    return apiRequest<InventoryCountClosePreview>(
+      `/inventory/counts/${encodeURIComponent(id)}/close-preview`,
+      token,
+    );
+  },
+  apply(token: string, id: string, input: ApplyInventoryCountInput) {
     return apiRequest<InventoryCountApplyResult>(
       `/inventory/counts/${encodeURIComponent(id)}/apply`,
       token,
-      { method: "POST" },
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
     );
   },
 };
@@ -209,6 +222,8 @@ export type StockSyncOutboxStatus =
   "PENDING" | "PROCESSING" | "SUCCEEDED" | "FAILED" | "DEAD_LETTER";
 
 export interface StockSyncOutboxSummary {
+  /** Set when this server writes nothing to UNAS at all (the test server). */
+  writeBlockedBy?: string | null;
   workerEnabled: boolean;
   /** `null`, ha a munkas ki van kapcsolva -- a vegpont maga donti el. */
   intervalMs: number | null;

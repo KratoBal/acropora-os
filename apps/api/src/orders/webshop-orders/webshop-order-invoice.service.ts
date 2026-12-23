@@ -38,6 +38,10 @@ import {
 } from "../../billing/billing-document-issue.js";
 import { BillingDocumentIssueService } from "../../billing/billing-document-issue.service.js";
 import { BillingDocumentsService } from "../../billing/billing-documents.service.js";
+import {
+  webshopStockSettleEnabled,
+  webshopStockSettleSince,
+} from "../../billing/webshop-stock-settle.js";
 import type { BillingDocumentDraftDto } from "../../billing/dto/billing-document-draft.dto.js";
 import { CustomersRepository } from "../../customers/customers.repository.js";
 import type { CreateCustomerDto } from "../../customers/dto/customer.dto.js";
@@ -50,6 +54,7 @@ import {
   cancelledOrderOf,
   cancelledOrderRefusal,
   giftCardSaleOf,
+  goodsOf,
   invoiceDraftOf,
   invoicePaymentMethodChoices,
   type GiftCardDeduction,
@@ -60,6 +65,7 @@ import {
   advanceProformaDraftOf,
   proformaDraftOf,
   proformaRefusal,
+  siteStornoStockWarning,
 } from "./webshop-order-invoice.rules.js";
 import {
   GIFT_CARD_CREDIT_REFERENCE,
@@ -282,6 +288,7 @@ export class WebshopOrderInvoiceService {
           customerId,
           now,
           loyaltyShape: loyaltyInvoiceShapeOf(),
+          ...(await this.unitsOf(order)),
         });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
     let saved: BillingDocumentDetail = proforma
@@ -476,7 +483,10 @@ export class WebshopOrderInvoiceService {
           "A rendelés végszámlája már ki van állítva.",
         );
       const summary = await this.issuing.summary(prepared.saved.id, now);
-      return { ...summary, documentId: prepared.saved.id };
+      return this.withStockWarnings(
+        { ...summary, documentId: prepared.saved.id },
+        prepared.order,
+      );
     });
   }
 
@@ -519,11 +529,14 @@ export class WebshopOrderInvoiceService {
         throw new ConflictException("A rendelés számlája már ki van állítva.");
       const summary = await this.issuing.summary(prepared.saved.id, now);
       const choices = invoicePaymentMethodChoices(prepared.order);
-      return {
-        ...summary,
-        documentId: prepared.saved.id,
-        paymentMethodChoices: choices ? [...choices] : null,
-      };
+      return this.withStockWarnings(
+        {
+          ...summary,
+          documentId: prepared.saved.id,
+          paymentMethodChoices: choices ? [...choices] : null,
+        },
+        prepared.order,
+      );
     });
   }
 
@@ -662,9 +675,20 @@ export class WebshopOrderInvoiceService {
         "A rendelés számlájának kiállítása elutasítva maradt. Nyisd meg a bizonylatot a Számlázásban, ott látod az okát.",
       );
 
+    // after a storno the order is invoiced again, on a new document (card 24a40d20)
+    const cancelled = existing
+      ? undefined
+      : (await this.repository.cancelledInvoices([orderId])).get(orderId);
+    if (cancelled) await this.requireRestored(orderId);
+
     const { order, status } = await this.orders.source(orderId);
     const refusal = invoiceRefusal(statusOf(status?.status));
     if (refusal) throw new ConflictException(refusal);
+    // a gift card's sale document is the order's one document (S5): a second one is not made here
+    if (cancelled && giftCardSaleOf(order) !== "none")
+      throw new ConflictException(
+        "Az ajándékkártya eladásának bizonylatát sztornózták: új bizonylat innen nem állítható ki, ezt kézzel kell rendezni.",
+      );
     // the payment method pick (a pay-at-store order) is refused before any partner or draft is made
     if (
       paymentMethod &&
@@ -707,6 +731,8 @@ export class WebshopOrderInvoiceService {
       giftCardDeductions: await this.giftCardDeductions(order),
       ...(paid ? { paidOn: paid.receivedOn } : {}),
       ...(paymentMethod ? { paymentMethod } : {}),
+      ...(await this.stockProductsOf(order)),
+      ...(await this.unitsOf(order)),
     });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
 
@@ -720,7 +746,17 @@ export class WebshopOrderInvoiceService {
               .updatedAt,
           }),
         )
-      : await this.documents.create(this.dto(draft.draft), user);
+      : await this.documents.create(
+          this.dto(
+            cancelled
+              ? {
+                  ...draft.draft,
+                  id: await this.repository.nextInvoiceDraftId(orderId),
+                }
+              : draft.draft,
+          ),
+          user,
+        );
     if (paid) {
       // the invoice names the proforma it settles; a write moves `updatedAt`, so the issue goes on with the fresh draft
       if (await this.repository.linkInvoiceProforma(saved.id, paid.proformaId))
@@ -728,6 +764,32 @@ export class WebshopOrderInvoiceService {
       requireTransferGross(saved, paid, "A számla");
     }
     return { kind: "draft", saved, order };
+  }
+
+  private async cancelledSale(orderId: string) {
+    const row = (await this.repository.cancelledInvoices([orderId])).get(
+      orderId,
+    );
+    return row ? { ...row, status: "ISSUED" as const } : undefined;
+  }
+
+  /**
+   * A CANCELLED INVOICE'S STOCK AND SHOP RESERVATION COME BACK BEFORE THE NEXT INVOICE TAKES THEM AGAIN. Settling a new
+   * invoice while the old one's restore is still owed finds nothing reserved, and the late restore then puts the
+   * reservation back under goods already invoiced.
+   */
+  private async requireRestored(orderId: string): Promise<void> {
+    const since = webshopStockSettleSince();
+    if (!since) return;
+    const pending = await this.repository.pendingInvoiceStock({
+      since,
+      orderIds: [orderId],
+      limit: 50,
+    });
+    if (pending.some((entry) => entry.missing === "restore"))
+      throw new ConflictException(
+        "A sztornózott számla készlete és a webshop foglalása még nincs visszaállítva, ezért új számla most nem készül. A rendszer újra megpróbálja: próbáld néhány perc múlva.",
+      );
   }
 
   /**
@@ -825,6 +887,11 @@ export class WebshopOrderInvoiceService {
       throw new ConflictException(
         "A rendelés végszámlájának kiállítása elutasítva maradt. Nyisd meg a bizonylatot a Számlázásban, ott látod az okát.",
       );
+    if (
+      !existing &&
+      (await this.repository.cancelledInvoices([orderId])).has(orderId)
+    )
+      await this.requireRestored(orderId);
 
     const { order, status } = await this.orders.source(orderId);
     // a cancelled order gets no final invoice (barracuda N3a), before the status rule, which knows only the unsuccessful close
@@ -869,19 +936,30 @@ export class WebshopOrderInvoiceService {
       giftCardShape: GIFT_CARD_INVOICE_SHAPE,
       giftCardDeductions: await this.giftCardDeductions(order),
       paidOn: balance.receivedOn,
+      ...(await this.stockProductsOf(order)),
+      ...(await this.unitsOf(order)),
     });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
-    const made = await this.documents.finalFromAdvance(
-      advanceInvoice.id,
-      user,
-      {
-        lines: draft.draft.lines,
-      },
-    );
+    let made = await this.documents.finalFromAdvance(advanceInvoice.id, user, {
+      lines: draft.draft.lines,
+    });
     if (made.status === "ISSUED") return { kind: "issued" };
     if (made.status !== "DRAFT")
       throw new ConflictException(
         "A rendelés végszámlája kiállítás alatt van vagy elutasítva maradt: nézd meg a Számlázásban.",
+      );
+    // `finalFromAdvance` returns an existing draft as it is: its lines are rewritten from the order, so a draft made
+    // before the lines named products, or before a line was swapped, takes the right stock (card 24a40d20)
+    if (webshopStockSettleEnabled() && existing?.id === made.id)
+      made = await this.documents.update(
+        made.id,
+        this.dto({
+          ...draft.draft,
+          id: undefined,
+          documentType: "FINAL_INVOICE",
+          invoiceFormat: made.invoiceFormat,
+          expectedUpdatedAt: made.updatedAt,
+        }),
       );
     const saved = (await this.repository.setDraftDays(
       made.id,
@@ -1072,7 +1150,9 @@ export class WebshopOrderInvoiceService {
         (await this.repository.giftCardSaleInvoices([card.order_id])).get(
           card.order_id,
         ) ??
-        (await this.repository.invoices([card.order_id])).get(card.order_id);
+        (await this.repository.invoices([card.order_id])).get(card.order_id) ??
+        // a cancelled sale document: named as cancelled below, not as never issued
+        (await this.cancelledSale(card.order_id));
       const name = `Az ajándékkártya (…${card.code_last4})`;
       if (sale?.status !== "ISSUED" || !sale.number)
         throw new ConflictException(
@@ -1100,6 +1180,47 @@ export class WebshopOrderInvoiceService {
       });
     }
     return result;
+  }
+
+  /** The OS product of each goods line, only with `WEBSHOP_STOCK_SETTLE` on: otherwise no line names a product. */
+  private async stockProductsOf(order: MedusaOrderDetailRow) {
+    if (!webshopStockSettleEnabled()) return {};
+    return {
+      stockProducts: await this.repository.webshopStockProducts(
+        goodsOf(order).flatMap((line) => line.sku ?? []),
+      ),
+    };
+  }
+
+  /** The goods' OS units, whatever the stock switch says: the line's unit is not a stock movement (card 243c26b7). */
+  private async unitsOf(order: MedusaOrderDetailRow) {
+    return {
+      units: await this.repository.unitsBySku(
+        goodsOf(order).flatMap((line) => line.sku ?? []),
+      ),
+    };
+  }
+
+  /** The window says which goods the invoice will not take from stock. */
+  private async withStockWarnings(
+    summary: WebshopInvoiceSummary,
+    order: MedusaOrderDetailRow,
+  ): Promise<WebshopInvoiceSummary> {
+    if (!webshopStockSettleEnabled()) return summary;
+    const cancelled = (await this.repository.cancelledInvoices([order.id])).get(
+      order.id,
+    );
+    const warnings = [
+      ...(cancelled?.feedOnly
+        ? [siteStornoStockWarning(cancelled.number)]
+        : []),
+      ...(await this.repository.webshopStockWarnings(goodsOf(order))),
+    ];
+    if (!warnings.length) return summary;
+    return {
+      ...summary,
+      stockWarnings: [...(summary.stockWarnings ?? []), ...warnings],
+    };
   }
 
   private dto(draft: BillingDocumentDraftInput): BillingDocumentDraftDto {

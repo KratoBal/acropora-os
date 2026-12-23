@@ -14,7 +14,7 @@ import {
   type PosSaleTransaction,
   type PosSaleDatabase,
 } from "./pos-sale.repository.js";
-import { SELLABLE_UNTRACKED_LOCAL_VARIANT } from "./pos-local-product.js";
+import { TILL_SALE_PRODUCTS } from "./pos-sellable.js";
 
 let idCounter = 0;
 function nextId(prefix: string): string {
@@ -553,7 +553,7 @@ describe("PosSaleRepository.list", () => {
 });
 
 /*
-  A KÉSZLET NÉLKÜLI, OS-BEN FELVETT TERMÉK AZ ELADÁS-ELŐKÉSZÍTÉSBEN (kártya 94f8e5d0). MI PIROSÍT: ha a készletkezelt helyi termék is betöltődne; ha a készlet nélküli helyi termék nem töltődne be;
+  A KÉSZLET NÉLKÜLI, OS-BEN FELVETT TERMÉK AZ ELADÁS-ELŐKÉSZÍTÉSBEN (kártya 94f8e5d0). MI PIROSÍT: ha az Acropora-gazdájú termék nem töltődne be, vagy szám menne róla a régi boltba;
   ha az ilyen termék készlet-összetevőt vagy UNAS-szinkront kapna (készletmozgás keletkezne); ha egy UNAS-termék `untracked` jelet kapna.
 */
 describe("PosSaleRepository.currentStock, a local product without stock", () => {
@@ -575,30 +575,52 @@ describe("PosSaleRepository.currentStock, a local product without stock", () => 
     },
   });
 
-  it("loads the UNAS variants and only the stock-free active local ones", async () => {
+  it("loads UNAS-mastered variants as before, and active Acropora-mastered ones", async () => {
     const db = new FakeDb();
     await new PosSaleRepository(db).currentStock(["v1"]);
     assert.deepEqual(db.variantFindManyArgs.where, {
       id: { in: ["v1"] },
-      OR: [
-        { product: { catalogAuthority: "UNAS" } },
-        // the search's condition: a stock-less local product only with its own price and VAT rate (#3452 4th point)
-        SELLABLE_UNTRACKED_LOCAL_VARIANT,
-      ],
+      OR: [...TILL_SALE_PRODUCTS],
     });
+    assert.deepEqual(TILL_SALE_PRODUCTS, [
+      // the UNAS branch asks no active flag: it did not before either
+      { product: { catalogAuthority: "UNAS" } },
+      {
+        isActive: true,
+        product: { isActive: true, catalogAuthority: "ACROPORA" },
+      },
+    ]);
   });
 
-  it("the shared condition asks for an own gross price and a VAT rate, on an active stock-less local product", () => {
-    assert.deepEqual(SELLABLE_UNTRACKED_LOCAL_VARIANT, {
-      isActive: true,
-      product: {
-        isActive: true,
-        catalogAuthority: "ACROPORA",
-        stockTracked: false,
-      },
-      sellingGrossPrice: { not: null },
-      vatRate: { not: null },
+  it("sells a stocked Acropora product from its own stock with no UNAS sync, and names what a priceless one lacks", async () => {
+    const db = new FakeDb();
+    const stocked = variantRow({
+      catalogAuthority: "ACROPORA",
+      stockTracked: true,
     });
+    db.variantRows = [
+      {
+        ...stocked,
+        sellingGrossPrice: new Prisma.Decimal("5000"),
+        sellingPriceCurrency: "HUF",
+      },
+    ];
+    let info = (
+      await new PosSaleRepository(db).currentStock(["v1"])
+    ).variants.get("v1")!;
+    assert.equal(info.unsellableReason, null);
+    assert.equal(info.syncToUnas, false);
+    assert.deepEqual(
+      info.stockComponents.map((c) => [c.variantId, c.syncToUnas]),
+      [["v1", false]],
+    );
+    db.variantRows = [
+      { ...stocked, sellingGrossPrice: null, sellingPriceCurrency: null },
+    ];
+    info = (await new PosSaleRepository(db).currentStock(["v1"])).variants.get(
+      "v1",
+    )!;
+    assert.equal(info.unsellableReason, "nincs eladási ára");
   });
 
   it("gives the stock-free local product no stock components and no UNAS sync, and marks it untracked", async () => {
@@ -612,6 +634,70 @@ describe("PosSaleRepository.currentStock, a local product without stock", () => 
     assert.equal(info.syncToUnas, false);
     assert.deepEqual(info.stockComponents, []);
     assert.equal(info.vatRate?.toString(), "27");
+  });
+
+  // A CSOMAG (kártya 1010c2ee): az átvétel után minden összetevő Acropora-gazdájú. MI PIROSÍT: ha az ilyen összetevő
+  // miatt a csomag fel nem oldottnak látszana, vagy szám menne róla a régi boltba; ha a készlet nélküli összetevő
+  // megbuktatná a csomagot; ha a hiányzó összetevő mellett a többi mozogna.
+  it("resolves a package over Acropora-mastered components, and tells unresolved from nothing to move", async () => {
+    const bundle = {
+      ...variantRow({ catalogAuthority: "ACROPORA", stockTracked: true }),
+      sellingGrossPrice: new Prisma.Decimal("9000"),
+      sellingPriceCurrency: "HUF",
+      product: {
+        name: "Csomag",
+        catalogAuthority: "ACROPORA",
+        stockTracked: true,
+        unasSnapshot: {
+          isPackageProduct: true,
+          packageComponents: [
+            { sku: "A", qty: "2" },
+            { sku: "B", qty: "1" },
+          ],
+        },
+      },
+    };
+    const part = (
+      sku: string,
+      catalogAuthority: "UNAS" | "ACROPORA",
+      stockTracked = true,
+    ) => ({
+      id: `v-${sku}`,
+      sku,
+      unit: "db",
+      product: {
+        name: sku,
+        catalogAuthority,
+        stockTracked,
+        type: "PHYSICAL",
+        unasSnapshot: null,
+      },
+    });
+    const read = async (parts: ReturnType<typeof part>[]) => {
+      const db = new FakeDb();
+      db.productVariant.findMany = async (args: unknown) =>
+        (args as { where: { sku?: unknown } }).where.sku ? parts : [bundle];
+      const info = (
+        await new PosSaleRepository(db as never).currentStock(["v1"])
+      ).variants.get("v1")!;
+      return [
+        info.packageUnresolved,
+        info.stockComponents.map((c) => [c.variantId, c.syncToUnas]),
+      ];
+    };
+
+    assert.deepEqual(await read([part("A", "ACROPORA"), part("B", "UNAS")]), [
+      false,
+      [
+        ["v-A", false],
+        ["v-B", true],
+      ],
+    ]);
+    assert.deepEqual(await read([part("A", "ACROPORA")]), [true, []]);
+    assert.deepEqual(
+      await read([part("A", "ACROPORA", false), part("B", "ACROPORA", false)]),
+      [false, []],
+    );
   });
 
   it("a UNAS product is never untracked, whatever its stockTracked says", async () => {

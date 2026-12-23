@@ -254,7 +254,12 @@ describe(
       );
 
       // and the close (absolute, #3558): every line ends at its count, the one nobody counted at 0
-      await service.applyCorrection(countId, userId);
+      // (confirmed with the window's number: other suites' stock in the shared database is on this sheet at 0 too, ffe35453)
+      await service.applyCorrection(
+        countId,
+        userId,
+        (await service.closePreview(countId)).zeroedLines,
+      );
       const stock = new Map(
         (
           await prisma.stockItem.findMany({

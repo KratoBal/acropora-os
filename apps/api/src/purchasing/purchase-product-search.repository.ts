@@ -63,7 +63,8 @@ export class PurchaseProductSearchRepository extends Repository {
         product: {
           isActive: true,
           OR: [
-            { catalogAuthority: "ACROPORA" },
+            // csomag a gazdától függetlenül kimarad; pillanatkép nélkül csak az OS saját terméke fér be
+            { catalogAuthority: "ACROPORA", unasSnapshot: { is: null } },
             { unasSnapshot: { isPackageProduct: false } },
           ],
         },

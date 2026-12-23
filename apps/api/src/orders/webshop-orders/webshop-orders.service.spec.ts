@@ -59,6 +59,8 @@ const NO_AUDIT = {
     return this.invoices(ids);
   },
   invoices: async () => new Map(),
+  cancelledInvoices: async () => new Map(),
+  unplacedInvoiceStock: async () => [],
   staleThresholds: async () => thresholdsNow.list,
   osCustomerByKey: async () => null,
   internalNote: async () => null,
@@ -580,6 +582,68 @@ describe("WebshopOrdersService.detail", () => {
     };
   }
 
+  // card 24a40d20: before the invoice, what it will not take; after it, what it did not; off: nothing is asked
+  it("the detail says which goods the invoice does not take from stock, only with WEBSHOP_STOCK_SETTLE on", async () => {
+    const asked: string[] = [];
+    let waiting: "settle" | "restore" | null = null;
+    const patched = (orders: WebshopOrdersService, invoiced: boolean) => {
+      Object.assign((orders as unknown as { repository: object }).repository, {
+        webshopStockWarnings: async (lines: { sku: string | null }[]) => {
+          asked.push(`preview ${lines.map((line) => line.sku).join()}`);
+          return ["előtte"];
+        },
+        unmovedInvoiceGoods: async (id: string) => {
+          asked.push(`issued ${id}`);
+          return ["Reef Salt Pro 20 kg"];
+        },
+        issuedSince: async () => true,
+        pendingInvoiceStock: async () =>
+          waiting ? [{ id: "inv-1", missing: waiting }] : [],
+        invoices: async () =>
+          new Map(
+            invoiced
+              ? [["order_38", { id: "inv-1", status: "ISSUED", number: "E-1" }]]
+              : [],
+          ),
+      });
+      return orders;
+    };
+    const off = await patched(
+      detailService({ status: "confirmed" }).orders,
+      false,
+    ).detail("order_38", NOW);
+    assert.deepEqual([off.stockWarnings, asked], [undefined, []]);
+    process.env["WEBSHOP_STOCK_SETTLE"] = "on";
+    process.env["WEBSHOP_STOCK_SETTLE_SINCE"] = "2026-01-01T00:00:00Z";
+    try {
+      const before = await patched(
+        detailService({ status: "confirmed" }).orders,
+        false,
+      ).detail("order_38", NOW);
+      assert.deepEqual(before.stockWarnings, ["előtte"]);
+      const after = await patched(
+        detailService({ status: "confirmed" }).orders,
+        true,
+      ).detail("order_38", NOW);
+      assert.deepEqual(after.stockWarnings, [
+        "„Reef Salt Pro 20 kg”: ez a tétel a számlával nem került le az OS készletéből.",
+      ]);
+      assert.deepEqual(asked, ["preview RSP-20", "issued inv-1"]);
+      // a settlement or a restore still missing is said instead, so nobody deducts by hand what the sweep will
+      waiting = "settle";
+      const unsettled = await patched(
+        detailService({ status: "confirmed" }).orders,
+        true,
+      ).detail("order_38", NOW);
+      assert.deepEqual(unsettled.stockWarnings, [
+        "A számla kész, a készlet könyvelése vagy a bolti elszámolás elmaradt; a rendszer újra megpróbálja.",
+      ]);
+    } finally {
+      delete process.env["WEBSHOP_STOCK_SETTLE"];
+      delete process.env["WEBSHOP_STOCK_SETTLE_SINCE"];
+    }
+  });
+
   it("flags the detail line whose ordered quantity exceeds the OS stock, computed on read (task os-webshop-rendeles-keszlet-jelzo)", async () => {
     stockNow.map = new Map();
     const unknown = await detailService({ status: "confirmed" }).orders.detail(
@@ -770,6 +834,7 @@ describe("WebshopOrdersService.changeStatus", () => {
       recordStatusMailResent: async (input: unknown) =>
         void audited.push(input),
       stockOnHandBySku: async () => new Map<string, number>(),
+      cancelledInvoices: async () => new Map(),
       // the order's invoice, or its issued final invoice (S4): the fake's own invoices here
       settlingInvoices(
         this: { invoices: (ids: string[]) => unknown },

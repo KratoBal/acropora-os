@@ -20,6 +20,7 @@ import {
   WEBSHOP_ADVANCE_TAG,
   customerKeyOf,
   giftCardSaleOf,
+  goodsOf,
   invoiceDraftOf,
   invoicePaymentMethodChoices,
   missingBuyerFill,
@@ -142,6 +143,25 @@ const grossOf = (
   }, 0);
 
 describe("the invoice draft from a webshop order", () => {
+  // card 243c26b7: a measured product is sold in packs ("10 ml", "kg"); the line says the pack, the count stays the count
+  it("a goods line says its product's OS unit, the count and the money unchanged; the rest is db", () => {
+    const plain = invoiceDraftOf(order(), { customerId: "cust_1", now: NOW });
+    const measured = invoiceDraftOf(order(), {
+      customerId: "cust_1",
+      now: NOW,
+      units: new Map([["CF-100", "10 ml"]]),
+    });
+    assert.ok(plain.ok && measured.ok);
+    assert.deepEqual(
+      measured.draft.lines.map((line) => line.unit),
+      ["db", "10 ml", "db", "db"],
+    );
+    assert.deepEqual(
+      measured.draft.lines.map((line) => ({ ...line, unit: "db" })),
+      plain.draft.lines,
+    );
+  });
+
   it("every line, the shipping and the COD fee; the gross is the order total", () => {
     const result = invoiceDraftOf(order(), { customerId: "cust_1", now: NOW });
     assert.ok(result.ok);
@@ -1467,6 +1487,46 @@ describe("missingBuyerFill", () => {
         empty,
       ),
       null,
+    );
+  });
+});
+
+// card 24a40d20: the goods lines name their OS product (the invoice takes them from stock); nothing else does
+describe("invoiceDraftOf: the stock's products", () => {
+  const stockProducts = new Map([
+    ["RSP-20", { productId: "p1", variantId: "v1" }],
+    ["CF-100", { productId: "p2", variantId: "v2" }],
+  ]);
+  const productsOf = (input: Parameters<typeof invoiceDraftOf>[1]) => {
+    const result = invoiceDraftOf(order(), input);
+    assert.ok(result.ok);
+    return result.draft.lines.map((line) => [
+      line.productId,
+      line.variantId ?? null,
+    ]);
+  };
+  const base = { customerId: "c1", now: new Date("2026-10-05T12:00:00Z") };
+
+  it("goods lines get product and variant; the fee and the shipping none", () => {
+    assert.deepEqual(productsOf({ ...base, stockProducts }), [
+      ["p1", "v1"],
+      ["p2", "v2"],
+      [null, null],
+      [null, null],
+    ]);
+  });
+
+  it("without the map (switch off) no line names a product", () => {
+    assert.ok(productsOf(base).every(([product]) => product === null));
+  });
+
+  it("goodsOf leaves out the fee line", () => {
+    assert.deepEqual(
+      goodsOf(order()).map((line) => [line.sku, line.quantity]),
+      [
+        ["RSP-20", 1],
+        ["CF-100", 2],
+      ],
     );
   });
 });
