@@ -16,6 +16,8 @@ export interface OwnOfferVariant extends OwnSaleRow {
   vatRate: Prisma.Decimal | null;
   /** The main warehouse's own row only (no location, no lot): the one the till and the shop read. */
   stockItems: StockRowForSale[];
+  /** At least one row once a corrected stocktake counted the variant (`CORRECTED_COUNT_LINE`). */
+  inventoryCountLines: readonly unknown[];
 }
 
 /**
@@ -73,9 +75,10 @@ export function ownPrice(
  * OUR OWN STOCK, AS THE SHOP MAY SELL IT: `onHand - reserved` per variant, rounded down and never below zero PER
  * VARIANT (a shortage of one variant does not take away from another one, which the shop still sells).
  *
- * NO STOCK ROW IS NOT ZERO: "we do not know" is null, and a customer reads this. With several variants a missing row
- * leaves a positive sum true ("at least this many"), but turns a zero into "we do not know". A package's stock lives
- * in its parts, and a product without stock tracking has none to say: null.
+ * WHAT WE DO NOT KNOW IS NULL, NOT ZERO, because a customer reads this: a variant with no stock row, and one no
+ * corrected stocktake has counted yet, cannot make a zero (the content agent's product data says the same). A positive
+ * sum stands beside them ("at least this many"). A package's stock lives in its parts, and a product without stock
+ * tracking has none to say: null.
  */
 export function ownStock(
   product: { stockTracked: boolean; isPackage: boolean },
@@ -84,15 +87,19 @@ export function ownStock(
 ): AiProductSearchHit["stock"] {
   if (!product.stockTracked || product.isPackage) return null;
   let sum = new Prisma.Decimal(0);
-  let missing = variants.length === 0;
+  let zeroIsKnown = variants.length > 0;
   for (const variant of variants) {
-    if (variant.stockItems.length === 0) missing = true;
+    if (
+      variant.stockItems.length === 0 ||
+      variant.inventoryCountLines.length === 0
+    )
+      zeroIsKnown = false;
     for (const item of variant.stockItems) {
       const available = availableToSell(item).floor();
       if (available.greaterThan(0)) sum = sum.plus(available);
     }
   }
-  if (missing && sum.isZero()) return null;
+  if (sum.isZero() && !zeroIsKnown) return null;
   return {
     quantity: sum.toNumber(),
     source: "acropora",

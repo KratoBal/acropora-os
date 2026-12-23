@@ -102,7 +102,8 @@ export interface AiProductSearchHit {
    * travels with it. The POS already answers "which one counts" in a fixed
    * order - our own stock first, then what UNAS reported. Here the OWNER
    * decides: our own stock (`ownStock`) for a product we own, UNAS's number
-   * for the rest. Null means "we do not know", never "none left".
+   * for the rest. Null means "we do not know", never "none left"; our own
+   * zero is said only for variants a stocktake has counted.
    */
   stock: {
     quantity: number | null;

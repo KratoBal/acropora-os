@@ -22,6 +22,7 @@ const variant = (
   sellingSaleEndsAt: null,
   vatRate: dec("27"),
   stockItems: [],
+  inventoryCountLines: [{ id: "line-1" }],
   ...overrides,
 });
 const stock = (onHand: string | number, reserved: string | number = 0) => ({
@@ -111,6 +112,17 @@ describe("ownStock", () => {
     assert.equal(quantity(variant(), variant(stock(0))), null);
     assert.equal(quantity(variant(), variant(stock(3))), 3);
     assert.equal(quantity(variant(stock(0)), variant(stock(0))), 0);
+  });
+
+  it("a zero no stocktake has counted is 'we do not know'; a positive number stands uncounted", () => {
+    const uncounted = { inventoryCountLines: [] };
+    assert.equal(quantity(variant({ ...stock(0), ...uncounted })), null);
+    assert.equal(quantity(variant({ ...stock(-2), ...uncounted })), null);
+    assert.equal(
+      quantity(variant(stock(0)), variant({ ...stock(0), ...uncounted })),
+      null,
+    );
+    assert.equal(quantity(variant({ ...stock(4), ...uncounted })), 4);
   });
 
   it("a package and a product without stock tracking have no stock to say", () => {

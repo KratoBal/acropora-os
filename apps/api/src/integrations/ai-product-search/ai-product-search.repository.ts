@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { Repository, prisma } from "@acropora/database";
 
 import { findMainWarehouse } from "../../common/warehouse.util.js";
+import { CORRECTED_COUNT_LINE } from "../../inventory/counted-variant.js";
 import { AI_PRODUCT_SEARCH_MAX_HITS } from "./ai-product-search.config.js";
 import type { OwnOfferVariant } from "./ai-product-search.own-offer.js";
 
@@ -151,6 +152,12 @@ export class AiProductSearchRepository extends Repository {
               lotId: null,
             },
             select: { onHand: true, reserved: true },
+          },
+          // only whether there is one: a zero is said only for a counted variant
+          inventoryCountLines: {
+            where: CORRECTED_COUNT_LINE,
+            select: { id: true },
+            take: 1,
           },
         },
         where: { isActive: true },

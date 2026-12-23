@@ -74,6 +74,7 @@ const row = (overrides: Partial<ProductSearchRow> = {}): ProductSearchRow => ({
       sellingSaleEndsAt: null,
       vatRate: null,
       stockItems: [],
+      inventoryCountLines: [],
     },
   ],
   unasSnapshot: {
