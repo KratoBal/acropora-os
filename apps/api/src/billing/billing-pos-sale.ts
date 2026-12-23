@@ -53,6 +53,7 @@ export interface PosSaleInvoiceFact {
   number: string | null;
   cancelled: boolean;
   /** What it was made out for: a return since may have left more on it than the customer kept. */
+  currency: string;
   grossAmount: Prisma.Decimal | null;
   lines: PosSaleDraftFacts["lines"];
 }
@@ -132,7 +133,7 @@ function lineOverKept(
     )
       return { ...line, productId };
   }
-  return returnedOnDraftProblem(sale, draft);
+  return null;
 }
 
 /** One name for the same goods, however it was typed. */
@@ -143,11 +144,12 @@ const nameOf = (description: string) =>
  * WHAT CAME BACK, ON A LINE WITHOUT A PRODUCT (barracuda, #3666): a typed line, or one whose product was cleared, has no product to
  * count by. Two limits, and only on a sale with a return: no more under the same name than was kept, and no more money than the
  * customer paid less the refund, which also holds a renamed line and a rewritten price. The draft's own content is read, not its
- * time: the editor saves a draft right before it issues it, so an old draft is never older than the return.
+ * time: the editor saves a draft right before it issues it, so an old draft is never older than the return. An issued invoice is read
+ * by the same rule (`invoiceHoldsReturned`).
  */
-function returnedOnDraftProblem(
+function returnedStillAsked(
   sale: PosSaleRow,
-  draft: PosSaleDraftFacts,
+  draft: Pick<PosSaleDraftFacts, "currency" | "grossAmount" | "lines">,
 ): string | null {
   const returned = sale.lines.filter((line) => line.posReturnLines.length > 0);
   if (returned.length === 0) return null;
@@ -193,20 +195,16 @@ function returnedOnDraftProblem(
 
 /**
  * THE INVOICE WENT OUT BEFORE THE RETURN: it still holds goods the customer brought back, so it has to be cancelled and made again
- * from the sale. Told from what is on it, not from the times: an invoice made after the return is right, whenever its draft began.
- * The sum also covers a line without a product.
+ * from the sale. Told from what is on it, by the rule of the draft, not from the times: an invoice made after the return is right,
+ * whenever its draft began.
  */
-function invoiceHoldsReturned(
+const invoiceHoldsReturned = (
   sale: PosSaleRow,
   invoice: PosSaleInvoiceFact,
-  keptGross: Prisma.Decimal,
-): boolean {
-  if (!sale.lines.some((line) => line.posReturnLines.length > 0)) return false;
-  return (
-    lineOverKept(sale, invoice.lines) !== null ||
-    (invoice.grossAmount?.gt(keptGross) ?? false)
-  );
-}
+): boolean =>
+  sale.lines.some((line) => line.posReturnLines.length > 0) &&
+  (lineOverKept(sale, invoice.lines) !== null ||
+    returnedStillAsked(sale, invoice) !== null);
 
 /**
  * THE INVOICE HOLDS NO MORE GOODS THAN THE SALE (card 159ffef1): the source switches the movement off for EVERY line, so a product
@@ -221,7 +219,7 @@ export function posSaleDraftProblem(
   if (draft.documentType !== "INVOICE")
     return `A(z) ${sale.orderNumber} pénztári eladásból csak számla készíthető.`;
   const over = lineOverKept(sale, draft.lines);
-  if (!over) return null;
+  if (!over) return returnedStillAsked(sale, draft);
   const partlyReturned = sale.lines.some(
     (sold) =>
       sold.variant?.productId === over.productId &&
@@ -244,10 +242,6 @@ export function billingPosSaleOf(
     sale.totalGross.toString(),
   );
   const live = invoices.find((invoice) => !invoice.cancelled);
-  const keptGross = sale.lines.reduce(
-    (sum, line, index) => sum.plus(paid[index]!).minus(returnedOf(line).gross),
-    new Prisma.Decimal(0),
-  );
   return {
     saleId: sale.id,
     orderNumber: sale.orderNumber,
@@ -277,7 +271,7 @@ export function billingPosSaleOf(
       ? {
           id: live.id,
           number: live.number,
-          holdsReturned: invoiceHoldsReturned(sale, live, keptGross),
+          holdsReturned: invoiceHoldsReturned(sale, live),
         }
       : null,
     draft: live ? null : draft,

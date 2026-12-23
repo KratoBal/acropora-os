@@ -495,6 +495,7 @@ describe("BillingDocumentIssueService", () => {
     id: "doc-0",
     number: "E-ACR-5",
     cancelled: false,
+    currency: "HUF",
     grossAmount: null,
     lines: [],
   };

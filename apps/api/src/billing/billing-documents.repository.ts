@@ -652,6 +652,7 @@ export class BillingDocumentsRepository {
       select: {
         id: true,
         invoiceNumber: true,
+        currency: true,
         grossAmount: true,
         lines: {
           select: {
@@ -673,6 +674,7 @@ export class BillingDocumentsRepository {
     return rows.map((row) => ({
       id: row.id,
       number: row.invoiceNumber,
+      currency: row.currency,
       grossAmount: row.grossAmount,
       lines: row.lines,
       cancelled:

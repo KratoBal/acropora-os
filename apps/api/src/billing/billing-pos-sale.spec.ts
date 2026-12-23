@@ -65,6 +65,7 @@ const live: PosSaleInvoiceFact = {
   id: "inv-1",
   number: "E-1",
   cancelled: false,
+  currency: "HUF",
   grossAmount: null,
   lines: [],
 };
@@ -340,6 +341,41 @@ describe("the invoice after a till return", () => {
         /visszavették/,
       );
     });
+  });
+
+  // the same rule on what is already out: a typed line has no product to count by here either
+  it("an issued invoice with the returned typed line says so, one without it does not", () => {
+    const base = sale();
+    const row = sale({
+      lines: [
+        base.lines[0]!,
+        {
+          ...base.lines[1]!,
+          posReturnLines: [{ quantity: d("1"), gross: d("1800") }],
+        },
+      ],
+    });
+    const holds = (gross: string, names: string[]) =>
+      billingPosSaleOf(
+        row,
+        [
+          {
+            ...live,
+            grossAmount: d(gross),
+            lines: names.map((description) => ({
+              kind: "ITEM",
+              productId: null,
+              variantId: null,
+              description,
+              quantity: d("1"),
+            })),
+          },
+        ],
+        null,
+      ).invoice!.holdsReturned;
+    assert.equal(holds("1800", ["Tömlő"]), true);
+    assert.equal(holds("10800", ["Só és tömlő"]), true);
+    assert.equal(holds("9000", ["Só"]), false);
   });
 
   it("is not made when everything came back", () => {
