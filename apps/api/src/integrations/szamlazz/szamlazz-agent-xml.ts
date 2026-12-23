@@ -207,6 +207,16 @@ export function invoiceHeaderComment(
   return `${own}\n${ADVANCE_NO_PAYMENT_NOTE}`;
 }
 
+/**
+ * THE UNIT AS IT STANDS ON THE DOCUMENT (card 243c26b7). The document prints the count and the unit side by side, so a unit
+ * that starts with a number ("10 ml") runs into the count: 3 of them read "3 10 ml", which looks like 310 ml. Such a unit
+ * goes out as "× 10 ml". One place, the builder every invoice, final invoice, proforma and delivery note goes through; the
+ * stored unit and the stock do not change.
+ */
+export function documentUnit(unit: string): string {
+  return /^\s*\d/.test(unit) ? `× ${unit.trim()}` : unit;
+}
+
 export function buildSzamlazzAgentInvoiceXml(
   input: SzamlazzAgentInvoiceInput,
 ): string {
@@ -313,7 +323,7 @@ export function buildSzamlazzAgentInvoiceXml(
           ? ""
           : tag("azonosito", item.externalId)) +
         tag("mennyiseg", item.quantity) +
-        tag("mennyisegiEgyseg", item.unit) +
+        tag("mennyisegiEgyseg", documentUnit(item.unit)) +
         tag("nettoEgysegar", item.netUnitPrice) +
         tag("afakulcs", item.vatRatePercent) +
         tag("nettoErtek", item.netAmount) +
