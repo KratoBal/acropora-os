@@ -80,6 +80,8 @@ const CONTROLLERS = [
   "src/orders/webshop-orders/webshop-mail-outbox.controller.ts",
   "src/orders/webshop-orders/webshop-order-shortages.controller.ts",
   "src/orders/webshop-orders/webshop-parcel-status-health.controller.ts",
+  // The number of stuck webshop mails (acrobot 78759): inventory.view, unlike the list itself (settings.manage).
+  "src/orders/webshop-orders/webshop-mail-outbox-health.controller.ts",
   "src/suppliers/suppliers.controller.ts",
   // The digital loyalty card request (card e295215d): customers.manage.
   "src/loyalty-card/loyalty-card.controller.ts",
