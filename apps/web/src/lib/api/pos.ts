@@ -1,6 +1,7 @@
 import type {
   CreatePosInternalUseInput,
   CreatePosLoyaltyReversalInput,
+  CreatePosReturnInput,
   CreatePosSaleInput,
   PosCustomerLookup,
   PosInternalUseListResponse,
@@ -9,10 +10,12 @@ import type {
   PosLoyaltyReversalView,
   PosProductSearchResult,
   PosPaymentSummaryResponse,
+  PosReturnView,
   PosSaleDetail,
   PosSaleListResponse,
   PosSaleLoyaltyReversals,
   PosSaleResult,
+  PosSaleReturns,
 } from "@acropora/types";
 
 import { apiRequest } from "./client";
@@ -96,6 +99,24 @@ export const posApi = {
     return apiRequest<PosSaleDetail>(
       `/pos/sales/${encodeURIComponent(id)}`,
       token,
+    );
+  },
+  // a pénztári visszavétel (0beddccf): az eladás nem változik, a visszavétel külön rekord
+  saleReturns(token: string, id: string) {
+    return apiRequest<PosSaleReturns>(
+      `/pos/sales/${encodeURIComponent(id)}/returns`,
+      token,
+    );
+  },
+  returnSale(token: string, id: string, input: CreatePosReturnInput) {
+    return apiRequest<PosReturnView>(
+      `/pos/sales/${encodeURIComponent(id)}/returns`,
+      token,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
     );
   },
   // az eladás pontja és visszavonásai (d21d0594): csak a pont, a pénz és a készlet nem változik

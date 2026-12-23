@@ -491,7 +491,13 @@ describe("BillingDocumentIssueService", () => {
       },
     ],
   } as unknown as PosSaleRow;
-  const issuedBefore = { id: "doc-0", number: "E-ACR-5", cancelled: false };
+  const issuedBefore = {
+    id: "doc-0",
+    number: "E-ACR-5",
+    cancelled: false,
+    grossAmount: null,
+    lines: [],
+  };
 
   it("POS-SALE: goes out when the sale has no other live invoice, and another source never asks", async () => {
     const free = setup({

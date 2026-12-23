@@ -17,6 +17,7 @@ import {
   PilotCardHeader,
   type PilotBadgeVariant,
 } from "@/components/pilot/pilot-ui";
+import { newPosRequestKey } from "./pilot-pos-shared";
 
 /*
   A BOLTI ELADÁS PONTJÁNAK VISSZAVONÁSA (d21d0594, ac1ef733; acrobot 65293, az A változat). Tételenként (darabra), részlegesen is;
@@ -57,15 +58,6 @@ const REASON_LABEL: Record<string, string> = {
   WRITE_NO_APPROVAL: "a UNAS-írás jóváhagyás nélkül nem megy",
   ACCRUAL_DRY_RUN: "a jóváírás is csak próbafuttatás volt",
 };
-
-/** A kérés kulcsa: a szerver ebből tudja, hogy az ismétlés (egy elveszett válasz után) ugyanaz a visszavonás, nem egy második. */
-function newKey(): string {
-  const id =
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  return `storno-${id}`;
-}
 
 const left = (line: PosSaleLoyaltyReversals["lines"][number]): number =>
   Math.max(0, Number(line.quantity) - Number(line.reversedQuantity));
@@ -118,7 +110,7 @@ export function PilotPosSaleLoyaltyReversal({
   const submit = async () => {
     setBusy(true);
     setError(null);
-    keyRef.current ??= newKey();
+    keyRef.current ??= newPosRequestKey("storno");
     try {
       await posApi.reverseSaleLoyalty(token, sale.id, {
         key: keyRef.current,

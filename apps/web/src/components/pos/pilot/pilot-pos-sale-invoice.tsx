@@ -81,12 +81,22 @@ export function PilotPosSaleInvoice({
       (draft
         ? "Az eladás számlája vázlatban van, még nincs kiállítva."
         : "Ha a vevő utólag kér számlát, itt készítsd el. A készletet az eladás már levonta, ez a számla nem vonja le újra."));
+  const warning = invoice?.holdsReturned
+    ? "A számlán még rajta van, amit azóta visszavettek. Sztornózd a számlát, és ha maradt tétel a vevőnél, készíts innen újat."
+    : null;
 
   return (
     <PilotCard>
       <PilotCardHeader title="Számla" />
       <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-xs text-pilot-grey-700">{text}</p>
+        <div className="flex min-w-0 flex-col gap-2 text-xs">
+          <p className="text-pilot-grey-700">{text}</p>
+          {warning ? (
+            <p role="alert" className="font-semibold text-pilot-amber-700">
+              {warning}
+            </p>
+          ) : null}
+        </div>
         {action ? (
           <PilotButton
             variant={invoice ? "secondary" : "primary"}

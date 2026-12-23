@@ -37,7 +37,9 @@ export const customerOrderState = (order: CustomerOrderListItem): string =>
   order.channel === "UNAS" && order.businessStatus
     ? (BUSINESS_STATUS_LABELS[order.businessStatus] ?? order.businessStatus)
     : order.channel === "POS"
-      ? "Eladva"
+      ? order.returnedGross == null
+        ? "Eladva"
+        : `Eladva, visszavétel: ${formatMoney(order.returnedGross, order.currency)}`
       : order.status;
 
 /**

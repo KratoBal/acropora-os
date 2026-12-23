@@ -52,6 +52,9 @@ export interface PosSaleInvoiceFact {
   id: string;
   number: string | null;
   cancelled: boolean;
+  /** What it was made out for: a return since may have left more on it than the customer kept. */
+  grossAmount: Prisma.Decimal | null;
+  lines: PosSaleDraftFacts["lines"];
 }
 
 /** The draft as the rule reads it: the lines before saving and the stored lines both fit. */
@@ -94,18 +97,11 @@ export function posSaleRefusal(
   return null;
 }
 
-/**
- * THE INVOICE HOLDS NO MORE GOODS THAN THE SALE (card 159ffef1): the source switches the movement off for EVERY line, so a product
- * added in the editor would leave the shop without ever leaving the stock. Fewer goods, a changed text or price and a line without a
- * product are the person's decision. What was returned since is not on the sale any more (card 0beddccf). Only an invoice: the goods
- * are handed over and paid, there is nothing to ask an advance for.
- */
-export function posSaleDraftProblem(
+/** The first line with which the invoice holds more of a product than the customer kept; `null`: none. */
+function lineOverKept(
   sale: PosSaleRow,
-  draft: PosSaleDraftFacts,
-): string | null {
-  if (draft.documentType !== "INVOICE")
-    return `A(z) ${sale.orderNumber} pénztári eladásból csak számla készíthető.`;
+  lines: PosSaleDraftFacts["lines"],
+): (PosSaleDraftFacts["lines"][number] & { productId: string }) | null {
   const add = (
     map: Map<string, Prisma.Decimal>,
     key: string,
@@ -124,27 +120,17 @@ export function posSaleDraftProblem(
   }
   const byProduct = new Map<string, Prisma.Decimal>();
   const byVariant = new Map<string, Prisma.Decimal>();
-  for (const line of draft.lines) {
-    if (line.kind !== "ITEM" || !line.productId) continue;
-    add(byProduct, line.productId, line.quantity);
-    if (line.variantId) add(byVariant, line.variantId, line.quantity);
-    const over =
-      byProduct
-        .get(line.productId)!
-        .gt(soldByProduct.get(line.productId) ?? 0) ||
-      (Boolean(line.variantId) &&
-        byVariant
-          .get(line.variantId!)!
-          .gt(soldByVariant.get(line.variantId!) ?? 0));
-    const partlyReturned = sale.lines.some(
-      (sold) =>
-        sold.variant?.productId === line.productId &&
-        sold.posReturnLines.length > 0,
-    );
-    if (over && partlyReturned)
-      return `A(z) „${line.description}” tételből több van a számlán, mint amennyi a(z) ${sale.orderNumber} eladásból a vevőnél maradt: egy részét visszavették. Írd át a mennyiséget, vagy kezdj új számlát az eladás lapjáról.`;
-    if (over)
-      return `A(z) „${line.description}” tételből több van a számlán, mint amennyit a(z) ${sale.orderNumber} eladáson eladtak. Ez a számla nem von le készletet, mert az eladás már levonta: a többit külön számlázd.`;
+  for (const line of lines) {
+    const { productId, variantId } = line;
+    if (line.kind !== "ITEM" || !productId) continue;
+    add(byProduct, productId, line.quantity);
+    if (variantId) add(byVariant, variantId, line.quantity);
+    if (
+      byProduct.get(productId)!.gt(soldByProduct.get(productId) ?? 0) ||
+      (variantId !== null &&
+        byVariant.get(variantId)!.gt(soldByVariant.get(variantId) ?? 0))
+    )
+      return { ...line, productId };
   }
   return returnedOnDraftProblem(sale, draft);
 }
@@ -205,6 +191,47 @@ function returnedOnDraftProblem(
   return null;
 }
 
+/**
+ * THE INVOICE WENT OUT BEFORE THE RETURN: it still holds goods the customer brought back, so it has to be cancelled and made again
+ * from the sale. Told from what is on it, not from the times: an invoice made after the return is right, whenever its draft began.
+ * The sum also covers a line without a product.
+ */
+function invoiceHoldsReturned(
+  sale: PosSaleRow,
+  invoice: PosSaleInvoiceFact,
+  keptGross: Prisma.Decimal,
+): boolean {
+  if (!sale.lines.some((line) => line.posReturnLines.length > 0)) return false;
+  return (
+    lineOverKept(sale, invoice.lines) !== null ||
+    (invoice.grossAmount?.gt(keptGross) ?? false)
+  );
+}
+
+/**
+ * THE INVOICE HOLDS NO MORE GOODS THAN THE SALE (card 159ffef1): the source switches the movement off for EVERY line, so a product
+ * added in the editor would leave the shop without ever leaving the stock. Fewer goods, a changed text or price and a line without a
+ * product are the person's decision. What was returned since is not on the sale any more (card 0beddccf). Only an invoice: the goods
+ * are handed over and paid, there is nothing to ask an advance for.
+ */
+export function posSaleDraftProblem(
+  sale: PosSaleRow,
+  draft: PosSaleDraftFacts,
+): string | null {
+  if (draft.documentType !== "INVOICE")
+    return `A(z) ${sale.orderNumber} pénztári eladásból csak számla készíthető.`;
+  const over = lineOverKept(sale, draft.lines);
+  if (!over) return null;
+  const partlyReturned = sale.lines.some(
+    (sold) =>
+      sold.variant?.productId === over.productId &&
+      sold.posReturnLines.length > 0,
+  );
+  return partlyReturned
+    ? `A(z) „${over.description}” tételből több van a számlán, mint amennyi a(z) ${sale.orderNumber} eladásból a vevőnél maradt: egy részét visszavették. Írd át a mennyiséget, vagy kezdj új számlát az eladás lapjáról.`
+    : `A(z) „${over.description}” tételből több van a számlán, mint amennyit a(z) ${sale.orderNumber} eladáson eladtak. Ez a számla nem von le készletet, mert az eladás már levonta: a többit külön számlázd.`;
+}
+
 /** What the new invoice form starts from (`GET /billing/documents/pos-sale/:saleId`). */
 export function billingPosSaleOf(
   sale: PosSaleRow,
@@ -217,6 +244,10 @@ export function billingPosSaleOf(
     sale.totalGross.toString(),
   );
   const live = invoices.find((invoice) => !invoice.cancelled);
+  const keptGross = sale.lines.reduce(
+    (sum, line, index) => sum.plus(paid[index]!).minus(returnedOf(line).gross),
+    new Prisma.Decimal(0),
+  );
   return {
     saleId: sale.id,
     orderNumber: sale.orderNumber,
@@ -242,7 +273,13 @@ export function billingPosSaleOf(
         },
       ];
     }),
-    invoice: live ? { id: live.id, number: live.number } : null,
+    invoice: live
+      ? {
+          id: live.id,
+          number: live.number,
+          holdsReturned: invoiceHoldsReturned(sale, live, keptGross),
+        }
+      : null,
     draft: live ? null : draft,
     refusal: posSaleRefusal(sale, invoices),
   };

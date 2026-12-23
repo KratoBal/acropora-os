@@ -237,7 +237,9 @@ describe("copying an issued document into a new draft", () => {
     };
     const facts = (cancelled: boolean) => ({
       posSale: async () => sale,
-      posSaleInvoices: async () => [{ id: "inv-1", number: "E-1", cancelled }],
+      posSaleInvoices: async () => [
+        { id: "inv-1", number: "E-1", cancelled, grossAmount: null, lines: [] },
+      ],
     });
     const cancelled = setup({ "inv-1": original }, null, facts(true));
     await cancelled.service.copyFromIssued("inv-1", USER, NOW);

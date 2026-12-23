@@ -10,6 +10,7 @@ import {
   posSaleDraftProblem,
   posSaleRefusal,
   type PosSaleDraftFacts,
+  type PosSaleInvoiceFact,
   type PosSaleRow,
 } from "./billing-pos-sale.js";
 import type { BillingDocumentsRepository } from "./billing-documents.repository.js";
@@ -60,7 +61,13 @@ function sale(over: Partial<PosSaleRow> = {}): PosSaleRow {
   };
 }
 
-const live = { id: "inv-1", number: "E-1", cancelled: false };
+const live: PosSaleInvoiceFact = {
+  id: "inv-1",
+  number: "E-1",
+  cancelled: false,
+  grossAmount: null,
+  lines: [],
+};
 
 /**
  * THE INVOICE OF A TILL SALE (card 159ffef1): the source switches the stock movement off, so the server checks the sale. WHAT TURNS
@@ -161,7 +168,11 @@ describe("billingPosSaleOf", () => {
 
   it("names the live invoice, and then offers no draft", () => {
     const start = billingPosSaleOf(sale(), [live], { id: "draft-1" });
-    assert.deepEqual(start.invoice, { id: "inv-1", number: "E-1" });
+    assert.deepEqual(start.invoice, {
+      id: "inv-1",
+      number: "E-1",
+      holdsReturned: false,
+    });
     assert.equal(start.draft, null);
     assert.match(start.refusal!, /E-1/);
   });
@@ -337,6 +348,32 @@ describe("the invoice after a till return", () => {
       posSaleRefusal(back("2", "9000", "1"), [])!,
       /minden tételét visszavették/,
     );
+  });
+
+  it("an invoice from before the return says it still holds what came back; a right one, made any time, does not", () => {
+    const holds = (row: PosSaleRow, salt: string, gross: string | null) =>
+      billingPosSaleOf(
+        row,
+        [
+          {
+            ...live,
+            grossAmount: gross === null ? null : d(gross),
+            lines: draft("p-1", salt).lines,
+          },
+        ],
+        null,
+      ).invoice!.holdsReturned;
+    // paid: 9000 for two salts, 1800 for the hand-typed hose
+    assert.equal(holds(sale(), "2", "10800"), false);
+    // a dearer invoice of a sale nothing came back from is the person's own decision
+    assert.equal(holds(sale(), "2", "12000"), false);
+    assert.equal(holds(back("1", "4500"), "2", "10800"), true);
+    assert.equal(holds(back("1", "4500"), "1", "6300"), false);
+    assert.equal(holds(back("1", "4500"), "2", null), true);
+    // the hose has no product: only the money shows that it came back
+    const hoseBack = back("1", "4500", "1");
+    assert.equal(holds(hoseBack, "1", "6300"), true);
+    assert.equal(holds(hoseBack, "1", "4500"), false);
   });
 });
 

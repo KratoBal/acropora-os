@@ -69,6 +69,8 @@ export interface CustomerOrderListItem {
   status: string;
   businessStatus: string | null;
   totalGross: string;
+  /** Bolti eladásnál a visszavételekkor visszaadott pénz; `null`: semmit nem hoztak vissza. A `totalGross` az eladás összege marad. */
+  returnedGross: string | null;
   currency: string;
   /** A rendelés ideje (a UNAS rendelés kelte, különben a rögzítésé). */
   orderedAt: string;

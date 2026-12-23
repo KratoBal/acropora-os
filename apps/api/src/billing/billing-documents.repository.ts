@@ -652,6 +652,16 @@ export class BillingDocumentsRepository {
       select: {
         id: true,
         invoiceNumber: true,
+        grossAmount: true,
+        lines: {
+          select: {
+            kind: true,
+            productId: true,
+            variantId: true,
+            description: true,
+            quantity: true,
+          },
+        },
         correctionInvoices: {
           where: { documentType: "STORNO", status: "ISSUED" },
           select: { id: true },
@@ -663,6 +673,8 @@ export class BillingDocumentsRepository {
     return rows.map((row) => ({
       id: row.id,
       number: row.invoiceNumber,
+      grossAmount: row.grossAmount,
+      lines: row.lines,
       cancelled:
         row.correctionInvoices.length > 0 ||
         (row.invoiceNumber !== null && siteCancelled.has(row.invoiceNumber)),
