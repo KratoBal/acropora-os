@@ -404,6 +404,10 @@ export async function storedPriceStops(
  * A PRÓBÁLKOZÁS RÖGZÍTÉSE, a készlet mintájára. Sikernél a `lastSyncedAt` a kör
  * kezdete, és a kudarc-jel törlődik; kudarcnál a `lastSyncedAt` nem mozdul, a
  * `metadata.failedAt` és az ok kerül rá.
+ *
+ * ÜTKÖZÉSNÉL A KÜLSŐ AZONOSÍTÓ NÉLKÜL ÍRÓDIK FEL (barracuda, #3647): egy átkötött bolti termék régi ár-sora a valódi azonosítót
+ * még viselheti, és az `(system, entityType, externalId)` egyedi. Az eredmény a lényeg (ettől kerül le a kör jele, vagyis nem
+ * ismétlődik minden körben); ennek a sornak a külső azonosítóját semmi nem olvassa.
  */
 export async function recordPriceAttempt(
   db: PriceSyncDatabase,
@@ -420,26 +424,30 @@ export async function recordPriceAttempt(
         reason: input.failure.slice(0, 300),
       } satisfies Prisma.JsonObject)
     : null;
-  await db.externalReference.upsert({
-    where: {
-      system_entityType_entityId: {
+  const eredmeny = failure
+    ? { metadata: failure }
+    : { lastSyncedAt: input.startedAt, metadata: {} };
+  const write = (externalId: string | null) =>
+    db.externalReference.upsert({
+      where: {
+        system_entityType_entityId: {
+          ...MEDUSA_PRICE_REFERENCE,
+          entityId: input.productId,
+        },
+      },
+      create: {
         ...MEDUSA_PRICE_REFERENCE,
         entityId: input.productId,
+        externalId: externalId ?? `pending:${input.productId}`,
+        lastSyncedAt: failure ? null : input.startedAt,
+        metadata: failure ?? undefined,
       },
-    },
-    create: {
-      ...MEDUSA_PRICE_REFERENCE,
-      entityId: input.productId,
-      externalId: input.medusaProductId,
-      lastSyncedAt: failure ? null : input.startedAt,
-      metadata: failure ?? undefined,
-    },
-    update: failure
-      ? { externalId: input.medusaProductId, metadata: failure }
-      : {
-          externalId: input.medusaProductId,
-          lastSyncedAt: input.startedAt,
-          metadata: {},
-        },
-  });
+      update: externalId ? { externalId, ...eredmeny } : eredmeny,
+    });
+  try {
+    await write(input.medusaProductId);
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code !== "P2002") throw error;
+    await write(null);
+  }
 }

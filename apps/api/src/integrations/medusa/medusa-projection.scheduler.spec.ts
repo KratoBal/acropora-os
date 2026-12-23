@@ -4398,3 +4398,136 @@ describe("az inaktivált termék nem várja ki a teli sort (kártya 90195257)", 
     );
   });
 });
+
+/*
+  A RÖGZÍTÉS HIBÁJA NEM ÁLLANDÓSULHAT (barracuda, #3647). Az `ExternalReference`-nek KÉT egyedi kulcsa van; egy átkötött bolti termék
+  régi ár-sora a valódi bolti azonosítót még viseli, és az új termék eredményének írása azon P2002-vel elakad. A jel miatt ez nem egyszeri
+  hiba: a fent maradt jel várakozás nélkül újrapróbál, tehát minden kör ERROR lett volna, és a ciklusban utána állók ára is újra kiment.
+  A dupla mindkét kulcsot tartja: nélküle a teszt nem tudna elbukni.
+*/
+describe("MedusaProjectionScheduler, az ár eredményének rögzítése (kártya 90195257)", () => {
+  type Sor = {
+    entityId: string;
+    externalId: string;
+    lastSyncedAt: Date | null;
+    metadata: unknown;
+  };
+  function arTabla(kezdo: Sor[], dob?: (entityId: string) => boolean) {
+    const sorok = new Map(kezdo.map((s) => [s.entityId, { ...s }]));
+    const upsert = async (args: unknown) => {
+      const a = args as {
+        where: { system_entityType_entityId: { entityId: string } };
+        create: Sor;
+        update: Partial<Sor>;
+      };
+      const id = a.where.system_entityType_entityId.entityId;
+      const elozo = sorok.get(id);
+      const uj = elozo
+        ? { ...elozo, ...a.update }
+        : { ...a.create, entityId: id };
+      if (
+        dob?.(id) &&
+        (uj.metadata as { pending?: boolean } | undefined)?.pending !== true
+      )
+        throw Object.assign(new Error("kapcsolat megszakadt"), {
+          code: "P1017",
+        });
+      if (
+        [...sorok.values()].some(
+          (s) => s.entityId !== id && s.externalId === uj.externalId,
+        )
+      )
+        throw Object.assign(new Error("Unique constraint failed"), {
+          code: "P2002",
+        });
+      sorok.set(id, uj);
+      return {};
+    };
+    return { sorok, upsert };
+  }
+  function kor(
+    tabla: ReturnType<typeof arTabla>,
+    esedekes: boolean,
+    most: Date,
+    arHiba?: string,
+  ) {
+    const idk = ["uj", "prod-a", "prod-b"];
+    const { db } = adatbazis(
+      idk.map((id) => termek({ id })),
+      esedekes
+        ? []
+        : idk.map((entityId) => ({
+            entityId,
+            lastSyncedAt: new Date(MOST.getTime() + 1_000),
+          })),
+      [
+        { entityId: "uj", externalId: "prod_m1" },
+        { entityId: "prod-a", externalId: "prod_ma" },
+        { entityId: "prod-b", externalId: "prod_mb" },
+      ] as never,
+    );
+    db.externalReference.upsert = tabla.upsert as never;
+    const eredeti = db.externalReference.findMany;
+    db.externalReference.findMany = (async (args: never) =>
+      (args as { where: { entityType?: string } }).where.entityType ===
+      "ProductPrice"
+        ? [...tabla.sorok.values()]
+        : eredeti(args)) as never;
+    const ar = arFuttato();
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: futtato().run,
+      runPricing: arHiba
+        ? async (ids, out) => {
+            ar.kapott.push(ids);
+            out.failed?.(arHiba, "SKU: medusa-write-failed");
+            return 1;
+          }
+        : ar.run,
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+      now: () => most,
+    });
+    return { scheduler, ar };
+  }
+  const fentMaradtJel = (tabla: ReturnType<typeof arTabla>) =>
+    [...tabla.sorok.values()]
+      .filter((s) => (s.metadata as { pending?: boolean })?.pending === true)
+      .map((s) => s.entityId);
+  const regiSor: Sor = {
+    entityId: "regi-termek",
+    externalId: "prod_m1",
+    lastSyncedAt: REGEN,
+    metadata: {},
+  };
+
+  it("átkötött termék régi ár-sora mellett sem marad fent jel, és a második kör nem ismétel", async () => {
+    const tabla = arTabla([regiSor]);
+    const elso = kor(tabla, true, MOST);
+    assert.equal(await elso.scheduler.runOnce(), "APPLIED");
+    assert.deepEqual(fentMaradtJel(tabla), []);
+    assert.equal(
+      tabla.sorok.get("uj")!.lastSyncedAt?.getTime(),
+      MOST.getTime(),
+    );
+    const masodik = kor(tabla, false, new Date(MOST.getTime() + 60 * 60_000));
+    assert.equal(await masodik.scheduler.runOnce(), "SKIPPED");
+    assert.deepEqual(masodik.ar.kapott, []);
+  });
+
+  it("egy termék rögzítési hibája nem viszi el a többiét: a mögötte álló valódi ár-hibája felíródik, a kör FAILED", async () => {
+    const tabla = arTabla([], (id) => id === "uj");
+    const { scheduler } = kor(tabla, true, MOST, "prod-b");
+    assert.equal(await scheduler.runOnce(), "FAILED");
+    assert.equal(
+      tabla.sorok.get("prod-a")!.lastSyncedAt?.getTime(),
+      MOST.getTime(),
+    );
+    assert.equal(
+      (tabla.sorok.get("prod-b")!.metadata as { reason: string }).reason,
+      "SKU: medusa-write-failed",
+    );
+    // akié nem írható fel, annak a jele marad, a következő kör viszi
+    assert.deepEqual(fentMaradtJel(tabla), ["uj"]);
+  });
+});

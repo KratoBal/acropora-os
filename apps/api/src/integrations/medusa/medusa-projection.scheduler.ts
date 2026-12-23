@@ -350,7 +350,7 @@ export type ProjectionRoundSnapshot = {
    * ujraproban ugyanazzal bukna; ha a termek visszater, a termek-vetites esedekesse teszi, es az ara azzal megy ki.
    */
   priceRetryDropped: number | null;
-  /** árazható termék, aminek az árát egy felbeszakadt kör nem vitte ki, és ez a kör veszi fel (kártya 90195257) */
+  /** hány árazható termék árát nem vitte ki egy felbeszakadt kör (a keretre vágás ELŐTTI szám; kártya 90195257) */
   priceUnsent: number | null;
   /**
    * az ar-futas kudarcai okfajtankent (550b80d1): a stage naploja a flottanak nem olvashato, a tarolt ok pedig csak az
@@ -1148,13 +1148,26 @@ export class MedusaProjectionScheduler
       for (const id of arazhato)
         kudarc.set(id, [`az ar-futas elbukott (kod ${arKod})`]);
     if (arazhato.length) allapot.priceFailures = priceFailureCounts(kudarc);
+    // termékenként: egy eredmény, ami nem írható fel, ne vigye el a mögötte állókét. Az övén a kör jele marad, a következő kör viszi.
+    let rogzitetlen = 0;
     for (const id of arazhato)
-      await recordPriceAttempt(this.db as unknown as PriceSyncDatabase, {
-        productId: id,
-        medusaProductId: kotesek.get(id)!,
-        startedAt: kezdet,
-        failure: kudarc.get(id)?.join("; ") ?? null,
-      });
+      try {
+        await recordPriceAttempt(this.db as unknown as PriceSyncDatabase, {
+          productId: id,
+          medusaProductId: kotesek.get(id)!,
+          startedAt: kezdet,
+          failure: kudarc.get(id)?.join("; ") ?? null,
+        });
+      } catch (error) {
+        rogzitetlen += 1;
+        // csak a hiba fajtája: az üzenete termék-adatot hordozhat
+        const fajta =
+          (error as { code?: string }).code ??
+          (error instanceof Error ? error.name : "UNKNOWN");
+        this.naplo.error(
+          `Medusa price projection: egy ar eredmenye nem irhato fel (${fajta})`,
+        );
+      }
     /*
       AZ ÁR-FÉL CSAK FUTÁSI HIBÁVAL BUKTATJA A KÖRT (t-20261117-vetito-ar-megallas). Az `arKod` nem nulla, ha BÁRMELY termék megállt,
       az emberi adat-állapotok (`price-not-whole-forint`, `own-price-missing`, ...) viszont nem futási hibák: a nyers kód a
@@ -1165,7 +1178,7 @@ export class MedusaProjectionScheduler
       [...kudarc.values()].some((okok) =>
         okok.some((ok) => priceFailureIsRunFailure(priceFailureKind(ok))),
       );
-    return kod === 0 && !arFutasiHiba ? "APPLIED" : "FAILED";
+    return kod === 0 && !arFutasiHiba && !rogzitetlen ? "APPLIED" : "FAILED";
   }
 
   /**
