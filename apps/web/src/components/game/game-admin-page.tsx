@@ -17,6 +17,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
+import { GameStudioKeys } from "@/components/game/game-studio-keys";
 import {
   PilotBadge,
   PilotButton,
@@ -915,6 +916,10 @@ export function GameAdminPage() {
   const canManage = Boolean(
     session && hasPermission(session.user, PERMISSIONS.GAME_MANAGE),
   );
+  // the studio's key routes ask `users.manage`, not the game's rights
+  const canKeys = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.USERS_MANAGE),
+  );
   const [questions, setQuestions] = useState<GameQuestionView[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -1043,6 +1048,7 @@ export function GameAdminPage() {
       {questions ? (
         <Draws token={token} questions={questions} canManage={canManage} />
       ) : null}
+      {canKeys ? <GameStudioKeys token={token} /> : null}
       {canManage ? (
         <QuestionForm token={token} onDone={() => void load()} />
       ) : null}
