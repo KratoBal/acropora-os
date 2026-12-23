@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+
+import { prisma } from "@acropora/database";
+
+import { integrationDatabaseGate } from "../../common/integration-database.js";
+import { nincsMaradek } from "../../common/takaritas-leltar.js";
+import { AiProductSearchRepository } from "./ai-product-search.repository.js";
+import { writeSearchDocument } from "./ai-product-search.writer.js";
+
+/*
+  A QUESTION TYPED AS A SENTENCE, ON THE REAL INDEX (card 9a183cf4): the dictionary and the index's own word splitting live in the
+  database, so no pretended one can tell what is found. WHAT TURNS IT RED: a product not found by its own name or by a plain question; a
+  hit for a question that has none. That the second step never touches what the first one found is in the repository's own spec.
+*/
+const gate = integrationDatabaseGate(process.env);
+const PREFIX = "ai-search-questions-";
+
+const PRODUCTS = [
+  { name: "Acropora szárazkő (élőkőből) akváriumi szirtépítéshez /kg" },
+  {
+    name: "Tunze Aquawind 7028.900 - akváriumhűtő",
+    description: "Szállítás előtt egyeztetünk.",
+  },
+  { name: "Mag-Float extra large mágnes 20-30mm üveghez" },
+  { name: "Schego WS3 légpumpa - 350l/h" },
+  { name: "Hanna HI780-25 pH reagens koloriméterhez 100 mérés" },
+  { name: "Aquaforest Stone Fix - kőragasztó KIMÉRT /100g" },
+  { name: "Maxspect Gyre XF330/XF330V2/CE mágnes tengely" },
+  { name: "Microbe-Lift Phos-Out 4 granulált foszfátmegkötő /100ml kimért" },
+  { name: "Red Sea Salt - tengeri só dobozos 20 kg" },
+  // near misses of the questions below: each holds all but one of the asked words
+  {
+    name: "Red Sea szűrőzsák",
+    description: "250 literes tengeri akvárium vize mellé.",
+  },
+  { name: "Tubastrea korall", description: "Érkezés után pihentetjük." },
+  { name: "Maxspect Jump LED 93W LED lámpa" },
+  { name: "Aqua Medic Ocean Runner 6500 pumpa" },
+] as const;
+
+describe(
+  "AI product search: a question as a sentence",
+  {
+    skip: gate.mode === "skip",
+  },
+  () => {
+    const idOf = (index: number) => `${PREFIX}${index}`;
+    const own = { startsWith: PREFIX };
+
+    before(async () => {
+      if (gate.mode === "refuse") throw new Error(gate.reason);
+      await removeLeftovers();
+      for (const [index, product] of PRODUCTS.entries()) {
+        await prisma.product.create({
+          data: { id: idOf(index), catalogAuthority: "ACROPORA", ...product },
+        });
+        assert.ok(await writeSearchDocument(prisma, idOf(index)));
+      }
+    });
+
+    after(removeLeftovers);
+
+    async function removeLeftovers() {
+      await prisma.aiProductSearchDocument.deleteMany({
+        where: { productId: own },
+      });
+      await prisma.product.deleteMany({ where: { id: own } });
+      nincsMaradek([
+        {
+          nev: "AiProductSearchDocument",
+          darab: await prisma.aiProductSearchDocument.count({
+            where: { productId: own },
+          }),
+        },
+        {
+          nev: "Product",
+          darab: await prisma.product.count({ where: { id: own } }),
+        },
+      ]);
+    }
+
+    /** The names of this test's products among the hits; another test's rows are not ours to judge. */
+    async function found(query: string): Promise<string[]> {
+      const { rows } = await new AiProductSearchRepository().search(query, 10);
+      return rows
+        .filter((row) => row.id.startsWith(PREFIX))
+        .map((row) => row.name);
+    }
+
+    it("every product by its own full name, with the hyphens, dots and slashes in it", async () => {
+      for (const { name } of PRODUCTS)
+        assert.ok((await found(name)).includes(name), name);
+    });
+
+    it("the asked product, and only that", async () => {
+      for (const [question, index] of [
+        ["Mennyibe kerül az Acropora szárazkő?", 0],
+        ["Szia! Van raktáron Tunze Aquawind 7028.900?", 1],
+        ["Mennyi az ára a Mag-Float mágnesnek?", 2],
+        ["Szeretnék venni Schego légpumpát, van most?", 3],
+        ["Kapható nálatok a Hanna HI780-25?", 4],
+        ["Red Sea só 20 kg mennyibe kerül?", 8],
+      ] as const)
+        assert.deepEqual(
+          await found(question),
+          [PRODUCTS[index].name],
+          question,
+        );
+    });
+
+    it("nothing for what we do not have, and for a question that is not about a product", async () => {
+      for (const question of [
+        "Van raktáron nálatok Red Sea Reefer 250 akvárium?",
+        "Van raktáron macskaalom?",
+        "Hány fokos legyen a tengeri akvárium vize?",
+        "Mikor érkezik meg a rendelésem?",
+        "Mennyibe kerül a szállítás?",
+        "Van raktáron?",
+        "Hány fok volt ma Budapesten?",
+        "Mennyibe kerül az Aqua Medic Ocean Runner 9500 pumpa?",
+        "Melyik a jobb választás, a T5 vagy a LED?",
+      ])
+        assert.deepEqual(await found(question), [], question);
+    });
+  },
+);

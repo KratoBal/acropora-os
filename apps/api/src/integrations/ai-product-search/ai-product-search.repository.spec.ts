@@ -64,3 +64,54 @@ describe("AiProductSearchRepository: the own stock it reads", () => {
     });
   });
 });
+
+/*
+  TWO STEPS (card 9a183cf4). WHAT TURNS IT RED: the second step also asked when the first one found something (today's answers would
+  change), or asked with nothing left to ask for.
+*/
+describe("AiProductSearchRepository: the second step", () => {
+  async function asked(query: string, firstFinds: boolean) {
+    const totals: string[][] = [];
+    const repository = new AiProductSearchRepository();
+    Object.defineProperty(repository, "database", {
+      value: {
+        $queryRaw: async (
+          parts: TemplateStringsArray,
+          ...values: unknown[]
+        ) => {
+          const counts = parts.join("").includes("count(*)");
+          if (counts) totals.push((values[0] as { values: string[] }).values);
+          const hit = firstFinds && totals.length <= 1;
+          if (counts) return [{ total: hit ? 1n : 0n }];
+          return hit ? [{ productId: "product-1", score: 1 }] : [];
+        },
+        warehouse: { findFirst: async () => null },
+        product: { findMany: async () => [] },
+        attributeDefinition: { findMany: async () => [] },
+      },
+    });
+    const { totalMatched } = await repository.search(query, 5);
+    return { totals, totalMatched };
+  }
+
+  it("is not asked when every word was found together", async () => {
+    assert.deepEqual(await asked("Van Mag-Float?", true), {
+      totals: [["Van:* & MagFloat:*"]],
+      totalMatched: 1,
+    });
+  });
+
+  it("asks without the asking words, in the index's own pieces, when nothing was", async () => {
+    assert.deepEqual((await asked("Van Mag-Float?", false)).totals, [
+      ["Van:* & MagFloat:*"],
+      ["Mag-Float", "Mag:* & Float:*"],
+    ]);
+  });
+
+  it("is not asked when only asking words were typed", async () => {
+    assert.deepEqual(await asked("Van raktáron?", false), {
+      totals: [["Van:* & raktáron:*"]],
+      totalMatched: 0,
+    });
+  });
+});
