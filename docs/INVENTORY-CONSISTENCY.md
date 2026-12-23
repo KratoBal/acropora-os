@@ -601,6 +601,10 @@ sorrend szerint) van összevetve, a többi variáns `unasOnHand=null`,
 ÖSSZES raktárban lévő `onHand`-jét összegzi (nem csak az adott sor
 raktáráét), mert a UNAS is csak egyetlen, raktár-agnosztikus számot ismer.
 
+A rendelés-szinkron végén futó összevetés (`findStockDiscrepancies`) az
+átvett (Acropora-gazdájú) terméket kihagyja: a UNAS-száma befagyott, róla
+készlet már nem megy a régi boltba.
+
 ### Outbox-diagnosztika (`OutboxDiagnosis`)
 
 Minden (variantId, warehouseId) párra: `latestStatus`, `hasPendingCorrection`

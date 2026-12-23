@@ -2066,6 +2066,9 @@ export class UnasOrderSyncRepository extends Repository {
   async findStockDiscrepancies(): Promise<StockReconciliationReport> {
     const products = await this.syncDatabase.product.findMany({
       where: {
+        // a taken-over product's UNAS number is frozen (no stock goes there any more): comparing it would report every
+        // sale and receipt as a mismatch. `null` is listed because `not: "ACROPORA"` would drop it.
+        OR: [{ catalogAuthority: null }, { catalogAuthority: "UNAS" }],
         unasSnapshot: {
           reportedStock: { not: null },
           isPackageProduct: false,

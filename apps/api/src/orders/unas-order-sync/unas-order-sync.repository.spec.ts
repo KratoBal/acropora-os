@@ -124,6 +124,8 @@ class FakeDb implements UnasOrderSyncDatabase {
   products: Array<{
     id: string;
     name: string;
+    /** missing = as a product without a master (`null`) */
+    catalogAuthority?: "UNAS" | "ACROPORA" | null;
     unasSnapshot: {
       reportedStock: Prisma.Decimal | null;
       reportedStockSyncedAt: Date | null;
@@ -522,7 +524,20 @@ class FakeDb implements UnasOrderSyncDatabase {
   };
 
   product = {
-    findMany: async () => this.products,
+    // only the master filter of the where is applied: that is what a test here can turn red
+    findMany: async (args?: unknown) => {
+      const any = (
+        args as { where?: { OR?: { catalogAuthority: string | null }[] } }
+      )?.where?.OR;
+      return any
+        ? this.products.filter((product) =>
+            any.some(
+              (arm) =>
+                arm.catalogAuthority === (product.catalogAuthority ?? null),
+            ),
+          )
+        : this.products;
+    },
   };
 
   /// Typed, not `any`: `this` is what reaches the movement-writer helpers, so
@@ -3102,6 +3117,43 @@ describe("UnasOrderSyncRepository.findStockDiscrepancies", () => {
       if (before === undefined) delete process.env[name];
       else process.env[name] = before;
     }
+  });
+
+  // MI PIROSÍT: ha egy átvett termék a régi bolt befagyott számához mérve eltérésnek látszana; ha a gazda nélküli vagy a
+  // UNAS-gazdájú termék kimaradna.
+  it("leaves a taken-over product out of the comparison with the old shop", async () => {
+    const db = new FakeDb();
+    for (const [n, catalogAuthority] of [
+      ["1", "UNAS"],
+      ["2", "ACROPORA"],
+      ["3", null],
+    ] as const) {
+      db.products.push({
+        id: `p${n}`,
+        name: `Product ${n}`,
+        catalogAuthority,
+        unasSnapshot: {
+          reportedStock: new Prisma.Decimal(5),
+          reportedStockSyncedAt: new Date(),
+          isPackageProduct: false,
+        },
+        variants: [{ id: `variant-${n}`, sku: `sku_${n}` }],
+      });
+      db.stockItems.push({
+        id: `s${n}`,
+        variantId: `variant-${n}`,
+        warehouseId: "wh-1",
+        onHand: new Prisma.Decimal(8),
+      });
+    }
+
+    const report = await repositoryWith(db).findStockDiscrepancies();
+
+    assert.equal(report.checkedCount, 2);
+    assert.deepEqual(
+      report.mismatches.map((row) => row.sku),
+      ["sku_1", "sku_3"],
+    );
   });
 
   it("skips products that have never had a StockItem row instead of treating them as zero stock", async () => {
