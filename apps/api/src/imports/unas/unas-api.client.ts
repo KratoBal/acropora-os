@@ -15,6 +15,7 @@ import {
   isWritableUnasPoints,
   parseUnasPoints,
 } from "./unas-points-amount.js";
+import { unasWriteBlock } from "./unas-write-switch.js";
 
 const DEFAULT_API_BASE_URL = "https://api.unas.eu/shop";
 const MAX_XML_BYTES = 10 * 1024 * 1024;
@@ -115,7 +116,8 @@ export type UnasApiErrorCode =
   | "XML_FORBIDDEN"
   | "RESPONSE_SHAPE_INVALID"
   | "FIELD_FORMAT_INVALID"
-  | "REQUEST_INVALID";
+  | "REQUEST_INVALID"
+  | "WRITE_DISABLED";
 
 export class UnasApiError extends BadGatewayException {
   constructor(readonly code: UnasApiErrorCode) {
@@ -1435,6 +1437,7 @@ export class UnasApiClient {
     request: { externalId: string; balance: number; approval: string },
   ): Promise<{ externalId: string | null }> {
     if (!request.approval.trim()) throw new UnasApiError("REQUEST_INVALID");
+    this.assertWritable();
     this.logger.log(
       `UNAS setCustomer PointsAccount: vevő ${request.externalId} -> ${formatUnasPoints(request.balance)} (${request.approval.slice(0, 200)})`,
     );
@@ -1450,12 +1453,18 @@ export class UnasApiClient {
     token: string,
     request: UnasSetStockRequest,
   ): Promise<UnasSetStockResult> {
+    this.assertWritable();
     const response = await this.post(
       "setStock",
       buildUnasSetStockXml(request),
       token,
     );
     return parseUnasSetStockResponse(response);
+  }
+
+  /** The last gate before a UNAS write leaves this process (`unas-write-switch.ts`). */
+  private assertWritable(): void {
+    if (unasWriteBlock()) throw new UnasApiError("WRITE_DISABLED");
   }
 
   private async post(endpoint: string, body: string, token?: string) {
