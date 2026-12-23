@@ -1594,6 +1594,9 @@ model Product {
   sourceRelations            ProductRelation[]                  @relation("ProductRelationSource")
   targetRelations            ProductRelation[]                  @relation("ProductRelationTarget")
   unasSnapshot               UnasProductSnapshot?
+  /// A package has no stock of its own: its components move (card 808dbbbe). UNAS-mastered: written by the UNAS sync from the mirror; Acropora-mastered: edited in the OS.
+  isPackage                  Boolean                  @default(false)
+  packageComponents          ProductPackageComponent[] @relation("PackageProductComponents")
   priceHistory               ProductPriceHistory[]
   aiSearchDocument           AiProductSearchDocument?
   datasheet                  ProductDatasheet?
@@ -1732,6 +1735,7 @@ model ProductVariant {
   supplierPriceMatches       SupplierPriceMatch[]
   supplierPriceSuggestions   SupplierPriceSuggestion[]
   stockItems                 StockItem[]
+  usedInPackages             ProductPackageComponent[]
   movementLines              StockMovementLine[]
   salesOrderLines            SalesOrderLine[]
   invoiceLines               InvoiceLine[]
@@ -2760,6 +2764,24 @@ model UnasProductSnapshot {
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
   @@index([isPackageProduct])
+}
+
+/// What one sale of a package takes from stock (card 808dbbbe). A package marked `Product.isPackage` with no rows is unresolvable: nothing moves.
+model ProductPackageComponent {
+  id                 String   @id @default(cuid())
+  packageProductId   String
+  componentVariantId String
+  quantity           Decimal  @db.Decimal(19, 6)
+  /// The order of the rows as the source listed them; the shop shows the components in this order.
+  position           Int
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  packageProduct   Product        @relation("PackageProductComponents", fields: [packageProductId], references: [id], onDelete: Cascade)
+  componentVariant ProductVariant @relation(fields: [componentVariantId], references: [id], onDelete: Restrict)
+
+  @@unique([packageProductId, componentVariantId])
+  @@index([componentVariantId])
 }
 
 /// Acropora-owned static operational settings for a sellable/stockable variant.
