@@ -4530,4 +4530,9 @@ describe("MedusaProjectionScheduler, az ár eredményének rögzítése (kártya
     // akié nem írható fel, annak a jele marad, a következő kör viszi
     assert.deepEqual(fentMaradtJel(tabla), ["uj"]);
   });
+
+  it("ha csak a felírás bukik, a kör akkor is FAILED, nem néma siker", async () => {
+    const tabla = arTabla([], (id) => id === "uj");
+    assert.equal(await kor(tabla, true, MOST).scheduler.runOnce(), "FAILED");
+  });
 });
