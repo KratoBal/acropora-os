@@ -8,6 +8,8 @@ import {
   Alert,
   PilotButton,
   PilotDialog,
+  PilotFormField,
+  PilotInput,
   PilotSection,
   Skeleton,
 } from "@acropora/ui";
@@ -293,27 +295,29 @@ export function ProductStockCorrectionCard({
                 {variant.unit}
               </p>
             </div>
-            <label className="block text-sm text-pilot-grey-700">
-              Új készlet ({variant.unit})
-              <input
+            <PilotFormField
+              label={`Új készlet (${variant.unit})`}
+              htmlFor="stock-correction-value"
+            >
+              <PilotInput
+                id="stock-correction-value"
                 value={value}
-                onChange={(event) => setValue(event.target.value)}
+                onChange={setValue}
                 inputMode="decimal"
                 autoFocus
-                className="mt-1 block w-full rounded-lg border border-pilot-grey-200 px-3 py-2 text-sm"
               />
-            </label>
-            <label className="block text-sm text-pilot-grey-700">
-              Indoklás
+            </PilotFormField>
+            <PilotFormField label="Indoklás" htmlFor="stock-correction-reason">
               <textarea
+                id="stock-correction-reason"
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
                 maxLength={500}
                 rows={3}
                 placeholder="Például: visszahozott termék, leltárhiba"
-                className="mt-1 block w-full rounded-lg border border-pilot-grey-200 px-3 py-2 text-sm"
+                className="w-full rounded-lg border border-pilot-grey-500 bg-white px-3 py-2 text-sm text-pilot-grey-900 placeholder:text-pilot-grey-600 focus:border-pilot-aqua-600 focus:outline-none"
               />
-            </label>
+            </PilotFormField>
             {error ? <Alert variant="danger" title={error} /> : null}
             <div className="flex justify-end gap-2">
               <PilotButton
