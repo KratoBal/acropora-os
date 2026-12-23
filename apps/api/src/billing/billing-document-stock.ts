@@ -80,6 +80,12 @@ export interface StockPlan {
   outcomes: Map<string, BillingLineStockOutcome>;
   /** Változatonként összevonva, negatív előjellel. */
   movement: PlannedMovementLine[];
+  /**
+   * The lines of a package whose parts are all without stock (their outcome is `NOT_STOCKED`): the package resolved, there is
+   * simply nothing to move. Not the same as a line that could not be booked, so the webshop side says nothing about it and
+   * releases its reservation like a moved one.
+   */
+  nothingToMove: Set<string>;
 }
 
 export function planInvoiceStock(input: {
@@ -91,6 +97,7 @@ export function planInvoiceStock(input: {
 }): StockPlan {
   const outcomes = new Map<string, BillingLineStockOutcome>();
   const byVariant = new Map<string, PlannedMovementLine>();
+  const nothingToMove = new Set<string>();
   const add = (variant: StockVariant, delta: Prisma.Decimal, sync: boolean) => {
     const existing = byVariant.get(variant.id);
     if (existing) existing.quantityDelta = existing.quantityDelta.plus(delta);
@@ -159,6 +166,7 @@ export function planInvoiceStock(input: {
       for (const part of stock.parts)
         add(part.variant, sold.times(part.quantityPerSale), part.syncToUnas);
       outcomes.set(line.id, stock.parts.length ? "MOVED" : "NOT_STOCKED");
+      if (!stock.parts.length) nothingToMove.add(line.id);
       continue;
     }
 
@@ -174,6 +182,7 @@ export function planInvoiceStock(input: {
 
   return {
     outcomes,
+    nothingToMove,
     movement: [...byVariant.values()].filter(
       (line) => !line.quantityDelta.isZero(),
     ),

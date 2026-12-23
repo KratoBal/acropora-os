@@ -32,6 +32,8 @@ function setup(
   } = {},
 ) {
   const events: string[] = [];
+  /** What the goods read was told about the packages with nothing to move. */
+  const nothingToMoveAsked: (readonly string[] | undefined)[] = [];
   const facts: WebshopInvoiceFacts | null =
     options.facts === null
       ? null
@@ -40,6 +42,7 @@ function setup(
           orderId: "order_1",
           userId: "user_1",
           storno: null,
+          nothingToMoveLineIds: ["line_empty_package"],
           productIds: ["p2", "p1"],
           ...options.facts,
         };
@@ -62,11 +65,15 @@ function setup(
         ? { ...facts, storno: { id: "st_1", invoiceNumber: "ST-1" } }
         : facts;
     },
-    goods: async () =>
-      options.goods ?? [
-        { sku: "a", quantity: 2, moved: true },
-        { sku: "b", quantity: 1, moved: false },
-      ],
+    goods: async (_id: string, nothingToMove?: readonly string[]) => {
+      nothingToMoveAsked.push(nothingToMove);
+      return (
+        options.goods ?? [
+          { sku: "a", quantity: 2, moved: true },
+          { sku: "b", quantity: 1, moved: false },
+        ]
+      );
+    },
     marks: async () => ({ settled: options.settled ?? false, restored: false }),
     mark: async (_id: string, _user: string, mark: string, meta: unknown) => {
       events.push(`mark ${mark} ${JSON.stringify(meta)}`);
@@ -106,7 +113,7 @@ function setup(
     () => client,
     options.env ?? ON,
   );
-  return { service, events };
+  return { service, events, nothingToMoveAsked };
 }
 
 const SETTLE_A =
@@ -126,6 +133,14 @@ describe("WebshopInvoiceStockService: the issued invoice", () => {
       "touch p2,p1",
       "unlock",
     ]);
+  });
+
+  it("the settlement asks for the goods with the packages that have nothing to move", async () => {
+    const { service, nothingToMoveAsked } = setup();
+
+    await service.postIssuedInvoice("inv_1", "user_1");
+
+    assert.deepEqual(nothingToMoveAsked, [["line_empty_package"]]);
   });
 
   it("switched off, or another document, is the plain booking", async () => {

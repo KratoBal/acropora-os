@@ -157,9 +157,9 @@ export class WebshopInvoiceStockService {
   }
 
   private async settle(facts: WebshopInvoiceFacts, actorUserId: string) {
-    const moved = (await this.repository.goods(facts.id)).filter(
-      (line) => line.moved,
-    );
+    const moved = (
+      await this.repository.goods(facts.id, facts.nothingToMoveLineIds)
+    ).filter((line) => line.moved);
     const { lines, unplaced } = await this.lines(facts, moved);
     const status = lines.length
       ? (

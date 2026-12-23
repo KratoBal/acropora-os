@@ -15,7 +15,20 @@ const database = {
       [
         { id: "v1", sku: "PLAIN", productId: "p1", unit: "db" },
         { id: "v2", sku: "PACK", productId: "p2", unit: "db" },
-        { id: "v3", sku: "TEST", productId: "p3", unit: "db" },
+        {
+          id: "v3",
+          sku: "TEST",
+          productId: "p3",
+          unit: "db",
+          // the same row serves as a package part
+          product: {
+            catalogAuthority: "ACROPORA",
+            stockTracked: false,
+            type: "PHYSICAL",
+            unasSnapshot: null,
+          },
+        },
+        { id: "v4", sku: "SERVICES", productId: "p4", unit: "db" },
       ].filter((variant) => where.sku.in.includes(variant.sku)),
   },
   product: {
@@ -47,6 +60,17 @@ const database = {
         variants: [{ id: "v3", sku: "TEST", unit: "db" }],
         unasSnapshot: null,
       },
+      {
+        id: "p4",
+        type: "PHYSICAL",
+        stockTracked: true,
+        catalogAuthority: "ACROPORA",
+        variants: [{ id: "v4", sku: "SERVICES", unit: "db" }],
+        unasSnapshot: {
+          isPackageProduct: true,
+          packageComponents: [{ sku: "TEST", qty: 1 }],
+        },
+      },
     ],
   },
 } as unknown as typeof prisma;
@@ -65,6 +89,15 @@ describe("webshopStockWarnings", () => {
       "„Ismeretlen”: ezt a tételt az OS készletéből nem vonjuk le, nincs ilyen cikkszámú aktív termék az OS-ben.",
       "„Cikkszám nélkül”: ezt a tételt az OS készletéből nem vonjuk le, nincs ilyen cikkszámú aktív termék az OS-ben.",
     ]);
+  });
+
+  it("says nothing about a package whose parts are all without stock", async () => {
+    assert.deepEqual(
+      await webshopStockWarnings(database, [
+        { title: "Szolgáltatás-csomag", sku: "SERVICES", quantity: 1 },
+      ]),
+      [],
+    );
   });
 
   it("is off unless the switch says on", () => {
