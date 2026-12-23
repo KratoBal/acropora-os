@@ -25,6 +25,16 @@ describe("product list and QR sheet requests", () => {
     expect(off).not.toContain("shopOnly");
   });
 
+  it("puts the no-shop-category filter into the query string, and only when it is on", async () => {
+    await productApi.list("t", { noShopCategory: true, page: 1 });
+    await productApi.list("t", { noShopCategory: false, page: 1 });
+    const [on, off] = client.apiRequest.mock.calls.map(
+      (call) => (call as unknown as [string])[0],
+    );
+    expect(on).toContain("noShopCategory=true");
+    expect(off).not.toContain("noShopCategory");
+  });
+
   it("asks the QR sheet for the comma-separated, encoded ids", async () => {
     await productApi.posQrSheet("t", ["a b", "c"]);
     expect((client.apiRequest.mock.calls[0] as unknown as [string])[0]).toBe(

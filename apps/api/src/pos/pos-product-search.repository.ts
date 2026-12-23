@@ -8,8 +8,13 @@ import {
   type WarehouseLookupDatabase,
 } from "../common/warehouse.util.js";
 import { availableToSell } from "../inventory/available-to-sell.js";
-import { SELLABLE_UNTRACKED_LOCAL_VARIANT } from "./pos-local-product.js";
 import { huLayoutScanCandidate } from "./pos-loyalty.rules.js";
+import {
+  TILL_OWN_PRICE_SELECT,
+  TILL_SEARCH_PRODUCTS,
+  tillOwnPrice,
+  type TillOwnPriceFacts,
+} from "./pos-sellable.js";
 
 const SEARCH_RESULT_LIMIT = 20;
 
@@ -19,7 +24,12 @@ function markExactSku(
   typed: string,
 ): PosProductSearchResult[] {
   const wanted = typed.trim().toLowerCase();
-  if (results.length !== 1 || results[0]!.sku.toLowerCase() !== wanted)
+  // egy el nem adható találat nem megy a kosárba magától: a listában marad, a hiányával
+  if (
+    results.length !== 1 ||
+    results[0]!.sku.toLowerCase() !== wanted ||
+    results[0]!.unsellableReason
+  )
     return results;
   return [{ ...results[0]!, exactSku: true }];
 }
@@ -27,27 +37,28 @@ function markExactSku(
 export interface PosProductSearchDatabase extends WarehouseLookupDatabase {
   productVariant: {
     findMany(args: unknown): Promise<
-      Array<{
-        id: string;
-        productId: string;
-        sku: string;
-        name: string | null;
-        unit: string;
-        vatRate: Prisma.Decimal | null;
-        sellingGrossPrice: Prisma.Decimal | null;
-        unasReportedStock: Prisma.Decimal | null;
-        product: {
-          name: string;
-          catalogAuthority: "UNAS" | "ACROPORA" | null;
-          stockTracked: boolean;
-          unasSnapshot: {
-            grossPrice: Prisma.Decimal | null;
-            vatRate: Prisma.Decimal | null;
-            reportedStock: Prisma.Decimal | null;
-            isPackageProduct: boolean;
-          } | null;
-        };
-      }>
+      Array<
+        TillOwnPriceFacts & {
+          id: string;
+          productId: string;
+          sku: string;
+          name: string | null;
+          unit: string;
+          vatRate: Prisma.Decimal | null;
+          unasReportedStock: Prisma.Decimal | null;
+          product: {
+            name: string;
+            catalogAuthority: "UNAS" | "ACROPORA" | null;
+            stockTracked: boolean;
+            unasSnapshot: {
+              grossPrice: Prisma.Decimal | null;
+              vatRate: Prisma.Decimal | null;
+              reportedStock: Prisma.Decimal | null;
+              isPackageProduct: boolean;
+            } | null;
+          };
+        }
+      >
     >;
   };
   stockItem: {
@@ -101,18 +112,8 @@ export class PosProductSearchRepository extends Repository {
     const variants = await this.searchDatabase.productVariant.findMany({
       where: {
         isActive: true,
-        // A helyi termék POS-csatornája még nincs külön engedélyezhetően
-        // modellezve: a készletkezelt helyi (Acropora) termék a POS-ban nem
-        // jelenhet meg, mert az eladása valódi készletmozgást és UNAS-szinkron
-        // kérdést vetne fel. Az UNAS-kezelésű webshoptermékek megjelennek, és
-        // CSAK a készlet nélküli (`stockTracked` hamis), OS-ben felvett termék
-        // is, ha van saját bruttó ára és ÁFA-kulcsa (Balázs, 2026-12-12 12:27
-        // UTC; kártya 94f8e5d0). A beszerzési kereső ettől függetlenül
-        // mindkettőt látja.
-        OR: [
-          { product: { isActive: true, catalogAuthority: "UNAS" } },
-          SELLABLE_UNTRACKED_LOCAL_VARIANT,
-        ],
+        // mit talál a pénztár: `pos-sellable.ts`
+        OR: [...TILL_SEARCH_PRODUCTS],
         // word by word (card 2c24953c): a stored double space or zero-width space no longer hides a name typed with single spaces
         AND: everyWordIn<Prisma.ProductVariantWhereInput>(words, (word) => [
           { sku: { contains: word, mode: "insensitive" } },
@@ -127,7 +128,7 @@ export class PosProductSearchRepository extends Repository {
         name: true,
         unit: true,
         vatRate: true,
-        sellingGrossPrice: true,
+        ...TILL_OWN_PRICE_SELECT,
         unasReportedStock: true,
         product: {
           select: {
@@ -163,18 +164,26 @@ export class PosProductSearchRepository extends Repository {
       stockItems.map((item) => [item.variantId, availableToSell(item)]),
     );
 
+    const now = new Date();
     return variants.map((variant) => {
+      // készletsor nélkül a UNAS jelentése csak a UNAS-gazdájú terméknél él; az átvetté befagyott, ott 0
       const currentStock =
         availableByVariant.get(variant.id) ??
-        variant.unasReportedStock ??
-        variant.product.unasSnapshot?.reportedStock ??
+        (variant.product.catalogAuthority === "ACROPORA"
+          ? null
+          : (variant.unasReportedStock ??
+            variant.product.unasSnapshot?.reportedStock)) ??
         new Prisma.Decimal(0);
       const vatRate =
         variant.vatRate ?? variant.product.unasSnapshot?.vatRate ?? null;
-      // a készlet nélküli, OS-ben felvett termék: az ára a változat SAJÁT ára (nincs UNAS-snapshotja), és a készlet nem jelent semmit
       const untracked =
         variant.product.catalogAuthority === "ACROPORA" &&
         !variant.product.stockTracked;
+      // Acropora-gazdájú: a SAJÁT ár (átvett terméknél a tükör befagyott). UNAS-gazdájú: a tükör bruttója, mint eddig.
+      const own =
+        variant.product.catalogAuthority === "ACROPORA"
+          ? tillOwnPrice(variant, vatRate, now)
+          : null;
       return {
         variantId: variant.id,
         productId: variant.productId,
@@ -182,8 +191,8 @@ export class PosProductSearchRepository extends Repository {
         productName: variant.name ?? variant.product.name,
         unit: variant.unit,
         vatRate: vatRate ? vatRate.toString() : null,
-        grossPrice: untracked
-          ? (variant.sellingGrossPrice?.toString() ?? null)
+        grossPrice: own
+          ? (own.grossPrice?.toString() ?? null)
           : (variant.product.unasSnapshot?.grossPrice?.toString() ?? null),
         currentStock: currentStock.toString(),
         // Exactly the flag used by PosSaleRepository.currentStock when
@@ -192,6 +201,9 @@ export class PosProductSearchRepository extends Repository {
           variant.product.unasSnapshot?.isPackageProduct,
         ),
         ...(untracked ? { stockTracked: false } : {}),
+        ...(own?.unsellableReason
+          ? { unsellableReason: own.unsellableReason }
+          : {}),
       };
     });
   }

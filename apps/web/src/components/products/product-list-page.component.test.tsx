@@ -201,6 +201,35 @@ describe("ProductListPage", () => {
     );
   });
 
+  // T7a (card 4ab450d7). WHAT TURNS IT RED: the old shop's frozen number standing unmarked beside our own prices; the mark on a price that is live.
+  it("says 'régi bolti ár' only where the price is the frozen mirror's", async () => {
+    const base = populatedResponse.items[0]!;
+    const row = (
+      id: string,
+      priceSource: (typeof base)["priceSource"],
+      grossPrice: string | null = "850",
+    ) => ({ ...base, id, name: `Termék ${id}`, priceSource, grossPrice });
+    api.list.mockResolvedValue({
+      ...populatedResponse,
+      items: [
+        row("frozen", "unas_frozen"),
+        row("frozen-empty", "unas_frozen", null),
+        row("own", "own"),
+        row("unas", "unas"),
+      ],
+    });
+    render(createElement(ProductListPage));
+    await screen.findByRole("table");
+    const marked = (id: string) =>
+      screen
+        .getByText(`Termék ${id}`)
+        .closest("tr")!
+        .textContent!.includes("régi bolti ár");
+    expect(marked("frozen")).toBe(true);
+    for (const id of ["frozen-empty", "own", "unas"])
+      expect(marked(id), id).toBe(false);
+  });
+
   it("a negatív készlet piros és megjegyzéses (Picasso 3.10), a nulla és a hiányzó nem", async () => {
     const base = populatedResponse.items[0]!;
     api.list.mockResolvedValue({
@@ -536,6 +565,23 @@ describe("ProductListPage", () => {
       expect(api.list).toHaveBeenLastCalledWith(
         expect.anything(),
         expect.objectContaining({ shopOnly: true }),
+      ),
+    );
+  });
+
+  // b926aeaa. MI PIROSÍT: ha a jelölő nem menne a kérésbe, vagy a címből érkező szűrő nem lenne bejelölve.
+  it("a kategória nélküli, vásárolható termékek szűrője a kérésbe megy", async () => {
+    api.list.mockResolvedValue(populatedResponse);
+    render(createElement(ProductListPage));
+    fireEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Vásárolható, bolti kategória nélkül",
+      }),
+    );
+    await waitFor(() =>
+      expect(api.list).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ noShopCategory: true }),
       ),
     );
   });

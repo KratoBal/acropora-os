@@ -217,23 +217,22 @@ export interface ProductListItem {
   husbandry?: ProductListHusbandry | null;
   unasListing: ProductChannelListingSummary | null;
   /**
-   * UNAS-mirrored list gross price. For a purely local product (no snapshot at all) it is the first active variant's OWN gross
-   * selling price (`priceSource` "own"), or null while that has no price.
+   * The regular gross price. For an ACROPORA-mastered product it is the first active variant's OWN selling price
+   * (`priceSource` "own"); for a UNAS-mastered one the UNAS mirror's list price.
    *
-   * IT IS ALSO NON-NULL FOR A PRODUCT WE HAVE TAKEN OVER, and there the mirror
-   * is FROZEN: the import stopped writing it at the takeover. Read `priceSource`
-   * before quoting this number.
+   * A TAKEN-OVER PRODUCT WITHOUT AN OWN PRICE STILL CARRIES THE MIRROR'S NUMBER, and there the mirror is FROZEN: the
+   * import stopped writing it at the takeover. Read `priceSource` before quoting this number.
    */
   grossPrice: string | null;
-  /** UNAS-mirrored sale gross price; null when there's no active discount. */
+  /** The sale gross price from the same source: the own sale while it runs, or the UNAS mirror's; null without one. */
   saleGrossPrice: string | null;
   /**
    * WHERE THE TWO PRICES ABOVE CAME FROM.
    *
    * "unas" -- the mirror, still maintained by the import.
-   * "unas_frozen" -- the mirror, frozen since the authority takeover. The number
-   *   is the last one the shop had, not one of ours.
-   * "own" -- a purely local product (no snapshot): the first active variant's own gross selling price (the sale price stays null).
+   * "unas_frozen" -- a taken-over product with no own price: the mirror, frozen
+   *   since the takeover. The number is the last one the shop had, not one of ours.
+   * "own" -- the first active variant's own gross selling price, and its own sale while that runs.
    * "none" -- no snapshot and no own price, so both prices are null.
    *
    * The detail screen names the same value `unasMirror.grossPrice`; the list has
@@ -399,6 +398,11 @@ export interface ProductListApiQuery {
    * Ugyanaz a halmaz, amit a pénztár kereső lát (`SELLABLE_UNTRACKED_LOCAL_VARIANT`), az ár és az ÁFA megléte nélkül.
    */
   shopOnly?: boolean;
+  /**
+   * The sellable products that would reach the shop without a category (card b926aeaa): the projection would publish them,
+   * with no effectively active Acropora-tree category and no UNAS category to fall back on.
+   */
+  noShopCategory?: boolean;
   /**
    * Only products listed on this channel.
    *

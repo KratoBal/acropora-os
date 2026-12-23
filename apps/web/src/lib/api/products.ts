@@ -41,6 +41,7 @@ function productQueryString(query: ProductListApiQuery): string {
   if (query.husbandry) params.set("husbandry", query.husbandry);
   if (query.brandId) params.set("brandId", query.brandId);
   if (query.shopOnly) params.set("shopOnly", "true");
+  if (query.noShopCategory) params.set("noShopCategory", "true");
   if (query.listedOn) params.set("listedOn", query.listedOn);
   return params.toString();
 }
