@@ -583,6 +583,7 @@ describe("WebshopOrdersService.detail", () => {
   // card 24a40d20: before the invoice, what it will not take; after it, what it did not; off: nothing is asked
   it("the detail says which goods the invoice does not take from stock, only with WEBSHOP_STOCK_SETTLE on", async () => {
     const asked: string[] = [];
+    let waiting: "settle" | "restore" | null = null;
     const patched = (orders: WebshopOrdersService, invoiced: boolean) => {
       Object.assign((orders as unknown as { repository: object }).repository, {
         webshopStockWarnings: async (lines: { sku: string | null }[]) => {
@@ -593,6 +594,9 @@ describe("WebshopOrdersService.detail", () => {
           asked.push(`issued ${id}`);
           return ["Reef Salt Pro 20 kg"];
         },
+        issuedSince: async () => true,
+        pendingInvoiceStock: async () =>
+          waiting ? [{ id: "inv-1", missing: waiting }] : [],
         invoices: async () =>
           new Map(
             invoiced
@@ -608,6 +612,7 @@ describe("WebshopOrdersService.detail", () => {
     ).detail("order_38", NOW);
     assert.deepEqual([off.stockWarnings, asked], [undefined, []]);
     process.env["WEBSHOP_STOCK_SETTLE"] = "on";
+    process.env["WEBSHOP_STOCK_SETTLE_SINCE"] = "2026-01-01T00:00:00Z";
     try {
       const before = await patched(
         detailService({ status: "confirmed" }).orders,
@@ -622,8 +627,18 @@ describe("WebshopOrdersService.detail", () => {
         "„Reef Salt Pro 20 kg”: ez a tétel a számlával nem került le az OS készletéből.",
       ]);
       assert.deepEqual(asked, ["preview RSP-20", "issued inv-1"]);
+      // a settlement or a restore still missing is said instead, so nobody deducts by hand what the sweep will
+      waiting = "settle";
+      const unsettled = await patched(
+        detailService({ status: "confirmed" }).orders,
+        true,
+      ).detail("order_38", NOW);
+      assert.deepEqual(unsettled.stockWarnings, [
+        "A számla kész, a készlet könyvelése vagy a bolti elszámolás elmaradt; a rendszer újra megpróbálja.",
+      ]);
     } finally {
       delete process.env["WEBSHOP_STOCK_SETTLE"];
+      delete process.env["WEBSHOP_STOCK_SETTLE_SINCE"];
     }
   });
 

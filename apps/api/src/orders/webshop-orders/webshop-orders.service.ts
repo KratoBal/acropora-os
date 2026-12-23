@@ -1,4 +1,7 @@
-import { webshopStockSettleEnabled } from "../../billing/webshop-stock-settle.js";
+import {
+  webshopStockSettleEnabled,
+  webshopStockSettleSince,
+} from "../../billing/webshop-stock-settle.js";
 import { goodsOf } from "./webshop-order-invoice.rules.js";
 import { withStockFlags } from "./webshop-order-stock.rules.js";
 import {
@@ -103,6 +106,13 @@ export const OVERVIEW_MAX_PAGES = 10;
  * néhány tucat rendelést tart; ha a körönkénti határ (`OVERVIEW_MAX_PAGES` ×
  * `OVERVIEW_PAGE_SIZE`) elé ér, a válasz `truncated` jelzéssel mondja meg.
  */
+const PENDING_SENTENCE = {
+  settle:
+    "A számla kész, a készlet könyvelése vagy a bolti elszámolás elmaradt; a rendszer újra megpróbálja.",
+  restore:
+    "A sztornó kész, a készlet visszaállítása elmaradt; a rendszer újra megpróbálja.",
+} as const;
+
 @Injectable()
 export class WebshopOrdersService {
   private readonly logger = new Logger(WebshopOrdersService.name);
@@ -126,6 +136,7 @@ export class WebshopOrdersService {
    * naplósor — ez NEM azt jelenti, hogy nincs teendő.
    */
   async attention(): Promise<WebshopOrderAttentionResponse> {
+    const stock = await this.stockAttention();
     try {
       const client = await this.client();
       const body = await client.orderAttention();
@@ -139,7 +150,11 @@ export class WebshopOrdersService {
           retryStopped: item.retry_stopped ?? null,
         }),
       );
-      return { available: true, count: items.length, items };
+      return {
+        available: true,
+        count: items.length + stock.length,
+        items: [...stock, ...items],
+      };
     } catch (error) {
       this.logger.warn(
         `A figyelmet kérő rendelések nem olvashatók a webshopból: ${
@@ -153,9 +168,41 @@ export class WebshopOrdersService {
           error instanceof MedusaAdminHttpError && error.status === 404
             ? "not_found"
             : "error",
-        count: 0,
-        items: [],
+        count: stock.length,
+        items: stock,
       };
+    }
+  }
+
+  /** The OS's own entries: an invoice whose stock did not get booked, settled or restored (card 24a40d20). */
+  private async stockAttention(
+    now = new Date(),
+  ): Promise<WebshopOrderAttentionItem[]> {
+    const since = webshopStockSettleSince();
+    if (!since) return [];
+    try {
+      const pending = await this.repository.pendingInvoiceStock({
+        since,
+        limit: 50,
+      });
+      return pending.map((invoice) => ({
+        kind:
+          invoice.missing === "settle"
+            ? ("invoice_stock_missing" as const)
+            : ("storno_stock_missing" as const),
+        orderId: invoice.orderId,
+        displayId: null,
+        since: invoice.createdAt.toISOString(),
+        waiting: Math.floor(
+          (now.getTime() - invoice.createdAt.getTime()) / 60_000,
+        ),
+        retryStopped: null,
+      }));
+    } catch (error) {
+      this.logger.warn(
+        `stock attention unreadable: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return [];
     }
   }
 
@@ -412,9 +459,26 @@ export class WebshopOrdersService {
     if (!webshopStockSettleEnabled()) return [];
     try {
       const issued = documents.find((row) => row?.status === "ISSUED");
-      if (!issued)
-        return await this.repository.webshopStockWarnings(goodsOf(order));
-      return (await this.repository.unmovedInvoiceGoods(issued.id)).map(
+      const goods = goodsOf(order);
+      if (!issued) return await this.repository.webshopStockWarnings(goods);
+      const since = webshopStockSettleSince();
+      if (!since) return [];
+      const pending = await this.repository.pendingInvoiceStock({
+        since,
+        orderIds: [order.id],
+        limit: 10,
+      });
+      if (pending.length)
+        return pending.map((invoice) => PENDING_SENTENCE[invoice.missing]);
+      const unmoved = await this.repository.unmovedInvoiceGoods(
+        issued.id,
+        since,
+      );
+      // a goods item without a SKU never reaches a product, and its line carries no "Cikkszám" comment
+      const withoutSku = (await this.repository.issuedSince(issued.id, since))
+        ? goods.filter((line) => !line.sku).map((line) => line.title)
+        : [];
+      return [...unmoved, ...withoutSku].map(
         (title) =>
           `„${title}”: ez a tétel a számlával nem került le az OS készletéből.`,
       );

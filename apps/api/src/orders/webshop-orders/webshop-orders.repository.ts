@@ -13,6 +13,10 @@ import {
   webshopStockWarnings,
   type WebshopStockLine,
 } from "../../billing/webshop-stock-settle.js";
+import {
+  pendingWebshopStock,
+  type PendingWebshopStockInput,
+} from "../../billing/webshop-invoice-stock.repository.js";
 import { isPartnerMirror } from "../../customers/customers.repository.js";
 import {
   euKey,
@@ -580,10 +584,25 @@ export class WebshopOrdersRepository {
   }
 
   /** The issued invoice's goods lines that moved no stock (a goods line carries its "Cikkszám" comment). */
-  async unmovedInvoiceGoods(invoiceId: string): Promise<string[]> {
+  /** Invoices of these orders (all, if none named) whose stock is not yet settled or restored (card 24a40d20). */
+  pendingInvoiceStock(input: PendingWebshopStockInput) {
+    return pendingWebshopStock(prisma, input);
+  }
+
+  async issuedSince(invoiceId: string, since: Date): Promise<boolean> {
+    return Boolean(
+      await prisma.invoice.findFirst({
+        where: { id: invoiceId, createdAt: { gte: since } },
+        select: { id: true },
+      }),
+    );
+  }
+
+  async unmovedInvoiceGoods(invoiceId: string, since: Date): Promise<string[]> {
     const lines = await prisma.invoiceLine.findMany({
       where: {
         invoiceId,
+        invoice: { createdAt: { gte: since } },
         comment: { startsWith: "Cikkszám: " },
         OR: [
           { stockOutcome: null },
@@ -599,10 +618,24 @@ export class WebshopOrdersRepository {
           },
         ],
       },
-      select: { description: true },
+      select: { description: true, productId: true },
       orderBy: { position: "asc" },
     });
-    return lines.map((line) => line.description);
+    // a water measurement or another untracked thing takes nothing, and that is right
+    const untracked = new Set(
+      (
+        await prisma.product.findMany({
+          where: {
+            id: { in: lines.flatMap((line) => line.productId ?? []) },
+            OR: [{ type: "SERVICE" }, { stockTracked: false }],
+          },
+          select: { id: true },
+        })
+      ).map((product) => product.id),
+    );
+    return lines
+      .filter((line) => !line.productId || !untracked.has(line.productId))
+      .map((line) => line.description);
   }
 
   /**

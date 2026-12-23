@@ -260,3 +260,9 @@ export class BillingDocumentStockRepository {
     );
   }
 }
+
+/** What an issue and a storno call: this repository, or the webshop settlement wrapped around it. */
+export type InvoiceStockPoster = Pick<
+  BillingDocumentStockRepository,
+  "postIssuedInvoice" | "postStornoReturn"
+>;

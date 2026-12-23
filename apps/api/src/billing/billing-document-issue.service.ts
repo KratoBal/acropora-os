@@ -56,7 +56,8 @@ import {
 } from "./billing-document-szamlazz.adapter.js";
 import { cancelledOrderRefusal } from "../orders/webshop-orders/webshop-order-invoice.rules.js";
 import { WebshopOrderCancellationService } from "./webshop-order-cancellation.service.js";
-import { BillingDocumentStockRepository } from "./billing-document-stock.repository.js";
+import type { InvoiceStockPoster } from "./billing-document-stock.repository.js";
+import { WebshopInvoiceStockService } from "./webshop-invoice-stock.service.js";
 import { STOCK_MOVING_TYPES } from "./billing-document-stock.js";
 import { webshopStockSettleEnabled } from "./webshop-stock-settle.js";
 import {
@@ -120,7 +121,8 @@ export class BillingDocumentIssueService {
     private readonly repository: BillingDocumentIssueRepository,
     private readonly credentials: SzamlazzCredentialProvider,
     @Inject(DOCUMENT_STORE) private readonly documentStore: DocumentStore,
-    private readonly stock: BillingDocumentStockRepository,
+    @Inject(WebshopInvoiceStockService)
+    private readonly stock: InvoiceStockPoster,
     private readonly cancellation: WebshopOrderCancellationService,
     @Optional()
     @Inject(BILLING_SZAMLAZZ_CLIENT)

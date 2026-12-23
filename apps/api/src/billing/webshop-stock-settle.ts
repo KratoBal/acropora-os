@@ -14,6 +14,21 @@ export const webshopStockSettleEnabled = (
   env: NodeJS.ProcessEnv = process.env,
 ): boolean => env.WEBSHOP_STOCK_SETTLE === "on";
 
+/**
+ * From when the settlement counts: the sweep books and asks the shop only for invoices of this moment or later, and the
+ * order page warns about issued invoices only from then (barracuda: an older order's stock was settled by hand, a
+ * warning there invites a second deduction). Unset or unreadable: the sweep does not run, and no issued warning shows.
+ */
+export const webshopStockSettleSince = (
+  env: NodeJS.ProcessEnv = process.env,
+): Date | null => {
+  if (!webshopStockSettleEnabled(env)) return null;
+  const value = env.WEBSHOP_STOCK_SETTLE_SINCE?.trim();
+  if (!value) return null;
+  const since = new Date(value);
+  return Number.isNaN(since.getTime()) ? null : since;
+};
+
 export interface WebshopStockProduct {
   productId: string;
   variantId: string;
