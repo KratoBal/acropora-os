@@ -82,6 +82,19 @@ describe("GameStudioKeys", () => {
     expect(writeText).toHaveBeenCalledWith(RAW);
   });
 
+  it("names both fields by their labels", async () => {
+    render(<GameStudioKeys token="t" />);
+    await waitFor(() => expect(create()).not.toBeNull());
+    expect(screen.getByLabelText("Kulcs neve")).toHaveProperty(
+      "value",
+      "Live Studio",
+    );
+    expect(screen.getByLabelText(/Érvényes \(nap/)).toHaveProperty(
+      "value",
+      "7",
+    );
+  });
+
   it("refuses a name or a day count the server would refuse", async () => {
     render(<GameStudioKeys token="t" />);
     await waitFor(() => expect(create()).not.toBeNull());
