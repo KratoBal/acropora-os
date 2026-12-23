@@ -10,6 +10,8 @@ import type {
 } from "./webshop-invoice-stock.repository.js";
 import {
   shopSettlementLines,
+  unplacedSkus,
+  WEBSHOP_STOCK_START_BY_MS,
   WebshopInvoiceStockService,
 } from "./webshop-invoice-stock.service.js";
 
@@ -24,6 +26,9 @@ function setup(
     settled?: boolean;
     bookFails?: boolean;
     shopFails?: boolean;
+    /** How long the product locks took. */
+    lockWaitMs?: number;
+    clock?: { now: number };
   } = {},
 ) {
   const events: string[] = [];
@@ -71,6 +76,7 @@ function setup(
     },
     lock: async (ids: string[], job: () => Promise<unknown>) => {
       events.push(`lock ${ids.join(",")}`);
+      if (options.clock) options.clock.now += options.lockWaitMs ?? 0;
       const result = await job();
       events.push("unlock");
       return result;
@@ -173,6 +179,72 @@ describe("WebshopInvoiceStockService: the issued invoice", () => {
     await service.postIssuedInvoice("inv_1", "user_1");
 
     assert.deepEqual(events, ["lock p2,p1", "unlock"]);
+  });
+});
+
+describe("WebshopInvoiceStockService: what the order does not take, and a late lock", () => {
+  it("a moved SKU the order does not carry is marked for attention next to the settlement", async () => {
+    const { service, events } = setup({
+      goods: [
+        { sku: "a", quantity: 2, moved: true },
+        { sku: "renamed", quantity: 1, moved: true },
+      ],
+    });
+
+    await service.postIssuedInvoice("inv_1", "user_1");
+
+    assert.ok(
+      events.includes('mark unplaced {"orderId":"order_1","skus":["renamed"]}'),
+      events.join(" | "),
+    );
+    assert.ok(events.some((event) => event.startsWith("mark settled")));
+  });
+
+  it("work that would start too late for the lock's time does not start", async (t) => {
+    for (const run of [
+      (service: WebshopInvoiceStockService) =>
+        service.postIssuedInvoice("inv_1", "user_1"),
+      (service: WebshopInvoiceStockService) =>
+        service.postStornoReturn("inv_1", "st_1", "ST-1", "user_1"),
+    ]) {
+      const clock = { now: 1_000 };
+      const mocked = t.mock.method(Date, "now", () => clock.now);
+      const { service, events } = setup({
+        clock,
+        lockWaitMs: WEBSHOP_STOCK_START_BY_MS + 1,
+      });
+      await assert.rejects(() => run(service), /túl sokáig/);
+      assert.ok(
+        !events.some((event) => /^(book|return|shop|mark)/.test(event)),
+        events.join(" | "),
+      );
+      mocked.mock.restore();
+    }
+  });
+});
+
+describe("unplacedSkus", () => {
+  it("names the SKUs whose invoiced pieces did not all land on a line", () => {
+    const items = [{ id: "i1", variant_sku: "a" }];
+    assert.deepEqual(
+      unplacedSkus(
+        items,
+        [
+          { sku: "a", quantity: 2 },
+          { sku: "b", quantity: 1 },
+        ],
+        [{ item_id: "i1", quantity: 1 }],
+      ),
+      ["a", "b"],
+    );
+    assert.deepEqual(
+      unplacedSkus(
+        items,
+        [{ sku: "a", quantity: 1 }],
+        [{ item_id: "i1", quantity: 1 }],
+      ),
+      [],
+    );
   });
 });
 

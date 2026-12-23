@@ -35,6 +35,29 @@ export function shopSettlementLines(
   });
 }
 
+/** The SKUs of moved goods the order's lines did not take in full (a renamed SKU, a changed or missing order). */
+export function unplacedSkus(
+  items: readonly { id: string; variant_sku: string | null }[],
+  goods: readonly Pick<WebshopInvoiceGoods, "sku" | "quantity">[],
+  lines: readonly { item_id: string; quantity: number }[],
+): string[] {
+  const left = new Map<string, number>();
+  for (const line of goods)
+    left.set(line.sku, (left.get(line.sku) ?? 0) + line.quantity);
+  const skuOf = new Map(items.map((item) => [item.id, item.variant_sku]));
+  for (const line of lines) {
+    const sku = skuOf.get(line.item_id)!;
+    left.set(sku, left.get(sku)! - line.quantity);
+  }
+  return [...left].filter(([, quantity]) => quantity >= 1).map(([sku]) => sku);
+}
+
+/**
+ * The locks of several products are taken one after another, and each wait comes out of the lock's own time. Work that
+ * starts later than this could outlive it, so it does not start; the sweep asks again.
+ */
+export const WEBSHOP_STOCK_START_BY_MS = 120_000;
+
 /**
  * A WEBSHOP INVOICE'S STOCK AND THE SHOP'S RESERVATION, TOGETHER (card 24a40d20; plan accepted by barracuda 8865).
  *
@@ -71,7 +94,7 @@ export class WebshopInvoiceStockService {
       ? await this.repository.facts(invoiceId)
       : null;
     if (!facts) return this.stock.postIssuedInvoice(invoiceId, actorUserId);
-    return this.repository.lock(facts.productIds, async () => {
+    return this.locked(facts.productIds, async () => {
       // read again inside the lock: a storno meanwhile means nothing leaves, and the storno's side returns nothing
       if ((await this.repository.facts(invoiceId))?.storno) return null;
       const booked = await this.stock.postIssuedInvoice(invoiceId, actorUserId);
@@ -105,9 +128,9 @@ export class WebshopInvoiceStockService {
         stornoNumber,
         actorUserId,
       );
-    return this.repository.lock(facts.productIds, async () => {
+    return this.locked(facts.productIds, async () => {
       // every mapped line, moved or not: on a handed-over order the shop releases a reservation that never settled
-      const lines = await this.lines(
+      const { lines } = await this.lines(
         facts,
         await this.repository.goods(invoiceId),
       );
@@ -137,7 +160,7 @@ export class WebshopInvoiceStockService {
     const moved = (await this.repository.goods(facts.id)).filter(
       (line) => line.moved,
     );
-    const lines = await this.lines(facts, moved);
+    const { lines, unplaced } = await this.lines(facts, moved);
     const status = lines.length
       ? (
           await (
@@ -148,6 +171,15 @@ export class WebshopInvoiceStockService {
           })
         ).status
       : "nothing_to_settle";
+    if (unplaced.length) {
+      this.logger.warn(
+        `A(z) ${facts.id} számla ezen tételei nincsenek meg a webshop rendelésén, a foglalásuk megmaradt: ${unplaced.join(", ")}`,
+      );
+      await this.repository.mark(facts.id, actorUserId, "unplaced", {
+        orderId: facts.orderId,
+        skus: unplaced,
+      });
+    }
     await this.repository.mark(facts.id, actorUserId, "settled", {
       orderId: facts.orderId,
       status,
@@ -160,9 +192,25 @@ export class WebshopInvoiceStockService {
     facts: WebshopInvoiceFacts,
     goods: readonly WebshopInvoiceGoods[],
   ) {
-    if (!goods.length) return [];
+    if (!goods.length) return { lines: [], unplaced: [] };
     const order = await (await this.client()).order(facts.orderId);
-    return order ? shopSettlementLines(order.items, goods) : [];
+    const items = order?.items ?? [];
+    const lines = shopSettlementLines(items, goods);
+    return { lines, unplaced: unplacedSkus(items, goods, lines) };
+  }
+
+  private locked<T>(
+    productIds: readonly string[],
+    job: () => Promise<T>,
+  ): Promise<T> {
+    const asked = Date.now();
+    return this.repository.lock(productIds, async () => {
+      if (Date.now() - asked > WEBSHOP_STOCK_START_BY_MS)
+        throw new Error(
+          "A termékzárra túl sokáig kellett várni, a készlet-lépés most nem indul el.",
+        );
+      return job();
+    });
   }
 
   private async client(): Promise<MedusaAdminClient> {

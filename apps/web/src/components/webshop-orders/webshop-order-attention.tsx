@@ -27,6 +27,8 @@ const KIND_TEXT: Record<WebshopOrderAttentionItem["kind"], string> = {
   invoice_stock_missing:
     "a számla kész, a készlet könyvelése vagy a bolti elszámolás elmaradt",
   storno_stock_missing: "a sztornó kész, a készlet visszaállítása elmaradt",
+  invoice_stock_unplaced:
+    "a számla egyes tételei nincsenek meg a rendelésen, a webshop foglalása megmaradt",
 };
 
 /** A várakozás emberi alakja: a webshop percben adja. */
