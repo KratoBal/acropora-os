@@ -105,7 +105,9 @@ export async function webshopStockWarnings(
   return lines.flatMap((line, index) => {
     const product = line.sku ? found.get(line.sku) : undefined;
     const outcome = planned.outcomes.get(String(index));
-    if (outcome === "MOVED") return [];
+    // nothing to move is not "we do not deduct this item": a package whose parts are all without stock is complete as it is
+    if (outcome === "MOVED" || planned.nothingToMove.has(String(index)))
+      return [];
     if (!product)
       return [
         `„${line.title}”: ezt a tételt az OS készletéből nem vonjuk le, nincs ilyen cikkszámú aktív termék az OS-ben.`,

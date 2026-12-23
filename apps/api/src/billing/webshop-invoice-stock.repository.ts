@@ -25,6 +25,8 @@ export interface WebshopInvoiceFacts {
   orderId: string;
   userId: string | null;
   storno: { id: string; invoiceNumber: string | null } | null;
+  /** The lines of packages with nothing to move (`StockPlan.nothingToMove`): the shop's reservation is settled for them too. */
+  nothingToMoveLineIds: string[];
   /** The products whose stock the booking moves, for the lock and the projector's next round. */
   productIds: string[];
 }
@@ -33,6 +35,7 @@ export interface WebshopInvoiceFacts {
 export interface WebshopInvoiceGoods {
   sku: string;
   quantity: number;
+  /** The shop's reservation of this line is to be settled: its stock moved, or it is a package with nothing to move. */
   moved: boolean;
 }
 
@@ -92,17 +95,29 @@ export class WebshopInvoiceStockRepository {
       orderId: invoice.sourceId,
       userId: invoice.issuedByUserId ?? invoice.createdByUserId,
       storno: invoice.correctionInvoices[0] ?? null,
+      nothingToMoveLineIds: [...planned.nothingToMove],
       productIds: [
         ...new Set([...lineProducts, ...moved.map((row) => row.productId)]),
       ],
     };
   }
 
-  /** Read again after the booking: `moved` comes from the outcome it wrote. */
-  async goods(invoiceId: string): Promise<WebshopInvoiceGoods[]> {
+  /**
+   * Read again after the booking: `moved` comes from the outcome it wrote, plus the packages with nothing to move, which the
+   * booking writes as `NOT_STOCKED`.
+   */
+  async goods(
+    invoiceId: string,
+    nothingToMoveLineIds: readonly string[] = [],
+  ): Promise<WebshopInvoiceGoods[]> {
     const lines = await this.database.invoiceLine.findMany({
       where: { invoiceId, variantId: { not: null } },
-      select: { variantId: true, quantity: true, stockOutcome: true },
+      select: {
+        id: true,
+        variantId: true,
+        quantity: true,
+        stockOutcome: true,
+      },
       orderBy: { position: "asc" },
     });
     const variants = await this.database.productVariant.findMany({
@@ -117,7 +132,10 @@ export class WebshopInvoiceStockRepository {
             {
               sku: found,
               quantity: new Prisma.Decimal(line.quantity).toNumber(),
-              moved: line.stockOutcome === "MOVED",
+              moved:
+                line.stockOutcome === "MOVED" ||
+                (line.stockOutcome === "NOT_STOCKED" &&
+                  nothingToMoveLineIds.includes(line.id)),
             },
           ]
         : [];

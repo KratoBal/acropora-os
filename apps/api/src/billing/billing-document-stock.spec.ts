@@ -293,5 +293,15 @@ describe("planInvoiceStock", () => {
     const nothing = plan([line("a", "p-package", "3")], {}, stockless);
     assert.deepEqual(nothing.movement, []);
     assert.equal(nothing.outcomes.get("a"), "NOT_STOCKED");
+    // named apart from a line that could not be booked: the webshop says nothing and releases its reservation
+    assert.deepEqual([...nothing.nothingToMove], ["a"]);
+    assert.deepEqual(
+      [...plan([line("a", "p-package", "3")], {}, mixed).nothingToMove],
+      [],
+    );
+    assert.deepEqual(
+      [...plan([line("a", "p-package", "3")], {}, new Map()).nothingToMove],
+      [],
+    );
   });
 });

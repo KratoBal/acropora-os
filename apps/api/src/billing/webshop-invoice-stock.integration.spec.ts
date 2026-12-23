@@ -11,6 +11,7 @@ import {
   pendingWebshopStock,
   unplacedWebshopStock,
   WEBSHOP_STOCK_AUDIT,
+  WebshopInvoiceStockRepository,
 } from "./webshop-invoice-stock.repository.js";
 
 /*
@@ -260,6 +261,93 @@ describe(
         await repository.nextInvoiceDraftId(order("stornoed")),
         `webshop-${order("stornoed")}-3`,
       );
+    });
+  },
+);
+
+/*
+  A PACKAGE WITH NOTHING TO MOVE (card 21da24af): its line is booked as `NOT_STOCKED`, and the shop still holds its
+  reservation. What turns this red: the facts not naming the line; the goods not marking it for the settlement; a plain
+  untracked product's line marked too.
+*/
+describe(
+  "a webshop invoice's package whose parts are all without stock",
+  { skip: gate.mode === "skip" },
+  () => {
+    const prefix = "WSTOCKEMPTY";
+    const INVOICE = "webshop-empty-package";
+    const cleanup = async () => {
+      await prisma.invoice.deleteMany({ where: { id: INVOICE } });
+      await prisma.product.deleteMany({ where: { name: prefix } });
+    };
+    let packageLine = "";
+
+    before(async () => {
+      await cleanup();
+      const product = (sku: string, stockTracked: boolean) =>
+        prisma.product.create({
+          data: {
+            name: prefix,
+            stockTracked,
+            variants: { create: { sku: `${prefix}-${sku}` } },
+          },
+          select: { id: true, variants: { select: { id: true } } },
+        });
+      await product("PART", false);
+      const bundle = await product("BUNDLE", true);
+      const plain = await product("PLAIN", false);
+      await prisma.unasProductSnapshot.create({
+        data: {
+          productId: bundle.id,
+          isPackageProduct: true,
+          packageComponents: [{ sku: `${prefix}-PART`, qty: 1 }],
+          rawPayload: {},
+        },
+      });
+      const line = (row: typeof bundle) => ({
+        productId: row.id,
+        variantId: row.variants[0]!.id,
+        description: prefix,
+        quantity: 1,
+        unitNet: 100,
+        vatRatePercent: 27,
+        netAmount: 100,
+        vatAmount: 27,
+        grossAmount: 127,
+        stockOutcome: "NOT_STOCKED" as const,
+      });
+      const created = await prisma.invoice.create({
+        data: {
+          id: INVOICE,
+          direction: "OUTBOUND",
+          documentType: "INVOICE",
+          source: "SZAMLAZZ",
+          status: "ISSUED",
+          partnerName: prefix,
+          sourceType: "WEBSHOP_ORDER",
+          sourceId: prefix,
+          issueDate: new Date("2027-01-07T10:00:00.000Z"),
+          lines: { create: [line(bundle), line(plain)] },
+        },
+        select: { lines: { select: { id: true, productId: true } } },
+      });
+      packageLine = created.lines.find(
+        (row) => row.productId === bundle.id,
+      )!.id;
+    });
+    after(cleanup);
+
+    it("is settled in the shop like a moved line, a plain untracked product is not", async () => {
+      const repository = new WebshopInvoiceStockRepository();
+
+      const facts = (await repository.facts(INVOICE))!;
+      assert.deepEqual(facts.nothingToMoveLineIds, [packageLine]);
+
+      const goods = await repository.goods(INVOICE, facts.nothingToMoveLineIds);
+      assert.deepEqual(goods.map((row) => [row.sku, row.moved]).sort(), [
+        [`${prefix}-BUNDLE`, true],
+        [`${prefix}-PLAIN`, false],
+      ]);
     });
   },
 );
