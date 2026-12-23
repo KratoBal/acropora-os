@@ -106,7 +106,13 @@ describe("posSaleDraftProblem", () => {
   const problem = (
     lines: PosSaleDraftFacts["lines"],
     documentType = "INVOICE",
-  ) => posSaleDraftProblem(sale(), { documentType, lines });
+  ) =>
+    posSaleDraftProblem(sale(), {
+      documentType,
+      currency: "HUF",
+      grossAmount: "10800",
+      lines,
+    });
 
   it("takes the sold goods, fewer of them, and lines without a product", () => {
     assert.equal(problem([item("p-1", "2", "v-1"), item(null, "5")]), null);
@@ -184,6 +190,8 @@ describe("the invoice after a till return", () => {
   };
   const draft = (productId: string, quantity: string) => ({
     documentType: "INVOICE",
+    currency: "HUF",
+    grossAmount: "4500",
     lines: [
       { kind: "ITEM", productId, variantId: null, description: "Só", quantity },
     ],
@@ -217,6 +225,110 @@ describe("the invoice after a till return", () => {
       posSaleDraftProblem(row, draft("p-9", "1"))!,
       /visszavették/,
     );
+  });
+
+  /*
+    A LINE WITHOUT A PRODUCT (barracuda, #3666). Paid 9000 + 1800; the hose came back for 1800. WHAT TURNS IT RED: the draft saved
+    before the return can still be issued with the hose on it, under its own name, renamed, or hidden in another line's price.
+  */
+  describe("the typed line came back", () => {
+    const hoseBack = () => {
+      const base = sale();
+      return sale({
+        lines: [
+          base.lines[0]!,
+          {
+            ...base.lines[1]!,
+            posReturnLines: [{ quantity: d("1"), gross: d("1800") }],
+          },
+        ],
+      });
+    };
+    const salt = {
+      kind: "ITEM",
+      productId: "p-1",
+      variantId: "v-1",
+      description: "Só",
+      quantity: "2",
+    };
+    const typed = (description: string, quantity = "1") => ({
+      kind: "ITEM",
+      productId: null,
+      variantId: null,
+      description,
+      quantity,
+    });
+    const asked = (
+      grossAmount: string,
+      lines: PosSaleDraftFacts["lines"],
+      currency = "HUF",
+      row = hoseBack(),
+    ) =>
+      posSaleDraftProblem(row, {
+        documentType: "INVOICE",
+        currency,
+        grossAmount,
+        lines,
+      });
+
+    it("the draft with both lines is refused, the one without it is not", () => {
+      assert.match(
+        asked("10800", [salt, typed("Tömlő")])!,
+        /„Tömlő”.*visszavették/,
+      );
+      assert.equal(asked("9000", [salt]), null);
+      // the same draft before the return
+      assert.equal(asked("10800", [salt, typed("Tömlő")], "HUF", sale()), null);
+    });
+
+    it("by its name also when the sum would fit, however it was typed", () => {
+      assert.match(asked("1800", [typed(" tömlő ")])!, /visszavették/);
+      assert.match(
+        asked("900", [{ ...salt, quantity: "1" }, typed("TÖMLŐ")])!,
+        /visszavették/,
+      );
+    });
+
+    it("by the money when it was renamed or hidden in a price", () => {
+      assert.match(
+        asked("10800", [salt, typed("Szolgáltatás")])!,
+        /10\s800 Ft.*9\s?000 Ft/,
+      );
+      assert.match(asked("10800", [salt])!, /végösszege/);
+    });
+
+    it("lets the rounding of the form through, and not more", () => {
+      // two pieces: a forint for the line and two for their unit price
+      assert.equal(asked("9001", [salt]), null);
+      assert.match(asked("9002", [salt])!, /végösszege/);
+    });
+
+    it("is in forints, the money that was given back", () => {
+      assert.match(asked("23", [salt], "EUR")!, /forintban/);
+      assert.equal(asked("23", [salt], "EUR", sale()), null);
+    });
+
+    it("half of it came back: the other half stays on the invoice", () => {
+      const base = sale();
+      const half = sale({
+        lines: [
+          base.lines[0]!,
+          {
+            ...base.lines[1]!,
+            quantity: d("2"),
+            posReturnLines: [{ quantity: d("1"), gross: d("900") }],
+          },
+        ],
+      });
+      assert.equal(
+        asked("9900", [salt, typed("Tömlő", "1")], "HUF", half),
+        null,
+      );
+      assert.match(
+        asked("9900", [salt, typed("Tömlő", "2")], "HUF", half)!,
+        /visszavették/,
+      );
+    });
   });
 
   it("is not made when everything came back", () => {
@@ -257,11 +369,11 @@ describe("the draft of a till sale", () => {
       ...over,
     }) as BillingDocumentDraftDto;
 
-  function setup(invoices: (typeof live)[] = []) {
+  function setup(invoices: (typeof live)[] = [], row = sale()) {
     const excluded: (string | null)[] = [];
     const written: unknown[] = [];
     const repository = {
-      posSale: async (id: string) => (id === "sale-1" ? sale() : null),
+      posSale: async (id: string) => (id === "sale-1" ? row : null),
       posSaleInvoices: async (_id: string, exclude: string | null) => {
         excluded.push(exclude);
         return invoices;
@@ -296,6 +408,42 @@ describe("the draft of a till sale", () => {
       assert.deepEqual(s.written, []);
     }
     assert.deepEqual(second.written, []);
+  });
+
+  it("saving a draft that still holds the returned typed line is refused (barracuda, #3666)", async () => {
+    const base = sale();
+    const after = sale({
+      lines: [
+        base.lines[0]!,
+        {
+          ...base.lines[1]!,
+          posReturnLines: [{ quantity: d("1"), gross: d("1800") }],
+        },
+      ],
+    });
+    const hose = {
+      productId: null,
+      variantId: null,
+      description: "Tömlő",
+      quantity: "1",
+      unit: "db",
+      unitNet: "1417.32",
+      vatRatePercent: "27",
+      discountPercent: null,
+    };
+    const lines = [...dto().lines, hose] as BillingDocumentDraftDto["lines"];
+    const s = setup([], after);
+    await assert.rejects(
+      s.service.update("draft-1", dto({ lines })),
+      /„Tömlő”.*visszavették/,
+    );
+    assert.deepEqual(s.written, []);
+    // the same draft without it, and the same one before the return, go on to the customer
+    await assert.rejects(s.service.update("draft-1", dto()), /partner/);
+    await assert.rejects(
+      setup().service.update("draft-1", dto({ lines })),
+      /partner/,
+    );
   });
 
   it("saving leaves its own id out of the sale's invoices, and does not let the source go", async () => {

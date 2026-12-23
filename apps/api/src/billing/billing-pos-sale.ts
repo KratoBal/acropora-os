@@ -1,4 +1,8 @@
-import { posSalePaidLineGross, type BillingPosSale } from "@acropora/types";
+import {
+  formatMoney,
+  posSalePaidLineGross,
+  type BillingPosSale,
+} from "@acropora/types";
 import { Prisma } from "@acropora/database";
 
 import { budapestDayKey } from "../dashboard/budapest-day.js";
@@ -53,6 +57,8 @@ export interface PosSaleInvoiceFact {
 /** The draft as the rule reads it: the lines before saving and the stored lines both fit. */
 export interface PosSaleDraftFacts {
   documentType: string;
+  currency: string;
+  grossAmount: { toString(): string } | null;
   lines: readonly {
     kind: string;
     productId: string | null;
@@ -140,6 +146,62 @@ export function posSaleDraftProblem(
     if (over)
       return `A(z) „${line.description}” tételből több van a számlán, mint amennyit a(z) ${sale.orderNumber} eladáson eladtak. Ez a számla nem von le készletet, mert az eladás már levonta: a többit külön számlázd.`;
   }
+  return returnedOnDraftProblem(sale, draft);
+}
+
+/** One name for the same goods, however it was typed. */
+const nameOf = (description: string) =>
+  description.trim().replace(/\s+/g, " ").toLocaleLowerCase("hu");
+
+/**
+ * WHAT CAME BACK, ON A LINE WITHOUT A PRODUCT (barracuda, #3666): a typed line, or one whose product was cleared, has no product to
+ * count by. Two limits, and only on a sale with a return: no more under the same name than was kept, and no more money than the
+ * customer paid less the refund, which also holds a renamed line and a rewritten price. The draft's own content is read, not its
+ * time: the editor saves a draft right before it issues it, so an old draft is never older than the return.
+ */
+function returnedOnDraftProblem(
+  sale: PosSaleRow,
+  draft: PosSaleDraftFacts,
+): string | null {
+  const returned = sale.lines.filter((line) => line.posReturnLines.length > 0);
+  if (returned.length === 0) return null;
+  const items = draft.lines.filter((line) => line.kind === "ITEM");
+  for (const name of new Set(
+    returned.map((line) => nameOf(line.description)),
+  )) {
+    const kept = sale.lines
+      .filter((line) => nameOf(line.description) === name)
+      .reduce(
+        (sum, line) => sum.plus(keptQuantity(line)),
+        new Prisma.Decimal(0),
+      );
+    const typed = items.filter(
+      (line) => !line.productId && nameOf(line.description) === name,
+    );
+    const onDraft = typed.reduce(
+      (sum, line) => sum.plus(line.quantity.toString()),
+      new Prisma.Decimal(0),
+    );
+    if (onDraft.gt(kept))
+      return `A(z) „${typed[0]!.description}” tételből több van a számlán, mint amennyi a(z) ${sale.orderNumber} eladásból a vevőnél maradt: visszavették, vagy egy részét. Vedd ki a tételt, vagy írd át a mennyiséget.`;
+  }
+  if (draft.currency !== "HUF")
+    return `A(z) ${sale.orderNumber} eladásból visszavettek, ezért a számlája csak forintban készülhet: abban fizettek, és abban kapták vissza a pénzt.`;
+  const keptMoney = returned.reduce(
+    (sum, line) => sum.minus(returnedOf(line).gross),
+    sale.totalGross,
+  );
+  // a line is rounded to a whole forint, and a typed unit price holds two decimals
+  const rounding = items.reduce(
+    (sum, line) =>
+      sum
+        .plus(1)
+        .plus(new Prisma.Decimal(line.quantity.toString()).times("0.01")),
+    new Prisma.Decimal(0),
+  );
+  const asked = new Prisma.Decimal(draft.grossAmount?.toString() ?? 0);
+  if (asked.gt(keptMoney.plus(rounding)))
+    return `A számla végösszege (${formatMoney(asked.toString(), "HUF")}) több, mint amennyit a vevő a(z) ${sale.orderNumber} eladásért a visszavétel után fizetett (${formatMoney(keptMoney.toString(), "HUF")}). Vedd ki, amit visszahozott, vagy kezdj új számlát az eladás lapjáról.`;
   return null;
 }
 
