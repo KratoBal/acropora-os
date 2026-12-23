@@ -97,6 +97,13 @@ export function webshopErrorMessage(body: string): string | null {
 export const OVERVIEW_PAGE_SIZE = 100;
 export const OVERVIEW_MAX_PAGES = 10;
 
+const PENDING_SENTENCE = {
+  settle:
+    "A számla kész, a készlet könyvelése vagy a bolti elszámolás elmaradt; a rendszer újra megpróbálja.",
+  restore:
+    "A sztornó kész, a készlet visszaállítása elmaradt; a rendszer újra megpróbálja.",
+} as const;
+
 /**
  * A WEBSHOP RENDELÉSLISTÁJA AZ OS-BEN. A rendelés a webshopé: minden kérés
  * onnan olvas (`GET /admin/order-overview`), és itt szűr, rendez és lapoz.
@@ -106,13 +113,6 @@ export const OVERVIEW_MAX_PAGES = 10;
  * néhány tucat rendelést tart; ha a körönkénti határ (`OVERVIEW_MAX_PAGES` ×
  * `OVERVIEW_PAGE_SIZE`) elé ér, a válasz `truncated` jelzéssel mondja meg.
  */
-const PENDING_SENTENCE = {
-  settle:
-    "A számla kész, a készlet könyvelése vagy a bolti elszámolás elmaradt; a rendszer újra megpróbálja.",
-  restore:
-    "A sztornó kész, a készlet visszaállítása elmaradt; a rendszer újra megpróbálja.",
-} as const;
-
 @Injectable()
 export class WebshopOrdersService {
   private readonly logger = new Logger(WebshopOrdersService.name);
@@ -192,10 +192,8 @@ export class WebshopOrdersService {
             : ("storno_stock_missing" as const),
         orderId: invoice.orderId,
         displayId: null,
-        since: invoice.createdAt.toISOString(),
-        waiting: Math.floor(
-          (now.getTime() - invoice.createdAt.getTime()) / 60_000,
-        ),
+        since: invoice.since.toISOString(),
+        waiting: Math.floor((now.getTime() - invoice.since.getTime()) / 60_000),
         retryStopped: null,
       }));
     } catch (error) {

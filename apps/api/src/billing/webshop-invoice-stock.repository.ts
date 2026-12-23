@@ -8,6 +8,7 @@ import {
   STOCK_MOVING_TYPES,
 } from "./billing-document-stock.js";
 import { stockPlanContext } from "./billing-document-stock.repository.js";
+import { webshopStockSinceDay } from "./webshop-stock-settle.js";
 
 export const WEBSHOP_STOCK_AUDIT = {
   settled: "billing.webshop_stock.settled",
@@ -192,7 +193,8 @@ export interface PendingWebshopStock {
   id: string;
   orderId: string;
   invoiceNumber: string | null;
-  createdAt: Date;
+  /** When the issue, or the storno, that is missing its stock happened. */
+  since: Date;
   missing: "settle" | "restore";
 }
 
@@ -207,23 +209,38 @@ export async function pendingWebshopStock(
 ): Promise<PendingWebshopStock[]> {
   const from =
     input.after && input.after > input.since ? input.after : input.since;
+  const storno = {
+    documentType: "STORNO" as const,
+    status: "ISSUED" as const,
+  };
   const invoices = await database.invoice.findMany({
     where: {
       sourceType: "WEBSHOP_ORDER",
       sourceId: input.orderIds ? { in: [...input.orderIds] } : { not: null },
       documentType: { in: [...MOVING] },
       status: "ISSUED",
-      createdAt: { gte: from },
+      // by the day it was ISSUED, not by its row: a draft made before the start and issued after it counts
+      issueDate: { gte: webshopStockSinceDay(input.since) },
       lines: { some: { productId: { not: null } } },
+      // the cut runs from the issue, and for a storno'd invoice from the storno: an old invoice can be storno'd today
+      OR: [
+        {
+          issueDate: { gte: webshopStockSinceDay(from) },
+          correctionInvoices: { none: storno },
+        },
+        {
+          correctionInvoices: { some: { ...storno, createdAt: { gte: from } } },
+        },
+      ],
     },
     select: {
       id: true,
       sourceId: true,
       invoiceNumber: true,
-      createdAt: true,
+      updatedAt: true,
       correctionInvoices: {
-        where: { documentType: "STORNO", status: "ISSUED" },
-        select: { id: true },
+        where: storno,
+        select: { createdAt: true },
       },
     },
     orderBy: { createdAt: "asc" },
@@ -240,11 +257,9 @@ export async function pendingWebshopStock(
   const done = new Set(marks.map((row) => `${row.entityId}|${row.action}`));
   return invoices
     .flatMap((row) => {
-      const missing = row.correctionInvoices.length
-        ? ("restore" as const)
-        : ("settle" as const);
-      const action =
-        WEBSHOP_STOCK_AUDIT[missing === "settle" ? "settled" : "restored"];
+      const stornoed = row.correctionInvoices[0];
+      const missing = stornoed ? ("restore" as const) : ("settle" as const);
+      const action = WEBSHOP_STOCK_AUDIT[stornoed ? "restored" : "settled"];
       return done.has(`${row.id}|${action}`)
         ? []
         : [
@@ -252,7 +267,7 @@ export async function pendingWebshopStock(
               id: row.id,
               orderId: row.sourceId!,
               invoiceNumber: row.invoiceNumber,
-              createdAt: row.createdAt,
+              since: stornoed?.createdAt ?? row.updatedAt,
               missing,
             },
           ];

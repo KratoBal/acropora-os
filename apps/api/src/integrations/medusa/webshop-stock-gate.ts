@@ -3,6 +3,7 @@ import { prisma } from "@acropora/database";
 import { webshopStockSettleEnabled } from "../../billing/webshop-stock-settle.js";
 import { ensureMainWarehouse } from "../../common/warehouse.util.js";
 import {
+  WEBSHOP_STOCK_SHOP_CALL_TIMEOUT_MS,
   withWebshopStockLock,
   type StockLockDatabase,
 } from "../../common/webshop-stock-lock.js";
@@ -13,6 +14,14 @@ export type WebshopStockGate = <T>(
   stock: ProjectableStock,
   job: (stock: ProjectableStock) => Promise<T>,
 ) => Promise<T>;
+
+/** The inventory projector's client: its calls are bounded while the gate is on. */
+export const gatedTimeoutMs = (
+  env: NodeJS.ProcessEnv = process.env,
+): number | undefined =>
+  webshopStockSettleEnabled(env)
+    ? WEBSHOP_STOCK_SHOP_CALL_TIMEOUT_MS
+    : undefined;
 
 /** The stock as it stands now, in the main warehouse; a missing row is zero, as the caller's own read makes it. */
 export async function currentStock(

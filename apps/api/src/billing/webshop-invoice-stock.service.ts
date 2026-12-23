@@ -5,6 +5,7 @@ import {
   type MedusaAdminClient,
 } from "../integrations/medusa/medusa-admin.client.js";
 import { MedusaCredentialProvider } from "../integrations/medusa/medusa-credential.provider.js";
+import { WEBSHOP_STOCK_SHOP_CALL_TIMEOUT_MS } from "../common/webshop-stock-lock.js";
 import { BillingDocumentStockRepository } from "./billing-document-stock.repository.js";
 import {
   WebshopInvoiceStockRepository,
@@ -52,9 +53,15 @@ export class WebshopInvoiceStockService {
     private readonly repository: WebshopInvoiceStockRepository,
     private readonly credentials: MedusaCredentialProvider,
     @Optional()
-    private readonly clientFactory: (
-      apiKey: string,
-    ) => MedusaAdminClient = medusaClientFromEnvironment,
+    private readonly clientFactory: (apiKey: string) => MedusaAdminClient = (
+      apiKey,
+    ) =>
+      medusaClientFromEnvironment(
+        apiKey,
+        process.env,
+        undefined,
+        WEBSHOP_STOCK_SHOP_CALL_TIMEOUT_MS,
+      ),
     @Optional()
     private readonly environment: NodeJS.ProcessEnv = process.env,
   ) {}

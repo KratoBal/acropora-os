@@ -12,6 +12,7 @@ import {
   webshopStockProducts,
   webshopStockWarnings,
   type WebshopStockLine,
+  webshopStockSinceDay,
 } from "../../billing/webshop-stock-settle.js";
 import {
   pendingWebshopStock,
@@ -569,10 +570,6 @@ export class WebshopOrdersRepository {
     );
   }
 
-  /**
-   * AZ AKTÍV KÉSZLETHIÁNYOK a megadott rendelésekre (card ac167fc2): rendelésenként a nyitott (OPEN) és a megállapodott (AGREED) hiányok
-   * száma. EGY kötegelt olvasás az oldal összes azonosítójára; hiány nélküli rendelés nincs a térképben.
-   */
   /** The OS product of each webshop SKU, for the invoice's lines (`WEBSHOP_STOCK_SETTLE`). */
   webshopStockProducts(skus: string[]) {
     return webshopStockProducts(prisma, skus);
@@ -583,26 +580,34 @@ export class WebshopOrdersRepository {
     return webshopStockWarnings(prisma, lines);
   }
 
-  /** The issued invoice's goods lines that moved no stock (a goods line carries its "Cikkszám" comment). */
   /** Invoices of these orders (all, if none named) whose stock is not yet settled or restored (card 24a40d20). */
   pendingInvoiceStock(input: PendingWebshopStockInput) {
     return pendingWebshopStock(prisma, input);
   }
 
+  /** Issued on or after the start day, with a mapped line: the only invoices the settlement speaks about. */
   async issuedSince(invoiceId: string, since: Date): Promise<boolean> {
     return Boolean(
       await prisma.invoice.findFirst({
-        where: { id: invoiceId, createdAt: { gte: since } },
+        where: {
+          id: invoiceId,
+          issueDate: { gte: webshopStockSinceDay(since) },
+          lines: { some: { productId: { not: null } } },
+        },
         select: { id: true },
       }),
     );
   }
 
+  /** The issued invoice's goods lines that moved no stock (a goods line carries its "Cikkszám" comment). */
   async unmovedInvoiceGoods(invoiceId: string, since: Date): Promise<string[]> {
     const lines = await prisma.invoiceLine.findMany({
       where: {
         invoiceId,
-        invoice: { createdAt: { gte: since } },
+        invoice: {
+          issueDate: { gte: webshopStockSinceDay(since) },
+          lines: { some: { productId: { not: null } } },
+        },
         comment: { startsWith: "Cikkszám: " },
         OR: [
           { stockOutcome: null },
@@ -673,6 +678,10 @@ export class WebshopOrdersRepository {
     return result;
   }
 
+  /**
+   * AZ AKTÍV KÉSZLETHIÁNYOK a megadott rendelésekre (card ac167fc2): rendelésenként a nyitott (OPEN) és a megállapodott (AGREED) hiányok
+   * száma. EGY kötegelt olvasás az oldal összes azonosítójára; hiány nélküli rendelés nincs a térképben.
+   */
   async activeShortages(
     orderIds: string[],
   ): Promise<Map<string, { open: number; agreed: number }>> {

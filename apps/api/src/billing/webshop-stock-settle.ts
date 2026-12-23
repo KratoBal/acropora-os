@@ -1,5 +1,6 @@
 import { Prisma, type prisma } from "@acropora/database";
 
+import { budapestDayKey } from "../dashboard/budapest-day.js";
 import { planInvoiceStock } from "./billing-document-stock.js";
 import { stockPlanContext } from "./billing-document-stock.repository.js";
 
@@ -28,6 +29,10 @@ export const webshopStockSettleSince = (
   const since = new Date(value);
   return Number.isNaN(since.getTime()) ? null : since;
 };
+
+/** The start time's Budapest day, as invoices store their issue date (UTC midnight). */
+export const webshopStockSinceDay = (since: Date): Date =>
+  new Date(`${budapestDayKey(since)}T00:00:00Z`);
 
 export interface WebshopStockProduct {
   productId: string;

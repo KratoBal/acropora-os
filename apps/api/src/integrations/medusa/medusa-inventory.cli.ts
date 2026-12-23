@@ -14,6 +14,7 @@ import {
 import { MedusaConfigurationError } from "./medusa-admin.client.js";
 import { MedusaConnectionError } from "./medusa-connection.types.js";
 import { MedusaProductLinkRepository } from "./medusa-product-link.repository.js";
+import { gatedTimeoutMs } from "./webshop-stock-gate.js";
 import {
   MedusaInventoryProjectionService,
   type InventoryProjectionReport,
@@ -341,7 +342,13 @@ export async function runInventoryCli(
   try {
     service = new MedusaInventoryProjectionService(
       new MedusaProductLinkRepository(),
-      await medusaClientForProjection(credentials, out),
+      await medusaClientForProjection(
+        credentials,
+        out,
+        process.env,
+        undefined,
+        gatedTimeoutMs(),
+      ),
       storefrontSalesChannelId(env),
     );
   } catch (error) {

@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { Prisma, type prisma } from "@acropora/database";
 
 import { withWebshopStockLock } from "../../common/webshop-stock-lock.js";
-import { webshopStockGate } from "./webshop-stock-gate.js";
+import { gatedTimeoutMs, webshopStockGate } from "./webshop-stock-gate.js";
 
 const stock = {
   osProductId: "p1",
@@ -46,6 +46,14 @@ function database(events: string[]) {
 }
 
 describe("webshopStockGate", () => {
+  // barracuda on #3650: every call under the lock is bounded, or the lock ends while a write still runs
+  it("on, the projector's calls are bounded; off, the client keeps its own limit", () => {
+    assert.deepEqual(
+      [gatedTimeoutMs({ WEBSHOP_STOCK_SETTLE: "on" }), gatedTimeoutMs({})],
+      [15_000, undefined],
+    );
+  });
+
   it("on: the product lock holds over a fresh read and the write", async () => {
     const events: string[] = [];
     const gate = webshopStockGate(

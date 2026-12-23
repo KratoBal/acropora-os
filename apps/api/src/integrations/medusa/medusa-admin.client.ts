@@ -2254,10 +2254,12 @@ export function medusaClientFromEnvironment(
   apiKey: string,
   env: Record<string, string | undefined> = process.env,
   fetchImpl?: typeof fetch,
+  timeoutMs?: number,
 ): MedusaAdminClient {
   return new HttpMedusaAdminClient(
     { baseUrl: medusaAdminBaseUrlFromEnv(env), apiKey },
     fetchImpl,
+    timeoutMs,
   );
 }
 

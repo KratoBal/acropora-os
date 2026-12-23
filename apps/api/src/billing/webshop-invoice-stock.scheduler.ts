@@ -63,7 +63,7 @@ export class WebshopInvoiceStockScheduler
       limit: 50,
     });
     for (const invoice of due) {
-      if (now.getTime() - invoice.createdAt.getTime() < YOUNGEST_MS) continue;
+      if (now.getTime() - invoice.since.getTime() < YOUNGEST_MS) continue;
       try {
         const facts = await this.repository.facts(invoice.id);
         if (!facts?.userId) continue;

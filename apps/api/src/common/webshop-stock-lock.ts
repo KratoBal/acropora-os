@@ -7,11 +7,15 @@
  * its booking and settlement.
  *
  * The lock lives in its own transaction that does nothing else: the booking commits in ITS transaction before the shop
- * is called. Its timeout is far above the shop call's (`STOCK_SETTLEMENT_TIMEOUT_MS`), or the lock would end while the
- * call still runs. The key differs from the stock writer's (`variantId:warehouseId`), which the booking takes inside.
+ * is called. Its timeout is above every shop call made inside it, or the lock would end while a call still runs. The key differs from the stock writer's (`variantId:warehouseId`), which the booking takes inside.
  * Several products are locked in sorted order, so two invoices cannot wait for each other.
  */
-export const WEBSHOP_STOCK_LOCK_TIMEOUT_MS = 150_000;
+export const WEBSHOP_STOCK_LOCK_TIMEOUT_MS = 240_000;
+/**
+ * The limit of every shop call made under the lock (the settle and restore have their own 30 s). The projector makes at
+ * most five per variant, the invoice two: their sum, and one wait for another holder, stays under the lock's timeout.
+ */
+export const WEBSHOP_STOCK_SHOP_CALL_TIMEOUT_MS = 15_000;
 
 export const webshopStockLockKey = (productId: string): string =>
   `webshop-stock-product:${productId}`;
