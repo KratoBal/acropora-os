@@ -1,7 +1,10 @@
 import { Prisma } from "@acropora/database";
 import type { BillingLineStockOutcome } from "@acropora/types";
 
-import { parseUnasPackageComponents } from "../common/unas-package-product.util.js";
+import {
+  resolvePackageStock,
+  type PackageComponentFacts,
+} from "../common/package-stock.js";
 import { isUnasMasteredVariant } from "../products/catalog-authority.js";
 
 /**
@@ -50,9 +53,9 @@ export interface StockProduct {
   packageComponents: Prisma.JsonValue | null;
 }
 
-export interface StockComponentVariant extends StockVariant {
+export interface StockComponentVariant
+  extends StockVariant, PackageComponentFacts {
   catalogAuthority: "UNAS" | "ACROPORA" | null;
-  isPackageProduct: boolean;
 }
 
 export interface StockPlanLine {
@@ -143,27 +146,19 @@ export function planInvoiceStock(input: {
     const sold = line.quantity.negated();
 
     if (product.isPackageProduct) {
-      // A POS-szal azonosan: a csomag az összetevőit mozgatja, és ha
+      // A POS-szal azonosan (`package-stock.ts`): a csomag az összetevőit mozgatja, és ha
       // bármelyik nem oldható fel biztonságosan, egyiket sem.
-      const components = parseUnasPackageComponents(product.packageComponents);
-      const resolved = components.flatMap((component) => {
-        const found = input.componentsBySku.get(component.sku);
-        if (
-          !found ||
-          found.isPackageProduct ||
-          !isUnasMasteredVariant({
-            product: { catalogAuthority: found.catalogAuthority },
-          })
-        )
-          return [];
-        return [{ found, qty: component.qty }];
-      });
-      if (resolved.length === 0 || resolved.length !== components.length) {
+      const stock = resolvePackageStock(
+        product.packageComponents,
+        input.componentsBySku,
+      );
+      if (stock.kind === "unresolved") {
         outcomes.set(line.id, "PACKAGE_UNRESOLVED");
         continue;
       }
-      for (const { found, qty } of resolved) add(found, sold.times(qty), true);
-      outcomes.set(line.id, "MOVED");
+      for (const part of stock.parts)
+        add(part.variant, sold.times(part.quantityPerSale), part.syncToUnas);
+      outcomes.set(line.id, stock.parts.length ? "MOVED" : "NOT_STOCKED");
       continue;
     }
 

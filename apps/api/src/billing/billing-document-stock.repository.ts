@@ -82,6 +82,8 @@ export async function stockPlanContext(
             product: {
               select: {
                 catalogAuthority: true,
+                stockTracked: true,
+                type: true,
                 unasSnapshot: { select: { isPackageProduct: true } },
               },
             },
@@ -98,6 +100,8 @@ export async function stockPlanContext(
         catalogAuthority: variant.product.catalogAuthority,
         isPackageProduct:
           variant.product.unasSnapshot?.isPackageProduct ?? false,
+        stockTracked: variant.product.stockTracked,
+        type: variant.product.type,
       },
     ]),
   );

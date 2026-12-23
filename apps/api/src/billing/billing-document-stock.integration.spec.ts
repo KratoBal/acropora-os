@@ -389,5 +389,49 @@ describe(
           error.code === "P2002",
       );
     });
+
+    /*
+      ÁTVÉTEL ELŐTT ELADOTT, UTÁNA SZTORNÓZOTT TERMÉK (kártya 1010c2ee, T7a-próba). MI PIROSÍT: ha a sztornó a készletet
+      nem adná vissza, vagy az időközben Acropora-gazdájú termékről számot küldene a régi boltba.
+    */
+    it("gives back a sale made before the takeover without sending anything to the old shop", async () => {
+      const storno = new BillingDocumentStornoService(
+        new BillingDocumentsRepository(),
+        {
+          resolve: async () => ({ agentKey: "it-key", revision: "db:1" }),
+        } as unknown as SzamlazzCredentialProvider,
+        { put: async () => undefined } as unknown as DocumentStore,
+        new BillingDocumentStockRepository(),
+        {
+          stornoInvoice: async () => ({
+            successful: true,
+            invoiceNumber: `${PREFIX}-STORNO-ATVETT`,
+          }),
+        },
+        { BILLING_ISSUE_ENABLED: "true" },
+      );
+      const sent = () =>
+        prisma.unasStockSyncOutbox.count({
+          where: { variantId: variantIds.unas! },
+        });
+      const before = await onHand("unas");
+      const created = await draft([["unas", "1"]]);
+      await issuing.issue(created.id, created.updatedAt, user);
+      const sentAfterSale = await sent();
+      await prisma.product.update({
+        where: { id: productIds.unas! },
+        data: { catalogAuthority: "ACROPORA" },
+      });
+      try {
+        await storno.storno(created.id, "teszt", user);
+        assert.deepEqual(await onHand("unas"), before);
+        assert.equal(await sent(), sentAfterSale);
+      } finally {
+        await prisma.product.update({
+          where: { id: productIds.unas! },
+          data: { catalogAuthority: "UNAS" },
+        });
+      }
+    });
   },
 );

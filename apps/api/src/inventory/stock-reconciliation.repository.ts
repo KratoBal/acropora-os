@@ -138,7 +138,8 @@ export class StockReconciliationRepository extends Repository {
       variant: {
         product: {
           OR: [
-            { catalogAuthority: "ACROPORA" },
+            // csomag a gazdától függetlenül kimarad; pillanatkép nélkül csak az OS saját terméke fér be
+            { catalogAuthority: "ACROPORA", unasSnapshot: { is: null } },
             { unasSnapshot: { isPackageProduct: false } },
           ],
         },
@@ -186,7 +187,8 @@ export class StockReconciliationRepository extends Repository {
         variant: {
           product: {
             OR: [
-              { catalogAuthority: "ACROPORA" },
+              // csomag a gazdától függetlenül kimarad; pillanatkép nélkül csak az OS saját terméke fér be
+              { catalogAuthority: "ACROPORA", unasSnapshot: { is: null } },
               { unasSnapshot: { isPackageProduct: false } },
             ],
           },

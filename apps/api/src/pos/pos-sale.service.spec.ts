@@ -38,6 +38,7 @@ function variant(overrides: Partial<TestVariantInfo> = {}): TestVariantInfo {
     syncToUnas: true,
     untracked: false,
     unsellableReason: null,
+    packageUnresolved: false,
     stockComponents: [
       {
         variantId: "variant-1",
@@ -236,29 +237,35 @@ describe("PosSaleService.createSale", () => {
     );
   });
 
-  it("rejects a local product WITH stock tracking even when it has no stock components", async () => {
-    const { service } = buildService({
-      variants: new Map([
-        [
-          "variant-local",
-          variant({
-            variantId: "variant-local",
-            sku: "LOCAL-1",
-            syncToUnas: false,
-            untracked: false,
-            stockComponents: [],
-          }),
-        ],
-      ]),
-    });
-    await assert.rejects(() =>
-      service.createSale(
+  // MI PIROSÍT: ha a fel nem oldott csomag eladható lenne; ha a csak készlet nélküli összetevőkből álló csomag
+  // (nincs mit mozgatni) elutasítást kapna.
+  it("rejects an unresolved package, and sells a package with nothing to move", async () => {
+    const sell = async (packageUnresolved: boolean) => {
+      const { service } = buildService({
+        variants: new Map([
+          [
+            "variant-package",
+            variant({
+              variantId: "variant-package",
+              sku: "PKG-1",
+              syncToUnas: false,
+              stockComponents: [],
+              packageUnresolved,
+            }),
+          ],
+        ]),
+      });
+      return service.createSale(
         baseInput({
-          lines: [{ variantId: "variant-local", quantity: 1, unitGross: 127 }],
+          lines: [
+            { variantId: "variant-package", quantity: 1, unitGross: 127 },
+          ],
         }),
         "user-1",
-      ),
-    );
+      );
+    };
+    await assert.rejects(() => sell(true), /nem oldhatók fel/);
+    await sell(false);
   });
 
   it("sells a stocked Acropora product and sends nothing about it to the old shop", async () => {

@@ -103,9 +103,13 @@ export class PosInternalUseService {
         throw new BadRequestException(
           `Nem készletkezelt termék, belső felhasználásnál nincs mit levonni: ${info.sku}.`,
         );
-      if (info.stockComponents.length === 0)
+      if (info.packageUnresolved)
         throw new BadRequestException(
           `A csomagtermék összetevői nem oldhatók fel biztonságosan: ${info.sku}.`,
+        );
+      if (info.stockComponents.length === 0)
+        throw new BadRequestException(
+          `A csomagban nincs készletkezelt termék, nincs mit levonni: ${info.sku}.`,
         );
       return { info, quantity: new Prisma.Decimal(quantity) };
     });

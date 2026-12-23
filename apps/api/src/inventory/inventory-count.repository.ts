@@ -141,6 +141,7 @@ export interface InventoryCountDatabase {
         unasReportedStock: Prisma.Decimal | null;
         product: {
           name: string;
+          catalogAuthority: "UNAS" | "ACROPORA" | null;
           unasSnapshot: { reportedStock: Prisma.Decimal | null } | null;
         };
       }>
@@ -298,7 +299,8 @@ export class InventoryCountRepository extends Repository {
           // a nem készletkezelt termék (vízmérés, ozmózisvíz) nem kerül a leltárba: nincs mit megszámolni
           stockTracked: true,
           OR: [
-            { catalogAuthority: "ACROPORA" },
+            // csomag a gazdától függetlenül kimarad; pillanatkép nélkül csak az OS saját terméke fér be
+            { catalogAuthority: "ACROPORA", unasSnapshot: { is: null } },
             { unasSnapshot: { isPackageProduct: false } },
           ],
         },
@@ -311,6 +313,7 @@ export class InventoryCountRepository extends Repository {
         product: {
           select: {
             name: true,
+            catalogAuthority: true,
             unasSnapshot: { select: { reportedStock: true } },
           },
         },
@@ -330,11 +333,14 @@ export class InventoryCountRepository extends Repository {
     // The internal StockItem ledger only gets rows once a leltár correction
     // (or a future goods-receipt flow) has run for a variant. Until then,
     // the only "current quantity" this system actually knows is the UNAS
-    // reported stock snapshot, so that's the fallback source here.
+    // reported stock snapshot, so that's the fallback source here. Not for an
+    // Acropora-mastered product: what UNAS reported froze at the takeover.
     const expectedQtyFor = (variant: (typeof variants)[number]) =>
       onHandByVariant.get(variant.id) ??
-      variant.unasReportedStock ??
-      variant.product.unasSnapshot?.reportedStock ??
+      (variant.product.catalogAuthority === "ACROPORA"
+        ? null
+        : (variant.unasReportedStock ??
+          variant.product.unasSnapshot?.reportedStock)) ??
       new Prisma.Decimal(0);
 
     return {

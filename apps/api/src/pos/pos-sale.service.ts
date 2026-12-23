@@ -403,7 +403,7 @@ export class PosSaleService {
       const cartLine = mergedByVariant.get(variantId)!;
       const info = variants.get(variantId);
       if (!info) {
-        // not found, or a stock-less local product without its own price or VAT rate (the lookup leaves it out, as the search does)
+        // not found: no such variant, or an inactive Acropora-mastered one (the lookup does not load it, as the search does not)
         throw new BadRequestException(
           `Ismeretlen vagy a pénztárban nem eladható termék: ${variantId}.`,
         );
@@ -414,7 +414,7 @@ export class PosSaleService {
           `A termék a pénztárban nem adható el, ${info.unsellableReason}: ${info.sku}.`,
         );
       }
-      if (info.stockComponents.length === 0 && !info.untracked) {
+      if (info.packageUnresolved) {
         throw new BadRequestException(
           `A csomagtermék összetevői nem oldhatók fel biztonságosan: ${info.sku}.`,
         );

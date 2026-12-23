@@ -34,6 +34,7 @@ const variant = (
   syncToUnas: true,
   untracked: false,
   unsellableReason: null,
+  packageUnresolved: false,
   stockComponents: [
     {
       variantId: id,
@@ -135,6 +136,25 @@ describe("a belső felhasználás szabályai", () => {
         variantId,
       );
     assert.equal(created.length, 0);
+  });
+
+  // MI PIROSÍT: ha a fel nem oldott csomag és a "nincs mit levonni" ugyanazt az okot kapná.
+  it("a csomag elutasítása megmondja, hogy nem oldható fel, vagy nincs benne mit levonni", async () => {
+    const { service } = fake(
+      [
+        variant("broken", { stockComponents: [], packageUnresolved: true }),
+        variant("empty", { stockComponents: [] }),
+      ],
+      {},
+    );
+    for (const [variantId, reason] of [
+      ["broken", /nem oldhatók fel/],
+      ["empty", /nincs készletkezelt termék/],
+    ] as const)
+      await assert.rejects(
+        service.create({ note: "x", lines: [{ variantId, quantity: 1 }] }, "u"),
+        reason,
+      );
   });
 
   it("az Acropora-gazdájú készletkezelt termék kivehető, eladási ár nélkül is, a régi boltba küldés nélkül", async () => {

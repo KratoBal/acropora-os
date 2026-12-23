@@ -39,6 +39,19 @@ készletmozgás és az outbox az összetevő-variánsokra, a komponensszorzókka
 kerül. Ha bármely komponens nem oldható fel egyértelműen, részleges
 könyvelés helyett a sor kontrollált hibát kap.
 
+A szabály egy helyen van (`apps/api/src/common/package-stock.ts`), a
+pénztár, a számla, a UNAS rendelés-szinkron és az audit ugyanazt hívja:
+
+- az összetevő gazdája nem dönti el, hogy mozog-e, csak azt, hogy megy-e
+  róla szám a régi boltba (UNAS-gazdájú: igen, Acropora-gazdájú: nem);
+- fel nem oldható a csomag, ha egy összetevő hiányzik, inaktív vagy maga is
+  csomag, vagy a csomag egyet sem nevez meg: ekkor semmi nem mozog;
+- a készlet nélküli (nem készletkezelt vagy szolgáltatás) összetevő nem
+  mozog, és nem buktatja meg a csomagot.
+
+A csomag a gazdától függetlenül marad ki a leltárból, a
+készlet-egyeztetésből és a beszerzés keresőjéből.
+
 ## Egységes készletmódosító primitív
 
 `apps/api/src/common/inventory-movement-writer.ts` - `postInventoryMovement`.
