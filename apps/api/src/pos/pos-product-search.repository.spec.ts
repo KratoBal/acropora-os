@@ -5,7 +5,7 @@ import {
   PosProductSearchRepository,
   type PosProductSearchDatabase,
 } from "./pos-product-search.repository.js";
-import { SELLABLE_UNTRACKED_LOCAL_VARIANT } from "./pos-local-product.js";
+import { TILL_SEARCH_PRODUCTS } from "./pos-sellable.js";
 
 // No database connection: verify the additive response against existing
 // stock/price/VAT fallback values and the sale resolver's snapshot flag.
@@ -20,6 +20,10 @@ describe("POS search package flag", () => {
       unit: "db",
       vatRate: index === 0 ? decimal("27") : null,
       sellingGrossPrice: null,
+      sellingPriceCurrency: null,
+      sellingSaleGrossPrice: null,
+      sellingSaleStartsAt: null,
+      sellingSaleEndsAt: null,
       unasReportedStock: index === 1 ? decimal("4") : null,
       product: {
         name: `Termék ${index}`,
@@ -124,7 +128,7 @@ describe("POS search, word by word", () => {
     await new PosProductSearchRepository(database).search(
       " Red  Sea\u200b Coral ",
     );
-    // a felső szintű OR CSAK a termék-kapu (UNAS, vagy készlet nélküli helyi termék): a szavak az AND-ben vannak, nem egy szabad szöveg-OR-ban
+    // a felső szintű OR CSAK a termék-kapu (UNAS vagy Acropora gazda): a szavak az AND-ben vannak, nem egy szabad szöveg-OR-ban
     assert.deepEqual(
       query.where.OR.map((branch: any) => branch.product.catalogAuthority),
       ["UNAS", "ACROPORA"],
@@ -164,14 +168,11 @@ describe("POS search, a local product without stock", () => {
       stockItem: { findMany: async () => [] },
     }) as unknown as PosProductSearchDatabase;
 
-  it("lets in only the UNAS products and the stock-free local ones that have an own price and a VAT rate", async () => {
+  it("lets in the active UNAS-mastered and Acropora-mastered products", async () => {
     const capture: { query?: any } = {};
     await new PosProductSearchRepository(database([], capture)).search("víz");
-    // the second branch is the condition the sale's lookup uses too (#3452 4th point): one place, not two copies
-    assert.deepEqual(capture.query.where.OR, [
-      { product: { isActive: true, catalogAuthority: "UNAS" } },
-      SELLABLE_UNTRACKED_LOCAL_VARIANT,
-    ]);
+    assert.deepEqual(capture.query.where.OR, [...TILL_SEARCH_PRODUCTS]);
+    assert.equal(capture.query.where.isActive, true);
   });
 
   it("prices the stock-free product from its own gross price and marks it stockTracked false", async () => {
@@ -216,6 +217,110 @@ describe("POS search, a local product without stock", () => {
 });
 
 /*
+  THE TAKEN-OVER PRODUCT AT THE TILL (card ddadadf0). MI PIROSÍT: ha az átvett, készletkezelt termék ára a befagyott tükörből jönne; ha a futó saját akció nem érvényesülne;
+  ha készletsor nélkül a UNAS befagyott jelentése látszana készletnek; ha ár vagy ÁFA nélkül a találat eltűnne, ok nélkül látszana, vagy az olvasó a kosárba tenné;
+  ha egy UNAS-gazdájú termék ára a tükör futó akciójától vagy bármitől megváltozna.
+*/
+describe("POS search, an Acropora-mastered product", () => {
+  const decimal = (value: string) => new Prisma.Decimal(value);
+  const day = 24 * 60 * 60 * 1000;
+  const row = (over: Record<string, unknown> = {}, authority = "ACROPORA") => ({
+    id: "v1",
+    productId: "p1",
+    sku: "SALT-1",
+    name: null,
+    unit: "db",
+    vatRate: decimal("27"),
+    sellingGrossPrice: decimal("5000"),
+    sellingPriceCurrency: "HUF",
+    sellingSaleGrossPrice: null,
+    sellingSaleStartsAt: null,
+    sellingSaleEndsAt: null,
+    unasReportedStock: decimal("12"),
+    product: {
+      name: "Átvett só",
+      catalogAuthority: authority,
+      stockTracked: true,
+      unasSnapshot: {
+        grossPrice: decimal("4000"),
+        saleGrossPrice: decimal("3000"),
+        saleStartsAt: null,
+        saleEndsAt: null,
+        vatRate: decimal("27"),
+        reportedStock: decimal("12"),
+        isPackageProduct: false,
+      },
+    },
+    ...over,
+  });
+  const search = async (rows: unknown[], typed = "SALT-1") =>
+    new PosProductSearchRepository({
+      warehouse: {
+        findFirst: async () => ({ id: "main", name: "Fő raktár" }),
+        create: async () => ({ id: "main", name: "Fő raktár" }),
+      },
+      productVariant: { findMany: async () => rows },
+      stockItem: { findMany: async () => [] },
+    } as unknown as PosProductSearchDatabase).search(typed);
+
+  it("shows its own price, and no frozen UNAS stock when it has no stock row", async () => {
+    const [hit] = await search([row()]);
+    assert.equal(hit!.grossPrice, "5000");
+    assert.equal(hit!.currentStock, "0");
+    assert.equal(hit!.unsellableReason, undefined);
+    assert.equal(hit!.exactSku, true);
+  });
+
+  it("shows the running own sale price, and the list price after it", async () => {
+    const sale = (from: number, to: number) => ({
+      sellingSaleGrossPrice: decimal("4500"),
+      sellingSaleStartsAt: new Date(Date.now() + from * day),
+      sellingSaleEndsAt: new Date(Date.now() + to * day),
+    });
+    const [running] = await search([row(sale(-1, 1))]);
+    assert.equal(running!.grossPrice, "4500");
+    const [over] = await search([row(sale(-3, -2))]);
+    assert.equal(over!.grossPrice, "5000");
+    // the stock-free local product too: at the till it now follows its own running sale
+    const local = row(sale(-1, 1));
+    local.product.stockTracked = false;
+    const [untracked] = await search([local]);
+    assert.equal(untracked!.grossPrice, "4500");
+    assert.equal(untracked!.stockTracked, false);
+  });
+
+  it("shows what keeps it from being sold, and the reader does not put it in the cart", async () => {
+    const reason = async (over: Record<string, unknown>) => {
+      const value = row(over);
+      value.product.unasSnapshot.vatRate = null as never;
+      const [hit] = await search([value]);
+      assert.equal(hit!.exactSku, undefined);
+      return hit!.unsellableReason;
+    };
+    assert.equal(
+      await reason({ sellingGrossPrice: null }),
+      "nincs eladási ára",
+    );
+    assert.equal(await reason({ vatRate: null }), "nincs ÁFA-kulcsa");
+    assert.equal(
+      await reason({ sellingGrossPrice: null, vatRate: null }),
+      "nincs eladási ára és nincs ÁFA-kulcsa",
+    );
+    assert.equal(
+      await reason({ sellingPriceCurrency: "EUR" }),
+      "az eladási ára nem forintban van",
+    );
+  });
+
+  it("leaves a UNAS-mastered product as it was: the mirror's list price, its reported stock, no reason", async () => {
+    const [hit] = await search([row({}, "UNAS")]);
+    assert.equal(hit!.grossPrice, "4000");
+    assert.equal(hit!.currentStock, "12");
+    assert.equal(hit!.unsellableReason, undefined);
+  });
+});
+
+/*
   A PÉNZTÁRI OLVASÓ (QR-lap, Balázs 2026-12-12 19:21 UTC). MI PIROSÍT: ha a magyar kiosztású gépen beírt `ACRüLüööö123` nem találná meg a `ACR-L-000123` cikkszámot; ha a visszafordított keresés akkor is
   futna, amikor a beírt szöveg már talált; ha a részleges beírás (több találat) is `exactSku` lenne; ha a pontos cikkszám nem kapna jelzést (a felület nem tenné rögtön a kosárba); ha az ö/ü nélküli
   üres keresés második lekérdezést indítana.
@@ -229,6 +334,10 @@ describe("the till's reader (QR sheet)", () => {
     unit: "db",
     vatRate: new Prisma.Decimal("27"),
     sellingGrossPrice: new Prisma.Decimal("2500"),
+    sellingPriceCurrency: "HUF",
+    sellingSaleGrossPrice: null,
+    sellingSaleStartsAt: null,
+    sellingSaleEndsAt: null,
     unasReportedStock: null,
     product: {
       name: `Bolti termék ${index}`,

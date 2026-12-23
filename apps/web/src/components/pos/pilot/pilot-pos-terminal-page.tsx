@@ -448,6 +448,8 @@ export function PilotPosTerminalPage() {
     () => undefined,
   );
   const addToCart = (product: PosProductSearchResult) => {
+    // ár vagy ÁFA-kulcs nélkül nem adható el (a lista megmondja, mi hiányzik): 0 forintos sorként sem kerül a kosárba
+    if (product.unsellableReason) return;
     const existingLine = cart.find(
       (line) => line.variantId === product.variantId,
     );
@@ -1067,7 +1069,8 @@ export function PilotPosTerminalPage() {
                   key={product.variantId}
                   type="button"
                   onClick={() => addToCart(product)}
-                  className="grid w-full grid-cols-[minmax(0,1fr)_auto_18px] items-center gap-3 px-4 py-4 text-left transition-colors hover:bg-pilot-aqua-50"
+                  disabled={Boolean(product.unsellableReason)}
+                  className="grid w-full grid-cols-[minmax(0,1fr)_auto_18px] items-center gap-3 px-4 py-4 text-left transition-colors hover:bg-pilot-aqua-50 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                 >
                   <span className="min-w-0">
                     <span className="block break-words text-[13px] font-semibold text-pilot-grey-900">
@@ -1076,6 +1079,11 @@ export function PilotPosTerminalPage() {
                     <span className="mt-1 block break-all text-[13px] text-pilot-grey-500">
                       {product.sku}
                     </span>
+                    {product.unsellableReason ? (
+                      <span className="mt-1 block text-[13px] font-semibold text-pilot-amber-700">
+                        Nem adható el: {product.unsellableReason}
+                      </span>
+                    ) : null}
                   </span>
                   <span className="shrink-0 whitespace-nowrap text-right">
                     <span className="block text-[13px] font-semibold tabular-nums text-pilot-grey-900">
@@ -1097,7 +1105,7 @@ export function PilotPosTerminalPage() {
                     aria-hidden="true"
                     className="text-center text-lg font-semibold text-pilot-aqua-700"
                   >
-                    +
+                    {product.unsellableReason ? "" : "+"}
                   </span>
                 </button>
               ))

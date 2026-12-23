@@ -333,8 +333,8 @@ alapú folyamat ugyanazt a bevételezési modellt használja.
   adatbázis-szekvenciából. A `LOCAL`/`ACROPORA` termék, első variáns,
   számla, készletmozgás és audit egyetlen tranzakcióban jön létre. A sor
   `NOT_APPLICABLE` státuszú, készletre kerül, de UNAS outboxot nem kap. A
-  helyi termék nem jelenik meg a POS keresőben, amíg külön POS-csatorna
-  nincs számára engedélyezve.
+  pénztár az Acropora-gazdájú terméket is eladja, ha van saját bruttó ára és
+  ÁFA-kulcsa (`docs/PRODUCT-CATALOG.md`).
 
 Migráció: `20260723120000_add_purchase_invoice`,
 `20260723140000_add_supplier_bank_contact_details`,

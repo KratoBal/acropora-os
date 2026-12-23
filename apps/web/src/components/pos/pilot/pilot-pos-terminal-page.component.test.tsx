@@ -225,6 +225,33 @@ describe("PilotPosTerminalPage", () => {
     ).toBeInTheDocument();
   });
 
+  // EL NEM ADHATÓ TERMÉK (kártya ddadadf0). MI PIROSÍT: ha az ár vagy ÁFA nélküli találat ok nélkül állna a listában; ha kattintásra (vagy a csippantás jelzésével) 0 forintos sorként a kosárba kerülne.
+  it("az el nem adható találat megmondja, mi hiányzik, és nem tehető a kosárba", async () => {
+    api.searchProducts.mockResolvedValue([
+      {
+        ...searchResult,
+        grossPrice: null,
+        unsellableReason: "nincs eladási ára",
+      },
+    ]);
+    render(createElement(PilotPosTerminalPage));
+    await waitFor(() => expect(api.listSales).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByRole("textbox", { name: "Termék keresése" }), {
+      target: { value: "reef" },
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    const hit = await screen.findByRole("button", { name: /Red Sea ReefMat/ });
+    expect(hit).toHaveTextContent("Nem adható el: nincs eladási ára");
+    expect(hit).toBeDisabled();
+    fireEvent.click(hit);
+    expect(screen.getByRole("button", { name: /^Fizetés/ })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: /eltávolítása/ }),
+    ).not.toBeInTheDocument();
+  });
+
   // A PÉNZTÁRI OLVASÓ (QR-lap, Balázs 2026-12-12). MI PIROSÍT: ha a pontos cikkszám-találat nem kerülne rögtön a kosárba; ha a keresőmező nem ürülne (a következő csippantás a régi szövegre fűzne); ha egy sima
   // (nem pontos) egy találat is magától a kosárba menne (az eladó nem választott); ha a pontos találat a listában is ottmaradna.
   it("a pontos cikkszám-találat (csippantás) rögtön a kosárba kerül, és a keresőmező kiürül; a sima találat a listában marad", async () => {
