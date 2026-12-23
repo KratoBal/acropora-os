@@ -350,8 +350,8 @@ export function BillingIssueConfirmDialog({
                 className="space-y-1 rounded-lg border border-pilot-accent-warm bg-pilot-accent-warm-soft px-3 py-2 text-sm text-pilot-grey-900"
                 data-testid="billing-issue-stock-warnings"
               >
-                {summary.stockWarnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
+                {summary.stockWarnings.map((warning, index) => (
+                  <li key={index}>{warning}</li>
                 ))}
               </ul>
             ) : null}

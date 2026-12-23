@@ -1039,7 +1039,9 @@ export interface WebshopOrderNotesInput {
  * tudja (`WEBSHOP_PROFORMA_DUE_DAYS`, `webshopProformaExpired`), a webshop a
  * díjbekérő kiküldésének napját nem ismeri.
  */
-export type WebshopOrderAttentionKind = "pickup_missing";
+/** `pickup_missing` comes from the webshop; the stock ones from the OS itself (card 24a40d20). */
+export type WebshopOrderAttentionKind =
+  "pickup_missing" | "invoice_stock_missing" | "storno_stock_missing";
 
 export interface WebshopOrderAttentionItem {
   kind: WebshopOrderAttentionKind;

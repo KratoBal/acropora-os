@@ -1,5 +1,6 @@
 import { Prisma, type prisma } from "@acropora/database";
 
+import { startOfBudapestDay } from "../dashboard/budapest-day.js";
 import { planInvoiceStock } from "./billing-document-stock.js";
 import { stockPlanContext } from "./billing-document-stock.repository.js";
 
@@ -13,6 +14,28 @@ import { stockPlanContext } from "./billing-document-stock.repository.js";
 export const webshopStockSettleEnabled = (
   env: NodeJS.ProcessEnv = process.env,
 ): boolean => env.WEBSHOP_STOCK_SETTLE === "on";
+
+/**
+ * From when the settlement counts: the sweep books and asks the shop only for invoices of this moment or later, and the
+ * order page warns about issued invoices only from then (barracuda: an older order's stock was settled by hand, a
+ * warning there invites a second deduction). Unset or unreadable: the sweep does not run, and no issued warning shows.
+ */
+export const webshopStockSettleSince = (
+  env: NodeJS.ProcessEnv = process.env,
+): Date | null => {
+  if (!webshopStockSettleEnabled(env)) return null;
+  const value = env.WEBSHOP_STOCK_SETTLE_SINCE?.trim();
+  if (!value) return null;
+  const since = new Date(value);
+  return Number.isNaN(since.getTime()) ? null : since;
+};
+
+/**
+ * The first instant of the start's Budapest day. `issueDate` is not one shape: today's issue writes the instant of the
+ * issue, an earlier day's writes its UTC midnight, and the day's Budapest midnight is at or before all of them.
+ */
+export const webshopStockSinceDay = (since: Date): Date =>
+  startOfBudapestDay(since);
 
 export interface WebshopStockProduct {
   productId: string;

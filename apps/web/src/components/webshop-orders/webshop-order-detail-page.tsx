@@ -974,8 +974,8 @@ function InvoiceCard({
             className="space-y-1 rounded-lg border border-pilot-accent-warm bg-pilot-accent-warm-soft px-3 py-2 text-sm text-pilot-grey-900"
             data-testid="webshop-stock-warnings"
           >
-            {order.stockWarnings.map((warning) => (
-              <li key={warning}>{warning}</li>
+            {order.stockWarnings.map((warning, index) => (
+              <li key={index}>{warning}</li>
             ))}
           </ul>
         ) : null}

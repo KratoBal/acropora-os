@@ -24,6 +24,9 @@ import { webshopOrdersApi } from "@/lib/api/webshop-orders";
  */
 const KIND_TEXT: Record<WebshopOrderAttentionItem["kind"], string> = {
   pickup_missing: "hiányzik a bolti (élő állatos) rendelés",
+  invoice_stock_missing:
+    "a számla kész, a készlet könyvelése vagy a bolti elszámolás elmaradt",
+  storno_stock_missing: "a sztornó kész, a készlet visszaállítása elmaradt",
 };
 
 /** A várakozás emberi alakja: a webshop percben adja. */
@@ -65,7 +68,7 @@ export function WebshopOrderAttention({ token }: { token: string }) {
 
   if (!data) return null;
 
-  if (!data.available) {
+  if (!data.available && data.count === 0) {
     // 404: a webshop még nem ismeri a végpontot. A webshop éles telepítése
     // befagyasztva áll, ez várt állapot, és egy szürke sor minden megnyitáskor
     // zaj lenne (acrobot, 2026-10-27 17:02): semmit nem mutatunk.
@@ -95,6 +98,11 @@ export function WebshopOrderAttention({ token }: { token: string }) {
       <h2 className="text-sm font-semibold text-pilot-amber-700">
         Figyelmet kér: {data.count} rendelés
       </h2>
+      {!data.available && data.reason !== "not_found" ? (
+        <p className="mt-1 text-xs text-pilot-grey-500">
+          A webshop listája most nem olvasható.
+        </p>
+      ) : null}
       <ul className="mt-2 space-y-1 text-sm text-pilot-grey-700">
         {data.items.map((item) => (
           <li
