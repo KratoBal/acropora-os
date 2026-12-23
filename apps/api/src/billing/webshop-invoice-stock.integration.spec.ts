@@ -274,11 +274,11 @@ describe(
   "a webshop invoice's package whose parts are all without stock",
   { skip: gate.mode === "skip" },
   () => {
-    const NAME = "WSTOCKEMPTY";
+    const prefix = "WSTOCKEMPTY";
     const INVOICE = "webshop-empty-package";
     const cleanup = async () => {
       await prisma.invoice.deleteMany({ where: { id: INVOICE } });
-      await prisma.product.deleteMany({ where: { name: NAME } });
+      await prisma.product.deleteMany({ where: { name: prefix } });
     };
     let packageLine = "";
 
@@ -287,9 +287,9 @@ describe(
       const product = (sku: string, stockTracked: boolean) =>
         prisma.product.create({
           data: {
-            name: NAME,
+            name: prefix,
             stockTracked,
-            variants: { create: { sku: `${NAME}-${sku}` } },
+            variants: { create: { sku: `${prefix}-${sku}` } },
           },
           select: { id: true, variants: { select: { id: true } } },
         });
@@ -300,14 +300,14 @@ describe(
         data: {
           productId: bundle.id,
           isPackageProduct: true,
-          packageComponents: [{ sku: `${NAME}-PART`, qty: 1 }],
+          packageComponents: [{ sku: `${prefix}-PART`, qty: 1 }],
           rawPayload: {},
         },
       });
       const line = (row: typeof bundle) => ({
         productId: row.id,
         variantId: row.variants[0]!.id,
-        description: NAME,
+        description: prefix,
         quantity: 1,
         unitNet: 100,
         vatRatePercent: 27,
@@ -323,9 +323,9 @@ describe(
           documentType: "INVOICE",
           source: "SZAMLAZZ",
           status: "ISSUED",
-          partnerName: NAME,
+          partnerName: prefix,
           sourceType: "WEBSHOP_ORDER",
-          sourceId: NAME,
+          sourceId: prefix,
           issueDate: new Date("2027-01-07T10:00:00.000Z"),
           lines: { create: [line(bundle), line(plain)] },
         },
@@ -345,8 +345,8 @@ describe(
 
       const goods = await repository.goods(INVOICE, facts.nothingToMoveLineIds);
       assert.deepEqual(goods.map((row) => [row.sku, row.moved]).sort(), [
-        [`${NAME}-BUNDLE`, true],
-        [`${NAME}-PLAIN`, false],
+        [`${prefix}-BUNDLE`, true],
+        [`${prefix}-PLAIN`, false],
       ]);
     });
   },
