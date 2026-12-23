@@ -49,6 +49,7 @@ import { currencyLabel } from "@/lib/format/currency";
 import { BarcodeEditor } from "./barcode-editor";
 import { unasStatusWithCode } from "@/lib/integrations/unas-status";
 import { VariantPriceEditor } from "./variant-price-editor";
+import { ProductStockCorrectionCard } from "./product-stock-correction-card";
 import { ProductStockTrackingCard } from "./product-stock-tracking-card";
 import { ProductStoreCategoriesCard } from "./product-store-categories-card";
 import { ProductWebshopCard } from "./product-webshop-card";
@@ -681,6 +682,13 @@ export function ProductDetailPage({ productId }: { productId: string }) {
   );
   const canApproveClaims = Boolean(
     session && hasPermission(session.user, PERMISSIONS.CONTENT_APPROVE),
+  );
+  // The hand correction of one product's stock (card f4ee9eb6): seen with inventory.view, done with inventory.manage.
+  const canViewInventory = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.INVENTORY_VIEW),
+  );
+  const canManageInventory = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.INVENTORY_MANAGE),
   );
   const canViewPurchasing = Boolean(
     session && hasPermission(session.user, PERMISSIONS.PURCHASING_VIEW),
@@ -1456,7 +1464,21 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 />
               </>
             ),
-            side: stock,
+            side: canViewInventory ? (
+              <div className="space-y-4">
+                {stock}
+                <ProductStockCorrectionCard
+                  token={token}
+                  productId={product.id}
+                  canManage={canManageInventory}
+                  onCorrected={() =>
+                    setRequestVersion((current) => current + 1)
+                  }
+                />
+              </div>
+            ) : (
+              stock
+            ),
           },
           { id: "mirror", main: mirror, side: channels },
           { id: "variants", main: variants, side: note },

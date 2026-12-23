@@ -71,6 +71,18 @@ vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({ session: auth.session, isLoading: false }),
 }));
 vi.mock("@/lib/api/products", () => ({ productApi: api }));
+// the stock correction card reads on its own (card f4ee9eb6); unmocked it would call a server
+vi.mock("@/lib/api/stock-corrections", () => ({
+  stockCorrectionApi: {
+    view: vi.fn(async (_token: string, productId: string) => ({
+      productId,
+      variants: [],
+      packageComponents: [],
+      history: [],
+    })),
+    correct: vi.fn(),
+  },
+}));
 vi.mock("@/lib/api/price-lists", () => ({ priceListsApi: priceLists }));
 // the Mediatar pictures card (os-mediatar-menu, slice 3) asks for the product's links: an empty, instant answer
 vi.mock("@/lib/api/mediatar", () => ({
@@ -381,6 +393,8 @@ describe("ProductDetailPage mirror ownership", () => {
       // the manufacturer claims (T5.3) in the same left stack, content rights
       "Gyártói állítások",
       "Készlet és beszerzés",
+      // the hand stock correction (card f4ee9eb6) under it, in the same right stack
+      "Készlet javítása",
       "UNAS terméktükör",
       "Csatornák",
       "Változatok és SKU-k",
