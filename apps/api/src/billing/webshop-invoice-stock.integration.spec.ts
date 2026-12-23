@@ -19,6 +19,7 @@ import {
   storno'd (or site-cancelled) invoice still counting as the order's; the next invoice's id colliding with the cancelled one.
 */
 const gate = integrationDatabaseGate(process.env);
+if (gate.mode === "refuse") throw new Error(gate.reason);
 const PREFIX = "WSTOCKQ";
 const order = (name: string) => `${PREFIX}-${name}`;
 const ORDERS = [

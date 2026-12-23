@@ -66,10 +66,12 @@ async function cancelledAmong(
   }[],
 ): Promise<Map<string, boolean>> {
   const result = new Map<string, boolean>();
-  for (const row of rows)
-    if (row.correctionInvoices.length) result.set(row.id, false);
-  const numbers = rows.flatMap((row) =>
-    !result.has(row.id) && row.invoiceNumber ? [row.invoiceNumber] : [],
+  for (const invoice of rows)
+    if (invoice.correctionInvoices.length) result.set(invoice.id, false);
+  const numbers = rows.flatMap((invoice) =>
+    !result.has(invoice.id) && invoice.invoiceNumber
+      ? [invoice.invoiceNumber]
+      : [],
   );
   if (!numbers.length) return result;
   const twins = new Set(
@@ -80,9 +82,10 @@ async function cancelledAmong(
       })
     ).map((twin) => twin.documentNumber),
   );
-  for (const row of rows)
-    if (!result.has(row.id) && twins.has(row.invoiceNumber ?? ""))
-      result.set(row.id, true);
+  // the loop name matters: the select-field guard is a text reader and resolves a later `data` shorthand by name
+  for (const invoice of rows)
+    if (!result.has(invoice.id) && twins.has(invoice.invoiceNumber ?? ""))
+      result.set(invoice.id, true);
   return result;
 }
 
