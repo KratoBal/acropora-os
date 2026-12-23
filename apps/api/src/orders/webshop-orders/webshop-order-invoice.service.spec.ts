@@ -1554,6 +1554,98 @@ describe("the final invoice on the balance (S4)", () => {
 });
 
 /*
+  THE STOCK OF THE INVOICE (card 24a40d20). WHAT TURNS IT RED: with the switch off a line names a product (the invoice
+  would take stock while the shop's reservation stays: twice); with it on the line names none, an existing final draft
+  keeps its old lines, or the window says nothing about goods the invoice will not take.
+*/
+describe("WebshopOrderInvoiceService: the invoice's stock (WEBSHOP_STOCK_SETTLE)", () => {
+  const rigged = (over: Parameters<typeof setup>[0] = {}) => {
+    const rig = setup(over);
+    const inner = rig.service as unknown as {
+      repository: WebshopOrdersRepository;
+      documents: BillingDocumentsService;
+    };
+    const skus: string[][] = [];
+    Object.assign(inner.repository, {
+      webshopStockProducts: async (wanted: string[]) => {
+        skus.push(wanted);
+        return new Map([["RSP-20", { productId: "p1", variantId: "v1" }]]);
+      },
+      webshopStockWarnings: async () => ["warned"],
+    });
+    const written: { productId: string | null; variantId?: string | null }[] =
+      [];
+    for (const name of ["create", "update"] as const) {
+      const original = inner.documents[name] as (
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      Object.assign(inner.documents, {
+        [name]: async (...args: unknown[]) => {
+          const input = args[name === "create" ? 0 : 1] as {
+            lines?: { productId: string | null; variantId?: string | null }[];
+          };
+          written.push(...(input.lines ?? []));
+          return original.apply(inner.documents, args);
+        },
+      });
+    }
+    return { ...rig, skus, written };
+  };
+  const on = async (work: () => Promise<void>) => {
+    process.env["WEBSHOP_STOCK_SETTLE"] = "on";
+    try {
+      await work();
+    } finally {
+      delete process.env["WEBSHOP_STOCK_SETTLE"];
+    }
+  };
+  const ready = {
+    receipt: { amount: "4800.0000", advance: true },
+    balance: { amount: "14100.0000", receivedOn: "2026-10-09" },
+    advanceInvoice: { id: "adv-1", status: "ISSUED", number: "E-1" },
+    provider: "pp_acropora_transfer",
+    finalInvoice: { id: "final-adv-1", status: "DRAFT", number: null },
+  } as const;
+
+  it("off: no line names a product, no SKU is looked up, the window says nothing", async () => {
+    const { service, written, skus } = rigged();
+    const summary = await service.invoiceSummary("order_38", USER, NOW);
+    assert.ok(written.length > 0);
+    assert.ok(written.every((line) => line.productId === null));
+    assert.deepEqual(skus, []);
+    assert.equal(summary.stockWarnings, undefined);
+  });
+
+  it("on: the goods line names its product and variant, and the window warns", async () => {
+    await on(async () => {
+      const { service, written, skus } = rigged();
+      const summary = await service.invoiceSummary("order_38", USER, NOW);
+      assert.deepEqual(skus, [["RSP-20"]]);
+      assert.deepEqual(
+        written.map((line) => [line.productId, line.variantId ?? null])[0],
+        ["p1", "v1"],
+      );
+      assert.deepEqual(summary.stockWarnings, ["warned"]);
+    });
+  });
+
+  it("on: an existing final draft is rewritten with the products; off: it is left as it is", async () => {
+    const off = rigged({ ...ready } as never);
+    await off.service.finalSummary("order_38", USER, NOW);
+    assert.ok(!off.calls.some((call) => call.startsWith("update draft")));
+    await on(async () => {
+      const { service, calls, written } = rigged({ ...ready } as never);
+      await service.finalSummary("order_38", USER, NOW);
+      assert.ok(
+        calls.some((call) => call.startsWith("update draft final-adv-1")),
+        calls.join(" | "),
+      );
+      assert.equal(written[0]?.productId, "p1");
+    });
+  });
+});
+
+/*
   A KÁRTYA ELADÁSÁNAK BIZONYLATA (kártya fc2b3d19, S5; az A változat, acrobot 72148). MI PIROSÍT: a kártya-rendelésre rendes számla
   vázlata készül; egy kiállított eladási előlegszámla mellé új vázlat jön (a számla-lekérdezés nem látja); egy utalásos kártya-rendelés
   partnert vagy vázlatot hoz létre.

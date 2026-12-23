@@ -1,3 +1,5 @@
+import { webshopStockSettleEnabled } from "../../billing/webshop-stock-settle.js";
+import { goodsOf } from "./webshop-order-invoice.rules.js";
 import { withStockFlags } from "./webshop-order-stock.rules.js";
 import {
   BadRequestException,
@@ -391,10 +393,37 @@ export class WebshopOrdersService {
         );
         return new Map<string, number>();
       });
+    const stockWarnings = await this.invoiceStockWarnings(order, [
+      invoices.get(id),
+      finalInvoices.get(id),
+    ]);
     return {
       ...detail,
       lines: withStockFlags(detail.lines, detail.status.code, stock),
+      ...(stockWarnings.length ? { stockWarnings } : {}),
     };
+  }
+
+  /** What the invoice will not take from stock, or did not take; only with `WEBSHOP_STOCK_SETTLE` on. */
+  private async invoiceStockWarnings(
+    order: MedusaOrderDetailRow,
+    documents: ({ id: string; status: string } | undefined)[],
+  ): Promise<string[]> {
+    if (!webshopStockSettleEnabled()) return [];
+    try {
+      const issued = documents.find((row) => row?.status === "ISSUED");
+      if (!issued)
+        return await this.repository.webshopStockWarnings(goodsOf(order));
+      return (await this.repository.unmovedInvoiceGoods(issued.id)).map(
+        (title) =>
+          `„${title}”: ez a tétel a számlával nem került le az OS készletéből.`,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `stock warnings of order ${order.id} unreadable: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return [];
+    }
   }
 
   /**

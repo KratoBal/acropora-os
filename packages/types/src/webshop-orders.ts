@@ -500,6 +500,11 @@ export interface WebshopOrderDetail {
     } | null;
   };
   lines: WebshopOrderLine[];
+  /**
+   * WHICH GOODS THE INVOICE DOES NOT TAKE FROM STOCK (`WEBSHOP_STOCK_SETTLE`, card 24a40d20): before issue what it will
+   * not take, after issue what it did not; absent or empty: nothing to say.
+   */
+  stockWarnings?: string[];
   totals: {
     subtotal: number;
     discount: number;

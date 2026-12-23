@@ -378,6 +378,14 @@ export function BillingDocumentDetailPage({
         more={
           copyOffered || stornoShown || paperShown ? (
             <>
+              {copyOffered &&
+              detail.sourceType === "WEBSHOP_ORDER" &&
+              detail.lines.some((line) => line.productId) ? (
+                <p className="text-sm text-pilot-grey-700">
+                  Ez egy webshop-rendelés számlája: a másolata újra levonja a
+                  készletet, a bolt foglalását pedig nem oldja fel.
+                </p>
+              ) : null}
               {copyOffered ? (
                 <PilotButton
                   variant="secondary"

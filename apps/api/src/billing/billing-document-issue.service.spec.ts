@@ -1304,6 +1304,29 @@ describe("the invoice confirmation (card 7ba97e0d)", () => {
   const tag = (xml: string, name: string) =>
     new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml)?.[1] ?? null;
 
+  // card 24a40d20: a webshop document whose lines name no product (the final invoice made in Számlázás) takes no stock
+  it("a webshop invoice with no product on any line says it takes nothing from stock, only with the switch on", async () => {
+    const webshop = { sourceType: "WEBSHOP_ORDER", sourceId: "order_38" };
+    const off = await setup({ over: webshop }).service.summary("doc-1", NOW);
+    assert.equal(off.stockWarnings, undefined);
+    const env = { ...ON, WEBSHOP_STOCK_SETTLE: "on" };
+    const warned = await setup({ over: webshop, env }).service.summary(
+      "doc-1",
+      NOW,
+    );
+    assert.equal(warned.stockWarnings?.length, 1);
+    const manual = await setup({ env }).service.summary("doc-1", NOW);
+    assert.equal(manual.stockWarnings, undefined);
+    const withProduct = await setup({
+      over: {
+        ...webshop,
+        lines: row().lines.map((line) => ({ ...line, productId: "p1" })),
+      },
+      env,
+    }).service.summary("doc-1", NOW);
+    assert.equal(withProduct.stockWarnings, undefined);
+  });
+
   // the test server's stub issuer (75969): the window says no real document is made; the live one says nothing new
   it("the stub issuer marks the summary as the test issuer; the live one does not", async () => {
     const stub = await setup({

@@ -432,6 +432,25 @@ interface SourceLine {
   comment: string | null;
   /** The shop's own price of an item line (L3), for `lineMatchProblem`; `null` on a shipping line. */
   shop: { unitPrice: number | null; taxInclusive: boolean | null } | null;
+  /** A goods line's SKU: it finds the OS product the line takes from stock; `null` on a fee or shipping line. */
+  stockSku: string | null;
+}
+
+/**
+ * THE ORDER'S GOODS, AS THE STOCK SEES THEM (card 24a40d20): no fee line, and nothing for a gift card sale (a card is
+ * not stock).
+ */
+export function goodsOf(
+  order: MedusaOrderDetailRow,
+): { title: string; sku: string | null; quantity: number }[] {
+  if (giftCardSaleOf(order) === "sale") return [];
+  return (order.items ?? [])
+    .filter((item) => item.metadata?.acropora_line_item_kind !== "fee")
+    .map((item) => ({
+      title: item.product_title || item.title,
+      sku: item.variant_sku ?? null,
+      quantity: Number(item.quantity),
+    }));
 }
 
 /**
@@ -460,6 +479,7 @@ function sourceLinesOf(order: MedusaOrderDetailRow): SourceLine[] {
       taxLines: item.tax_lines,
       comment:
         !fee && item.variant_sku ? `Cikkszám: ${item.variant_sku}` : null,
+      stockSku: !fee ? (item.variant_sku ?? null) : null,
       shop: {
         unitPrice: amountOf(item.unit_price),
         taxInclusive: item.is_tax_inclusive ?? null,
@@ -476,6 +496,7 @@ function sourceLinesOf(order: MedusaOrderDetailRow): SourceLine[] {
       taxLines: method.tax_lines,
       comment: null,
       shop: null,
+      stockSku: null,
     });
   }
   return lines;
@@ -764,6 +785,14 @@ export function invoiceDraftOf(
     giftCardDeductions?: ReadonlyMap<string, GiftCardDeduction | null>;
     /** The person's pick among `invoicePaymentMethodChoices` (a pay-at-store order); the service has refused anything else. */
     paymentMethod?: string | null;
+    /**
+     * The OS product of each goods line's SKU (`WEBSHOP_STOCK_SETTLE`, card 24a40d20): with it the line takes its product
+     * from stock when issued. Absent: no line names a product, so nothing moves.
+     */
+    stockProducts?: ReadonlyMap<
+      string,
+      { productId: string; variantId: string }
+    >;
   },
 ): InvoiceDraftResult {
   const currency = (order.currency_code ?? "huf").toUpperCase();
@@ -822,8 +851,13 @@ export function invoiceDraftOf(
     invoiceGross =
       Math.round((invoiceGross + Number(amounts.grossAmount)) * 100) / 100;
     itemParts.push({ rate: Number(rate), gross: Number(amounts.grossAmount) });
+    const stock =
+      source.stockSku && !giftCardAdvance
+        ? input.stockProducts?.get(source.stockSku)
+        : undefined;
     lines.push({
-      productId: null,
+      productId: stock?.productId ?? null,
+      ...(stock ? { variantId: stock.variantId } : {}),
       description: giftCardAdvance
         ? `Előleg: ${source.description} (egycélú utalvány)`
         : source.description,

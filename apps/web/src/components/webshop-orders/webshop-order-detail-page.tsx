@@ -969,6 +969,16 @@ function InvoiceCard({
   return (
     <Card title="Számla">
       <div className="space-y-3">
+        {order.stockWarnings?.length ? (
+          <ul
+            className="space-y-1 rounded-lg border border-pilot-accent-warm bg-pilot-accent-warm-soft px-3 py-2 text-sm text-pilot-grey-900"
+            data-testid="webshop-stock-warnings"
+          >
+            {order.stockWarnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        ) : null}
         {!invoice && order.bankTransfer && external ? (
           <ExternalInvoiceField external={external} />
         ) : transferWait ? (
