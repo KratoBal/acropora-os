@@ -22,8 +22,10 @@ import {
 } from "@acropora/ui";
 import {
   hasPermission,
+  INVENTORY_COUNT_ZEROED_NOT_CONFIRMED,
   isOpenInventoryCount,
   PERMISSIONS,
+  type ApplyInventoryCountInput,
   type InventoryCountDetail,
   type InventoryCountStatus,
 } from "@acropora/types";
@@ -31,7 +33,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { useReturnTo } from "@/components/navigation-history";
+import { ApiError } from "@/lib/api/client";
 import { inventoryApi } from "@/lib/api/inventory";
+
+import { InventoryCountCloseDialog } from "./inventory-count-close-dialog";
 
 const STATUS_LABEL: Record<InventoryCountStatus, string> = {
   DRAFT: "Piszkozat",
@@ -105,38 +110,6 @@ export function findScannedLine(
     lines.find((line) => line.sku.toUpperCase() === raw.trim().toUpperCase()) ??
     null
   );
-}
-
-/*
-  A LEZÁRÁS ELŐTT MEGERŐSÍTÉS, A LEGNAGYOBB ELTÉRÉSEKKEL (leltár-átnézés 16. pont): a „Korrekció indítása” eddig kérdés nélkül
-  lezárt, tehát egy elírás (5000 az 50 helyett) átment. A megerősítés megmondja, hány tételnél változik a készlet, mennyi a
-  többlet és a hiány összesen, és felsorolja a legnagyobb eltéréseket, ahol egy elírás szembeötlik. Az eltérés ugyanaz, mint a
-  tábla „Eltérés” oszlopa: a leltározott szám a leltár indításakori készlethez képest.
-*/
-export const CLOSE_LARGEST_SHOWN = 10;
-
-export function closeSummary(lines: readonly CountLine[]): {
-  changed: number;
-  plus: number;
-  minus: number;
-  largest: CountLine[];
-} {
-  const differing = lines.filter(
-    (line) => line.differenceQty !== null && Number(line.differenceQty) !== 0,
-  );
-  const amount = (line: CountLine) => Number(line.differenceQty);
-  return {
-    changed: differing.length,
-    plus: differing
-      .filter((line) => amount(line) > 0)
-      .reduce((sum, line) => sum + amount(line), 0),
-    minus: differing
-      .filter((line) => amount(line) < 0)
-      .reduce((sum, line) => sum + amount(line), 0),
-    largest: [...differing]
-      .sort((left, right) => Math.abs(amount(right)) - Math.abs(amount(left)))
-      .slice(0, CLOSE_LARGEST_SHOWN),
-  };
 }
 
 /*
@@ -592,6 +565,10 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   const [pendingOnly, setPendingOnly] = useState(false);
   const [linePage, setLinePage] = useState(1);
   const [confirmingClose, setConfirmingClose] = useState(false);
+  const [closeRefusal, setCloseRefusal] = useState<{
+    attempt: number;
+    message: string;
+  } | null>(null);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   // the countable variants the open count has no line for (review point 18): read with the page, added only on the click
@@ -889,13 +866,13 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       .finally(() => setDiscarding(false));
   };
 
-  const applyCorrection = () => {
+  const applyCorrection = (input: ApplyInventoryCountInput) => {
     // Matches the rendering guard: an uploaded count, or a draft counted line by line in the UI.
     if (!canManage || !detail || applying) return;
     setApplying(true);
     setError(null);
     void inventoryApi
-      .apply(token, detail.id)
+      .apply(token, detail.id, input)
       .then((result) => {
         setDetail(result.detail);
         setConfirmingClose(false);
@@ -906,6 +883,17 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
         });
       })
       .catch((cause: unknown) => {
+        // more lines would turn to zero than what was ticked (the stock moved since): the window stays, with the new number
+        if (
+          cause instanceof ApiError &&
+          cause.code === INVENTORY_COUNT_ZEROED_NOT_CONFIRMED
+        ) {
+          setCloseRefusal((previous) => ({
+            attempt: (previous?.attempt ?? 0) + 1,
+            message: cause.message,
+          }));
+          return;
+        }
         setConfirmingClose(false);
         setError(
           cause instanceof Error
@@ -1154,7 +1142,10 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                     várakoztatja a pénztár és a webshop készletírását.
                   </p>
                   <PilotButton
-                    onClick={() => setConfirmingClose(true)}
+                    onClick={() => {
+                      setCloseRefusal(null);
+                      setConfirmingClose(true);
+                    }}
                     disabled={applying}
                   >
                     {applying ? "Korrekció folyamatban…" : "Korrekció indítása"}
@@ -1186,51 +1177,18 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                 onCancel={() => setConfirmingDiscard(false)}
               />
 
-              {confirmingClose
-                ? (() => {
-                    const summary = closeSummary(detail.lines);
-                    const quantity = (value: number) =>
-                      value.toLocaleString("hu-HU", {
-                        maximumFractionDigits: 3,
-                      });
-                    return (
-                      <ConfirmDialog
-                        open
-                        title="Lezárod a leltárt?"
-                        consequence={`Minden tétel készlete a leltározott mennyiségre áll. A leltár indításához képest ${summary.changed.toLocaleString("hu-HU")} tételnél van eltérés: többlet +${quantity(summary.plus)}, hiány ${quantity(summary.minus)}.${detail.newShopOnly ? " A korrekció a régi (UNAS) webshopba nem megy." : ""}`}
-                        recovery="A lezárás nem vonható vissza, a leltár utána nem szerkeszthető. Egy hibás számot egy új leltár javít."
-                        confirmLabel="Lezárás"
-                        busy={applying}
-                        onConfirm={applyCorrection}
-                        onCancel={() => setConfirmingClose(false)}
-                      >
-                        {summary.largest.length > 0 ? (
-                          <div className="mt-3 text-sm">
-                            <p className="font-semibold">
-                              A legnagyobb eltérések (nézd meg, nincs-e elírás):
-                            </p>
-                            <ul
-                              className="mt-1 space-y-0.5"
-                              data-testid="close-largest"
-                            >
-                              {summary.largest.map((line) => (
-                                <li key={line.id}>
-                                  <span className="font-mono text-xs">
-                                    {line.sku}
-                                  </span>{" "}
-                                  {line.productName}: {line.expectedQty} →{" "}
-                                  {line.countedQty} (
-                                  {Number(line.differenceQty) > 0 ? "+" : ""}
-                                  {line.differenceQty})
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        ) : null}
-                      </ConfirmDialog>
-                    );
-                  })()
-                : null}
+              {confirmingClose ? (
+                <InventoryCountCloseDialog
+                  // a refused close reads the number again and asks for a new tick
+                  key={closeRefusal?.attempt ?? 0}
+                  token={token}
+                  detail={detail}
+                  busy={applying}
+                  refusal={closeRefusal?.message ?? null}
+                  onConfirm={applyCorrection}
+                  onCancel={() => setConfirmingClose(false)}
+                />
+              ) : null}
             </div>
           </PilotCard>
 

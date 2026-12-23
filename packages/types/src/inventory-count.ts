@@ -136,6 +136,33 @@ export interface AddInventoryCountLineBarcodeInput {
   code: string;
 }
 
+/**
+ * Above this many lines whose stock the close would turn to zero (counted 0, stock above 0 now) the close needs a separate tick
+ * (card ffe35453, acrobot 79522). The downloaded sheet carries 0 in every row, so a sheet with one row filled in counts the rest
+ * as zero, and a close cannot be undone. One number for the server, which refuses, and the closing window, which asks.
+ */
+export const INVENTORY_COUNT_ZEROED_WITHOUT_TICK = 10;
+
+export function needsZeroedTick(zeroedLines: number): boolean {
+  return zeroedLines > INVENTORY_COUNT_ZEROED_WITHOUT_TICK;
+}
+
+/** The `code` of the 409 a close gets when it would zero more lines than the caller confirmed. */
+export const INVENTORY_COUNT_ZEROED_NOT_CONFIRMED =
+  "INVENTORY_COUNT_ZEROED_NOT_CONFIRMED";
+
+/** GET /inventory/counts/:id/close-preview: what a close now would do, measured against the stock now, not at the start. */
+export interface InventoryCountClosePreview {
+  /** Lines counted 0 whose stock is above 0 now. */
+  zeroedLines: number;
+}
+
+/** POST /inventory/counts/:id/apply */
+export interface ApplyInventoryCountInput {
+  /** The number of zeroed lines the closing window showed and the user ticked; left out when no tick was needed. */
+  confirmedZeroedLines?: number;
+}
+
 export interface InventoryCountApplyResult {
   detail: InventoryCountDetail;
   movementNumber: string;

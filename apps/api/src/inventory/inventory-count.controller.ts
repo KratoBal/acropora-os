@@ -19,6 +19,7 @@ import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../auth/decorators/require-permissions.decorator.js";
 import { InventoryCountListQueryDto } from "./dto/inventory-count-list-query.dto.js";
 import { AddInventoryCountLineBarcodeDto } from "./dto/add-inventory-count-line-barcode.dto.js";
+import { ApplyInventoryCountDto } from "./dto/apply-inventory-count.dto.js";
 import { UpdateInventoryCountLineDto } from "./dto/update-inventory-count-line.dto.js";
 import { InventoryCountService } from "./inventory-count.service.js";
 
@@ -133,9 +134,24 @@ export class InventoryCountController {
     return this.counts.discard(id, user.id);
   }
 
+  /** read only, for the closing window: how many stocked lines a close now would turn to zero (card ffe35453) */
+  @Get(":id/close-preview")
+  @RequirePermissions(PERMISSIONS.INVENTORY_VIEW)
+  closePreview(@Param("id") id: string) {
+    return this.counts.closePreview(id);
+  }
+
   @Post(":id/apply")
   @RequirePermissions(PERMISSIONS.INVENTORY_MANAGE)
-  apply(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.counts.applyCorrection(id, user.id);
+  apply(
+    @Param("id") id: string,
+    @Body() dto: ApplyInventoryCountDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.counts.applyCorrection(
+      id,
+      user.id,
+      dto.confirmedZeroedLines ?? 0,
+    );
   }
 }

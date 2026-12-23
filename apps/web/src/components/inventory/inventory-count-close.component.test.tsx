@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type {
   InventoryCountDetail,
   InventoryCountLineDetail,
@@ -6,10 +12,10 @@ import type {
 } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  closeSummary,
-  InventoryCountDetailPage,
-} from "./inventory-count-detail-page";
+import { ApiError } from "@/lib/api/client";
+
+import { closeSummary } from "./inventory-count-close-dialog";
+import { InventoryCountDetailPage } from "./inventory-count-detail-page";
 
 /*
   MEGERŐSÍTÉS A LEZÁRÁS ELŐTT (leltár-átnézés 16. pont). MI PIROSÍT: a „Korrekció indítása” kérdés nélkül lezár; a megerősítés nem
@@ -23,6 +29,7 @@ vi.mock(
 const api = vi.hoisted(() => ({
   detail: vi.fn(),
   apply: vi.fn(),
+  closePreview: vi.fn(),
 }));
 vi.mock("@/lib/api/inventory", () => ({ inventoryApi: api }));
 
@@ -77,6 +84,7 @@ const detail: InventoryCountDetail = {
 
 beforeEach(() => {
   api.detail.mockReset().mockResolvedValue(detail);
+  api.closePreview.mockReset().mockResolvedValue({ zeroedLines: 0 });
   api.apply.mockReset().mockResolvedValue({
     detail: { ...detail, status: "CORRECTED" },
     movementNumber: "MOZG-1",
@@ -84,6 +92,16 @@ beforeEach(() => {
     failedCount: 0,
   });
 });
+
+const closeButton = () =>
+  screen.getByRole<HTMLButtonElement>("button", { name: "Lezárás" });
+
+async function openCloseWindow() {
+  render(<InventoryCountDetailPage countId="count-1" />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Korrekció indítása" }),
+  );
+}
 
 describe("the close asks first, with the largest differences", () => {
   it("names how many lines change and by how much, the typo first, and closes only on confirm", async () => {
@@ -104,8 +122,10 @@ describe("the close asks first, with the largest differences", () => {
     expect(first.textContent).toContain("SKU-0002");
     expect(first.textContent).toContain("50 → 5000 (+4950)");
 
-    fireEvent.click(screen.getByRole("button", { name: "Lezárás" }));
-    expect(api.apply).toHaveBeenCalledWith("token-1", "count-1");
+    await waitFor(() => expect(closeButton().disabled).toBe(false));
+    expect(screen.queryByTestId("close-zeroed")).toBeNull();
+    fireEvent.click(closeButton());
+    expect(api.apply).toHaveBeenCalledWith("token-1", "count-1", {});
     expect(
       await screen.findByText("Korrekció mozgásszám: MOZG-1"),
     ).toBeTruthy();
@@ -132,5 +152,88 @@ describe("the close asks first, with the largest differences", () => {
       "line-2",
       "line-1",
     ]);
+  });
+});
+
+/*
+  HÁNY TÉTEL LESZ NULLA (ffe35453). MI PIROSÍT: az ablak nem mondja meg a szerver számát; tíz fölött pipa nélkül is zár; a pipa nem
+  viszi el a számot, amire szólt; a szerver elutasítása után a régi szám és a régi pipa marad; szám nélkül is le lehet zárni.
+*/
+describe("the close window says how many stocked lines become zero (ffe35453)", () => {
+  it("shows the server's number from the first one, and asks for no tick up to ten", async () => {
+    api.closePreview.mockResolvedValue({ zeroedLines: 10 });
+    await openCloseWindow();
+    expect(
+      await screen.findByText(
+        "10 tételnek most van készlete, és a lezárás után 0 lesz.",
+      ),
+    ).toBeTruthy();
+    expect(api.closePreview).toHaveBeenCalledWith("token-1", "count-1");
+    expect(
+      within(screen.getByRole("dialog")).queryByRole("checkbox"),
+    ).toBeNull();
+    fireEvent.click(closeButton());
+    expect(api.apply).toHaveBeenCalledWith("token-1", "count-1", {});
+  });
+
+  it("above ten closes only with the tick, and sends the number the tick was about", async () => {
+    api.closePreview.mockResolvedValue({ zeroedLines: 11 });
+    await openCloseWindow();
+    const tick = await screen.findByRole("checkbox", {
+      name: "Megnéztem, ez a 11 tétel tényleg 0.",
+    });
+    expect(closeButton().disabled).toBe(true);
+    fireEvent.click(closeButton());
+    expect(api.apply).not.toHaveBeenCalled();
+
+    fireEvent.click(tick);
+    fireEvent.click(closeButton());
+    expect(api.apply).toHaveBeenCalledWith("token-1", "count-1", {
+      confirmedZeroedLines: 11,
+    });
+  });
+
+  it("when the server refuses, the window stays with the new number and an empty tick", async () => {
+    api.closePreview
+      .mockResolvedValueOnce({ zeroedLines: 11 })
+      .mockResolvedValueOnce({ zeroedLines: 14 });
+    api.apply.mockRejectedValueOnce(
+      new ApiError(
+        "A leltár nem zárult le: 14 tétel készlete lenne 0.",
+        409,
+        "INVENTORY_COUNT_ZEROED_NOT_CONFIRMED",
+      ),
+    );
+    await openCloseWindow();
+    fireEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Megnéztem, ez a 11 tétel tényleg 0.",
+      }),
+    );
+    fireEvent.click(closeButton());
+
+    const tick = await screen.findByRole<HTMLInputElement>("checkbox", {
+      name: "Megnéztem, ez a 14 tétel tényleg 0.",
+    });
+    expect(tick.checked).toBe(false);
+    expect(closeButton().disabled).toBe(true);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "A leltár nem zárult le: 14 tétel készlete lenne 0.",
+    );
+
+    fireEvent.click(tick);
+    fireEvent.click(closeButton());
+    expect(api.apply).toHaveBeenLastCalledWith("token-1", "count-1", {
+      confirmedZeroedLines: 14,
+    });
+  });
+
+  it("does not close without the number", async () => {
+    api.closePreview.mockRejectedValue(new Error("network"));
+    await openCloseWindow();
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Nem sikerült megszámolni",
+    );
+    expect(closeButton().disabled).toBe(true);
   });
 });
