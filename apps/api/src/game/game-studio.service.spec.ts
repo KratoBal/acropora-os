@@ -6,8 +6,8 @@ import type { GameAdminService } from "./game-admin.service.js";
 import { GameStudioService } from "./game-studio.service.js";
 
 /*
-  THE LIVE STUDIO'S DRAW (task os-sorsolas-studio-kulcs-20261222). What turns this red: a field beyond the closed list (an
-  address, a masked address, a seed, an entrant); a winner before there is a draw; a week with no candidate drawn (final
+  THE LIVE STUDIO'S DRAW (task os-sorsolas-studio-kulcs-20261222). What turns this red: a field beyond the closed list (a
+  full address, a seed, an entrant); a winner or their masked address before there is a draw; a week with no candidate drawn (final
   and empty); a press that is not on record; a key that works revoked, expired, unknown, or after its issuer is inactive or
   lost the right to draw; a raw key kept or listed; the picture path of a week the public route would refuse.
 */
@@ -27,6 +27,7 @@ const FIELDS = [
   "drawnAt",
   "ticket",
   "winnerName",
+  "winnerEmailMasked",
 ];
 
 const DRAWN = {
@@ -83,10 +84,11 @@ describe("the studio's view of a draw", () => {
     assert.deepEqual(Object.keys(view), FIELDS);
     assert.equal(view.state, "ready");
     assert.equal(view.winnerName, null);
+    assert.equal(view.winnerEmailMasked, null);
     assert.equal(view.prizeImagePath, "/jatek/nyeremeny-kep/q1");
   });
 
-  it("drawn: the short name, never an address", async () => {
+  it("drawn: the short name and the masked address, nothing more of the winner", async () => {
     const view = await studio(live({ drawn: DRAWN })).service.draw({
       kind: "WEEKLY",
     });
@@ -94,7 +96,12 @@ describe("the studio's view of a draw", () => {
     assert.equal(view.state, "drawn");
     assert.equal(view.winnerName, "Kovács P.");
     assert.equal(view.drawId, "d1");
-    assert.doesNotMatch(JSON.stringify(view), /@/);
+    assert.equal(view.winnerEmailMasked, "p***@example.invalid");
+    // no other field carries an address
+    assert.doesNotMatch(
+      JSON.stringify({ ...view, winnerEmailMasked: null }),
+      /@/,
+    );
   });
 
   it("not yet: the reason, or no candidate", async () => {
