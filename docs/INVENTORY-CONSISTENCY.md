@@ -295,6 +295,15 @@ időpontja (a szuperszedeált SUCCEEDED sorokat kiszűrve). `GET
 utolsó futása, worker fut-e stb. egy nézetben) a következő
 checkpointban készül el.
 
+## Rögzített pénztári eladás számlája (2026-12-23)
+
+Egy pénztári eladás a készletet az eladáskor levonja. Az utólag, kézzel kiállított számla forrása `MANUAL` volt, ezért ugyanazt az árut még egyszer
+levonta. Az eladás adatlapjának „Számla készítése” gombja `POS_TRANSACTION` forrású vázlatot indít (`GET /billing/documents/pos-sale/:saleId`), amit a
+`planInvoiceStock` már mozgatottnak vesz. Mivel ez a forrás a számla MINDEN tételén kikapcsolja a mozgást, a szerver mentéskor és kiállításkor is
+ellenőrzi (`billing-pos-sale.ts`): az eladás létezik és lezárt, nincs másik élő (kiállított vagy kiállítás alatti, nem sztornózott) számlája, és egyik
+termékből sincs több a számlán, mint amennyit eladtak. A vázlat forrása később nem változtatható. A számla sztornója nem tesz vissza árut, mert a
+számla nem is vett le. A pénztár „Számlázás” gombja más út: ott nincs rögzített eladás, és a számla maga mozgatja a készletet.
+
 ## Beszállítói számla piszkozat és „Bevételezés lezárása” (2026-12-10)
 
 A beszerzési számla piszkozatként is menthető (`draft: true`, az `PurchaseInvoiceStatus.DRAFT` érték eddig nem volt használva). A piszkozat megvan a

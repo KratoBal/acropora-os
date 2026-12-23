@@ -801,6 +801,29 @@ describe("storno", () => {
   };
   const question = "Biztos, hogy sztornózod a(z) AC-2026-001248 számlát?";
 
+  // the goods came off by the sale (card 159ffef1). WHAT TURNS IT RED: the dialog promises goods back that never return
+  it("a till sale's invoice: the dialog says the stock does not change, and the header names the sale", async () => {
+    api.detail.mockResolvedValue(
+      detail({
+        sourceType: "POS_TRANSACTION",
+        sourceId: "sale-1",
+        reference: "POS-20261223-1",
+      }),
+    );
+    render(<BillingDocumentDetailPage documentId="doc-1" />);
+    await openMore();
+    fireEvent.click(await screen.findByRole("button", { name: "Sztornó" }));
+    const dialog = screen.getByRole("dialog", { name: question });
+    expect(
+      within(dialog).getByText(/A készlet nem változik/),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/visszakerül/)).toBeNull();
+    expect(
+      screen.getByText(/Forrás: Pénztári eladás · POS-20261223-1/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/sale-1/)).toBeNull();
+  });
+
   it("an issued invoice: the button, the brief's dialog, then the storno shown", async () => {
     api.storno.mockResolvedValue(detail({ cancellation: done }));
     render(<BillingDocumentDetailPage documentId="doc-1" />);

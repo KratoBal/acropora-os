@@ -4,6 +4,7 @@ import type {
   BillingIssueSummary,
   BillingIssuingCheck,
   BillingIssuingResolveInput,
+  BillingPosSale,
   BillingDocumentDraftInput,
   BillingDocumentEmailInput,
   BillingDocumentListResponse,
@@ -422,6 +423,14 @@ export const billingDocumentsApi = {
   detail(token: string, id: string, signal?: AbortSignal) {
     return apiRequest<BillingDocumentDetail>(
       `/billing/documents/${encodeURIComponent(id)}`,
+      token,
+      { signal },
+    );
+  },
+  /** A recorded till sale as the start of its invoice, and its live invoice or draft (card 159ffef1). */
+  posSale(token: string, saleId: string, signal?: AbortSignal) {
+    return apiRequest<BillingPosSale>(
+      `/billing/documents/pos-sale/${encodeURIComponent(saleId)}`,
       token,
       { signal },
     );

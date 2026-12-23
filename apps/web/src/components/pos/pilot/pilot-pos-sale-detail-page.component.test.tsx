@@ -1,5 +1,12 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
-import type { PosSaleDetail, Session } from "@acropora/types";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import type { BillingPosSale, PosSaleDetail, Session } from "@acropora/types";
+import { PERMISSIONS } from "@acropora/types";
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -51,7 +58,12 @@ vi.mock("@/components/auth/auth-provider", () => ({
   }),
 }));
 
+const billing = vi.hoisted(() => ({ posSale: vi.fn() }));
+
 vi.mock("@/lib/api/pos", () => ({ posApi: api }));
+vi.mock("@/lib/api/billing-documents", () => ({
+  billingDocumentsApi: billing,
+}));
 
 const ownerSession: Session = {
   id: "session-owner",
@@ -99,12 +111,99 @@ const saleDetail: PosSaleDetail = {
   ],
 };
 
+const saleInvoice = (over: Partial<BillingPosSale> = {}): BillingPosSale => ({
+  saleId: "sale-1",
+  orderNumber: "POS-0001",
+  customerId: null,
+  soldOn: "2026-07-25",
+  paymentMethod: "CASH",
+  lines: [],
+  invoice: null,
+  draft: null,
+  refusal: null,
+  ...over,
+});
+
 beforeEach(() => {
   auth.session = ownerSession;
   navigation.push.mockReset();
   api.getSale.mockReset();
   api.saleLoyaltyReversals.mockReset();
   api.saleLoyaltyReversals.mockResolvedValue({ mode: null });
+  billing.posSale.mockReset();
+  billing.posSale.mockResolvedValue(saleInvoice());
+});
+
+/*
+  THE SALE'S INVOICE (card 159ffef1). WHAT TURNS IT RED: the button starts an ordinary invoice instead of the sale's own; it is offered
+  beside a live invoice, against the server's refusal, or without the right to make one; the finished invoice cannot be reached.
+*/
+describe("the sale's invoice", () => {
+  const show = async () => {
+    api.getSale.mockResolvedValue(saleDetail);
+    render(createElement(PilotPosSaleDetailPage, { saleId: "sale-1" }));
+    await screen.findByRole("heading", { name: "Számla" });
+  };
+  const press = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+
+  it("starts the invoice from the sale, and says the stock is already done", async () => {
+    await show();
+    expect(
+      screen.getByText(/A készletet az eladás már levonta/),
+    ).toBeInTheDocument();
+    press("Számla készítése");
+    expect(navigation.push).toHaveBeenCalledWith(
+      "/penzugy/szamlazas/uj?eladas=sale-1",
+    );
+  });
+
+  it("opens the live invoice, and offers no new one", async () => {
+    billing.posSale.mockResolvedValue(
+      saleInvoice({
+        invoice: { id: "inv-1", number: "E-7" },
+        refusal: "már van számla",
+      }),
+    );
+    await show();
+    expect(screen.getByText(/számla készült: E-7/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /készítése/ })).toBeNull();
+    press("Számla megnyitása");
+    expect(navigation.push).toHaveBeenCalledWith("/penzugy/szamlazas/inv-1");
+  });
+
+  it("continues the draft", async () => {
+    billing.posSale.mockResolvedValue(saleInvoice({ draft: { id: "d-1" } }));
+    await show();
+    press("Vázlat folytatása");
+    expect(navigation.push).toHaveBeenCalledWith(
+      "/penzugy/szamlazas/d-1/szerkesztes",
+    );
+  });
+
+  it("shows the refusal without a button", async () => {
+    billing.posSale.mockResolvedValue(
+      saleInvoice({ refusal: "Hűségponttal fizették." }),
+    );
+    await show();
+    expect(screen.getByText("Hűségponttal fizették.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Számla|Vázlat/ })).toBeNull();
+  });
+
+  it("without the billing rights neither the button nor the question is there", async () => {
+    auth.session = {
+      ...ownerSession,
+      user: {
+        ...ownerSession.user,
+        role: "WAREHOUSE",
+        permissions: [PERMISSIONS.ORDERS_VIEW],
+      },
+    } as Session;
+    api.getSale.mockResolvedValue(saleDetail);
+    render(createElement(PilotPosSaleDetailPage, { saleId: "sale-1" }));
+    await screen.findByText("Tételek");
+    expect(billing.posSale).not.toHaveBeenCalled();
+  });
 });
 
 describe("PilotPosSaleDetailPage", () => {

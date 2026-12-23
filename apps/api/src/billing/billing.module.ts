@@ -12,6 +12,7 @@ import { WebshopOrderCancellationService } from "./webshop-order-cancellation.se
 import { BillingDocumentEmailService } from "./billing-document-email.service.js";
 import { BillingDocumentAdvanceController } from "./billing-document-advance.controller.js";
 import { BillingDocumentFinalController } from "./billing-document-final.controller.js";
+import { BillingPosSaleController } from "./billing-pos-sale.controller.js";
 import { BillingDocumentCopyController } from "./billing-document-copy.controller.js";
 import { BillingDocumentIssueController } from "./billing-document-issue.controller.js";
 import { BillingIssueModeController } from "./billing-issue-mode.controller.js";
@@ -78,6 +79,7 @@ import { ProformaAutoAdvanceService } from "./auto-advance/proforma-auto-advance
     BillingDocumentStornoController,
     BillingDocumentAdvanceController,
     BillingDocumentCopyController,
+    BillingPosSaleController,
     BillingDocumentFinalController,
     BillingDocumentReadController,
     BillingDocumentEmailController,

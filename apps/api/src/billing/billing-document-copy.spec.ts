@@ -102,6 +102,7 @@ function issued(over: Record<string, unknown> = {}) {
 function setup(
   start: Record<string, BillingDocumentRow>,
   dueDays: number | null = null,
+  extra: Record<string, unknown> = {},
 ) {
   const rows = { ...start };
   const created: Array<Record<string, unknown> & { id: string }> = [];
@@ -128,6 +129,7 @@ function setup(
     finalInvoiceOf: async () => null,
     // a forrás nélküli másolatnak SEMMILYEN szerződés-tétel nem a sajátja
     purchaseContractItemIds: async () => new Set<string>(),
+    ...extra,
   } as unknown as BillingDocumentsRepository;
   return { service: new BillingDocumentsService(repository), created };
 }
@@ -210,6 +212,45 @@ describe("copying an issued document into a new draft", () => {
     const draft = s.created[0]!.draft as Record<string, unknown>;
     assert.equal(day(draft.fulfillmentDate), "2026-10-27");
     assert.equal(day(draft.dueDate), "2026-11-26");
+  });
+
+  /*
+    A TILL SALE'S INVOICE STAYS THE SALE'S (card 159ffef1). WHAT TURNS IT RED: the corrected copy of a cancelled invoice becomes
+    MANUAL (its issue would take the goods off the stock again); a copy beside the live original is made instead of refused.
+  */
+  it("a till sale's invoice is copied only after its cancellation, and keeps the sale as its source", async () => {
+    const original = issued({ sourceType: "POS_TRANSACTION", sourceId: "s-1" });
+    const sale = {
+      id: "s-1",
+      orderNumber: "POS-1",
+      channel: "POS",
+      status: "COMPLETED",
+      loyaltyRedeemedHuf: null,
+      lines: [
+        {
+          variantId: "var-1",
+          quantity: original.lines[0]!.quantity,
+          variant: { productId: "prod-1" },
+        },
+      ],
+    };
+    const facts = (cancelled: boolean) => ({
+      posSale: async () => sale,
+      posSaleInvoices: async () => [{ id: "inv-1", number: "E-1", cancelled }],
+    });
+    const cancelled = setup({ "inv-1": original }, null, facts(true));
+    await cancelled.service.copyFromIssued("inv-1", USER, NOW);
+    const draft = cancelled.created[0]!.draft as Record<string, unknown>;
+    assert.deepEqual(
+      [draft.sourceType, draft.sourceId],
+      ["POS_TRANSACTION", "s-1"],
+    );
+    const live = setup({ "inv-1": original }, null, facts(false));
+    await assert.rejects(
+      live.service.copyFromIssued("inv-1", USER, NOW),
+      /E-1.*sztornózd/,
+    );
+    assert.equal(live.created.length, 0);
   });
 
   it("every copy is a new draft", async () => {

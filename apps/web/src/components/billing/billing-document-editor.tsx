@@ -84,6 +84,7 @@ import {
   editorLinesFromPosHandoff,
   readPosInvoiceHandoff,
 } from "./pos-invoice-handoff";
+import { withPosSale } from "./pos-sale-invoice";
 import {
   takeSendResultHandoff,
   writeSendResultHandoff,
@@ -127,12 +128,15 @@ export function BillingDocumentEditor({
   documentId,
   initialType,
   posHandoffKey,
+  posSaleId,
   contractHandoffKey,
 }: {
   documentId?: string;
   initialType?: BillingDocumentType;
   /** A pénztár kosarának kulcsa (`pos-invoice-handoff`); csak új számlánál. */
   posHandoffKey?: string;
+  /** A recorded till sale's id (`pos-sale-invoice`); only on a new invoice. */
+  posSaleId?: string;
   /** A beszerzési szerződés csomagjának kulcsa (`contract-invoice-handoff`). */
   contractHandoffKey?: string;
 }) {
@@ -163,6 +167,11 @@ export function BillingDocumentEditor({
           id: crypto.randomUUID(),
           today: today(),
           documentType: initialType,
+          // the source is the sale's from the first render: a failed load must not leave an ordinary invoice behind, which would
+          // take the goods off the stock again (card 159ffef1)
+          ...(posSaleId
+            ? { sourceType: "POS_TRANSACTION", sourceId: posSaleId }
+            : {}),
         }),
   );
   const [status, setStatus] =
@@ -183,6 +192,8 @@ export function BillingDocumentEditor({
   const [saveError, setSaveError] = useState<string | null>(null);
   // az előnézet SAJÁT hibája: a mentés sikerülhetett, az előnézet nem (Luca, 2026-11-16: a doboz címe tévesen azt mondta, a mentés bukott)
   const [previewError, setPreviewError] = useState<string | null>(null);
+  /** Why the till sale could not fill the form (card 159ffef1): refused, or not loaded. */
+  const [posSaleError, setPosSaleError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // the final draft's lines rebuilt from the quote (2026-12-15); a hook, so above the early return
   const [refreshing, setRefreshing] = useState(false);
@@ -288,6 +299,64 @@ export function BillingDocumentEditor({
         : current,
     );
   }, [documentId, posHandoffKey]);
+
+  /*
+    A RECORDED TILL SALE (card 159ffef1): the lines at the paid price, the day and the payment of the sale, and its customer if it had
+    one. The server says why an invoice cannot be made; then the form stays empty and cannot be saved.
+  */
+  useEffect(() => {
+    if (documentId || !posSaleId || !canView) return;
+    const controller = new AbortController();
+    billingDocumentsApi
+      .posSale(token, posSaleId, controller.signal)
+      .then(async (sale) => {
+        if (sale.refusal) {
+          setPosSaleError(sale.refusal);
+          return;
+        }
+        setState((current) =>
+          current && current.lines.length === 0
+            ? withPosSale(current, sale, today())
+            : current,
+        );
+        if (!sale.customerId) return;
+        try {
+          const chosen = billingCustomerFromDetail(
+            await customersApi.detail(
+              token,
+              sale.customerId,
+              controller.signal,
+            ),
+          );
+          setState((current) =>
+            current && !current.customer
+              ? withCustomer(
+                  current,
+                  chosen.customer,
+                  chosen.terms.paymentDueDays,
+                )
+              : current,
+          );
+        } catch (cause) {
+          // the lines are in: only the customer has to be picked by hand
+          if (controller.signal.aborted) return;
+          setSaveError(
+            cause instanceof Error
+              ? `Az eladás vevője nem tölthető be: ${cause.message}`
+              : "Az eladás vevője nem tölthető be; válaszd ki kézzel.",
+          );
+        }
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        setPosSaleError(
+          cause instanceof Error
+            ? cause.message
+            : "A pénztári eladás nem tölthető be.",
+        );
+      });
+    return () => controller.abort();
+  }, [canView, documentId, posSaleId, token]);
 
   /*
     A BESZERZÉSI SZERZŐDÉS (hétfői lista M4): az új számla a szerződés
@@ -811,6 +880,20 @@ export function BillingDocumentEditor({
         }
       />
 
+      {posSaleError ? (
+        <Alert
+          variant="danger"
+          title="Az eladás adatai nem kerültek a számlára"
+          description={posSaleError}
+        />
+      ) : state.sourceType === "POS_TRANSACTION" && !issued ? (
+        <PilotCallout
+          tone="aqua"
+          title="Pénztári eladás számlája"
+          description="A készletet az eladás már levonta, ez a számla nem vonja le újra. Ezért új terméket ide ne vegyél fel: azt külön számlázd."
+        />
+      ) : null}
+
       {proforma?.paid === true && status !== "ISSUED" ? (
         // Autokassza (emlék 2141, számlázási brief, 2. pont): figyelmeztet,
         // nem tilt
@@ -1197,6 +1280,7 @@ export function BillingDocumentEditor({
       {issued ? (
         <BillingStornoDialog
           number={issued.number}
+          fromPosSale={state.sourceType === "POS_TRANSACTION"}
           open={storno.open}
           busy={storno.busy}
           onConfirm={() => void storno.confirm(issued.id)}
