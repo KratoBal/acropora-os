@@ -153,7 +153,6 @@ export interface GameDrawVerify {
   same: boolean;
 }
 
-/** A nyereményjáték kezelése (kártya 31445d0f): kérdések, beküldések, kézi döntés, sorsolás. */
 /** A Live Studio kulcsa a listában: maga a kulcs sosem jön vissza, csak a készítéskor egyszer. */
 export interface GameStudioKeyView {
   id: string;
@@ -177,6 +176,7 @@ export interface GameStudioKeyMade {
   key: string;
 }
 
+/** A nyereményjáték kezelése (kártya 31445d0f): kérdések, beküldések, kézi döntés, sorsolás. */
 export const gameApi = {
   studioKeys(token: string) {
     return apiRequest<GameStudioKeyList>("/game/studio-keys", token);
