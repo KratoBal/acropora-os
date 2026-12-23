@@ -39,10 +39,12 @@ import {
 import { runPricingCli } from "./medusa-pricing.cli.js";
 import {
   addPriceConflictShape,
+  clearPricePending,
+  markPricePending,
   priceFailureCounts,
   priceFailureIsRunFailure,
   priceFailureKind,
-  priceRetryProducts,
+  priceRetryState,
   recordPriceAttempt,
   type PriceConflictShape,
   type PriceSyncDatabase,
@@ -348,6 +350,8 @@ export type ProjectionRoundSnapshot = {
    * ujraproban ugyanazzal bukna; ha a termek visszater, a termek-vetites esedekesse teszi, es az ara azzal megy ki.
    */
   priceRetryDropped: number | null;
+  /** árazható termék, aminek az árát egy felbeszakadt kör nem vitte ki, és ez a kör veszi fel (kártya 90195257) */
+  priceUnsent: number | null;
   /**
    * az ar-futas kudarcai okfajtankent (550b80d1): a stage naploja a flottanak nem olvashato, a tarolt ok pedig csak az
    * adatbazisban all. Csak a fajta kodja (`own-price-missing`, `variant-not-found`, `run-threw` ...), cikkszam es
@@ -853,6 +857,7 @@ export class MedusaProjectionScheduler
       inactiveDueTotal: null,
       priceRetry: null,
       priceRetryDropped: null,
+      priceUnsent: null,
       priceFailures: null,
       stopped: null,
       orphanedLinks: null,
@@ -906,7 +911,9 @@ export class MedusaProjectionScheduler
     /*
       AZ INAKTIVÁLT TERMÉK A SOR VÉGÉN (ca422e92): a kifutott lap késése kisebb
       kár, mint egy értékesíthető terméké, és az első körök visszamenőleges
-      halmazát így a napi változások nem várják ki.
+      halmazát így a napi változások nem várják ki. A KERET ÖTÖDE VISZONT AZ ÖVÉ
+      (kártya 90195257): egy tele általános sor mögött egy kivezetett termék fél
+      napig is látható és vehető maradt.
     */
     const altalanos = await this.esedekesAzonositok(limit, arvak);
     const inaktivalt = await this.inaktivaltAzonositok(limit, arvak);
@@ -921,9 +928,15 @@ export class MedusaProjectionScheduler
       ]),
       arvak,
     );
+    const inaktivHely = Math.min(
+      inaktivalt.length,
+      Math.ceil(limit / 5),
+      limit - 1,
+    );
     const esedekes = [
       ...new Set([
         ...akcio,
+        ...inaktivalt.slice(0, inaktivHely),
         ...teny,
         ...marka,
         ...bevetelezes,
@@ -984,13 +997,21 @@ export class MedusaProjectionScheduler
       a kört FAILED-dé tenné. A soruk marad; ha a termék visszatér, a forrása változik, és az ára a termék-vetítéssel
       megy ki. A szűrés a vágás ELŐTT áll, hogy a kimaradók ne szorítsák ki az árazhatókat.
     */
-    const arUjraJeloltek = (
-      await priceRetryProducts(this.db as unknown as PriceSyncDatabase, kezdet)
-    ).filter((id) => !esedekes.includes(id));
+    const arAllapot = await priceRetryState(
+      this.db as unknown as PriceSyncDatabase,
+      kezdet,
+    );
+    const arUjraJeloltek = arAllapot.retry.filter(
+      (id) => !esedekes.includes(id),
+    );
     const arUjraArazhato = await this.arazhatoUjra(arUjraJeloltek);
     const arUjra = arUjraArazhato.slice(0, limit);
     allapot.priceRetry = arUjra.length;
     allapot.priceRetryDropped = arUjraJeloltek.length - arUjraArazhato.length;
+    const elmaradt = new Set(arAllapot.pending);
+    allapot.priceUnsent = arUjraArazhato.filter((id) =>
+      elmaradt.has(id),
+    ).length;
     if (!esedekes.length && !arUjra.length) {
       this.uresKorNaploja();
       return "SKIPPED";
@@ -1028,6 +1049,17 @@ export class MedusaProjectionScheduler
       allapot.stopped = {};
       allapot.productFailures = {};
     }
+    /*
+      AZ ÁR ADÓSSÁGA A VETÍTÉS ELŐTT ÍRÓDIK FEL (kártya 90195257). A termék-vetítés a kötés `lastSyncedAt`-jét mozdítja, az ár pedig
+      csak utána megy; ha az API a kettő között áll le (újraindítás, telepítés), jel nélkül a termék se forrás-változás, se ár-újrapróba
+      szerint nem jönne többé. A jelet az ár-futás eredménye írja felül, a bolti pár nélkül maradtakról pedig lent lekerül.
+    */
+    const arraVarok = esedekes.filter((id) => !inaktivalt.includes(id));
+    for (const id of arraVarok)
+      await markPricePending(this.db as unknown as PriceSyncDatabase, {
+        productId: id,
+        startedAt: kezdet,
+      });
     const kod = esedekes.length
       ? await this.runProjection(esedekes, termekKimenet)
       : 0;
@@ -1057,8 +1089,11 @@ export class MedusaProjectionScheduler
     */
     // az inaktivált termék draftként megy ki, ára nem kell (és aktív változat
     // nélkül az ár-futás minden körben kudarcot írna rá)
-    const arra = esedekes.filter((id) => !inaktivalt.includes(id));
+    const arra = arraVarok;
     const kotesek = await this.kotottAzonositok([...arra, ...arUjra]);
+    for (const id of arra)
+      if (!kotesek.has(id))
+        await clearPricePending(this.db as unknown as PriceSyncDatabase, id);
     const arazhato = [...kotesek.keys()];
     const kotesNelkul = arra.length + arUjra.length - arazhato.length;
     if (kotesNelkul > 0)

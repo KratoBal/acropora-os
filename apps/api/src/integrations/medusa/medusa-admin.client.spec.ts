@@ -903,3 +903,28 @@ describe("HttpMedusaAdminClient.revalidateStorefront (category manager, card adf
     assert.deepEqual(results, ["not-configured", "failed"]);
   });
 });
+
+describe("HttpMedusaAdminClient, a kérés saját időkorlátja (kártya 90195257)", () => {
+  it("a lógó bolti kérés a kliens korlátján megszakad, nem a futtatókörnyezetén", async () => {
+    // a fetch dupla úgy viselkedik, mint a valódi: a jelzésre elutasít, magától sosem válaszol
+    const fetchImpl = ((_url: string, init?: RequestInit) =>
+      new Promise((_kesz, hiba) => {
+        init?.signal?.addEventListener("abort", () =>
+          hiba(init.signal!.reason as Error),
+        );
+      })) as unknown as typeof fetch;
+    const client = new HttpMedusaAdminClient(
+      { baseUrl: "http://medusa.teszt", apiKey: "kulcs" },
+      fetchImpl,
+      20,
+    );
+    const or = setTimeout(() => {}, 5_000);
+    try {
+      await assert.rejects(client.listProductHandles(0, 1), {
+        name: "TimeoutError",
+      });
+    } finally {
+      clearTimeout(or);
+    }
+  });
+});

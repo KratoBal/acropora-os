@@ -75,28 +75,112 @@ function failedAtOf(metadata: unknown): Date | null {
 }
 
 /**
- * Azok a termékek, amelyeknek az ára elbukott, és a visszalépési idő letelt. A `limit` nélkül mindet adja: az ütemező
- * előbb kiszűri a nem árazhatókat (inaktivált, kötés nélküli), és csak utána vág, különben azok kiszorítanák a valódiakat.
+ * A KÖR ELŐRE ÍRT JELE (kártya 90195257): „ennek az ára még nem ment ki”. A kör az ár-futás előtt írja, és az ár-futás eredménye
+ * (`recordPriceAttempt`) felülírja. Ha közben az API leáll, a jel ott marad, és a következő kör azonnal viszi az árat: a termék-kötés
+ * `lastSyncedAt`-je addigra már megmozdult, tehát a forrás-jel nem hozná vissza.
  */
-export async function priceRetryProducts(
+const PRICE_PENDING_REASON =
+  "az ar meg nem ment ki (a kor az ar-kikuldes elott vagy kozben felbeszakadt)";
+
+function isPending(metadata: unknown): boolean {
+  return (
+    !!metadata &&
+    typeof metadata === "object" &&
+    (metadata as Record<string, unknown>).pending === true
+  );
+}
+
+/**
+ * Azok a termékek, amelyeknek az ára újra kell: elbukott, és a visszalépési idő letelt, VAGY egy felbeszakadt kör jele maradt rajta
+ * (az nem kudarc, amire várni kellene). A `pending` az utóbbiak listája. A `limit` nélkül mindet adja: az ütemező előbb kiszűri a
+ * nem árazhatókat (inaktivált, kötés nélküli), és csak utána vág, különben azok kiszorítanák a valódiakat.
+ */
+export async function priceRetryState(
   db: PriceSyncDatabase,
   now: Date,
-  limit = Number.POSITIVE_INFINITY,
-): Promise<string[]> {
+): Promise<{ retry: string[]; pending: string[] }> {
   const rows = await db.externalReference.findMany({
     where: { ...MEDUSA_PRICE_REFERENCE },
     select: { entityId: true, lastSyncedAt: true, metadata: true },
   });
-  return rows
-    .filter((row) =>
+  const pending = rows.filter((row) => isPending(row.metadata));
+  const failed = rows.filter(
+    (row) =>
+      !isPending(row.metadata) &&
       decidePriceRetry({
         syncedAt: row.lastSyncedAt,
         failedAt: failedAtOf(row.metadata),
         now,
       }),
-    )
-    .map((row) => row.entityId)
-    .slice(0, limit);
+  );
+  // the unsent ones first: they have no price at all, or an old one nobody will re-check
+  return {
+    retry: [...pending, ...failed].map((row) => row.entityId),
+    pending: pending.map((row) => row.entityId),
+  };
+}
+
+export async function priceRetryProducts(
+  db: PriceSyncDatabase,
+  now: Date,
+  limit = Number.POSITIVE_INFINITY,
+): Promise<string[]> {
+  return (await priceRetryState(db, now)).retry.slice(0, limit);
+}
+
+/**
+ * A jel megírása. ÚJ SORBAN A KÜLSŐ AZONOSÍTÓ MINDIG HELYTARTÓ, meglévőben nem változik: az `(system, entityType, externalId)` egyedi,
+ * és egy átkötött bolti termék régi ár-sora a valódi azonosítót még viselheti. Az ütközés itt, a vetítés ELŐTT az egész kört vinné el;
+ * a valódi azonosítót az ár-futás rögzítése írja be.
+ */
+export async function markPricePending(
+  db: PriceSyncDatabase,
+  input: { productId: string; startedAt: Date },
+): Promise<void> {
+  const metadata = {
+    failedAt: input.startedAt.toISOString(),
+    reason: PRICE_PENDING_REASON,
+    pending: true,
+  } satisfies Prisma.JsonObject;
+  await db.externalReference.upsert({
+    where: {
+      system_entityType_entityId: {
+        ...MEDUSA_PRICE_REFERENCE,
+        entityId: input.productId,
+      },
+    },
+    create: {
+      ...MEDUSA_PRICE_REFERENCE,
+      entityId: input.productId,
+      externalId: `pending:${input.productId}`,
+      lastSyncedAt: null,
+      metadata,
+    },
+    update: { metadata },
+  });
+}
+
+/** A jel levétele egy termékről, aminek ebben a körben nincs bolti párja: nincs mit árazni. */
+export async function clearPricePending(
+  db: PriceSyncDatabase,
+  productId: string,
+): Promise<void> {
+  await db.externalReference.upsert({
+    where: {
+      system_entityType_entityId: {
+        ...MEDUSA_PRICE_REFERENCE,
+        entityId: productId,
+      },
+    },
+    create: {
+      ...MEDUSA_PRICE_REFERENCE,
+      entityId: productId,
+      externalId: `pending:${productId}`,
+      lastSyncedAt: null,
+      metadata: {},
+    },
+    update: { metadata: {} },
+  });
 }
 
 /**
@@ -287,6 +371,8 @@ export async function storedPriceStops(
   });
   const stops: StoredPriceStop[] = [];
   for (const row of rows) {
+    // a round's mark is not a stop: it is being sent, or the next round sends it (its number is the round's `priceUnsent`)
+    if (isPending(row.metadata)) continue;
     const failedAt = failedAtOf(row.metadata);
     if (!failedAt) continue;
     const text = (row.metadata as Record<string, unknown>).reason;

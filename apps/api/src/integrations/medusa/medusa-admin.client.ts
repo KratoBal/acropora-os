@@ -2243,12 +2243,27 @@ export function medusaClientFromEnvironment(
   );
 }
 
+/** Egy bolti kérés felső határa. Bőven a rendes válaszidő fölött: egy lassú írást nem szakít meg fölöslegesen. */
+export const MEDUSA_REQUEST_TIMEOUT_MS = 120_000;
+
 export class HttpMedusaAdminClient implements MedusaAdminClient {
   /** A `fetch` azért paraméter, hogy a kérés ALAKJA mérhető legyen. */
   constructor(
     private readonly config: MedusaAdminConfig,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly timeoutMs: number = MEDUSA_REQUEST_TIMEOUT_MS,
   ) {}
+
+  /**
+   * MINDEN BOLTI KÉRÉSNEK SAJÁT IDŐKORLÁTJA VAN (kártya 90195257). Enélkül csak a futtatókörnyezet 300 másodperces alapértéke
+   * állt, és egy lógó bolt minden kérésnél ennyit tartott vissza egy vetítő kört. A korlát a válasz törzsének olvasására is szól.
+   */
+  private send(url: string, init: RequestInit): Promise<Response> {
+    return this.fetchImpl(url, {
+      ...init,
+      signal: init.signal ?? AbortSignal.timeout(this.timeoutMs),
+    });
+  }
 
   /**
    * A HITELESITO FEJLEC ONALLOAN, mert nem minden keres kuld JSON-t.
@@ -2291,7 +2306,7 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
   }
 
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await this.fetchImpl(`${this.config.baseUrl}${path}`, {
+    const response = await this.send(`${this.config.baseUrl}${path}`, {
       ...init,
       headers: this.requestHeaders(init?.headers),
     });
@@ -2313,7 +2328,7 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     path: string,
     init?: RequestInit,
   ): Promise<{ status: number; body: T }> {
-    const response = await this.fetchImpl(`${this.config.baseUrl}${path}`, {
+    const response = await this.send(`${this.config.baseUrl}${path}`, {
       ...init,
       headers: this.requestHeaders(init?.headers),
     });
@@ -3734,14 +3749,11 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
       file.filename,
     );
 
-    const response = await this.fetchImpl(
-      `${this.config.baseUrl}/admin/uploads`,
-      {
-        method: "POST",
-        headers: { authorization: this.authorization() },
-        body: form,
-      },
-    );
+    const response = await this.send(`${this.config.baseUrl}/admin/uploads`, {
+      method: "POST",
+      headers: { authorization: this.authorization() },
+      body: form,
+    });
 
     if (!response.ok) {
       const body = await response.text();
