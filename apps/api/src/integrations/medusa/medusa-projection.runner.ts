@@ -124,10 +124,8 @@ import {
 } from "./medusa-relations.policy.js";
 import { rewriteSavedImageSources } from "./medusa-description-images.js";
 import {
-  buildSkuLookup,
   decidePackageComponents,
   describeMissingPackageComponents,
-  packageComponentRows,
   packageComponentsMetadataValue,
 } from "./medusa-package-components.policy.js";
 import {
@@ -1095,9 +1093,15 @@ export async function runProjectionCli(
             minimumOrderQuantity: true,
             maximumOrderQuantity: true,
             orderQuantityStep: true,
-            // the package contents (card b89be7de): the components go to the shop as ids
-            isPackageProduct: true,
-            packageComponents: true,
+          },
+        },
+        // the package contents (card b89be7de): the components go to the shop as ids
+        isPackage: true,
+        packageComponents: {
+          orderBy: { position: "asc" },
+          select: {
+            quantity: true,
+            componentVariant: { select: { sku: true, productId: true } },
           },
         },
         categories: { select: { categoryId: true } },
@@ -1705,39 +1709,30 @@ export async function runProjectionCli(
       );
 
     /**
-     * THE PACKAGE CONTENTS (card b89be7de): the component SKUs of a UNAS package product, resolved to Medusa product ids by the
+     * THE PACKAGE CONTENTS (card b89be7de): the stored components of a package product, resolved to Medusa product ids by the
      * rule in `medusa-package-components.policy.ts`. A product that is no package asks nothing and gives the empty value, so the key
      * is left out (and the merge takes a stale one off the shop's side). The line for a component not yet in the shop goes to stdout:
      * it is not a failure.
      */
-    const packageRows = product.unasSnapshot?.isPackageProduct
-      ? packageComponentRows(product.unasSnapshot.packageComponents)
+    const packageRows = product.isPackage
+      ? product.packageComponents.map((row) => ({
+          productId: row.componentVariant.productId,
+          sku: row.componentVariant.sku,
+          qty: row.quantity.toString(),
+        }))
       : [];
     let packageComponentsValue = "";
     if (packageRows.length > 0) {
-      const componentVariants = await db.productVariant.findMany({
-        where: {
-          OR: packageRows.map((row) => ({
-            sku: { equals: row.sku.trim(), mode: "insensitive" as const },
-          })),
-        },
-        select: { sku: true, productId: true },
-        orderBy: { id: "asc" },
-      });
-      const productIdBySku = buildSkuLookup(componentVariants);
-      const medusaIdByProductId = componentVariants.length
-        ? await productLinks.findManyByProductIds(
-            componentVariants.map((variant) => variant.productId),
-          )
-        : new Map<string, string>();
       const decision = decidePackageComponents(
         packageRows,
-        productIdBySku,
-        medusaIdByProductId,
+        await productLinks.findManyByProductIds(
+          packageRows.map((row) => row.productId),
+        ),
       );
       if (decision.kind === "incomplete")
         out.stdout(
-          `${describeMissingPackageComponents(product.id, decision.missing.length, packageRows.length)}\n`,
+          `${describeMissingPackageComponents(product.id, decision.missing.length, packageRows.length)}
+`,
         );
       packageComponentsValue = packageComponentsMetadataValue(decision.entries);
     }

@@ -150,6 +150,9 @@ describe(
         where: { sourceWarehouseId: WAREHOUSE },
       });
       await prisma.stockItem.deleteMany({ where: { warehouseId: WAREHOUSE } });
+      await prisma.productPackageComponent.deleteMany({
+        where: { packageProductId: { startsWith: PREFIX } },
+      });
       await prisma.product.deleteMany({
         where: { id: { startsWith: PREFIX } },
       });
@@ -438,25 +441,25 @@ describe(
         where: { id: bundle },
         select: { productId: true },
       });
-      await prisma.unasProductSnapshot.create({
+      await prisma.product.update({
+        where: { id: bundleProduct.productId },
         data: {
-          productId: bundleProduct.productId,
-          isPackageProduct: true,
-          rawPayload: {},
-          packageComponents: [
-            { sku, qty: "2" },
-            { sku: `${PREFIX}-nincs`, qty: "1" },
-          ],
+          isPackage: true,
+          packageComponents: {
+            create: {
+              componentVariantId: component,
+              quantity: "2",
+              position: 0,
+            },
+          },
         },
       });
       const view = await viewOf(bundle);
+      assert.equal(view.isPackage, true);
       assert.equal(view.variants[0]!.refusal?.code, "PACKAGE");
       assert.deepEqual(
         view.packageComponents.map((c) => [c.sku, c.qty, c.productId]),
-        [
-          [sku, "2", productId],
-          [`${PREFIX}-nincs`, "1", null],
-        ],
+        [[sku, "2", productId]],
       );
       assert.equal(
         await readStockCorrectionView(

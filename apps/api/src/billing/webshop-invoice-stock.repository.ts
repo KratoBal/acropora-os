@@ -82,7 +82,6 @@ export class WebshopInvoiceStockRepository {
       sourceType: invoice.sourceType,
       lines: invoice.lines,
       products: context.products,
-      componentsBySku: context.componentsBySku,
     });
     const moved = planned.movement.length
       ? await this.database.productVariant.findMany({

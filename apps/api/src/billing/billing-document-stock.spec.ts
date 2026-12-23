@@ -5,7 +5,6 @@ import { Prisma } from "@acropora/database";
 
 import {
   planInvoiceStock,
-  type StockComponentVariant,
   type StockProduct,
 } from "./billing-document-stock.js";
 
@@ -17,8 +16,23 @@ const product = (overrides: Partial<StockProduct> = {}): StockProduct => ({
   catalogAuthority: "UNAS",
   variants: [{ id: "v-unas", sku: "UNAS-1", unit: "db" }],
   isPackageProduct: false,
-  packageComponents: null,
+  packageComponents: [],
   ...overrides,
+});
+
+const component = (
+  id: string,
+  sku: string,
+  quantity: string,
+): StockProduct["packageComponents"][number] => ({
+  quantity: D(quantity),
+  componentVariant: {
+    id,
+    sku,
+    unit: "db",
+    isActive: true,
+    product: { catalogAuthority: "UNAS", isPackage: false },
+  },
 });
 
 const PRODUCTS = new Map<string, StockProduct>([
@@ -60,35 +74,27 @@ const PRODUCTS = new Map<string, StockProduct>([
       variants: [{ id: "v-package", sku: "PKG", unit: "db" }],
       isPackageProduct: true,
       packageComponents: [
-        { sku: "C-1", qty: 2 },
-        { sku: "C-2", qty: 1 },
+        component("v-c1", "C-1", "2"),
+        component("v-c2", "C-2", "1"),
       ],
     }),
   ],
 ]);
 
-const COMPONENTS = new Map<string, StockComponentVariant>([
-  [
-    "C-1",
-    {
-      id: "v-c1",
-      sku: "C-1",
-      unit: "db",
-      catalogAuthority: "UNAS",
-      isPackageProduct: false,
-    },
-  ],
-  [
-    "C-2",
-    {
-      id: "v-c2",
-      sku: "C-2",
-      unit: "db",
-      catalogAuthority: "UNAS",
-      isPackageProduct: false,
-    },
-  ],
-]);
+/** The fixture's products with the package's stored rows rewritten. */
+const withParts = (
+  change: (
+    parts: StockProduct["packageComponents"],
+  ) => StockProduct["packageComponents"],
+) => {
+  const products = new Map(PRODUCTS);
+  const pack = products.get("p-package")!;
+  products.set("p-package", {
+    ...pack,
+    packageComponents: change(pack.packageComponents),
+  });
+  return products;
+};
 
 const line = (
   id: string,
@@ -107,15 +113,14 @@ const line = (
 const plan = (
   lines: ReturnType<typeof line>[],
   overrides: { documentType?: string; sourceType?: string | null } = {},
-  componentsBySku = COMPONENTS,
+  products = PRODUCTS,
 ) =>
   planInvoiceStock({
     documentType: overrides.documentType ?? "INVOICE",
     sourceType:
       overrides.sourceType === undefined ? "MANUAL" : overrides.sourceType,
     lines,
-    products: PRODUCTS,
-    componentsBySku,
+    products,
   });
 
 const moves = (result: ReturnType<typeof plan>) =>
@@ -147,7 +152,6 @@ describe("planInvoiceStock", () => {
       sourceType: "WEBSHOP_ORDER",
       lines: [line("a", "p-unas", "3")],
       products,
-      componentsBySku: COMPONENTS,
     });
     assert.deepEqual(
       result.movement.map((m) => [m.unit, m.quantityDelta.toString()]),
@@ -257,38 +261,59 @@ describe("planInvoiceStock", () => {
     }
   });
 
-  it("books a package out through its components, and not at all when one is missing", () => {
+  it("books a package out through its components, and not at all when one is inactive or the package has no rows", () => {
     assert.deepEqual(moves(plan([line("a", "p-package", "3")])), [
       ["C-1", "-6", true],
       ["C-2", "-3", true],
     ]);
-    const partial = plan(
-      [line("a", "p-package", "3")],
-      {},
-      new Map([["C-1", COMPONENTS.get("C-1")!]]),
-    );
-    assert.deepEqual(partial.movement, []);
-    assert.equal(partial.outcomes.get("a"), "PACKAGE_UNRESOLVED");
+    for (const products of [
+      withParts(([first, second]) => [
+        first!,
+        {
+          ...second!,
+          componentVariant: { ...second!.componentVariant, isActive: false },
+        },
+      ]),
+      withParts(() => []),
+    ]) {
+      const partial = plan([line("a", "p-package", "3")], {}, products);
+      assert.deepEqual(partial.movement, []);
+      assert.equal(partial.outcomes.get("a"), "PACKAGE_UNRESOLVED");
+    }
   });
 
   // Kártya 1010c2ee: az átvétel után minden összetevő Acropora-gazdájú. MI PIROSÍT: ha akkor a csomag nem mozgatná a
   // készletet; ha az ilyen összetevőről szám menne a régi boltba; ha a "nincs mit mozgatni" "fel nem oldott"-nak látszana.
   it("moves Acropora-mastered components too, and syncs only the UNAS-mastered ones", () => {
-    const mixed = new Map(COMPONENTS);
-    mixed.set("C-2", {
-      ...COMPONENTS.get("C-2")!,
-      catalogAuthority: "ACROPORA",
+    const acropora = (
+      part: StockProduct["packageComponents"][number],
+    ): StockProduct["packageComponents"][number] => ({
+      ...part,
+      componentVariant: {
+        ...part.componentVariant,
+        product: {
+          ...part.componentVariant.product,
+          catalogAuthority: "ACROPORA",
+        },
+      },
     });
+    const mixed = withParts(([first, second]) => [first!, acropora(second!)]);
     assert.deepEqual(moves(plan([line("a", "p-package", "3")], {}, mixed)), [
       ["C-1", "-6", true],
       ["C-2", "-3", false],
     ]);
 
-    const stockless = new Map(
-      [...COMPONENTS].map(([sku, row]) => [
-        sku,
-        { ...row, stockTracked: false },
-      ]),
+    const stockless = withParts((parts) =>
+      parts.map((part) => ({
+        ...part,
+        componentVariant: {
+          ...part.componentVariant,
+          product: {
+            ...part.componentVariant.product,
+            stockTracked: false,
+          },
+        },
+      })),
     );
     const nothing = plan([line("a", "p-package", "3")], {}, stockless);
     assert.deepEqual(nothing.movement, []);
@@ -300,7 +325,13 @@ describe("planInvoiceStock", () => {
       [],
     );
     assert.deepEqual(
-      [...plan([line("a", "p-package", "3")], {}, new Map()).nothingToMove],
+      [
+        ...plan(
+          [line("a", "p-package", "3")],
+          {},
+          withParts(() => []),
+        ).nothingToMove,
+      ],
       [],
     );
   });

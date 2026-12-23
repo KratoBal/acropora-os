@@ -40,11 +40,7 @@ interface FakeLine {
     product: {
       name: string;
       catalogAuthority: "UNAS" | "ACROPORA" | null;
-      /// Required, not optional. The contract promises `{...} | null`, so a
-      /// fixture that simply omits it hands `undefined` to code that checks
-      /// for `null` - and `?? ` and `=== null` do not agree about those two.
-      /// A line with no UNAS link must say so with `null`.
-      unasSnapshot: { isPackageProduct: boolean } | null;
+      isPackage: boolean;
     };
   };
 }
@@ -242,8 +238,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
         product: {
           name: "Reef Pump",
           catalogAuthority: "UNAS",
-          /// `null`, not omitted: this line has no UNAS snapshot.
-          unasSnapshot: null,
+          isPackage: false,
         },
       },
     });
@@ -266,7 +261,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
       {
         select: {
           catalogAuthority: true,
-          unasSnapshot: { select: { isPackageProduct: true } },
+          isPackage: true,
         },
       },
       "the correction query must load catalogAuthority before deciding whether to sync to UNAS",
@@ -293,7 +288,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
         product: {
           name: "Csomagtermék",
           catalogAuthority: "UNAS",
-          unasSnapshot: { isPackageProduct: true },
+          isPackage: true,
         },
       },
     });
@@ -309,7 +304,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
   // expected quantity, and the stock row wins over the expected quantity
   it("counts the lines a close would turn to zero by the close's own rules", async () => {
     const db = new FakeDb();
-    const add = (id: string, expected: string, isPackageProduct: boolean) =>
+    const add = (id: string, expected: string, isPackage: boolean) =>
       db.lines.push({
         id: `line-${id}`,
         variantId: id,
@@ -328,7 +323,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
           product: {
             name: id,
             catalogAuthority: "UNAS",
-            unasSnapshot: { isPackageProduct },
+            isPackage,
           },
         },
       });
@@ -366,8 +361,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
         product: {
           name: "Helyi termék",
           catalogAuthority: "ACROPORA",
-          /// `null`, not omitted: this line has no UNAS snapshot.
-          unasSnapshot: null,
+          isPackage: false,
         },
       },
     });
@@ -399,8 +393,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
         product: {
           name: "Reef Pump",
           catalogAuthority: "UNAS",
-          /// `null`, not omitted: this line has no UNAS snapshot.
-          unasSnapshot: null,
+          isPackage: false,
         },
       },
     });
@@ -446,8 +439,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
         product: {
           name: "Aqua Illumination Prime hűtőventillátor",
           catalogAuthority: "UNAS",
-          /// `null`, not omitted: this line has no UNAS snapshot.
-          unasSnapshot: null,
+          isPackage: false,
         },
       },
     });
@@ -493,8 +485,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
         product: {
           name: "Aqua Illumination Prime hűtőventillátor",
           catalogAuthority: "UNAS",
-          /// `null`, not omitted: this line has no UNAS snapshot.
-          unasSnapshot: null,
+          isPackage: false,
         },
       },
     });
@@ -532,8 +523,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
         product: {
           name: "Reef Pump",
           catalogAuthority: "UNAS",
-          /// `null`, not omitted: this line has no UNAS snapshot.
-          unasSnapshot: null,
+          isPackage: false,
         },
       },
     });
@@ -568,8 +558,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
           product: {
             name: "A",
             catalogAuthority: "UNAS",
-            /// `null`, not omitted: this line has no UNAS snapshot.
-            unasSnapshot: null,
+            isPackage: false,
           },
         },
       },
@@ -591,8 +580,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
           product: {
             name: "B",
             catalogAuthority: "UNAS",
-            /// `null`, not omitted: this line has no UNAS snapshot.
-            unasSnapshot: null,
+            isPackage: false,
           },
         },
       },
@@ -632,8 +620,7 @@ describe("InventoryCountRepository.applyCorrection", () => {
         product: {
           name: "Reef Pump",
           catalogAuthority: "UNAS",
-          /// `null`, not omitted: this line has no UNAS snapshot.
-          unasSnapshot: null,
+          isPackage: false,
         },
       },
     });
@@ -674,9 +661,10 @@ describe("InventoryCountRepository.create", () => {
         isActive: true,
         stockTracked: true,
         // a csomag a gazdától függetlenül kimarad (kártya 1010c2ee): átvétel után is
+        isPackage: false,
         OR: [
           { catalogAuthority: "ACROPORA", unasSnapshot: { is: null } },
-          { unasSnapshot: { isPackageProduct: false } },
+          { unasSnapshot: { isNot: null } },
         ],
       },
     });

@@ -130,7 +130,7 @@ interface VariantRow {
     type: string;
     catalogAuthority: string | null;
     stockTracked: boolean;
-    unasSnapshot: { isPackageProduct: boolean } | null;
+    isPackage: boolean;
   };
 }
 
@@ -151,7 +151,7 @@ export async function postStockCorrection(
           type: true,
           catalogAuthority: true,
           stockTracked: true,
-          unasSnapshot: { select: { isPackageProduct: true } },
+          isPackage: true,
         },
       },
     },
@@ -161,7 +161,7 @@ export async function postStockCorrection(
     catalogAuthority: variant.product.catalogAuthority,
     stockTracked: variant.product.stockTracked,
     type: variant.product.type,
-    isPackageProduct: variant.product.unasSnapshot?.isPackageProduct ?? false,
+    isPackageProduct: variant.product.isPackage,
     variantActive: variant.isActive,
   });
   if (refused) throw new StockCorrectionConflict(refused.code, refused.detail);

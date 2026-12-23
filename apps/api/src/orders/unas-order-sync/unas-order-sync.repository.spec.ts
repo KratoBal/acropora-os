@@ -129,7 +129,6 @@ class FakeDb implements UnasOrderSyncDatabase {
     unasSnapshot: {
       reportedStock: Prisma.Decimal | null;
       reportedStockSyncedAt: Date | null;
-      isPackageProduct: boolean;
     } | null;
     variants: Array<{ id: string; sku: string }>;
   }> = [];
@@ -211,19 +210,31 @@ class FakeDb implements UnasOrderSyncDatabase {
     },
   };
 
-  private variantView(variant: (typeof this.variants)[number]) {
+  private variantView(variant: (typeof this.variants)[number]): any {
     return {
       id: variant.id,
       sku: variant.sku,
       unit: variant.unit ?? "db",
+      isActive: true,
       product: {
         catalogAuthority: variant.catalogAuthority ?? "UNAS",
-        unasSnapshot: {
-          isPackageProduct: variant.isPackageProduct ?? false,
-          packageComponents: variant.packageComponents ?? [],
-        },
+        isPackage: variant.isPackageProduct ?? false,
+        packageComponents: this.storedComponents(variant.packageComponents),
       },
     };
+  }
+
+  /** The stored rows of a package: all or nothing, so one unknown SKU leaves it without rows. */
+  private storedComponents(listed: Array<{ sku: string; qty: string }> = []) {
+    const found = listed.map((row) => ({
+      row,
+      variant: this.variants.find((candidate) => candidate.sku === row.sku),
+    }));
+    if (found.some((entry) => !entry.variant)) return [];
+    return found.map((entry) => ({
+      quantity: new Prisma.Decimal(entry.row.qty),
+      componentVariant: this.variantView(entry.variant!),
+    }));
   }
 
   externalReference = {
@@ -3040,7 +3051,6 @@ describe("UnasOrderSyncRepository.findStockDiscrepancies", () => {
       unasSnapshot: {
         reportedStock: new Prisma.Decimal(5),
         reportedStockSyncedAt: new Date("2026-07-20T00:00:00.000Z"),
-        isPackageProduct: false,
       },
       variants: [{ id: "variant-1", sku: "pump_1" }],
     });
@@ -3050,7 +3060,6 @@ describe("UnasOrderSyncRepository.findStockDiscrepancies", () => {
       unasSnapshot: {
         reportedStock: new Prisma.Decimal(3),
         reportedStockSyncedAt: new Date(),
-        isPackageProduct: false,
       },
       variants: [{ id: "variant-2", sku: "filter_1" }],
     });
@@ -3088,7 +3097,6 @@ describe("UnasOrderSyncRepository.findStockDiscrepancies", () => {
         unasSnapshot: {
           reportedStock: new Prisma.Decimal(5),
           reportedStockSyncedAt: new Date(),
-          isPackageProduct: false,
         },
         variants: [{ id: `variant-${n}`, sku: `counted_${n}` }],
       });
@@ -3135,7 +3143,6 @@ describe("UnasOrderSyncRepository.findStockDiscrepancies", () => {
         unasSnapshot: {
           reportedStock: new Prisma.Decimal(5),
           reportedStockSyncedAt: new Date(),
-          isPackageProduct: false,
         },
         variants: [{ id: `variant-${n}`, sku: `sku_${n}` }],
       });
@@ -3164,7 +3171,6 @@ describe("UnasOrderSyncRepository.findStockDiscrepancies", () => {
       unasSnapshot: {
         reportedStock: new Prisma.Decimal(5),
         reportedStockSyncedAt: new Date(),
-        isPackageProduct: false,
       },
       variants: [{ id: "variant-1", sku: "never_counted" }],
     });

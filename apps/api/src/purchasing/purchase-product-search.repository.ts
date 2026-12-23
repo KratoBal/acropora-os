@@ -62,10 +62,11 @@ export class PurchaseProductSearchRepository extends Repository {
         isActive: true,
         product: {
           isActive: true,
+          // csomag a gazdától függetlenül kimarad; pillanatkép nélkül csak az OS saját terméke fér be
+          isPackage: false,
           OR: [
-            // csomag a gazdától függetlenül kimarad; pillanatkép nélkül csak az OS saját terméke fér be
             { catalogAuthority: "ACROPORA", unasSnapshot: { is: null } },
-            { unasSnapshot: { isPackageProduct: false } },
+            { unasSnapshot: { isNot: null } },
           ],
         },
         // word by word (card 2c24953c): a stored double space or zero-width space no longer hides a name typed with single spaces

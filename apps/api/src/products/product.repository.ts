@@ -114,6 +114,13 @@ const productInclude = {
   channelListings: { orderBy: { channel: "asc" } },
   images: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] },
   unasSnapshot: true,
+  packageComponents: {
+    orderBy: { position: "asc" },
+    select: {
+      quantity: true,
+      componentVariant: { select: { sku: true } },
+    },
+  },
   datasheet: {
     select: {
       fenyIgeny: true,
@@ -183,7 +190,6 @@ const productListInclude = {
     select: {
       grossPrice: true,
       saleGrossPrice: true,
-      isPackageProduct: true,
     },
   },
 } as const;

@@ -104,7 +104,7 @@ export class PurchaseInvoiceCorrectionService {
               product: {
                 select: {
                   catalogAuthority: true,
-                  unasSnapshot: { select: { isPackageProduct: true } },
+                  isPackage: true,
                 },
               },
             },
@@ -115,8 +115,7 @@ export class PurchaseInvoiceCorrectionService {
             sku: variant.sku,
             unit: variant.unit,
             catalogAuthority: variant.product.catalogAuthority,
-            isPackageProduct:
-              variant.product.unasSnapshot?.isPackageProduct ?? false,
+            isPackageProduct: variant.product.isPackage,
           },
         ]),
       );

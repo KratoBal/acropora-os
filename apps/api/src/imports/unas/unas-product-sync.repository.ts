@@ -35,6 +35,7 @@ import { resolveSimilarProducts } from "./unas-similar-products.mapping.js";
  * elvesz benne. Tiz eleg ahhoz, hogy valaki a UNAS feluleten megnezze, MI az.
  */
 const UNRESOLVED_MINTA = 10;
+import { syncUnasPackageComposition } from "./unas-package-composition.js";
 import {
   describeSkipped,
   partitionByUnasAuthority,
@@ -1030,6 +1031,9 @@ export class UnasProductSyncRepository extends Repository {
           });
           await writeSearchDocument(transaction, product.id);
         }
+
+        // package compositions: after the batch, when every component's variant exists
+        await syncUnasPackageComposition(transaction);
 
         /**
          * A HASONLO TERMEKEK KAPCSOLATAI: MASODIK MENET, ES SZANDEKOSAN AZ.

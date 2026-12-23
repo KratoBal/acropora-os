@@ -148,8 +148,8 @@ function buildFakeStockLookup(
           unasBaseSku: mapping?.baseSku ?? null,
           unasVariantValues: mapping?.values ?? null,
           product: {
+            isPackage: packageVariantIds.has(variantId),
             unasSnapshot: {
-              isPackageProduct: packageVariantIds.has(variantId),
               variantStockEnabled: Boolean(mapping),
             },
           },

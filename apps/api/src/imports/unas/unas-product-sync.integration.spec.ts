@@ -222,6 +222,10 @@ async function cleanup() {
     });
 
   await prisma.externalReference.deleteMany({ where: { system: "UNAS" } });
+  // a component cannot be deleted while a package names it
+  await prisma.productPackageComponent.deleteMany({
+    where: { packageProductId: { in: termekIdk } },
+  });
   if (termekIdk.length > 0)
     await prisma.product.deleteMany({ where: { id: { in: termekIdk } } });
   if (kategoriaIdk.length > 0)
@@ -1554,5 +1558,65 @@ describe("UNAS Product Sync database integration", { skip: !enabled }, () => {
     // the Medusa projection's due list reads `updatedAt` (medusa-projection.scheduler.ts): the write must move it,
     // or the flipped product is never projected (barracuda, #2435 review)
     assert.ok(after.updatedAt.getTime() > beforeApply.updatedAt.getTime());
+  });
+
+  // the package comes BEFORE its component in the batch: the rows are written after the whole batch
+  it("writes a UNAS-mastered package's composition, and leaves an Acropora-mastered one alone", async () => {
+    const pack = (qty: string, name: string): UnasApiProduct => ({
+      ...product("INTEGRATION-PACK", { externalId: "159850901", name }),
+      isPackageProduct: true,
+      packageComponents: [{ sku: "INTEGRATION-PART", qty }],
+    });
+    const part = product("INTEGRATION-PART", { externalId: "159850902" });
+    const stored = async () => {
+      const row = await prisma.productVariant.findUniqueOrThrow({
+        where: { sku: "INTEGRATION-PACK" },
+        select: {
+          productId: true,
+          product: {
+            select: {
+              isPackage: true,
+              packageComponents: {
+                select: {
+                  quantity: true,
+                  componentVariant: { select: { sku: true } },
+                },
+              },
+            },
+          },
+        },
+      });
+      return {
+        productId: row.productId,
+        composition: [
+          row.product.isPackage,
+          row.product.packageComponents.map((component) => [
+            component.componentVariant.sku,
+            component.quantity.toString(),
+          ]),
+        ],
+      };
+    };
+
+    liveProducts = [pack("2", "Integration pack"), part];
+    await service.runIncremental(
+      "integration-token",
+      new Date("2026-08-01T10:00:00.000Z"),
+      100,
+    );
+    const first = await stored();
+    assert.deepEqual(first.composition, [true, [["INTEGRATION-PART", "2"]]]);
+
+    await prisma.product.update({
+      where: { id: first.productId },
+      data: { catalogAuthority: "ACROPORA" },
+    });
+    liveProducts = [pack("5", "Integration pack, changed"), part];
+    await service.runIncremental(
+      "integration-token",
+      new Date("2026-08-02T10:00:00.000Z"),
+      100,
+    );
+    assert.deepEqual((await stored()).composition, first.composition);
   });
 });

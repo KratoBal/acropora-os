@@ -3,7 +3,8 @@ import type { BillingLineStockOutcome } from "@acropora/types";
 
 import {
   resolvePackageStock,
-  type PackageComponentFacts,
+  type PackageComponentVariant,
+  type StoredPackageComponent,
 } from "../common/package-stock.js";
 import { isUnasMasteredVariant } from "../products/catalog-authority.js";
 
@@ -50,13 +51,12 @@ export interface StockProduct {
   catalogAuthority: "UNAS" | "ACROPORA" | null;
   variants: StockVariant[];
   isPackageProduct: boolean;
-  packageComponents: Prisma.JsonValue | null;
+  /** The stored composition, in order; empty for a product that is no package. */
+  packageComponents: StoredPackageComponent<StockComponentVariant>[];
 }
 
 export interface StockComponentVariant
-  extends StockVariant, PackageComponentFacts {
-  catalogAuthority: "UNAS" | "ACROPORA" | null;
-}
+  extends StockVariant, PackageComponentVariant {}
 
 export interface StockPlanLine {
   id: string;
@@ -93,7 +93,6 @@ export function planInvoiceStock(input: {
   sourceType: string | null;
   lines: readonly StockPlanLine[];
   products: ReadonlyMap<string, StockProduct>;
-  componentsBySku: ReadonlyMap<string, StockComponentVariant>;
 }): StockPlan {
   const outcomes = new Map<string, BillingLineStockOutcome>();
   const byVariant = new Map<string, PlannedMovementLine>();
@@ -155,10 +154,7 @@ export function planInvoiceStock(input: {
     if (product.isPackageProduct) {
       // A POS-szal azonosan (`package-stock.ts`): a csomag az összetevőit mozgatja, és ha
       // bármelyik nem oldható fel biztonságosan, egyiket sem.
-      const stock = resolvePackageStock(
-        product.packageComponents,
-        input.componentsBySku,
-      );
+      const stock = resolvePackageStock(product.packageComponents);
       if (stock.kind === "unresolved") {
         outcomes.set(line.id, "PACKAGE_UNRESOLVED");
         continue;

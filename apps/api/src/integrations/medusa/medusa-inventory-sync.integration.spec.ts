@@ -78,6 +78,10 @@ describe(
       await prisma.stockItem.deleteMany({
         where: { variant: { sku: { startsWith: PREFIX } } },
       });
+      // a component cannot be deleted while a package names it
+      await prisma.productPackageComponent.deleteMany({
+        where: { packageProduct: { name: { startsWith: PREFIX } } },
+      });
       await prisma.productVariant.deleteMany({
         where: { sku: { startsWith: PREFIX } },
       });
@@ -152,18 +156,19 @@ describe(
       assert.match(JSON.stringify(after?.metadata), /variant-not-found/);
     });
 
-    // a csomag száma az összetevőkből jön: a kapcsolt lekérdezések (csomag-pillanatkép, cikkszám szerinti készletsor) itt futnak élesben
+    // a csomag száma az összetevőkből jön: a kapcsolt lekérdezések (összetétel sorai, az összetevő készletsora) itt futnak élesben
     it("az összetevő készletének mozgása a csomagot is esedékessé teszi", async () => {
       const pack = await prisma.product.create({
         data: {
           name: `${PREFIX}csomag-${suffix}`,
           catalogAuthority: "ACROPORA",
           variants: { create: { sku: `${PREFIX}PACK-SKU-${suffix}` } },
-          unasSnapshot: {
+          isPackage: true,
+          packageComponents: {
             create: {
-              rawPayload: {},
-              isPackageProduct: true,
-              packageComponents: [{ sku: `${PREFIX}SKU-${suffix}`, qty: "1" }],
+              componentVariantId: variantId,
+              quantity: "1",
+              position: 0,
             },
           },
         },

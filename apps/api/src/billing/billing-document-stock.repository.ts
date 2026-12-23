@@ -3,14 +3,12 @@ import { prisma } from "@acropora/database";
 
 import { generateCode } from "../common/code-generator.util.js";
 import { postInventoryMovement } from "../common/inventory-movement-writer.js";
-import { parseUnasPackageComponents } from "../common/unas-package-product.util.js";
 import { retryOnTakenCode } from "../common/unique-code.util.js";
 import { ensureMainWarehouse } from "../common/warehouse.util.js";
 import { isUnasMasteredVariant } from "../products/catalog-authority.js";
 import {
   invoiceStockIdempotencyKey,
   planInvoiceStock,
-  type StockComponentVariant,
   type StockProduct,
   invoiceStornoStockIdempotencyKey,
 } from "./billing-document-stock.js";
@@ -25,10 +23,7 @@ export interface InvoiceStockResult {
 export async function stockPlanContext(
   database: typeof prisma,
   ids: readonly string[],
-): Promise<{
-  products: Map<string, StockProduct>;
-  componentsBySku: Map<string, StockComponentVariant>;
-}> {
+): Promise<{ products: Map<string, StockProduct> }> {
   const productIds = [...new Set(ids)];
   const products = await database.product.findMany({
     where: { id: { in: productIds } },
@@ -41,8 +36,28 @@ export async function stockPlanContext(
         where: { isActive: true },
         select: { id: true, sku: true, unit: true },
       },
-      unasSnapshot: {
-        select: { isPackageProduct: true, packageComponents: true },
+      isPackage: true,
+      packageComponents: {
+        orderBy: { position: "asc" },
+        select: {
+          quantity: true,
+          componentVariant: {
+            select: {
+              id: true,
+              sku: true,
+              unit: true,
+              isActive: true,
+              product: {
+                select: {
+                  catalogAuthority: true,
+                  stockTracked: true,
+                  type: true,
+                  isPackage: true,
+                },
+              },
+            },
+          },
+        },
       },
     },
   });
@@ -55,57 +70,12 @@ export async function stockPlanContext(
         stockTracked: product.stockTracked,
         catalogAuthority: product.catalogAuthority,
         variants: product.variants,
-        isPackageProduct: product.unasSnapshot?.isPackageProduct ?? false,
-        packageComponents: product.unasSnapshot?.packageComponents ?? null,
+        isPackageProduct: product.isPackage,
+        packageComponents: product.packageComponents,
       },
     ]),
   );
-  const componentSkus = [
-    ...new Set(
-      [...productById.values()].flatMap((product) =>
-        product.isPackageProduct
-          ? parseUnasPackageComponents(product.packageComponents).map(
-              (component) => component.sku,
-            )
-          : [],
-      ),
-    ),
-  ];
-  const components =
-    componentSkus.length > 0
-      ? await database.productVariant.findMany({
-          where: { sku: { in: componentSkus }, isActive: true },
-          select: {
-            id: true,
-            sku: true,
-            unit: true,
-            product: {
-              select: {
-                catalogAuthority: true,
-                stockTracked: true,
-                type: true,
-                unasSnapshot: { select: { isPackageProduct: true } },
-              },
-            },
-          },
-        })
-      : [];
-  const componentsBySku = new Map<string, StockComponentVariant>(
-    components.map((variant) => [
-      variant.sku,
-      {
-        id: variant.id,
-        sku: variant.sku,
-        unit: variant.unit,
-        catalogAuthority: variant.product.catalogAuthority,
-        isPackageProduct:
-          variant.product.unasSnapshot?.isPackageProduct ?? false,
-        stockTracked: variant.product.stockTracked,
-        type: variant.product.type,
-      },
-    ]),
-  );
-  return { products: productById, componentsBySku };
+  return { products: productById };
 }
 
 /**
@@ -142,7 +112,7 @@ export class BillingDocumentStockRepository {
     });
     if (!invoice) return null;
 
-    const { products: productById, componentsBySku } = await stockPlanContext(
+    const { products: productById } = await stockPlanContext(
       this.database,
       invoice.lines.flatMap((line) => line.productId ?? []),
     );
@@ -152,7 +122,6 @@ export class BillingDocumentStockRepository {
       sourceType: invoice.sourceType,
       lines: invoice.lines,
       products: productById,
-      componentsBySku,
     });
     const warehouse =
       plan.movement.length > 0

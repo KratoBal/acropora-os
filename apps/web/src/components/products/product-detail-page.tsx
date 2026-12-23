@@ -842,11 +842,9 @@ export function ProductDetailPage({ productId }: { productId: string }) {
       <PilotDataGrid>
         <PilotDataItem
           label="OS készlet"
-          hint={product.unasMirror?.isPackageProduct ? "Csomagtermék" : null}
+          hint={product.isPackage ? "Csomagtermék" : null}
         >
-          {product.unasMirror?.isPackageProduct
-            ? null
-            : formatStock(product.stockOnHand)}
+          {product.isPackage ? null : formatStock(product.stockOnHand)}
         </PilotDataItem>
         {primaryPurchaseExtension ? (
           <>
@@ -964,7 +962,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
       }
       action={
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {product.unasMirror.isPackageProduct ? (
+          {product.isPackage ? (
             <PilotBadge variant="amber">Számított csomagtermék</PilotBadge>
           ) : null}
           <PilotBadge
@@ -1021,7 +1019,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
         </PilotDataItem>
         <PilotDataItem
           label={
-            product.unasMirror.isPackageProduct
+            product.isPackage
               ? "UNAS számított csomagkészlet"
               : "UNAS jelentett készlet"
           }
@@ -1030,7 +1028,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
           {value(product.unasMirror.reportedStock)}
         </PilotDataItem>
         <PilotDataItem label="Acropora OS készlet">
-          {product.unasMirror.isPackageProduct
+          {product.isPackage
             ? "Nincs önálló készlet"
             : formatStock(product.stockOnHand)}
         </PilotDataItem>
@@ -1068,7 +1066,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
           {dateTime(product.unasMirror.reportedStockSyncedAt)}
         </PilotDataItem>
       </PilotDataGrid>
-      {product.unasMirror.isPackageProduct ? (
+      {product.isPackage ? (
         <div className="mt-5 rounded-lg bg-pilot-amber-50 p-4 ring-1 ring-pilot-amber-100">
           <p className="text-xs font-semibold uppercase tracking-[0.05em] text-pilot-amber-700">
             Csomag összetevői
@@ -1078,7 +1076,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
             számítja; a csomaghoz nem tartozik önálló Acropora OS készlet.
           </p>
           <ul className="mt-3 grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-            {product.unasMirror.packageComponents.map((component) => (
+            {product.packageComponents.map((component) => (
               <li
                 key={`${component.sku}:${component.qty}`}
                 className="flex items-center justify-between rounded-md bg-white px-3 py-2"

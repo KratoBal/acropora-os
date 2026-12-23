@@ -25,6 +25,8 @@ function product(over: Partial<ProductDetail> = {}): ProductDetail {
     categories: [],
     stockOnHand: "4",
     unasMirror: null,
+    isPackage: false,
+    packageComponents: [],
     variants: [
       {
         id: "v-1",
@@ -131,7 +133,7 @@ describe("a jelenlegi termékadatok", () => {
   it("csomagterméknél nem mond saját készletet", () => {
     const rows = currentProductData(
       product({
-        unasMirror: { isPackageProduct: true } as ProductDetail["unasMirror"],
+        isPackage: true,
       }),
     );
     expect(rows.find((row) => row.label === "OS készlet")?.value).toBe(

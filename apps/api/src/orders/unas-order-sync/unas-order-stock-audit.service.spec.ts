@@ -47,10 +47,18 @@ class FakeAuditDb implements UnasOrderStockAuditDatabase {
           sku: variant.sku,
           product: {
             catalogAuthority: "UNAS" as const,
-            unasSnapshot: {
-              isPackageProduct: variant.isPackageProduct ?? false,
-              packageComponents: variant.packageComponents ?? [],
-            },
+            isPackage: variant.isPackageProduct ?? false,
+            packageComponents: (variant.packageComponents ?? []).map((row) => ({
+              quantity: new Prisma.Decimal(row.qty),
+              componentVariant: {
+                id: this.variants.find((found) => found.sku === row.sku)!.id,
+                isActive: true,
+                product: {
+                  catalogAuthority: "UNAS" as const,
+                  isPackage: false,
+                },
+              },
+            })),
           },
         }));
     },

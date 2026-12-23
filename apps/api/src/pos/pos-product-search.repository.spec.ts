@@ -29,6 +29,7 @@ describe("POS search package flag", () => {
         name: `Termék ${index}`,
         catalogAuthority: "UNAS" as const,
         stockTracked: true,
+        isPackage: flag === true,
         unasSnapshot:
           flag === null
             ? null
@@ -36,9 +37,6 @@ describe("POS search package flag", () => {
                 grossPrice: decimal("1000"),
                 vatRate: decimal("5"),
                 reportedStock: decimal("8"),
-                // A flagged package still counts as a package even if its components
-                // cannot be resolved; checkout is responsible for that validation.
-                isPackageProduct: flag,
               },
       },
     }));
@@ -97,10 +95,9 @@ describe("POS search package flag", () => {
       },
     ]);
     assert.equal(query.select.productId, true);
-    assert.equal(
-      query.select.product.select.unasSnapshot.select.isPackageProduct,
-      true,
-    );
+    // A flagged package counts as a package even if its components cannot be
+    // resolved; checkout is responsible for that validation.
+    assert.equal(query.select.product.select.isPackage, true);
     assert.equal(query.where.AND[0].OR[2].barcodes.some.code.contains, "SKU");
   });
 });
@@ -191,6 +188,7 @@ describe("POS search, a local product without stock", () => {
           name: "Ozmózisvíz",
           catalogAuthority: "ACROPORA" as const,
           stockTracked: false,
+          isPackage: false,
           unasSnapshot: null,
         },
       },
@@ -241,6 +239,7 @@ describe("POS search, an Acropora-mastered product", () => {
       name: "Átvett só",
       catalogAuthority: authority,
       stockTracked: true,
+      isPackage: false,
       unasSnapshot: {
         grossPrice: decimal("4000"),
         saleGrossPrice: decimal("3000"),
@@ -248,7 +247,6 @@ describe("POS search, an Acropora-mastered product", () => {
         saleEndsAt: null,
         vatRate: decimal("27"),
         reportedStock: decimal("12"),
-        isPackageProduct: false,
       },
     },
     ...over,
@@ -343,6 +341,7 @@ describe("the till's reader (QR sheet)", () => {
       name: `Bolti termék ${index}`,
       catalogAuthority: "ACROPORA" as const,
       stockTracked: false,
+      isPackage: false,
       unasSnapshot: null,
     },
   });

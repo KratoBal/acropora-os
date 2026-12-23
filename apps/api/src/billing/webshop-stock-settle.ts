@@ -90,7 +90,6 @@ export async function webshopStockWarnings(
     documentType: "INVOICE",
     sourceType: "WEBSHOP_ORDER",
     products: context.products,
-    componentsBySku: context.componentsBySku,
     lines: lines.map((line, index) => {
       const product = line.sku ? found.get(line.sku) : undefined;
       return {

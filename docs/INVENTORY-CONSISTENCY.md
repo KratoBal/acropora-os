@@ -44,10 +44,17 @@ pénztár, a számla, a UNAS rendelés-szinkron és az audit ugyanazt hívja:
 
 - az összetevő gazdája nem dönti el, hogy mozog-e, csak azt, hogy megy-e
   róla szám a régi boltba (UNAS-gazdájú: igen, Acropora-gazdájú: nem);
-- fel nem oldható a csomag, ha egy összetevő hiányzik, inaktív vagy maga is
-  csomag, vagy a csomag egyet sem nevez meg: ekkor semmi nem mozog;
+- fel nem oldható a csomag, ha nincs tárolt összetevője, vagy van köztük
+  inaktív vagy maga is csomag: ekkor semmi nem mozog;
 - a készlet nélküli (nem készletkezelt vagy szolgáltatás) összetevő nem
   mozog, és nem buktatja meg a csomagot.
+
+Az összetétel az OS saját adata (`Product.isPackage`,
+`ProductPackageComponent`, kártya 808dbbbe): minden olvasó ebből dolgozik,
+nem a UNAS-tükörből. UNAS-gazdájú terméknél a termék-szinkron írja a köteg
+végén a tükörből (`imports/unas/unas-package-composition.ts`); egy ismeretlen
+cikkszám esetén a csomag egy sort sem kap. Acropora-gazdájú termék
+összetételéhez a szinkron nem nyúl.
 
 A csomag a gazdától függetlenül marad ki a leltárból, a
 készlet-egyeztetésből és a beszerzés keresőjéből.

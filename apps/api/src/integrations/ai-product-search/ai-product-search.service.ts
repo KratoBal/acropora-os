@@ -171,7 +171,7 @@ export class AiProductSearchService {
         ? ownStock(
             {
               stockTracked: row.stockTracked,
-              isPackage: snapshot?.isPackageProduct ?? false,
+              isPackage: row.isPackage,
             },
             row.variants,
             now,

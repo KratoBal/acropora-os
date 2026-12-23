@@ -218,10 +218,8 @@ export interface StockLookupDatabase extends StockLookupTransaction {
       unasBaseSku: string | null;
       unasVariantValues: Prisma.JsonValue | null;
       product: {
-        unasSnapshot: {
-          isPackageProduct: boolean;
-          variantStockEnabled: boolean | null;
-        } | null;
+        isPackage: boolean;
+        unasSnapshot: { variantStockEnabled: boolean | null } | null;
       };
     } | null>;
   };
@@ -367,14 +365,13 @@ export class UnasStockSyncOutboxService {
         unasVariantValues: true,
         product: {
           select: {
-            unasSnapshot: {
-              select: { isPackageProduct: true, variantStockEnabled: true },
-            },
+            isPackage: true,
+            unasSnapshot: { select: { variantStockEnabled: true } },
           },
         },
       },
     });
-    if (variant?.product.unasSnapshot?.isPackageProduct) {
+    if (variant?.product.isPackage) {
       await this.outbox.markPackageProductSuccess(row.id);
       return "superseded";
     }

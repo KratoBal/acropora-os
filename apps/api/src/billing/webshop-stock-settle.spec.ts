@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { prisma } from "@acropora/database";
+import { Prisma, type prisma } from "@acropora/database";
 
 import {
   webshopStockSettleEnabled,
@@ -20,13 +20,6 @@ const database = {
           sku: "TEST",
           productId: "p3",
           unit: "db",
-          // the same row serves as a package part
-          product: {
-            catalogAuthority: "ACROPORA",
-            stockTracked: false,
-            type: "PHYSICAL",
-            unasSnapshot: null,
-          },
         },
         { id: "v4", sku: "SERVICES", productId: "p4", unit: "db" },
       ].filter((variant) => where.sku.in.includes(variant.sku)),
@@ -39,7 +32,8 @@ const database = {
         stockTracked: true,
         catalogAuthority: "ACROPORA",
         variants: [{ id: "v1", sku: "PLAIN", unit: "db" }],
-        unasSnapshot: null,
+        isPackage: false,
+        packageComponents: [],
       },
       {
         id: "p2",
@@ -47,10 +41,8 @@ const database = {
         stockTracked: true,
         catalogAuthority: "ACROPORA",
         variants: [{ id: "v2", sku: "PACK", unit: "db" }],
-        unasSnapshot: {
-          isPackageProduct: true,
-          packageComponents: [{ sku: "MISSING", qty: 1 }],
-        },
+        isPackage: true,
+        packageComponents: [],
       },
       {
         id: "p3",
@@ -58,7 +50,8 @@ const database = {
         stockTracked: false,
         catalogAuthority: "ACROPORA",
         variants: [{ id: "v3", sku: "TEST", unit: "db" }],
-        unasSnapshot: null,
+        isPackage: false,
+        packageComponents: [],
       },
       {
         id: "p4",
@@ -66,10 +59,24 @@ const database = {
         stockTracked: true,
         catalogAuthority: "ACROPORA",
         variants: [{ id: "v4", sku: "SERVICES", unit: "db" }],
-        unasSnapshot: {
-          isPackageProduct: true,
-          packageComponents: [{ sku: "TEST", qty: 1 }],
-        },
+        isPackage: true,
+        packageComponents: [
+          {
+            quantity: new Prisma.Decimal(1),
+            componentVariant: {
+              id: "v3",
+              sku: "TEST",
+              unit: "db",
+              isActive: true,
+              product: {
+                catalogAuthority: "ACROPORA",
+                stockTracked: false,
+                type: "PHYSICAL",
+                isPackage: false,
+              },
+            },
+          },
+        ],
       },
     ],
   },

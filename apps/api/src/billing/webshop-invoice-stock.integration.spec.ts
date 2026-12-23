@@ -278,6 +278,9 @@ describe(
     const INVOICE = "webshop-empty-package";
     const cleanup = async () => {
       await prisma.invoice.deleteMany({ where: { id: INVOICE } });
+      await prisma.productPackageComponent.deleteMany({
+        where: { packageProduct: { name: prefix } },
+      });
       await prisma.product.deleteMany({ where: { name: prefix } });
     };
     let packageLine = "";
@@ -293,15 +296,20 @@ describe(
           },
           select: { id: true, variants: { select: { id: true } } },
         });
-      await product("PART", false);
+      const part = await product("PART", false);
       const bundle = await product("BUNDLE", true);
       const plain = await product("PLAIN", false);
-      await prisma.unasProductSnapshot.create({
+      await prisma.product.update({
+        where: { id: bundle.id },
         data: {
-          productId: bundle.id,
-          isPackageProduct: true,
-          packageComponents: [{ sku: `${prefix}-PART`, qty: 1 }],
-          rawPayload: {},
+          isPackage: true,
+          packageComponents: {
+            create: {
+              componentVariantId: part.variants[0]!.id,
+              quantity: 1,
+              position: 0,
+            },
+          },
         },
       });
       const line = (row: typeof bundle) => ({

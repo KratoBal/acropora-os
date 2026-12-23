@@ -4,9 +4,9 @@ import { Prisma, Repository, prisma } from "@acropora/database";
 import { sumOrderBookedOut } from "../../common/stock-ledger.util.js";
 import {
   resolvePackageStock,
-  withPackageFacts,
+  type PackageComponentVariant,
+  type StoredPackageComponent,
 } from "../../common/package-stock.js";
-import { parseUnasPackageComponents } from "../../common/unas-package-product.util.js";
 import type { UnasOrderAuditRiskFlag } from "./unas-order-stock-audit.types.js";
 
 interface AuditOrderRow {
@@ -22,15 +22,17 @@ interface AuditMovementRow {
   lines: Array<{ variantId: string; quantity: Prisma.Decimal }>;
 }
 
+interface AuditComponentVariant extends PackageComponentVariant {
+  id: string;
+}
+
 interface AuditVariantRow {
   id: string;
   sku: string;
   product: {
     catalogAuthority: "UNAS" | "ACROPORA" | null;
-    unasSnapshot: {
-      isPackageProduct: boolean;
-      packageComponents: Prisma.JsonValue;
-    } | null;
+    isPackage: boolean;
+    packageComponents: StoredPackageComponent<AuditComponentVariant>[];
   };
 }
 
@@ -150,44 +152,25 @@ export class UnasOrderStockAuditRepository extends Repository {
               product: {
                 select: {
                   catalogAuthority: true,
-                  unasSnapshot: {
+                  isPackage: true,
+                  packageComponents: {
+                    orderBy: { position: "asc" },
                     select: {
-                      isPackageProduct: true,
-                      packageComponents: true,
-                    },
-                  },
-                },
-              },
-            },
-          })
-        : [];
-    const packageComponentSkus = [
-      ...new Set(
-        lineVariants.flatMap((variant) =>
-          variant.product.unasSnapshot?.isPackageProduct
-            ? parseUnasPackageComponents(
-                variant.product.unasSnapshot.packageComponents,
-              ).map((component) => component.sku)
-            : [],
-        ),
-      ),
-    ];
-    const componentVariants =
-      packageComponentSkus.length > 0
-        ? await this.auditDatabase.productVariant.findMany({
-            where: { sku: { in: packageComponentSkus }, isActive: true },
-            select: {
-              id: true,
-              sku: true,
-              product: {
-                select: {
-                  catalogAuthority: true,
-                  stockTracked: true,
-                  type: true,
-                  unasSnapshot: {
-                    select: {
-                      isPackageProduct: true,
-                      packageComponents: true,
+                      quantity: true,
+                      componentVariant: {
+                        select: {
+                          id: true,
+                          isActive: true,
+                          product: {
+                            select: {
+                              catalogAuthority: true,
+                              stockTracked: true,
+                              type: true,
+                              isPackage: true,
+                            },
+                          },
+                        },
+                      },
                     },
                   },
                 },
@@ -198,17 +181,10 @@ export class UnasOrderStockAuditRepository extends Repository {
     const lineVariantById = new Map(
       lineVariants.map((variant) => [variant.id, variant]),
     );
-    const componentVariantBySku = new Map(
-      componentVariants.map((variant) => [variant.sku, variant]),
-    );
     const targetOutByOrderId = new Map(
       orders.map((order) => [
         order.id,
-        computeCurrentTargetOut(
-          order.lines,
-          lineVariantById,
-          componentVariantBySku,
-        ),
+        computeCurrentTargetOut(order.lines, lineVariantById),
       ]),
     );
 
@@ -353,7 +329,6 @@ export class UnasOrderStockAuditRepository extends Repository {
 export function computeCurrentTargetOut(
   lines: Array<{ variantId: string | null; quantity: Prisma.Decimal }>,
   variantById: Map<string, AuditVariantRow> = new Map(),
-  componentVariantBySku: Map<string, AuditVariantRow> = new Map(),
 ): Map<string, Prisma.Decimal> {
   const target = new Map<string, Prisma.Decimal>();
   const add = (variantId: string, quantity: Prisma.Decimal) => {
@@ -363,16 +338,8 @@ export function computeCurrentTargetOut(
   for (const line of lines) {
     if (!line.variantId) continue;
     const variant = variantById.get(line.variantId);
-    if (variant?.product.unasSnapshot?.isPackageProduct) {
-      const bundle = resolvePackageStock(
-        variant.product.unasSnapshot.packageComponents,
-        new Map(
-          [...componentVariantBySku].map(([sku, row]) => [
-            sku,
-            withPackageFacts(row),
-          ]),
-        ),
-      );
+    if (variant?.product.isPackage) {
+      const bundle = resolvePackageStock(variant.product.packageComponents);
       if (bundle.kind === "resolved") {
         for (const part of bundle.parts)
           add(part.variant.id, line.quantity.times(part.quantityPerSale));

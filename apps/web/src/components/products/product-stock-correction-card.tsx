@@ -171,7 +171,6 @@ export function ProductStockCorrectionCard({
       </PilotSection>
     );
 
-  const isPackage = view.packageComponents.length > 0;
   // one reason that holds for every variant is said once, not on each line
   const shared =
     view.variants.length > 0 &&
@@ -191,25 +190,23 @@ export function ProductStockCorrectionCard({
         </p>
       ) : null}
 
-      {isPackage ? (
+      {view.isPackage && view.packageComponents.length === 0 ? (
+        <p className="text-sm leading-6 text-pilot-grey-600">
+          A csomag összetevői nincsenek megadva.
+        </p>
+      ) : view.isPackage ? (
         <ul className="space-y-2 text-sm" aria-label="A csomag összetevői">
           {view.packageComponents.map((component) => (
             <li
               key={component.sku}
               className="flex items-baseline justify-between gap-3"
             >
-              {component.productId ? (
-                <Link
-                  href={`/products/${component.productId}`}
-                  className="font-semibold text-pilot-aqua-700 hover:underline"
-                >
-                  {component.name ?? component.sku}
-                </Link>
-              ) : (
-                <span className="text-pilot-grey-700">
-                  {component.sku} (nincs ilyen cikkszámú termék)
-                </span>
-              )}
+              <Link
+                href={`/products/${component.productId}`}
+                className="font-semibold text-pilot-aqua-700 hover:underline"
+              >
+                {component.name}
+              </Link>
               <span className="shrink-0 text-pilot-grey-500">
                 {quantity(component.qty)} db
               </span>

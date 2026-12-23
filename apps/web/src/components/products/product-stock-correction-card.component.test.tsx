@@ -33,6 +33,7 @@ const view = (
 ): StockCorrectionView => ({
   productId: "p1",
   variants: [variant()],
+  isPackage: false,
   packageComponents: [],
   history: [],
   ...overrides,
@@ -206,17 +207,36 @@ describe("ProductStockCorrectionCard", () => {
             },
           }),
         ],
+        isPackage: true,
         packageComponents: [
           { sku: "A-1", qty: "2", productId: "p2", name: "Ca pótló" },
-          { sku: "A-9", qty: "1", productId: null, name: null },
         ],
       }),
     );
     renderCard();
     const link = await screen.findByRole("link", { name: "Ca pótló" });
     expect(link.getAttribute("href")).toBe("/products/p2");
-    expect(screen.getByText("A-9 (nincs ilyen cikkszámú termék)")).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("says so when a package has no stored components", async () => {
+    api.view.mockResolvedValue(
+      view({
+        variants: [
+          variant({
+            refusal: {
+              code: "PACKAGE",
+              message: "Csomagtermék: a készletét a részei adják.",
+            },
+          }),
+        ],
+        isPackage: true,
+      }),
+    );
+    renderCard();
+    expect(
+      await screen.findByText("A csomag összetevői nincsenek megadva."),
+    ).toBeTruthy();
   });
 
   it("shows who corrected, by how much and why", async () => {

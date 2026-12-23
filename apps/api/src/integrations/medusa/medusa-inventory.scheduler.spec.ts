@@ -249,8 +249,16 @@ describe("MedusaInventoryScheduler", () => {
         },
       },
       product: {
-        findMany: async (args: { where: { id: { in: string[] } } }) =>
-          args.where.id.in.map((id) => ({ id, catalogAuthority: "ACROPORA" })),
+        // none of these is a package: the due logic asks for packages only, the projector for the products themselves
+        findMany: async (args: {
+          where: { id: { in: string[] }; isPackage?: boolean };
+        }) =>
+          args.where.isPackage
+            ? []
+            : args.where.id.in.map((id) => ({
+                id,
+                catalogAuthority: "ACROPORA",
+              })),
       },
       category: { findMany: async () => [] },
       stockItem: {

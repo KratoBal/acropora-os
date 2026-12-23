@@ -167,6 +167,8 @@ const product = {
       ],
     },
   ],
+  isPackage: false,
+  packageComponents: [],
   unasSnapshot: {
     currency: "HUF",
     netPrice: new Prisma.Decimal("1000"),

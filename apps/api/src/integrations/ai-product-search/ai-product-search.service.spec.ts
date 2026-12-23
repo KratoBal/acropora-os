@@ -22,6 +22,7 @@ const row = (overrides: Partial<ProductSearchRow> = {}): ProductSearchRow => ({
   brand: { name: "Fauna Marin" },
   categories: [{ category: { name: "Adalékok" } }],
   stockTracked: true,
+  isPackage: false,
   variants: [
     {
       sku: "FM-BL-1",
@@ -38,7 +39,6 @@ const row = (overrides: Partial<ProductSearchRow> = {}): ProductSearchRow => ({
     },
   ],
   unasSnapshot: {
-    isPackageProduct: false,
     descriptionShort: "Balling rendszer alapoldat.",
     descriptionLong: "Hosszú leírás.",
     parameters: { kiszereles: "1 l" },
@@ -93,7 +93,6 @@ describe("AiProductSearchService projekció", () => {
     const result = await serviceWith([
       row({
         unasSnapshot: {
-          isPackageProduct: false,
           descriptionShort: null,
           descriptionLong: null,
           parameters: null,
@@ -169,7 +168,6 @@ describe("AiProductSearchService projekció", () => {
     const service = serviceWith([
       row({
         unasSnapshot: {
-          isPackageProduct: false,
           descriptionShort: "Els&odblac; sor<br>M&aacute;sodik sor",
           descriptionLong: "<p>Hossz&uacute; leírás.</p>",
           parameters: null,
@@ -235,7 +233,6 @@ describe("az ár és a készlet kora", () => {
     const result = await serviceWith([
       row({
         unasSnapshot: {
-          isPackageProduct: false,
           descriptionShort: "Rövid.",
           descriptionLong: "Hosszú.",
           parameters: null,
@@ -267,7 +264,6 @@ describe("az ár és a készlet kora", () => {
     const result = await serviceWith([
       row({
         unasSnapshot: {
-          isPackageProduct: false,
           descriptionShort: "Rövid.",
           descriptionLong: null,
           parameters: null,

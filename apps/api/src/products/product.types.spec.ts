@@ -25,6 +25,8 @@ function baseProduct(
     variants: [],
     channelListings: [],
     images: [],
+    isPackage: false,
+    packageComponents: [],
     unasSnapshot: null,
     ...overrides,
   } as unknown as ProductWithRelations;
@@ -99,7 +101,6 @@ describe("which price the list is showing", () => {
     ({
       grossPrice: new Prisma.Decimal(grossPrice),
       saleGrossPrice: null,
-      isPackageProduct: false,
     }) as unknown as ProductWithRelations["unasSnapshot"];
 
   it("says the mirror is still maintained while the shop owns the product", () => {
