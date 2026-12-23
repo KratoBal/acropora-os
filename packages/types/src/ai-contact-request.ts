@@ -11,8 +11,9 @@
 export const AI_CONTACT_CHANNELS = ["EMAIL", "PHONE"] as const;
 export type AiContactChannel = (typeof AI_CONTACT_CHANNELS)[number];
 
+/** Any letter, not only the English ones, as there: "kovács@example.hu" is an address. */
 const EMAIL =
-  /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
+  /^[\p{L}\p{M}\p{N}._%+-]+@[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)*\.[A-Za-z]{2,}$/u;
 const SEP = String.raw`[\s.\-/()]*`;
 const PHONE = new RegExp(
   String.raw`^(?:\+36|0036|06)${SEP}(?:\d${SEP}){7,8}\d$`,

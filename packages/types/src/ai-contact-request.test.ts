@@ -33,6 +33,22 @@ describe("checkAiContactRequestInput (the hand-over from the AI service)", () =>
       assert.equal(check({ channel: "PHONE", value: phone }).ok, true, phone);
   });
 
+  it("accepts an address with accents in its name or domain, unchanged", () => {
+    for (const value of [
+      "ágnes@example.hu",
+      "kovács.janos@example.hu",
+      "kovácsné@example.hu",
+      "ÁGNES.KOVÁCS@EXAMPLE.HU",
+      "info@kovács-akvárium.hu",
+      "info@bolt.kovács.hu",
+      "kovács@example.hu".normalize("NFD"),
+    ])
+      assert.deepEqual(check({ value }), {
+        ok: true,
+        value: { ...base, value },
+      });
+  });
+
   it("refuses what is no contact: an order or part number, a foreign number, a number without its prefix, a longer digit string", () => {
     for (const phone of [
       "123456",
@@ -58,6 +74,10 @@ describe("checkAiContactRequestInput (the hand-over from the AI service)", () =>
       "a@b",
       "a b@example.hu",
       "@example.hu",
+      "á@é",
+      "címem kovács@example.hu",
+      "kovács@example.hu köszi",
+      "kovács@example.hu\nBcc: ágnes@example.hu",
     ])
       assert.equal(check({ value }).ok, false, value);
   });
