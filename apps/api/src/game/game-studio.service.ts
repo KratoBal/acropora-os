@@ -28,8 +28,9 @@ const hashKey = (key: string) => createHash("sha256").update(key).digest("hex");
 
 /**
  * THE LIVE STUDIO'S DRAW (Balázs 2026-12-22): choose, read, start, over the existing `liveDraw` / `runLiveDraw`. The draw
- * logic is not repeated here. The answer is a CLOSED list of fields: no address (not even masked), no seed, no entrant,
- * and no winner before there is a draw.
+ * logic is not repeated here. The answer is a CLOSED list of fields: no seed, no entrant, no full address, and no winner
+ * before there is a draw. The one address form that goes out is the winner's MASKED one (`maskPublicEmail`, the form the
+ * public winners' list and the draw page already show): Balázs 2026-12-23, it stands under the name in the studio.
  */
 @Injectable()
 export class GameStudioService {
@@ -111,6 +112,7 @@ export class GameStudioService {
       drawnAt: drawn?.drawnAt ?? null,
       ticket: drawn?.ticket ?? null,
       winnerName: drawn?.winnerName ?? null,
+      winnerEmailMasked: drawn?.winnerEmailMasked ?? null,
     };
   }
 

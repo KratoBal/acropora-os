@@ -160,6 +160,13 @@ describe("the studio routes over HTTP", () => {
     );
   });
 
+  it("the key list says whether the switch is on, and stays readable while it is off", async () => {
+    const controller = app.get(GameStudioKeyController);
+    assert.deepEqual(await controller.list(), { enabled: true, keys: [] });
+    delete process.env.GAME_STUDIO_DRAW_ENABLED;
+    assert.deepEqual(await controller.list(), { enabled: false, keys: [] });
+  });
+
   const from = (address: string) => ({ "x-forwarded-for": address });
   const start = async (headers: Record<string, string>) =>
     (await call("/game/studio/draw", headers, START)).status;
