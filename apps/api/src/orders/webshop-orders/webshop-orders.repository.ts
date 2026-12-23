@@ -16,6 +16,7 @@ import {
 } from "../../billing/webshop-stock-settle.js";
 import {
   pendingWebshopStock,
+  unplacedWebshopStock,
   type PendingWebshopStockInput,
 } from "../../billing/webshop-invoice-stock.repository.js";
 import { isPartnerMirror } from "../../customers/customers.repository.js";
@@ -38,6 +39,55 @@ import {
   type LinkProforma,
   type LinkedExternalInvoice,
 } from "./webshop-external-invoice-link.js";
+
+/** The order's cancelled invoice: what the page names, and whether only the Számlázz.hu site knows of it. */
+export interface WebshopCancelledInvoiceRow {
+  id: string;
+  number: string | null;
+  /** Cancelled on the Számlázz.hu site only: the OS booked no stock back for it. */
+  feedOnly: boolean;
+}
+
+const ISSUED_STORNO = {
+  where: { documentType: "STORNO", status: "ISSUED" },
+  select: { id: true },
+} as const;
+
+/**
+ * WHICH OF THESE DOCUMENTS ARE CANCELLED: an issued storno in the OS, or the Számlázz.hu twin cancelled on the site, the two
+ * signals of the over-invoicing rule (`webshopOrderInvoices`). A storno still being issued does not cancel: its outcome is
+ * not known. The value says whether the site is the only one that knows (`true`).
+ */
+async function cancelledAmong(
+  rows: readonly {
+    id: string;
+    invoiceNumber: string | null;
+    correctionInvoices: readonly { id: string }[];
+  }[],
+): Promise<Map<string, boolean>> {
+  const result = new Map<string, boolean>();
+  for (const invoice of rows)
+    if (invoice.correctionInvoices.length) result.set(invoice.id, false);
+  const numbers = rows.flatMap((invoice) =>
+    !result.has(invoice.id) && invoice.invoiceNumber
+      ? [invoice.invoiceNumber]
+      : [],
+  );
+  if (!numbers.length) return result;
+  const twins = new Set(
+    (
+      await prisma.externalBillingDocument.findMany({
+        where: { documentNumber: { in: numbers }, cancelled: true },
+        select: { documentNumber: true },
+      })
+    ).map((twin) => twin.documentNumber),
+  );
+  // the loop name matters: the select-field guard is a text reader and resolves a later `data` shorthand by name
+  for (const invoice of rows)
+    if (!result.has(invoice.id) && twins.has(invoice.invoiceNumber ?? ""))
+      result.set(invoice.id, true);
+  return result;
+}
 
 /** Egy rendelés számlája az OS-ben: a `WEBSHOP_ORDER` forrású bizonylat. */
 export interface WebshopOrderInvoiceRow {
@@ -333,8 +383,9 @@ export class WebshopOrdersRepository {
 
   /**
    * A RENDELÉSEK SZÁMLÁI. Rendelésenként a legutóbbi `WEBSHOP_ORDER` forrású
-   * számla (a vázlat azonosítója rendelésenként egy, tehát a gyakorlatban
-   * egyetlen sor). Ugyanez adja a szállítólevelet is (`DELIVERY_NOTE`).
+   * számla. A sztornózott számla és végszámla nem számít (`cancelledAmong`):
+   * utána új készül, és a sztornózottat a `cancelledInvoices` adja. Ugyanez
+   * adja a szállítólevelet is (`DELIVERY_NOTE`).
    */
   async invoices(
     orderIds: string[],
@@ -356,12 +407,23 @@ export class WebshopOrdersRepository {
           ? { id: { notIn: orderIds.map(invoiceDraftIdOf) } }
           : {}),
       },
-      select: { id: true, sourceId: true, status: true, invoiceNumber: true },
+      select: {
+        id: true,
+        sourceId: true,
+        status: true,
+        invoiceNumber: true,
+        correctionInvoices: ISSUED_STORNO,
+      },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
+    // the S4 advance keeps its own rules (one per proforma, and its final refuses a cancelled one)
+    const cancelled =
+      documentType === "INVOICE" || documentType === "FINAL_INVOICE"
+        ? await cancelledAmong(rows)
+        : new Map<string, boolean>();
     const result = new Map<string, WebshopOrderInvoiceRow>();
     for (const row of rows)
-      if (row.sourceId)
+      if (row.sourceId && !cancelled.has(row.id))
         result.set(row.sourceId, {
           id: row.id,
           status: row.status as BillingDocumentStatus,
@@ -410,17 +472,81 @@ export class WebshopOrdersRepository {
         sourceId: { in: orderIds },
         documentType: "ADVANCE_INVOICE",
       },
-      select: { id: true, sourceId: true, status: true, invoiceNumber: true },
+      select: {
+        id: true,
+        sourceId: true,
+        status: true,
+        invoiceNumber: true,
+        correctionInvoices: ISSUED_STORNO,
+      },
     });
+    const cancelled = await cancelledAmong(rows);
     const result = new Map<string, WebshopOrderInvoiceRow>();
     for (const row of rows)
-      if (row.sourceId)
+      if (row.sourceId && !cancelled.has(row.id))
         result.set(row.sourceId, {
           id: row.id,
           status: row.status as BillingDocumentStatus,
           number: row.invoiceNumber,
         });
     return result;
+  }
+
+  /**
+   * THE ORDER'S CANCELLED INVOICE (card 24a40d20), the latest one: an invoice, a final invoice, or a gift card sale's advance
+   * invoice. The readers above leave it out, so the order counts as not invoiced; the page names it, and the lines stay locked.
+   */
+  async cancelledInvoices(
+    orderIds: string[],
+  ): Promise<Map<string, WebshopCancelledInvoiceRow>> {
+    if (!orderIds.length) return new Map();
+    const rows = await prisma.invoice.findMany({
+      where: {
+        sourceType: "WEBSHOP_ORDER",
+        sourceId: { in: orderIds },
+        status: "ISSUED",
+        OR: [
+          { documentType: { in: ["INVOICE", "FINAL_INVOICE"] } },
+          {
+            documentType: "ADVANCE_INVOICE",
+            id: { in: orderIds.map(invoiceDraftIdOf) },
+          },
+        ],
+      },
+      select: {
+        id: true,
+        sourceId: true,
+        invoiceNumber: true,
+        correctionInvoices: ISSUED_STORNO,
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    const cancelled = await cancelledAmong(rows);
+    const result = new Map<string, WebshopCancelledInvoiceRow>();
+    for (const row of rows)
+      if (row.sourceId && cancelled.has(row.id))
+        result.set(row.sourceId, {
+          id: row.id,
+          number: row.invoiceNumber,
+          feedOnly: cancelled.get(row.id)!,
+        });
+    return result;
+  }
+
+  /**
+   * The id of the invoice made after a cancelled one: the order's own draft id is taken by it, so the next free of
+   * `webshop-<order>-2`, `-3`. Each document books and settles stock under its own id.
+   */
+  async nextInvoiceDraftId(orderId: string): Promise<string> {
+    const base = invoiceDraftIdOf(orderId);
+    let id = base;
+    for (
+      let next = 2;
+      await prisma.invoice.findUnique({ where: { id }, select: { id: true } });
+      next += 1
+    )
+      id = `${base}-${next}`;
+    return id;
   }
 
   /**
@@ -583,6 +709,11 @@ export class WebshopOrdersRepository {
   /** Invoices of these orders (all, if none named) whose stock is not yet settled or restored (card 24a40d20). */
   pendingInvoiceStock(input: PendingWebshopStockInput) {
     return pendingWebshopStock(prisma, input);
+  }
+
+  /** Invoices whose settlement could not place some goods on the order (card 24a40d20). */
+  unplacedInvoiceStock(input: { since: Date; orderIds?: readonly string[] }) {
+    return unplacedWebshopStock(prisma, input);
   }
 
   /** Issued on or after the start day, with a mapped line: the only invoices the settlement speaks about. */

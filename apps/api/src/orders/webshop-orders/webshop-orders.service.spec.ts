@@ -59,6 +59,8 @@ const NO_AUDIT = {
     return this.invoices(ids);
   },
   invoices: async () => new Map(),
+  cancelledInvoices: async () => new Map(),
+  unplacedInvoiceStock: async () => [],
   staleThresholds: async () => thresholdsNow.list,
   osCustomerByKey: async () => null,
   internalNote: async () => null,
@@ -832,6 +834,7 @@ describe("WebshopOrdersService.changeStatus", () => {
       recordStatusMailResent: async (input: unknown) =>
         void audited.push(input),
       stockOnHandBySku: async () => new Map<string, number>(),
+      cancelledInvoices: async () => new Map(),
       // the order's invoice, or its issued final invoice (S4): the fake's own invoices here
       settlingInvoices(
         this: { invoices: (ids: string[]) => unknown },

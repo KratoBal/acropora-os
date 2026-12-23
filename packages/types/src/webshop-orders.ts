@@ -542,6 +542,14 @@ export interface WebshopOrderDetail {
     number: string | null;
   } | null;
   /**
+   * THE ORDER'S STORNO'D INVOICE (card 24a40d20), the latest one, or `null`. It does not count as the order's invoice
+   * (`invoice` and `finalInvoice` leave it out), so a new one can be made; the lines stay locked.
+   */
+  cancelledInvoice?: {
+    id: string;
+    number: string | null;
+  } | null;
+  /**
    * THE ADVANCE INVOICE (card d31a66a3, S2): made from the advance proforma once the advance transfer is in, issued by the OS.
    * `null` until it is made. Like `invoice`, the draft, the issuing and the refused one show too.
    */
@@ -1041,7 +1049,10 @@ export interface WebshopOrderNotesInput {
  */
 /** `pickup_missing` comes from the webshop; the stock ones from the OS itself (card 24a40d20). */
 export type WebshopOrderAttentionKind =
-  "pickup_missing" | "invoice_stock_missing" | "storno_stock_missing";
+  | "pickup_missing"
+  | "invoice_stock_missing"
+  | "storno_stock_missing"
+  | "invoice_stock_unplaced";
 
 export interface WebshopOrderAttentionItem {
   kind: WebshopOrderAttentionKind;

@@ -50,8 +50,18 @@ describe("lineEditRefusal", () => {
           invoice: { id: "i", status: invoiceStatus, number: "E-1" },
           parcel: null,
         }) ?? "",
-        /sztornója után/,
+        /nem módosítható/,
       );
+    // after the storno the next invoice carries the same lines, so they stay as they are
+    assert.match(
+      lineEditRefusal({
+        status: "stocking",
+        invoice: null,
+        parcel: null,
+        cancelledInvoice: { id: "i", number: "E-1" },
+      }) ?? "",
+      /sztornózták/,
+    );
     assert.match(
       lineEditRefusal({
         status: "stocking",

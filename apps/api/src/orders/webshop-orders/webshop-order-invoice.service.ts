@@ -38,7 +38,10 @@ import {
 } from "../../billing/billing-document-issue.js";
 import { BillingDocumentIssueService } from "../../billing/billing-document-issue.service.js";
 import { BillingDocumentsService } from "../../billing/billing-documents.service.js";
-import { webshopStockSettleEnabled } from "../../billing/webshop-stock-settle.js";
+import {
+  webshopStockSettleEnabled,
+  webshopStockSettleSince,
+} from "../../billing/webshop-stock-settle.js";
 import type { BillingDocumentDraftDto } from "../../billing/dto/billing-document-draft.dto.js";
 import { CustomersRepository } from "../../customers/customers.repository.js";
 import type { CreateCustomerDto } from "../../customers/dto/customer.dto.js";
@@ -62,6 +65,7 @@ import {
   advanceProformaDraftOf,
   proformaDraftOf,
   proformaRefusal,
+  siteStornoStockWarning,
 } from "./webshop-order-invoice.rules.js";
 import {
   GIFT_CARD_CREDIT_REFERENCE,
@@ -670,9 +674,20 @@ export class WebshopOrderInvoiceService {
         "A rendelés számlájának kiállítása elutasítva maradt. Nyisd meg a bizonylatot a Számlázásban, ott látod az okát.",
       );
 
+    // after a storno the order is invoiced again, on a new document (card 24a40d20)
+    const cancelled = existing
+      ? undefined
+      : (await this.repository.cancelledInvoices([orderId])).get(orderId);
+    if (cancelled) await this.requireRestored(orderId);
+
     const { order, status } = await this.orders.source(orderId);
     const refusal = invoiceRefusal(statusOf(status?.status));
     if (refusal) throw new ConflictException(refusal);
+    // a gift card's sale document is the order's one document (S5): a second one is not made here
+    if (cancelled && giftCardSaleOf(order) !== "none")
+      throw new ConflictException(
+        "Az ajándékkártya eladásának bizonylatát sztornózták: új bizonylat innen nem állítható ki, ezt kézzel kell rendezni.",
+      );
     // the payment method pick (a pay-at-store order) is refused before any partner or draft is made
     if (
       paymentMethod &&
@@ -729,7 +744,17 @@ export class WebshopOrderInvoiceService {
               .updatedAt,
           }),
         )
-      : await this.documents.create(this.dto(draft.draft), user);
+      : await this.documents.create(
+          this.dto(
+            cancelled
+              ? {
+                  ...draft.draft,
+                  id: await this.repository.nextInvoiceDraftId(orderId),
+                }
+              : draft.draft,
+          ),
+          user,
+        );
     if (paid) {
       // the invoice names the proforma it settles; a write moves `updatedAt`, so the issue goes on with the fresh draft
       if (await this.repository.linkInvoiceProforma(saved.id, paid.proformaId))
@@ -737,6 +762,32 @@ export class WebshopOrderInvoiceService {
       requireTransferGross(saved, paid, "A számla");
     }
     return { kind: "draft", saved, order };
+  }
+
+  private async cancelledSale(orderId: string) {
+    const row = (await this.repository.cancelledInvoices([orderId])).get(
+      orderId,
+    );
+    return row ? { ...row, status: "ISSUED" as const } : undefined;
+  }
+
+  /**
+   * A CANCELLED INVOICE'S STOCK AND SHOP RESERVATION COME BACK BEFORE THE NEXT INVOICE TAKES THEM AGAIN. Settling a new
+   * invoice while the old one's restore is still owed finds nothing reserved, and the late restore then puts the
+   * reservation back under goods already invoiced.
+   */
+  private async requireRestored(orderId: string): Promise<void> {
+    const since = webshopStockSettleSince();
+    if (!since) return;
+    const pending = await this.repository.pendingInvoiceStock({
+      since,
+      orderIds: [orderId],
+      limit: 50,
+    });
+    if (pending.some((entry) => entry.missing === "restore"))
+      throw new ConflictException(
+        "A sztornózott számla készlete és a webshop foglalása még nincs visszaállítva, ezért új számla most nem készül. A rendszer újra megpróbálja: próbáld néhány perc múlva.",
+      );
   }
 
   /**
@@ -834,6 +885,11 @@ export class WebshopOrderInvoiceService {
       throw new ConflictException(
         "A rendelés végszámlájának kiállítása elutasítva maradt. Nyisd meg a bizonylatot a Számlázásban, ott látod az okát.",
       );
+    if (
+      !existing &&
+      (await this.repository.cancelledInvoices([orderId])).has(orderId)
+    )
+      await this.requireRestored(orderId);
 
     const { order, status } = await this.orders.source(orderId);
     // a cancelled order gets no final invoice (barracuda N3a), before the status rule, which knows only the unsuccessful close
@@ -1091,7 +1147,9 @@ export class WebshopOrderInvoiceService {
         (await this.repository.giftCardSaleInvoices([card.order_id])).get(
           card.order_id,
         ) ??
-        (await this.repository.invoices([card.order_id])).get(card.order_id);
+        (await this.repository.invoices([card.order_id])).get(card.order_id) ??
+        // a cancelled sale document: named as cancelled below, not as never issued
+        (await this.cancelledSale(card.order_id));
       const name = `Az ajándékkártya (…${card.code_last4})`;
       if (sale?.status !== "ISSUED" || !sale.number)
         throw new ConflictException(
@@ -1137,7 +1195,15 @@ export class WebshopOrderInvoiceService {
     order: MedusaOrderDetailRow,
   ): Promise<WebshopInvoiceSummary> {
     if (!webshopStockSettleEnabled()) return summary;
-    const warnings = await this.repository.webshopStockWarnings(goodsOf(order));
+    const cancelled = (await this.repository.cancelledInvoices([order.id])).get(
+      order.id,
+    );
+    const warnings = [
+      ...(cancelled?.feedOnly
+        ? [siteStornoStockWarning(cancelled.number)]
+        : []),
+      ...(await this.repository.webshopStockWarnings(goodsOf(order))),
+    ];
     if (!warnings.length) return summary;
     return {
       ...summary,

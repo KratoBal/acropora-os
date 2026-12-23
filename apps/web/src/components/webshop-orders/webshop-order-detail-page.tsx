@@ -979,6 +979,21 @@ function InvoiceCard({
             ))}
           </ul>
         ) : null}
+        {order.cancelledInvoice && !invoice ? (
+          <p
+            className="text-sm text-pilot-grey-700"
+            data-testid="webshop-cancelled-invoice"
+          >
+            A(z){" "}
+            <Link
+              href={`/penzugy/szamlazas/${encodeURIComponent(order.cancelledInvoice.id)}`}
+              className="font-medium text-pilot-aqua-700 underline"
+            >
+              {order.cancelledInvoice.number ?? "korábbi"}
+            </Link>{" "}
+            számlát sztornózták: a rendelés most nincs számlázva.
+          </p>
+        ) : null}
         {!invoice && order.bankTransfer && external ? (
           <ExternalInvoiceField external={external} />
         ) : transferWait ? (

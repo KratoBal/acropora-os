@@ -142,6 +142,10 @@ function setup(
     /** The sale document's gross (S5), alapból 5000.00, and whether it was cancelled. */
     saleGross?: string;
     saleCancelled?: boolean;
+    /** The order's storno'd invoice (card 24a40d20); absent: none. */
+    cancelled?: { id: string; number: string | null; feedOnly: boolean };
+    /** Its stock and reservation are not yet restored. */
+    restorePending?: boolean;
   } = {},
 ) {
   const calls: string[] = [];
@@ -193,6 +197,11 @@ function setup(
         : type === "FINAL_INVOICE"
           ? new Map(over.finalInvoice ? [[ids[0]!, over.finalInvoice]] : [])
           : new Map(over.invoice ? [[ids[0]!, over.invoice]] : []),
+    cancelledInvoices: async (ids: string[]) =>
+      new Map(over.cancelled ? [[ids[0]!, over.cancelled]] : []),
+    pendingInvoiceStock: async () =>
+      over.restorePending ? [{ id: "inv-1", missing: "restore" }] : [],
+    nextInvoiceDraftId: async (orderId: string) => `webshop-${orderId}-2`,
     // keyed by the sale's order when the test names it (S5 redemption: the redeeming order has no sale of its own)
     giftCardSaleInvoices: async (ids: string[]) =>
       new Map(
@@ -600,6 +609,48 @@ describe("WebshopOrderInvoiceService", () => {
       });
       assert.deepEqual(calls, []);
     }
+  });
+
+  const CANCELLED = {
+    id: "webshop-order_38",
+    number: "E-1",
+    feedOnly: false,
+  };
+
+  it("a storno'd invoice is followed by a new one, on the next id", async () => {
+    const { calls, service } = setup({
+      cancelled: CANCELLED,
+      linked: "cust_7",
+    });
+    await service.issue("order_38", USER, NOW);
+    assert.deepEqual(
+      calls.filter((call) => /^(create draft|issue)/.test(call)),
+      [
+        "create draft webshop-order_38-2 for cust_7 from order_38",
+        "issue webshop-order_38-2 2026-10-05T12:00:01.000Z",
+      ],
+    );
+  });
+
+  it("no new invoice while the storno'd one's stock is not restored, only with the switch on", async () => {
+    const owed = () =>
+      setup({ cancelled: CANCELLED, restorePending: true, linked: "cust_7" });
+    process.env["WEBSHOP_STOCK_SETTLE"] = "on";
+    process.env["WEBSHOP_STOCK_SETTLE_SINCE"] = "2026-01-01T00:00:00Z";
+    try {
+      const { calls, service } = owed();
+      await assert.rejects(service.issue("order_38", USER, NOW), {
+        status: 409,
+        message: /nincs visszaállítva/,
+      });
+      assert.deepEqual(calls, []);
+    } finally {
+      delete process.env["WEBSHOP_STOCK_SETTLE"];
+      delete process.env["WEBSHOP_STOCK_SETTLE_SINCE"];
+    }
+    const off = owed();
+    await off.service.issue("order_38", USER, NOW);
+    assert.ok(off.calls.some((call) => call.startsWith("create draft")));
   });
 
   it("an earlier draft is refreshed from the order and issued, not doubled", async () => {
@@ -1629,6 +1680,16 @@ describe("WebshopOrderInvoiceService: the invoice's stock (WEBSHOP_STOCK_SETTLE)
     });
   });
 
+  it("on: after a storno made only on the Számlázz.hu site the window says the stock is taken again", async () => {
+    await on(async () => {
+      const { service } = rigged({
+        cancelled: { id: "old", number: "E-7", feedOnly: true },
+      } as never);
+      const summary = await service.invoiceSummary("order_38", USER, NOW);
+      assert.match(summary.stockWarnings?.[0] ?? "", /E-7 .*újra levonja/);
+    });
+  });
+
   it("on: an existing final draft is rewritten with the products; off: it is left as it is", async () => {
     const off = rigged({ ...ready } as never);
     await off.service.finalSummary("order_38", USER, NOW);
@@ -1691,6 +1752,19 @@ describe("WebshopOrderInvoiceService: a gift card sale (S5)", () => {
       },
     ],
   } as MedusaOrderDetailRow;
+
+  it("a cancelled sale document is not followed by a second one", async () => {
+    const { calls, service } = setup({
+      orderOverride: CARD_ORDER as never,
+      linked: "cust_7",
+      cancelled: { id: "webshop-order_175", number: "E-9", feedOnly: false },
+    });
+    await assert.rejects(service.issue("order_175", USER, NOW), {
+      status: 409,
+      message: /kézzel kell rendezni/,
+    });
+    assert.ok(!calls.some((call) => call.startsWith("create")));
+  });
 
   it("a card order gets one advance invoice draft on the order's invoice id, and it is issued", async () => {
     const { calls, drafts, service } = setup({ orderOverride: CARD_ORDER });

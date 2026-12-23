@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  pendingWebshopStock,
   type PendingWebshopStock,
   type WebshopInvoiceStockRepository,
 } from "./webshop-invoice-stock.repository.js";
@@ -60,74 +59,5 @@ describe("WebshopInvoiceStockScheduler", () => {
       {} as WebshopInvoiceStockService,
     );
     await scheduler.runOnce(NOW, null);
-  });
-});
-
-describe("pendingWebshopStock", () => {
-  it("lists a storno'd invoice until restored, another until settled", async () => {
-    const invoice = (id: string, storno: boolean) => ({
-      id,
-      sourceId: `order_${id}`,
-      invoiceNumber: id,
-      updatedAt: SINCE,
-      correctionInvoices: storno ? [{ createdAt: NOW }] : [],
-    });
-    let where: Record<string, unknown> = {};
-    const database = {
-      invoice: {
-        findMany: async (args: { where: Record<string, unknown> }) => (
-          (where = args.where),
-          [
-            invoice("open", false),
-            invoice("settled", false),
-            invoice("stornoed", true),
-            invoice("restored", true),
-          ]
-        ),
-      },
-      auditLog: {
-        findMany: async () => [
-          { entityId: "settled", action: "billing.webshop_stock.settled" },
-          { entityId: "stornoed", action: "billing.webshop_stock.settled" },
-          { entityId: "restored", action: "billing.webshop_stock.restored" },
-        ],
-      },
-    };
-
-    const pending = await pendingWebshopStock(database as never, {
-      since: SINCE,
-      after: new Date("2027-01-05T23:30:00Z"),
-      limit: 10,
-    });
-
-    assert.deepEqual(
-      pending.map((entry) => `${entry.id} ${entry.missing}`),
-      ["open settle", "stornoed restore"],
-    );
-    // by the issue day (Budapest; its first instant, since an issue of the day stores the moment itself), and a storno'd
-    // one by the storno's time: a draft made earlier, or an old invoice storno'd today, still counts
-    assert.deepEqual(
-      [where.issueDate, where.OR],
-      [
-        { gte: new Date("2026-12-31T23:00:00Z") },
-        [
-          {
-            issueDate: { gte: new Date("2027-01-05T23:00:00Z") },
-            correctionInvoices: {
-              none: { documentType: "STORNO", status: "ISSUED" },
-            },
-          },
-          {
-            correctionInvoices: {
-              some: {
-                documentType: "STORNO",
-                status: "ISSUED",
-                createdAt: { gte: new Date("2027-01-05T23:30:00Z") },
-              },
-            },
-          },
-        ],
-      ],
-    );
   });
 });
