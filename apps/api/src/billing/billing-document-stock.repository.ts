@@ -110,6 +110,8 @@ export class BillingDocumentStockRepository {
               product: {
                 select: {
                   catalogAuthority: true,
+                  stockTracked: true,
+                  type: true,
                   unasSnapshot: { select: { isPackageProduct: true } },
                 },
               },
@@ -126,6 +128,8 @@ export class BillingDocumentStockRepository {
           catalogAuthority: variant.product.catalogAuthority,
           isPackageProduct:
             variant.product.unasSnapshot?.isPackageProduct ?? false,
+          stockTracked: variant.product.stockTracked,
+          type: variant.product.type,
         },
       ]),
     );

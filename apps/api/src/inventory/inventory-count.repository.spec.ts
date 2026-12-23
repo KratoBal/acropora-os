@@ -632,11 +632,51 @@ describe("InventoryCountRepository.create", () => {
       product: {
         isActive: true,
         stockTracked: true,
+        // a csomag a gazdától függetlenül kimarad (kártya 1010c2ee): átvétel után is
         OR: [
-          { catalogAuthority: "ACROPORA" },
+          { catalogAuthority: "ACROPORA", unasSnapshot: { is: null } },
           { unasSnapshot: { isPackageProduct: false } },
         ],
       },
     });
+  });
+
+  // MI PIROSÍT: ha egy átvett termék készletsor nélkül a befagyott UNAS-számot kapná várt mennyiségnek; ha a UNAS-gazdájú
+  // termék elveszítené a jelentett készletet.
+  it("expects 0 for a taken-over product without a stock row, and the reported stock for a UNAS one", async () => {
+    const db = new FakeDb();
+    db.stockItem.findMany = async () => [];
+    const row = (id: string, catalogAuthority: "UNAS" | "ACROPORA") => ({
+      id,
+      unasReportedStock: new Prisma.Decimal("7"),
+      product: {
+        catalogAuthority,
+        unasSnapshot: { reportedStock: new Prisma.Decimal("7") },
+      },
+    });
+    db.productVariant.findMany = async () =>
+      [row("own", "ACROPORA"), row("unas", "UNAS")] as never[];
+    let data: any;
+    db.inventoryCount.create = (async (args: any) => {
+      data = args.data;
+      return {
+        ...db.count,
+        warehouse: { name: "Fő raktár" },
+        startedBy: null,
+        discardedBy: null,
+        lines: [],
+      };
+    }) as never;
+    await repositoryWith(db).create("user-1");
+    assert.deepEqual(
+      data.lines.create.map((line: any) => [
+        line.variantId,
+        line.expectedQty.toString(),
+      ]),
+      [
+        ["own", "0"],
+        ["unas", "7"],
+      ],
+    );
   });
 });

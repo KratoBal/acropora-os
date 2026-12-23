@@ -23,6 +23,10 @@ import {
   type WarehouseLookupDatabase,
 } from "../common/warehouse.util.js";
 import { isUnasMasteredVariant } from "../products/catalog-authority.js";
+import {
+  resolvePackageStock,
+  withPackageFacts,
+} from "../common/package-stock.js";
 import { parseUnasPackageComponents } from "../common/unas-package-product.util.js";
 import { retryOnTakenCode } from "../common/unique-code.util.js";
 import type { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
@@ -65,6 +69,8 @@ export interface PosSaleVariantInfo {
   /** A helyi termék készletmozgása nem kerülhet az UNAS outboxba. */
   syncToUnas: boolean;
   stockComponents: PosSaleStockComponent[];
+  /** Csomag, amelynek összetevői nem oldhatók fel (`package-stock.ts`); az üres `stockComponents` enélkül csak annyit jelent, hogy nincs mit mozgatni. */
+  packageUnresolved: boolean;
   /**
    * Igaz: a készlet nélküli, OS-ben felvett (Acropora-gazdájú) termék, `Product.stockTracked` hamis: az eladás nem ír készletmozgást és nincs
    * UNAS-szinkron, de eladható (kártya 94f8e5d0). Az UNAS-termék ilyen sosem.
@@ -277,6 +283,8 @@ export class PosSaleRepository extends Repository {
                 select: {
                   name: true,
                   catalogAuthority: true,
+                  stockTracked: true,
+                  type: true,
                   unasSnapshot: {
                     select: {
                       vatRate: true,
@@ -291,7 +299,10 @@ export class PosSaleRepository extends Repository {
           })
         : [];
     const componentVariantBySku = new Map(
-      componentVariants.map((variant) => [variant.sku, variant]),
+      componentVariants.map((variant) => [
+        variant.sku,
+        withPackageFacts(variant),
+      ]),
     );
     const now = new Date();
     const result = new Map<string, PosSaleVariantInfo>();
@@ -300,39 +311,31 @@ export class PosSaleRepository extends Repository {
       const untracked =
         variant.product.catalogAuthority === "ACROPORA" &&
         !variant.product.stockTracked;
-      const packageComponents = snapshot?.isPackageProduct
-        ? parseUnasPackageComponents(snapshot.packageComponents)
-        : [];
-      const stockComponents = snapshot?.isPackageProduct
-        ? packageComponents.flatMap((component) => {
-            const resolved = componentVariantBySku.get(component.sku);
-            if (
-              !resolved ||
-              !isUnasMasteredVariant(resolved) ||
-              resolved.product.unasSnapshot?.isPackageProduct
-            )
-              return [];
-            return [
+      const bundle = snapshot?.isPackageProduct
+        ? resolvePackageStock(snapshot.packageComponents, componentVariantBySku)
+        : null;
+      const stockComponents =
+        bundle === null
+          ? [
               {
-                variantId: resolved.id,
-                sku: resolved.sku,
-                productName: resolved.product.name,
-                unit: resolved.unit,
-                quantityPerSale: component.qty,
-                syncToUnas: true,
+                variantId: variant.id,
+                sku: variant.sku,
+                productName: variant.name ?? variant.product.name,
+                unit: variant.unit,
+                quantityPerSale: new Prisma.Decimal(1),
+                syncToUnas: isUnasMasteredVariant(variant),
               },
-            ];
-          })
-        : [
-            {
-              variantId: variant.id,
-              sku: variant.sku,
-              productName: variant.name ?? variant.product.name,
-              unit: variant.unit,
-              quantityPerSale: new Prisma.Decimal(1),
-              syncToUnas: isUnasMasteredVariant(variant),
-            },
-          ];
+            ]
+          : bundle.kind === "resolved"
+            ? bundle.parts.map((part) => ({
+                variantId: part.variant.id,
+                sku: part.variant.sku,
+                productName: part.variant.product.name,
+                unit: part.variant.unit,
+                quantityPerSale: part.quantityPerSale,
+                syncToUnas: part.syncToUnas,
+              }))
+            : [];
       result.set(variant.id, {
         variantId: variant.id,
         sku: variant.sku,
@@ -350,12 +353,8 @@ export class PosSaleRepository extends Repository {
               ).unsellableReason
             : null,
         // a készlet nélküli termék eladása nem könyvel készletet: nincs összetevő, ugyanúgy, mint a kézi tételnél
-        stockComponents: untracked
-          ? []
-          : snapshot?.isPackageProduct &&
-              stockComponents.length !== packageComponents.length
-            ? []
-            : stockComponents,
+        stockComponents: untracked ? [] : stockComponents,
+        packageUnresolved: !untracked && bundle?.kind === "unresolved",
       });
     }
     return { warehouseId: warehouse.id, variants: result };

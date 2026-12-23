@@ -31,6 +31,10 @@ import { isUnasMasteredVariant } from "../../products/catalog-authority.js";
 import { isPrismaErrorCode } from "../../common/prisma-error.util.js";
 import { sumOrderBookedOut } from "../../common/stock-ledger.util.js";
 import { retryOnSerializationConflict } from "../../common/transaction-retry.util.js";
+import {
+  resolvePackageStock,
+  withPackageFacts,
+} from "../../common/package-stock.js";
 import { parseUnasPackageComponents } from "../../common/unas-package-product.util.js";
 import { unasVariantKey } from "../../common/unas-variant.util.js";
 import {
@@ -679,6 +683,8 @@ async function buildLineInputs(
                 product: {
                   select: {
                     catalogAuthority: true,
+                    stockTracked: true,
+                    type: true,
                     unasSnapshot: { select: { isPackageProduct: true } },
                   },
                 },
@@ -686,27 +692,25 @@ async function buildLineInputs(
             })
           : [];
       const componentBySku = new Map(
-        componentVariants.map((component) => [component.sku, component]),
+        componentVariants.map((component) => [
+          component.sku,
+          withPackageFacts(component),
+        ]),
       );
-      stockTargets = packageComponents.flatMap((component) => {
-        const resolved = componentBySku.get(component.sku);
-        return resolved &&
-          isUnasMasteredVariant(resolved) &&
-          !resolved.product.unasSnapshot?.isPackageProduct
-          ? [
-              {
-                variantId: resolved.id,
-                sku: resolved.sku,
-                unit: resolved.unit,
-                quantityPerItem: component.qty,
-              },
-            ]
+      const bundle = resolvePackageStock(
+        variant.product.unasSnapshot.packageComponents,
+        componentBySku,
+      );
+      stockTargets =
+        bundle.kind === "resolved"
+          ? bundle.parts.map((part) => ({
+              variantId: part.variant.id,
+              sku: part.variant.sku,
+              unit: part.variant.unit,
+              quantityPerItem: part.quantityPerSale,
+            }))
           : [];
-      });
-      if (
-        packageComponents.length === 0 ||
-        stockTargets.length !== packageComponents.length
-      ) {
+      if (bundle.kind === "unresolved") {
         lineInputs.push({
           variantId: null,
           sku: item.sku,
