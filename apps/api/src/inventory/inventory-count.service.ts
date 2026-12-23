@@ -8,6 +8,7 @@ import {
   isOpenInventoryCount,
   type InventoryCountApplyResult,
   type InventoryCountDetail,
+  type InventoryCountMovedLines,
   type InventoryCountUploadResult,
 } from "@acropora/types";
 
@@ -187,6 +188,13 @@ export class InventoryCountService {
         : new BadRequestException(result.reason);
     }
     return this.requireCount(id);
+  }
+
+  /** What moved while the count was open; the close asks it and warns (acrobot 78832). A closed count has nothing left to warn about. */
+  async movedLines(id: string): Promise<InventoryCountMovedLines> {
+    const current = await this.requireCount(id);
+    if (!isOpenInventoryCount(current.status)) return { items: [] };
+    return { items: await this.counts.movedLines(current) };
   }
 
   /** How many countable variants the open count has no line for (stock-take review point 18); read only. */

@@ -1128,6 +1128,14 @@ UNAS_STOCK_SYNC_WORKER_MAX_BACKOFF_SECONDS=1800
 STOCK_COUNT_NEW_SHOP_ONLY_FROM=
 ```
 
+### Mi mozgott a leltár alatt
+
+A lezárás minden tételt a leltározott számra állít, tehát ami a számolás után mozgott, azt felülírja. A lezárás megerősítő ablaka
+ezért felsorolja azokat a tételeket, amelyek a leltár indítása óta mozogtak (`GET /inventory/counts/:id/moved-lines`): külön, ami a
+szám beírása UTÁN mozgott, és külön a többit. Figyelmeztet, nem tilt. A mozgás ideje a `StockMovement.createdAt`, mert a
+bevételezés `occurredAt`-ja a számla kelte. A feltöltött táblázat minden sora a feltöltés idejét kapja, ezért a feltöltés előtti
+mozgásról nem tudható, hogy a szám tartalmazza-e: ezeket is felsorolja. A foglalás nem mozgatja a polcot, kimarad.
+
 ### Leltár, ami a régi (UNAS) boltba nem megy
 
 `STOCK_COUNT_NEW_SHOP_ONLY_FROM` (ISO időpont eltolással, például `2027-01-02T00:00:00Z`; üresen a mai működés). Az ettől az

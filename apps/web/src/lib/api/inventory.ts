@@ -3,6 +3,7 @@ import type {
   InventoryCountDetail,
   InventoryCountListResponse,
   InventoryCountMissingLines,
+  InventoryCountMovedLines,
   InventoryCountSortField,
   InventoryCountStatus,
   InventoryCountUploadResult,
@@ -121,6 +122,13 @@ export const inventoryApi = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code }),
       },
+    );
+  },
+  /** The open count's lines whose stock moved since it started (acrobot 78832); read only. */
+  movedLines(token: string, id: string) {
+    return apiRequest<InventoryCountMovedLines>(
+      `/inventory/counts/${encodeURIComponent(id)}/moved-lines`,
+      token,
     );
   },
   /** How many countable variants the count has no line for (stock-take review point 18); read only. */

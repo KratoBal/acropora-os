@@ -84,6 +84,32 @@ export interface InventoryCountMissingLines {
   count: number;
 }
 
+/** Why a counted product's stock moved: a sale (till or invoice), an order of the old shop, a receipt, or anything else. */
+export type InventoryCountMoveKind =
+  "SALE" | "OLD_SHOP_ORDER" | "RECEIPT" | "OTHER";
+
+/** A line of an open count whose stock moved since the count started; the close overwrites the move with the counted number. */
+export interface InventoryCountMovedLine {
+  lineId: string;
+  sku: string;
+  productName: string;
+  countedQty: string | null;
+  /** The signed sum of the moves since the start: -2 is two pieces gone. */
+  netMoved: string;
+  lastMovedAt: string;
+  /**
+   * The last move is later than the number was written, so the number is certainly old. False proves nothing: an uploaded sheet stamps
+   * every line with the time of the upload, not of the counting.
+   */
+  movedAfterCount: boolean;
+  kinds: InventoryCountMoveKind[];
+}
+
+/** GET /inventory/counts/:id/moved-lines; empty for a closed count. */
+export interface InventoryCountMovedLines {
+  items: InventoryCountMovedLine[];
+}
+
 export interface InventoryCountDetail {
   id: string;
   countNumber: string;

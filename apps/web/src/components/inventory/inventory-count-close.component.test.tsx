@@ -23,6 +23,7 @@ vi.mock(
 const api = vi.hoisted(() => ({
   detail: vi.fn(),
   apply: vi.fn(),
+  movedLines: vi.fn(),
 }));
 vi.mock("@/lib/api/inventory", () => ({ inventoryApi: api }));
 
@@ -76,6 +77,7 @@ const detail: InventoryCountDetail = {
 };
 
 beforeEach(() => {
+  api.movedLines.mockReset().mockResolvedValue({ items: [] });
   api.detail.mockReset().mockResolvedValue(detail);
   api.apply.mockReset().mockResolvedValue({
     detail: { ...detail, status: "CORRECTED" },
@@ -93,6 +95,9 @@ describe("the close asks first, with the largest differences", () => {
     );
     expect(api.apply).not.toHaveBeenCalled();
     expect(screen.getByText("Lezárod a leltárt?")).toBeTruthy();
+    // the moves of the count are asked for in the same dialog (acrobot 78832)
+    expect(await screen.findByText(/sem mozgott/)).toBeTruthy();
+    expect(api.movedLines).toHaveBeenCalledWith("token-1", "count-1");
     expect(
       screen.getByText(
         /2 tételnél van eltérés: többlet \+4\u00a0?950, hiány -2/,

@@ -32,6 +32,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useReturnTo } from "@/components/navigation-history";
 import { inventoryApi } from "@/lib/api/inventory";
+import { InventoryCountMovedNotice } from "./inventory-count-moved-lines";
 
 const STATUS_LABEL: Record<InventoryCountStatus, string> = {
   DRAFT: "Piszkozat",
@@ -1204,29 +1205,37 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                         onConfirm={applyCorrection}
                         onCancel={() => setConfirmingClose(false)}
                       >
-                        {summary.largest.length > 0 ? (
-                          <div className="mt-3 text-sm">
-                            <p className="font-semibold">
-                              A legnagyobb eltérések (nézd meg, nincs-e elírás):
-                            </p>
-                            <ul
-                              className="mt-1 space-y-0.5"
-                              data-testid="close-largest"
-                            >
-                              {summary.largest.map((line) => (
-                                <li key={line.id}>
-                                  <span className="font-mono text-xs">
-                                    {line.sku}
-                                  </span>{" "}
-                                  {line.productName}: {line.expectedQty} →{" "}
-                                  {line.countedQty} (
-                                  {Number(line.differenceQty) > 0 ? "+" : ""}
-                                  {line.differenceQty})
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        ) : null}
+                        {/* its own scroll: the dialog has no height limit, and a long list would push the buttons off the screen */}
+                        <div className="max-h-[45vh] overflow-y-auto">
+                          <InventoryCountMovedNotice
+                            token={token}
+                            countId={detail.id}
+                          />
+                          {summary.largest.length > 0 ? (
+                            <div className="mt-3 text-sm">
+                              <p className="font-semibold">
+                                A legnagyobb eltérések (nézd meg, nincs-e
+                                elírás):
+                              </p>
+                              <ul
+                                className="mt-1 space-y-0.5"
+                                data-testid="close-largest"
+                              >
+                                {summary.largest.map((line) => (
+                                  <li key={line.id}>
+                                    <span className="font-mono text-xs">
+                                      {line.sku}
+                                    </span>{" "}
+                                    {line.productName}: {line.expectedQty} →{" "}
+                                    {line.countedQty} (
+                                    {Number(line.differenceQty) > 0 ? "+" : ""}
+                                    {line.differenceQty})
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : null}
+                        </div>
                       </ConfirmDialog>
                     );
                   })()

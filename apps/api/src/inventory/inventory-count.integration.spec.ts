@@ -3,6 +3,7 @@ import "reflect-metadata";
 import { nincsMaradek } from "../common/takaritas-leltar.js";
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, afterEach, before, describe, it } from "node:test";
 
 import ExcelJS from "exceljs";
@@ -412,6 +413,87 @@ describe(
       A LEZÁRÁS ABSZOLÚT (Balázs, 2026-12-16 17:40 UTC): a leltár indítása után eladnak egyet, a polcon már a maradékot számolják.
       MI PIROSÍT: a korrekció az indításkori pillanatképhez mér, és az eladás kétszer vonódik le (10 -> 9 eladva, 9 számolva -> 8).
     */
+    /*
+      MI MOZGOTT A LELTÁR ALATT (acrobot 78832). MI PIROSÍT: a beírás utáni eladás nem jelenik meg, vagy nem „utána” jellel; az
+      újraszámolt tétel az „utána” között marad; a feltöltött lap elé eső eladás eltűnik (a sor a feltöltés idejét kapja); a leltár előtti
+      mozgás is bekerül; egy régi keltű bevételezés kimarad.
+    */
+    it("lists what moved since the start: after the number was written, recounted, and before an upload", async () => {
+      const move = (
+        id: string,
+        variant: { id: string; sku: string },
+        quantity: number,
+        type: "SALE" | "PURCHASE_RECEIPT" = "SALE",
+        occurredAt?: Date,
+      ) =>
+        prisma.$transaction((transaction) =>
+          postInventoryMovement(transaction, {
+            idempotencyKey: `${PREFIX}-MOVED-${randomUUID()}`,
+            movementNumber: `${PREFIX}-MOVED-${randomUUID()}`,
+            type,
+            warehouseId,
+            referenceType: "Test",
+            referenceId: id,
+            performedById: userId,
+            sourceProcess: type === "SALE" ? "POS_SALE" : "PURCHASE_INVOICE",
+            ...(occurredAt ? { occurredAt } : {}),
+            lines: [
+              {
+                variantId: variant.id,
+                sku: variant.sku,
+                unit: "db",
+                quantityDelta: new Prisma.Decimal(quantity),
+                syncToUnas: false,
+              },
+            ],
+          }),
+        );
+      const id = await startedCount();
+      await move(id, positive, 1);
+      await service.discard(id, userId);
+      const second = await startedCount();
+      const mine = async () =>
+        (await service.movedLines(second)).items
+          .filter((item) => [positive.sku, negative.sku].includes(item.sku))
+          .map((item) => [
+            item.sku,
+            item.netMoved,
+            item.movedAfterCount,
+            item.kinds,
+          ]);
+      const line = await prisma.inventoryCountLine.findFirstOrThrow({
+        where: { inventoryCountId: second, variantId: positive.id },
+        select: { id: true },
+      });
+      assert.deepEqual(await mine(), [], "a move before the start");
+
+      await service.updateLineCount(second, line.id, 10, userId);
+      await move(second, positive, -2);
+      assert.deepEqual(await mine(), [[positive.sku, "-2", true, ["SALE"]]]);
+
+      await service.updateLineCount(second, line.id, 8, userId);
+      assert.deepEqual(await mine(), [[positive.sku, "-2", false, ["SALE"]]]);
+
+      // the receipt's own date is the supplier invoice's, a month earlier; it still moved during the count
+      await move(
+        second,
+        negative,
+        3,
+        "PURCHASE_RECEIPT",
+        new Date(Date.now() - 30 * 24 * 60 * 60 * 1000),
+      );
+      await upload(second, { [positive.sku]: 8, [negative.sku]: 3 });
+      assert.deepEqual(
+        (await mine()).sort(),
+        [
+          [negative.sku, "3", false, ["RECEIPT"]],
+          [positive.sku, "-2", false, ["SALE"]],
+        ].sort(),
+      );
+      await service.applyCorrection(second, userId);
+      assert.deepEqual(await service.movedLines(second), { items: [] });
+    });
+
     it("a sale after the start is not deducted twice: the stock ends at the counted value, and the line shows the stock at close", async () => {
       await prisma.stockItem.updateMany({
         where: { variantId: positive.id },

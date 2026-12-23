@@ -109,6 +109,13 @@ export class InventoryCountController {
     return this.counts.addLineBarcode(id, lineId, dto.code, user.id);
   }
 
+  /** read only: the lines whose stock moved since the count started (acrobot 78832) */
+  @Get(":id/moved-lines")
+  @RequirePermissions(PERMISSIONS.INVENTORY_VIEW)
+  movedLines(@Param("id") id: string) {
+    return this.counts.movedLines(id);
+  }
+
   /** read only: how many countable variants the count has no line for (stock-take review point 18) */
   @Get(":id/missing-lines")
   @RequirePermissions(PERMISSIONS.INVENTORY_VIEW)

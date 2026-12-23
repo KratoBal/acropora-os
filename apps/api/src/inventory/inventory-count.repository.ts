@@ -9,6 +9,7 @@ import {
   INVENTORY_COUNT_OPEN_STATUSES,
   type InventoryCountDetail,
   type InventoryCountListResponse,
+  type InventoryCountMovedLine,
 } from "@acropora/types";
 
 import { retryOnSerializationConflict } from "../common/transaction-retry.util.js";
@@ -33,6 +34,10 @@ import {
 import { listOrderBy } from "../common/list-sort.js";
 import type { InventoryCountListQueryDto } from "./dto/inventory-count-list-query.dto.js";
 import { INVENTORY_COUNT_SORT } from "./inventory-count-list-sort.js";
+import {
+  countMovementsWhere,
+  movedCountLines,
+} from "./inventory-count-moved-lines.js";
 import {
   toInventoryCountDetail,
   toInventoryCountListItem,
@@ -344,6 +349,42 @@ export class InventoryCountRepository extends Repository {
         expectedQty: expectedQtyFor(variant),
       })),
     };
+  }
+
+  /** The count's lines whose stock moved since the count started (see inventory-count-moved-lines.ts): read only. */
+  async movedLines(count: {
+    id: string;
+    warehouseId: string;
+    createdAt: string;
+  }): Promise<InventoryCountMovedLine[]> {
+    const [lines, movements] = await Promise.all([
+      prisma.inventoryCountLine.findMany({
+        where: { inventoryCountId: count.id },
+        select: {
+          id: true,
+          variantId: true,
+          countedQty: true,
+          countedAt: true,
+          variant: {
+            select: { sku: true, product: { select: { name: true } } },
+          },
+        },
+      }),
+      prisma.stockMovementLine.findMany({
+        where: countMovementsWhere({
+          ...count,
+          createdAt: new Date(count.createdAt),
+        }) as Prisma.StockMovementLineWhereInput,
+        select: {
+          variantId: true,
+          signedQuantity: true,
+          movement: {
+            select: { type: true, idempotencyKey: true, createdAt: true },
+          },
+        },
+      }),
+    ]);
+    return movedCountLines(lines, movements);
   }
 
   /** How many countable variants the open count has no line for (stock-take review point 18): read only. */
