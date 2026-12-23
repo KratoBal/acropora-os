@@ -38,6 +38,25 @@ const SERVICE_WORDS = wordSet(
   "szállítás szállítási szállítást kiszállítás szállítjátok átvétel átvenni rendelés rendelésem rendelésemet garancia",
 );
 
+/**
+ * Words that do not make a question one about a product either: the database's own filler words (Postgres `hungarian.stop`, which it
+ * drops from the search AFTER this file is done), and the words of time. Without them "Mennyi lesz a szállítás?" would come down to
+ * "szállítás" there (barracuda, #3667). They are not taken out here, only not counted.
+ */
+const FILLER_WORDS = wordSet(
+  "a ahogy ahol aki akik akkor alatt által általában amely amelyek amelyekben amelyeket amelyet amelynek ami amit amolyan",
+  "amíg amikor át abban ahhoz annak arra arról az azok azon azt azzal azért aztán azután azonban bár be belül benne cikk",
+  "cikkek cikkeket csak de e eddig egész egy egyes egyetlen egyéb egyik egyre ekkor el elég ellen elő először előtt első",
+  "én éppen ebben ehhez emilyen ennek erre ez ezt ezek ezen ezzel ezért és fel felé hanem hiszen hogy hogyan igen így",
+  "illetve ill. ill ilyen ilyenkor ison ismét itt jó jól jobban kell kellett keresztül keressünk ki kívül között közül",
+  "legalább lehet lehetett legyen lenne lenni lesz lett maga magát majd már más másik meg még mellett mert mely melyek mi",
+  "mit míg miért milyen mikor minden mindent mindenki mindig mint mintha mivel most nagy nagyobb nagyon ne néha nekem",
+  "neki nem néhány nélkül nincs olyan ott össze ő ők őket pedig persze rá s saját sem semmi sok sokat sokkal számára",
+  "szemben szerint szinte talán tehát teljes tovább továbbá több úgy ugyanis új újabb újra után utána utolsó vagy vagyis",
+  "valaki valami valamint való vagyok van vannak volt voltam voltak voltunk vissza vele viszont volna",
+  "nap napok napon belül hét héten óra órán idő ideig",
+);
+
 function wordSet(...lines: string[]): ReadonlySet<string> {
   return new Set(lines.join(" ").split(" ").map(plain));
 }
@@ -56,12 +75,17 @@ export interface QuestionPiece {
 /** What is between two spaces, without the words that ask; empty when nothing else is left. */
 export function questionPieces(query: string): QuestionPiece[] {
   let product = false;
-  const pieces = query.split(/\s+/).flatMap((word) => {
+  // a control character ends a word (Postgres refuses a NUL), and so does a mark typed without a space: "Szia,Tunze"
+  const words = query.split(/[\s\p{Cc}]+|(?<=\p{L})[,;:!?](?=\p{L})/u);
+  const pieces = words.flatMap((word) => {
     const parts = word.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
     const asks = (part: string, index: number) =>
       ASKING_WORDS.has(plain(part)) || (index > 0 && plain(part) === "e"); // "van-e"
     if (parts.every(asks)) return [];
-    product ||= !parts.every((part) => SERVICE_WORDS.has(plain(part)));
+    product ||= parts.some(
+      (part) =>
+        !SERVICE_WORDS.has(plain(part)) && !FILLER_WORDS.has(plain(part)),
+    );
     const typed = word.replace(/^[^\p{L}\p{N}/]+|[^\p{L}\p{N}]+$/gu, "");
     return [
       {

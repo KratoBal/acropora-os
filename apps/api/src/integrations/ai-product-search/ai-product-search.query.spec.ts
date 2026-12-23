@@ -27,6 +27,23 @@ describe("questionPieces", () => {
     ]);
   });
 
+  it("a filler word beside a product stays, and does not stop the search", () => {
+    assert.deepEqual(beginnings("Mikor lesz megint Tunze hűtő?"), [
+      "Mikor:*",
+      "lesz:*",
+      "megint:*",
+      "Tunze:*",
+      "hűtő:*",
+    ]);
+  });
+
+  it("a control character and a mark without a space end a word; a decimal comma does not", () => {
+    assert.deepEqual(
+      questionPieces("Szia,Tunze\u0000hűtő?Van 0,04").map((p) => p.texts),
+      [["Tunze"], ["hűtő"], ["0,04"]],
+    );
+  });
+
   it("a word of the shop's services stays required beside others", () => {
     assert.deepEqual(beginnings("Mikor érkezik meg a rendelésem?"), [
       "Mikor:*",
@@ -39,6 +56,10 @@ describe("questionPieces", () => {
     for (const query of [
       "Van raktáron?",
       "Mennyibe kerül a szállítás?",
+      "Mennyi lesz a szállítás?",
+      "Mennyibe kerül majd a szállítás?",
+      "Hány nap a szállítás?",
+      "Mikor lesz meg a rendelésem?",
       "Mennyi az ára?",
       " - ",
       "",

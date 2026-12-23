@@ -20,7 +20,7 @@ const PRODUCTS = [
   { name: "Acropora szárazkő (élőkőből) akváriumi szirtépítéshez /kg" },
   {
     name: "Tunze Aquawind 7028.900 - akváriumhűtő",
-    description: "Szállítás előtt egyeztetünk.",
+    description: "Szállítás előtt egyeztetünk, a javítás pár nap.",
   },
   { name: "Mag-Float extra large mágnes 20-30mm üveghez" },
   { name: "Schego WS3 légpumpa - 350l/h" },
@@ -101,6 +101,7 @@ describe(
         ["Szeretnék venni Schego légpumpát, van most?", 3],
         ["Kapható nálatok a Hanna HI780-25?", 4],
         ["Red Sea só 20 kg mennyibe kerül?", 8],
+        ["Szia,Tunze Aquawind\u0000lesz még?", 1],
       ] as const)
         assert.deepEqual(
           await found(question),
@@ -116,6 +117,9 @@ describe(
         "Hány fokos legyen a tengeri akvárium vize?",
         "Mikor érkezik meg a rendelésem?",
         "Mennyibe kerül a szállítás?",
+        "Mennyi lesz a szállítás?",
+        "Mennyibe kerül majd a szállítás?",
+        "Hány nap a szállítás?",
         "Van raktáron?",
         "Hány fok volt ma Budapesten?",
         "Mennyibe kerül az Aqua Medic Ocean Runner 9500 pumpa?",
