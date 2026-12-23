@@ -52,6 +52,14 @@ pénztár, a számla, a UNAS rendelés-szinkron és az audit ugyanazt hívja:
 A csomag a gazdától függetlenül marad ki a leltárból, a
 készlet-egyeztetésből és a beszerzés keresőjéből.
 
+Az új boltba a csomag darabszáma az összetevőkből megy
+(`integrations/medusa/medusa-package-stock.ts`):
+`min(floor(szabad összetevő / darab))`, nem feloldható csomagnál 0 és
+figyelmeztetés a futás naplójában, negatív összetevőnél 0. Ha nincs mit
+számolni (nem készletkezelt csomag, vagy csak készlet nélküli összetevők), a
+csomag saját készletsora marad. A készlet-ütemező az összetevő mozgására a
+csomagot is újraküldi. A rendelhetőséget (`allow_backorder`) ez nem érinti.
+
 ## Egységes készletmódosító primitív
 
 `apps/api/src/common/inventory-movement-writer.ts` - `postInventoryMovement`.

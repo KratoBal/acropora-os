@@ -14,6 +14,11 @@ import {
 import { MedusaConfigurationError } from "./medusa-admin.client.js";
 import { MedusaConnectionError } from "./medusa-connection.types.js";
 import { MedusaProductLinkRepository } from "./medusa-product-link.repository.js";
+import {
+  describeUnresolvedPackage,
+  packageShopStock,
+  type PackageShopStock,
+} from "./medusa-package-stock.js";
 import { gatedTimeoutMs } from "./webshop-stock-gate.js";
 import {
   MedusaInventoryProjectionService,
@@ -121,6 +126,8 @@ export interface VariantStock {
    * néztünk - lásd `describeMissingStockRow`.
    */
   missingRow: boolean;
+  /** Csomag, amelynek az összetevői nem oldhatók fel: 0 megy a boltba, és a futás szól róla. */
+  packageUnresolved?: boolean;
   /**
    * ELORE RENDELHETO-E, a WYSIWYG szabaly szerint.
    *
@@ -302,14 +309,33 @@ export async function resolveTargets(
   });
   const byVariant = new Map(rows.map((row) => [row.variantId, row]));
 
+  const packages = new Map<string, PackageShopStock>();
+  for (const productId of new Set(variants.map((row) => row.productId)))
+    packages.set(
+      productId,
+      await packageShopStock(database, productId, warehouseId),
+    );
+
   return variants.map((variant) => {
     const row = byVariant.get(variant.id);
-    return {
-      osProductId: variant.productId,
-      sku: variant.sku,
+    const pack = packages.get(variant.productId);
+    const own = {
       onHand: row?.onHand ?? new Prisma.Decimal(0),
       reserved: row?.reserved ?? new Prisma.Decimal(0),
       missingRow: !row,
+    };
+    return {
+      osProductId: variant.productId,
+      sku: variant.sku,
+      // a csomag száma az összetevőké (`medusa-package-stock.ts`), a saját sora nem számít
+      ...(pack?.kind === "components"
+        ? {
+            onHand: pack.quantity,
+            reserved: new Prisma.Decimal(0),
+            missingRow: false,
+            packageUnresolved: pack.unresolved,
+          }
+        : own),
       allowBackorder: decideWysiwygBackorder(
         kategoriakTermekenkent.get(variant.productId) ?? [],
         wysiwyg,
@@ -396,17 +422,25 @@ export async function projectTargetInventory(
   failures: string[];
   /** változatonként, mi történt; az ütemező ebből számol a naplóba */
   actions: InventoryProjectionOutcome["action"][];
+  /** kiment, de szólni kell róla (nem feloldható csomag) */
+  warnings: string[];
 }> {
   const { service, warehouse, database } = context;
   const resolved = await resolveTargets(argument, warehouse.id, database);
   if ("error" in resolved) {
     out.stderr(`${resolved.error}\n`);
-    return { failures: [resolved.error], actions: [] };
+    return { failures: [resolved.error], actions: [], warnings: [] };
   }
 
   const failures: string[] = [];
   const actions: InventoryProjectionOutcome["action"][] = [];
+  const warnings: string[] = [];
   for (const stock of resolved) {
+    if (stock.packageUnresolved) {
+      const warning = describeUnresolvedPackage(stock.sku);
+      warnings.push(warning);
+      out.stdout(`${warning}\n`);
+    }
     if (stock.missingRow)
       out.stdout(`${describeMissingStockRow(stock.sku, warehouse.name)}\n`);
 
@@ -425,7 +459,7 @@ export async function projectTargetInventory(
         `      ${describeInventory(outcome.report)}\n`,
     );
   }
-  return { failures, actions };
+  return { failures, actions, warnings };
 }
 
 if (
