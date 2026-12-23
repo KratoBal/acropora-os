@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { Prisma } from "@acropora/database";
+
 import { AI_PRODUCT_SEARCH_PROJECTION_VERSION } from "./ai-product-search.config.js";
 import type {
   AiProductSearchRepository,
@@ -18,8 +20,23 @@ const row = (overrides: Partial<ProductSearchRow> = {}): ProductSearchRow => ({
   lastSyncedAt: new Date("2026-08-27T06:00:00.000Z"),
   brand: { name: "Fauna Marin" },
   categories: [{ category: { name: "Adalékok" } }],
-  variants: [{ sku: "FM-BL-1", name: "1 liter" }],
+  stockTracked: true,
+  variants: [
+    {
+      sku: "FM-BL-1",
+      name: "1 liter",
+      manufacturerPartNumber: null,
+      sellingGrossPrice: null,
+      sellingPriceCurrency: null,
+      sellingSaleGrossPrice: null,
+      sellingSaleStartsAt: null,
+      sellingSaleEndsAt: null,
+      vatRate: null,
+      stockItems: [],
+    },
+  ],
   unasSnapshot: {
+    isPackageProduct: false,
     descriptionShort: "Balling rendszer alapoldat.",
     descriptionLong: "Hosszú leírás.",
     parameters: { kiszereles: "1 l" },
@@ -74,6 +91,7 @@ describe("AiProductSearchService projekció", () => {
     const result = await serviceWith([
       row({
         unasSnapshot: {
+          isPackageProduct: false,
           descriptionShort: null,
           descriptionLong: null,
           parameters: null,
@@ -149,6 +167,7 @@ describe("AiProductSearchService projekció", () => {
     const service = serviceWith([
       row({
         unasSnapshot: {
+          isPackageProduct: false,
           descriptionShort: "Els&odblac; sor<br>M&aacute;sodik sor",
           descriptionLong: "<p>Hossz&uacute; leírás.</p>",
           parameters: null,
@@ -214,6 +233,7 @@ describe("az ár és a készlet kora", () => {
     const result = await serviceWith([
       row({
         unasSnapshot: {
+          isPackageProduct: false,
           descriptionShort: "Rövid.",
           descriptionLong: "Hosszú.",
           parameters: null,
@@ -245,6 +265,7 @@ describe("az ár és a készlet kora", () => {
     const result = await serviceWith([
       row({
         unasSnapshot: {
+          isPackageProduct: false,
           descriptionShort: "Rövid.",
           descriptionLong: null,
           parameters: null,
@@ -319,5 +340,112 @@ describe("a termékismeret a találatban", () => {
   it("tények nélküli sor: üres lista", async () => {
     const result = await serviceWith([row()]).search({ query: "x" });
     assert.deepEqual(result.hits[0]!.knowledge, []);
+  });
+});
+
+/**
+ * A PRODUCT WE OWN (T7a, card ec5ba51e). Its mirror is frozen. WHAT TURNS IT RED: the frozen price or stock travelling
+ * as current; the frozen price coming back through a parameter; the takeover day passing as the answer's age, or a
+ * MISSING of the frozen mirror as "we no longer carry it"; a product the shop still owns losing anything.
+ */
+describe("az átvett termék a találatban", () => {
+  const frozenParameters = [
+    { id: "1", type: "text", name: "Kiszerelés", value: "1000 ml" },
+    { id: "2", type: "text", name: "Gyártói cikkszám", value: "REGI-1" },
+    {
+      id: "3",
+      type: "text",
+      name: "Olcsóbbat.hu Termék ára szállítási költséggel",
+      value: "7490",
+    },
+  ];
+  const ours = (overrides: Partial<ProductSearchRow> = {}) => {
+    const base = row();
+    return row({
+      catalogAuthority: "ACROPORA",
+      mirrorState: "MISSING",
+      missingSince: new Date("2026-08-01T00:00:00.000Z"),
+      variants: [
+        {
+          ...base.variants[0]!,
+          manufacturerPartNumber: "UJ-1",
+          sellingGrossPrice: new Prisma.Decimal("9900"),
+          sellingPriceCurrency: "HUF",
+          vatRate: new Prisma.Decimal("27"),
+          stockItems: [
+            { onHand: new Prisma.Decimal(7), reserved: new Prisma.Decimal(2) },
+          ],
+        },
+      ],
+      unasSnapshot: { ...base.unasSnapshot!, parameters: frozenParameters },
+      ...overrides,
+    });
+  };
+
+  it("a saját ár és készlet megy, a befagyott egyik mezőben sem", async () => {
+    const before = Date.now();
+    const hit = (await serviceWith([ours()]).search({ query: "x" })).hits[0]!;
+    assert.deepEqual(
+      { ...hit.price, at: null },
+      {
+        net: 7795.2756,
+        gross: 9900,
+        currency: "HUF",
+        source: "acropora",
+        at: null,
+      },
+    );
+    assert.deepEqual(
+      { ...hit.stock, at: null },
+      { quantity: 5, source: "acropora", at: null },
+    );
+    assert.ok(Date.parse(hit.price!.at!) >= before);
+    assert.equal(hit.stock!.at, hit.price!.at);
+    assert.doesNotMatch(JSON.stringify(hit), /12700|10000|7490/);
+  });
+
+  it("saját ár és készletsor nélkül null, nem a befagyott szám", async () => {
+    const hit = (
+      await serviceWith([ours({ variants: row().variants })]).search({
+        query: "x",
+      })
+    ).hits[0]!;
+    assert.equal(hit.price, null);
+    assert.equal(hit.stock, null);
+  });
+
+  it("a paraméterből csak a nem avuló név megy, és a saját cikkszám a befagyott helyett", async () => {
+    const hit = (await serviceWith([ours()]).search({ query: "x" })).hits[0]!;
+    assert.equal(hit.parametersSource, "unas_frozen");
+    assert.deepEqual(hit.parameters, [frozenParameters[0]]);
+    assert.deepEqual(hit.variants, [
+      { sku: "FM-BL-1", name: "1 liter", manufacturerPartNumber: "UJ-1" },
+    ]);
+  });
+
+  it("a befagyott tükör kora és állapota nem beszél a termékről", async () => {
+    const mixed = await serviceWith([ours(), row({ id: "prod_2" })]).search({
+      query: "x",
+    });
+    const hit = mixed.hits[0]!;
+    assert.deepEqual(
+      [hit.lastSyncedAt, hit.mirrorState, hit.missingSince],
+      [null, null, null],
+    );
+    assert.equal(mixed.oldestSyncedAt, "2026-08-27T06:00:00.000Z");
+    const onlyOurs = await serviceWith([ours()]).search({ query: "x" });
+    assert.equal(onlyOurs.oldestSyncedAt, null);
+  });
+
+  it("a UNAS-gazdájú termék mellett álló saját mezők nem szólnak bele", async () => {
+    const theirs = ours({ catalogAuthority: "UNAS" });
+    const hit = (await serviceWith([theirs]).search({ query: "x" })).hits[0]!;
+    assert.equal(hit.price?.gross, 12700);
+    assert.equal(hit.price?.source, "unas");
+    assert.equal(hit.stock?.quantity, 4);
+    assert.equal(hit.parametersSource, "unas");
+    assert.deepEqual(hit.parameters, frozenParameters);
+    assert.deepEqual(hit.variants, [{ sku: "FM-BL-1", name: "1 liter" }]);
+    assert.equal(hit.mirrorState, "MISSING");
   });
 });

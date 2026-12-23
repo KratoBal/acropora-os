@@ -61,8 +61,23 @@ const row = (overrides: Partial<ProductSearchRow> = {}): ProductSearchRow => ({
   lastSyncedAt: new Date("2026-08-27T06:00:00.000Z"),
   brand: { name: "Fauna Marin" },
   categories: [{ category: { name: "Adalékok" } }],
-  variants: [{ sku: "FM-BL-1", name: "1 liter" }],
+  stockTracked: true,
+  variants: [
+    {
+      sku: "FM-BL-1",
+      name: "1 liter",
+      manufacturerPartNumber: null,
+      sellingGrossPrice: null,
+      sellingPriceCurrency: null,
+      sellingSaleGrossPrice: null,
+      sellingSaleStartsAt: null,
+      sellingSaleEndsAt: null,
+      vatRate: null,
+      stockItems: [],
+    },
+  ],
   unasSnapshot: {
+    isPackageProduct: false,
     descriptionShort: "Balling rendszer alapoldat.",
     descriptionLong: "Hosszú leírás.",
     parameters: { kiszereles: "1 l" },
@@ -93,6 +108,7 @@ describe("URL a modell elé kerülő szövegben", () => {
     const hit = await hitFor(
       row({
         unasSnapshot: {
+          isPackageProduct: false,
           descriptionShort:
             '<p>Adatlap: <a href="https://www.faunamarin.de/adatlap.pdf">letöltés</a></p>',
           descriptionLong:
@@ -151,6 +167,7 @@ describe("URL a modell elé kerülő szövegben", () => {
     const hit = await hitFor(
       row({
         unasSnapshot: {
+          isPackageProduct: false,
           descriptionShort: "Részletek: https://www.marine-aquatics.eu/termek",
           descriptionLong: null,
           parameters: { adatlap: "http://pelda.hu/adatlap.pdf" },
@@ -182,6 +199,7 @@ describe("URL a modell elé kerülő szövegben", () => {
         rows: [
           row({
             unasSnapshot: {
+              isPackageProduct: false,
               descriptionShort:
                 "Részletek: https://www.marine-aquatics.eu/termek, nálunk: https://shop.acropora.hu/termek/x",
               descriptionLong: "Lásd reefsupplies.ca",

@@ -1155,6 +1155,8 @@ export class ProductRepository extends Repository {
             });
             shippingFlagsPinned = pin.flags;
           }
+          // the AI search document depends on the owner (description, frozen parameters, searchability): in the same transaction
+          await writeSearchDocument(transaction, id);
         }
 
         if (result.count > 0)
