@@ -1187,6 +1187,15 @@ export type {
   StockItemReconciliationSummary,
 } from "./inventory/stock-item-reconciliation.js";
 export type {
+  StockCorrectionComponentView,
+  StockCorrectionHistoryRow,
+  StockCorrectionRefusal,
+  StockCorrectionRequest,
+  StockCorrectionResult,
+  StockCorrectionVariantView,
+  StockCorrectionView,
+} from "./inventory/stock-correction.js";
+export type {
   StockReconciliationMismatch,
   StockReconciliationReport,
   UnasOrderDeletionReconciliationStatus,
