@@ -204,6 +204,7 @@ describe("ProductService", () => {
       descriptionShopOrigin: null,
       // the projection of the approved text is off: nobody asked the database
       shopShowsApprovedCopy: false,
+      unasOrderImportEnabled: false,
     });
   });
 
@@ -223,6 +224,25 @@ describe("ProductService", () => {
     };
     assert.equal(await origin({}), "https://shop-staging.example.hu");
     assert.equal(await origin({ HOMEPAGE_PREVIEW_ALLOWED: "false" }), null);
+  });
+
+  // the package editor warns while the import runs, so the flag must follow both switches
+  it("says whether the UNAS order import runs", async () => {
+    for (const [environment, expected] of [
+      [{ UNAS_ORDER_SYNC_ENABLED: "true" }, true],
+      [{ UNAS_ORDER_SYNC_ENABLED: "true", UNAS_IMPORT: "off" }, false],
+      [{}, false],
+    ] as const) {
+      const { repository } = repositoryWith({
+        id: "product-1",
+        catalogAuthority: "ACROPORA",
+      });
+      const detail = await new ProductService(
+        repository,
+        environment,
+      ).getProduct("product-1");
+      assert.equal(detail.unasOrderImportEnabled, expected);
+    }
   });
 
   it("throws for a missing product", async () => {

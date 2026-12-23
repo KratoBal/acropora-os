@@ -6,6 +6,7 @@ import type {
   ProductCreateInput,
   ProductCopyBlock,
   ProductDetail,
+  ProductPackageCandidate,
   ProductEnrichmentReview,
   ProductKnowledge,
   ProductManualEvidenceInput,
@@ -235,6 +236,31 @@ export const productApi = {
   /**
    * Az OS-ben felvett termék készletkezelése (kártya 94f8e5d0, acrobot 71040): ha a készlet vagy a mozgás miatt nem egyértelmű, a szerver 409-et ad, és az üzenete az OK (a felület kiírja).
    */
+  /** The variants that can be picked as components of this product's package. */
+  packageCandidates(
+    token: string,
+    id: string,
+    q: string,
+    signal?: AbortSignal,
+  ) {
+    return apiRequest<ProductPackageCandidate[]>(
+      `/products/${encodeURIComponent(id)}/package-candidates?${new URLSearchParams({ q })}`,
+      token,
+      { signal },
+    );
+  },
+  /** The whole composition at once; an empty list: the product is no package. */
+  setPackageComponents(
+    token: string,
+    id: string,
+    components: Array<{ variantId: string; quantity: number }>,
+  ) {
+    return apiRequest<ProductDetail>(
+      `/products/${encodeURIComponent(id)}/package-components`,
+      token,
+      { method: "PUT", body: JSON.stringify({ components }) },
+    );
+  },
   setStockTracked(token: string, id: string, stockTracked: boolean) {
     return apiRequest<ProductDetail>(
       `/products/${encodeURIComponent(id)}/stock-tracked`,
