@@ -339,7 +339,17 @@ export interface ProductDetail extends ProductListItem {
   /** A package (`Product.isPackage`): it has no stock of its own, its components move. */
   isPackage: boolean;
   /** What one package is made of, as stored by the OS; empty for a product that is no package, or one whose composition is unknown. */
-  packageComponents: Array<{ sku: string; qty: string }>;
+  packageComponents: Array<{
+    variantId: string;
+    sku: string;
+    name: string;
+    qty: string;
+  }>;
+  /**
+   * Whether the UNAS order import runs. Only the detail endpoint sets it: the import computes an order's stock from the
+   * composition of the day, so the editor warns while it is on.
+   */
+  unasOrderImportEnabled?: boolean;
   /**
    * Ki van-e zárva a webshopból (`Product.webshopExcluded`, kártya 94f8e5d0 S1): igaz = csak bolti termék, a vetítés kihagyja. Opcionális: egy régebbi szerver nem küldi, a hiányzó
    * kizártat jelent.
@@ -377,6 +387,13 @@ export interface ProductDetail extends ProductListItem {
    * passes no image: the safe direction.
    */
   descriptionImageHosts?: string[];
+}
+
+/** A variant that may become a component of a package (card 808dbbbe). */
+export interface ProductPackageCandidate {
+  variantId: string;
+  sku: string;
+  name: string;
 }
 
 export interface CatalogOption {

@@ -53,7 +53,9 @@ import {
   StockRuleConflict,
   WebshopRuleConflict,
   VariantSaleConflict,
+  PackageRuleConflict,
 } from "./product.repository.js";
+import { unasImportState } from "../imports/unas/unas-import-switch.js";
 import { WebshopSlugService } from "./slug/webshop-slug.service.js";
 
 /**
@@ -693,13 +695,46 @@ export class ProductService {
     return updated;
   }
 
-  /** The detail, with the image hosts its description editor may use. */
+  /** The detail, with what only the detail page needs to know about the environment. */
   async getProduct(id: string) {
     const product = await this.requireProduct(id);
     return {
       ...product,
       descriptionImageHosts: richTextImageHosts(this.environment),
+      unasOrderImportEnabled:
+        this.environment.UNAS_ORDER_SYNC_ENABLED === "true" &&
+        unasImportState(this.environment) === "on",
     };
+  }
+
+  /**
+   * THE COMPOSITION OF A PACKAGE (card 808dbbbe): only for an Acropora-mastered product; a UNAS-mastered one gets its
+   * composition from the UNAS sync, which would overwrite what is saved here.
+   */
+  async setPackageComponents(
+    id: string,
+    components: readonly { variantId: string; quantity: number }[],
+    actorUserId?: string,
+  ) {
+    const product = await this.requireProduct(id);
+    this.assertLocallyManaged(product);
+    if (
+      new Set(components.map((row) => row.variantId)).size !== components.length
+    )
+      throw new BadRequestException({
+        code: "PRODUCT_PACKAGE_DUPLICATE",
+        message: "Ugyanaz az összetevő kétszer szerepel a listában.",
+      });
+    const updated = await this.products
+      .setPackageComponents(id, components, actorUserId)
+      .catch(packageRuleToHttp);
+    if (!updated) throw new NotFoundException("A termék nem található.");
+    return updated;
+  }
+
+  async packageCandidates(id: string, query: string) {
+    await this.requireProduct(id);
+    return this.products.packageCandidates(id, query);
   }
 
   listProducts(query: ProductListQueryDto) {
@@ -754,6 +789,15 @@ function variantNotFound() {
   return new NotFoundException({
     code: "PRODUCT_VARIANT_NOT_FOUND",
     message: "A változat nem ehhez a termékhez tartozik.",
+  });
+}
+
+/** A rule that refuses a composition is a 409 with the sentence of the rule. */
+function packageRuleToHttp(error: unknown): never {
+  if (!(error instanceof PackageRuleConflict)) throw error;
+  throw new ConflictException({
+    code: `PRODUCT_PACKAGE_${error.code}`,
+    message: error.detail,
   });
 }
 

@@ -29,6 +29,7 @@ import { ProductListQueryDto } from "./dto/product-list-query.dto.js";
 import { SetProductStockTrackedDto } from "./dto/set-product-stock-tracked.dto.js";
 import { SetProductWebshopExcludedDto } from "./dto/set-product-webshop-excluded.dto.js";
 import { SetProductOrderLimitsDto } from "./dto/set-product-order-limits.dto.js";
+import { SetProductPackageComponentsDto } from "./dto/set-product-package-components.dto.js";
 import { SetProductWebshopHiddenDto } from "./dto/set-product-webshop-hidden.dto.js";
 import { SetVariantPriceDto } from "./dto/set-variant-price.dto.js";
 import { SetVariantUnitDto } from "./dto/set-variant-unit.dto.js";
@@ -59,6 +60,27 @@ export class ProductController {
   @RequirePermissions(PERMISSIONS.PRODUCTS_VIEW)
   getProduct(@Param("id") id: string) {
     return this.products.getProduct(id);
+  }
+
+  /** The variants that can be picked as components of this product's package (card 808dbbbe). */
+  @Get(":id/package-candidates")
+  @RequirePermissions(PERMISSIONS.PRODUCTS_MANAGE)
+  packageCandidates(
+    @Param("id") id: string,
+    @Query("q") q: string | undefined,
+  ) {
+    return this.products.packageCandidates(id, q ?? "");
+  }
+
+  /** The whole composition of the package at once; an empty list: no package. Acropora-mastered products only. */
+  @Put(":id/package-components")
+  @RequirePermissions(PERMISSIONS.PRODUCTS_MANAGE)
+  setPackageComponents(
+    @Param("id") id: string,
+    @Body() input: SetProductPackageComponentsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.products.setPackageComponents(id, input.components, user.id);
   }
 
   @Post()

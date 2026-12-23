@@ -416,6 +416,11 @@ function createDatabase({
         return stockFacts.movementLines;
       },
     },
+    productPackageComponent: {
+      count: async () => 0,
+      deleteMany: async () => ({ count: 0 }),
+      createMany: async () => ({ count: 0 }),
+    },
     salesOrderLine: {
       count: async (args: unknown) => {
         calls.push({ operation: "posSaleCount", args });
@@ -530,6 +535,8 @@ function createDatabase({
         return foundImage;
       },
     },
+    // the package editor's candidate search (card 808dbbbe)
+    productVariant: { findMany: async () => [] },
     // a82ed229, 2d: the list's UNAS difference filter
     productShippingProfile: {
       findMany: async (args) => {

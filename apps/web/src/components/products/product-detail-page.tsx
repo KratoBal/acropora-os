@@ -50,6 +50,7 @@ import { BarcodeEditor } from "./barcode-editor";
 import { unasStatusWithCode } from "@/lib/integrations/unas-status";
 import { VariantPriceEditor } from "./variant-price-editor";
 import { ProductStockCorrectionCard } from "./product-stock-correction-card";
+import { ProductPackageCard } from "./product-package-card";
 import { ProductStockTrackingCard } from "./product-stock-tracking-card";
 import { ProductStoreCategoriesCard } from "./product-store-categories-card";
 import { ProductWebshopCard } from "./product-webshop-card";
@@ -663,6 +664,8 @@ export function ProductDetailPage({ productId }: { productId: string }) {
   const [product, setProduct] = useState<ProductDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [requestVersion, setRequestVersion] = useState(0);
+  // only the detail load tells it; the cards' saves answer without it
+  const [unasOrderImportOn, setUnasOrderImportOn] = useState(false);
   const canView = Boolean(
     session && hasPermission(session.user, PERMISSIONS.PRODUCTS_VIEW),
   );
@@ -716,7 +719,9 @@ export function ProductDetailPage({ productId }: { productId: string }) {
     void productApi
       .detail(token, productId)
       .then((response) => {
-        if (active) setProduct(response);
+        if (!active) return;
+        setProduct(response);
+        setUnasOrderImportOn(response.unasOrderImportEnabled === true);
       })
       .catch((cause: unknown) => {
         if (active)
@@ -1058,7 +1063,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
           {dateTime(product.unasMirror.reportedStockSyncedAt)}
         </PilotDataItem>
       </PilotDataGrid>
-      {product.isPackage ? (
+      {product.isPackage && !mirrorFrozen ? (
         <div className="mt-5 rounded-lg bg-pilot-amber-50 p-4 ring-1 ring-pilot-amber-100">
           <p className="text-xs font-semibold uppercase tracking-[0.05em] text-pilot-amber-700">
             Csomag összetevői
@@ -1317,6 +1322,20 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                   canTransfer={canTransferAuthority}
                   onTransferred={setProduct}
                 />
+                {/*
+                  A CSOMAG ÖSSZETÉTELE (kártya 808dbbbe): minden Acropora-gazdájú terméken, az átvetteken is; a UNAS-gazdájúét a szinkron írja.
+                */}
+                {product.catalogAuthority === "ACROPORA" &&
+                (canManage || product.isPackage) ? (
+                  <ProductPackageCard
+                    key={product.id}
+                    token={token}
+                    product={product}
+                    canManage={canManage}
+                    unasOrderImportOn={unasOrderImportOn}
+                    onChanged={setProduct}
+                  />
+                ) : null}
                 {/*
                   A KÉSZLETKEZELÉS (kártya 94f8e5d0, acrobot 71040): csak az OS-ben felvett terméken; a UNAS- és az átvett termékre nem nyitjuk.
                 */}

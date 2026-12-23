@@ -200,7 +200,27 @@ describe("ProductService", () => {
       catalogAuthority: "ACROPORA",
       // the same list the save cleans with; a malformed entry is dropped
       descriptionImageHosts: ["static.acropora.hu"],
+      unasOrderImportEnabled: false,
     });
+  });
+
+  // the package editor warns while the import runs, so the flag must follow both switches
+  it("says whether the UNAS order import runs", async () => {
+    for (const [environment, expected] of [
+      [{ UNAS_ORDER_SYNC_ENABLED: "true" }, true],
+      [{ UNAS_ORDER_SYNC_ENABLED: "true", UNAS_IMPORT: "off" }, false],
+      [{}, false],
+    ] as const) {
+      const { repository } = repositoryWith({
+        id: "product-1",
+        catalogAuthority: "ACROPORA",
+      });
+      const detail = await new ProductService(
+        repository,
+        environment,
+      ).getProduct("product-1");
+      assert.equal(detail.unasOrderImportEnabled, expected);
+    }
   });
 
   it("throws for a missing product", async () => {

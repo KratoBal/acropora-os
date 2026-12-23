@@ -274,8 +274,8 @@ const packageDetail: ProductDetail = {
   stockOnHand: null,
   isPackage: true,
   packageComponents: [
-    { sku: "COMP-A", qty: "2" },
-    { sku: "COMP-B", qty: "0.5" },
+    { variantId: "variant-a", sku: "COMP-A", name: "A összetevő", qty: "2" },
+    { variantId: "variant-b", sku: "COMP-B", name: "B összetevő", qty: "0.5" },
   ],
 };
 

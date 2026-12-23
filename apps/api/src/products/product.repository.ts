@@ -7,6 +7,7 @@ import type {
   ProductDetail,
   ProductListResponse,
   ShippingFilterValue,
+  ProductPackageCandidate,
 } from "@acropora/types";
 
 import {
@@ -14,6 +15,10 @@ import {
   type ShopCategoryCandidate,
 } from "./sellable-without-shop-category.js";
 import { everyWordIn, searchWords } from "../common/search-words.js";
+import {
+  packageCompositionVerdict,
+  type PackageRuleCode,
+} from "./package-composition-rules.js";
 import { writeSearchDocument } from "../integrations/ai-product-search/ai-product-search.writer.js";
 import {
   takeoverPriceLog,
@@ -116,7 +121,14 @@ const productInclude = {
     orderBy: { position: "asc" },
     select: {
       quantity: true,
-      componentVariant: { select: { sku: true } },
+      componentVariant: {
+        select: {
+          id: true,
+          sku: true,
+          name: true,
+          product: { select: { name: true } },
+        },
+      },
     },
   },
   datasheet: {
@@ -388,6 +400,12 @@ interface ProductTransaction {
   stockMovementLine: {
     count(args: unknown): Promise<number>;
   };
+  /** A csomag összetétele (kártya 808dbbbe). */
+  productPackageComponent: {
+    count(args: unknown): Promise<number>;
+    deleteMany(args: unknown): Promise<{ count: number }>;
+    createMany(args: unknown): Promise<{ count: number }>;
+  };
   salesOrderLine: {
     count(args: unknown): Promise<number>;
   };
@@ -420,6 +438,10 @@ interface ProductTransaction {
 }
 
 export interface ProductDatabase {
+  /** the variants a package may be made of (card 808dbbbe) */
+  productVariant: {
+    findMany(args: unknown): Promise<unknown[]>;
+  };
   /** The store tree's shape and activity, for the list filter of products without a shop category. */
   storeCategory: {
     findMany(
@@ -465,6 +487,18 @@ export interface ProductDatabase {
 }
 
 export const PRODUCT_DATABASE = Symbol("PRODUCT_DATABASE");
+
+/** A composition that may not be stored; the message is the sentence for the page. */
+export class PackageRuleConflict extends Error {
+  constructor(
+    readonly code: PackageRuleCode,
+    readonly detail: string,
+  ) {
+    super(code);
+  }
+}
+
+const PACKAGE_CANDIDATE_LIMIT = 20;
 
 /** A változat ár-képe írás előtt: a saját ár és a saját akció (T4.1-D3). */
 export interface VariantPriceBefore {
@@ -1351,6 +1385,200 @@ export class ProductRepository extends Repository {
         { isolationLevel: "Serializable" },
       ),
     );
+  }
+
+  /**
+   * THE COMPOSITION OF A PACKAGE, REPLACED AS ONE LIST (card 808dbbbe); an empty list means the product is no package.
+   * Serializable, so two saves cannot nest two packages into each other. The product row moves (`updatedAt`): that is what
+   * sends the new composition and the new number to the shop. An unchanged list writes nothing. `null`: no such product.
+   */
+  setPackageComponents(
+    productId: string,
+    components: readonly { variantId: string; quantity: number }[],
+    actorUserId?: string,
+    now: Date = new Date(),
+  ): Promise<ProductDetail | null> {
+    return retryOnSerializationConflict(() =>
+      this.productDatabase.$transaction(
+        async (transaction) => {
+          const current = (await transaction.product.findUnique({
+            where: { id: productId },
+            select: {
+              isPackage: true,
+              packageComponents: {
+                orderBy: { position: "asc" },
+                select: { componentVariantId: true, quantity: true },
+              },
+            },
+          })) as unknown as {
+            isPackage: boolean;
+            packageComponents: {
+              componentVariantId: string;
+              quantity: Prisma.Decimal;
+            }[];
+          } | null;
+          if (!current) return null;
+          const from = current.packageComponents.map((row) => ({
+            variantId: row.componentVariantId,
+            quantity: Number(row.quantity),
+          }));
+          const to = components.map(({ variantId, quantity }) => ({
+            variantId,
+            quantity,
+          }));
+          const isPackage = to.length > 0;
+          const unchanged =
+            current.isPackage === isPackage &&
+            from.length === to.length &&
+            from.every(
+              (row, index) =>
+                row.variantId === to[index]!.variantId &&
+                row.quantity === to[index]!.quantity,
+            );
+          if (!unchanged) {
+            if (isPackage)
+              await this.assertPackageAllowed(
+                transaction,
+                productId,
+                current.isPackage,
+                to.map((row) => row.variantId),
+              );
+            await transaction.productPackageComponent.deleteMany({
+              where: { packageProductId: productId },
+            });
+            if (isPackage)
+              await transaction.productPackageComponent.createMany({
+                data: to.map((row, position) => ({
+                  packageProductId: productId,
+                  componentVariantId: row.variantId,
+                  quantity: row.quantity,
+                  position,
+                })),
+              });
+            await transaction.product.update({
+              where: { id: productId },
+              data: { isPackage, updatedAt: now },
+            });
+            await transaction.domainEvent.create({
+              data: {
+                id: randomUUID(),
+                eventType: "product.package-components.set",
+                aggregateType: "Product",
+                aggregateId: productId,
+                actorUserId,
+                occurredAt: now,
+                schemaVersion: 1,
+                payload: {
+                  from: { isPackage: current.isPackage, components: from },
+                  to: { isPackage, components: to },
+                } satisfies Prisma.JsonObject,
+              },
+            });
+          }
+          const product = await transaction.product.findUnique({
+            where: { id: productId },
+            include: productInclude,
+          });
+          if (!product) throw new Error("A termék nem található.");
+          return toProductDetail(product);
+        },
+        { isolationLevel: "Serializable" },
+      ),
+    );
+  }
+
+  private async assertPackageAllowed(
+    transaction: ProductTransaction,
+    productId: string,
+    isPackage: boolean,
+    variantIds: string[],
+  ): Promise<void> {
+    const [nonZero, usedInPackages, components] = await Promise.all([
+      transaction.stockItem.findFirst({
+        where: {
+          variant: { productId },
+          OR: [{ onHand: { not: 0 } }, { reserved: { not: 0 } }],
+        },
+        select: { id: true },
+      }),
+      transaction.productPackageComponent.count({
+        where: { componentVariant: { productId } },
+      }),
+      transaction.productVariant.findMany({
+        where: { id: { in: variantIds } },
+        select: {
+          id: true,
+          sku: true,
+          isActive: true,
+          productId: true,
+          product: { select: { isPackage: true } },
+        },
+      }) as unknown as Promise<
+        {
+          id: string;
+          sku: string;
+          isActive: boolean;
+          productId: string;
+          product: { isPackage: boolean };
+        }[]
+      >,
+    ]);
+    const verdict = packageCompositionVerdict(
+      {
+        productId,
+        isPackage,
+        hasNonZeroStock: nonZero !== null,
+        usedInPackages,
+        components: components.map((row) => ({
+          variantId: row.id,
+          productId: row.productId,
+          sku: row.sku,
+          isActive: row.isActive,
+          productIsPackage: row.product.isPackage,
+        })),
+      },
+      variantIds,
+    );
+    if (!verdict.allowed)
+      throw new PackageRuleConflict(verdict.code, verdict.message);
+  }
+
+  /** The variants that may become components of this product: active, of another product that is no package. */
+  async packageCandidates(
+    productId: string,
+    query: string,
+  ): Promise<ProductPackageCandidate[]> {
+    const words = searchWords(query);
+    if (words.length === 0) return [];
+    const rows = (await this.productDatabase.productVariant.findMany({
+      where: {
+        isActive: true,
+        product: { isActive: true, isPackage: false, id: { not: productId } },
+        AND: everyWordIn<Prisma.ProductVariantWhereInput>(words, (word) => [
+          { sku: { contains: word, mode: "insensitive" } },
+          { product: { name: { contains: word, mode: "insensitive" } } },
+          { barcodes: { some: { code: { contains: word } } } },
+        ]),
+      },
+      select: {
+        id: true,
+        sku: true,
+        name: true,
+        product: { select: { name: true } },
+      },
+      orderBy: { sku: "asc" },
+      take: PACKAGE_CANDIDATE_LIMIT,
+    })) as {
+      id: string;
+      sku: string;
+      name: string | null;
+      product: { name: string };
+    }[];
+    return rows.map((row) => ({
+      variantId: row.id,
+      sku: row.sku,
+      name: row.name ?? row.product.name,
+    }));
   }
 
   /** A helyi termék változatának mértékegysége (kártya 94f8e5d0, acrobot 71040); `null`, ha a változat nem a termékéé. A szabály: `unitChangeVerdict`. */

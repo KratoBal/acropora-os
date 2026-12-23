@@ -32,7 +32,14 @@ export type ProductWithRelations = Prisma.ProductGetPayload<{
     packageComponents: {
       select: {
         quantity: true;
-        componentVariant: { select: { sku: true } };
+        componentVariant: {
+          select: {
+            id: true;
+            sku: true;
+            name: true;
+            product: { select: { name: true } };
+          };
+        };
       };
     };
     datasheet: {
@@ -171,7 +178,9 @@ export function toProductDetail(
     stockTracked: product.stockTracked,
     isPackage: product.isPackage,
     packageComponents: product.packageComponents.map((row) => ({
+      variantId: row.componentVariant.id,
       sku: row.componentVariant.sku,
+      name: row.componentVariant.name ?? row.componentVariant.product.name,
       qty: row.quantity.toString(),
     })),
     webshopExcluded: product.webshopExcluded,
