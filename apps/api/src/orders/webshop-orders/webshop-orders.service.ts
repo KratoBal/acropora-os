@@ -1,3 +1,11 @@
+import {
+  webshopStockSettleEnabled,
+  webshopStockSettleSince,
+} from "../../billing/webshop-stock-settle.js";
+import {
+  goodsOf,
+  siteStornoStockWarning,
+} from "./webshop-order-invoice.rules.js";
 import { withStockFlags } from "./webshop-order-stock.rules.js";
 import {
   BadRequestException,
@@ -92,6 +100,16 @@ export function webshopErrorMessage(body: string): string | null {
 export const OVERVIEW_PAGE_SIZE = 100;
 export const OVERVIEW_MAX_PAGES = 10;
 
+const PENDING_SENTENCE = {
+  settle:
+    "A számla kész, a készlet könyvelése vagy a bolti elszámolás elmaradt; a rendszer újra megpróbálja.",
+  restore:
+    "A sztornó kész, a készlet visszaállítása elmaradt; a rendszer újra megpróbálja.",
+} as const;
+
+/** How long the attention list carries a settlement that left a reservation in the shop. */
+const UNPLACED_ATTENTION_DAYS = 30;
+
 /**
  * A WEBSHOP RENDELÉSLISTÁJA AZ OS-BEN. A rendelés a webshopé: minden kérés
  * onnan olvas (`GET /admin/order-overview`), és itt szűr, rendez és lapoz.
@@ -124,6 +142,7 @@ export class WebshopOrdersService {
    * naplósor — ez NEM azt jelenti, hogy nincs teendő.
    */
   async attention(): Promise<WebshopOrderAttentionResponse> {
+    const stock = await this.stockAttention();
     try {
       const client = await this.client();
       const body = await client.orderAttention();
@@ -137,7 +156,11 @@ export class WebshopOrdersService {
           retryStopped: item.retry_stopped ?? null,
         }),
       );
-      return { available: true, count: items.length, items };
+      return {
+        available: true,
+        count: items.length + stock.length,
+        items: [...stock, ...items],
+      };
     } catch (error) {
       this.logger.warn(
         `A figyelmet kérő rendelések nem olvashatók a webshopból: ${
@@ -151,9 +174,60 @@ export class WebshopOrdersService {
           error instanceof MedusaAdminHttpError && error.status === 404
             ? "not_found"
             : "error",
-        count: 0,
-        items: [],
+        count: stock.length,
+        items: stock,
       };
+    }
+  }
+
+  /** The OS's own entries: an invoice whose stock did not get booked, settled or restored (card 24a40d20). */
+  private async stockAttention(
+    now = new Date(),
+  ): Promise<WebshopOrderAttentionItem[]> {
+    const since = webshopStockSettleSince();
+    if (!since) return [];
+    try {
+      const pending = await this.repository.pendingInvoiceStock({
+        since,
+        limit: 50,
+      });
+      const recent = new Date(
+        now.getTime() - UNPLACED_ATTENTION_DAYS * 86_400_000,
+      );
+      const unplaced = await this.repository.unplacedInvoiceStock({
+        since: recent > since ? recent : since,
+      });
+      const item = (
+        kind: WebshopOrderAttentionItem["kind"],
+        orderId: string,
+        at: Date,
+      ): WebshopOrderAttentionItem => ({
+        kind,
+        orderId,
+        displayId: null,
+        since: at.toISOString(),
+        waiting: Math.floor((now.getTime() - at.getTime()) / 60_000),
+        retryStopped: null,
+      });
+      return [
+        ...pending.map((invoice) =>
+          item(
+            invoice.missing === "settle"
+              ? "invoice_stock_missing"
+              : "storno_stock_missing",
+            invoice.orderId,
+            invoice.since,
+          ),
+        ),
+        ...unplaced.map((invoice) =>
+          item("invoice_stock_unplaced", invoice.orderId, invoice.at),
+        ),
+      ];
+    } catch (error) {
+      this.logger.warn(
+        `stock attention unreadable: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return [];
     }
   }
 
@@ -275,6 +349,7 @@ export class WebshopOrdersService {
       externals,
       advanceInvoices,
       finalInvoices,
+      cancelledInvoices,
     ] = await Promise.all([
       this.repository.settlingInvoices([id]),
       this.parcels.activeParcelsFor([id]),
@@ -306,7 +381,9 @@ export class WebshopOrdersService {
       this.repository.externalInvoices([id]),
       this.repository.invoices([id], "ADVANCE_INVOICE"),
       this.repository.invoices([id], "FINAL_INVOICE"),
+      this.repository.cancelledInvoices([id]),
     ]);
+    const cancelled = cancelledInvoices.get(id) ?? null;
     /*
       A VEVŐ JELZÉSEI (a lista „korábbi sikertelen” és „másik nyitott”
       jelzése) csak a webshop áttekintésében állnak. Vendégnél és első
@@ -351,6 +428,9 @@ export class WebshopOrdersService {
       deliveryNote: deliveryNotes.get(id) ?? null,
       advanceInvoice: advanceInvoices.get(id) ?? null,
       finalInvoice: finalInvoices.get(id) ?? null,
+      cancelledInvoice: cancelled
+        ? { id: cancelled.id, number: cancelled.number }
+        : null,
       proforma,
       transferReceipt,
       balanceReceipt: balances.get(id) ?? null,
@@ -391,10 +471,83 @@ export class WebshopOrdersService {
         );
         return new Map<string, number>();
       });
+    const stockWarnings = await this.invoiceStockWarnings(
+      order,
+      [invoices.get(id), finalInvoices.get(id)],
+      cancelled,
+    );
     return {
       ...detail,
       lines: withStockFlags(detail.lines, detail.status.code, stock),
+      ...(stockWarnings.length ? { stockWarnings } : {}),
     };
+  }
+
+  /** What the invoice will not take from stock, or did not take; only with `WEBSHOP_STOCK_SETTLE` on. */
+  private async invoiceStockWarnings(
+    order: MedusaOrderDetailRow,
+    documents: ({ id: string; status: string } | undefined)[],
+    cancelled: { number: string | null; feedOnly: boolean } | null,
+  ): Promise<string[]> {
+    if (!webshopStockSettleEnabled()) return [];
+    try {
+      const issued = documents.find((row) => row?.status === "ISSUED");
+      const goods = goodsOf(order);
+      const since = webshopStockSettleSince();
+      const site =
+        cancelled?.feedOnly === true
+          ? [siteStornoStockWarning(cancelled.number)]
+          : [];
+      const pending = since
+        ? await this.repository.pendingInvoiceStock({
+            since,
+            orderIds: [order.id],
+            limit: 10,
+          })
+        : [];
+      const unplaced = since
+        ? (
+            await this.repository.unplacedInvoiceStock({
+              since,
+              orderIds: [order.id],
+            })
+          ).map(
+            (invoice) =>
+              `A(z) ${invoice.invoiceNumber ?? "kiállított"} számla ezen tételei nincsenek meg a webshop rendelésén, a webshop foglalása megmaradt: ${invoice.skus.join(", ")}. A webshopban kell rendezni.`,
+          )
+        : [];
+      const owed = [
+        ...site,
+        ...pending.map((invoice) => PENDING_SENTENCE[invoice.missing]),
+        ...unplaced,
+      ];
+      if (!issued)
+        return [
+          ...owed,
+          ...(await this.repository.webshopStockWarnings(goods)),
+        ];
+      if (!since || pending.length) return owed;
+      const unmoved = await this.repository.unmovedInvoiceGoods(
+        issued.id,
+        since,
+      );
+      // a goods item without a SKU never reaches a product, and its line carries no "Cikkszám" comment
+      const withoutSku = (await this.repository.issuedSince(issued.id, since))
+        ? goods.filter((line) => !line.sku).map((line) => line.title)
+        : [];
+      return [
+        ...owed,
+        ...[...unmoved, ...withoutSku].map(
+          (title) =>
+            `„${title}”: ez a tétel a számlával nem került le az OS készletéből.`,
+        ),
+      ];
+    } catch (error) {
+      this.logger.warn(
+        `stock warnings of order ${order.id} unreadable: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return [];
+    }
   }
 
   /**

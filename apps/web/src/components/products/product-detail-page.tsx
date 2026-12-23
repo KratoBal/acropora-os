@@ -944,10 +944,16 @@ export function ProductDetailPage({ productId }: { productId: string }) {
     </PilotSection>
   );
 
+  // after the takeover the import no longer writes the mirror: its prices and stock are the old shop's last ones
+  const mirrorFrozen = product.catalogAuthority === "ACROPORA";
   const mirror = product.unasMirror ? (
     <PilotSection
       title="UNAS terméktükör"
-      subtitle="Product Master adatok · csak olvasható"
+      subtitle={
+        mirrorFrozen
+          ? "A régi bolt utolsó adatai, az átvétel óta nem frissülnek · csak olvasható"
+          : "Product Master adatok · csak olvasható"
+      }
       action={
         <div className="flex flex-wrap items-center justify-end gap-2">
           {product.unasMirror.isPackageProduct ? (
@@ -956,14 +962,18 @@ export function ProductDetailPage({ productId }: { productId: string }) {
           <PilotBadge
             variant={
               product.unasMirror.state === "ACTIVE"
-                ? "success"
+                ? mirrorFrozen
+                  ? "grey"
+                  : "success"
                 : product.unasMirror.state === "MISSING"
                   ? "amber"
                   : "danger"
             }
           >
             {product.unasMirror.state === "ACTIVE"
-              ? "Szinkronban"
+              ? mirrorFrozen
+                ? "Befagyott"
+                : "Szinkronban"
               : product.unasMirror.state === "MISSING"
                 ? "Hiányzik az UNAS-ból"
                 : product.unasMirror.state === "CONFLICT"

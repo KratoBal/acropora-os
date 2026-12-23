@@ -408,10 +408,10 @@ export class PosSaleService {
           `Ismeretlen vagy a pénztárban nem eladható termék: ${variantId}.`,
         );
       }
-      // a készlet nélküli, OS-ben felvett termék eladható (kártya 94f8e5d0): nincs UNAS-szinkron és nincs készletmozgás, az ÁFA-kulcs viszont kell
-      if (!info.syncToUnas && !info.untracked) {
+      // Acropora-gazdájú termék eladható, ha van saját ára és ÁFA-kulcsa (`pos-sellable.ts`); a régi boltba róla nem megy szám (`syncToUnas`)
+      if (info.unsellableReason) {
         throw new BadRequestException(
-          `A helyi Acropora OS-termék POS-értékesítése még nincs engedélyezve: ${info.sku}.`,
+          `A termék a pénztárban nem adható el, ${info.unsellableReason}: ${info.sku}.`,
         );
       }
       if (info.stockComponents.length === 0 && !info.untracked) {

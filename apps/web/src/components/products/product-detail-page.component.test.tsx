@@ -571,6 +571,25 @@ describe("ProductDetailPage mirror ownership", () => {
     }
   });
 
+  // T7a (card 4ab450d7). WHAT TURNS IT RED: a taken-over product's mirror still saying "Szinkronban", or a shop-mastered one saying "Befagyott".
+  it("az átvett termék tükre befagyottnak látszik, a UNAS-gazdájúé szinkronban", async () => {
+    api.detail.mockResolvedValue({ ...detail, catalogAuthority: "ACROPORA" });
+    const taken = render(<ProductDetailPage productId="product-1" />);
+    await screen.findByText("UNAS terméktükör");
+    expect(screen.getByText("Befagyott")).toBeInTheDocument();
+    expect(
+      screen.getByText(/az átvétel óta nem frissülnek/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Szinkronban")).toBeNull();
+    taken.unmount();
+
+    api.detail.mockResolvedValue({ ...detail, catalogAuthority: "UNAS" });
+    render(<ProductDetailPage productId="product-1" />);
+    await screen.findByText("UNAS terméktükör");
+    expect(screen.getByText("Szinkronban")).toBeInTheDocument();
+    expect(screen.queryByText("Befagyott")).toBeNull();
+  });
+
   it("az UNAS terméktükör árai Ft-tal és tizedes kerekítéssel jelennek meg, nem nyers számként", async () => {
     api.detail.mockResolvedValue({
       ...detail,

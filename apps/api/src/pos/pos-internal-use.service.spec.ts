@@ -33,6 +33,7 @@ const variant = (
   vatRate: D(27),
   syncToUnas: true,
   untracked: false,
+  unsellableReason: null,
   stockComponents: [
     {
       variantId: id,
@@ -119,10 +120,10 @@ describe("a belső felhasználás szabályai", () => {
     assert.equal(created[0]!.totalCost?.toString(), "300");
   });
 
-  it("ismeretlen, helyi vagy fel nem oldható csomagtermék nem mehet", async () => {
+  it("ismeretlen, nem készletkezelt vagy fel nem oldható csomagtermék nem mehet", async () => {
     const { service, created } = fake(
       [
-        variant("local", { syncToUnas: false }),
+        variant("local", { syncToUnas: false, untracked: true }),
         variant("pkg", { stockComponents: [] }),
       ],
       {},
@@ -134,6 +135,22 @@ describe("a belső felhasználás szabályai", () => {
         variantId,
       );
     assert.equal(created.length, 0);
+  });
+
+  it("az Acropora-gazdájú készletkezelt termék kivehető, eladási ár nélkül is, a régi boltba küldés nélkül", async () => {
+    const own = variant("own", {
+      syncToUnas: false,
+      unsellableReason: "nincs eladási ára",
+      stockComponents: [
+        { ...variant("own").stockComponents[0]!, syncToUnas: false },
+      ],
+    });
+    const { service, created } = fake([own], { own: 100 });
+    await service.create(
+      { note: "x", lines: [{ variantId: "own", quantity: 1 }] },
+      "u",
+    );
+    assert.equal(created[0]!.lines[0]!.stockComponents[0]!.syncToUnas, false);
   });
 
   it("csomagterméknél az érték az összetevőkből jön; egy hiányzó összetevő-ár ismeretlenné teszi, nem nullává", async () => {

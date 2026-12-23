@@ -35,7 +35,8 @@ import {
   BILLING_SZAMLAZZ_CLIENT,
   ISSUED_PDF,
 } from "./billing-document-issue.service.js";
-import { BillingDocumentStockRepository } from "./billing-document-stock.repository.js";
+import type { InvoiceStockPoster } from "./billing-document-stock.repository.js";
+import { WebshopInvoiceStockService } from "./webshop-invoice-stock.service.js";
 import { BillingDocumentsRepository } from "./billing-documents.repository.js";
 import { toBillingDocumentDetail } from "./billing-documents.service.js";
 import { billingIssueMode } from "./billing-issue.config.js";
@@ -105,7 +106,8 @@ export class BillingIssuingResolutionService {
     private readonly issueRepository: BillingDocumentIssueRepository,
     private readonly credentials: SzamlazzCredentialProvider,
     @Inject(DOCUMENT_STORE) private readonly documentStore: DocumentStore,
-    private readonly stock: BillingDocumentStockRepository,
+    @Inject(WebshopInvoiceStockService)
+    private readonly stock: InvoiceStockPoster,
     @Optional()
     @Inject(BILLING_SZAMLAZZ_CLIENT)
     private readonly client: QueryClient = new HttpSzamlazzAgentClient(),

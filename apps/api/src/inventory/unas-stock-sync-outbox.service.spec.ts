@@ -624,4 +624,19 @@ describe("UnasStockSyncOutboxService.processForUnasOrder", () => {
     assert.equal(setStockCalls.length, 1);
     assert.equal(getAuthCallCount(), 0);
   });
+
+  it("claims nothing on a server that may not write UNAS, and says why (card 8dddea07)", async () => {
+    const { service, calls, setStockCalls } = buildService({
+      claimed: [row({ sourceProcess: "UNAS_ORDER_UPDATE" })],
+    });
+
+    const summary = await service.processForUnasOrder("order-1", "token", {
+      SZAMLAZZ_AGENT_MODE: "stub",
+    });
+
+    assert.equal(summary.claimed, 0);
+    assert.equal(summary.writeBlockedBy, "SZAMLAZZ_AGENT_MODE=stub");
+    assert.equal(calls.claimForUnasOrderArgs.length, 0);
+    assert.equal(setStockCalls.length, 0);
+  });
 });

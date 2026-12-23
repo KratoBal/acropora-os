@@ -37,6 +37,7 @@ function variant(overrides: Partial<TestVariantInfo> = {}): TestVariantInfo {
     currentQty: new Prisma.Decimal("10"),
     syncToUnas: true,
     untracked: false,
+    unsellableReason: null,
     stockComponents: [
       {
         variantId: "variant-1",
@@ -260,8 +261,28 @@ describe("PosSaleService.createSale", () => {
     );
   });
 
-  it("rejects a local Acropora OS product until the POS channel is explicitly enabled", async () => {
-    const { service } = buildService({
+  it("sells a stocked Acropora product and sends nothing about it to the old shop", async () => {
+    const { service, getCapturedCreateSaleParams } = buildService({
+      variants: new Map([
+        [
+          "variant-local",
+          variant({ variantId: "variant-local", syncToUnas: false }),
+        ],
+      ]),
+    });
+    await service.createSale(
+      baseInput({
+        lines: [{ variantId: "variant-local", quantity: 1, unitGross: 127 }],
+      }),
+      "user-1",
+    );
+    const line = getCapturedCreateSaleParams()!.lines[0]!;
+    assert.equal(line.syncToUnas, false);
+    assert.equal(line.stockComponents.length, 1);
+  });
+
+  it("refuses a product that lacks its own price, naming what is missing, whatever price the cart carries", async () => {
+    const { service, getCapturedCreateSaleParams } = buildService({
       variants: new Map([
         [
           "variant-local",
@@ -269,25 +290,21 @@ describe("PosSaleService.createSale", () => {
             variantId: "variant-local",
             sku: "LOCAL-1",
             syncToUnas: false,
+            unsellableReason: "nincs eladási ára",
           }),
         ],
       ]),
     });
-
-    await assert.rejects(() =>
+    await assert.rejects(
       service.createSale(
         baseInput({
-          lines: [
-            {
-              variantId: "variant-local",
-              quantity: 1,
-              unitGross: 127,
-            },
-          ],
+          lines: [{ variantId: "variant-local", quantity: 1, unitGross: 127 }],
         }),
         "user-1",
       ),
+      /nincs eladási ára: LOCAL-1/,
     );
+    assert.equal(getCapturedCreateSaleParams(), undefined);
   });
 
   it("rejects a variant with no configured VAT rate", async () => {

@@ -59,18 +59,25 @@ export interface AiProductSearchHit {
   /**
    * HONNAN JON A PARAMETER-BLOKK, es miert nem eleg, hogy ures.
    *
-   * "unas" -- a tukorbol; ACROPORA-ra atvett terméknel ez befagyott, es epp
-   * ezert nem hasznaljuk. "none" -- nincs forrasunk, amibol epulhetne.
+   * "unas" -- a tukorbol, egeszben. "unas_frozen" -- atvett termek befagyott
+   * tukrebol, CSAK a nem avulo nevek (`LASTING_PARAMETERS`). "none" -- nincs
+   * mibol epitenunk.
    *
-   * A "none" NEM azt jelenti, hogy a termeknek nincsenek parameterei. Azt
-   * jelenti, hogy a sajat oldalon MA NINCS hely, ahol allnanak. Jeloles nelkul
-   * a hivo a rosszabbik allitast hiszi el, es az nem igaz.
+   * A "none" NEM azt jelenti, hogy a termeknek nincsenek parameterei. Jeloles
+   * nelkul a hivo a rosszabbik allitast hiszi el, es az nem igaz.
    */
-  parametersSource: "unas" | "none";
-  variants: Array<{ sku: string; name: string | null }>;
+  parametersSource: "unas" | "unas_frozen" | "none";
+  variants: Array<{
+    sku: string;
+    name: string | null;
+    /** Our own field, only on a product WE own: the frozen parameter of the same meaning is then left out. */
+    manufacturerPartNumber?: string | null;
+  }>;
   /**
-   * Structured, never folded into the text. Null when the snapshot carries
-   * no price at all - which is a different statement from "it is free".
+   * Structured, never folded into the text. Null when we have no price to say
+   * - which is a different statement from "it is free". For a product WE own
+   * the price is ours (`ownPrice` lists when that is null), never the frozen
+   * mirror's.
    *
    * SOURCE AND TIME TRAVEL WITH THE VALUE, and not because it is tidier. The
    * row already carries `lastSyncedAt`, and until now that one field stood for
@@ -79,23 +86,24 @@ export interface AiProductSearchHit {
    * two-minute-old stock would both report the same age, and the reader has no
    * way to tell which number the timestamp belongs to.
    *
-   * `source` is a single value today. It is written out anyway, so that the
-   * day a second price source appears, the shape does not change - only the
-   * value does.
+   * `source` names whose price it is: "acropora" for a product we own, "unas"
+   * for one the shop still does.
    */
   price: {
     net: number | null;
     gross: number | null;
     currency: string | null;
-    source: "unas";
-    /** When this price was last written by the sync. */
+    source: "acropora" | "unas";
+    /** "unas": when the sync last wrote it. "acropora": the moment of the answer, read from our live table. */
     at: string | null;
   } | null;
   /**
    * Which number this is matters as much as the number itself, so the source
    * travels with it. The POS already answers "which one counts" in a fixed
-   * order - our own stock first, then what UNAS reported - and this
-   * projection follows that order rather than inventing a second one.
+   * order - our own stock first, then what UNAS reported. Here the OWNER
+   * decides: our own stock (`ownStock`) for a product we own, UNAS's number
+   * for the rest. Null means "we do not know", never "none left"; our own
+   * zero is said only for variants a stocktake has counted.
    */
   stock: {
     quantity: number | null;
@@ -108,7 +116,11 @@ export interface AiProductSearchHit {
      */
     at: string | null;
   } | null;
-  /** When this product was last written by the sync. */
+  /**
+   * When this product was last written by the sync. This and the two mirror
+   * fields below are null for a product WE own: its mirror is frozen, and an
+   * old sync date or a MISSING would say something about it that is not true.
+   */
   lastSyncedAt: string | null;
   /** ACTIVE, MISSING or CONFLICT - see `missingSince`. */
   mirrorState: string | null;
@@ -161,7 +173,7 @@ export interface AiProductSearchResult {
   totalMatched: number;
   /**
    * The oldest `lastSyncedAt` among the hits. One number that answers "how
-   * stale can this answer be at worst".
+   * stale can this answer be at worst". Null when every hit is ours.
    */
   oldestSyncedAt: string | null;
   /** The shape version of this projection. */
