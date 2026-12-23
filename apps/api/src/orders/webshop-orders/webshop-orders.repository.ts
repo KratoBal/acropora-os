@@ -799,7 +799,7 @@ export class WebshopOrdersRepository {
         product: {
           select: {
             stockTracked: true,
-            unasSnapshot: { select: { isPackageProduct: true } },
+            isPackage: true,
           },
         },
       },
@@ -807,7 +807,7 @@ export class WebshopOrdersRepository {
     const result = new Map<string, number>();
     for (const variant of variants) {
       if (!variant.product.stockTracked) continue;
-      if (variant.product.unasSnapshot?.isPackageProduct) continue;
+      if (variant.product.isPackage) continue;
       if (!variant.stockItems.length) continue;
       result.set(
         variant.sku,

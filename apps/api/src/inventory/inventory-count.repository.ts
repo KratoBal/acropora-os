@@ -112,7 +112,7 @@ export interface InventoryCountApplyTransaction extends InventoryMovementDatabas
           unit: string;
           product: {
             catalogAuthority: "UNAS" | "ACROPORA" | null;
-            unasSnapshot: { isPackageProduct: boolean } | null;
+            isPackage: boolean;
           };
         };
       }>
@@ -312,10 +312,11 @@ export class InventoryCountRepository extends Repository {
           isActive: true,
           // a nem készletkezelt termék (vízmérés, ozmózisvíz) nem kerül a leltárba: nincs mit megszámolni
           stockTracked: true,
+          // csomag a gazdától függetlenül kimarad; pillanatkép nélkül csak az OS saját terméke fér be
+          isPackage: false,
           OR: [
-            // csomag a gazdától függetlenül kimarad; pillanatkép nélkül csak az OS saját terméke fér be
             { catalogAuthority: "ACROPORA", unasSnapshot: { is: null } },
-            { unasSnapshot: { isPackageProduct: false } },
+            { unasSnapshot: { isNot: null } },
           ],
         },
       },
@@ -419,7 +420,7 @@ export class InventoryCountRepository extends Repository {
       expectedQty: Prisma.Decimal;
       countedQty: Prisma.Decimal | null;
       variant: {
-        product: { unasSnapshot: { isPackageProduct: boolean } | null };
+        product: { isPackage: boolean };
       };
     }>({
       where: { inventoryCountId: id, countedQty: 0 },
@@ -430,7 +431,7 @@ export class InventoryCountRepository extends Repository {
         variant: {
           select: {
             product: {
-              select: { unasSnapshot: { select: { isPackageProduct: true } } },
+              select: { isPackage: true },
             },
           },
         },
@@ -450,7 +451,7 @@ export class InventoryCountRepository extends Repository {
     );
     return lines.filter(
       (line) =>
-        !line.variant.product.unasSnapshot?.isPackageProduct &&
+        !line.variant.product.isPackage &&
         isZeroedByClose(
           line.countedQty,
           onHandByVariant.get(line.variantId) ?? line.expectedQty,
@@ -745,9 +746,7 @@ export class InventoryCountRepository extends Repository {
                         product: {
                           select: {
                             catalogAuthority: true,
-                            unasSnapshot: {
-                              select: { isPackageProduct: true },
-                            },
+                            isPackage: true,
                           },
                         },
                       },
@@ -755,8 +754,7 @@ export class InventoryCountRepository extends Repository {
                   },
                 });
                 const inventoryLines = lines.filter(
-                  (line) =>
-                    !line.variant.product.unasSnapshot?.isPackageProduct,
+                  (line) => !line.variant.product.isPackage,
                 );
 
                 /*
@@ -849,7 +847,7 @@ export class InventoryCountRepository extends Repository {
                       syncToUnas:
                         !newShopOnly &&
                         isUnasMasteredVariant(line.variant) &&
-                        !line.variant.product.unasSnapshot?.isPackageProduct,
+                        !line.variant.product.isPackage,
                     })),
                   });
                   // Should be rare (the service layer already guards against

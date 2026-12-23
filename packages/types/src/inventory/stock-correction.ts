@@ -23,9 +23,8 @@ export interface StockCorrectionVariantView {
 export interface StockCorrectionComponentView {
   sku: string;
   qty: string;
-  /** `null` when no variant carries this SKU. */
-  productId: string | null;
-  name: string | null;
+  productId: string;
+  name: string;
 }
 
 export interface StockCorrectionHistoryRow {
@@ -42,7 +41,9 @@ export interface StockCorrectionHistoryRow {
 export interface StockCorrectionView {
   productId: string;
   variants: StockCorrectionVariantView[];
-  /** Filled for a package product only: its stock is these products'. */
+  /** A package has no stock of its own. */
+  isPackage: boolean;
+  /** Filled for a package product only: its stock is these products'. Empty when the package's composition is not stored. */
   packageComponents: StockCorrectionComponentView[];
   /** The latest hand corrections of the product's variants, newest first. */
   history: StockCorrectionHistoryRow[];

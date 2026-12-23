@@ -33,9 +33,9 @@ import { sumOrderBookedOut } from "../../common/stock-ledger.util.js";
 import { retryOnSerializationConflict } from "../../common/transaction-retry.util.js";
 import {
   resolvePackageStock,
-  withPackageFacts,
+  type PackageComponentVariant,
+  type StoredPackageComponent,
 } from "../../common/package-stock.js";
-import { parseUnasPackageComponents } from "../../common/unas-package-product.util.js";
 import { unasVariantKey } from "../../common/unas-variant.util.js";
 import {
   ensureMainWarehouse,
@@ -356,6 +356,13 @@ async function lockUnasOrder(
   await database.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
 }
 
+/** A package component's variant, as the order line reads it. */
+interface OrderComponentVariant extends PackageComponentVariant {
+  id: string;
+  sku: string;
+  unit: string;
+}
+
 interface OrderStockMovementWithLines {
   type: string;
   lines: Array<{ variantId: string; quantity: Prisma.Decimal }>;
@@ -380,10 +387,8 @@ export interface UnasOrderSyncTransaction
       unit: string;
       product: {
         catalogAuthority: "UNAS" | "ACROPORA" | null;
-        unasSnapshot: {
-          isPackageProduct: boolean;
-          packageComponents: Prisma.JsonValue;
-        } | null;
+        isPackage: boolean;
+        packageComponents: StoredPackageComponent<OrderComponentVariant>[];
       };
     } | null>;
     findMany(args: unknown): Promise<
@@ -393,7 +398,7 @@ export interface UnasOrderSyncTransaction
         unit: string;
         product: {
           catalogAuthority: "UNAS" | "ACROPORA" | null;
-          unasSnapshot: { isPackageProduct: boolean } | null;
+          isPackage: boolean;
         };
       }>
     >;
@@ -458,7 +463,6 @@ export interface UnasOrderSyncDatabase {
         unasSnapshot: {
           reportedStock: Prisma.Decimal | null;
           reportedStockSyncedAt: Date | null;
-          isPackageProduct: boolean;
         } | null;
         variants: Array<{
           id: string;
@@ -633,8 +637,28 @@ async function buildLineInputs(
         product: {
           select: {
             catalogAuthority: true,
-            unasSnapshot: {
-              select: { isPackageProduct: true, packageComponents: true },
+            isPackage: true,
+            packageComponents: {
+              orderBy: { position: "asc" },
+              select: {
+                quantity: true,
+                componentVariant: {
+                  select: {
+                    id: true,
+                    sku: true,
+                    unit: true,
+                    isActive: true,
+                    product: {
+                      select: {
+                        catalogAuthority: true,
+                        stockTracked: true,
+                        type: true,
+                        isPackage: true,
+                      },
+                    },
+                  },
+                },
+              },
             },
           },
         },
@@ -660,47 +684,9 @@ async function buildLineInputs(
       continue;
     }
 
-    const packageComponents = variant.product.unasSnapshot?.isPackageProduct
-      ? parseUnasPackageComponents(
-          variant.product.unasSnapshot.packageComponents,
-        )
-      : [];
     let stockTargets: LineInput["stockTargets"];
-    if (variant.product.unasSnapshot?.isPackageProduct) {
-      const componentVariants =
-        packageComponents.length > 0
-          ? await transaction.productVariant.findMany({
-              where: {
-                sku: {
-                  in: packageComponents.map((component) => component.sku),
-                },
-                isActive: true,
-              },
-              select: {
-                id: true,
-                sku: true,
-                unit: true,
-                product: {
-                  select: {
-                    catalogAuthority: true,
-                    stockTracked: true,
-                    type: true,
-                    unasSnapshot: { select: { isPackageProduct: true } },
-                  },
-                },
-              },
-            })
-          : [];
-      const componentBySku = new Map(
-        componentVariants.map((component) => [
-          component.sku,
-          withPackageFacts(component),
-        ]),
-      );
-      const bundle = resolvePackageStock(
-        variant.product.unasSnapshot.packageComponents,
-        componentBySku,
-      );
+    if (variant.product.isPackage) {
+      const bundle = resolvePackageStock(variant.product.packageComponents);
       stockTargets =
         bundle.kind === "resolved"
           ? bundle.parts.map((part) => ({
@@ -1776,7 +1762,7 @@ export class UnasOrderSyncRepository extends Repository {
               product: {
                 select: {
                   catalogAuthority: true,
-                  unasSnapshot: { select: { isPackageProduct: true } },
+                  isPackage: true,
                 },
               },
             },
@@ -1789,8 +1775,7 @@ export class UnasOrderSyncRepository extends Repository {
           sku: variant.sku,
           unit: variant.unit,
           syncToUnas:
-            isUnasMasteredVariant(variant) &&
-            !variant.product.unasSnapshot?.isPackageProduct,
+            isUnasMasteredVariant(variant) && !variant.product.isPackage,
         },
       ]),
     );
@@ -2069,10 +2054,8 @@ export class UnasOrderSyncRepository extends Repository {
         // a taken-over product's UNAS number is frozen (no stock goes there any more): comparing it would report every
         // sale and receipt as a mismatch. `null` is listed because `not: "ACROPORA"` would drop it.
         OR: [{ catalogAuthority: null }, { catalogAuthority: "UNAS" }],
-        unasSnapshot: {
-          reportedStock: { not: null },
-          isPackageProduct: false,
-        },
+        unasSnapshot: { reportedStock: { not: null } },
+        isPackage: false,
       },
       select: {
         id: true,
@@ -2081,7 +2064,6 @@ export class UnasOrderSyncRepository extends Repository {
           select: {
             reportedStock: true,
             reportedStockSyncedAt: true,
-            isPackageProduct: true,
           },
         },
         variants: {

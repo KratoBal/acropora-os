@@ -77,6 +77,7 @@ vi.mock("@/lib/api/stock-corrections", () => ({
     view: vi.fn(async (_token: string, productId: string) => ({
       productId,
       variants: [],
+      isPackage: false,
       packageComponents: [],
       history: [],
     })),
@@ -231,9 +232,9 @@ const detail: ProductDetail = {
     variantStockEnabled: false,
     reportedStock: "7.5",
     reportedStockSyncedAt: "2026-07-20T10:00:00.000Z",
-    isPackageProduct: false,
-    packageComponents: [],
   },
+  isPackage: false,
+  packageComponents: [],
 };
 
 const noExtensionDetail: ProductDetail = {
@@ -271,14 +272,11 @@ const stockDetail: ProductDetail = {
 const packageDetail: ProductDetail = {
   ...detail,
   stockOnHand: null,
-  unasMirror: {
-    ...detail.unasMirror!,
-    isPackageProduct: true,
-    packageComponents: [
-      { sku: "COMP-A", qty: "2" },
-      { sku: "COMP-B", qty: "0.5" },
-    ],
-  },
+  isPackage: true,
+  packageComponents: [
+    { sku: "COMP-A", qty: "2" },
+    { sku: "COMP-B", qty: "0.5" },
+  ],
 };
 
 const richDescriptionHtml = [

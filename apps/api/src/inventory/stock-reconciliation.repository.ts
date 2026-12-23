@@ -39,7 +39,6 @@ interface ProductLinkRow {
     catalogAuthority: "UNAS" | "ACROPORA" | null;
     unasSnapshot: {
       reportedStock: Prisma.Decimal | null;
-      isPackageProduct: boolean;
     } | null;
   };
 }
@@ -137,10 +136,11 @@ export class StockReconciliationRepository extends Repository {
       ...(query.warehouseId ? { warehouseId: query.warehouseId } : {}),
       variant: {
         product: {
+          // csomag a gazdától függetlenül kimarad; pillanatkép nélkül csak az OS saját terméke fér be
+          isPackage: false,
           OR: [
-            // csomag a gazdától függetlenül kimarad; pillanatkép nélkül csak az OS saját terméke fér be
             { catalogAuthority: "ACROPORA", unasSnapshot: { is: null } },
-            { unasSnapshot: { isPackageProduct: false } },
+            { unasSnapshot: { isNot: null } },
           ],
         },
       },
@@ -186,10 +186,11 @@ export class StockReconciliationRepository extends Repository {
         id: stockItemId,
         variant: {
           product: {
+            // csomag a gazdától függetlenül kimarad; pillanatkép nélkül csak az OS saját terméke fér be
+            isPackage: false,
             OR: [
-              // csomag a gazdától függetlenül kimarad; pillanatkép nélkül csak az OS saját terméke fér be
               { catalogAuthority: "ACROPORA", unasSnapshot: { is: null } },
-              { unasSnapshot: { isPackageProduct: false } },
+              { unasSnapshot: { isNot: null } },
             ],
           },
         },
@@ -250,7 +251,7 @@ export class StockReconciliationRepository extends Repository {
             select: {
               catalogAuthority: true,
               unasSnapshot: {
-                select: { reportedStock: true, isPackageProduct: true },
+                select: { reportedStock: true },
               },
             },
           },
@@ -541,7 +542,8 @@ export class StockReconciliationRepository extends Repository {
           isActive: true,
           product: {
             catalogAuthority: "UNAS",
-            unasSnapshot: { isPackageProduct: false },
+            isPackage: false,
+            unasSnapshot: { isNot: null },
           },
           OR: [
             { unasReportedStock: { not: null } },
@@ -557,7 +559,7 @@ export class StockReconciliationRepository extends Repository {
             select: {
               catalogAuthority: true,
               unasSnapshot: {
-                select: { reportedStock: true, isPackageProduct: true },
+                select: { reportedStock: true },
               },
             },
           },

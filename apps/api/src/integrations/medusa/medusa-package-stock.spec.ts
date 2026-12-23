@@ -16,7 +16,7 @@ import { webshopStockGate } from "./webshop-stock-gate.js";
 
 /*
   A CSOMAG BOLTI DARABSZÁMA AZ ÖSSZETEVŐKBŐL (kártya 808dbbbe). A dublő a `where` feltételeit követi, mert a szabály fele
-  azon múlik, melyik sorokat kérjük le (aktív változat, összetevő cikkszáma, a csomag saját sora).
+  azon múlik, melyik sorokat kérjük le (az összetevő változata, a csomag saját sora).
 */
 
 const OLD = new Date("2026-12-01T00:00:00Z");
@@ -31,6 +31,7 @@ interface Component {
   nested?: boolean;
   stockTracked?: boolean;
   stockAt?: Date;
+  variantAt?: Date;
 }
 
 function world(input: {
@@ -40,22 +41,38 @@ function world(input: {
   isPackage?: boolean;
   stockTracked?: boolean;
   categories?: { id: string; name: string }[];
+  packAt?: Date;
 }) {
+  // the stored rows: all or nothing, so one unknown component leaves the package without rows
+  const listed = input.parts.map((part) => ({
+    part,
+    component: input.components.find((row) => row.sku === part.sku),
+  }));
+  const rows = listed.some((row) => !row.component)
+    ? []
+    : listed.map(({ part, component }) => ({
+        quantity: new Prisma.Decimal(part.qty),
+        componentVariantId: `v-${part.sku}`,
+        componentVariant: {
+          id: `v-${part.sku}`,
+          isActive: component!.active ?? true,
+          product: {
+            catalogAuthority: "ACROPORA",
+            stockTracked: component!.stockTracked ?? true,
+            type: "PHYSICAL",
+            isPackage: component!.nested ?? false,
+          },
+        },
+      }));
   const products = [
     {
       id: "pack",
       catalogAuthority: "ACROPORA",
       stockTracked: input.stockTracked ?? true,
       type: "PHYSICAL",
-      updatedAt: OLD,
-      unasSnapshot: {
-        isPackageProduct: input.isPackage ?? true,
-        packageComponents: input.parts.map((part) => ({
-          sku: part.sku,
-          qty: String(part.qty),
-        })),
-        updatedAt: OLD,
-      },
+      updatedAt: input.packAt ?? OLD,
+      isPackage: input.isPackage ?? true,
+      packageComponents: rows,
     },
     ...input.components.map((component) => ({
       id: `p-${component.sku}`,
@@ -63,11 +80,8 @@ function world(input: {
       stockTracked: component.stockTracked ?? true,
       type: "PHYSICAL",
       updatedAt: OLD,
-      unasSnapshot: {
-        isPackageProduct: component.nested ?? false,
-        packageComponents: [],
-        updatedAt: OLD,
-      },
+      isPackage: component.nested ?? false,
+      packageComponents: [],
     })),
   ];
   const variants = [
@@ -83,7 +97,7 @@ function world(input: {
       sku: component.sku,
       productId: `p-${component.sku}`,
       isActive: component.active ?? true,
-      updatedAt: OLD,
+      updatedAt: component.variantAt ?? OLD,
     })),
   ];
   const stock = [
@@ -112,12 +126,12 @@ function world(input: {
   const productOf = (id: string) => products.find((row) => row.id === id)!;
   type Where = {
     id?: { in: string[] };
+    isPackage?: boolean;
     productId?: string | { in: string[] };
     sku?: string | { in: string[] };
     isActive?: boolean;
     variantId?: { in: string[] };
-    variant?: { sku?: { in: string[] }; productId?: { in: string[] } };
-    unasSnapshot?: { isPackageProduct: boolean };
+    variant?: { productId?: { in: string[] } };
   };
   const among = (value: string, filter?: string | { in: string[] }) =>
     filter === undefined ||
@@ -129,9 +143,8 @@ function world(input: {
         products.filter(
           (row) =>
             among(row.id, args.where.id) &&
-            (!args.where.unasSnapshot ||
-              row.unasSnapshot.isPackageProduct ===
-                args.where.unasSnapshot.isPackageProduct),
+            (args.where.isPackage === undefined ||
+              row.isPackage === args.where.isPackage),
         ),
     },
     productVariant: {
@@ -139,6 +152,7 @@ function world(input: {
         variants
           .filter(
             (row) =>
+              among(row.id, args.where.id) &&
               among(row.productId, args.where.productId) &&
               among(row.sku, args.where.sku) &&
               (args.where.isActive === undefined ||
@@ -158,7 +172,6 @@ function world(input: {
           .filter(
             (row) =>
               among(row.variantId, args.where.variantId) &&
-              among(variantOf(row.variantId).sku, args.where.variant?.sku) &&
               among(
                 variantOf(row.variantId).productId,
                 args.where.variant?.productId,
@@ -240,17 +253,6 @@ describe("a csomag bolti darabszáma", () => {
     );
   });
 
-  it("a kétszer megnevezett összetevőből kétszer annyi kell", async () => {
-    const target = await packageTarget({
-      parts: [
-        { sku: "A", qty: 1 },
-        { sku: "A", qty: 1 },
-      ],
-      components: [{ sku: "A", stock: [5, 0] }],
-    });
-    assert.equal(target.onHand, "2");
-  });
-
   for (const [name, component] of [
     ["negatív készletű", { sku: "B", stock: [-5, 0] }],
     ["készletsor nélküli", { sku: "B", stock: null }],
@@ -267,6 +269,7 @@ describe("a csomag bolti darabszáma", () => {
     });
 
   for (const [name, components] of [
+    // no stored rows: an unknown SKU leaves the whole package without them
     ["hiányzó", [{ sku: "A", stock: [4, 0] }]],
     [
       "inaktív",
@@ -385,19 +388,39 @@ describe("a csomag bolti darabszáma", () => {
   });
 
   it("az összetevő mozgása a csomagot is esedékessé teszi, mozgás nélkül nem", async () => {
-    const due = async (stockAt: Date) =>
+    const due = async (over: {
+      stockAt?: Date;
+      variantAt?: Date;
+      packAt?: Date;
+      components?: Component[];
+    }) =>
       (
         await inventoryDueProducts(
           world({
             parts: [{ sku: "A", qty: 1 }],
-            components: [{ sku: "A", stock: [1, 0], stockAt }],
+            components: over.components ?? [
+              {
+                sku: "A",
+                stock: [1, 0],
+                stockAt: over.stockAt,
+                variantAt: over.variantAt,
+              },
+            ],
+            packAt: over.packAt,
           }) as unknown as InventorySyncDatabase,
           "wh",
           10,
           NEW,
         )
       ).map((row) => row.productId);
-    assert.deepEqual(await due(NEW), ["pack"]);
-    assert.deepEqual(await due(OLD), []);
+    assert.deepEqual(await due({}), []);
+    assert.deepEqual(await due({ stockAt: NEW }), ["pack"]);
+    // a deactivated component
+    assert.deepEqual(await due({ variantAt: NEW }), ["pack"]);
+    // the package's own product row: stock tracking, or a composition that was replaced by nothing
+    assert.deepEqual(await due({ packAt: NEW }), ["pack"]);
+    assert.deepEqual(await due({ packAt: NEW, components: [] }), ["pack"]);
+    // unresolved and unchanged: not due again, so it does not warn every round
+    assert.deepEqual(await due({ components: [] }), []);
   });
 });

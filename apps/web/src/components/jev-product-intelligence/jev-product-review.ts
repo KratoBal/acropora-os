@@ -122,7 +122,7 @@ export function currentProductData(product: ProductDetail): CurrentDataRow[] {
     { label: "Kategória", value: primaryCategory?.name ?? "—" },
     {
       label: "OS készlet",
-      value: product.unasMirror?.isPackageProduct
+      value: product.isPackage
         ? "Csomagtermék"
         : product.stockOnHand == null
           ? "—"

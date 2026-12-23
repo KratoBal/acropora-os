@@ -36,8 +36,8 @@ export interface ProductSearchRow {
       manufacturerPartNumber: string | null;
     }
   >;
+  isPackage: boolean;
   unasSnapshot: {
-    isPackageProduct: boolean;
     descriptionShort: string | null;
     descriptionLong: string | null;
     parameters: unknown;
@@ -122,6 +122,7 @@ export class AiProductSearchRepository extends Repository {
       id: true,
       name: true,
       stockTracked: true,
+      isPackage: true,
       /**
        * A forrásválasztáshoz, nem a válaszhoz: ez a kettő dönti el, hogy a
        * SAJÁT leírásunk vagy a tükrözött megy-e a modell elé.
@@ -186,7 +187,6 @@ export class AiProductSearchRepository extends Repository {
           currency: true,
           reportedStock: true,
           reportedStockSyncedAt: true,
-          isPackageProduct: true,
           updatedAt: true,
         },
       },

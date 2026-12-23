@@ -7,9 +7,10 @@ export interface ParsedUnasPackageComponent {
 
 /**
  * Reads the normalized [{sku, qty}] JSON persisted on
- * UnasProductSnapshot. Invalid rows are ignored here and cause package
- * resolution to fail at the caller when no complete component set remains;
- * raw provider payload is never trusted directly by inventory writers.
+ * UnasProductSnapshot, for the UNAS sync writing `ProductPackageComponent`
+ * (`unas-package-composition.ts`). Stock and shop readers never read this
+ * JSON: they read the stored rows. Invalid rows are ignored here; raw provider
+ * payload is never trusted directly by inventory writers.
  */
 export function parseUnasPackageComponents(
   value: Prisma.JsonValue | null | undefined,

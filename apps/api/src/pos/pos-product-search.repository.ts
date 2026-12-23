@@ -50,11 +50,11 @@ export interface PosProductSearchDatabase extends WarehouseLookupDatabase {
             name: string;
             catalogAuthority: "UNAS" | "ACROPORA" | null;
             stockTracked: boolean;
+            isPackage: boolean;
             unasSnapshot: {
               grossPrice: Prisma.Decimal | null;
               vatRate: Prisma.Decimal | null;
               reportedStock: Prisma.Decimal | null;
-              isPackageProduct: boolean;
             } | null;
           };
         }
@@ -135,12 +135,12 @@ export class PosProductSearchRepository extends Repository {
             name: true,
             catalogAuthority: true,
             stockTracked: true,
+            isPackage: true,
             unasSnapshot: {
               select: {
                 grossPrice: true,
                 vatRate: true,
                 reportedStock: true,
-                isPackageProduct: true,
               },
             },
           },
@@ -197,9 +197,7 @@ export class PosProductSearchRepository extends Repository {
         currentStock: currentStock.toString(),
         // Exactly the flag used by PosSaleRepository.currentStock when
         // resolving stockComponents; do not infer packages from SKU/name.
-        isPackageProduct: Boolean(
-          variant.product.unasSnapshot?.isPackageProduct,
-        ),
+        isPackageProduct: variant.product.isPackage,
         ...(untracked ? { stockTracked: false } : {}),
         ...(own?.unsellableReason
           ? { unsellableReason: own.unsellableReason }

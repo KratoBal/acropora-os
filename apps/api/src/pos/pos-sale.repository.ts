@@ -25,9 +25,9 @@ import {
 import { isUnasMasteredVariant } from "../products/catalog-authority.js";
 import {
   resolvePackageStock,
-  withPackageFacts,
+  type PackageComponentVariant,
+  type StoredPackageComponent,
 } from "../common/package-stock.js";
-import { parseUnasPackageComponents } from "../common/unas-package-product.util.js";
 import { retryOnTakenCode } from "../common/unique-code.util.js";
 import type { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
 import {
@@ -165,6 +165,14 @@ export interface PosPaymentRowsQuery {
   };
 }
 
+/** A package component's variant, as the till reads it. */
+interface PosComponentVariant extends PackageComponentVariant {
+  id: string;
+  sku: string;
+  unit: string;
+  product: PackageComponentVariant["product"] & { name: string };
+}
+
 export interface PosSaleDatabase extends WarehouseLookupDatabase {
   productVariant: {
     findMany(args: unknown): Promise<
@@ -180,11 +188,11 @@ export interface PosSaleDatabase extends WarehouseLookupDatabase {
             name: string;
             catalogAuthority: "UNAS" | "ACROPORA" | null;
             stockTracked: boolean;
+            isPackage: boolean;
+            packageComponents: StoredPackageComponent<PosComponentVariant>[];
             unasSnapshot: {
               vatRate: Prisma.Decimal | null;
               reportedStock: Prisma.Decimal | null;
-              isPackageProduct: boolean;
-              packageComponents: Prisma.JsonValue;
             } | null;
           };
         }
@@ -247,63 +255,40 @@ export class PosSaleRepository extends Repository {
             name: true,
             catalogAuthority: true,
             stockTracked: true,
+            isPackage: true,
+            packageComponents: {
+              orderBy: { position: "asc" },
+              select: {
+                quantity: true,
+                componentVariant: {
+                  select: {
+                    id: true,
+                    sku: true,
+                    unit: true,
+                    isActive: true,
+                    product: {
+                      select: {
+                        name: true,
+                        catalogAuthority: true,
+                        stockTracked: true,
+                        type: true,
+                        isPackage: true,
+                      },
+                    },
+                  },
+                },
+              },
+            },
             unasSnapshot: {
               select: {
                 vatRate: true,
                 reportedStock: true,
-                isPackageProduct: true,
-                packageComponents: true,
               },
             },
           },
         },
       },
     });
-    const packageComponentSkus = [
-      ...new Set(
-        variants.flatMap((variant) =>
-          variant.product.unasSnapshot?.isPackageProduct
-            ? parseUnasPackageComponents(
-                variant.product.unasSnapshot.packageComponents,
-              ).map((component) => component.sku)
-            : [],
-        ),
-      ),
-    ];
-    const componentVariants =
-      packageComponentSkus.length > 0
-        ? await this.saleDatabase.productVariant.findMany({
-            where: { sku: { in: packageComponentSkus }, isActive: true },
-            select: {
-              id: true,
-              sku: true,
-              unit: true,
-              vatRate: true,
-              product: {
-                select: {
-                  name: true,
-                  catalogAuthority: true,
-                  stockTracked: true,
-                  type: true,
-                  unasSnapshot: {
-                    select: {
-                      vatRate: true,
-                      reportedStock: true,
-                      isPackageProduct: true,
-                      packageComponents: true,
-                    },
-                  },
-                },
-              },
-            },
-          })
-        : [];
-    const componentVariantBySku = new Map(
-      componentVariants.map((variant) => [
-        variant.sku,
-        withPackageFacts(variant),
-      ]),
-    );
     const now = new Date();
     const result = new Map<string, PosSaleVariantInfo>();
     for (const variant of variants) {
@@ -311,8 +296,8 @@ export class PosSaleRepository extends Repository {
       const untracked =
         variant.product.catalogAuthority === "ACROPORA" &&
         !variant.product.stockTracked;
-      const bundle = snapshot?.isPackageProduct
-        ? resolvePackageStock(snapshot.packageComponents, componentVariantBySku)
+      const bundle = variant.product.isPackage
+        ? resolvePackageStock(variant.product.packageComponents)
         : null;
       const stockComponents =
         bundle === null

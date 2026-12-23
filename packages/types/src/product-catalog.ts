@@ -105,8 +105,6 @@ export interface UnasProductMirrorDetail {
   variantStockEnabled: boolean | null;
   reportedStock: string | null;
   reportedStockSyncedAt: string | null;
-  isPackageProduct: boolean;
-  packageComponents: Array<{ sku: string; qty: string }>;
 }
 
 export interface ProductImageSummary {
@@ -338,6 +336,10 @@ export interface ProductDetail extends ProductListItem {
    * küldi, a hiányzó készletkezeltet jelent.
    */
   stockTracked?: boolean;
+  /** A package (`Product.isPackage`): it has no stock of its own, its components move. */
+  isPackage: boolean;
+  /** What one package is made of, as stored by the OS; empty for a product that is no package, or one whose composition is unknown. */
+  packageComponents: Array<{ sku: string; qty: string }>;
   /**
    * Ki van-e zárva a webshopból (`Product.webshopExcluded`, kártya 94f8e5d0 S1): igaz = csak bolti termék, a vetítés kihagyja. Opcionális: egy régebbi szerver nem küldi, a hiányzó
    * kizártat jelent.

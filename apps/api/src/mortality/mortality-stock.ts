@@ -210,14 +210,14 @@ const PRODUCT_SELECT = {
     where: { isActive: true },
     select: { id: true, sku: true, unit: true },
   },
-  unasSnapshot: { select: { isPackageProduct: true } },
+  isPackage: true,
 } as const;
 
 interface ProductRow {
   type: string;
   catalogAuthority: "UNAS" | "ACROPORA" | null;
   variants: { id: string; sku: string; unit: string }[];
-  unasSnapshot: { isPackageProduct: boolean } | null;
+  isPackage: boolean;
 }
 
 /** A bejegyzés termékének készlet-adatai (vagy `null`, ha szabad szöveg). */
@@ -235,7 +235,7 @@ export async function mortalityStockProduct(
     type: row.type,
     catalogAuthority: row.catalogAuthority,
     variants: row.variants,
-    isPackageProduct: row.unasSnapshot?.isPackageProduct ?? false,
+    isPackageProduct: row.isPackage,
   };
 }
 

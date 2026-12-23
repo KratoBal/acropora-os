@@ -218,10 +218,8 @@ export interface PurchaseInvoiceDatabase extends WarehouseLookupDatabase {
         product: {
           name: string;
           catalogAuthority: "UNAS" | "ACROPORA" | null;
-          unasSnapshot: {
-            reportedStock: Prisma.Decimal | null;
-            isPackageProduct: boolean;
-          } | null;
+          isPackage: boolean;
+          unasSnapshot: { reportedStock: Prisma.Decimal | null } | null;
         };
       }>
     >;
@@ -354,8 +352,9 @@ export class PurchaseInvoiceRepository extends Repository {
             name: true,
             catalogAuthority: true,
             unasSnapshot: {
-              select: { reportedStock: true, isPackageProduct: true },
+              select: { reportedStock: true },
             },
+            isPackage: true,
           },
         },
       },
@@ -368,8 +367,7 @@ export class PurchaseInvoiceRepository extends Repository {
         productName: variant.product.name,
         unit: variant.unit,
         catalogAuthority: variant.product.catalogAuthority,
-        isPackageProduct:
-          variant.product.unasSnapshot?.isPackageProduct ?? false,
+        isPackageProduct: variant.product.isPackage,
       });
     }
     return { warehouseId: warehouse.id, variants: result };

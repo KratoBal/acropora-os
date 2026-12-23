@@ -29,6 +29,12 @@ export type ProductWithRelations = Prisma.ProductGetPayload<{
     channelListings: true;
     images: true;
     unasSnapshot: true;
+    packageComponents: {
+      select: {
+        quantity: true;
+        componentVariant: { select: { sku: true } };
+      };
+    };
     datasheet: {
       select: {
         fenyIgeny: true;
@@ -74,21 +80,6 @@ function channelSummary(
     seoTitle: listing.seoTitle,
     backorderAllowed: listing.backorderAllowed,
   };
-}
-
-function packageComponents(
-  value: Prisma.JsonValue | null | undefined,
-): Array<{ sku: string; qty: string }> {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((item) => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) return [];
-    const sku = (item as Record<string, Prisma.JsonValue>).sku;
-    const qty = (item as Record<string, Prisma.JsonValue>).qty;
-    return typeof sku === "string" &&
-      (typeof qty === "string" || typeof qty === "number")
-      ? [{ sku, qty: String(qty) }]
-      : [];
-  });
 }
 
 /** A category with as many ancestors as the query loaded. */
@@ -159,7 +150,7 @@ export function toProductListItem(
     saleGrossPrice: price.saleGrossPrice,
     priceSource: price.source,
     stockOnHand:
-      !product.unasSnapshot?.isPackageProduct && stockItems.length > 0
+      !product.isPackage && stockItems.length > 0
         ? stockItems
             .reduce((sum, item) => sum.plus(item.onHand), new Prisma.Decimal(0))
             .toString()
@@ -178,6 +169,11 @@ export function toProductDetail(
     description: product.description,
     webshopSellable: product.webshopSellable,
     stockTracked: product.stockTracked,
+    isPackage: product.isPackage,
+    packageComponents: product.packageComponents.map((row) => ({
+      sku: row.componentVariant.sku,
+      qty: row.quantity.toString(),
+    })),
     webshopExcluded: product.webshopExcluded,
     webshopHiddenByOs: product.webshopHiddenByOs,
     // the OS's own order limits (acrobot 77810): null = the product follows the UNAS mirror's (unasMirror.minimumOrderQuantity, orderQuantityStep)
@@ -287,8 +283,6 @@ export function toProductDetail(
             reportedStock: snapshot?.reportedStock?.toString() ?? null,
             reportedStockSyncedAt:
               snapshot?.reportedStockSyncedAt?.toISOString() ?? null,
-            isPackageProduct: snapshot?.isPackageProduct ?? false,
-            packageComponents: packageComponents(snapshot?.packageComponents),
           }
         : null,
   };

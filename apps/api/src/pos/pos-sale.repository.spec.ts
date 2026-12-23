@@ -638,7 +638,7 @@ describe("PosSaleRepository.currentStock, a local product without stock", () => 
 
   // A CSOMAG (kártya 1010c2ee): az átvétel után minden összetevő Acropora-gazdájú. MI PIROSÍT: ha az ilyen összetevő
   // miatt a csomag fel nem oldottnak látszana, vagy szám menne róla a régi boltba; ha a készlet nélküli összetevő
-  // megbuktatná a csomagot; ha a hiányzó összetevő mellett a többi mozogna.
+  // megbuktatná a csomagot; ha az inaktív összetevő mellett a többi mozogna.
   it("resolves a package over Acropora-mastered components, and tells unresolved from nothing to move", async () => {
     const bundle = {
       ...variantRow({ catalogAuthority: "ACROPORA", stockTracked: true }),
@@ -648,13 +648,8 @@ describe("PosSaleRepository.currentStock, a local product without stock", () => 
         name: "Csomag",
         catalogAuthority: "ACROPORA",
         stockTracked: true,
-        unasSnapshot: {
-          isPackageProduct: true,
-          packageComponents: [
-            { sku: "A", qty: "2" },
-            { sku: "B", qty: "1" },
-          ],
-        },
+        isPackage: true,
+        unasSnapshot: null,
       },
     };
     const part = (
@@ -665,18 +660,29 @@ describe("PosSaleRepository.currentStock, a local product without stock", () => 
       id: `v-${sku}`,
       sku,
       unit: "db",
+      isActive: true,
       product: {
         name: sku,
         catalogAuthority,
         stockTracked,
         type: "PHYSICAL",
-        unasSnapshot: null,
+        isPackage: false,
       },
     });
     const read = async (parts: ReturnType<typeof part>[]) => {
       const db = new FakeDb();
-      db.productVariant.findMany = async (args: unknown) =>
-        (args as { where: { sku?: unknown } }).where.sku ? parts : [bundle];
+      db.productVariant.findMany = async () => [
+        {
+          ...bundle,
+          product: {
+            ...bundle.product,
+            packageComponents: parts.map((componentVariant, index) => ({
+              quantity: new Prisma.Decimal(index === 0 ? 2 : 1),
+              componentVariant,
+            })),
+          },
+        },
+      ];
       const info = (
         await new PosSaleRepository(db as never).currentStock(["v1"])
       ).variants.get("v1")!;
@@ -693,7 +699,13 @@ describe("PosSaleRepository.currentStock, a local product without stock", () => 
         ["v-B", true],
       ],
     ]);
-    assert.deepEqual(await read([part("A", "ACROPORA")]), [true, []]);
+    assert.deepEqual(
+      await read([
+        part("A", "ACROPORA"),
+        { ...part("B", "ACROPORA"), isActive: false },
+      ]),
+      [true, []],
+    );
     assert.deepEqual(
       await read([part("A", "ACROPORA", false), part("B", "ACROPORA", false)]),
       [false, []],

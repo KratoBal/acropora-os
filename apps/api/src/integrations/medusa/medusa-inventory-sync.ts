@@ -1,6 +1,5 @@
 import type { Prisma } from "@acropora/database";
 
-import { parseUnasPackageComponents } from "../../common/unas-package-product.util.js";
 import { MEDUSA_PRODUCT_REFERENCE } from "./medusa-product-link.repository.js";
 
 /**
@@ -76,18 +75,20 @@ export interface InventorySyncDatabase {
     upsert(args: unknown): Promise<unknown>;
   };
   stockItem: {
-    findMany(
-      args: unknown,
-    ): Promise<
-      { updatedAt: Date; variant: { productId: string; sku?: string } }[]
+    findMany(args: unknown): Promise<
+      {
+        updatedAt: Date;
+        variantId?: string;
+        variant: { productId: string };
+      }[]
     >;
   };
   productVariant: {
     findMany(args: unknown): Promise<
       {
+        id?: string;
         productId: string;
         updatedAt: Date;
-        sku?: string;
         product?: { updatedAt: Date };
       }[]
     >;
@@ -96,10 +97,8 @@ export interface InventorySyncDatabase {
     findMany(args: unknown): Promise<
       {
         id: string;
-        unasSnapshot: {
-          packageComponents: Prisma.JsonValue;
-          updatedAt: Date;
-        } | null;
+        updatedAt: Date;
+        packageComponents: { componentVariantId: string }[];
       }[]
     >;
   };
@@ -122,7 +121,9 @@ function later(a: Date | undefined, b: Date): Date {
 
 /**
  * A CSOMAG SZÁMA AZ ÖSSZETEVŐKBŐL JÖN (`medusa-package-stock.ts`), tehát az összetevő mozgása a csomag forrás-változása:
- * a készletsora, a változata (inaktiválás) és a terméke (készletkezelés), plusz a csomag összetétele maga.
+ * a készletsora, a változata (inaktiválás) és a terméke (készletkezelés). A csomag SAJÁT terméksorának ideje is számít
+ * (barracuda, #3669): azon áll a csomag készletkezelése, és az összetétel cseréje is azt lépteti, akkor is, ha a csomag
+ * sor nélkül (nem feloldhatóan) marad.
  */
 async function packageSourceChanges(
   db: InventorySyncDatabase,
@@ -130,61 +131,58 @@ async function packageSourceChanges(
   ids: string[],
 ): Promise<Map<string, Date>> {
   const packages = await db.product.findMany({
-    where: { id: { in: ids }, unasSnapshot: { isPackageProduct: true } },
+    where: { id: { in: ids }, isPackage: true },
     select: {
       id: true,
-      unasSnapshot: {
-        select: { packageComponents: true, updatedAt: true },
-      },
+      updatedAt: true,
+      packageComponents: { select: { componentVariantId: true } },
     },
   });
   const changed = new Map<string, Date>();
-  const packagesBySku = new Map<string, string[]>();
+  const packagesByVariantId = new Map<string, string[]>();
   for (const row of packages) {
-    if (!row.unasSnapshot) continue;
-    changed.set(row.id, row.unasSnapshot.updatedAt);
-    for (const component of parseUnasPackageComponents(
-      row.unasSnapshot.packageComponents,
-    ))
-      packagesBySku.set(component.sku, [
-        ...(packagesBySku.get(component.sku) ?? []),
+    changed.set(row.id, row.updatedAt);
+    for (const { componentVariantId } of row.packageComponents)
+      packagesByVariantId.set(componentVariantId, [
+        ...(packagesByVariantId.get(componentVariantId) ?? []),
         row.id,
       ]);
   }
-  if (!packagesBySku.size) return changed;
+  if (!packagesByVariantId.size) return changed;
 
-  const skus = [...packagesBySku.keys()];
+  const variantIds = [...packagesByVariantId.keys()];
   const [stock, variants] = await Promise.all([
     db.stockItem.findMany({
       where: {
         warehouseId,
         locationId: null,
         lotId: null,
-        variant: { sku: { in: skus } },
+        variantId: { in: variantIds },
       },
       select: {
         updatedAt: true,
-        variant: { select: { productId: true, sku: true } },
+        variantId: true,
+        variant: { select: { productId: true } },
       },
     }),
     db.productVariant.findMany({
-      where: { sku: { in: skus } },
+      where: { id: { in: variantIds } },
       select: {
+        id: true,
         productId: true,
-        sku: true,
         updatedAt: true,
         product: { select: { updatedAt: true } },
       },
     }),
   ]);
-  const touch = (sku: string | undefined, at: Date) => {
-    for (const id of packagesBySku.get(sku ?? "") ?? [])
+  const touch = (variantId: string | undefined, at: Date) => {
+    for (const id of packagesByVariantId.get(variantId ?? "") ?? [])
       changed.set(id, later(changed.get(id), at));
   };
-  for (const row of stock) touch(row.variant.sku, row.updatedAt);
+  for (const row of stock) touch(row.variantId, row.updatedAt);
   for (const row of variants) {
-    touch(row.sku, row.updatedAt);
-    if (row.product) touch(row.sku, row.product.updatedAt);
+    touch(row.id, row.updatedAt);
+    if (row.product) touch(row.id, row.product.updatedAt);
   }
   return changed;
 }

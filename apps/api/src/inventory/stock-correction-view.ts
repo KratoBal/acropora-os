@@ -4,7 +4,6 @@ import type {
   StockCorrectionView,
 } from "@acropora/types";
 
-import { parseUnasPackageComponents } from "../common/unas-package-product.util.js";
 import {
   LOCATED_STOCK_DETAIL,
   STOCK_CORRECTION_REFERENCE_TYPE,
@@ -22,7 +21,6 @@ const HISTORY_LIMIT = 10;
 
 export interface StockCorrectionViewDatabase {
   product: { findUnique(args: unknown): Promise<unknown> };
-  productVariant: { findMany(args: unknown): Promise<unknown> };
   warehouse: { findFirst(args: unknown): Promise<{ id: string } | null> };
   stockMovement: { findMany(args: unknown): Promise<unknown> };
 }
@@ -32,10 +30,8 @@ interface ViewProductRow {
   type: string;
   catalogAuthority: string | null;
   stockTracked: boolean;
-  unasSnapshot: {
-    isPackageProduct: boolean;
-    packageComponents: Prisma.JsonValue | null;
-  } | null;
+  isPackage: boolean;
+  packageComponents: ComponentRow[];
   variants: Array<{
     id: string;
     sku: string;
@@ -53,10 +49,13 @@ interface ViewProductRow {
 }
 
 interface ComponentRow {
-  sku: string;
-  name: string | null;
-  productId: string;
-  product: { name: string };
+  quantity: Prisma.Decimal;
+  componentVariant: {
+    sku: string;
+    name: string | null;
+    productId: string;
+    product: { name: string };
+  };
 }
 
 interface HistoryMovementRow {
@@ -80,8 +79,20 @@ export async function readStockCorrectionView(
       type: true,
       catalogAuthority: true,
       stockTracked: true,
-      unasSnapshot: {
-        select: { isPackageProduct: true, packageComponents: true },
+      isPackage: true,
+      packageComponents: {
+        orderBy: { position: "asc" },
+        select: {
+          quantity: true,
+          componentVariant: {
+            select: {
+              sku: true,
+              name: true,
+              productId: true,
+              product: { select: { name: true } },
+            },
+          },
+        },
       },
       variants: {
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -110,7 +121,6 @@ export async function readStockCorrectionView(
     orderBy: { createdAt: "asc" },
     select: { id: true },
   });
-  const isPackage = product.unasSnapshot?.isPackageProduct ?? false;
 
   const variants = product.variants
     .map((variant) => {
@@ -124,7 +134,7 @@ export async function readStockCorrectionView(
         catalogAuthority: product.catalogAuthority,
         stockTracked: product.stockTracked,
         type: product.type,
-        isPackageProduct: isPackage,
+        isPackageProduct: product.isPackage,
         variantActive: variant.isActive,
       });
       const located = inWarehouse.some(
@@ -154,45 +164,24 @@ export async function readStockCorrectionView(
   return {
     productId: product.id,
     variants,
-    packageComponents: isPackage
-      ? await readComponents(
-          database,
-          product.unasSnapshot?.packageComponents ?? null,
-        )
+    isPackage: product.isPackage,
+    packageComponents: product.isPackage
+      ? product.packageComponents.map(toComponentView)
       : [],
     history: await readHistory(database, product.variants),
   };
 }
 
-async function readComponents(
-  database: StockCorrectionViewDatabase,
-  stored: Prisma.JsonValue | null,
-): Promise<StockCorrectionComponentView[]> {
-  const components = parseUnasPackageComponents(stored);
-  if (components.length === 0) return [];
-  const rows = (await database.productVariant.findMany({
-    where: { sku: { in: components.map((component) => component.sku) } },
-    select: {
-      sku: true,
-      name: true,
-      productId: true,
-      product: { select: { name: true } },
-    },
-  })) as ComponentRow[];
-  const bySku = new Map(rows.map((row) => [row.sku, row]));
-  return components.map((component) => {
-    const row = bySku.get(component.sku);
-    return {
-      sku: component.sku,
-      qty: component.qty.toString(),
-      productId: row?.productId ?? null,
-      name: row
-        ? row.name
-          ? `${row.product.name} (${row.name})`
-          : row.product.name
-        : null,
-    };
-  });
+function toComponentView(row: ComponentRow): StockCorrectionComponentView {
+  const variant = row.componentVariant;
+  return {
+    sku: variant.sku,
+    qty: row.quantity.toString(),
+    productId: variant.productId,
+    name: variant.name
+      ? `${variant.product.name} (${variant.name})`
+      : variant.product.name,
+  };
 }
 
 async function readHistory(
