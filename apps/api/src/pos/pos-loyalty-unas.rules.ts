@@ -4,6 +4,7 @@ import type { PosRedemptionRules } from "@acropora/types";
 import { samePoints } from "../imports/unas/unas-points-amount.js";
 import { loyaltyCardOn } from "../loyalty-card/loyalty-card.switch.js";
 import { posAccrualPoints } from "./pos-loyalty.rules.js";
+import { unasWriteBlock } from "../imports/unas/unas-write-switch.js";
 
 /**
  * A BOLTI PONT A UNAS-EGYENLEGEN: A KAPCSOLÓK (c6607f50, acrobot 65209, 65216).
@@ -68,7 +69,11 @@ export function posLoyaltyUnasConfig(
       ? parsed
       : POS_LOYALTY_UNAS_DEFAULT_PERCENT;
   const enabled = loyaltyCardOn(env) && env.POS_LOYALTY_UNAS?.trim() === "on";
-  const writeRequested = enabled && env.POS_LOYALTY_UNAS_WRITE?.trim() === "on";
+  // a server that may not write UNAS at all overrides the loyalty switch (card 8dddea07)
+  const writeRequested =
+    enabled &&
+    env.POS_LOYALTY_UNAS_WRITE?.trim() === "on" &&
+    !unasWriteBlock(env);
   const write = writeRequested && approval !== null;
   const redeemRequested =
     enabled && env.POS_LOYALTY_UNAS_REDEEM?.trim() === "on";

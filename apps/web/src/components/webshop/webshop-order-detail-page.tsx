@@ -201,6 +201,14 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
         />
       ) : null}
 
+      {stockPublish?.writeBlockedBy ? (
+        <Alert
+          variant="info"
+          title="A UNAS-ba küldés ezen a szerveren ki van kapcsolva"
+          description={`A rendelés frissült, a készlete nem ment a UNAS-ba (${stockPublish.writeBlockedBy}). A sorok várakoznak.`}
+        />
+      ) : null}
+
       {stockPublish && stockPublish.succeeded > 0 ? (
         <Alert
           variant="info"
