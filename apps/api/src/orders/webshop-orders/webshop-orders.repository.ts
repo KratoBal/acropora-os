@@ -711,6 +711,16 @@ export class WebshopOrdersRepository {
     return pendingWebshopStock(prisma, input);
   }
 
+  /** The OS unit of each SKU's variant: what the webshop invoice line says, as the till's does (card 243c26b7). */
+  async unitsBySku(skus: readonly string[]): Promise<Map<string, string>> {
+    if (!skus.length) return new Map();
+    const variants = await prisma.productVariant.findMany({
+      where: { sku: { in: [...skus] } },
+      select: { sku: true, unit: true },
+    });
+    return new Map(variants.map((variant) => [variant.sku, variant.unit]));
+  }
+
   /** Invoices whose settlement could not place some goods on the order (card 24a40d20). */
   unplacedInvoiceStock(input: { since: Date; orderIds?: readonly string[] }) {
     return unplacedWebshopStock(prisma, input);

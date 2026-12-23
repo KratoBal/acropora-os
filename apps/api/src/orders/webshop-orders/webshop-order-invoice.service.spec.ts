@@ -197,6 +197,15 @@ function setup(
         : type === "FINAL_INVOICE"
           ? new Map(over.finalInvoice ? [[ids[0]!, over.finalInvoice]] : [])
           : new Map(over.invoice ? [[ids[0]!, over.invoice]] : []),
+    unitsBySku: async (skus: string[]) => {
+      // only what the goods of the order ask for
+      const known = new Map([["RSP-20", "kg"]]);
+      return new Map(
+        skus.flatMap((sku) =>
+          known.has(sku) ? [[sku, known.get(sku)!] as const] : [],
+        ),
+      );
+    },
     cancelledInvoices: async (ids: string[]) =>
       new Map(over.cancelled ? [[ids[0]!, over.cancelled]] : []),
     pendingInvoiceStock: async () =>
@@ -366,6 +375,7 @@ function setup(
       },
     }) as BillingDocumentDetail;
   const createdLines: string[] = [];
+  const createdUnits: (string | undefined)[] = [];
   /** The created drafts' payment methods (the pay-at-store pick, 2026-12-17). */
   const methods: string[] = [];
   const drafts: {
@@ -392,6 +402,9 @@ function setup(
         `create draft ${input.id} for ${input.customerId} from ${input.sourceId}`,
       );
       createdLines.push(...(input.lines ?? []).map((row) => row.description));
+      createdUnits.push(
+        ...(input.lines ?? []).map((row) => (row as { unit?: string }).unit),
+      );
       methods.push(input.paymentMethod ?? "");
       drafts.push({
         fulfillmentDate: input.fulfillmentDate,
@@ -486,6 +499,7 @@ function setup(
     sent,
     drafts,
     createdLines,
+    createdUnits,
     methods,
     service: new WebshopOrderInvoiceService(
       orders,
@@ -581,6 +595,12 @@ describe("WebshopOrderInvoiceService", () => {
       "issue webshop-order_38 2026-10-05T12:00:01.000Z",
       "detail order_38",
     ]);
+  });
+
+  it("the draft's goods lines say their OS unit, with the stock switch off", async () => {
+    const { service, createdUnits } = setup();
+    await service.issue("order_38", USER, NOW);
+    assert.deepEqual(createdUnits, ["kg"]);
   });
 
   it("with issuing off or contradictory, nothing is created", async () => {

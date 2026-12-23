@@ -180,6 +180,7 @@ function setup(over: {
         );
       },
       customerByKey: async () => "cust_1",
+      unitsBySku: async () => new Map([["NRP", "10 ml"]]),
       markProformaAdvance: async (id: string, advance: boolean) => {
         marks.push(`${id} ${advance}`);
         if (advance === marked) return false;
@@ -378,6 +379,11 @@ describe("sending the proforma from the order page", () => {
       ],
     );
     assert.equal(drafts[0]!.documentType, "PROFORMA");
+    assert.ok(
+      (drafts[0]!.lines as { unit: string }[]).some(
+        (line) => line.unit === "10 ml",
+      ),
+    );
   });
 
   it("once issued and sent, the button resends it and issues nothing", async () => {

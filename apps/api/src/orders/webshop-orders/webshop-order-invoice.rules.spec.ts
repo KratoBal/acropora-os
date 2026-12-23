@@ -143,6 +143,25 @@ const grossOf = (
   }, 0);
 
 describe("the invoice draft from a webshop order", () => {
+  // card 243c26b7: a measured product is sold in packs ("10 ml", "kg"); the line says the pack, the count stays the count
+  it("a goods line says its product's OS unit, the count and the money unchanged; the rest is db", () => {
+    const plain = invoiceDraftOf(order(), { customerId: "cust_1", now: NOW });
+    const measured = invoiceDraftOf(order(), {
+      customerId: "cust_1",
+      now: NOW,
+      units: new Map([["CF-100", "10 ml"]]),
+    });
+    assert.ok(plain.ok && measured.ok);
+    assert.deepEqual(
+      measured.draft.lines.map((line) => line.unit),
+      ["db", "10 ml", "db", "db"],
+    );
+    assert.deepEqual(
+      measured.draft.lines.map((line) => ({ ...line, unit: "db" })),
+      plain.draft.lines,
+    );
+  });
+
   it("every line, the shipping and the COD fee; the gross is the order total", () => {
     const result = invoiceDraftOf(order(), { customerId: "cust_1", now: NOW });
     assert.ok(result.ok);

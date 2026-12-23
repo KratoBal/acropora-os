@@ -134,6 +134,27 @@ describe("planInvoiceStock", () => {
     assert.deepEqual([...result.outcomes.values()], ["MOVED", "MOVED"]);
   });
 
+  // card 243c26b7: the invoice line's unit ("10 ml") is text; the stock moves by the line's count of the variant
+  it("moves the line's count, whatever unit the variant is sold in", () => {
+    const products = new Map(PRODUCTS);
+    const single = products.get("p-unas")!;
+    products.set("p-unas", {
+      ...single,
+      variants: single.variants.map((v) => ({ ...v, unit: "10 ml" })),
+    });
+    const result = planInvoiceStock({
+      documentType: "INVOICE",
+      sourceType: "WEBSHOP_ORDER",
+      lines: [line("a", "p-unas", "3")],
+      products,
+      componentsBySku: COMPONENTS,
+    });
+    assert.deepEqual(
+      result.movement.map((m) => [m.unit, m.quantityDelta.toString()]),
+      [["10 ml", "-3"]],
+    );
+  });
+
   it("merges two lines of the same variant into one movement line", () => {
     assert.deepEqual(
       moves(plan([line("a", "p-unas", "2"), line("b", "p-unas", "3")])),

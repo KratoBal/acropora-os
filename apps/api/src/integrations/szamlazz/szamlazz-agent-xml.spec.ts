@@ -44,6 +44,21 @@ const baseInput: SzamlazzAgentInvoiceInput = {
 };
 
 describe("buildSzamlazzAgentInvoiceXml", () => {
+  // card 243c26b7: "3" beside "10 ml" reads "3 10 ml"; a unit that starts with a number goes out as "× 10 ml"
+  it("a unit that starts with a number is written with a times sign, the others as they are", () => {
+    const xml = buildSzamlazzAgentInvoiceXml({
+      ...baseInput,
+      items: ["10 ml", "10ml", "db"].map((unit) => ({
+        ...baseInput.items[0]!,
+        unit,
+      })),
+    });
+    assert.deepEqual(
+      [...xml.matchAll(/<mennyisegiEgyseg>([^<]*)</g)].map((m) => m[1]),
+      ["× 10 ml", "× 10ml", "db"],
+    );
+  });
+
   it("follows the fixed element order the docs require", () => {
     const xml = buildSzamlazzAgentInvoiceXml(baseInput);
 
