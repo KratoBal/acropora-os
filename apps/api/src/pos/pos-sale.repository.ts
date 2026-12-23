@@ -36,7 +36,12 @@ import {
   type SalesOrderListWithRelations,
   type SalesOrderWithRelations,
 } from "./pos-sale.types.js";
-import { SELLABLE_UNTRACKED_LOCAL_VARIANT } from "./pos-local-product.js";
+import {
+  TILL_OWN_PRICE_SELECT,
+  TILL_SALE_PRODUCTS,
+  tillOwnPrice,
+  type TillOwnPriceFacts,
+} from "./pos-sellable.js";
 
 const detailInclude = {
   customer: { select: { displayName: true } },
@@ -65,6 +70,8 @@ export interface PosSaleVariantInfo {
    * UNAS-szinkron, de eladható (kártya 94f8e5d0). Az UNAS-termék ilyen sosem.
    */
   untracked: boolean;
+  /** Acropora-gazdájú termék, amit valami (ár, ÁFA-kulcs) hiánya miatt nem lehet eladni; `null`: eladható. A belső felhasználás nem nézi. */
+  unsellableReason: string | null;
 }
 
 export interface PosSaleStockComponent {
@@ -155,25 +162,27 @@ export interface PosPaymentRowsQuery {
 export interface PosSaleDatabase extends WarehouseLookupDatabase {
   productVariant: {
     findMany(args: unknown): Promise<
-      Array<{
-        id: string;
-        sku: string;
-        name: string | null;
-        unit: string;
-        vatRate: Prisma.Decimal | null;
-        unasReportedStock: Prisma.Decimal | null;
-        product: {
-          name: string;
-          catalogAuthority: "UNAS" | "ACROPORA" | null;
-          stockTracked: boolean;
-          unasSnapshot: {
-            vatRate: Prisma.Decimal | null;
-            reportedStock: Prisma.Decimal | null;
-            isPackageProduct: boolean;
-            packageComponents: Prisma.JsonValue;
-          } | null;
-        };
-      }>
+      Array<
+        TillOwnPriceFacts & {
+          id: string;
+          sku: string;
+          name: string | null;
+          unit: string;
+          vatRate: Prisma.Decimal | null;
+          unasReportedStock: Prisma.Decimal | null;
+          product: {
+            name: string;
+            catalogAuthority: "UNAS" | "ACROPORA" | null;
+            stockTracked: boolean;
+            unasSnapshot: {
+              vatRate: Prisma.Decimal | null;
+              reportedStock: Prisma.Decimal | null;
+              isPackageProduct: boolean;
+              packageComponents: Prisma.JsonValue;
+            } | null;
+          };
+        }
+      >
     >;
   };
   stockItem: {
@@ -216,12 +225,8 @@ export class PosSaleRepository extends Repository {
     const variants = await this.saleDatabase.productVariant.findMany({
       where: {
         id: { in: variantIds },
-        OR: [
-          { product: { catalogAuthority: "UNAS" } },
-          // a készlet nélküli, OS-ben felvett termék is eladható (kártya 94f8e5d0), de csak saját árral és ÁFA-val, ugyanazzal a
-          // feltétellel, mint a keresőben (#3452 4. pont); a készletkezelt helyi termék továbbra sem
-          SELLABLE_UNTRACKED_LOCAL_VARIANT,
-        ],
+        // mit ad el a pénztár: `pos-sellable.ts`
+        OR: [...TILL_SALE_PRODUCTS],
       },
       select: {
         id: true,
@@ -230,6 +235,7 @@ export class PosSaleRepository extends Repository {
         unit: true,
         vatRate: true,
         unasReportedStock: true,
+        ...TILL_OWN_PRICE_SELECT,
         product: {
           select: {
             name: true,
@@ -287,6 +293,7 @@ export class PosSaleRepository extends Repository {
     const componentVariantBySku = new Map(
       componentVariants.map((variant) => [variant.sku, variant]),
     );
+    const now = new Date();
     const result = new Map<string, PosSaleVariantInfo>();
     for (const variant of variants) {
       const snapshot = variant.product.unasSnapshot;
@@ -334,6 +341,14 @@ export class PosSaleRepository extends Repository {
         vatRate: variant.vatRate ?? snapshot?.vatRate ?? null,
         syncToUnas: isUnasMasteredVariant(variant),
         untracked,
+        unsellableReason:
+          variant.product.catalogAuthority === "ACROPORA"
+            ? tillOwnPrice(
+                variant,
+                variant.vatRate ?? snapshot?.vatRate ?? null,
+                now,
+              ).unsellableReason
+            : null,
         // a készlet nélküli termék eladása nem könyvel készletet: nincs összetevő, ugyanúgy, mint a kézi tételnél
         stockComponents: untracked
           ? []
