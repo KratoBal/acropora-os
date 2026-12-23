@@ -68,7 +68,7 @@ import { useBillingDocumentPdf } from "./use-billing-document-pdf";
 const SOURCE_LABELS: Record<string, string> = {
   PROJECT: "Projekt",
   SALES_ORDER: "Webshop rendelés",
-  POS_TRANSACTION: "POS tranzakció",
+  POS_TRANSACTION: "Pénztári eladás",
   WEBSHOP_ORDER: "Webshop rendelés",
   SERVICE_JOB: "Szerviz munka",
   COMPLETION_CERTIFICATE: "Teljesítési igazolás",
@@ -334,7 +334,14 @@ export function BillingDocumentDetailPage({
           detail.customer?.name,
           detail.sourceType
             ? `Forrás: ${SOURCE_LABELS[detail.sourceType] ?? detail.sourceType}${
-                detail.sourceId ? ` · ${detail.sourceId}` : ""
+                detail.sourceType === "POS_TRANSACTION"
+                  ? // its number is the reference; the id says nothing to a person
+                    detail.reference
+                    ? ` · ${detail.reference}`
+                    : ""
+                  : detail.sourceId
+                    ? ` · ${detail.sourceId}`
+                    : ""
               }`
             : null,
         ]
@@ -899,6 +906,7 @@ export function BillingDocumentDetailPage({
       {detail.documentNumber ? (
         <BillingStornoDialog
           number={detail.documentNumber}
+          fromPosSale={detail.sourceType === "POS_TRANSACTION"}
           open={storno.open}
           busy={storno.busy}
           onConfirm={() => void storno.confirm(detail.id)}

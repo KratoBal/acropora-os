@@ -233,6 +233,8 @@ export {
   szamlazzMoneyDecimals,
   szamlazzUnitNetFromGross,
 } from "./billing-szamlazz-amounts.js";
+export { posSalePaidLineGross } from "./billing-pos-sale.js";
+export type { BillingPosSale, BillingPosSaleLine } from "./billing-pos-sale.js";
 export type {
   SzamlazzAmountRule,
   SzamlazzDocumentTotals,

@@ -16,6 +16,7 @@ import type {
   WebshopTransferFacts,
 } from "./billing-document-issue.js";
 import type { NormalizedBillingDraft } from "./billing-document-draft.js";
+import type { PosSaleInvoiceFact, PosSaleRow } from "./billing-pos-sale.js";
 import { quoteBasisFrom, type QuoteBasis } from "./billing-final-lines.js";
 import {
   loadRelatedBillingDocuments,
@@ -574,19 +575,7 @@ export class BillingDocumentsRepository {
       },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
-    const numbers = rows.flatMap((row) =>
-      row.invoiceNumber ? [row.invoiceNumber] : [],
-    );
-    const siteCancelled = numbers.length
-      ? new Set(
-          (
-            await this.database.externalBillingDocument.findMany({
-              where: { documentNumber: { in: numbers }, cancelled: true },
-              select: { documentNumber: true },
-            })
-          ).map((doc) => doc.documentNumber),
-        )
-      : new Set<string>();
+    const siteCancelled = await this.siteCancelledNumbers(rows);
     return rows.map((row) => ({
       documentType: row.documentType as WebshopOrderInvoiceFact["documentType"],
       status: row.status as WebshopOrderInvoiceFact["status"],
@@ -595,6 +584,101 @@ export class BillingDocumentsRepository {
         row.correctionInvoices.length > 0 ||
         (row.invoiceNumber !== null && siteCancelled.has(row.invoiceNumber)),
     }));
+  }
+
+  /** Which of these invoices were cancelled on the Számlázz.hu site (the feed's mark, not an OS storno). */
+  private async siteCancelledNumbers(
+    rows: readonly { invoiceNumber: string | null }[],
+  ): Promise<Set<string>> {
+    const numbers = rows.flatMap((row) =>
+      row.invoiceNumber ? [row.invoiceNumber] : [],
+    );
+    if (!numbers.length) return new Set();
+    const cancelled = await this.database.externalBillingDocument.findMany({
+      where: { documentNumber: { in: numbers }, cancelled: true },
+      select: { documentNumber: true },
+    });
+    return new Set(cancelled.map((doc) => doc.documentNumber));
+  }
+
+  /** A till sale with its lines, for its invoice (card 159ffef1). `null`: no such order. */
+  posSale(saleId: string): Promise<PosSaleRow | null> {
+    return this.database.salesOrder.findUnique({
+      where: { id: saleId },
+      select: {
+        id: true,
+        orderNumber: true,
+        channel: true,
+        status: true,
+        customerId: true,
+        paymentMethod: true,
+        discountPercent: true,
+        totalGross: true,
+        loyaltyRedeemedHuf: true,
+        createdAt: true,
+        completedAt: true,
+        lines: {
+          orderBy: { id: "asc" },
+          select: {
+            variantId: true,
+            sku: true,
+            description: true,
+            quantity: true,
+            unit: true,
+            taxRate: true,
+            lineGross: true,
+            variant: { select: { productId: true } },
+          },
+        },
+      },
+    });
+  }
+
+  /** The till sale's issued or issuing invoices besides `excludeId`, with whether each is cancelled (card 159ffef1). */
+  async posSaleInvoices(
+    saleId: string,
+    excludeId: string | null,
+  ): Promise<PosSaleInvoiceFact[]> {
+    const rows = await this.database.invoice.findMany({
+      where: {
+        sourceType: "POS_TRANSACTION",
+        sourceId: saleId,
+        ...(excludeId ? { id: { not: excludeId } } : {}),
+        documentType: "INVOICE",
+        status: { in: ["ISSUED", "ISSUING"] },
+      },
+      select: {
+        id: true,
+        invoiceNumber: true,
+        correctionInvoices: {
+          where: { documentType: "STORNO", status: "ISSUED" },
+          select: { id: true },
+        },
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    const siteCancelled = await this.siteCancelledNumbers(rows);
+    return rows.map((row) => ({
+      id: row.id,
+      number: row.invoiceNumber,
+      cancelled:
+        row.correctionInvoices.length > 0 ||
+        (row.invoiceNumber !== null && siteCancelled.has(row.invoiceNumber)),
+    }));
+  }
+
+  /** The till sale's newest unfinished draft, to be continued instead of a second one. */
+  posSaleDraft(saleId: string): Promise<{ id: string } | null> {
+    return this.database.invoice.findFirst({
+      where: {
+        ...OWN_ROWS,
+        sourceType: "POS_TRANSACTION",
+        sourceId: saleId,
+        status: { in: [...EDITABLE] },
+      },
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+      select: { id: true },
+    });
   }
 
   /**

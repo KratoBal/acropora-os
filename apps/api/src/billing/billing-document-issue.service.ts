@@ -47,6 +47,7 @@ import {
   buildIssueInput,
   finalInvoiceIssueProblem,
 } from "./billing-document-issue.js";
+import { posSaleDraftProblem, posSaleRefusal } from "./billing-pos-sale.js";
 import { customerTaxNumberProblem } from "./buyer-tax-number.js";
 import { BillingDocumentIssueRepository } from "./billing-document-issue.repository.js";
 import {
@@ -228,6 +229,25 @@ export class BillingDocumentIssueService {
   }
 
   /**
+   * ONE TILL SALE, ONE INVOICE, NO MORE GOODS THAN WERE SOLD (card 159ffef1); other sources pass. Checked at saving too, but another
+   * draft of the same sale may have been issued since.
+   */
+  private async posSaleProblem(
+    row: BillingDocumentRow,
+  ): Promise<string | null> {
+    if (row.sourceType !== "POS_TRANSACTION") return null;
+    const sale = row.sourceId
+      ? await this.documents.posSale(row.sourceId)
+      : null;
+    return (
+      posSaleRefusal(
+        sale,
+        sale ? await this.documents.posSaleInvoices(sale.id, row.id) : [],
+      ) ?? (sale ? posSaleDraftProblem(sale, row) : null)
+    );
+  }
+
+  /**
    * IS THE PROFORMA THIS DOCUMENT SETTLES PAID: an advance invoice by the Számlázz.hu feed (card 00926d89), a webshop order's
    * invoice by the OS transfer receipt (card d31a66a3, S1). The shared reading (`proformaPaidOf`), so the window, the preview
    * and the issue cannot disagree.
@@ -305,6 +325,8 @@ export class BillingDocumentIssueService {
     // ugyanígy az előlegezett munka sima számlája (L6)
     const advanceProblem = await this.openAdvanceProblem(row);
     if (advanceProblem) throw new ConflictException(advanceProblem);
+    const posSaleProblem = await this.posSaleProblem(row);
+    if (posSaleProblem) throw new ConflictException(posSaleProblem);
     // a due date already past is proposed from today with the buyer's payment days, as a new invoice counts them
     const paymentDueDays =
       (row.customerId
@@ -417,6 +439,9 @@ export class BillingDocumentIssueService {
     // EGY WEBSHOP RENDELÉS EGYSZER (kártya d31a66a3, S1): vagy egy számla, vagy előleg- és végszámla, a kettő együtt nem
     const webshopProblem = await this.webshopOverbilling(row);
     if (webshopProblem) throw new ConflictException(webshopProblem);
+    // EGY PÉNZTÁRI ELADÁS EGYSZER (kártya 159ffef1)
+    const posSaleProblem = await this.posSaleProblem(row);
+    if (posSaleProblem) throw new ConflictException(posSaleProblem);
     // AZ ELŐRE UTALÁS SZÁMLÁJA A SZERKESZTŐBŐL IS (barracuda a #2884-en): összeg fillérre, előleg, Autokassza, a rendelés oldalával azonos szabállyal
     const transferProblem = await this.webshopTransferInvoice(row);
     if (transferProblem) throw new ConflictException(transferProblem);
@@ -561,6 +586,12 @@ export class BillingDocumentIssueService {
     if (webshopRace) {
       await this.repository.markFailed(id, webshopRace);
       throw new ConflictException(webshopRace);
+    }
+    // és a pénztári eladásra: két vázlat ugyanabból az eladásból egyszerre kiállítva
+    const posSaleRace = await this.posSaleProblem(row);
+    if (posSaleRace) {
+      await this.repository.markFailed(id, posSaleRace);
+      throw new ConflictException(posSaleRace);
     }
 
     let response;

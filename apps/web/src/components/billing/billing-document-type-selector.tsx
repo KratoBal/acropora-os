@@ -12,7 +12,7 @@ import {
 const SOURCE_LABELS: Record<string, string> = {
   PROJECT: "Projekt",
   SALES_ORDER: "Webshop rendelés",
-  POS_TRANSACTION: "POS tranzakció",
+  POS_TRANSACTION: "Pénztári eladás",
   WEBSHOP_ORDER: "Webshop rendelés",
   SERVICE_JOB: "Szerviz munka",
   COMPLETION_CERTIFICATE: "Teljesítési igazolás",
@@ -64,7 +64,10 @@ export function BillingDocumentTypeSelector({
         {source ? (
           <span className="shrink-0 rounded-md bg-white/70 px-2 py-1 text-xs text-pilot-grey-600">
             Forrás: {SOURCE_LABELS[source.type] ?? source.type}
-            {source.id ? ` · ${source.id}` : ""}
+            {/* the sale's id says nothing to a person; its number is the reference */}
+            {source.id && source.type !== "POS_TRANSACTION"
+              ? ` · ${source.id}`
+              : ""}
           </span>
         ) : null}
       </div>
@@ -76,9 +79,12 @@ export function BillingDocumentTypeSelector({
           onChange={onTypeChange}
           // a végszámla csak előlegről készül, és az előlegéhez kötött: üres
           // lapon nem választható, a saját vázlatán pedig nem váltható át
+          // a till sale is handed over and paid: only an invoice can follow it (the server refuses the rest)
           options={(documentType === "FINAL_INVOICE"
             ? (["FINAL_INVOICE"] as const)
-            : BILLING_NEW_DOCUMENT_TYPES
+            : source?.type === "POS_TRANSACTION"
+              ? (["INVOICE"] as const)
+              : BILLING_NEW_DOCUMENT_TYPES
           ).map((type) => ({
             value: type,
             label: getDocumentCapabilities(type).label,

@@ -16,6 +16,7 @@ import type {
   BillingDocumentStatus,
   BillingDocumentType,
   BillingEmailStatus,
+  BillingPosSale,
   BillingSourceType,
   InvoiceFormat,
 } from "@acropora/types";
@@ -47,6 +48,11 @@ import {
   finalLinesSource,
   type QuoteBasis,
 } from "./billing-final-lines.js";
+import {
+  billingPosSaleOf,
+  posSaleDraftProblem,
+  posSaleRefusal,
+} from "./billing-pos-sale.js";
 import type { BillingDocumentDraftDto } from "./dto/billing-document-draft.dto.js";
 
 /**
@@ -332,7 +338,7 @@ export class BillingDocumentsService {
    * megjegyzés és a tételek; a dátumok a MAI nappal indulnak (nem az eredetiéi:
    * egy régi dátum csendben nem utazik tovább). AMIT NEM: a számot, a forrást (a másolat KÉZI, `MANUAL`: egy szerződés- vagy webshop-rendeléshez
    * kötött másolat a forrás maradékát fogyasztaná, vagy a rendelést ismét
-   * számlázottnak mutatná), a szerződés-tételre mutatást, a díjbekérőhöz és az
+   * számlázottnak mutatná; kivétel a pénztári eladás, lent), a szerződés-tételre mutatást, a díjbekérőhöz és az
    * előleghez kötést, és a kiállítás eredményét (PDF, e-mail, készletmozgás).
    *
    * CSAK AMI ÜRES LAPRÓL IS KÉSZÍTHETŐ (`BILLING_NEW_DOCUMENT_TYPES`): a
@@ -383,8 +389,14 @@ export class BillingDocumentsService {
       language: source.language ?? "hu",
       reference: source.reference,
       note: source.note,
-      sourceType: "MANUAL",
-      sourceId: null,
+      // A TILL SALE'S INVOICE STAYS THE SALE'S (card 159ffef1): a corrected invoice copied from the cancelled one would otherwise take
+      // the goods off the stock again. While the original is live, `prepare` refuses the copy and says so.
+      ...(source.sourceType === "POS_TRANSACTION"
+        ? {
+            sourceType: "POS_TRANSACTION" as const,
+            sourceId: source.sourceId,
+          }
+        : { sourceType: "MANUAL" as const, sourceId: null }),
       lines: draftLinesOf(source).map((line) => ({
         ...line,
         contractItemId: null,
@@ -569,7 +581,16 @@ export class BillingDocumentsService {
           ? "A végszámla típusa nem változtatható: az előlegszámlájához kötött."
           : FINAL_ONLY_FROM_ADVANCE,
       );
-    const { draft, partner } = await this.prepare(input);
+    // a till sale's draft stays the sale's (card 159ffef1): under another source its issue would take the goods off the stock again
+    if (
+      current?.sourceType === "POS_TRANSACTION" &&
+      (input.sourceType !== "POS_TRANSACTION" ||
+        input.sourceId !== current.sourceId)
+    )
+      throw new BadRequestException(
+        "Ez a vázlat egy pénztári eladásé, a forrása nem változtatható.",
+      );
+    const { draft, partner } = await this.prepare(input, id);
     const outcome = await this.repository.update({
       id,
       expectedUpdatedAt: new Date(input.expectedUpdatedAt),
@@ -590,7 +611,22 @@ export class BillingDocumentsService {
     return this.detail(id);
   }
 
-  private async prepare(input: BillingDocumentDraftDto): Promise<{
+  /** A till sale as the start of its invoice (card 159ffef1). */
+  async posSale(saleId: string): Promise<BillingPosSale> {
+    const sale = await this.repository.posSale(saleId);
+    if (!sale || sale.channel !== "POS")
+      throw new NotFoundException("A pénztári eladás nem található.");
+    return billingPosSaleOf(
+      sale,
+      await this.repository.posSaleInvoices(saleId, null),
+      await this.repository.posSaleDraft(saleId),
+    );
+  }
+
+  private async prepare(
+    input: BillingDocumentDraftDto,
+    documentId: string | null = null,
+  ): Promise<{
     draft: NormalizedBillingDraft;
     partner: { name: string; taxNumber: string | null };
   }> {
@@ -614,6 +650,18 @@ export class BillingDocumentsService {
         throw new BadRequestException(
           `A(z) „${stray.description}” sor olyan szerződés-tételre mutat, ami nem a bizonylat forrás-szerződéséhez tartozik.`,
         );
+    }
+    // A TILL SALE'S INVOICE (card 159ffef1): this source switches the stock movement off, so the sale is checked, not believed
+    if (normalized.draft.sourceType === "POS_TRANSACTION") {
+      const saleId = normalized.draft.sourceId;
+      const sale = saleId ? await this.repository.posSale(saleId) : null;
+      const refusal = posSaleRefusal(
+        sale,
+        sale ? await this.repository.posSaleInvoices(sale.id, documentId) : [],
+      );
+      if (refusal || !sale) throw new ConflictException(refusal);
+      const problem = posSaleDraftProblem(sale, normalized.draft);
+      if (problem) throw new BadRequestException(problem);
     }
     const customer = await this.repository.customer(input.customerId);
     if (!customer)

@@ -173,7 +173,9 @@ export function newEditorState(input: {
     paymentMethod: PAYMENT_METHODS[0],
     currency: "HUF",
     language: "hu",
-    reference: input.sourceId ?? "",
+    // a till sale's id says nothing to a person: its number becomes the reference when it loads (`withPosSale`)
+    reference:
+      input.sourceType === "POS_TRANSACTION" ? "" : (input.sourceId ?? ""),
     note: "",
     sourceType: input.sourceType ?? null,
     sourceId: input.sourceId ?? null,
