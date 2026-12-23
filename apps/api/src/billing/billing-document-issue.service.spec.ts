@@ -19,6 +19,7 @@ import {
   DocumentStoreNotReadyError,
   type DocumentStore,
 } from "../service-assets/document-store/document-store.js";
+import type { PosSaleInvoiceFact, PosSaleRow } from "./billing-pos-sale.js";
 import type { WebshopOrderInvoiceFact } from "./billing-document-issue.js";
 import type { BillingDocumentIssueRepository } from "./billing-document-issue.repository.js";
 import type { BillingDocumentStockRepository } from "./billing-document-stock.repository.js";
@@ -170,6 +171,9 @@ function setup(
       items: Array<{ id: string; quantity: string }>;
       billed: Array<{ contractItemId: string; quantity: string }>;
     };
+    /** The till sale the invoice was made from (159ffef1), and its other invoices before / after the claim. */
+    posSale?: PosSaleRow | null;
+    posSaleInvoices?: (afterClaim: boolean) => PosSaleInvoiceFact[];
     /** The webshop order's other invoices (d31a66a3, S1), before / after the claim. */
     webshopInvoices?: (afterClaim: boolean) => WebshopOrderInvoiceFact[];
     /** The webshop transfer that paid the proforma (d31a66a3, S1); null: none (the default). */
@@ -195,6 +199,7 @@ function setup(
     paymentDaysFor: [] as string[],
     proformaFactsFor: [] as string[],
     webshopAsked: [] as string[],
+    posSaleAsked: [] as string[],
   };
   let current = {
     ...row(options.status, options.format),
@@ -249,6 +254,14 @@ function setup(
       return (
         options.contractFacts?.(calls.claim > 0) ?? { items: [], billed: [] }
       );
+    },
+    posSale: async (saleId: string) => {
+      calls.posSaleAsked.push(saleId);
+      return options.posSale ?? null;
+    },
+    posSaleInvoices: async (saleId: string, excludeId: string) => {
+      calls.posSaleAsked.push(`${saleId} without ${excludeId}`);
+      return options.posSaleInvoices?.(calls.claim > 0) ?? [];
     },
     webshopOrderInvoices: async (orderId: string, excludeId: string) => {
       calls.webshopAsked.push(`invoices ${orderId} without ${excludeId}`);
@@ -454,6 +467,79 @@ describe("BillingDocumentIssueService", () => {
     });
     await issue(service).catch(() => undefined);
     assert.deepEqual(calls.excluded[0], ["doc-1", "adv-1"]);
+  });
+
+  /*
+    ONE TILL SALE, ONE INVOICE (card 159ffef1). WHAT TURNS IT RED: a second invoice of the sale, or one with goods the sale did not
+    have, reaches Számlázz.hu; the check before the claim claims; a race found after the claim still calls; the window opens for a
+    document that would be refused; an invoice from another source asks about a till sale.
+  */
+  const posRow = { sourceType: "POS_TRANSACTION", sourceId: "sale-1" };
+  const posSale = {
+    id: "sale-1",
+    orderNumber: "POS-1",
+    channel: "POS",
+    status: "COMPLETED",
+    loyaltyRedeemedHuf: null,
+    lines: [
+      {
+        variantId: "v-1",
+        quantity: d("1"),
+        variant: { productId: "p-1" },
+      },
+    ],
+  } as unknown as PosSaleRow;
+  const issuedBefore = { id: "doc-0", number: "E-ACR-5", cancelled: false };
+
+  it("POS-SALE: goes out when the sale has no other live invoice, and another source never asks", async () => {
+    const free = setup({
+      over: posRow,
+      posSale,
+      posSaleInvoices: () => [{ ...issuedBefore, cancelled: true }],
+    });
+    assert.equal((await issue(free.service)).status, "ISSUED");
+    assert.equal(free.calls.generate, 1);
+    assert.ok(free.calls.posSaleAsked.includes("sale-1 without doc-1"));
+    const manual = setup();
+    await issue(manual.service);
+    assert.deepEqual(manual.calls.posSaleAsked, []);
+  });
+
+  it("POS-SALE-TWICE: a second invoice stops before the claim, by the first one's number, and the window says it too", async () => {
+    const { service, calls } = setup({
+      over: posRow,
+      posSale,
+      posSaleInvoices: () => [issuedBefore],
+    });
+    await assert.rejects(issue(service), /POS-1.*E-ACR-5/);
+    await assert.rejects(service.summary("doc-1"), /E-ACR-5/);
+    assert.deepEqual([calls.claim, calls.generate], [0, 0]);
+  });
+
+  it("POS-SALE-RACE: another draft of the sale claimed meanwhile: ISSUE_FAILED, no call", async () => {
+    const { service, calls } = setup({
+      over: posRow,
+      posSale,
+      posSaleInvoices: (afterClaim) =>
+        afterClaim ? [{ ...issuedBefore, number: null }] : [],
+    });
+    await assert.rejects(issue(service), ConflictException);
+    assert.deepEqual([calls.claim, calls.generate], [1, 0]);
+    assert.match(calls.failed[0] ?? "", /kiállítás alatt/);
+  });
+
+  it("POS-SALE-EXTRA: goods the sale did not have, or a sale that is gone, stop before the claim", async () => {
+    const extra = setup({
+      over: {
+        ...posRow,
+        lines: [{ ...row().lines[0]!, productId: "p-2", variantId: "v-2" }],
+      },
+      posSale,
+    });
+    await assert.rejects(issue(extra.service), /több van a számlán/);
+    const gone = setup({ over: posRow, posSale: null });
+    await assert.rejects(issue(gone.service), /nem található/);
+    assert.deepEqual([extra.calls.claim, gone.calls.claim], [0, 0]);
   });
 
   /*

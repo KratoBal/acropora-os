@@ -42,6 +42,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 const api = vi.hoisted(() => ({
+  posSale: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
   detail: vi.fn(),
@@ -543,6 +544,111 @@ describe("BillingDocumentEditor", () => {
     ]);
     // az első mentés után a kosár nem nyílik újra (barracuda, #1642)
     expect(readPosInvoiceHandoff(() => window.sessionStorage, key!)).toBeNull();
+  });
+
+  /*
+    THE INVOICE OF A RECORDED TILL SALE (card 159ffef1). WHAT TURNS IT RED: the draft goes out as MANUAL or without the sale's id (its
+    issue would take the goods off the stock a second time), also when the sale did not load; the lines are not at the paid price; the
+    sale's customer, day, payment or number is missing; another document type can be chosen; the page does not say the stock is done.
+  */
+  const posSale = {
+    saleId: "sale-1",
+    orderNumber: "POS-20261223-1",
+    customerId: "cust-1",
+    soldOn: "2026-12-20",
+    paymentMethod: "CARD",
+    lines: [
+      {
+        productId: "product-1",
+        variantId: "variant-1",
+        sku: "RS-RM500",
+        description: "Red Sea ReefMat 500",
+        quantity: "2",
+        unit: "db",
+        vatRatePercent: "27",
+        lineGross: "35856",
+      },
+      {
+        productId: null,
+        variantId: null,
+        sku: "KÉZI",
+        description: "Tömlő",
+        quantity: "1.5",
+        unit: "m",
+        vatRatePercent: "27",
+        lineGross: "738",
+      },
+    ],
+    invoice: null,
+    draft: null,
+    refusal: null,
+  };
+
+  it("WEB-INVOICE-FROM-SALE: a till sale fills the invoice at the paid price and stays its source", async () => {
+    products.detail.mockResolvedValue({
+      variants: [
+        { id: "variant-1", sku: "RS-RM500", name: null, isActive: true },
+      ],
+    });
+    api.posSale.mockResolvedValue(posSale);
+    render(<BillingDocumentEditor posSaleId="sale-1" />);
+    await screen.findByText(/Adószám: 12345678-2-42/);
+    expect(api.posSale.mock.calls[0]?.[1]).toBe("sale-1");
+    expect(within(summary()).getByText("Bruttó").nextSibling).toHaveTextContent(
+      /36\s594\sFt/,
+    );
+    expect(
+      screen.getByText(/A készletet az eladás már levonta/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "Díjbekérő" })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Vázlat mentése|Mentés…/ }),
+    );
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    const [, created] = api.create.mock.calls[0]!;
+    expect(created).toMatchObject({
+      documentType: "INVOICE",
+      sourceType: "POS_TRANSACTION",
+      sourceId: "sale-1",
+      reference: "POS-20261223-1",
+      customerId: "cust-1",
+      fulfillmentDate: "2026-12-20",
+      paymentMethod: "Bankkártya",
+      lines: [
+        { productId: "product-1", variantId: "variant-1", quantity: "2" },
+        { productId: null, description: "Tömlő", quantity: "1.5" },
+      ],
+    });
+    // paid at the counter: due today, not eight days after the sale
+    expect(created.dueDate).not.toBe("2026-12-28");
+  });
+
+  it("WEB-INVOICE-FROM-SALE: a refused or unreadable sale says why, leaves no lines and stays a till sale's draft", async () => {
+    api.posSale.mockResolvedValueOnce({
+      ...posSale,
+      refusal: "A(z) POS-20261223-1 eladásról már van számla (E-7).",
+    });
+    const refused = render(<BillingDocumentEditor posSaleId="sale-1" />);
+    expect(
+      await screen.findByText(/már van számla \(E-7\)/),
+    ).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Red Sea ReefMat 500")).toBeNull();
+    refused.unmount();
+
+    api.posSale.mockRejectedValueOnce(new Error("Nincs kapcsolat."));
+    render(<BillingDocumentEditor posSaleId="sale-1" />);
+    expect(await screen.findByText("Nincs kapcsolat.")).toBeInTheDocument();
+    await pickPartner();
+    addLine("Só", "1", "1000");
+    fireEvent.click(
+      screen.getByRole("button", { name: /Vázlat mentése|Mentés…/ }),
+    );
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    expect(api.create.mock.calls[0]![1]).toMatchObject({
+      sourceType: "POS_TRANSACTION",
+      sourceId: "sale-1",
+      reference: null,
+    });
   });
 
   /*
