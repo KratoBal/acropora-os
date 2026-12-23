@@ -162,6 +162,16 @@ describe("the search document a product is turned into", () => {
     );
   });
 
+  it("does not ask the frozen mirror whether a product WE own is still there", () => {
+    const ours = { catalogAuthority: "ACROPORA", mirrorState: "MISSING" };
+    assert.equal(buildDocument(sourceProduct(ours)).isSearchable, true);
+    // ... while our own switch still decides
+    assert.equal(
+      buildDocument(sourceProduct({ ...ours, isActive: false })).isSearchable,
+      false,
+    );
+  });
+
   it("leaves a disputed product findable", () => {
     // CONFLICT: az adat vitatott, de a "van ilyenünk" állítás igaz marad.
     assert.equal(
@@ -287,44 +297,108 @@ describe("which parameters the document carries, and why an empty band is an ans
   });
 
   /**
-   * THE ONE THAT CHANGES BEHAVIOUR. After a takeover the snapshot is frozen,
-   * and feeding it into search presents the shop's last word as current truth.
+   * AFTER A TAKEOVER THE MIRROR IS FROZEN (T7a). WHAT TURNS IT RED: a parameter that goes stale (a price portal's
+   * price is one of them) in the search text; a name nobody has looked at; a frozen brand or part number beside ours.
    */
-  it("reads NOTHING from the frozen mirror once the product is ours", () => {
+  const parameter = (name: string, value: string) => ({
+    id: "1",
+    type: "text",
+    name,
+    value,
+  });
+  const frozen = (parameters: unknown) => ({
+    descriptionShort: "x",
+    descriptionLong: null,
+    parameters,
+  });
+  const noOwn = { brand: null, variants: [{ manufacturerPartNumber: null }] };
+  const names = (chosen: { value: unknown }) =>
+    (chosen.value as Array<{ name: string }>).map((entry) => entry.name);
+
+  it("keeps only the lasting names of a frozen mirror, and says it is frozen", () => {
+    const parameters = [
+      parameter("Google Product Category", "kisállat-felszerelés"),
+      parameter("Gyártói cikkszám", "9579907673293"),
+      parameter("brand", "Modern Reef"),
+      parameter("Szín", "Fekete"),
+      parameter("Kiszerelés", "1000ml"),
+      parameter("Tájékoztató ár", "Az élőlények árai folyamatosan változnak"),
+      parameter("Olcsóbbat.hu Termék ára szállítási költséggel", "7490"),
+      parameter("Olcsóbbat.hu Szállítási idő", "10"),
+      parameter("Valami új név", "12 900 Ft"),
+    ];
+    const chosen = chooseParameters({
+      catalogAuthority: "ACROPORA",
+      ...noOwn,
+      unasSnapshot: { parameters },
+    });
+    assert.equal(chosen.source, "unas_frozen");
+    assert.deepEqual(names(chosen), [
+      "Google Product Category",
+      "Gyártói cikkszám",
+      "brand",
+      "Szín",
+      "Kiszerelés",
+    ]);
+
     const document = buildDocument(
       sourceProduct({
         catalogAuthority: "ACROPORA",
-        unasSnapshot: {
-          descriptionShort: "x",
-          descriptionLong: null,
-          parameters: { Kiszereles: "5 liter" },
-        },
+        unasSnapshot: frozen(parameters),
       }),
     );
-
-    assert.equal(document.parameters, "");
+    assert.ok(document.parameters.includes("1000ml"));
+    assert.doesNotMatch(document.parameters, /7490|12 900|Olcsóbbat|élőlények/);
   });
 
-  it("says WHY it is empty, which is not the same as having none", () => {
-    // "none" means we have not built the place they would come from. Without
-    // it, an empty band reads as "this product has no parameters", and a
-    // reader would act on a claim about the product that is not true.
-    const ours = chooseParameters({
+  it("compares a name like the import does: accents and case do not count", () => {
+    const chosen = chooseParameters({
       catalogAuthority: "ACROPORA",
-      unasSnapshot: { parameters: { Kiszereles: "5 liter" } },
+      ...noOwn,
+      unasSnapshot: { parameters: [parameter("KISZERELES", "5 liter")] },
     });
+    assert.deepEqual(names(chosen), ["KISZERELES"]);
+  });
 
-    assert.equal(ours.source, "none");
-    assert.equal(ours.value, null);
-    assert.equal(ours.words, "");
+  it("leaves out the frozen brand and part number where ours are filled, each on its own", () => {
+    const parameters = [
+      parameter("brand", "Régi Márka"),
+      parameter("Gyártói cikkszám", "REGI-1"),
+    ];
+    const read = (brand: string | null, partNumber: string | null) =>
+      chooseParameters({
+        catalogAuthority: "ACROPORA",
+        brand: brand === null ? null : { name: brand },
+        variants: [
+          { manufacturerPartNumber: null },
+          { manufacturerPartNumber: partNumber },
+        ],
+        unasSnapshot: { parameters },
+      });
+    assert.deepEqual(names(read("Új Márka", null)), ["Gyártói cikkszám"]);
+    assert.deepEqual(names(read(null, "UJ-1")), ["brand"]);
+    assert.deepEqual(names(read(" ", " ")), ["brand", "Gyártói cikkszám"]);
+    assert.equal(read("Új Márka", "UJ-1").source, "none");
+  });
 
-    const theirs = chooseParameters({
-      catalogAuthority: "UNAS",
-      unasSnapshot: { parameters: { Kiszereles: "5 liter" } },
-    });
-
-    assert.equal(theirs.source, "unas");
-    assert.notEqual(theirs.value, null);
+  it("says 'none' when nothing lasting is left, or the shape has no names to check", () => {
+    for (const parameters of [
+      null,
+      [],
+      { Kiszereles: "5 liter" },
+      "Kiszerelés: 5 liter",
+      [parameter("Kiszerelés", " "), null, "Kiszerelés", { name: "Szín" }],
+      [parameter("Olcsóbbat.hu Gyártó", "Acropora")],
+    ])
+      assert.deepEqual(
+        chooseParameters({
+          catalogAuthority: "ACROPORA",
+          ...noOwn,
+          unasSnapshot: { parameters },
+        }),
+        { source: "none", value: null, words: "" },
+        JSON.stringify(parameters),
+      );
   });
 
   it("reports the mirror as the source even when the mirror is empty", () => {
@@ -332,6 +406,7 @@ describe("which parameters the document carries, and why an empty band is an ans
     // ACROPORA one with none is a fact about us. The source keeps them apart.
     const chosen = chooseParameters({
       catalogAuthority: "UNAS",
+      ...noOwn,
       unasSnapshot: { parameters: null },
     });
 
@@ -344,6 +419,7 @@ describe("which parameters the document carries, and why an empty band is an ans
     // showing what we have: dropping data on an unset flag would lose it.
     const chosen = chooseParameters({
       catalogAuthority: null,
+      ...noOwn,
       unasSnapshot: { parameters: { Kiszereles: "5 liter" } },
     });
 

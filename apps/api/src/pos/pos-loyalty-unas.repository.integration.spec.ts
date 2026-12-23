@@ -161,9 +161,10 @@ describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
       key: string,
       own: { from: number; to: number } | null,
       mirror: { from: number | null; to: number | null } | null,
+      catalogAuthority: "UNAS" | "ACROPORA" = "UNAS",
     ) => {
       const product = await prisma.product.create({
-        data: { name: `${PREFIX}${key}` },
+        data: { name: `${PREFIX}${key}`, catalogAuthority },
       });
       const variant = await prisma.productVariant.create({
         data: {
@@ -205,8 +206,23 @@ describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
     const ownOver = await make("own-over", { from: -3, to: -1 }, null);
     const mirrorLater = await make("mirror-later", null, { from: 1, to: 2 });
     const plain = await make("plain", null, null);
+    // átvett termék: a tükör befagyott, a benne álló vég nélküli akció nem akció
+    const takenOver = await make(
+      "taken-over",
+      null,
+      { from: -1, to: null },
+      "ACROPORA",
+    );
     const onSale = await repository.variantsOnSale(
-      [ownRunning, mirrorOpen, ownOver, mirrorLater, plain, ownRunning],
+      [
+        ownRunning,
+        mirrorOpen,
+        ownOver,
+        mirrorLater,
+        plain,
+        takenOver,
+        ownRunning,
+      ],
       now,
     );
     assert.deepEqual([...onSale].sort(), [ownRunning, mirrorOpen].sort());

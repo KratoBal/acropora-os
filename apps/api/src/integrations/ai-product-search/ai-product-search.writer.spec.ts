@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  AiProductSearchWriter,
   writeSearchDocument,
   type DocumentWriterClient,
 } from "./ai-product-search.writer.js";
@@ -105,6 +106,28 @@ describe("the one writer of the search document", () => {
 });
 
 describe("the balance between products and documents", () => {
+  // the recipe's own condition (`isSearchable`), or the balance reports a false difference for a taken-over MISSING product
+  it("counts a product we own whatever its frozen mirror says", async () => {
+    const wheres: unknown[] = [];
+    const count = async (args?: { where: unknown }) => {
+      wheres.push(args?.where);
+      return 0;
+    };
+    const writer = new AiProductSearchWriter();
+    Object.defineProperty(writer, "database", {
+      value: { product: { count }, aiProductSearchDocument: { count } },
+    });
+    await writer.balance();
+    assert.deepEqual(wheres[0], {
+      isActive: true,
+      OR: [
+        { catalogAuthority: "ACROPORA" },
+        { mirrorState: null },
+        { mirrorState: { not: "MISSING" } },
+      ],
+    });
+  });
+
   it("prints BOTH sides, not the difference", () => {
     // Ha egyszer eltolódik, azt kell tudni, MELYIK oldal mozdult.
     const { text, balanced } = describeBalance({

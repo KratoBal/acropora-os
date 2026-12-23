@@ -364,6 +364,44 @@ beforeEach(() => {
 });
 
 describe("WebshopOrderDetailPage", () => {
+  // card 24a40d20: what the invoice does not take from stock is said on the invoice card
+  it("lists the stock warnings on the invoice card, and none without them", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      stockWarnings: ["„A”: ezt a tételt az OS készletéből nem vonjuk le."],
+    });
+    const view = render(
+      createElement(WebshopOrderDetailPage, { id: "order_38" }),
+    );
+    const card = await screen.findByRole("region", { name: "Számla" });
+    expect(
+      within(card).getByTestId("webshop-stock-warnings").textContent,
+    ).toContain("„A”: ezt a tételt");
+    view.unmount();
+    api.detail.mockResolvedValue(detail);
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    await screen.findByRole("region", { name: "Számla" });
+    expect(screen.queryByTestId("webshop-stock-warnings")).toBeNull();
+  });
+
+  // card 24a40d20: a storno'd invoice does not count and is named, and the card offers the button again
+  it("names the storno'd invoice and offers a new one", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      cancelledInvoice: { id: "webshop-order_38", number: "E-2027-1" },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Számla" });
+    const note = within(card).getByTestId("webshop-cancelled-invoice");
+    expect(note.textContent).toContain("E-2027-1 számlát sztornózták");
+    expect(
+      within(note).getByRole("link", { name: "E-2027-1" }).getAttribute("href"),
+    ).toBe("/penzugy/szamlazas/webshop-order_38");
+    expect(
+      within(card).getByRole("button", { name: "Számla kiállítása" }),
+    ).toBeTruthy();
+  });
+
   it("shows the order the way the design does", async () => {
     api.detail.mockResolvedValue(detail);
     render(createElement(WebshopOrderDetailPage, { id: "order_38" }));

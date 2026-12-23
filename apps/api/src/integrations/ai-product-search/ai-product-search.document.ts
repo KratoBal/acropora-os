@@ -57,27 +57,24 @@ export function chooseDescription(
 }
 
 /**
- * WHERE THE PARAMETERS COME FROM, AND WHY AN EMPTY BAND IS AN ANSWER.
+ * WHERE THE PARAMETERS COME FROM, AND WHY MOST OF THE FROZEN ONES STAY BEHIND (T7a, card ec5ba51e).
  *
- * The parameters band was built from `unasSnapshot.parameters` for every
- * product, with no branch on ownership - three lines below a description that
- * has had that branch all along. For a product we have taken over, the snapshot
- * is FROZEN: the import no longer writes it, and what it holds is whatever the
- * shop said on the day we took the product. Feeding that into search as current
- * truth is the wrong direction, and it is the case the brief names.
+ * For a product the shop still owns, the band is the mirror's `parameters`, whole. For one WE own the mirror is
+ * FROZEN, and our own facts (`knowledge`) cover only a few products yet (test OS, 2026-12-23: 5 of 1983 have one the
+ * AI may see). So the frozen parameters travel, under their own source name, but only the names on a CLOSED LIST.
  *
- * ACROPORA-owned therefore reads NOTHING here, and that is deliberate: there is
- * no Acropora-side parameter source to read. Measured 2026-08-31: 84 models in
- * the schema, none named Attribute or Parameter; `ProductExtension` holds
- * purchasing and stock data, not catalogue parameters; `ProductDatasheet` is
- * structured but has no write path, so it is empty everywhere.
+ * WHY A LIST: a parameter is not always a lasting property. Of the twelve names on the live catalogue (2026-12-23)
+ * six are a price portal's (`Olcsóbbat.hu ...`), among them the product's price with shipping, on 105 products, and
+ * one is a text about the prices of live animals. Passed on whole, the old price would reach the model through this
+ * band. A name nobody has looked at stays out.
  *
- * AND THE EMPTY MUST NOT BE SILENT, which is the whole point of the source. An
- * unmarked empty band says "this product has no parameters". The source says
- * "we have not built the place they would come from yet". A reader acts
- * differently on those two, and only one of them is true.
+ * AND THE FROZEN TWIN OF A FIELD WE FILL STAYS OUT TOO (the brand, the maker's part number): once somebody corrects
+ * ours, the two would contradict each other.
+ *
+ * "none" is said, not left silent: it means we have nothing to build the band from, not that the product has no
+ * parameters.
  */
-export type AiParameterSource = "unas" | "none";
+export type AiParameterSource = "unas" | "unas_frozen" | "none";
 
 export interface ChosenParameters {
   source: AiParameterSource;
@@ -87,16 +84,69 @@ export interface ChosenParameters {
   words: string;
 }
 
+const PART_NUMBER_PARAMETER = "Gyártói cikkszám";
+const BRAND_PARAMETER = "brand";
+
+/** The frozen parameters that do not go stale. */
+export const LASTING_PARAMETERS: readonly string[] = [
+  PART_NUMBER_PARAMETER,
+  BRAND_PARAMETER,
+  "Szín",
+  "Kiszerelés",
+  "Google Product Category",
+];
+
+/** The comparison the UNAS import uses for a parameter's name (`brandValueFromParameters`). */
+const sameName = (left: string, right: string): boolean =>
+  left.trim().localeCompare(right, "hu", { sensitivity: "base" }) === 0;
+
+function lastingParameters(
+  parameters: unknown,
+  own: { brand: boolean; partNumber: boolean },
+): unknown[] {
+  // the import stores a list; any other shape has no names to check, so nothing of it goes on
+  if (!Array.isArray(parameters)) return [];
+  const names = LASTING_PARAMETERS.filter(
+    (name) =>
+      !(own.brand && name === BRAND_PARAMETER) &&
+      !(own.partNumber && name === PART_NUMBER_PARAMETER),
+  );
+  return parameters.filter((entry: unknown) => {
+    if (!entry || typeof entry !== "object") return false;
+    const { name, value } = entry as { name?: unknown; value?: unknown };
+    return (
+      typeof name === "string" &&
+      typeof value === "string" &&
+      value.trim() !== "" &&
+      names.some((allowed) => sameName(name, allowed))
+    );
+  });
+}
+
 export function chooseParameters(
   product: Pick<DescribableProduct, "catalogAuthority"> & {
+    brand: { name: string } | null;
+    variants: ReadonlyArray<{ manufacturerPartNumber: string | null }>;
     unasSnapshot: { parameters?: unknown } | null;
   },
 ): ChosenParameters {
-  if (product.catalogAuthority === "ACROPORA") {
-    return { source: "none", value: null, words: "" };
-  }
-
   const value = product.unasSnapshot?.parameters ?? null;
+
+  if (product.catalogAuthority === "ACROPORA") {
+    const lasting = lastingParameters(value, {
+      brand: Boolean(product.brand?.name.trim()),
+      partNumber: product.variants.some((variant) =>
+        Boolean(variant.manufacturerPartNumber?.trim()),
+      ),
+    });
+    return lasting.length === 0
+      ? { source: "none", value: null, words: "" }
+      : {
+          source: "unas_frozen",
+          value: lasting,
+          words: parameterWords(lasting),
+        };
+  }
 
   return { source: "unas", value, words: parameterWords(value) };
 }
@@ -108,7 +158,7 @@ export function chooseParameters(
  * visible rather than guessed at: rows carrying the old number have not been
  * rebuilt yet. Change this when the bands below change, and not otherwise.
  */
-export const AI_PRODUCT_SEARCH_DOCUMENT_VERSION = 2;
+export const AI_PRODUCT_SEARCH_DOCUMENT_VERSION = 3;
 
 export interface DocumentSourceProduct extends DescribableProduct {
   id: string;
@@ -254,8 +304,14 @@ export function buildDocument(product: DocumentSourceProduct): BuiltDocument {
      * product, and the search would silently answer only about the mirrored
      * catalogue - with every test green. CONFLICT stays searchable on
      * purpose: the data is disputed, but "we have this" is still true.
+     *
+     * FOR A PRODUCT WE OWN THE MIRROR DOES NOT SPEAK AT ALL (T7a): it is frozen, nothing would ever set a MISSING
+     * back, and the product may well be in our own shop. `balance()` counts by the same condition.
      */
-    isSearchable: product.isActive && product.mirrorState !== "MISSING",
+    isSearchable:
+      product.isActive &&
+      (product.catalogAuthority === "ACROPORA" ||
+        product.mirrorState !== "MISSING"),
     documentVersion: AI_PRODUCT_SEARCH_DOCUMENT_VERSION,
   };
 }
