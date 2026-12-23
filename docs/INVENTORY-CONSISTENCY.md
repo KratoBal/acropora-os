@@ -304,6 +304,24 @@ ellenőrzi (`billing-pos-sale.ts`): az eladás létezik és lezárt, nincs mási
 termékből sincs több a számlán, mint amennyit eladtak. A vázlat forrása később nem változtatható. A számla sztornója nem tesz vissza árut, mert a
 számla nem is vett le. A pénztár „Számlázás” gombja más út: ott nincs rögzített eladás, és a számla maga mozgatja a készletet.
 
+## Pénztári visszavétel (2026-12-23)
+
+Egy rögzített pénztári eladás tételei, vagy azok egy része visszavehető (`POST /pos/sales/:id/returns`, `pos-return.rules.ts`; kártya 0beddccf). Az
+eladás nem változik, a visszavétel (`PosReturn`) külön rekord a saját napján, a napi összesítőben külön oszlop (`returned`). A csere visszavétel és új
+eladás.
+
+- **Az áru** egy `RETURN_IN` mozgással jön vissza, a hivatkozása `PosReturn` (nem `SalesOrder`: a rendelés-ellenőrzés annak rendelést keresne), a
+  UNAS-kimenő sor forrása `POS_RETURN`. Hogy megy-e szám a régi boltba, azt a termék MAI gazdája dönti el.
+- **Mi jön vissza:** amit a tétel az eladáskor levont (`PosSaleLineStock`, minden új eladás írja). A mozgás változatonként összevont, abból egy
+  részleges visszavétel nem tudná, melyik tétel mit vitt el. A tábla előtti eladásnál a tételekre bontás csak akkor megy, ha legfeljebb egy csomag volt
+  benne, és a mai összetétele pontosan kiadja a mozgást; különben csak minden megmaradt tétel egyszerre vehető vissza, közvetlenül a mozgásból.
+- **A „nem adható el” darab** nem mozgat készletet, de elszámolt (`PosReturnStock.restocked = false`). A felső határ és a maradék az elszámolttal számol,
+  ezért egy későbbi visszavétel sem teszi a polcra.
+- **A felső határ:** egy változatból soha nem jön vissza több, mint amennyit az eladás levont, mínusz az eddig elszámolt; az eladás zárja alatt ellenőrzött.
+- **Az eladásból készült számla** a vevőnél maradt mennyiségről szól. Ha a számla a visszavétel előtt kiment, sztornózni kell, és újat készíteni a
+  megmaradt tételekről; ez a számla nem mozgat készletet, a sztornója sem.
+- Hűségponttal fizetett eladás visszavétele egyelőre nem rögzíthető; a szerzett pontot az eladás lapján kell visszavonni.
+
 ## Beszállítói számla piszkozat és „Bevételezés lezárása” (2026-12-10)
 
 A beszerzési számla piszkozatként is menthető (`draft: true`, az `PurchaseInvoiceStatus.DRAFT` érték eddig nem volt használva). A piszkozat megvan a

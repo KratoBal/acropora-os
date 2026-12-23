@@ -104,6 +104,8 @@ class FakeDb implements PosSaleDatabase {
     },
   };
 
+  posReturn = { findMany: async () => [] };
+
   stockItem = {
     findFirst: async (args: any) => {
       const item = this.stockItems.find(

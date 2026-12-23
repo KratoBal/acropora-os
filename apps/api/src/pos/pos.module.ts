@@ -24,6 +24,9 @@ import { PosLoyaltyService } from "./pos-loyalty.service.js";
 import { MedusaPosLoyaltyShop } from "./pos-loyalty.shop.js";
 import { PosProductSearchRepository } from "./pos-product-search.repository.js";
 import { PosProductSearchService } from "./pos-product-search.service.js";
+import { PosReturnController } from "./pos-return.controller.js";
+import { PosReturnRepository } from "./pos-return.repository.js";
+import { PosReturnService } from "./pos-return.service.js";
 import { PosSaleRepository } from "./pos-sale.repository.js";
 import { PosSaleService } from "./pos-sale.service.js";
 
@@ -33,7 +36,11 @@ import { PosSaleService } from "./pos-sale.service.js";
   // a webshop admin kliense (a hűségpont főkönyve): a rendelés-modul szolgáltatása; a UNAS kliens és tokenje: a bolti pont a
   // UNAS-egyenlegen (POS_LOYALTY_UNAS, alapból KI)
   imports: [WebshopOrdersModule, LoyaltyCardModule, UnasImportModule],
-  controllers: [PosController, PosLoyaltyUnasHealthController],
+  controllers: [
+    PosController,
+    PosReturnController,
+    PosLoyaltyUnasHealthController,
+  ],
   providers: [
     PosLoyaltyRepository,
     PosLoyaltyService,
@@ -56,6 +63,8 @@ import { PosSaleService } from "./pos-sale.service.js";
     PosInternalUseService,
     PosProductSearchRepository,
     PosProductSearchService,
+    PosReturnRepository,
+    PosReturnService,
     PosSaleRepository,
     PosSaleService,
   ],

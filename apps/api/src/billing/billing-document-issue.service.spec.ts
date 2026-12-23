@@ -486,6 +486,7 @@ describe("BillingDocumentIssueService", () => {
         variantId: "v-1",
         quantity: d("1"),
         variant: { productId: "p-1" },
+        posReturnLines: [],
       },
     ],
   } as unknown as PosSaleRow;

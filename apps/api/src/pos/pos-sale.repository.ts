@@ -33,6 +33,7 @@ import type { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
 import {
   summarizePosPayments,
   type PosPaymentRow,
+  type PosReturnRow,
 } from "./pos-payment-summary.js";
 import {
   toPosSaleDetail,
@@ -109,6 +110,28 @@ export interface CreatePosSaleLine {
   stockComponents: PosSaleStockComponent[];
 }
 
+/**
+ * What one sold line takes off the stock, per variant. Rounded to the column's six decimals HERE, once: the movement sums these same
+ * numbers, so the lines always add up to exactly what the movement took.
+ */
+export function lineStockOf(
+  line: Pick<CreatePosSaleLine, "quantity" | "stockComponents">,
+): (PosSaleStockComponent & { quantity: Prisma.Decimal })[] {
+  const byVariant = new Map<
+    string,
+    PosSaleStockComponent & { quantity: Prisma.Decimal }
+  >();
+  for (const component of line.stockComponents) {
+    const quantity = line.quantity
+      .times(component.quantityPerSale)
+      .toDecimalPlaces(6);
+    const existing = byVariant.get(component.variantId);
+    if (existing) existing.quantity = existing.quantity.plus(quantity);
+    else byVariant.set(component.variantId, { ...component, quantity });
+  }
+  return [...byVariant.values()];
+}
+
 export interface CreatePosSaleParams {
   orderNumber: string;
   warehouseId: string;
@@ -165,6 +188,12 @@ export interface PosPaymentRowsQuery {
   };
 }
 
+/// The returns' three columns for the same summary (card 0beddccf).
+export interface PosReturnRowsQuery {
+  where: { occurredAt: { gte: Date; lt: Date } };
+  select: { occurredAt: true; refundMethod: true; totalGross: true };
+}
+
 export interface PosSaleDatabase extends WarehouseLookupDatabase {
   productVariant: {
     findMany(args: unknown): Promise<
@@ -201,6 +230,9 @@ export interface PosSaleDatabase extends WarehouseLookupDatabase {
     findMany(args: unknown): Promise<SalesOrderListWithRelations[]>;
     findUnique(args: unknown): Promise<SalesOrderWithRelations | null>;
     count(args: unknown): Promise<number>;
+  };
+  posReturn: {
+    findMany(args: PosReturnRowsQuery): Promise<PosReturnRow[]>;
   };
   $transaction<T>(
     operation: (transaction: PosSaleTransaction) => Promise<T>,
@@ -441,6 +473,15 @@ export class PosSaleRepository extends Repository {
                 // szinkron OK-t.
                 syncStatus: "PENDING",
                 syncError: null,
+                // what THIS line takes off the stock (card 0beddccf): the movement below is summed per variant, so a partial return
+                // could not read it from there
+                posStock: {
+                  create: lineStockOf(line).map((part) => ({
+                    variantId: part.variantId,
+                    quantity: part.quantity,
+                    unit: part.unit,
+                  })),
+                },
               })),
             },
           },
@@ -482,10 +523,8 @@ export class PosSaleRepository extends Repository {
           }
         >();
         for (const line of params.lines) {
-          for (const component of line.stockComponents) {
-            const delta = line.quantity
-              .times(component.quantityPerSale)
-              .negated();
+          for (const component of lineStockOf(line)) {
+            const delta = component.quantity.negated();
             const existing = movementLinesByVariant.get(component.variantId);
             if (existing) {
               existing.quantityDelta = existing.quantityDelta.plus(delta);
@@ -588,7 +627,8 @@ export class PosSaleRepository extends Repository {
   }
 
   /**
-   * Completed POS sales per Budapest day and payment method. The read is
+   * Completed POS sales per Budapest day and payment method, and the returns
+   * of the same days in their own column. The read is
    * padded by a day on each side (instants), because the day boundaries are
    * decided in Budapest time by `summarizePosPayments`, not by the database.
    */
@@ -597,15 +637,12 @@ export class PosSaleRepository extends Repository {
     to: string,
   ): Promise<PosPaymentSummaryResponse> {
     const day = 86_400_000;
+    const range = {
+      gte: new Date(Date.parse(`${from}T00:00:00Z`) - day),
+      lt: new Date(Date.parse(`${to}T00:00:00Z`) + 2 * day),
+    };
     const rows = await this.saleDatabase.salesOrder.findMany({
-      where: {
-        channel: "POS",
-        status: "COMPLETED",
-        createdAt: {
-          gte: new Date(Date.parse(`${from}T00:00:00Z`) - day),
-          lt: new Date(Date.parse(`${to}T00:00:00Z`) + 2 * day),
-        },
-      },
+      where: { channel: "POS", status: "COMPLETED", createdAt: range },
       select: {
         createdAt: true,
         paymentMethod: true,
@@ -613,7 +650,11 @@ export class PosSaleRepository extends Repository {
         loyaltyRedeemedHuf: true,
       },
     });
-    return summarizePosPayments(from, to, rows);
+    const returns = await this.saleDatabase.posReturn.findMany({
+      where: { occurredAt: range },
+      select: { occurredAt: true, refundMethod: true, totalGross: true },
+    });
+    return summarizePosPayments(from, to, rows, returns);
   }
 
   async findById(id: string): Promise<PosSaleDetail | null> {

@@ -42,6 +42,7 @@ function sale(over: Partial<PosSaleRow> = {}): PosSaleRow {
         taxRate: d("27"),
         lineGross: d("10000"),
         variant: { productId: "p-1" },
+        posReturnLines: [],
       },
       {
         variantId: null,
@@ -52,6 +53,7 @@ function sale(over: Partial<PosSaleRow> = {}): PosSaleRow {
         taxRate: d("27"),
         lineGross: d("2000"),
         variant: null,
+        posReturnLines: [],
       },
     ],
     ...over,
@@ -156,6 +158,73 @@ describe("billingPosSaleOf", () => {
     assert.deepEqual(start.invoice, { id: "inv-1", number: "E-1" });
     assert.equal(start.draft, null);
     assert.match(start.refusal!, /E-1/);
+  });
+});
+
+/*
+  AFTER A RETURN (card 0beddccf). WHAT TURNS IT RED: the invoice still holds, or still asks money for, what the customer brought back;
+  an invoice of a fully returned sale can be started; a product that was never on the sale is blamed on the return.
+*/
+describe("the invoice after a till return", () => {
+  const back = (salt: string, saltGross: string, hose = "0") => {
+    const base = sale();
+    return sale({
+      lines: [
+        {
+          ...base.lines[0]!,
+          posReturnLines: [{ quantity: d(salt), gross: d(saltGross) }],
+        },
+        {
+          ...base.lines[1]!,
+          posReturnLines:
+            hose === "0" ? [] : [{ quantity: d(hose), gross: d("1800") }],
+        },
+      ],
+    });
+  };
+  const draft = (productId: string, quantity: string) => ({
+    documentType: "INVOICE",
+    lines: [
+      { kind: "ITEM", productId, variantId: null, description: "Só", quantity },
+    ],
+  });
+
+  it("starts from what was kept, at the paid price less the refund", () => {
+    assert.deepEqual(
+      billingPosSaleOf(back("1", "4500"), [], null).lines.map((line) => [
+        line.sku,
+        line.quantity,
+        line.lineGross,
+      ]),
+      [
+        ["SKU-1", "1", "4500"],
+        ["KÉZI", "1", "1800"],
+      ],
+    );
+    assert.deepEqual(
+      billingPosSaleOf(back("2", "9000"), [], null).lines.map(
+        (line) => line.sku,
+      ),
+      ["KÉZI"],
+    );
+  });
+
+  it("holds no more than was kept, and says why", () => {
+    const row = back("1", "4500");
+    assert.equal(posSaleDraftProblem(row, draft("p-1", "1")), null);
+    assert.match(posSaleDraftProblem(row, draft("p-1", "2"))!, /visszavették/);
+    assert.doesNotMatch(
+      posSaleDraftProblem(row, draft("p-9", "1"))!,
+      /visszavették/,
+    );
+  });
+
+  it("is not made when everything came back", () => {
+    assert.equal(posSaleRefusal(back("2", "9000"), []), null);
+    assert.match(
+      posSaleRefusal(back("2", "9000", "1"), [])!,
+      /minden tételét visszavették/,
+    );
   });
 });
 
