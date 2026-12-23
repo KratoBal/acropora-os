@@ -7,6 +7,7 @@ import {
 import {
   isOpenInventoryCount,
   type InventoryCountApplyResult,
+  type InventoryCountClosePreview,
   type InventoryCountDetail,
   type InventoryCountUploadResult,
 } from "@acropora/types";
@@ -240,6 +241,15 @@ export class InventoryCountService {
     );
   }
 
+  /** What a close now would do: how many stocked lines it would turn to zero (card ffe35453); read only. */
+  async closePreview(id: string): Promise<InventoryCountClosePreview> {
+    const current = await this.requireCount(id);
+    if (!isOpenInventoryCount(current.status)) return { zeroedLines: 0 };
+    return {
+      zeroedLines: await this.counts.zeroedLineCount(id, current.warehouseId),
+    };
+  }
+
   // A tényleges készletkönyvelés (StockMovement/StockItem/UnasStockSyncOutbox)
   // teljes egészében a repository egyetlen tranzakciójában, a közös
   // postInventoryMovement-en keresztül történik - lásd
@@ -251,6 +261,7 @@ export class InventoryCountService {
   async applyCorrection(
     id: string,
     actorUserId: string,
+    confirmedZeroedLines = 0,
   ): Promise<InventoryCountApplyResult> {
     const current = await this.requireCount(id);
     // a count recorded line by line in the UI, with no sheet uploaded, closes too (os-leltar-s1): the guard is that every line is
@@ -266,7 +277,7 @@ export class InventoryCountService {
       );
     }
 
-    return this.counts.applyCorrection(id, actorUserId);
+    return this.counts.applyCorrection(id, actorUserId, confirmedZeroedLines);
   }
 
   /** The count's status and the line, the light way (stock-take review point 11); the same 404s as the full load gave. */

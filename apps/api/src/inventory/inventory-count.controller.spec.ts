@@ -2,9 +2,11 @@ import "reflect-metadata";
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { ValidationPipe } from "@nestjs/common";
 import { PERMISSIONS } from "@acropora/types";
 
 import { REQUIRED_PERMISSIONS_KEY } from "../auth/decorators/require-permissions.decorator.js";
+import { ApplyInventoryCountDto } from "./dto/apply-inventory-count.dto.js";
 import { InventoryCountController } from "./inventory-count.controller.js";
 import type { InventoryCountService } from "./inventory-count.service.js";
 
@@ -23,6 +25,10 @@ describe("InventoryCountController permissions", () => {
     );
     assert.deepEqual(
       permissionsFor(InventoryCountController.prototype.downloadTemplate),
+      [PERMISSIONS.INVENTORY_VIEW],
+    );
+    assert.deepEqual(
+      permissionsFor(InventoryCountController.prototype.closePreview),
       [PERMISSIONS.INVENTORY_VIEW],
     );
   });
@@ -116,5 +122,40 @@ describe("InventoryCountController delegation", () => {
     } as never);
 
     assert.deepEqual(captured, ["count-1", "line-1", 9, "user-7"]);
+  });
+
+  // ffe35453: the confirmed number reaches the close; a page loaded before the field existed sends no body, which confirms nothing
+  it("passes the confirmed number of zeroed lines at the close, none when the body is missing", async () => {
+    const captured: unknown[][] = [];
+    const controller = new InventoryCountController({
+      applyCorrection: async (...args: unknown[]) => {
+        captured.push(args);
+        return {};
+      },
+    } as unknown as InventoryCountService);
+    const pipe = new ValidationPipe({
+      transform: true,
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    });
+    const body = (value: unknown) =>
+      pipe.transform(value, {
+        type: "body",
+        metatype: ApplyInventoryCountDto,
+      }) as Promise<ApplyInventoryCountDto>;
+    const user = { id: "user-7" } as never;
+
+    await controller.apply(
+      "count-1",
+      await body({ confirmedZeroedLines: 12 }),
+      user,
+    );
+    await controller.apply("count-1", await body(undefined), user);
+    assert.deepEqual(captured, [
+      ["count-1", "user-7", 12],
+      ["count-1", "user-7", 0],
+    ]);
+    await assert.rejects(body({ confirmedZeroedLines: "sok" }));
+    await assert.rejects(body({ confirmedZeroedLines: -1 }));
   });
 });

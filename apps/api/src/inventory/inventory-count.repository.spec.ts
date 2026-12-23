@@ -305,6 +305,47 @@ describe("InventoryCountRepository.applyCorrection", () => {
     assert.equal(db.outbox.length, 0);
   });
 
+  // ffe35453: the window's number follows the close: a package product is not zeroed, a line with no stock row is measured by its
+  // expected quantity, and the stock row wins over the expected quantity
+  it("counts the lines a close would turn to zero by the close's own rules", async () => {
+    const db = new FakeDb();
+    const add = (id: string, expected: string, isPackageProduct: boolean) =>
+      db.lines.push({
+        id: `line-${id}`,
+        variantId: id,
+        expectedQty: new Prisma.Decimal(expected),
+        countedQty: new Prisma.Decimal("0"),
+        syncStatus: "PENDING",
+        syncError: null,
+        countedAt: null,
+        countedBy: null,
+        addedAt: null,
+        addedBy: null,
+        variant: {
+          sku: id,
+          unit: "db",
+          barcodes: [],
+          product: {
+            name: id,
+            catalogAuthority: "UNAS",
+            unasSnapshot: { isPackageProduct },
+          },
+        },
+      });
+    add("package", "5", true);
+    add("no-stock-row", "5", false);
+    add("sold-out-since", "5", false);
+    add("negative", "0", false);
+    db.stockItems.push(
+      { id: "s-1", variantId: "sold-out-since", onHand: new Prisma.Decimal(0) },
+      { id: "s-2", variantId: "negative", onHand: new Prisma.Decimal(-2) },
+    );
+    assert.equal(
+      await repositoryWith(db).zeroedLineCount("count-1", "wh-1"),
+      1,
+    );
+  });
+
   it("corrects a local product's stock without creating an UNAS outbox row", async () => {
     const db = new FakeDb();
     db.lines.push({

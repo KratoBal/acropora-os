@@ -258,6 +258,79 @@ describe(
     });
 
     /*
+      HÁNY TÉTEL LESZ NULLA (kártya ffe35453). MI PIROSÍT: az ablak száma nem a mostani készletből jön; a már 0 készletű vagy a
+      nem nullára számolt tétel is beleszámít; tíz fölött a lezárás jóváhagyás nélkül, vagy kisebb számra szóló jóváhagyással is
+      lefut; az elutasított lezárás bármit könyvel.
+    */
+    it("a close that would zero more than ten stocked lines needs that number confirmed, counted at the close", async () => {
+      const stocked = [];
+      for (let n = 0; n < 10; n += 1)
+        stocked.push(await product(`NULLA${n}`, 3));
+      const empty = await product("NULLA-URES", 0);
+      // no stock at the start, some at the close
+      const arrived = await product("NULLA-KOZBEN", 0);
+      const id = await countedCount(
+        Object.fromEntries(
+          [...stocked, empty, arrived].map((row) => [row.sku, 0]),
+        ),
+      );
+      // the other suites' rows in the shared database are counted at their own stock, so only these ten change
+      assert.deepEqual(await service.closePreview(id), { zeroedLines: 10 });
+
+      // goods arrive after the window was opened: the eleventh
+      await prisma.stockItem.updateMany({
+        where: { variantId: arrived.id },
+        data: { onHand: 4 },
+      });
+      const refused = (error: unknown) => {
+        assert.ok(error instanceof ConflictException);
+        const body = error.getResponse() as Record<string, unknown>;
+        assert.equal(body.code, "INVENTORY_COUNT_ZEROED_NOT_CONFIRMED");
+        assert.equal(body.zeroedLines, 11);
+        assert.match(String(body.message), /11 tétel/);
+        return true;
+      };
+      await assert.rejects(service.applyCorrection(id, userId), refused);
+      await assert.rejects(service.applyCorrection(id, userId, 10), refused);
+      const stockOf = async (variantId: string) =>
+        (
+          await prisma.stockItem.findFirstOrThrow({ where: { variantId } })
+        ).onHand.toNumber();
+      assert.equal(await stockOf(stocked[0]!.id), 3);
+      assert.equal(
+        await prisma.stockMovement.count({ where: { referenceId: id } }),
+        0,
+      );
+      assert.equal(
+        (await prisma.inventoryCount.findUniqueOrThrow({ where: { id } }))
+          .status,
+        "UPLOADED",
+      );
+
+      assert.deepEqual(await service.closePreview(id), { zeroedLines: 11 });
+      await service.applyCorrection(id, userId, 11);
+      assert.equal(await stockOf(stocked[0]!.id), 0);
+      assert.equal(await stockOf(arrived.id), 0);
+      // a closed count has nothing left to zero
+      assert.deepEqual(await service.closePreview(id), { zeroedLines: 0 });
+    });
+
+    it("ten stocked lines to zero close without a confirmation", async () => {
+      const rows = [];
+      for (let n = 0; n < 10; n += 1) rows.push(await product(`TIZ${n}`, 1));
+      const id = await countedCount(
+        Object.fromEntries(rows.map((row) => [row.sku, 0])),
+      );
+      assert.deepEqual(await service.closePreview(id), { zeroedLines: 10 });
+      await service.applyCorrection(id, userId);
+      assert.equal(
+        (await prisma.inventoryCount.findUniqueOrThrow({ where: { id } }))
+          .status,
+        "CORRECTED",
+      );
+    });
+
+    /*
       KÉT POLC, KÉT SOR (leltár-átnézés 8. pont, acrobot 75591). MI PIROSÍT: a második sor felülírja az elsőt (alulszámolt
       kétpolcos termék); egy üres sor nullaként számít bele; a válasz nem nevezi meg a cikkszámot és a sorokat.
     */

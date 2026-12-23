@@ -132,12 +132,12 @@ describe("InventoryCountService.applyCorrection", () => {
   });
 
   it("delegates directly to the repository once the guard checks pass, with no UNAS push in between", async () => {
-    let capturedArgs: [string, string] | undefined;
+    let capturedArgs: [string, string, number | undefined] | undefined;
     const detail = baseDetail();
     const service = buildService({
       detail,
-      applyCorrection: async (id, actorUserId) => {
-        capturedArgs = [id, actorUserId];
+      applyCorrection: async (id, actorUserId, confirmedZeroedLines) => {
+        capturedArgs = [id, actorUserId, confirmedZeroedLines];
         return {
           detail,
           movementNumber: "KORR-1",
@@ -147,9 +147,9 @@ describe("InventoryCountService.applyCorrection", () => {
       },
     });
 
-    const result = await service.applyCorrection("count-1", "user-1");
+    const result = await service.applyCorrection("count-1", "user-1", 12);
 
-    assert.deepEqual(capturedArgs, ["count-1", "user-1"]);
+    assert.deepEqual(capturedArgs, ["count-1", "user-1", 12]);
     assert.equal(result.movementNumber, "KORR-1");
     assert.equal(result.successCount, 2);
     assert.equal(result.failedCount, 0);

@@ -1117,8 +1117,10 @@ export {
 } from "./pos.js";
 export type {
   AddInventoryCountLineBarcodeInput,
+  ApplyInventoryCountInput,
   InventoryCountApplyResult,
   InventoryCountBarcodeRow,
+  InventoryCountClosePreview,
   InventoryCountDetail,
   InventoryCountLineDetail,
   InventoryCountLineSyncStatus,
@@ -1132,7 +1134,10 @@ export type {
 export {
   INVENTORY_COUNT_OPEN_STATUSES,
   INVENTORY_COUNT_SORT_FIELDS,
+  INVENTORY_COUNT_ZEROED_NOT_CONFIRMED,
+  INVENTORY_COUNT_ZEROED_WITHOUT_TICK,
   isOpenInventoryCount,
+  needsZeroedTick,
 } from "./inventory-count.js";
 export { IMPORT_ISSUE_SEVERITIES } from "./integrations/import-staging.js";
 export type {

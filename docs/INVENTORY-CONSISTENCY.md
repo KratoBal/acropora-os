@@ -1167,6 +1167,18 @@ leltározva 5, eladva 2: a régi bolt -2-t kap). A UNAS a negatív készletet ma
 
 A szabály helye: `apps/api/src/inventory/stock-count-new-shop-only.ts`.
 
+### Leltár lezárása: hány tétel lesz nulla
+
+A letöltött leltárlap minden sora 0-val indul, tehát egy kitöltött sorral visszatöltve az összes többi nullának számít, és a
+lezárás nem vonható vissza. Ezért (kártya ffe35453):
+
+- a lezárás ablaka megmondja, hány tételnek van most készlete, ami a lezárás után 0 lesz (`GET /inventory/counts/:id/close-preview`);
+- tíz fölött (`INVENTORY_COUNT_ZEROED_WITHOUT_TICK`, `packages/types`) külön pipa kell, és a pipa arra a számra szól;
+- a lezárás a saját tranzakciójában újra megszámolja, és ha több lenne nulla, mint amennyit bepipáltak, 409-cel
+  (`INVENTORY_COUNT_ZEROED_NOT_CONFIRMED`) megáll, könyvelés nélkül.
+
+A csomagtermék sora nem számít bele, mert annak a készletét a leltár nem írja.
+
 ## Ismert korlátok (folyamatosan frissül)
 
 - Leltár, beszerzés, POS és UNAS webshoprendelés (import/módosítás/

@@ -7,6 +7,8 @@ import {
 import { Prisma, Repository, prisma } from "@acropora/database";
 import {
   INVENTORY_COUNT_OPEN_STATUSES,
+  INVENTORY_COUNT_ZEROED_NOT_CONFIRMED,
+  needsZeroedTick,
   type InventoryCountDetail,
   type InventoryCountListResponse,
 } from "@acropora/types";
@@ -162,7 +164,8 @@ export interface InventoryCountDatabase {
     updateMany(args: unknown): Promise<unknown>;
     update(args: unknown): Promise<unknown>;
     createMany(args: unknown): Promise<{ count: number }>;
-    findMany(args: unknown): Promise<Array<{ variantId: string }>>;
+    /** `Row` is what the caller's `select` asks for. */
+    findMany<Row = { variantId: string }>(args: unknown): Promise<Row[]>;
   };
   $transaction<T>(
     operation: (transaction: InventoryCountApplyTransaction) => Promise<T>,
@@ -183,6 +186,17 @@ export type InventoryCountDiscardTransaction = {
   inventoryCountLine: { count(args: unknown): Promise<number> };
   auditLog: { create(args: unknown): Promise<unknown> };
 };
+
+/**
+ * A line the close turns to zero: counted 0 while there is stock at the close. The closing window's number and the close's own
+ * check both use this rule.
+ */
+export function isZeroedByClose(
+  countedQty: Prisma.Decimal | null,
+  closeQty: Prisma.Decimal,
+): boolean {
+  return countedQty !== null && countedQty.isZero() && closeQty.greaterThan(0);
+}
 
 export const INVENTORY_COUNT_DATABASE = Symbol("INVENTORY_COUNT_DATABASE");
 
@@ -387,6 +401,55 @@ export class InventoryCountRepository extends Repository {
       select: { variantId: true },
     });
     return new Set(lines.map((line) => line.variantId));
+  }
+
+  /**
+   * How many lines a close NOW would turn to zero (card ffe35453): read only, for the closing window. The same lines and the same
+   * stock as in `applyCorrection`: no package product, the stock row's quantity, else the line's expected one.
+   */
+  async zeroedLineCount(id: string, warehouseId: string): Promise<number> {
+    const lines = await this.countDatabase.inventoryCountLine.findMany<{
+      variantId: string;
+      expectedQty: Prisma.Decimal;
+      countedQty: Prisma.Decimal | null;
+      variant: {
+        product: { unasSnapshot: { isPackageProduct: boolean } | null };
+      };
+    }>({
+      where: { inventoryCountId: id, countedQty: 0 },
+      select: {
+        variantId: true,
+        expectedQty: true,
+        countedQty: true,
+        variant: {
+          select: {
+            product: {
+              select: { unasSnapshot: { select: { isPackageProduct: true } } },
+            },
+          },
+        },
+      },
+    });
+    const stockItems = await this.countDatabase.stockItem.findMany({
+      where: {
+        variantId: { in: lines.map((line) => line.variantId) },
+        warehouseId,
+        locationId: null,
+        lotId: null,
+      },
+      select: { variantId: true, onHand: true },
+    });
+    const onHandByVariant = new Map(
+      stockItems.map((item) => [item.variantId, item.onHand]),
+    );
+    return lines.filter(
+      (line) =>
+        !line.variant.product.unasSnapshot?.isPackageProduct &&
+        isZeroedByClose(
+          line.countedQty,
+          onHandByVariant.get(line.variantId) ?? line.expectedQty,
+        ),
+    ).length;
   }
 
   /**
@@ -606,6 +669,7 @@ export class InventoryCountRepository extends Repository {
   async applyCorrection(
     id: string,
     actorUserId: string,
+    confirmedZeroedLines = 0,
   ): Promise<InventoryCountApplyResultRow> {
     const countBeforeApply = await this.countDatabase.inventoryCount.findUnique(
       {
@@ -706,6 +770,7 @@ export class InventoryCountRepository extends Repository {
                 const closeQtyByLineId = new Map<string, Prisma.Decimal>();
                 const changedLines: typeof inventoryLines = [];
                 const baselineOnlyLines: typeof inventoryLines = [];
+                let zeroedLines = 0;
                 for (const line of inventoryLines) {
                   if (line.countedQty === null) continue;
                   await lockVariantWarehouse(
@@ -724,6 +789,8 @@ export class InventoryCountRepository extends Repository {
                   });
                   const closeQty = stockItem?.onHand ?? line.expectedQty;
                   closeQtyByLineId.set(line.id, closeQty);
+                  if (isZeroedByClose(line.countedQty, closeQty))
+                    zeroedLines += 1;
                   if (!line.countedQty.minus(closeQty).isZero()) {
                     if (!stockItem) {
                       // the baseline first, so the movement shows the difference from it (see above)
@@ -737,6 +804,22 @@ export class InventoryCountRepository extends Repository {
                   } else if (!stockItem) {
                     baselineOnlyLines.push(line);
                   }
+                }
+
+                /*
+                  A SOK NULLÁZÓDÓ TÉTELHEZ KÜLÖN PIPA KELL (ffe35453, acrobot 79522): a letöltött lap minden sora 0, tehát egy
+                  kitöltött sorral visszatöltve a többi nullának számít. A szám itt, a zárak alatt mért készletből jön: ami az
+                  ablak megnyitása óta változott, azt is látja. Többre, mint amennyit bepipáltak, nem zár, és semmi nem íródik.
+                */
+                if (
+                  needsZeroedTick(zeroedLines) &&
+                  zeroedLines > confirmedZeroedLines
+                ) {
+                  throw new ConflictException({
+                    code: INVENTORY_COUNT_ZEROED_NOT_CONFIRMED,
+                    message: `A leltár nem zárult le: ${zeroedLines} tétel készlete lenne 0, pedig most van belőlük. Ezt a lezárás ablakában külön be kell pipálni; ha ott nincs ilyen pipa, frissítsd a lapot.`,
+                    zeroedLines,
+                  });
                 }
 
                 if (changedLines.length > 0) {
