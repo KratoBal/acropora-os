@@ -153,6 +153,8 @@ export interface UnasOrderStockPublishSummary {
   superseded: number;
   retried: number;
   deadLettered: number;
+  /** Set when this server may not write UNAS at all (the test server): nothing was published. */
+  writeBlockedBy?: string;
 }
 
 /** Result of the explicit single-order refresh. The order shape remains

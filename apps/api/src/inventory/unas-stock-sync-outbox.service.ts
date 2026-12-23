@@ -20,6 +20,10 @@ import {
   UnasStockSyncOutboxRepository,
   type ClaimedUnasStockSyncOutboxRow,
 } from "./unas-stock-sync-outbox.repository.js";
+import {
+  unasWriteBlock,
+  type UnasWriteBlock,
+} from "../imports/unas/unas-write-switch.js";
 
 export interface UnasStockSyncWorkerConfig {
   enabled: boolean;
@@ -53,7 +57,9 @@ function boundedInteger(
 export function unasStockSyncWorkerConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): UnasStockSyncWorkerConfig {
-  const enabled = environment.UNAS_STOCK_SYNC_WORKER_ENABLED === "true";
+  const enabled =
+    environment.UNAS_STOCK_SYNC_WORKER_ENABLED === "true" &&
+    !unasWriteBlock(environment);
   if (!enabled) {
     return {
       enabled: false,
@@ -233,6 +239,8 @@ export interface ProcessBatchSummary {
   superseded: number;
   retried: number;
   deadLettered: number;
+  /** Set when this server may not write UNAS at all: nothing was claimed, the rows wait. */
+  writeBlockedBy?: UnasWriteBlock;
 }
 
 @Injectable()
@@ -277,8 +285,20 @@ export class UnasStockSyncOutboxService {
   async processForUnasOrder(
     orderId: string,
     token: string,
+    environment: NodeJS.ProcessEnv = process.env,
   ): Promise<ProcessBatchSummary> {
-    const config = unasStockSyncTargetedPublishConfig();
+    // this path forces the worker's flag on, so the server's write switch has to be asked here (card 8dddea07)
+    const writeBlockedBy = unasWriteBlock(environment);
+    if (writeBlockedBy)
+      return {
+        claimed: 0,
+        succeeded: 0,
+        superseded: 0,
+        retried: 0,
+        deadLettered: 0,
+        writeBlockedBy,
+      };
+    const config = unasStockSyncTargetedPublishConfig(environment);
     const claimed = await this.outbox.claimForUnasOrder({
       orderId,
       batchSize: config.batchSize,
