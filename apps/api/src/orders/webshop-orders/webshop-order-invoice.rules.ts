@@ -51,6 +51,10 @@ import {
 /** A rendelés vázlatának azonosítója: egy rendeléshez egy vázlat, a dupla kattintás ugyanazt kapja. */
 export const invoiceDraftIdOf = (orderId: string) => `webshop-${orderId}`;
 
+/** A storno made only on the Számlázz.hu site returns nothing in the OS: said on the order page and in the issue window. */
+export const siteStornoStockWarning = (number: string | null) =>
+  `A(z) ${number ?? "korábbi"} számlát csak a Számlázz.hu-n sztornózták: ha az OS levonta a készletét, az nem íródott vissza, és az új számla újra levonja. A készletet kézzel kell helyesbíteni.`;
+
 /**
  * THE GIFT CARD LINE (card fc2b3d19, S5): the shop marks a bought card's line with this kind (commerce `GIFT_CARD_LINE_KIND`,
  * `gift-card-purchase.ts`). A card's cart holds nothing else (commerce `gift-card-purchase-guards.ts`), so a card's order is all

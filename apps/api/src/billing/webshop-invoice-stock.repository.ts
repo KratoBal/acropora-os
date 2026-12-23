@@ -242,6 +242,11 @@ export async function pendingWebshopStock(
         (s."id" IS NULL AND i."issueDate" >= ${at(webshopStockSinceDay(from))})
         OR s."createdAt" >= ${at(from)}
       )
+      -- cancelled on the Számlázz.hu site only: a void invoice is not settled late
+      AND NOT (s."id" IS NULL AND EXISTS (
+        SELECT 1 FROM "ExternalBillingDocument" e
+        WHERE e."documentNumber" = i."invoiceNumber" AND e."cancelled"
+      ))
       AND NOT EXISTS (
         SELECT 1 FROM "AuditLog" a
         WHERE a."entityType" = 'Invoice' AND a."entityId" = i."id"

@@ -1680,6 +1680,16 @@ describe("WebshopOrderInvoiceService: the invoice's stock (WEBSHOP_STOCK_SETTLE)
     });
   });
 
+  it("on: after a storno made only on the Számlázz.hu site the window says the stock is taken again", async () => {
+    await on(async () => {
+      const { service } = rigged({
+        cancelled: { id: "old", number: "E-7", feedOnly: true },
+      } as never);
+      const summary = await service.invoiceSummary("order_38", USER, NOW);
+      assert.match(summary.stockWarnings?.[0] ?? "", /E-7 .*újra levonja/);
+    });
+  });
+
   it("on: an existing final draft is rewritten with the products; off: it is left as it is", async () => {
     const off = rigged({ ...ready } as never);
     await off.service.finalSummary("order_38", USER, NOW);

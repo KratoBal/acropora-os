@@ -65,6 +65,7 @@ import {
   advanceProformaDraftOf,
   proformaDraftOf,
   proformaRefusal,
+  siteStornoStockWarning,
 } from "./webshop-order-invoice.rules.js";
 import {
   GIFT_CARD_CREDIT_REFERENCE,
@@ -1194,7 +1195,15 @@ export class WebshopOrderInvoiceService {
     order: MedusaOrderDetailRow,
   ): Promise<WebshopInvoiceSummary> {
     if (!webshopStockSettleEnabled()) return summary;
-    const warnings = await this.repository.webshopStockWarnings(goodsOf(order));
+    const cancelled = (await this.repository.cancelledInvoices([order.id])).get(
+      order.id,
+    );
+    const warnings = [
+      ...(cancelled?.feedOnly
+        ? [siteStornoStockWarning(cancelled.number)]
+        : []),
+      ...(await this.repository.webshopStockWarnings(goodsOf(order))),
+    ];
     if (!warnings.length) return summary;
     return {
       ...summary,

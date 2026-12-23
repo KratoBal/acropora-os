@@ -2,7 +2,10 @@ import {
   webshopStockSettleEnabled,
   webshopStockSettleSince,
 } from "../../billing/webshop-stock-settle.js";
-import { goodsOf } from "./webshop-order-invoice.rules.js";
+import {
+  goodsOf,
+  siteStornoStockWarning,
+} from "./webshop-order-invoice.rules.js";
 import { withStockFlags } from "./webshop-order-stock.rules.js";
 import {
   BadRequestException,
@@ -491,12 +494,9 @@ export class WebshopOrdersService {
       const issued = documents.find((row) => row?.status === "ISSUED");
       const goods = goodsOf(order);
       const since = webshopStockSettleSince();
-      // a storno made only on the Számlázz.hu site returns nothing in the OS
       const site =
         cancelled?.feedOnly === true
-          ? [
-              `A(z) ${cancelled.number ?? "korábbi"} számlát csak a Számlázz.hu-n sztornózták: ha az OS levonta a készletét, az nem íródott vissza, és az új számla újra levonja. A készletet kézzel kell helyesbíteni.`,
-            ]
+          ? [siteStornoStockWarning(cancelled.number)]
           : [];
       const pending = since
         ? await this.repository.pendingInvoiceStock({

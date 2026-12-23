@@ -155,8 +155,8 @@ describe(
       const unplaced = await invoice("unplaced", "2027-01-07T10:00:00.000Z");
       await mark(unplaced, "settled");
       await mark(unplaced, "unplaced", { skus: ["renamed"] });
+      // cancelled on the site before it was settled: the sweep leaves it alone
       await invoice("site", "2027-01-07T10:00:00.000Z");
-      await mark(`webshop-${order("site")}`, "settled");
       await prisma.externalBillingDocument.create({
         data: {
           externalId: `${PREFIX}-site`,
