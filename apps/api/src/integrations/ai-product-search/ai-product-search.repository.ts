@@ -1,7 +1,10 @@
 import { Injectable } from "@nestjs/common";
 import { Repository, prisma } from "@acropora/database";
 
+import { findMainWarehouse } from "../../common/warehouse.util.js";
+import { CORRECTED_COUNT_LINE } from "../../inventory/counted-variant.js";
 import { AI_PRODUCT_SEARCH_MAX_HITS } from "./ai-product-search.config.js";
+import type { OwnOfferVariant } from "./ai-product-search.own-offer.js";
 
 /**
  * One product row, exactly as much of it as the projection needs.
@@ -24,8 +27,17 @@ export interface ProductSearchRow {
   lastSyncedAt: Date | null;
   brand: { name: string } | null;
   categories: Array<{ category: { name: string } }>;
-  variants: Array<{ sku: string; name: string | null }>;
+  /** Without stock tracking the product has no stock to say. */
+  stockTracked: boolean;
+  variants: Array<
+    OwnOfferVariant & {
+      sku: string;
+      name: string | null;
+      manufacturerPartNumber: string | null;
+    }
+  >;
   unasSnapshot: {
+    isPackageProduct: boolean;
     descriptionShort: string | null;
     descriptionLong: string | null;
     parameters: unknown;
@@ -103,9 +115,13 @@ export class AiProductSearchRepository extends Repository {
      */
     const where = { id: { in: ranked.rows.map((row) => row.productId) } };
 
+    // read only: with no warehouse yet there is no stock row either, and nothing is created here
+    const warehouse = await findMainWarehouse(this.database);
+
     const select = {
       id: true,
       name: true,
+      stockTracked: true,
       /**
        * A forrásválasztáshoz, nem a válaszhoz: ez a kettő dönti el, hogy a
        * SAJÁT leírásunk vagy a tükrözött megy-e a modell elé.
@@ -118,7 +134,32 @@ export class AiProductSearchRepository extends Repository {
       brand: { select: { name: true } },
       categories: { select: { category: { select: { name: true } } } },
       variants: {
-        select: { sku: true, name: true },
+        select: {
+          sku: true,
+          name: true,
+          manufacturerPartNumber: true,
+          // the own price and stock (`ownPrice`, `ownStock`); named one by one, like everything in this list
+          sellingGrossPrice: true,
+          sellingPriceCurrency: true,
+          sellingSaleGrossPrice: true,
+          sellingSaleStartsAt: true,
+          sellingSaleEndsAt: true,
+          vatRate: true,
+          stockItems: {
+            where: {
+              warehouseId: warehouse?.id ?? "",
+              locationId: null,
+              lotId: null,
+            },
+            select: { onHand: true, reserved: true },
+          },
+          // only whether there is one: a zero is said only for a counted variant
+          inventoryCountLines: {
+            where: CORRECTED_COUNT_LINE,
+            select: { id: true },
+            take: 1,
+          },
+        },
         where: { isActive: true },
         orderBy: { sku: "asc" as const },
       },
@@ -145,6 +186,7 @@ export class AiProductSearchRepository extends Repository {
           currency: true,
           reportedStock: true,
           reportedStockSyncedAt: true,
+          isPackageProduct: true,
           updatedAt: true,
         },
       },

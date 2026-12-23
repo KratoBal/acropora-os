@@ -775,6 +775,9 @@ describe("ProductRepository", () => {
         "historyCreate",
         // no profile row: nothing to pin (T4.1-D3)
         "shippingFind",
+        // the AI search document is rebuilt for the new owner (T7a): without it the frozen parameters stay in the index
+        "transactionFind",
+        "searchDocumentUpsert",
         "event",
         "transactionFind",
       ],
@@ -785,7 +788,8 @@ describe("ProductRepository", () => {
     };
     assert.equal(updateArgs.where.catalogAuthority, "UNAS");
     assert.equal(updateArgs.data.catalogAuthority, "ACROPORA");
-    const eventArgs = calls[7]?.args as {
+    const eventArgs = calls.find((call) => call.operation === "event")
+      ?.args as {
       data: { eventType: string; actorUserId: string; payload: unknown };
     };
     assert.equal(
