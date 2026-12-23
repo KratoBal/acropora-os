@@ -104,15 +104,15 @@ describe("pendingWebshopStock", () => {
       pending.map((entry) => `${entry.id} ${entry.missing}`),
       ["open settle", "stornoed restore"],
     );
-    // by the issue day (Budapest), and a storno'd one by the storno's time: a draft made earlier, or an old invoice
-    // storno'd today, still counts
+    // by the issue day (Budapest; its first instant, since an issue of the day stores the moment itself), and a storno'd
+    // one by the storno's time: a draft made earlier, or an old invoice storno'd today, still counts
     assert.deepEqual(
       [where.issueDate, where.OR],
       [
-        { gte: new Date("2027-01-01T00:00:00Z") },
+        { gte: new Date("2026-12-31T23:00:00Z") },
         [
           {
-            issueDate: { gte: new Date("2027-01-06T00:00:00Z") },
+            issueDate: { gte: new Date("2027-01-05T23:00:00Z") },
             correctionInvoices: {
               none: { documentType: "STORNO", status: "ISSUED" },
             },
