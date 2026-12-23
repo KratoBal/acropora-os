@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { Prisma, prisma } from "@acropora/database";
 import type { HomepageBrand, HomepageContentInput } from "@acropora/types";
 
+import { shownPrice } from "../products/shown-price.js";
 import type {
   HomepageContentRow,
   HomepageContentStore,
@@ -32,17 +33,39 @@ export class HomepageContentRepository implements HomepageContentStore {
               take: 1,
               select: { url: true },
             },
-            unasSnapshot: { select: { grossPrice: true } },
+            catalogAuthority: true,
+            unasSnapshot: {
+              select: { grossPrice: true, saleGrossPrice: true },
+            },
+            // the first active variant, in the product list's order: it gives the own price
+            variants: {
+              where: { isActive: true },
+              orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+              take: 1,
+              select: {
+                sellingGrossPrice: true,
+                sellingPriceCurrency: true,
+                sellingSaleGrossPrice: true,
+                sellingSaleStartsAt: true,
+                sellingSaleEndsAt: true,
+              },
+            },
           },
         },
       },
     });
+    const now = new Date();
     return rows.map((row) => ({
       productId: row.productId,
       name: row.product.name,
       sortOrder: row.sortOrder,
       imageUrl: row.product.images[0]?.url ?? null,
-      grossPrice: row.product.unasSnapshot?.grossPrice?.toString() ?? null,
+      grossPrice: shownPrice({
+        catalogAuthority: row.product.catalogAuthority,
+        mirror: row.product.unasSnapshot,
+        variant: row.product.variants[0],
+        now,
+      }).grossPrice,
     }));
   }
 

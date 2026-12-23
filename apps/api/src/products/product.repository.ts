@@ -95,6 +95,8 @@ const productInclude = {
     ],
   },
   variants: {
+    // the same order as the list: the first active variant gives the shown price and SKU on both screens
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     include: {
       extension: true,
       stockItems: true,

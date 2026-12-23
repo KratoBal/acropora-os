@@ -477,6 +477,12 @@ export function ProductListPage() {
       cell: (product) => (
         <span className="text-pilot-grey-600">
           {formatMoney(product.grossPrice, "HUF", { fractionDigits: 2 })}
+          {product.priceSource === "unas_frozen" && product.grossPrice ? (
+            // a taken-over product with no own price: the number is the old shop's last one, and the row has to say so
+            <span className="block text-xs text-pilot-amber-700">
+              régi bolti ár
+            </span>
+          ) : null}
         </span>
       ),
     },
