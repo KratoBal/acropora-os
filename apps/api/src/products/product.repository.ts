@@ -9,6 +9,10 @@ import type {
   ShippingFilterValue,
 } from "@acropora/types";
 
+import {
+  isSellableWithoutShopCategory,
+  type ShopCategoryCandidate,
+} from "./sellable-without-shop-category.js";
 import { everyWordIn, searchWords } from "../common/search-words.js";
 import { writeSearchDocument } from "../integrations/ai-product-search/ai-product-search.writer.js";
 import {
@@ -408,6 +412,12 @@ interface ProductTransaction {
 }
 
 export interface ProductDatabase {
+  /** The store tree's shape and activity, for the list filter of products without a shop category. */
+  storeCategory: {
+    findMany(
+      args: unknown,
+    ): Promise<{ id: string; parentId: string | null; isActive: boolean }[]>;
+  };
   product: {
     findUnique(args: unknown): Promise<ProductWithRelations | null>;
     findMany(args: unknown): Promise<ProductWithRelations[]>;
@@ -748,9 +758,48 @@ export class ProductRepository extends Repository {
       .map((profile) => profile.productId);
   }
 
+  /**
+   * THE FILTER OF THE SELLABLE PRODUCTS WITHOUT A SHOP CATEGORY (card b926aeaa). The rule is the projection's own, so it
+   * runs in code (`isSellableWithoutShopCategory`); the query only drops what can never be sellable.
+   */
+  private async sellableWithoutShopCategoryIds(): Promise<string[]> {
+    const [nodes, candidates] = await Promise.all([
+      this.productDatabase.storeCategory.findMany({
+        select: { id: true, parentId: true, isActive: true },
+      }),
+      this.productDatabase.product.findMany({
+        where: {
+          isActive: true,
+          webshopSellable: true,
+          webshopExcluded: false,
+          webshopHiddenByOs: false,
+        },
+        select: {
+          id: true,
+          catalogAuthority: true,
+          isActive: true,
+          webshopSellable: true,
+          webshopHiddenByOs: true,
+          webshopExcluded: true,
+          variants: { select: { sku: true, isActive: true } },
+          storeCategories: { select: { storeCategoryId: true } },
+          categories: { select: { categoryId: true } },
+        },
+      } satisfies Prisma.ProductFindManyArgs),
+    ]);
+    const tree = new Map(nodes.map((node) => [node.id, node]));
+    return (candidates as unknown as (ShopCategoryCandidate & { id: string })[])
+      .filter((product) => isSellableWithoutShopCategory(product, tree))
+      .map((product) => product.id);
+  }
+
   async list(query: ProductListQueryDto): Promise<ProductListResponse> {
     const and: Prisma.ProductWhereInput[] = [
       ...husbandryFilterMembers(query.husbandry),
+      // an `AND` member, not a top-level `id`: the UNAS-difference filter already owns that key
+      ...(query.noShopCategory
+        ? [{ id: { in: await this.sellableWithoutShopCategoryIds() } }]
+        : []),
       // word by word (card 2c24953c): a stored double space or zero-width space no longer hides a name typed with single spaces;
       // the searchable names (card 20b0dd47, Balazs 2026-08-31): the Hungarian, English and German names find it too
       ...everyWordIn<Prisma.ProductWhereInput>(

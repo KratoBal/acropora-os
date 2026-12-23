@@ -19,6 +19,8 @@ export interface ProductListUrlState {
   husbandry: HusbandryFilterValue | "";
   /** Csak a bolti termékek (QR-lap, Balázs 2026-12-12): OS-ben felvett, készlet nélküli, a pénztáron eladott termék */
   shopOnly: boolean;
+  /** The sellable products without a shop category (card b926aeaa) */
+  noShopCategory: boolean;
   page: number;
   pageSize: (typeof PRODUCT_PAGE_SIZES)[number];
 }
@@ -31,6 +33,7 @@ export const DEFAULT_PRODUCT_LIST_STATE: ProductListUrlState = {
   shipping: "",
   husbandry: "",
   shopOnly: false,
+  noShopCategory: false,
   page: 1,
   pageSize: 25,
 };
@@ -58,6 +61,7 @@ export function parseProductListState(
       ? (params.get("tartas") as HusbandryFilterValue)
       : "",
     shopOnly: params.get("bolti") === "1",
+    noShopCategory: params.get("kategoriaNelkul") === "1",
     page: positiveInteger(params.get("page"), 1),
     pageSize: PRODUCT_PAGE_SIZES.includes(
       size as (typeof PRODUCT_PAGE_SIZES)[number],
@@ -77,6 +81,7 @@ export function serializeProductListState(state: ProductListUrlState): string {
   if (state.shipping) params.set("szallitas", state.shipping);
   if (state.husbandry) params.set("tartas", state.husbandry);
   if (state.shopOnly) params.set("bolti", "1");
+  if (state.noShopCategory) params.set("kategoriaNelkul", "1");
   if (state.page > 1) params.set("page", String(state.page));
   if (state.pageSize !== 25) params.set("pageSize", String(state.pageSize));
   return params.toString();

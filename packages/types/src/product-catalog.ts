@@ -400,6 +400,11 @@ export interface ProductListApiQuery {
    */
   shopOnly?: boolean;
   /**
+   * The sellable products that would reach the shop without a category (card b926aeaa): the projection would publish them,
+   * with no effectively active Acropora-tree category and no UNAS category to fall back on.
+   */
+  noShopCategory?: boolean;
+  /**
    * Only products listed on this channel.
    *
    * Listed, not published: a `ChannelListing` row is written for every product

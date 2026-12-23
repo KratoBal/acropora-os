@@ -245,6 +245,7 @@ export function ProductListPage() {
         shipping: state.shipping || undefined,
         husbandry: state.husbandry || undefined,
         shopOnly: state.shopOnly || undefined,
+        noShopCategory: state.noShopCategory || undefined,
       })
       .then((response) => {
         if (!active) return;
@@ -321,7 +322,8 @@ export function ProductListPage() {
     state.brandId ||
     state.shipping ||
     state.husbandry ||
-    state.shopOnly,
+    state.shopOnly ||
+    state.noShopCategory,
   );
   const viewState = deriveProductListViewState({
     loading: loading && !data,
@@ -659,6 +661,17 @@ export function ProductListPage() {
               }
             />
             Csak bolti termékek
+          </label>
+          <label className="flex h-10 items-center gap-2 whitespace-nowrap text-sm text-pilot-grey-700">
+            <input
+              type="checkbox"
+              aria-label="Vásárolható, bolti kategória nélkül"
+              checked={state.noShopCategory}
+              onChange={(event) =>
+                updateFilter({ noShopCategory: event.target.checked })
+              }
+            />
+            Vásárolható, bolti kategória nélkül
           </label>
           {/*
             A SÁV "SZŰRŐK TÖRLÉSE" LINKJE (Figma "Clear", meleg szöveg) CSAK
