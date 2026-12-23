@@ -969,6 +969,31 @@ function InvoiceCard({
   return (
     <Card title="Számla">
       <div className="space-y-3">
+        {order.stockWarnings?.length ? (
+          <ul
+            className="space-y-1 rounded-lg border border-pilot-accent-warm bg-pilot-accent-warm-soft px-3 py-2 text-sm text-pilot-grey-900"
+            data-testid="webshop-stock-warnings"
+          >
+            {order.stockWarnings.map((warning, index) => (
+              <li key={index}>{warning}</li>
+            ))}
+          </ul>
+        ) : null}
+        {order.cancelledInvoice && !invoice ? (
+          <p
+            className="text-sm text-pilot-grey-700"
+            data-testid="webshop-cancelled-invoice"
+          >
+            A(z){" "}
+            <Link
+              href={`/penzugy/szamlazas/${encodeURIComponent(order.cancelledInvoice.id)}`}
+              className="font-medium text-pilot-aqua-700 underline"
+            >
+              {order.cancelledInvoice.number ?? "korábbi"}
+            </Link>{" "}
+            számlát sztornózták: a rendelés most nincs számlázva.
+          </p>
+        ) : null}
         {!invoice && order.bankTransfer && external ? (
           <ExternalInvoiceField external={external} />
         ) : transferWait ? (

@@ -61,6 +61,24 @@ describe("WebshopOrderAttention", () => {
     expect(within(rows[1]!).queryByRole("link")).toBeNull();
   });
 
+  // card 24a40d20: the OS's own entries stay visible when the webshop cannot be read
+  it("lists the OS's missing stock entries even when the webshop list is unreadable", async () => {
+    api.attention.mockResolvedValue({
+      available: false,
+      reason: "error",
+      count: 1,
+      items: [{ ...RESPONSE.items[0]!, kind: "invoice_stock_missing" }],
+    });
+    render(<WebshopOrderAttention token="t" />);
+    const panel = await screen.findByTestId("figyelem-panel");
+    expect(panel.textContent).toContain(
+      "a számla kész, a készlet könyvelése vagy a bolti elszámolás elmaradt",
+    );
+    expect(panel.textContent).toContain(
+      "A webshop listája most nem olvasható.",
+    );
+  });
+
   it("shows nothing when nothing needs attention", async () => {
     api.attention.mockResolvedValue({ available: true, count: 0, items: [] });
     const { container } = render(<WebshopOrderAttention token="t" />);

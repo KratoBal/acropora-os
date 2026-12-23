@@ -20,6 +20,7 @@ import {
   WEBSHOP_ADVANCE_TAG,
   customerKeyOf,
   giftCardSaleOf,
+  goodsOf,
   invoiceDraftOf,
   invoicePaymentMethodChoices,
   missingBuyerFill,
@@ -1467,6 +1468,46 @@ describe("missingBuyerFill", () => {
         empty,
       ),
       null,
+    );
+  });
+});
+
+// card 24a40d20: the goods lines name their OS product (the invoice takes them from stock); nothing else does
+describe("invoiceDraftOf: the stock's products", () => {
+  const stockProducts = new Map([
+    ["RSP-20", { productId: "p1", variantId: "v1" }],
+    ["CF-100", { productId: "p2", variantId: "v2" }],
+  ]);
+  const productsOf = (input: Parameters<typeof invoiceDraftOf>[1]) => {
+    const result = invoiceDraftOf(order(), input);
+    assert.ok(result.ok);
+    return result.draft.lines.map((line) => [
+      line.productId,
+      line.variantId ?? null,
+    ]);
+  };
+  const base = { customerId: "c1", now: new Date("2026-10-05T12:00:00Z") };
+
+  it("goods lines get product and variant; the fee and the shipping none", () => {
+    assert.deepEqual(productsOf({ ...base, stockProducts }), [
+      ["p1", "v1"],
+      ["p2", "v2"],
+      [null, null],
+      [null, null],
+    ]);
+  });
+
+  it("without the map (switch off) no line names a product", () => {
+    assert.ok(productsOf(base).every(([product]) => product === null));
+  });
+
+  it("goodsOf leaves out the fee line", () => {
+    assert.deepEqual(
+      goodsOf(order()).map((line) => [line.sku, line.quantity]),
+      [
+        ["RSP-20", 1],
+        ["CF-100", 2],
+      ],
     );
   });
 });

@@ -29,6 +29,9 @@ import { InvoiceSearchService } from "./invoice-search.service.js";
 import { BillingDocumentPdfService } from "./billing-document-pdf.service.js";
 import { BillingDocumentReadController } from "./billing-document-read.controller.js";
 import { BillingDocumentStockRepository } from "./billing-document-stock.repository.js";
+import { WebshopInvoiceStockRepository } from "./webshop-invoice-stock.repository.js";
+import { WebshopInvoiceStockScheduler } from "./webshop-invoice-stock.scheduler.js";
+import { WebshopInvoiceStockService } from "./webshop-invoice-stock.service.js";
 import { BillingEmailDraftController } from "./billing-email-draft.controller.js";
 import { BillingDocumentsController } from "./billing-documents.controller.js";
 import { BillingDocumentsRepository } from "./billing-documents.repository.js";
@@ -93,6 +96,10 @@ import { ProformaAutoAdvanceService } from "./auto-advance/proforma-auto-advance
     BillingDocumentStornoService,
     BillingDocumentStornoPdfService,
     BillingDocumentStockRepository,
+    // a webshop számla készlete és a bolti foglalás elszámolása (kártya 24a40d20)
+    WebshopInvoiceStockRepository,
+    WebshopInvoiceStockService,
+    WebshopInvoiceStockScheduler,
     BillingDocumentListRepository,
     InvoiceSearchService,
     BillingDocumentPdfService,

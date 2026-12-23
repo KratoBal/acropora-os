@@ -209,6 +209,8 @@ export type StockSyncOutboxStatus =
   "PENDING" | "PROCESSING" | "SUCCEEDED" | "FAILED" | "DEAD_LETTER";
 
 export interface StockSyncOutboxSummary {
+  /** Set when this server writes nothing to UNAS at all (the test server). */
+  writeBlockedBy?: string | null;
   workerEnabled: boolean;
   /** `null`, ha a munkas ki van kapcsolva -- a vegpont maga donti el. */
   intervalMs: number | null;

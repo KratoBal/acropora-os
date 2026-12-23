@@ -472,7 +472,13 @@ export function StockSyncOutboxPage() {
             <Skeleton className="h-16 w-full" />
           ) : summary ? (
             <div className="space-y-4">
-              {summary.workerEnabled ? (
+              {summary.writeBlockedBy ? (
+                <Alert
+                  variant="danger"
+                  title="A UNAS-ba küldés ezen a szerveren ki van kapcsolva"
+                  description={`Sem ütemezve, sem a rendelés frissítésekor nem megy ki semmi (${summary.writeBlockedBy}). A várakozó tételek megmaradnak.`}
+                />
+              ) : summary.workerEnabled ? (
                 <Alert
                   variant="info"
                   title="A kiküldő fut"

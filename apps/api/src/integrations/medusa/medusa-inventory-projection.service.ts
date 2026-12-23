@@ -13,6 +13,10 @@ import {
   decideInventoryProjection,
   MedusaInventoryQuantityError,
 } from "./medusa-inventory.policy.js";
+import {
+  webshopStockGate,
+  type WebshopStockGate,
+} from "./webshop-stock-gate.js";
 
 /**
  * Egy termék készletének vetítése az Acropora OS-ből a Medusába.
@@ -178,6 +182,8 @@ export class MedusaInventoryProjectionService {
      * mert egy rossz helyre írt készlet a Medusa szerint érvényes művelet.
      */
     private readonly storefrontSalesChannelId: string | null,
+    /** Holds the product lock over a fresh read and the write (card 24a40d20); the CLI and the scheduler get it too. */
+    private readonly gate: WebshopStockGate = webshopStockGate(),
   ) {}
 
   /**
@@ -222,7 +228,13 @@ export class MedusaInventoryProjectionService {
     return this.resolvedLocation;
   }
 
-  async project(stock: ProjectableStock): Promise<InventoryProjectionOutcome> {
+  project(stock: ProjectableStock): Promise<InventoryProjectionOutcome> {
+    return this.gate(stock, (current) => this.projectCurrent(current));
+  }
+
+  private async projectCurrent(
+    stock: ProjectableStock,
+  ): Promise<InventoryProjectionOutcome> {
     if (!this.storefrontSalesChannelId)
       return {
         action: "stopped",

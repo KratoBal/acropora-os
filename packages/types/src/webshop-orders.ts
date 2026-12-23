@@ -500,6 +500,11 @@ export interface WebshopOrderDetail {
     } | null;
   };
   lines: WebshopOrderLine[];
+  /**
+   * WHICH GOODS THE INVOICE DOES NOT TAKE FROM STOCK (`WEBSHOP_STOCK_SETTLE`, card 24a40d20): before issue what it will
+   * not take, after issue what it did not; absent or empty: nothing to say.
+   */
+  stockWarnings?: string[];
   totals: {
     subtotal: number;
     discount: number;
@@ -534,6 +539,14 @@ export interface WebshopOrderDetail {
   invoice: {
     id: string;
     status: "DRAFT" | "ISSUING" | "ISSUED" | "ISSUE_FAILED";
+    number: string | null;
+  } | null;
+  /**
+   * THE ORDER'S STORNO'D INVOICE (card 24a40d20), the latest one, or `null`. It does not count as the order's invoice
+   * (`invoice` and `finalInvoice` leave it out), so a new one can be made; the lines stay locked.
+   */
+  cancelledInvoice?: {
+    id: string;
     number: string | null;
   } | null;
   /**
@@ -1034,7 +1047,12 @@ export interface WebshopOrderNotesInput {
  * tudja (`WEBSHOP_PROFORMA_DUE_DAYS`, `webshopProformaExpired`), a webshop a
  * díjbekérő kiküldésének napját nem ismeri.
  */
-export type WebshopOrderAttentionKind = "pickup_missing";
+/** `pickup_missing` comes from the webshop; the stock ones from the OS itself (card 24a40d20). */
+export type WebshopOrderAttentionKind =
+  | "pickup_missing"
+  | "invoice_stock_missing"
+  | "storno_stock_missing"
+  | "invoice_stock_unplaced";
 
 export interface WebshopOrderAttentionItem {
   kind: WebshopOrderAttentionKind;

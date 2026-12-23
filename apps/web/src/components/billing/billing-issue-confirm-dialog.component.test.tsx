@@ -299,3 +299,42 @@ describe("a teszt-szerver és a partner-javítás", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 });
+
+// card 24a40d20: the goods the invoice will not take from stock are named in the window, before the button
+describe("a készlet figyelmeztetése", () => {
+  const summary = {
+    buyerName: "Kitalált Vevő Kft.",
+    buyerAddress: "1011 Budapest, Fő utca 1.",
+    buyerTaxNumber: null,
+    buyerEuTaxNumber: null,
+    buyerEmail: null,
+    issueDate: "2026-12-16",
+    fulfillmentDate: "2026-12-16",
+    dueDate: "2026-12-24",
+    paymentMethod: "Átutalás",
+    showsPaymentFields: true,
+    dueDateFollowsIssueDate: false,
+    fingerprint: "f".repeat(64),
+  };
+
+  it("lists each warning, and nothing without one", () => {
+    const { rerender } = render(
+      <BillingIssueConfirmDialog
+        {...props}
+        loadError={null}
+        summary={{ ...summary, stockWarnings: ["„A”: nem vonjuk le."] }}
+      />,
+    );
+    expect(
+      screen.getByTestId("billing-issue-stock-warnings"),
+    ).toHaveTextContent("„A”: nem vonjuk le.");
+    rerender(
+      <BillingIssueConfirmDialog
+        {...props}
+        loadError={null}
+        summary={summary}
+      />,
+    );
+    expect(screen.queryByTestId("billing-issue-stock-warnings")).toBeNull();
+  });
+});

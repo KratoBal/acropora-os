@@ -597,6 +597,7 @@ export function toDetail(input: {
   deliveryNote?: WebshopOrderDetail["deliveryNote"];
   advanceInvoice?: WebshopOrderDetail["advanceInvoice"];
   finalInvoice?: WebshopOrderDetail["finalInvoice"];
+  cancelledInvoice?: WebshopOrderDetail["cancelledInvoice"];
   /** A díjbekérő (bb3a6bd5); nincs: `null`. */
   proforma?: WebshopOrderDetail["proforma"];
   transferReceipt?: WebshopOrderDetail["transferReceipt"];
@@ -689,6 +690,7 @@ export function toDetail(input: {
     ),
     advanceInvoice: input.advanceInvoice ?? null,
     finalInvoice: input.finalInvoice ?? null,
+    cancelledInvoice: input.cancelledInvoice ?? null,
     externalInvoice: input.externalInvoice ?? null,
     parcel: facts.parcel,
     cardPayment: cardPaymentOf(input.orderPayment ?? null, code, now),
@@ -727,6 +729,7 @@ export function toDetail(input: {
         status: code,
         invoice: facts.invoice,
         parcel: facts.parcel,
+        cancelledInvoice: input.cancelledInvoice,
       });
       return { allowed: reason === null, reason };
     })(),
@@ -736,6 +739,7 @@ export function toDetail(input: {
         status: code,
         invoice: facts.invoice,
         parcel: facts.parcel,
+        cancelledInvoice: input.cancelledInvoice,
       });
       return { allowed: reason === null, reason };
     })(),

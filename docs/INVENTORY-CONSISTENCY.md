@@ -191,6 +191,20 @@ konfiguráció, hibaosztályozás), `unas-stock-sync-outbox.scheduler.ts`
 (önütemező poller), `unas-stock-sync-outbox.controller.ts` (admin
 API: lista, összegzés, manuális retry, manuális azonnali futtatás).
 
+### Egy szerver, amely nem írhat a UNAS-ba (kártya 8dddea07)
+
+A teszt szerver UNAS-kulcsa az **élő** boltra mutat, és a worker kikapcsolása
+nem elég: a rendelés frissítése a saját rendelése sorait a workertől
+függetlenül küldi ki. Ezért minden OS → UNAS írás (ütemezett és célzott
+készletküldés, a bolti pont `setCustomer` írása) az `unas-write-switch.ts`
+kapuján megy át: `UNAS_WRITE=off`, vagy a teszt szerver kimondott
+álszámlázója (`SZAMLAZZ_AGENT_MODE=stub`, élesben sosincs) tilt. Tiltva a
+célzott küldés semmit nem foglal le (a sorok `PENDING` maradnak), a worker nem
+indul, a kliens pedig a HTTP hívás előtt `WRITE_DISABLED` hibát ad. Állapot:
+`GET /health/unas-import` (`osToUnas.writeBlockedBy`), a kimenő sor oldala és
+a rendelés frissítésének üzenete kimondja. Beállítás nélkül az éles viselkedés
+a mai.
+
 ### Claim: `FOR UPDATE SKIP LOCKED`
 
 Egyetlen SQL statement (writable CTE + `UPDATE ... FROM ... RETURNING`):
