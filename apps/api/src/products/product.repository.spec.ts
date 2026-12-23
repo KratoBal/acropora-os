@@ -488,6 +488,10 @@ function createDatabase({
     },
   };
   const database: ProductDatabase = {
+    // b926aeaa: the store tree, read only by the filter of products without a shop category
+    storeCategory: {
+      findMany: async () => [],
+    },
     product: {
       findUnique: async () => product,
       findMany: async (args) => {

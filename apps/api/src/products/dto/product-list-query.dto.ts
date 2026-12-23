@@ -49,6 +49,12 @@ export class ProductListQueryDto {
   @IsBoolean()
   shopOnly?: boolean;
 
+  /** The sellable products that would reach the shop without a category (card b926aeaa). */
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => optionalQueryBoolean(value))
+  @IsBoolean()
+  noShopCategory?: boolean;
+
   @IsOptional()
   @IsString()
   brandId?: string;

@@ -569,6 +569,23 @@ describe("ProductListPage", () => {
     );
   });
 
+  // b926aeaa. MI PIROSÍT: ha a jelölő nem menne a kérésbe, vagy a címből érkező szűrő nem lenne bejelölve.
+  it("a kategória nélküli, vásárolható termékek szűrője a kérésbe megy", async () => {
+    api.list.mockResolvedValue(populatedResponse);
+    render(createElement(ProductListPage));
+    fireEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Vásárolható, bolti kategória nélkül",
+      }),
+    );
+    await waitFor(() =>
+      expect(api.list).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ noShopCategory: true }),
+      ),
+    );
+  });
+
   // a82ed229, 2c: WHAT TURNS THIS RED: a bulk save that sends a flag nobody touched (it would overwrite the
   // product's own value and turn it MANUAL); a checkbox that opens the product; the selection for a viewer.
   it("a kijelölt termékek szállítási jelzői: csak az átállított jelző megy, és a lista újratölt", async () => {
