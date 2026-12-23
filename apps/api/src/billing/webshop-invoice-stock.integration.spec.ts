@@ -199,6 +199,18 @@ describe(
       );
     });
 
+    it("reads each SKU's OS unit for the invoice line", async () => {
+      await prisma.productVariant.create({
+        data: { productId, sku: `${PREFIX}-ml`, unit: "10 ml" },
+      });
+      const repository = new WebshopOrdersRepository();
+      assert.deepEqual(
+        [...(await repository.unitsBySku([`${PREFIX}-ml`, "no-such-sku"]))],
+        [[`${PREFIX}-ml`, "10 ml"]],
+      );
+      assert.deepEqual([...(await repository.unitsBySku([]))], []);
+    });
+
     it("names the goods a settlement could not place", async () => {
       const rows = await unplacedWebshopStock(prisma, {
         since: new Date("2020-01-01T00:00:00Z"),

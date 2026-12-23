@@ -797,6 +797,11 @@ export function invoiceDraftOf(
       string,
       { productId: string; variantId: string }
     >;
+    /**
+     * The OS unit of each goods line's SKU (card 243c26b7): a measured product is sold in packs such as "10 ml" or "kg",
+     * and the line says so, as the till's invoice does. A line without one (shipping, fees, an unknown SKU) is "db".
+     */
+    units?: ReadonlyMap<string, string>;
   },
 ): InvoiceDraftResult {
   const currency = (order.currency_code ?? "huf").toUpperCase();
@@ -866,7 +871,10 @@ export function invoiceDraftOf(
         ? `Előleg: ${source.description} (egycélú utalvány)`
         : source.description,
       quantity: String(source.quantity),
-      unit: "db",
+      unit:
+        (source.stockSku && !giftCardAdvance
+          ? input.units?.get(source.stockSku)
+          : undefined) || "db",
       unitNet: amounts.unitNet,
       vatRatePercent: rate,
       discountPercent: null,
@@ -1061,6 +1069,7 @@ export function proformaDraftOf(
     customerId: string;
     now: Date;
     loyaltyShape?: LoyaltyInvoiceShape;
+    units?: ReadonlyMap<string, string>;
   },
 ): InvoiceDraftResult {
   const invoice = invoiceDraftOf(order, input);

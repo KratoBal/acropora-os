@@ -288,6 +288,7 @@ export class WebshopOrderInvoiceService {
           customerId,
           now,
           loyaltyShape: loyaltyInvoiceShapeOf(),
+          ...(await this.unitsOf(order)),
         });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
     let saved: BillingDocumentDetail = proforma
@@ -731,6 +732,7 @@ export class WebshopOrderInvoiceService {
       ...(paid ? { paidOn: paid.receivedOn } : {}),
       ...(paymentMethod ? { paymentMethod } : {}),
       ...(await this.stockProductsOf(order)),
+      ...(await this.unitsOf(order)),
     });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
 
@@ -935,6 +937,7 @@ export class WebshopOrderInvoiceService {
       giftCardDeductions: await this.giftCardDeductions(order),
       paidOn: balance.receivedOn,
       ...(await this.stockProductsOf(order)),
+      ...(await this.unitsOf(order)),
     });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
     let made = await this.documents.finalFromAdvance(advanceInvoice.id, user, {
@@ -1184,6 +1187,15 @@ export class WebshopOrderInvoiceService {
     if (!webshopStockSettleEnabled()) return {};
     return {
       stockProducts: await this.repository.webshopStockProducts(
+        goodsOf(order).flatMap((line) => line.sku ?? []),
+      ),
+    };
+  }
+
+  /** The goods' OS units, whatever the stock switch says: the line's unit is not a stock movement (card 243c26b7). */
+  private async unitsOf(order: MedusaOrderDetailRow) {
+    return {
+      units: await this.repository.unitsBySku(
         goodsOf(order).flatMap((line) => line.sku ?? []),
       ),
     };
