@@ -13,7 +13,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api/client";
 import { PilotPosSaleReturn } from "./pilot-pos-sale-return";
-import { posRequestRefused } from "./pilot-pos-shared";
 
 /*
   THE RETURN CARD (card 0beddccf). WHAT TURNS IT RED: a return sent without being asked, with other lines than chosen, more than is left,
@@ -225,13 +224,17 @@ describe("PilotPosSaleReturn", () => {
     expect(sent(3).key).not.toBe(sent(0).key);
   });
 
-  it("through the REAL client: a broken connection and a proxy's 502 are lost answers, and the same body goes again", async () => {
+  it("through the REAL client: a broken connection and a proxy's 404 or 502 are lost answers, and the same body goes again", async () => {
     const real =
       await vi.importActual<typeof import("@/lib/api/pos")>("@/lib/api/pos");
     api.returnSale.mockImplementation(real.posApi.returnSale);
     const fetched = vi
       .fn()
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      // the proxy, while the server behind it is being replaced
+      .mockResolvedValueOnce(
+        new Response("404 page not found", { status: 404 }),
+      )
       .mockResolvedValueOnce(new Response("Bad gateway", { status: 502 }))
       // the answer broke off half-way
       .mockResolvedValueOnce(new Response('{"id":"r1","numb', { status: 201 }))
@@ -245,7 +248,7 @@ describe("PilotPosSaleReturn", () => {
       type("Visszavett darab: ReefMat 500", "1");
       fireEvent.click(submit());
       press("Visszavétel rögzítése");
-      for (let times = 2; times <= 4; times++) {
+      for (let times = 2; times <= 5; times++) {
         await waitFor(() =>
           expect(
             screen.getByRole("button", { name: "Újrapróbálás" }),
@@ -316,18 +319,6 @@ describe("PilotPosSaleReturn", () => {
     await screen.findByText("Az eladást közben törölték.");
     expect(screen.getByText("A visszavétel nem rögzült")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Újrapróbálás" })).toBeNull();
-  });
-
-  it("only the server's own refusal frees the request", () => {
-    for (const status of [400, 404, 409, 422])
-      expect(posRequestRefused(new ApiError("x", status)), `${status}`).toBe(
-        true,
-      );
-    for (const status of [0, 401, 403, 408, 429, 500, 502, 503, 504])
-      expect(posRequestRefused(new ApiError("x", status)), `${status}`).toBe(
-        false,
-      );
-    expect(posRequestRefused(new TypeError("Failed to fetch"))).toBe(false);
   });
 
   it("shows the server's refusal and what is left now, and lets the person correct it", async () => {

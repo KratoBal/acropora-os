@@ -10,6 +10,7 @@ import type {
 import { useCallback, useEffect, useState } from "react";
 
 import { ApiError } from "@/lib/api/client";
+import { refusedByServer } from "@/lib/api/lost-answer";
 import { posApi } from "@/lib/api/pos";
 import {
   PilotBadge,
@@ -18,7 +19,7 @@ import {
   PilotCardHeader,
   type PilotBadgeVariant,
 } from "@/components/pilot/pilot-ui";
-import { newPosRequestKey, posRequestRefused } from "./pilot-pos-shared";
+import { newPosRequestKey } from "./pilot-pos-shared";
 
 /*
   A BOLTI ELADÁS PONTJÁNAK VISSZAVONÁSA (d21d0594, ac1ef733; acrobot 65293, az A változat). Tételenként (darabra), részlegesen is;
@@ -76,7 +77,7 @@ export function PilotPosSaleLoyaltyReversal({
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** The answer was lost: only this same request may go again (`posRequestRefused`), so the points cannot be taken twice. */
+  /** The answer was lost: only this same request may go again (`refusedByServer`), so the points cannot be taken twice. */
   const [unanswered, setUnanswered] =
     useState<CreatePosLoyaltyReversalInput | null>(null);
 
@@ -122,12 +123,12 @@ export function PilotPosSaleLoyaltyReversal({
       setUnanswered(null);
       await load();
     } catch (cause) {
-      const refused = posRequestRefused(cause);
+      const refused = refusedByServer(cause);
       setUnanswered(refused ? null : input);
       setError(
         refused
           ? cause.message
-          : `${cause instanceof ApiError ? `${cause.message} ` : ""}A visszavonás lehet, hogy rögzült. Próbáld újra: ugyanaz a visszavonás kétszer nem von le pontot.`,
+          : `${cause instanceof ApiError ? `${cause.message} ` : ""}A visszavonás lehet, hogy rögzült. Próbáld újra: ugyanaz a visszavonás kétszer nem von le pontot. Ha előbb újratöltöd a lapot, nézd meg a korábbi visszavonások között, mielőtt újra kéred.`,
       );
     } finally {
       setBusy(false);

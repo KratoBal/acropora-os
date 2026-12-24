@@ -498,8 +498,8 @@ export function ServiceJobEditorPage({
                 : {}),
             });
       } catch (cause) {
-        // a válasz nélküli és az 5xx hibánál a lap létezhet: ugyanaz a kulcs
-        // találja meg; a 4xx elutasítás után új kulcs kell
+        // elveszett válasznál a lap létezhet: ugyanaz a kulcs találja meg; a
+        // szerver elutasítása után új kulcs kell
         if (contractChoice) {
           const keep = keepsContractJobOperationId(cause);
           if (!keep) contractOperationId.current = newContractJobOperationId();
