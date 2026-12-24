@@ -34,6 +34,7 @@ import { ServiceOfflineNotice } from "@/components/service/service-offline-notic
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { assetsApi } from "@/lib/api/assets";
 import { maintenanceOrdersApi } from "@/lib/api/maintenance-orders";
+import { refusedByServer } from "@/lib/api/lost-answer";
 import { serviceJobsApi } from "@/lib/api/service-jobs";
 import { worksheetsApi } from "@/lib/api/worksheets";
 import { buildSiteOptions } from "@/lib/partners/site-tree";
@@ -161,6 +162,9 @@ export function ServiceJobEditorPage({
   const [contractChoice, setContractChoice] =
     useState<ContractJobChoice | null>(null);
   const contractOperationId = useRef(newContractJobOperationId());
+  // the plain create: one form, one record. The server keeps the key only with a record it made, so a press after a lost answer finds that one
+  const plainOperationId = useRef(crypto.randomUUID());
+  const [plainUnresolved, setPlainUnresolved] = useState(false);
   /**
    * AN EARLIER REQUEST UNDER THE KEPT KEY HAS AN UNKNOWN OUTCOME (no answer or
    * 5xx): the job may exist with the current partner, contract, items and title.
@@ -490,6 +494,7 @@ export function ServiceJobEditorPage({
               departmentId: departmentId || null,
               assetIds,
               assigneeIds,
+              clientOperationId: plainOperationId.current,
               ...(kind === "MAINTENANCE"
                 ? {
                     kind,
@@ -505,19 +510,24 @@ export function ServiceJobEditorPage({
           if (!keep) contractOperationId.current = newContractJobOperationId();
           setContractUnresolved(keep);
         }
-        setError(
+        const message =
           cause instanceof Error
             ? cause.message
-            : contractChoice
+            : maintenance
               ? "A karbantartási lap nem jött létre."
-              : maintenance
-                ? "A karbantartási lap nem jött létre."
-                : "A hibajegy nem jött létre.",
+              : "A hibajegy nem jött létre.";
+        const lost = !contractChoice && !refusedByServer(cause);
+        setPlainUnresolved(lost);
+        setError(
+          lost
+            ? `${message} A gombbal ugyanaz a felvitel megy újra, és nem nyílik második ${maintenance ? "lap" : "jegy"}. A mezők addig nem módosíthatók.`
+            : message,
         );
         setSaving(false);
         return;
       }
       setContractUnresolved(false);
+      setPlainUnresolved(false);
       setCreated(job);
     }
 
@@ -609,7 +619,11 @@ export function ServiceJobEditorPage({
               {error ? (
                 <Alert
                   variant="danger"
-                  title="Nem sikerült"
+                  title={
+                    plainUnresolved
+                      ? `Nem tudni, létrejött-e a ${maintenance ? "karbantartási lap" : "hibajegy"}`
+                      : "Nem sikerült"
+                  }
                   description={error}
                 />
               ) : null}
@@ -638,269 +652,271 @@ export function ServiceJobEditorPage({
             />
           }
         >
-          <PilotFormCard title="Kinek és hol?">
-            <PilotField
-              id="hibajegy-partner-mezo"
-              label="Partner"
-              requirement="required"
-              htmlFor={customer ? undefined : "hibajegy-partner"}
-              error={errorOf("Partner", "Válassz partnert.")}
-              help={
-                customer
-                  ? undefined
-                  : "Helyszín csak partnerhez rendelve létezik."
-              }
-            >
-              {customer ? (
-                <div className="flex items-center gap-2 text-sm">
-                  <span className="font-medium">{customer.name}</span>
-                  <button
-                    type="button"
-                    className="text-xs text-pilot-grey-400 underline disabled:no-underline disabled:opacity-50"
-                    disabled={contractUnresolved}
-                    onClick={() => setCustomer(null)}
-                  >
-                    Másik partner
-                  </button>
-                </div>
-              ) : (
-                <PartnerPicker
-                  variant="pilot"
-                  id="hibajegy-partner"
-                  onPick={setCustomer}
-                />
-              )}
-            </PilotField>
-
-            {canUseContract && customer ? (
-              <div id="hibajegy-szerzodes-mezo">
-                <ContractJobPicker
-                  key={customer.customerId}
-                  token={token}
-                  customerId={customer.customerId}
-                  siteOptions={departmentOptions}
-                  value={contractChoice}
-                  onChange={setContractChoice}
-                  locked={contractUnresolved}
-                />
-                {errorOf(
-                  "Szerződéses tétel",
-                  "Jelölj ki legalább egy tételt.",
-                ) ? (
-                  <p
-                    role="alert"
-                    className="mt-1 text-xs font-medium text-pilot-red-700"
-                  >
-                    Jelölj ki legalább egy tételt.
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
-            {contractUnresolved ? (
-              <p className="text-sm font-medium text-rose-600">
-                Az előző kérés eredménye ismeretlen, a lap létrejöhetett. Előbb
-                próbáld újra, és ne frissítsd az oldalt: frissítés után egy új
-                kérés második lapot nyithat. A partner, a szerződés, a tételek
-                és a cím addig nem módosítható.
-              </p>
-            ) : null}
-
-            {contractChoice ? null : (
+          <fieldset disabled={plainUnresolved} className="contents">
+            <PilotFormCard title="Kinek és hol?">
               <PilotField
-                id="hibajegy-helyszin-mezo"
-                label="Helyszín"
+                id="hibajegy-partner-mezo"
+                label="Partner"
                 requirement="required"
-                htmlFor="hibajegy-helyszin"
-                error={errorOf("Helyszín", "Válassz helyszínt.")}
+                htmlFor={customer ? undefined : "hibajegy-partner"}
+                error={errorOf("Partner", "Válassz partnert.")}
                 help={
-                  !customer
-                    ? "A helyszínek a partner saját fájából jönnek."
-                    : undefined
+                  customer
+                    ? undefined
+                    : "Helyszín csak partnerhez rendelve létezik."
                 }
               >
-                {/*
+                {customer ? (
+                  <div className="flex items-center gap-2 text-sm">
+                    <span className="font-medium">{customer.name}</span>
+                    <button
+                      type="button"
+                      className="text-xs text-pilot-grey-400 underline disabled:no-underline disabled:opacity-50"
+                      disabled={contractUnresolved}
+                      onClick={() => setCustomer(null)}
+                    >
+                      Másik partner
+                    </button>
+                  </div>
+                ) : (
+                  <PartnerPicker
+                    variant="pilot"
+                    id="hibajegy-partner"
+                    onPick={setCustomer}
+                  />
+                )}
+              </PilotField>
+
+              {canUseContract && customer ? (
+                <div id="hibajegy-szerzodes-mezo">
+                  <ContractJobPicker
+                    key={customer.customerId}
+                    token={token}
+                    customerId={customer.customerId}
+                    siteOptions={departmentOptions}
+                    value={contractChoice}
+                    onChange={setContractChoice}
+                    locked={contractUnresolved}
+                  />
+                  {errorOf(
+                    "Szerződéses tétel",
+                    "Jelölj ki legalább egy tételt.",
+                  ) ? (
+                    <p
+                      role="alert"
+                      className="mt-1 text-xs font-medium text-pilot-red-700"
+                    >
+                      Jelölj ki legalább egy tételt.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+              {contractUnresolved ? (
+                <p className="text-sm font-medium text-rose-600">
+                  Az előző kérés eredménye ismeretlen, a lap létrejöhetett.
+                  Előbb próbáld újra, és ne frissítsd az oldalt: frissítés után
+                  egy új kérés második lapot nyithat. A partner, a szerződés, a
+                  tételek és a cím addig nem módosítható.
+                </p>
+              ) : null}
+
+              {contractChoice ? null : (
+                <PilotField
+                  id="hibajegy-helyszin-mezo"
+                  label="Helyszín"
+                  requirement="required"
+                  htmlFor="hibajegy-helyszin"
+                  error={errorOf("Helyszín", "Válassz helyszínt.")}
+                  help={
+                    !customer
+                      ? "A helyszínek a partner saját fájából jönnek."
+                      : undefined
+                  }
+                >
+                  {/*
                   HAROM KULON ALLAPOT, HAROM KULON MONDAT: nincs partner / meg toltunk / a partnernek nincs helyszine -- egy ures valaszto ugy
                   nezne ki, mintha a partnernek nem lenne helyszine.
                 */}
-                {/* the disabled field in its place, not a sentence (Picasso 3.7) */}
-                {!customer ? (
-                  <PilotWaitingField
-                    id="hibajegy-helyszin"
-                    waitingFor="Előbb válassz partnert"
-                  />
-                ) : !departmentsLoaded ? (
-                  <p className={PILOT_FIELD_HINT_CLASS}>
-                    Helyszínek betöltése...
-                  </p>
-                ) : nincsValaszthatoHelyszin ? (
-                  <p className="text-sm text-pilot-grey-500">
-                    Ehhez a partnerhez nincs felvéve helyszín, ezért egyelőre
-                    nem nyitható {maintenance ? "lap" : "jegy"} rá. Vegyél fel
-                    egyet a partner lapján.
-                  </p>
-                ) : (
+                  {/* the disabled field in its place, not a sentence (Picasso 3.7) */}
+                  {!customer ? (
+                    <PilotWaitingField
+                      id="hibajegy-helyszin"
+                      waitingFor="Előbb válassz partnert"
+                    />
+                  ) : !departmentsLoaded ? (
+                    <p className={PILOT_FIELD_HINT_CLASS}>
+                      Helyszínek betöltése...
+                    </p>
+                  ) : nincsValaszthatoHelyszin ? (
+                    <p className="text-sm text-pilot-grey-500">
+                      Ehhez a partnerhez nincs felvéve helyszín, ezért egyelőre
+                      nem nyitható {maintenance ? "lap" : "jegy"} rá. Vegyél fel
+                      egyet a partner lapján.
+                    </p>
+                  ) : (
+                    <PilotSelect
+                      id="hibajegy-helyszin"
+                      className="w-full"
+                      value={departmentId}
+                      onChange={(nextValue) => setDepartmentId(nextValue)}
+                      chevron
+                    >
+                      <option value="">Válassz helyszínt</option>
+                      {departmentOptions.map((option) => (
+                        <option key={option.id} value={option.id}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </PilotSelect>
+                  )}
+                </PilotField>
+              )}
+            </PilotFormCard>
+
+            <PilotFormCard title="Mi a munka?">
+              <PilotField
+                id="hibajegy-cim-mezo"
+                label={titleLabel}
+                requirement="required"
+                htmlFor="hibajegy-cim"
+                error={errorOf(
+                  titleLabel,
+                  maintenance
+                    ? "Írd le röviden, mi a feladat."
+                    : "Írd le röviden, mi a baj.",
+                )}
+              >
+                <PilotInput
+                  id="hibajegy-cim"
+                  value={title}
+                  disabled={contractUnresolved}
+                  onChange={setTitle}
+                  placeholder={
+                    maintenance
+                      ? "Például: a hármas medence havi szűrőtisztítása"
+                      : "Például: a hármas medence szivattyúja nem indul"
+                  }
+                />
+              </PilotField>
+
+              {maintenance && !contractChoice ? (
+                <PilotField
+                  id="karbantartas-fajta-mezo"
+                  label="Karbantartás fajtája"
+                  requirement="required"
+                  htmlFor="karbantartas-fajta"
+                  error={errorOf(
+                    "Karbantartás fajtája",
+                    "Válaszd ki, megelőző vagy általános karbantartás ez.",
+                  )}
+                >
                   <PilotSelect
-                    id="hibajegy-helyszin"
+                    id="karbantartas-fajta"
                     className="w-full"
-                    value={departmentId}
-                    onChange={(nextValue) => setDepartmentId(nextValue)}
+                    value={maintenanceKind}
+                    disabled={Boolean(created)}
+                    onChange={(nextValue) =>
+                      setMaintenanceKind(nextValue as AssetMaintenanceKind | "")
+                    }
                     chevron
                   >
-                    <option value="">Válassz helyszínt</option>
-                    {departmentOptions.map((option) => (
-                      <option key={option.id} value={option.id}>
-                        {option.label}
+                    <option value="">Válassz fajtát</option>
+                    {ASSET_MAINTENANCE_KINDS.map((option) => (
+                      <option key={option} value={option}>
+                        {ASSET_MAINTENANCE_KIND_LABELS[option]}
                       </option>
                     ))}
                   </PilotSelect>
-                )}
-              </PilotField>
-            )}
-          </PilotFormCard>
-
-          <PilotFormCard title="Mi a munka?">
-            <PilotField
-              id="hibajegy-cim-mezo"
-              label={titleLabel}
-              requirement="required"
-              htmlFor="hibajegy-cim"
-              error={errorOf(
-                titleLabel,
-                maintenance
-                  ? "Írd le röviden, mi a feladat."
-                  : "Írd le röviden, mi a baj.",
-              )}
-            >
-              <PilotInput
-                id="hibajegy-cim"
-                value={title}
-                disabled={contractUnresolved}
-                onChange={setTitle}
-                placeholder={
-                  maintenance
-                    ? "Például: a hármas medence havi szűrőtisztítása"
-                    : "Például: a hármas medence szivattyúja nem indul"
-                }
-              />
-            </PilotField>
-
-            {maintenance && !contractChoice ? (
-              <PilotField
-                id="karbantartas-fajta-mezo"
-                label="Karbantartás fajtája"
-                requirement="required"
-                htmlFor="karbantartas-fajta"
-                error={errorOf(
-                  "Karbantartás fajtája",
-                  "Válaszd ki, megelőző vagy általános karbantartás ez.",
-                )}
-              >
-                <PilotSelect
-                  id="karbantartas-fajta"
-                  className="w-full"
-                  value={maintenanceKind}
-                  disabled={Boolean(created)}
-                  onChange={(nextValue) =>
-                    setMaintenanceKind(nextValue as AssetMaintenanceKind | "")
-                  }
-                  chevron
-                >
-                  <option value="">Válassz fajtát</option>
-                  {ASSET_MAINTENANCE_KINDS.map((option) => (
-                    <option key={option} value={option}>
-                      {ASSET_MAINTENANCE_KIND_LABELS[option]}
-                    </option>
-                  ))}
-                </PilotSelect>
-              </PilotField>
-            ) : null}
-
-            <PilotField
-              label="Részletek"
-              requirement="optional"
-              htmlFor="hibajegy-leiras"
-            >
-              <textarea
-                id="hibajegy-leiras"
-                className="w-full resize-y rounded-md px-3 py-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
-                rows={4}
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
-              />
-            </PilotField>
-
-            <PilotField
-              label="Érintett eszközök"
-              requirement="optional"
-              help={
-                !contractChoice && !departmentId
-                  ? "Az eszközök a helyszínhez és az alatta lévő egységekhez tartoznak."
-                  : undefined
-              }
-            >
-              {/* A CIMKE `label`, de egy JELOLONEGYZET-LISTA all alatta (nincs `htmlFor`): a csoportra vonatkozik, a sorok a sajat feliratukat viszik. */}
-              {contractChoice ? (
-                <p className="text-sm text-pilot-grey-500">
-                  A kijelölt szerződéstételek eszközei kerülnek a lapra.
-                </p>
-              ) : departmentId ? (
-                <JobAssetPicker
-                  hintClassName={PILOT_FIELD_HINT_CLASS}
-                  departmentId={departmentId}
-                  selected={assetIds}
-                  onChange={setAssetIds}
-                />
-              ) : (
-                <PilotWaitingField waitingFor="Előbb válassz helyszínt" />
-              )}
-            </PilotField>
-
-            <PilotField
-              label="Fényképek és fájlok"
-              requirement="optional"
-              htmlFor="hibajegy-fajlok"
-              help={
-                files.length
-                  ? `${files.length} fájl feltöltésre vár. A ${maintenance ? "karbantartási lap" : "hibajegy"} megnyitása után töltjük fel.`
-                  : "JPEG, PNG vagy PDF, fájlonként legfeljebb 10 MB."
-              }
-            >
-              {/* A SZAGGATOTT KERET csak keret: a mezo maga valtozatlan (a bongeszo sajat fajlvalasztoja marad, a billentyuzetes utat is megorizve). */}
-              <div className="rounded-xl border border-dashed border-pilot-grey-200 bg-pilot-grey-50 px-4 py-5">
-                <PilotFileInput
-                  id="hibajegy-fajlok"
-                  multiple
-                  accept={uploadAccept(["jpeg", "png", "pdf"])}
-                  className="text-sm"
-                  onChange={(event) =>
-                    setFiles(Array.from(event.target.files ?? []))
-                  }
-                />
-              </div>
-            </PilotField>
-          </PilotFormCard>
-
-          <PilotFormCard title="Ki felel érte?">
-            <PilotField
-              label="Felelős"
-              requirement="optional"
-              help={`A kiosztott kollégák értesítést kapnak a ${maintenance ? "lapról" : "jegyről"}.`}
-            >
-              <WorksheetAssigneePicker
-                pilot
-                candidates={candidates}
-                selected={assigneeIds}
-                onToggle={(userId) =>
-                  setAssigneeIds((current) => toggleAssignee(current, userId))
-                }
-              />
-              {candidatesError ? (
-                <p className="text-xs font-medium text-rose-600">
-                  {candidatesError}
-                </p>
+                </PilotField>
               ) : null}
-            </PilotField>
-          </PilotFormCard>
+
+              <PilotField
+                label="Részletek"
+                requirement="optional"
+                htmlFor="hibajegy-leiras"
+              >
+                <textarea
+                  id="hibajegy-leiras"
+                  className="w-full resize-y rounded-md px-3 py-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                  rows={4}
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                />
+              </PilotField>
+
+              <PilotField
+                label="Érintett eszközök"
+                requirement="optional"
+                help={
+                  !contractChoice && !departmentId
+                    ? "Az eszközök a helyszínhez és az alatta lévő egységekhez tartoznak."
+                    : undefined
+                }
+              >
+                {/* A CIMKE `label`, de egy JELOLONEGYZET-LISTA all alatta (nincs `htmlFor`): a csoportra vonatkozik, a sorok a sajat feliratukat viszik. */}
+                {contractChoice ? (
+                  <p className="text-sm text-pilot-grey-500">
+                    A kijelölt szerződéstételek eszközei kerülnek a lapra.
+                  </p>
+                ) : departmentId ? (
+                  <JobAssetPicker
+                    hintClassName={PILOT_FIELD_HINT_CLASS}
+                    departmentId={departmentId}
+                    selected={assetIds}
+                    onChange={setAssetIds}
+                  />
+                ) : (
+                  <PilotWaitingField waitingFor="Előbb válassz helyszínt" />
+                )}
+              </PilotField>
+
+              <PilotField
+                label="Fényképek és fájlok"
+                requirement="optional"
+                htmlFor="hibajegy-fajlok"
+                help={
+                  files.length
+                    ? `${files.length} fájl feltöltésre vár. A ${maintenance ? "karbantartási lap" : "hibajegy"} megnyitása után töltjük fel.`
+                    : "JPEG, PNG vagy PDF, fájlonként legfeljebb 10 MB."
+                }
+              >
+                {/* A SZAGGATOTT KERET csak keret: a mezo maga valtozatlan (a bongeszo sajat fajlvalasztoja marad, a billentyuzetes utat is megorizve). */}
+                <div className="rounded-xl border border-dashed border-pilot-grey-200 bg-pilot-grey-50 px-4 py-5">
+                  <PilotFileInput
+                    id="hibajegy-fajlok"
+                    multiple
+                    accept={uploadAccept(["jpeg", "png", "pdf"])}
+                    className="text-sm"
+                    onChange={(event) =>
+                      setFiles(Array.from(event.target.files ?? []))
+                    }
+                  />
+                </div>
+              </PilotField>
+            </PilotFormCard>
+
+            <PilotFormCard title="Ki felel érte?">
+              <PilotField
+                label="Felelős"
+                requirement="optional"
+                help={`A kiosztott kollégák értesítést kapnak a ${maintenance ? "lapról" : "jegyről"}.`}
+              >
+                <WorksheetAssigneePicker
+                  pilot
+                  candidates={candidates}
+                  selected={assigneeIds}
+                  onToggle={(userId) =>
+                    setAssigneeIds((current) => toggleAssignee(current, userId))
+                  }
+                />
+                {candidatesError ? (
+                  <p className="text-xs font-medium text-rose-600">
+                    {candidatesError}
+                  </p>
+                ) : null}
+              </PilotField>
+            </PilotFormCard>
+          </fieldset>
         </PilotFormLayout>
       </div>
     </PilotThemeRoot>
