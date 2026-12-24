@@ -13,6 +13,7 @@ export const ICP_LIST_PAGE_SIZE = 25;
 /** The laboratories by their code in the database (`IcpReport.laboratoryCode`); an unknown code is shown as it is. */
 const LABORATORY_NAMES: Readonly<Record<string, string>> = {
   FAUNAMARIN: "Fauna Marin",
+  OCEAMO: "Oceamo",
 };
 export const laboratoryName = (code: string | null) =>
   code === null ? "" : (LABORATORY_NAMES[code] ?? code);

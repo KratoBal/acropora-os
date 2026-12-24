@@ -47,7 +47,7 @@ export const ICP_READ_FAILURE_MESSAGES: Readonly<
   PLAUSIBILITY:
     "Egy fő elem értéke a lehetségesen kívül esik (tizedesjel vagy egység csúszása?).",
   AMBIGUOUS_ROWS:
-    "Egy sor több számot tartalmaz, mint amennyit a jelölők engednek.",
+    "Egy sor nem értelmezhető egyértelműen (ismeretlen sor, vagy más számok, mint amennyit a táblázat enged).",
   PDF_INVALID: "A PDF-et nem lehetett megnyitni.",
   STORE_UNAVAILABLE: "A kiolvasott értékek mentése nem sikerült, próbáld újra.",
   TIMEOUT: "A kiolvasás túllépte az időkorlátot.",

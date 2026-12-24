@@ -43,10 +43,11 @@ export interface IcpParsedReport {
   laboratoryCode: string;
   /** The lab's ANALYSIS number, the report's identity (a re-analysis of the same sample is another report). */
   reportNumber: string;
-  sampleNumber: string;
+  /** `null` when the laboratory gives none (Oceamo). */
+  sampleNumber: string | null;
   /** `YYYY-MM-DD` */
   sampledAt: string;
-  /** `YYYY-MM-DD`: when the sample reached the laboratory */
+  /** `YYYY-MM-DD`: when the sample reached the laboratory, or, where it prints no such day, the day of the analysis */
   arrivedAt: string;
   results: IcpParsedResult[];
 }
