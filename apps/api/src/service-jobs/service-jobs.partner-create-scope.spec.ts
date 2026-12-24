@@ -16,15 +16,22 @@ function serviceWithCreateSpy() {
   let created = false;
   let createdInput: Parameters<ServiceJobsRepository["create"]>[0] | null =
     null;
-  const repository: Pick<ServiceJobsRepository, "create" | "lastNumberOfYear"> =
-    {
-      lastNumberOfYear: async () => null,
-      create: async (input) => {
-        created = true;
-        createdInput = input;
-        return { id: "job-1", jobNumber: input.jobNumber };
-      },
-    };
+  const repository: Pick<
+    ServiceJobsRepository,
+    | "create"
+    | "lastNumberOfYear"
+    | "departmentBelongsToCustomer"
+    | "assignedUnitIds"
+  > = {
+    departmentBelongsToCustomer: async () => true,
+    assignedUnitIds: async () => ["dep-a"],
+    lastNumberOfYear: async () => null,
+    create: async (input) => {
+      created = true;
+      createdInput = input;
+      return { id: "job-1", jobNumber: input.jobNumber };
+    },
+  };
   return {
     service: new ServiceJobsService(repository as ServiceJobsRepository),
     wasCreated: () => created,
@@ -50,7 +57,7 @@ describe("partner által nyitott hibajegy", () => {
   it("a partnerhez köti a vevőazonosító nélkül nyitott hibajegyet", async () => {
     const { createdInput, service } = serviceWithCreateSpy();
     const created = await service.create(
-      { title: "Nem indul a szivattyú" },
+      { title: "Nem indul a szivattyú", departmentId: "dep-a" },
       PARTNER,
       new Date("2026-01-01T00:00:00.000Z"),
     );

@@ -371,6 +371,16 @@ export class ServiceJobsService {
      * itt egyszeruen kiszurjuk, mielott a tarolohoz erne.
      */
     const valasztott = normalizeAssetIds(input.assetIds);
+    /*
+      HELYSZIN NELKUL NINCS JEGY (Balazs dontese, 2026-09-22; az oszlop `NOT NULL`). Az eszkozbol levezetett helyszin is szamit,
+      ezert a kapu itt all, a levezetes utan. Kimondott 400 nelkul a keres 500-zal bukott, amit az urlap elveszett valasznak vesz
+      (barracuda, #3679). Az eszkozos keres a sajat, lenti mondatat kapja.
+    */
+    if (!departmentId && valasztott.length === 0) {
+      throw new BadRequestException(
+        `${noun.accusativeCapital} csak helyszínnel lehet nyitni.`,
+      );
+    }
     if (valasztott.length > 0) {
       if (!departmentId) {
         throw new BadRequestException(

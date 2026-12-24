@@ -24,6 +24,20 @@ describe("the partner's new ticket keeps one key per form", () => {
 
   it("locks the fields after a lost answer, by the shared rule", () => {
     assert.match(source, /isRefusalStatus\(cause\.status\)/);
-    assert.match(source, /<fieldset disabled=\{unresolved\}/);
+    assert.match(
+      source,
+      /<fieldset\s+disabled=\{unresolved \|\| createdId !== null\}/,
+    );
+  });
+
+  /*
+    TWO WAYS THE FORM COULD GET STUCK OR DROP A CHANGE (barracuda, #3679). WHAT TURNS IT RED: a request sent with no department (the
+    server refuses it), or a second send after the ticket exists (it answers with the old ticket, the edit is lost).
+  */
+  it("asks for the department before sending, and cannot send again once the ticket exists", () => {
+    const check = source.indexOf("if (!departmentId) {");
+    assert.ok(check > 0 && check < source.indexOf("partnerApi.createTicket("));
+    assert.match(source, /<PilotFormField label="Helyszín" required>/);
+    assert.match(source, /disabled=\{submitting \|\| createdId !== null\}/);
   });
 });

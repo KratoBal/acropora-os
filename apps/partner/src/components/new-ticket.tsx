@@ -132,12 +132,17 @@ export function NewTicket() {
     async (event: FormEvent) => {
       event.preventDefault();
       setError(null);
+      // the server opens no ticket without a department
+      if (!departmentId) {
+        setError("Válassza ki a helyszínt.");
+        return;
+      }
       setSubmitting(true);
       try {
         const created = await partnerApi.createTicket({
           title,
           description: description || undefined,
-          departmentId: departmentId || undefined,
+          departmentId,
           assetIds,
           clientOperationId: operationId.current,
         });
@@ -238,7 +243,10 @@ export function NewTicket() {
           SORRENDJE es TARTALMA valtozatlan, csak a korettartas tunt el.
         */}
         <form className="flex flex-col gap-6" onSubmit={submit}>
-          <fieldset disabled={unresolved} className="contents">
+          <fieldset
+            disabled={unresolved || createdId !== null}
+            className="contents"
+          >
             <PilotFormField label="Mi a probléma?" required>
               <PilotInput
                 value={title}
@@ -257,13 +265,13 @@ export function NewTicket() {
                 className="w-full rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
               />
             </PilotFormField>
-            <PilotFormField label="Helyszín">
+            <PilotFormField label="Helyszín" required>
               <PilotSelect
                 value={departmentId}
                 onChange={setDepartmentId}
                 disabled={loading}
               >
-                <option value="">Nincs megadva</option>
+                <option value="">Válasszon helyszínt</option>
                 {locations.map(({ item, depth }) => (
                   <option
                     key={item.id}
@@ -286,16 +294,12 @@ export function NewTicket() {
 
               A BETOLTES ALATT NEM SZOL: addig a lista joggal ures, es egy
               villano figyelmeztetes epp a hibas allapotot utanozna.
-
-              A SZOVEG MA IS IGAZ: helyszin nelkul ma MEG lehet jegyet nyitni, csak
-              eszkozt nem lehet valasztani. Ha a helyszin egyszer kotelezove valik
-              (15c9cd7a), ez a mondat BOVUL, nem cserelodik.
             */}
               {!loading && locations.length === 0 ? (
                 <p className="text-xs leading-5 text-pilot-grey-400">
-                  Önhöz még nincs helyszín rendelve. Amíg nincs, az eszközök
-                  listája üres marad. A hozzárendelést az Acropora
-                  ügyfélszolgálatán kérheti.
+                  Önhöz még nincs helyszín rendelve, ezért hibajegyet még nem
+                  tud nyitni. A hozzárendelést az Acropora ügyfélszolgálatán
+                  kérheti.
                 </p>
               ) : null}
             </PilotFormField>
@@ -381,7 +385,10 @@ export function NewTicket() {
             >
               Mégsem
             </PilotButton>
-            <PilotButton type="submit" disabled={submitting}>
+            <PilotButton
+              type="submit"
+              disabled={submitting || createdId !== null}
+            >
               {submitting ? "Hibajegy megnyitása…" : "Hibajegy megnyitása"}
             </PilotButton>
           </div>
