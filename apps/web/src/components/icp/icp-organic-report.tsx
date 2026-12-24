@@ -162,7 +162,7 @@ export function IcpOrganicReport({
                 title={ICP_ORGANIC_GROUP_LABELS[group.groupCode]}
                 aside={`${group.rows.length} nem kimutatható (${group.tested} vizsgált)`}
               >
-                <ul className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2 lg:grid-cols-4">
+                <ul className="grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-2 lg:grid-cols-4">
                   {group.rows.map((row) => (
                     <li key={row.name} className="break-words">
                       {row.name}
