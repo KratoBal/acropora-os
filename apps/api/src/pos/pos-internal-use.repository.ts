@@ -34,6 +34,8 @@ export interface CreatePosInternalUseLine {
 
 export interface CreatePosInternalUseParams {
   number: string;
+  /** The till's key for this request; unique, as on a sale. */
+  requestKey: string | null;
   warehouseId: string;
   actorUserId: string;
   note: string;
@@ -105,6 +107,16 @@ export class PosInternalUseRepository extends Repository {
     return costs;
   }
 
+  async findByRequestKey(
+    requestKey: string,
+  ): Promise<PosInternalUseDetail | null> {
+    const row = await this.database.posInternalUse.findUnique({
+      where: { requestKey },
+      include: detailInclude,
+    });
+    return row ? toPosInternalUseDetail(row) : null;
+  }
+
   async create(params: CreatePosInternalUseParams): Promise<{
     detail: PosInternalUseDetail;
     stockWarnings: PosSaleStockWarning[];
@@ -116,6 +128,7 @@ export class PosInternalUseRepository extends Repository {
         const record = await transaction.posInternalUse.create({
           data: {
             number: params.number,
+            requestKey: params.requestKey,
             note: params.note,
             warehouseId: params.warehouseId,
             performedById: params.actorUserId,

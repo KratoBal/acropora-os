@@ -3218,6 +3218,50 @@ describe("the proforma on the Fizetés card", () => {
     expect(keys[2]).not.toBe(keys[1]);
   });
 
+  /*
+    AFTER A FAILED PRESS THE ORDER IS READ AGAIN (card 67fea282, barracuda on #3675): the server may have issued the proforma and failed
+    the letter. WHAT TURNS RED: the card still saying there is none, or the next press repeating the old request instead of retrying.
+  */
+  it("reads the order again after a failed send, so the next press is the retry the card now offers", async () => {
+    api.detail
+      .mockResolvedValueOnce(transfer)
+      .mockResolvedValue(issued({ emailStatus: "FAILED" }));
+    api.sendProforma
+      .mockRejectedValueOnce(new Error("A levél kiküldése nem sikerült."))
+      .mockResolvedValue(issued());
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const payment = await card();
+    fireEvent.click(
+      within(payment).getByRole("button", { name: "Díjbekérő kiküldése" }),
+    );
+    const first = await screen.findByRole("dialog", {
+      name: "Díjbekérő kiküldése",
+    });
+    await within(first).findByText(PROFORMA_SUMMARY.buyerName);
+    fireEvent.click(
+      within(first).getByRole("button", { name: "Díjbekérő kiküldése" }),
+    );
+    fireEvent.click(
+      await within(payment).findByRole("button", {
+        name: "Díjbekérő újraküldése",
+      }),
+    );
+    expect(within(payment).getByRole("alert").textContent).toMatch(
+      /kiküldése nem sikerült/,
+    );
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Díjbekérő újraküldése",
+      }),
+    );
+    await vi.waitFor(() => expect(api.sendProforma).toHaveBeenCalledTimes(2));
+    const [one, two] = api.sendProforma.mock.calls.map(
+      (call) => call[4] as { requestId: string; mode: string },
+    );
+    expect([one!.mode, two!.mode]).toEqual(["SEND", "RETRY"]);
+    expect(two!.requestId).not.toBe(one!.requestId);
+  });
+
   it("no button while issuing, while sending, without the billing rights, or on a failed order", async () => {
     for (const [order, who] of [
       [issued({ status: "ISSUING", number: null, emailStatus: null }), "OWNER"],

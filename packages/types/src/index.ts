@@ -1133,6 +1133,7 @@ export {
   POS_LOYALTY_REVERSAL_KEY_PATTERN,
   POS_MANUAL_LINE_SKU,
   POS_MANUAL_VAT_RATES,
+  POS_REQUEST_KEY_PATTERN,
 } from "./pos.js";
 export type {
   AddInventoryCountLineBarcodeInput,

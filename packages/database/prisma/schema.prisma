@@ -3473,6 +3473,8 @@ model SalesOrder {
   /// a `paymentMethod` a MARADÉK kiegyenlítésének módja, tehát a fizetési összesítő `totalGross - loyaltyRedeemedHuf`-ot számol.
   loyaltyRedeemedPoints            Int?
   loyaltyRedeemedHuf               Decimal?            @db.Decimal(19, 4)
+  /// A pénztár egy kérésének azonosítója: az ismétlés ugyanazt az eladást adja (53db2255). Null: nem pénztári, vagy a kulcs előtti eladás.
+  posRequestKey                    String?             @unique
   /// A UNAS-oldali Invoice.Status (getOrder API) legutóbb szinkronizált,
   /// read-only tükrözése - lásd UnasInvoiceStatus doc-comment. Null = nem
   /// UNAS-eredetű rendelés, vagy még nem érkezett hozzá UNAS-szinkron. Az
@@ -11731,6 +11733,8 @@ model PosInternalUse {
   id            String   @id @default(cuid())
   /// ember olvasta azonosító (BFH-...)
   number        String   @unique
+  /// a pénztár egy kérésének azonosítója: az ismétlés ugyanazt a rögzítést adja; null a kulcs előtti sorokon
+  requestKey    String?  @unique
   /// miért vették ki (kötelező, a szolgáltatás őrzi, hogy ne legyen üres)
   note          String   @db.VarChar(500)
   warehouseId   String

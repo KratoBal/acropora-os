@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   Logger,
@@ -30,6 +31,7 @@ import {
 import { budapestDay, daysBetween } from "./pos-payment-summary.js";
 import { PosLoyaltyUnasRedemptionService } from "./pos-loyalty-unas-redemption.service.js";
 import type { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
+import { isSameSale } from "./pos-request-repeat.js";
 import {
   PosLoyaltyRedemptionService,
   type PosRedemptionReservation,
@@ -245,6 +247,37 @@ export class PosSaleService {
     return detail;
   }
 
+  /**
+   * The sale this request has already recorded, or null. The points are asked for again: the accrual has one row per sale, so it is not
+   * given twice, and a first attempt that stopped before it is made good. `stockWarnings` is empty: they told of the stock right after
+   * the first attempt and are not kept.
+   */
+  private async recordedSale(
+    input: CreatePosSaleInput,
+    products: Parameters<typeof isSameSale>[2],
+  ): Promise<PosSaleResult | null> {
+    if (!input.key) return null;
+    const known = await this.sales.findByRequestKey(input.key);
+    if (!known) return null;
+    const { row, detail } = known;
+    if (!isSameSale(row, input, products))
+      throw new ConflictException(
+        `Ez a kérés már rögzített egy másik eladást (${detail.orderNumber}). Ellenőrizd az eladások között, és rögzítsd újra, ami hiányzik.`,
+      );
+    const loyalty = await this.accrueLoyalty(
+      detail,
+      row.customerId,
+      row.loyaltyRedeemedHuf?.toNumber() ?? 0,
+    );
+    return {
+      detail,
+      stockWarnings: [],
+      successCount: detail.lines.length,
+      failedCount: 0,
+      ...(loyalty ? { loyalty } : {}),
+    };
+  }
+
   async createSale(
     input: CreatePosSaleInput,
     actorUserId: string,
@@ -309,6 +342,14 @@ export class PosSaleService {
         "A végösszegkedvezmény 0 és 100% közötti lehet.",
       );
     }
+
+    /*
+      AZ ISMÉTELT KÉRÉS (53db2255): ha az előző válasz elveszett, a pénztár ugyanazzal a kulccsal küldi újra, és a már rögzített eladást
+      kapja vissza. A katalógus és a pontbeváltás ELŐTT: egy azóta letiltott termék vagy a már levont pont nem utasíthatja el azt, ami kész.
+    */
+    const recorded = () => this.recordedSale(input, mergedByVariant);
+    const known = await recorded();
+    if (known) return known;
 
     const variantIds = [...mergedByVariant.keys()];
     const { warehouseId, variants } = await this.sales.currentStock(variantIds);
@@ -467,14 +508,16 @@ export class PosSaleService {
     // szerzodes-valtozas nelkul: minden kiserlet friss szammal indul, es a
     // mentes a sajat, teljes tranzakciojat futtatja ujra.
     // A PONTBEVÁLTÁS (4. szelet) az eladás ELŐTT jön, mert a levonás a főkönyvben történik: ha az eladás nem jön létre, a pont visszakerül.
-    const reservation = await this.reserveRedemption(input, totalGross);
+    let reservation: Awaited<ReturnType<typeof this.reserveRedemption>> = null;
     let saved: Awaited<ReturnType<PosSaleRepository["createSale"]>>;
     try {
+      reservation = await this.reserveRedemption(input, totalGross);
       saved = await withUniqueCode(
         { prefix: "POS", field: "orderNumber" },
         (orderNumber) =>
           this.sales.createSale({
             orderNumber,
+            requestKey: input.key ?? null,
             warehouseId,
             actorUserId,
             paymentMethod: input.paymentMethod,
@@ -496,7 +539,11 @@ export class PosSaleService {
           }),
       );
     } catch (error) {
+      // only a redemption still without a sale is given back, so a twin's recorded one stays
       if (reservation) await reservation.release();
+      // the same request may have been recorded meanwhile (the first one was still running when the second came): that is the answer
+      const twin = await recorded();
+      if (twin) return twin;
       throw error;
     }
     const { detail, stockWarnings } = saved;

@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 
+import { CreatePosInternalUseDto } from "./create-pos-internal-use.dto.js";
 import { CreatePosSaleDto } from "./create-pos-sale.dto.js";
 
 /*
@@ -89,4 +90,31 @@ describe("CreatePosSaleDto loyaltyRedeem", () => {
       );
     }
   });
+});
+
+/*
+  The request's own key (53db2255). What turns this red: a till page from before the key refused, or a key the unique column should not get
+  (an empty one would make every such sale the same request).
+*/
+describe("the request key of a sale and of an internal use", () => {
+  const keyErrors = async (
+    dto: typeof CreatePosSaleDto | typeof CreatePosInternalUseDto,
+    body: object,
+  ) =>
+    (await validate(plainToInstance(dto as typeof CreatePosSaleDto, body)))
+      .filter((error) => error.property === "key")
+      .flatMap((error) => Object.keys(error.constraints ?? {}));
+
+  for (const dto of [CreatePosSaleDto, CreatePosInternalUseDto])
+    it(`${dto.name}: optional, and only a printable one of 8 to 64 characters`, async () => {
+      assert.deepEqual(await keyErrors(dto, {}), []);
+      assert.deepEqual(
+        await keyErrors(dto, {
+          key: "eladas-0f4c1f1e-7d53-4c39-9a5e-0c8e3a1d2b4f",
+        }),
+        [],
+      );
+      for (const key of ["", "rövid", "kulcs 0001 aaaa", "a".repeat(65)])
+        assert.deepEqual(await keyErrors(dto, { key }), ["matches"], key);
+    });
 });
