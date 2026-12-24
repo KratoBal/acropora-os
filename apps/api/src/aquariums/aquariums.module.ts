@@ -4,6 +4,11 @@ import { CustomersModule } from "../customers/customers.module.js";
 import { NotificationsModule } from "../notifications/notifications.module.js";
 import { OwnedDocumentsModule } from "../documents/owned-documents.module.js";
 import { AquariumDocumentsController } from "./aquarium-documents.controller.js";
+import { IcpLetterService } from "./icp/icp-letter.service.js";
+import {
+  HttpLabLetterAiClient,
+  LAB_LETTER_AI_CLIENT,
+} from "./icp/lab-letter.ai-client.js";
 import { IcpReportRepository } from "./icp/icp-report.repository.js";
 import { IcpReportsController } from "./icp/icp-reports.controller.js";
 import { IcpReportsService } from "./icp/icp-reports.service.js";
@@ -57,6 +62,8 @@ import {
     IcpReportRepository,
     IcpReportService,
     IcpReportsService,
+    IcpLetterService,
+    { provide: LAB_LETTER_AI_CLIENT, useClass: HttpLabLetterAiClient },
     AquariumMeasurementsRepository,
     AquariumMeasurementsService,
     AquariumMeasurementAggregateRepository,

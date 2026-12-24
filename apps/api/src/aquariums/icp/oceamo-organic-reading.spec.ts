@@ -120,6 +120,27 @@ describe("readIcpLines on an Oceamo organic analysis", () => {
     assert.equal(outcome.report.organic!.notMeasured, 1);
   });
 
+  it("reads a report whose very first row is unmeasured and wraps: there is no row before it", () => {
+    const at = OCEAMO_ORGANIC_LINES.indexOf(
+      "Parameter | Measured Value | Ideal Value | Rating",
+    );
+    const outcome = readIcpLines(
+      [
+        ...OCEAMO_ORGANIC_LINES.slice(0, at + 1),
+        "Invented first | n.b | μg/l",
+        "(IFN)",
+        ...OCEAMO_ORGANIC_LINES.slice(at + 1),
+      ],
+      { today: "2026-12-11" },
+    );
+    assert.ok(outcome.ok);
+    assert.deepEqual(
+      outcome.report.organic!.rows.map((r) => r.name),
+      report().organic!.rows.map((r) => r.name),
+    );
+    assert.equal(outcome.report.organic!.notMeasured, 2);
+  });
+
   it("keeps a number inside a name, a wrapped name and a group carried over a page", () => {
     assert.equal(row("ABC - 264").notDetected, true);
     assert.equal(row("(E) - Invented").groupCode, "PESTICIDES");

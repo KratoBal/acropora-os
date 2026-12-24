@@ -123,7 +123,11 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
 
   if (report.kind === "ORGANIC")
     return (
-      <IcpOrganicReport report={report} data={<ReportData report={report} />} />
+      <IcpOrganicReport
+        token={token}
+        report={report}
+        data={<ReportData report={report} />}
+      />
     );
 
   const tank = ranked(report.results.filter((r) => r.sampleKind === "TANK"));

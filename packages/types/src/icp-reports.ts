@@ -1,4 +1,5 @@
 import type {
+  IcpLetterView,
   IcpOrganicResultRow,
   IcpReportKind,
   IcpScreeningHitRow,
@@ -86,6 +87,8 @@ export interface IcpReportDetail {
   companionReportId: string | null;
   /** rows of an organic report the laboratory did not measure; null where it was not counted */
   unmeasuredRows: number | null;
+  /** the laboratory's letter of an organic report; null where none was read */
+  letter: IcpLetterView | null;
 }
 
 /** The pollutants, as a closed list: the Fauna Marin sheet's group, and the bismuth and uranium Oceamo adds to it. */

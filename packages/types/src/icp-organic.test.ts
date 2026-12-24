@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  icpLetterMentions,
+  icpLetterSections,
   icpOrganicDirection,
   icpOrganicName,
   icpOrganicSections,
@@ -83,5 +85,34 @@ describe("icpOrganicName", () => {
       ],
       ["aszparaginsav", "dietil-ftalát", null],
     );
+  });
+});
+
+describe("icpLetterSections", () => {
+  it("cuts at the known titles whatever their marks, and keeps text under none", () => {
+    assert.deepEqual(
+      icpLetterSections(
+        "Előszó.\n**Összegzés**\nElső.\n\n## a labor javaslata:\nMásodik.\nBiológiai jelzők\n",
+      ),
+      [
+        { key: null, text: "Előszó." },
+        { key: "summary", text: "Első." },
+        { key: "advice", text: "Második." },
+      ],
+    );
+    assert.deepEqual(icpLetterSections("Csak egy mondat."), [
+      { key: null, text: "Csak egy mondat." },
+    ]);
+  });
+});
+
+describe("icpLetterMentions", () => {
+  it("finds a substance as a whole word, not inside another one", () => {
+    const letter = "Caffeine was seen. Also 4-Nitrophenol, and (E) - Invented.";
+    assert.equal(icpLetterMentions(letter, "caffeine"), true);
+    assert.equal(icpLetterMentions(letter, "4-Nitrophenol"), true);
+    assert.equal(icpLetterMentions(letter, "(E) - Invented"), true);
+    assert.equal(icpLetterMentions(letter, "Nitrophenol"), false);
+    assert.equal(icpLetterMentions(letter, "Caff"), false);
   });
 });

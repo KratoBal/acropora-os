@@ -151,8 +151,24 @@ export class IcpReportRepository {
       });
       reportId = created.id;
     }
+    await this.writeLetter(tx, reportId, report.organic?.letter ?? null);
     await this.upsertRead(tx, aquariumId, documentId, "READ", null, reportId);
     return "READ";
+  }
+
+  /** The same letter read again keeps its summary and approval; another one starts over, and none takes them away. */
+  private async writeLetter(
+    tx: Prisma.TransactionClient,
+    reportId: string,
+    text: string | null,
+  ): Promise<void> {
+    const kept = await tx.icpLabLetter.findUnique({
+      where: { reportId },
+      select: { text: true },
+    });
+    if (kept && kept.text === text) return;
+    if (kept) await tx.icpLabLetter.delete({ where: { reportId } });
+    if (text) await tx.icpLabLetter.create({ data: { reportId, text } });
   }
 
   /**

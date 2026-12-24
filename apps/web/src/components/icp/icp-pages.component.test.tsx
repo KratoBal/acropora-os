@@ -24,7 +24,13 @@ const navigation = vi.hoisted(() => ({
   replace: vi.fn(),
   push: vi.fn(),
 }));
-const api = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn() }));
+const api = vi.hoisted(() => ({
+  list: vi.fn(),
+  detail: vi.fn(),
+  requestLetter: vi.fn(),
+  saveLetter: vi.fn(),
+  approveLetter: vi.fn(),
+}));
 const auth = vi.hoisted(() => ({ session: null as Session | null }));
 
 vi.mock("next/navigation", () => ({
@@ -100,6 +106,7 @@ const detail: IcpReportDetail = {
   screeningHits: [],
   companionReportId: null,
   unmeasuredRows: null,
+  letter: null,
   id: "r1",
   aquariumId: "a1",
   aquariumName: "Korallos teszt",
@@ -493,6 +500,112 @@ describe("az ICP menü oldalai", () => {
     expect(screen.queryByText(/nem mért meg/)).toBeNull();
     // no tabs without a companion report
     expect(screen.queryByLabelText("A mintavétel jelentései")).toBeNull();
+  });
+
+  const letter = (
+    extra: Partial<NonNullable<IcpReportDetail["letter"]>> = {},
+    staff: Partial<
+      NonNullable<NonNullable<IcpReportDetail["letter"]>["staff"]>
+    > = {},
+  ): NonNullable<IcpReportDetail["letter"]> => ({
+    original: "The lab found Invented substance in the water of [név].",
+    approvedText: null,
+    approvedByName: null,
+    approvedAt: null,
+    staff: {
+      draftText:
+        "Összegzés\nKitalált összegzés.\nA labor javaslata\nAktív szén.\nCélzott vizsgálat\nSemmi.",
+      aiInput: "What the model was given [név].",
+      updatedAt: "2026-12-24T10:00:00.000Z",
+      canEdit: true,
+      ...staff,
+    },
+    ...extra,
+  });
+
+  it("a levél vázlata: az összegzés és a javaslat nyitva, a többi csukva, és a jóváhagyás a látott változatra szól", async () => {
+    api.detail.mockResolvedValue({ ...organic, letter: letter() });
+    api.approveLetter.mockResolvedValue(
+      letter({
+        approvedText: letter().staff!.draftText,
+        approvedByName: "Teszt Kolléga",
+      }),
+    );
+    render(<IcpDetailPage reportId="r1" />);
+    expect(
+      await screen.findByText("Vázlat: AI írta, jóváhagyásra vár"),
+    ).toBeTruthy();
+    expect(screen.getByText("Aktív szén.").closest("details")).toBeNull();
+    expect(screen.getByText("Semmi.").closest("details")!.open).toBe(false);
+    // what the model was given stands beside the English letter for the approver
+    expect(
+      screen.getByText("What the model was given [név].").closest("details"),
+    ).toBeTruthy();
+    const screening = screen.getByLabelText("Szélesebb szűrés");
+    expect(within(screening).getAllByText("kiemeli")[0]).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Jóváhagyom" }));
+    expect(await screen.findByText("Jóváhagyva · Teszt Kolléga")).toBeTruthy();
+    expect(api.approveLetter).toHaveBeenCalledWith("token-1", "r1", {
+      expectedUpdatedAt: "2026-12-24T10:00:00.000Z",
+    });
+    expect(screen.queryByRole("button", { name: "Jóváhagyom" })).toBeNull();
+  });
+
+  it("a levél szerkesztése a mentett szöveget küldi, a látott változattal", async () => {
+    api.detail.mockResolvedValue({ ...organic, letter: letter() });
+    api.saveLetter.mockResolvedValue(
+      letter({}, { draftText: "Összegzés\nÁtírva." }),
+    );
+    render(<IcpDetailPage reportId="r1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Szerkesztés" }));
+    fireEvent.change(screen.getByLabelText("Az összefoglaló szövege"), {
+      target: { value: "Összegzés\nÁtírva." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    expect(await screen.findByText("Átírva.")).toBeTruthy();
+    expect(api.saveLetter).toHaveBeenCalledWith("token-1", "r1", {
+      text: "Összegzés\nÁtírva.",
+      expectedUpdatedAt: "2026-12-24T10:00:00.000Z",
+    });
+  });
+
+  it("vázlat nélkül a gomb kéri; belsőn kívül nincs gomb, vázlat és AI-bemenet, csak a jóváhagyott és az eredeti", async () => {
+    api.detail.mockResolvedValue({
+      ...organic,
+      letter: letter({}, { draftText: null, aiInput: null }),
+    });
+    api.requestLetter.mockResolvedValue(letter());
+    const view = render(<IcpDetailPage reportId="r1" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Magyar vázlat kérése" }),
+    );
+    expect(await screen.findByText("Kitalált összegzés.")).toBeTruthy();
+    expect(api.requestLetter).toHaveBeenCalledWith("token-1", "r1");
+    view.unmount();
+
+    api.detail.mockResolvedValue({
+      ...organic,
+      letter: { ...letter(), staff: null },
+    });
+    render(<IcpDetailPage reportId="r1" />);
+    expect(
+      await screen.findByText("Még nincs magyar összefoglaló."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Kitalált összegzés/)).toBeNull();
+    expect(screen.queryByText("Ezt kapta az AI")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /vázlat|Jóváhagyom/ }),
+    ).toBeNull();
+    expect(screen.getByText("Eredeti levél (angol)")).toBeTruthy();
+  });
+
+  it("levél nélkül nincs kártya és nincs „A levélben” oszlop", async () => {
+    api.detail.mockResolvedValue(organic);
+    render(<IcpDetailPage reportId="r1" />);
+    expect(await screen.findByLabelText("Szélesebb szűrés")).toBeTruthy();
+    expect(screen.queryByText("A labor levele, magyarul")).toBeNull();
+    expect(screen.queryByText("A levélben")).toBeNull();
   });
 
   it("a labor nem mért sorait megmondja, a számukkal", async () => {

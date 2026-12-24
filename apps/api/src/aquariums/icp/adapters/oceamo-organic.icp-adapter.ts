@@ -10,6 +10,7 @@ import {
 import { readOceamoMarks } from "./oceamo-marks.js";
 import { readOceamoScreening } from "./oceamo-screening.js";
 import { oceamoDay } from "./oceamo-day.js";
+import { readOceamoLetter } from "./oceamo-letter.js";
 
 /**
  * OCEAMO'S ORGANIC ANALYSIS ("Organo-MS", card d9f9761f).
@@ -20,7 +21,7 @@ import { oceamoDay } from "./oceamo-day.js";
  *     alone (no ideal). A group runs over pages without a second header; a long name wraps ("Dimethylsulfopropionate" + "(DMSP)").
  *   - "Untargeted Analysis": signal strengths, not amounts, in a layout the text lines scramble: `oceamo-screening.ts` reads them
  *     by their place on the page.
- *   - then the legend of the marks and the laboratory's letter, which this adapter does not read.
+ *   - then the legend of the marks and the laboratory's letter (`oceamo-letter.ts`).
  *
  * STRICT: between the first group and the screening every line must be a group, a header, the page footer or a row. The customer's
  * name in the report's head is never taken.
@@ -146,8 +147,8 @@ function rowsOf(lines: readonly string[]): {
     }
     // the second line of a wrapped name: "(DMSP)"
     const last = rows.at(-1);
-    if (last && /^\([^|]+\)$/.test(line)) {
-      if (!unmeasuredName) last.name = `${last.name} ${line}`;
+    if ((last || unmeasuredName) && /^\([^|]+\)$/.test(line)) {
+      if (!unmeasuredName) last!.name = `${last!.name} ${line}`;
       continue;
     }
     const cells = cellsOf(line);
@@ -192,7 +193,7 @@ export const oceamoOrganicIcpAdapter: IcpLabAdapter = {
       sampledAt: oceamoDay(lines, /^Date of Sampling:/i),
       arrivedAt: oceamoDay(lines, /^Date of Analysis:/i),
       results: [],
-      organic: rowsOf(lines),
+      organic: { ...rowsOf(lines), letter: readOceamoLetter(lines) },
     };
   },
 

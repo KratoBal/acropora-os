@@ -159,3 +159,81 @@ export function icpOrganicSections<Row extends IcpOrganicResultRow>(
     })).filter((group) => group.rows.length > 0),
   };
 }
+
+/**
+ * THE LABORATORY'S LETTER (card d9f9761f, third part). `original` is the English letter without its salutation and signature, with
+ * the known names masked; the Hungarian summary is an AI draft until a person approves it.
+ */
+export interface IcpLetterView {
+  original: string;
+  /** what a person approved; the only Hungarian text anyone outside staff receives */
+  approvedText: string | null;
+  approvedByName: string | null;
+  approvedAt: string | null;
+  /** null for anyone outside staff */
+  staff: IcpLetterStaffView | null;
+}
+
+export interface IcpLetterStaffView {
+  /** the text the summary stands as: the AI's draft, then what a colleague made of it */
+  draftText: string | null;
+  /** exactly what the model was given */
+  aiInput: string | null;
+  updatedAt: string;
+  /** false without the right to manage aquariums, and on a ReefClub aquarium */
+  canEdit: boolean;
+}
+
+/** The titles the summary is written under, in the order the page shows them. */
+export const ICP_LETTER_TITLES = {
+  summary: "Összegzés",
+  advice: "A labor javaslata",
+  targeted: "Célzott vizsgálat",
+  screening: "Szélesebb szűrés",
+  biological: "Biológiai jelzők",
+} as const;
+export type IcpLetterSectionKey = keyof typeof ICP_LETTER_TITLES;
+
+export interface IcpLetterSection {
+  /** null = text under no known title: shown, never dropped */
+  key: IcpLetterSectionKey | null;
+  text: string;
+}
+
+const folded = (value: string) =>
+  value
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/\*\*|^\s*#+/g, "")
+    .trim()
+    .replace(/\s*:$/, "");
+
+const LETTER_KEYS = new Map(
+  Object.entries(ICP_LETTER_TITLES).map(([key, title]) => [
+    folded(title),
+    key as IcpLetterSectionKey,
+  ]),
+);
+
+/** The summary cut at its titles, each alone on its line (markdown marks, a colon, case and accents are forgiven). */
+export function icpLetterSections(text: string): IcpLetterSection[] {
+  const sections: { key: IcpLetterSectionKey | null; lines: string[] }[] = [];
+  for (const line of text.split("\n")) {
+    const key = LETTER_KEYS.get(folded(line));
+    if (key) sections.push({ key, lines: [] });
+    else if (sections.length) sections.at(-1)!.lines.push(line);
+    else if (line.trim()) sections.push({ key: null, lines: [line] });
+  }
+  return sections
+    .map((s) => ({ key: s.key, text: s.lines.join("\n").trim() }))
+    .filter((s) => s.text !== "");
+}
+
+/** Whether the letter names this substance of the wider search (as a whole word, in any case). */
+export function icpLetterMentions(letter: string, substance: string): boolean {
+  const name = substance.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}-])${name}(?![\\p{L}\\p{N}])`, "iu").test(
+    letter,
+  );
+}
