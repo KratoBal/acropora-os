@@ -16,8 +16,9 @@ describe("contract job operation id", () => {
     expect(first.length).toBeLessThanOrEqual(100);
   });
 
-  it("válasz nélküli hiba és 5xx után a kulcs marad, 4xx után új kell", () => {
-    expect(keepsContractJobOperationId(new TypeError("Failed to fetch"))).toBe(
+  it("elveszett válasz után a kulcs marad, a szerver elutasítása után új kell", () => {
+    // what a broken connection is through the real client
+    expect(keepsContractJobOperationId(new ApiError("Nincs hálózat", 0))).toBe(
       true,
     );
     expect(keepsContractJobOperationId(new ApiError("Belső hiba", 500))).toBe(
@@ -26,8 +27,5 @@ describe("contract job operation id", () => {
     expect(
       keepsContractJobOperationId(new ApiError("Elfogyott az alkalom", 409)),
     ).toBe(false);
-    expect(keepsContractJobOperationId(new ApiError("Hibás tétel", 400))).toBe(
-      false,
-    );
   });
 });

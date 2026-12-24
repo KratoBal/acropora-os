@@ -144,7 +144,7 @@ describe("PilotPosSaleLoyaltyReversal", () => {
     );
   });
 
-  it("through the REAL client: a broken connection keeps the key, the server's refusal frees it", async () => {
+  it("through the REAL client: a broken connection and a proxy's 404 keep the key, the server's refusal frees it", async () => {
     const real =
       await vi.importActual<typeof import("@/lib/api/pos")>("@/lib/api/pos");
     api.saleLoyaltyReversals.mockResolvedValue(summary());
@@ -152,6 +152,10 @@ describe("PilotPosSaleLoyaltyReversal", () => {
     const fetched = vi
       .fn()
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      // the proxy, while the server behind it is being replaced
+      .mockResolvedValueOnce(
+        new Response("404 page not found", { status: 404 }),
+      )
       .mockResolvedValueOnce(
         new Response('{"message":"Nincs mit visszavonni."}', { status: 409 }),
       )
@@ -165,19 +169,27 @@ describe("PilotPosSaleLoyaltyReversal", () => {
       fireEvent.click(
         screen.getByRole("button", { name: "Pont visszavonása" }),
       );
-      const again = await screen.findByRole("button", { name: "Újrapróbálás" });
-      await waitFor(() => expect(again).toBeEnabled());
-      fireEvent.click(again);
+      for (let times = 2; times <= 3; times++) {
+        const again = await screen.findByRole("button", {
+          name: "Újrapróbálás",
+        });
+        await waitFor(() => expect(again).toBeEnabled());
+        // the way out when the retry never gets through
+        expect(screen.getByText(/Ha előbb újratöltöd a lapot/)).toBeVisible();
+        fireEvent.click(again);
+        await waitFor(() => expect(fetched).toHaveBeenCalledTimes(times));
+      }
       await screen.findByText("Nincs mit visszavonni.");
       const next = screen.getByRole("button", { name: "Pont visszavonása" });
       await waitFor(() => expect(next).toBeEnabled());
       fireEvent.click(next);
-      await waitFor(() => expect(fetched).toHaveBeenCalledTimes(3));
+      await waitFor(() => expect(fetched).toHaveBeenCalledTimes(4));
       const keys = fetched.mock.calls.map(
         ([, init]) => (JSON.parse(init.body as string) as { key: string }).key,
       );
       expect(keys[1]).toBe(keys[0]);
-      expect(keys[2]).not.toBe(keys[0]);
+      expect(keys[2]).toBe(keys[0]);
+      expect(keys[3]).not.toBe(keys[0]);
     } finally {
       vi.unstubAllGlobals();
     }

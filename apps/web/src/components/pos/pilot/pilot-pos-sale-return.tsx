@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 
 import { ApiError } from "@/lib/api/client";
+import { refusedByServer } from "@/lib/api/lost-answer";
 import { posApi } from "@/lib/api/pos";
 import {
   PilotBadge,
@@ -25,11 +26,7 @@ import {
   PilotInput,
   PilotSelect,
 } from "@/components/pilot/pilot-ui";
-import {
-  newPosRequestKey,
-  POS_PAYMENT_METHOD_LABEL,
-  posRequestRefused,
-} from "./pilot-pos-shared";
+import { newPosRequestKey, POS_PAYMENT_METHOD_LABEL } from "./pilot-pos-shared";
 
 /*
   THE TILL RETURN (card 0beddccf). Which lines come back, how many of each, whether they go back to the stock and how the money is given
@@ -198,7 +195,7 @@ export function PilotPosSaleReturn({
       setDone(recorded);
       onReturned();
     } catch (cause) {
-      const refused = posRequestRefused(cause);
+      const refused = refusedByServer(cause);
       setUnanswered(refused ? null : input);
       setError(
         refused

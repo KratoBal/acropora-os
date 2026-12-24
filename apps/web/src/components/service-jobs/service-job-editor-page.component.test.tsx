@@ -1303,10 +1303,25 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
   });
 
   it("WEB-JOB-CONTRACT-UNRESOLVED: válasz nélküli hiba után a partner, a szerződés, a tételek és a cím zárolva, az újrapróba ugyanazzal a kulccsal megy", async () => {
-    orders.createContractJob
-      .mockReset()
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
-      .mockResolvedValueOnce({ serviceJobId: "job-szerz" });
+    orders.createContractJob.mockReset();
+    // through the REAL client: a broken connection is an ApiError with status 0 there, not a TypeError
+    const real = await vi.importActual<
+      typeof import("@/lib/api/maintenance-orders")
+    >("@/lib/api/maintenance-orders");
+    orders.createContractJob.mockImplementation(
+      real.maintenanceOrdersApi.createContractJob,
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ serviceJobId: "job-szerz" }), {
+            status: 201,
+          }),
+        ),
+    );
     await pickContract();
     fireEvent.click(
       screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),

@@ -1,4 +1,4 @@
-import { ApiError } from "@/lib/api/client";
+import { refusedByServer } from "@/lib/api/lost-answer";
 
 /**
  * THE IDEMPOTENCY KEY OF "a maintenance job from the contract" (karbantartási
@@ -14,16 +14,14 @@ export function newContractJobOperationId(): string {
 }
 
 /**
- * KEEP THE KEY OR START A NEW ONE AFTER A FAILED ATTEMPT.
+ * KEEP THE KEY OR START A NEW ONE AFTER A FAILED ATTEMPT (`refusedByServer`).
  *
- *     no answer (network)   keep: the job may exist, the retry must find it
- *     5xx                   keep: the server may have stopped half-way, and
- *                           the same key continues that job
- *     4xx                   new key: the request was refused (over the
- *                           occasion limit, cancelled job, wrong items), and
- *                           the old key would only repeat the refusal --
- *                           "Ez a karbantartási lap le van mondva" for good
+ *     lost answer   keep: the job may exist and the retry must find it, or
+ *                   the server stopped half-way and the same key continues
+ *     refused       new key: over the occasion limit, cancelled job, wrong
+ *                   items; the old key would only repeat the refusal --
+ *                   "Ez a karbantartási lap le van mondva" for good
  */
 export function keepsContractJobOperationId(cause: unknown): boolean {
-  return !(cause instanceof ApiError && cause.status < 500);
+  return !refusedByServer(cause);
 }
