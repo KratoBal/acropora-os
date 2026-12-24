@@ -16,7 +16,10 @@ import {
 
 import { budapestDayKey } from "../../dashboard/budapest-day.js";
 import { BillingDocumentEmailDraftService } from "../billing-document-email-draft.service.js";
-import { BillingDocumentEmailService } from "../billing-document-email.service.js";
+import {
+  BillingDocumentEmailService,
+  isUnansweredLetter,
+} from "../billing-document-email.service.js";
 import { BillingDocumentIssueService } from "../billing-document-issue.service.js";
 import { BillingDocumentsService } from "../billing-documents.service.js";
 import { ProformaAutoAdvanceRepository } from "./proforma-auto-advance.repository.js";
@@ -253,7 +256,10 @@ export class ProformaAutoAdvanceService {
       );
       return null;
     } catch (error) {
-      return `Az előlegszámla kiállítva, de a levél nem ment ki: ${failureText(error)}`;
+      const outcome = isUnansweredLetter(error)
+        ? "nem tudni, kiment-e a levél"
+        : "a levél nem ment ki";
+      return `Az előlegszámla kiállítva, de ${outcome}: ${failureText(error)}`;
     }
   }
 }

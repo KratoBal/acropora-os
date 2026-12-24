@@ -103,12 +103,38 @@ describe("toListItem", () => {
     assert.equal(item.grossAmount, "2985");
   });
 
+  /* card abe56bac. WHAT TURNS RED: an unanswered send listed as a failed one, or an older success lost behind a newer attempt. */
+  it("marks an unanswered sending, and keeps the last success behind a newer attempt", () => {
+    const item = toListItem(
+      row({
+        status: "ISSUED",
+        emailStatus: "FAILED",
+        mailDeliveries: [
+          {
+            createdAt: new Date("2026-12-17T08:00:00Z"),
+            outcome: "INDETERMINATE",
+          },
+          { createdAt: new Date("2026-12-16T12:05:00Z"), outcome: "SENT" },
+        ],
+      } as never),
+    );
+    assert.equal(item.emailUnanswered, true);
+    assert.equal(item.emailSentAt, "2026-12-16T12:05:00.000Z");
+    assert.equal(
+      toListItem(row({ status: "ISSUED", emailStatus: "FAILED" }))
+        .emailUnanswered,
+      undefined,
+    );
+  });
+
   it("names the last successful sending's time next to 'Kiküldve' (card ac1ac9b8), and none without one", () => {
     const sent = toListItem(
       row({
         status: "ISSUED",
         emailStatus: "SENT",
-        mailDeliveries: [{ createdAt: new Date("2026-12-16T12:05:00Z") }],
+        mailDeliveries: [
+          { createdAt: new Date("2026-12-16T12:05:00Z"), outcome: "SENT" },
+        ],
       } as never),
     );
     assert.equal(sent.emailSentAt, "2026-12-16T12:05:00.000Z");

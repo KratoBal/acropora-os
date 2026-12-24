@@ -98,7 +98,8 @@ export interface WebshopInvoiceIssueResult<Order> {
   order: Order;
   mail:
     | { to: string; sent: true }
-    | { to: string; sent: false; error: string }
+    /** `unanswered`: the mail service did not answer, so the letter may have gone. */
+    | { to: string; sent: false; error: string; unanswered?: true }
     | null;
 }
 

@@ -19,6 +19,7 @@ import {
   billingEmailDelivery,
   getDocumentCapabilities,
   billingEmailModeFor,
+  BILLING_MAIL_OUTCOME_UNKNOWN,
   billingEmailUnanswered,
   hasAnyPermission,
   hasPermission,
@@ -34,6 +35,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useMailImages } from "@/components/settings/mail-image-picker";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
+import { ApiError } from "@/lib/api/client";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
 import { BillingDocumentActions } from "./billing-document-actions";
 import { PaymentBadge } from "./billing-payment";
@@ -297,6 +299,18 @@ export function BillingDocumentDetailPage({
       setSendError(
         cause instanceof Error ? cause.message : "A levél nem ment ki.",
       );
+      // KIVÉVE, ha a szerver azt mondja, nem tudja (abe56bac): ugyanarra a kérésre csak felelne, küldés nélkül. A címzett
+      // megkérdezése utáni nyomás új kérés, a bizonylat mostani állapotának módjával.
+      if (
+        cause instanceof ApiError &&
+        cause.code === BILLING_MAIL_OUTCOME_UNKNOWN
+      ) {
+        setRequestId(crypto.randomUUID());
+        await billingDocumentsApi
+          .detail(token, detail.id)
+          .then(setDetail)
+          .catch(() => undefined);
+      }
     } finally {
       setSending(false);
     }

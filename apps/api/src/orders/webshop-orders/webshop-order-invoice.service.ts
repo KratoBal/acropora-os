@@ -31,7 +31,10 @@ import {
 } from "../../webshop-gift-cards/webshop-gift-cards.service.js";
 
 import { BillingDocumentEmailDraftService } from "../../billing/billing-document-email-draft.service.js";
-import { BillingDocumentEmailService } from "../../billing/billing-document-email.service.js";
+import {
+  BillingDocumentEmailService,
+  isUnansweredLetter,
+} from "../../billing/billing-document-email.service.js";
 import {
   advanceRateUncovered,
   finalBalanceMismatch,
@@ -649,6 +652,7 @@ export class WebshopOrderInvoiceService {
           error instanceof Error && error.message
             ? error.message
             : "A levél nem ment ki.",
+        ...(isUnansweredLetter(error) ? { unanswered: true as const } : {}),
       };
     }
   }

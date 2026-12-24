@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, ServiceUnavailableException } from "@nestjs/common";
 import type {
   AuthenticatedUser,
   BillingIssueConfirmation,
@@ -124,6 +124,27 @@ describe("MaintenanceInvoiceIssueService (card 7ba97e0d, S3)", () => {
       ConflictException,
     );
     assert.equal(calls.issued.length, 0);
+  });
+
+  it("an unanswered letter is marked so: the screen must not say it did not go", async () => {
+    const { service } = setup({
+      sendError: new ServiceUnavailableException({
+        code: "MAIL_OUTCOME_UNKNOWN",
+        message: "Nem jött válasz.",
+      }),
+    });
+    const result = await service.issue(
+      "invoice-1",
+      { ...CONFIRMED, send: true },
+      USER,
+      NOW,
+    );
+    assert.deepEqual(result.mail, {
+      to: "szamla@allatkert.example",
+      sent: false,
+      error: "Nem jött válasz.",
+      unanswered: true,
+    });
   });
 
   it("a letter that fails after the issue answers with the issued invoice and the reason, not an error", async () => {

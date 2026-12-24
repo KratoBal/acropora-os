@@ -111,7 +111,9 @@ export function InvoiceMailNotice({
     >
       {mail.sent
         ? `A számla elment: ${mail.to}.`
-        : `A számla elkészült, de a levél nem ment ki (${mail.to}): ${mail.error} A Számlázás oldalon újra elküldhető.`}
+        : mail.unanswered
+          ? `A számla elkészült, de nem tudni, kiment-e a levél (${mail.to}): ${mail.error}`
+          : `A számla elkészült, de a levél nem ment ki (${mail.to}): ${mail.error} A Számlázás oldalon újra elküldhető.`}
     </p>
   );
 }
