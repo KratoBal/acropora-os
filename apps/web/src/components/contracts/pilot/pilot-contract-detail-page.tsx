@@ -598,6 +598,9 @@ export function PilotContractDetailPage({
             ),
           ...(separateJobs ? { separate: true } : {}),
         });
+      // the request is answered: its items are no longer held, and the warning about it goes (the separate sheets stay on this page)
+      setPendingJobItemIds(null);
+      setJobPartlyDone(false);
       if (separateJobs && (serviceJobIds?.length ?? 0) > 1) {
         // több önálló lap: nem visszük el az elsőre, hanem felsoroljuk őket
         setCreatedJobIds(serviceJobIds!);
