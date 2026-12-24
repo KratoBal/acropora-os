@@ -278,6 +278,17 @@ describe("az új hibajegy űrlap viselkedése (a régi szabályok)", () => {
     expect(keys()[1]).toBe(keys()[0]);
   });
 
+  /* card 3adfd9e2: an edit made while the request runs would never be sent */
+  it("küldés közben a mezők nem módosíthatók", async () => {
+    jobs.create.mockReset().mockReturnValue(new Promise(() => {}));
+    render(<PilotServiceJobEditorPage />);
+    await fill();
+    fireEvent.click(SAVE());
+    await waitFor(() =>
+      expect(screen.getByLabelText(/Mi a baj\?/)).toBeDisabled(),
+    );
+  });
+
   it("a szerver elutasítása után a mezők javíthatók", async () => {
     jobs.create
       .mockReset()
