@@ -11,6 +11,7 @@ import {
 import type { AuthenticatedUser } from "@acropora/types";
 import { Prisma } from "@acropora/database";
 
+import { partnerScopeOf } from "../auth/partner-scope.util.js";
 import { missingAddressParts } from "../customers/address-parts.js";
 import { renderMaintenanceOrderFormDocx } from "../maintenance-contracts/maintenance-order-form-docx.js";
 import type { MaintenanceOrderFormInput } from "../maintenance-contracts/maintenance-order-form.types.js";
@@ -207,7 +208,9 @@ export class MaintenanceOrdersService {
     }
     return {
       ...order,
-      missingSheetReason: "A megszakadt lépés a gombbal befejezhető.",
+      // the uploader is not stored, so one sentence covers both ways a signed order gets here
+      missingSheetReason:
+        "Az aláírt példány megvan; a partner portálról feltöltött példánynál (vagy megszakadt lépés után) a lapot a gombbal kell elkészíteni.",
     };
   }
 
@@ -416,6 +419,20 @@ export class MaintenanceOrdersService {
       );
     if (order.status === "SIGNED" && order.serviceJobId)
       throw new BadRequestException("Ez a megrendelőlap már alá van írva.");
+
+    /*
+      A PARTNER'S UPLOAD ENDS WITH THE PAPER (card a6ae8266). Opening a sheet is staff's: the sheet and the worksheet
+      gates refuse a partner, so trying it answered the partner with an error after the signed copy was already stored.
+      The order stands signed without a sheet, and staff make it with the button (`createMissingSheet`).
+    */
+    if (partnerScopeOf(actor).kind !== "internal") {
+      // a second file would be dropped without a word
+      if (order.status !== "ISSUED")
+        throw new BadRequestException("Ez a megrendelőlap már alá van írva.");
+      await this.acceptPdf(file);
+      await this.repository.saveSignedDocumentAndMarkSigned(id, file);
+      return this.detail(id);
+    }
 
     /*
       A KARBANTARTÁSI LAP HELYSZÍNE MINDIG ELDŐL, MÉG A DOKUMENTUM MENTÉSE
