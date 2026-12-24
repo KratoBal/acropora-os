@@ -102,7 +102,7 @@ function fakeRepository(overrides: Partial<Record<string, unknown>> = {}) {
     // alapból minden helyszín külön gyökér: nincs közös felső helyszín
     departmentTree: async (ids: readonly string[]) =>
       ids.map((id) => ({ id, name: id, parentId: null })),
-    saveSignedDocumentAndMarkSigned: async () => undefined,
+    saveSignedDocumentAndMarkSigned: async () => true,
     // alapból egyik tételnek sincs szerződéses eszköze
     itemAssetsBySite: async () =>
       new Map<string, { onSite: string[]; outside: string[] }>(),
@@ -730,6 +730,7 @@ describe("MaintenanceOrdersService: állapot-átmenetek", () => {
       detail: async () => orderRow("ISSUED", ["department-1", "department-2"]),
       saveSignedDocumentAndMarkSigned: async () => {
         saveCalls += 1;
+        return true;
       },
     });
     const wired = new MaintenanceOrdersService(
@@ -765,6 +766,7 @@ describe("MaintenanceOrdersService: állapot-átmenetek", () => {
       detail: async () => ({ ...orderRow("SIGNED"), serviceJobId: null }),
       saveSignedDocumentAndMarkSigned: async () => {
         saveCalls += 1;
+        return true;
       },
     });
     let capturedClientOperationId: string | undefined;
@@ -1620,6 +1622,7 @@ describe("MaintenanceOrdersService: an archived site (card 639f8515)", () => {
       detail: async () => (saved ? signed() : orderRow("ISSUED")),
       saveSignedDocumentAndMarkSigned: async () => {
         saved = true;
+        return true;
       },
     });
     const result = await wired.uploadSignedDocument("order-1", pdf, ACTOR);
@@ -1674,6 +1677,59 @@ describe("MaintenanceOrdersService: an archived site (card 639f8515)", () => {
   });
 });
 
+/**
+ * WHAT TURNS THIS RED (card b1d688b2): a writer who came second treated as if it had written. The order was ISSUED when it was
+ * read and is not any more: a 409, and no sheet is opened.
+ */
+describe("MaintenanceOrdersService: the order changed under the writer", () => {
+  const file = {
+    mimetype: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4 ..."),
+    originalname: "alairt.pdf",
+    size: 10,
+  } as Express.Multer.File;
+
+  for (const [now, said] of [
+    ["REVOKED", /közben visszavonták/],
+    ["SIGNED", /közben már aláírták/],
+  ] as const)
+    it(`a signed copy arriving after the order became ${now} is a 409 and opens no sheet`, async () => {
+      let reads = 0;
+      const opened: string[] = [];
+      const repository = fakeRepository({
+        detail: async () => orderRow(reads++ === 0 ? "ISSUED" : now),
+        saveSignedDocumentAndMarkSigned: async () => false,
+      });
+      const wired = new MaintenanceOrdersService(
+        repository as never,
+        {
+          create: async () => {
+            opened.push("job");
+            return { id: "job-1" };
+          },
+        } as never,
+        { create: async () => ({ id: "worksheet-1" }) } as never,
+      );
+      await assert.rejects(
+        () => wired.uploadSignedDocument("order-1", file, ACTOR),
+        (error: unknown) =>
+          error instanceof ConflictException && said.test(error.message),
+      );
+      assert.deepEqual(opened, []);
+    });
+
+  it("a revocation of an order changed meanwhile is a 409", async () => {
+    const { service } = makeService({
+      detail: async () => orderRow("ISSUED"),
+      markRevoked: async () => null,
+    });
+    await assert.rejects(
+      () => service.revoke("order-1", {}, ACTOR),
+      ConflictException,
+    );
+  });
+});
+
 describe("MaintenanceOrdersService: a partner uploads the signed copy (card a6ae8266)", () => {
   const PARTNER: AuthenticatedUser = { ...ACTOR, customerId: "customer-1" };
   const pdf = {
@@ -1696,6 +1752,7 @@ describe("MaintenanceOrdersService: a partner uploads the signed copy (card a6ae
       saveSignedDocumentAndMarkSigned: async () => {
         saved.push("signed-document");
         current = "SIGNED";
+        return true;
       },
     });
     const wired = new MaintenanceOrdersService(
