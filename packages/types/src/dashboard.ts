@@ -73,6 +73,12 @@ export interface DashboardManagerTiles {
   worksheetsWaitingForSignature: number;
   materialRequestsWaiting: number;
   maintenanceOrderFormsWaitingForSignature: number;
+  /** Signed orders whose sheet is still to be made; only for who may open one, and absent when there is none. */
+  signedOrdersWithoutSheet?: {
+    count: number;
+    /** the contract of the longest waiting one: that page has its button */
+    contractId: string;
+  };
 }
 
 export interface DashboardDeadlines {
