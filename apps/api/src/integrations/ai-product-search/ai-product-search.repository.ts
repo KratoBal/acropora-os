@@ -1,9 +1,10 @@
 import { Injectable } from "@nestjs/common";
-import { Repository, prisma } from "@acropora/database";
+import { Prisma, Repository, prisma } from "@acropora/database";
 
 import { findMainWarehouse } from "../../common/warehouse.util.js";
 import { CORRECTED_COUNT_LINE } from "../../inventory/counted-variant.js";
 import { AI_PRODUCT_SEARCH_MAX_HITS } from "./ai-product-search.config.js";
+import { everyWord, questionPieces } from "./ai-product-search.query.js";
 import type { OwnOfferVariant } from "./ai-product-search.own-offer.js";
 
 /**
@@ -247,10 +248,7 @@ export class AiProductSearchRepository extends Repository {
     rows: Array<{ productId: string; score: number }>;
     totalMatched: number;
   }> {
-    const terms = query
-      .split(/\s+/)
-      .map((word) => word.replace(/[^\p{L}\p{N}]+/gu, ""))
-      .filter((word) => word.length > 0);
+    const terms = everyWord(query);
 
     /**
      * Üres kérdésre üres válasz, hívás nélkül. A `to_tsquery` egy üres
@@ -281,17 +279,54 @@ export class AiProductSearchRepository extends Repository {
     const expression = terms.map((word) => `${word}:*`).join(" & ");
     const take = Math.min(limit, AI_PRODUCT_SEARCH_MAX_HITS);
 
+    const found = await this.match(
+      Prisma.sql`to_tsquery('acropora_hu', ${expression})`,
+      take,
+    );
+    if (found.totalMatched > 0) return found;
+
+    // nothing holds every word: the question without the words that ask (`ai-product-search.query.ts`)
+    const pieces = questionPieces(query);
+    if (pieces.length === 0) return found;
+    return this.match(
+      Prisma.join(
+        pieces.map(
+          (piece) =>
+            Prisma.sql`(${Prisma.join(
+              [
+                ...piece.texts.map(
+                  (text) => Prisma.sql`plainto_tsquery('acropora_hu', ${text})`,
+                ),
+                Prisma.sql`to_tsquery('acropora_hu', ${piece.beginnings})`,
+              ],
+              " || ",
+            )})`,
+        ),
+        " && ",
+      ),
+      take,
+    );
+  }
+
+  /** The ranked rows of one search expression, and how many there are in all. */
+  private async match(
+    expression: Prisma.Sql,
+    take: number,
+  ): Promise<{
+    rows: Array<{ productId: string; score: number }>;
+    totalMatched: number;
+  }> {
     const [rows, counted] = await Promise.all([
       this.database.$queryRaw<Array<{ productId: string; score: number }>>`
         SELECT "productId", ts_rank_cd("searchVector", query) AS score
-        FROM "AiProductSearchDocument", to_tsquery('acropora_hu', ${expression}) AS query
+        FROM "AiProductSearchDocument", (SELECT ${expression} AS query) AS asked
         WHERE "isSearchable" AND "searchVector" @@ query
         ORDER BY score DESC, title ASC, "productId" ASC
         LIMIT ${take}
       `,
       this.database.$queryRaw<Array<{ total: bigint }>>`
         SELECT count(*) AS total
-        FROM "AiProductSearchDocument", to_tsquery('acropora_hu', ${expression}) AS query
+        FROM "AiProductSearchDocument", (SELECT ${expression} AS query) AS asked
         WHERE "isSearchable" AND "searchVector" @@ query
       `,
     ]);
