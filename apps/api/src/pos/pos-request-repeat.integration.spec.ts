@@ -272,6 +272,31 @@ describe(
       );
     });
 
+    it("the repeat of an internal use is answered although the product has no stock kept any more", async () => {
+      const input = {
+        key: nextKey(),
+        note: "Bemutató",
+        lines: [{ variantId: variantIds[0]!, quantity: 1 }],
+      };
+      const first = await uses.create(input, userId);
+      const track = (stockTracked: boolean) =>
+        prisma.product.update({
+          where: { id: productIds[0]! },
+          data: { stockTracked },
+        });
+      await track(false);
+      try {
+        await assert.rejects(
+          uses.create({ ...input, key: nextKey() }, userId),
+          /Nem készletkezelt/,
+        );
+        const again = await uses.create(input, userId);
+        assert.equal(again.detail.id, first.detail.id);
+      } finally {
+        await track(true);
+      }
+    });
+
     it("an internal use: the repeat gives the recorded one, another list is refused, five at once are one", async () => {
       const input = {
         key: nextKey(),
