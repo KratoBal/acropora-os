@@ -194,6 +194,23 @@ describe(
         assert.deepEqual(await found(question), [], question);
     });
 
+    it("a recommendation is looked for by what it is about", async () => {
+      const [amin, coral, seaLamp] = [21, 10, 11].map(
+        (index) => PRODUCTS[index]!.name,
+      );
+      for (const [question, names] of [
+        ["Ajánlj egy másik aminosavat!", [amin]],
+        ["Tudnál ajánlani valami aminosavat?", [amin]],
+        ["Melyik a legjobb aminosav, mit javasolsz?", [amin]],
+        ["Milyen LED lámpát ajánlasz 200 literes akváriumhoz?", [seaLamp]],
+        ["LED lámpa a 1 200 l-es tengeri medencémbe", [seaLamp]],
+        ["Vannak korallotok?", [coral]],
+        ["Ajánlj macskaalmot!", []],
+        ["Ajánlj valamit!", []],
+      ] as const)
+        assert.deepEqual(await found(question), names, question);
+    });
+
     it("nothing for what we do not have, and for a question that is not about a product", async () => {
       for (const question of [
         "Van raktáron nálatok Red Sea Reefer 250 akvárium?",
