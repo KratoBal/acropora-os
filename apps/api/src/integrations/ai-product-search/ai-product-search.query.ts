@@ -46,10 +46,11 @@ const ASKING_WORDS = wordSet(
 const RECOMMEND_WORD = /^(?:ajanl|javas[ol])/;
 
 /**
- * "200 literes akváriumhoz": the tank the product is for, not a size of the product. Only with an ending that says for or into, so "Juwel 200 literes akvárium" keeps its size.
+ * "200 literes akváriumhoz": the tank the product is for, not a size of the product. Only with an ending that says for or into, so "Juwel 200 literes akvárium" keeps its size,
+ * and a thousand has one number before it: the "32" of "Hydra 32 200 literes akváriumhoz" is the lamp's (barracuda on #3710).
  */
 const FOR_A_TANK =
-  /(?<![\p{L}\p{N}.,])\d+(?:[ .]\d{3})*(?:[.,]\d+)?\s*(?:l|liter|literes)(?:-?es)?\s+(?:tengeri\s+|korallos\s+)?(?:akvárium|medencé|rendszer)(?:[aeo]?m|[ue]?nk)?(?:hoz|hez|ba|be|ra|re|ban|ben|nak|nek)(?!\p{L})/giu;
+  /(?<![\p{L}\p{N}.,])(?:\d[ .]\d{3}|\d+)(?:[.,]\d+)?\s*(?:l|liter|literes)(?:-?es)?\s+(?:tengeri\s+|korallos\s+)?(?:akv[áa]rium|medenc[ée]|rendszer)(?:[aeo]?m|[ue]?nk)?(?:hoz|hez|ba|be|ra|re|ban|ben|nak|nek)(?!\p{L})/giu;
 
 /**
  * The shop's services. Beside other words they stay required (dropping "rendelésem" from "Mikor érkezik meg a rendelésem?" would leave

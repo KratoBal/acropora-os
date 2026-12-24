@@ -255,8 +255,14 @@ describe("a size is one piece", () => {
       "200l akváriumomba",
       "1 200 l-es tengeri medencémbe",
       "112,5 liter rendszerre",
+      "200 literes akvariumhoz",
+      "1.200 literes medencebe",
     ])
       assert.deepEqual(words(`szűrő ${tank}`), ["szűrő:*"], tank);
+    assert.deepEqual(words("Jó a Hydra 32 200 literes akváriumhoz?"), [
+      "Hydra:*",
+      "32:*",
+    ]);
     for (const kept of [
       "Juwel 200 literes akvárium",
       "szűrő 200 literes akvárium",
