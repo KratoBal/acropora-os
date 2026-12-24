@@ -10,6 +10,7 @@ import { BillingDocumentsService } from "../billing/billing-documents.service.js
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import { nincsMaradek } from "../common/takaritas-leltar.js";
 import { ensureMainWarehouse } from "../common/warehouse.util.js";
+import { CustomersRepository } from "../customers/customers.repository.js";
 import { UnasOrderStockAuditRepository } from "../orders/unas-order-sync/unas-order-stock-audit.repository.js";
 import { budapestDay } from "./pos-payment-summary.js";
 import {
@@ -623,6 +624,100 @@ describe(
       const none = await billing.posSale(sale.id);
       assert.deepEqual(none.lines, []);
       assert.match(none.refusal!, /minden tételét visszavették/);
+    });
+
+    it("an invoice issued before the return says it still holds it; the one made after does not", async () => {
+      const billing = new BillingDocumentsService(
+        new BillingDocumentsRepository(),
+      );
+      const sale = await sell([{ key: "a", quantity: 3, unitGross: 1000 }]);
+      const line = sale.detail.lines[0]!;
+      const invoice = (number: string, quantity: number) =>
+        prisma.invoice.create({
+          data: {
+            direction: "OUTBOUND",
+            source: "SZAMLAZZ",
+            partnerName: "Teszt",
+            documentType: "INVOICE",
+            status: "ISSUED",
+            invoiceNumber: `${prefix}-${number}`,
+            sourceType: "POS_TRANSACTION",
+            sourceId: sale.id,
+            grossAmount: quantity * 1000,
+            lines: {
+              create: {
+                productId: productIds.a!,
+                variantId: line.variantId,
+                description: "Teszt",
+                quantity,
+                unitNet: 787.4,
+                vatRatePercent: 27,
+                netAmount: quantity * 787.4,
+                vatAmount: quantity * 212.6,
+                grossAmount: quantity * 1000,
+              },
+            },
+          },
+          select: { id: true },
+        });
+      const ids: string[] = [];
+      try {
+        const first = await invoice("E-1", 3);
+        ids.push(first.id);
+        const state = async () => (await billing.posSale(sale.id)).invoice;
+        assert.equal((await state())?.holdsReturned, false);
+        await give(sale.id, [[line.id, 1]]);
+        assert.equal((await state())?.holdsReturned, true);
+        await prisma.invoice.delete({ where: { id: first.id } });
+        ids.push((await invoice("E-2", 2)).id);
+        assert.deepEqual(await state(), {
+          id: ids[1],
+          number: `${prefix}-E-2`,
+          holdsReturned: false,
+        });
+      } finally {
+        await prisma.invoice.deleteMany({ where: { id: { in: ids } } });
+      }
+    });
+
+    it("the sales list and the customer's orders say what was given back; a sale without a return says nothing", async () => {
+      const customer = await prisma.customer.create({
+        data: {
+          displayName: `${prefix} vevő`,
+          customerNumber: `${prefix}-c`,
+          type: "PERSON",
+        },
+        select: { id: true },
+      });
+      const from = new Date();
+      const sale = await sell([{ key: "a", quantity: 3, unitGross: 1000 }]);
+      const kept = await sell([{ key: "a", quantity: 1, unitGross: 1000 }]);
+      await prisma.salesOrder.updateMany({
+        where: { id: { in: [sale.id, kept.id] } },
+        data: { customerId: customer.id },
+      });
+      try {
+        await give(sale.id, [[sale.lineOf("a"), 1]]);
+        await give(sale.id, [[sale.lineOf("a"), 1]]);
+        const list = await sales.list({
+          page: 1,
+          pageSize: 25,
+          createdFrom: from.toISOString(),
+        });
+        const orders = await new CustomersRepository().orders(customer.id);
+        for (const items of [list.items, orders!.items]) {
+          const of = (id: string) => items.find((item) => item.id === id)!;
+          assert.equal(of(sale.id).returnedGross, "2000");
+          assert.equal(Number(of(sale.id).totalGross), 3000);
+          assert.equal(of(kept.id).returnedGross, null);
+        }
+      } finally {
+        await prisma.salesOrder.updateMany({
+          where: { customerId: customer.id },
+          data: { customerId: null },
+        });
+        await prisma.customer.delete({ where: { id: customer.id } });
+      }
     });
 
     it("the list gives the returns of the asked time, newest first", async () => {

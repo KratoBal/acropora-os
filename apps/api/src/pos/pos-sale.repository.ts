@@ -57,6 +57,7 @@ const detailInclude = {
 const listInclude = {
   customer: { select: { displayName: true } },
   soldBy: { select: { displayName: true } },
+  posReturns: { select: { totalGross: true } },
   _count: { select: { lines: true } },
 } as const;
 

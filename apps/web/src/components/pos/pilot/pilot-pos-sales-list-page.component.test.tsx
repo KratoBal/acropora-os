@@ -50,6 +50,7 @@ const sale = (over: Partial<PosSaleListItem> = {}): PosSaleListItem => ({
   customerName: null,
   soldByName: "Eladó",
   totalGross: "12500.00",
+  returnedGross: null,
   lineCount: 2,
   createdAt: "2026-12-15T10:20:00.000Z",
   ...over,
@@ -78,6 +79,23 @@ beforeEach(() => {
   magyarazat nelkul; ha az Osszesito atadott napja nem erkezik meg.
 */
 describe("PilotPosSalesListPage", () => {
+  it("marks the sale something came back from, next to its unchanged total; the others carry no mark", async () => {
+    api.listSales.mockResolvedValue(
+      answer([
+        sale({ returnedGross: "4500" }),
+        sale({ id: "s2", orderNumber: "POS-0002" }),
+      ]),
+    );
+    render(
+      <PilotPosSalesListPage initialFrom="2026-12-14" initialTo="2026-12-15" />,
+    );
+    await screen.findByText("POS-0001");
+    const rows = screen.getByTestId("pos-sales-list").querySelectorAll("a");
+    expect(rows[0]!).toHaveTextContent("Visszavétel: 4500 Ft");
+    expect(rows[0]!).toHaveTextContent("12 500 Ft");
+    expect(rows[1]!).not.toHaveTextContent("Visszavétel");
+  });
+
   it("lists the sales of the range with the Budapest day bounds, time, method, customer and total, each row linking to its sale", async () => {
     api.listSales.mockResolvedValue(
       answer([

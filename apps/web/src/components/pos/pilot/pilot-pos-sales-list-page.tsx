@@ -277,6 +277,11 @@ export function PilotPosSalesListPage({
                       · {sale.lineCount} tétel
                       {sale.customerName ? ` · ${sale.customerName}` : ""}
                     </span>
+                    {sale.returnedGross != null ? (
+                      <span className="mt-1 block text-[13px] font-medium text-pilot-amber-700">
+                        Visszavétel: {formatMoney(sale.returnedGross, "HUF")}
+                      </span>
+                    ) : null}
                   </span>
                   <span className="whitespace-nowrap text-[13px] font-semibold tabular-nums text-pilot-grey-900">
                     {formatMoney(sale.totalGross, "HUF", {

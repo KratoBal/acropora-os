@@ -16,7 +16,6 @@ import {
   formatMoney,
   hasPermission,
   PERMISSIONS,
-  type PosPaymentMethod,
   type PosSaleDetail,
 } from "@acropora/types";
 import { useEffect, useState } from "react";
@@ -33,15 +32,10 @@ import {
 } from "@/components/pilot/pilot-ui";
 import { PilotPosSaleInvoice } from "./pilot-pos-sale-invoice";
 import { PilotPosSaleLoyaltyReversal } from "./pilot-pos-sale-loyalty-reversal";
+import { PilotPosSaleReturn } from "./pilot-pos-sale-return";
+import { POS_PAYMENT_METHOD_LABEL as PAYMENT_METHOD_LABEL } from "./pilot-pos-shared";
 
 /** Canonical Figma sale detail 434:797; API and sync state semantics retained. */
-
-const PAYMENT_METHOD_LABEL: Record<PosPaymentMethod, string> = {
-  CASH: "Pénztárgép",
-  CARD: "Kártya",
-  TRANSFER: "Utalás",
-  CASH_DESK: "Kassza",
-};
 
 function syncBadgeVariant(
   status: "OK" | "FAILED" | "PENDING",
@@ -184,6 +178,8 @@ export function PilotPosSaleDetailPage({ saleId }: { saleId: string }) {
   const [detail, setDetail] = useState<PosSaleDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // a visszavétel után az eladás számlájáról mást mond a szerver
+  const [returnCount, setReturnCount] = useState(0);
 
   useEffect(() => {
     if (!canView) return;
@@ -263,7 +259,7 @@ export function PilotPosSaleDetailPage({ saleId }: { saleId: string }) {
           <>
             <PilotCard>
               <PilotCardHeader title="Áttekintés" />
-              <div className="grid grid-cols-[minmax(0,1fr)_280px] gap-8 p-4">
+              <div className="grid grid-cols-1 gap-6 p-4 md:grid-cols-[minmax(0,1fr)_280px] md:gap-8">
                 <dl className="grid grid-cols-2 gap-x-8 gap-y-6 text-xs">
                   <div>
                     <dt className="mb-2 text-[10px] text-pilot-grey-500">
@@ -370,11 +366,18 @@ export function PilotPosSaleDetailPage({ saleId }: { saleId: string }) {
             </PilotCard>
             {canViewBilling ? (
               <PilotPosSaleInvoice
+                key={returnCount}
                 saleId={detail.id}
                 token={token}
                 canCreate={canCreateInvoice}
               />
             ) : null}
+            <PilotPosSaleReturn
+              sale={detail}
+              token={token}
+              canManage={canManage}
+              onReturned={() => setReturnCount((count) => count + 1)}
+            />
             <PilotPosSaleLoyaltyReversal
               sale={detail}
               token={token}

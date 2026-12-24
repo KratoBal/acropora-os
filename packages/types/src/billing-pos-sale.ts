@@ -28,8 +28,15 @@ export interface BillingPosSale {
   soldOn: string;
   paymentMethod: PosPaymentMethod | null;
   lines: BillingPosSaleLine[];
-  /** The sale's live invoice (issued, or being issued); a cancelled one is not live. */
-  invoice: { id: string; number: string | null } | null;
+  /**
+   * The sale's live invoice (issued, or being issued); a cancelled one is not live. `holdsReturned`: goods of it came back at the till
+   * since, so it has to be cancelled and made again (card 0beddccf).
+   */
+  invoice: {
+    id: string;
+    number: string | null;
+    holdsReturned: boolean;
+  } | null;
   /** The newest unfinished draft of this sale, to be continued instead of a second one. */
   draft: { id: string } | null;
   /** Why no invoice can be made from the sale; `null`: it can. */
