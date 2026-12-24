@@ -394,6 +394,29 @@ describe("the measurement report PDF (Figma 06, 2:470)", () => {
     assert.doesNotMatch(icpPart, /magas|alacsony/);
   });
 
+  it("a row only the laboratory flags: no all-clear badge, and the row says why", async () => {
+    const fine = occasion("2026-10-08T08:45:00.000Z", [["HOMERSEKLET", 25]]);
+    const rows = measuredRows(fine, new Map(), "TENGERI", []);
+    const icp = {
+      title: "ICP eredmények · Oceamo",
+      rows: icpRows([
+        {
+          elementCode: "Zn",
+          value: null,
+          unit: "µg/l",
+          minimum: null,
+          maximum: null,
+          target: 1,
+          trend: null,
+          labRating: "RED",
+        },
+      ]),
+    };
+    const text = await textOf(marine({ rows, icp, deviations: 0 }));
+    assert.doesNotMatch(text, /ELTÉRÉS/);
+    assert.match(text, /a labor jelzi/);
+  });
+
   it("with an ICP report, the title says so and the elements are listed", async () => {
     const icp = {
       title: "ICP eredmények · Fauna Marin",

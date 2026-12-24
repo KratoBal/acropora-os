@@ -1013,7 +1013,7 @@ export function PilotContractDetailPage({
                 <p className="text-sm text-pilot-grey-400">
                   Helyszínek betöltése…
                 </p>
-              ) : departmentOptions.length === 0 ? (
+              ) : !departmentOptions.some((option) => option.isActive) ? (
                 <p className="text-sm text-pilot-grey-400">
                   Ehhez a partnerhez nincs felvéve helyszín.
                 </p>

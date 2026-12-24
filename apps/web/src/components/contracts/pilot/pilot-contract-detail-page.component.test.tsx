@@ -216,6 +216,19 @@ describe("PilotContractDetailPage -- tétel helyszíne és eszközei", () => {
     expect(screen.queryByRole("option", { name: /OL2/ })).toBeNull();
   });
 
+  it("ha a partnernek csak archivált helyszíne van, a lap kimondja, hogy nincs választható", async () => {
+    worksheetsApi.departments.mockResolvedValue({
+      items: [{ ...DEPARTMENT, isActive: false }],
+    });
+    api.detail.mockResolvedValue(contractWithItem());
+
+    render(<PilotContractDetailPage contractId="contract-1" />);
+
+    expect(
+      await screen.findByText("Ehhez a partnerhez nincs felvéve helyszín."),
+    ).toBeTruthy();
+  });
+
   it("az aláírt PDF feltöltésének elutasítása után a lista újra betöltődik", async () => {
     const issued = {
       id: "order-1",

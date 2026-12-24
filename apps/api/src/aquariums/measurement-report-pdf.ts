@@ -395,13 +395,16 @@ export function reportTitle(
 /**
  * The badge counts deviations, so it needs something to deviate from: when no
  * row has a target range (a freshwater aquarium without its own targets, D5),
- * it is left out rather than saying "no deviation".
+ * it is left out rather than saying "no deviation". The same where the
+ * limits show none but the laboratory flags an ICP row: its own word wins.
  */
 export function reportBadge(input: MeasurementReportPdfInput): string | null {
   const marked = [...input.rows, ...(input.icp?.rows ?? [])].some(
     (row) => row.status !== null,
   );
   if (!marked) return null;
+  if (input.deviations === 0 && input.icp?.rows.some((row) => row.flagged))
+    return null;
   return input.deviations > 0 ? `${input.deviations} ELTÉRÉS` : "NINCS ELTÉRÉS";
 }
 
@@ -465,7 +468,7 @@ function drawDeviation(
   if (!row.status) {
     write(
       doc,
-      row.detected ? "kimutatható" : "–",
+      row.detected ? "kimutatható" : row.flagged ? "a labor jelzi" : "–",
       x,
       y,
       style,
