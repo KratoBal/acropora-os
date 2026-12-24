@@ -1,6 +1,6 @@
-import { ApiError } from "./client";
+import { isRefusalStatus } from "@acropora/types";
 
-const REFUSED = new Set([400, 409, 422]);
+import { ApiError } from "./client";
 
 /**
  * THE SERVER REFUSED WHAT WAS ASKED, so it was not recorded, and a corrected request may go with a new idempotency key.
@@ -11,5 +11,5 @@ const REFUSED = new Set([400, 409, 422]);
  * plain text while the server behind it is being replaced, which is just when an answer gets lost.
  */
 export function refusedByServer(cause: unknown): cause is ApiError {
-  return cause instanceof ApiError && REFUSED.has(cause.status);
+  return cause instanceof ApiError && isRefusalStatus(cause.status);
 }

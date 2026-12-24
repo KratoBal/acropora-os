@@ -3168,6 +3168,17 @@ describe("the proforma on the Fizetés card", () => {
     );
   });
 
+  it("an unanswered send is not shown as not gone: the card says it is not known", async () => {
+    api.detail.mockResolvedValue(
+      issued({ emailStatus: "FAILED", emailUnanswered: true }),
+    );
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const payment = await card();
+    expect(payment.textContent).toContain("Nem tudni, kiment-e");
+    expect(payment.textContent).toContain("kérdezd meg a címzettet");
+    expect(payment.textContent).not.toContain("Nem ment ki");
+  });
+
   /*
     A LOST ANSWER (card 67fea282): the press after it carries the same key, so the letter goes once. WHAT TURNS RED: a new key on every
     press (two letters), or a key kept after a success (the next, meant resend would be swallowed).

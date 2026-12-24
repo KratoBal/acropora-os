@@ -411,6 +411,37 @@ describe("BillingDocumentDetailPage", () => {
     kézbesítés. MI PIROSÍT: ha a hiba utáni újrapróbálás új azonosítóval menne
     (a szerver kétszer küldene), vagy ha a mód nem a "hiba utáni" lenne.
   */
+  /*
+    AN UNANSWERED SEND is stored as FAILED, but the letter may have arrived. WHAT TURNS RED: the page saying after a reload that it
+    did not go.
+  */
+  it("an unanswered send: the page says it is not known, not that the letter did not go", async () => {
+    api.detail.mockResolvedValue(
+      detail({
+        emailStatus: "FAILED",
+        delivery: {
+          status: "FAILED",
+          lastAttempt: {
+            recipients: { to: ["szamlazas@partner.hu"], cc: [], bcc: [] },
+            outcome: "INDETERMINATE",
+            at: "2026-09-30T12:32:00.000Z",
+            error: "Nem jött válasz a levélküldőtől.",
+          },
+          canResend: true,
+        },
+      }),
+    );
+    render(<BillingDocumentDetailPage documentId="doc-1" />);
+    await screen.findByText("Nem jött válasz a levélküldőtől.");
+    expect(screen.getByRole("alert").textContent).toContain(
+      "kérdezd meg a címzettet",
+    );
+    expect(screen.queryByText("A levél nem ment ki")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sikertelen kiküldés")).not.toBeInTheDocument();
+    // the header badge and the sending card
+    expect(screen.getAllByText("Nem tudni, kiment-e")).toHaveLength(2);
+  });
+
   it("a failed e-mail: the warning, a retry with the same request id, and only the e-mail endpoint", async () => {
     api.detail.mockResolvedValue(
       detail({

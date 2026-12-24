@@ -138,6 +138,8 @@ export const partnerApi = {
     description?: string;
     departmentId?: string;
     assetIds?: string[];
+    /** The form's idempotency key: a press after a lost answer finds the ticket the first one made. */
+    clientOperationId?: string;
   }) =>
     request<{ id: string; jobNumber: string }>("/service/jobs", {
       method: "POST",

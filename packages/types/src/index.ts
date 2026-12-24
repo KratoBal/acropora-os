@@ -163,6 +163,9 @@ export {
   BILLING_LIST_PATH,
   billingDocumentPath,
   billingEmailModeFor,
+  billingEmailUnanswered,
+  BILLING_MAIL_NOT_SENT,
+  BILLING_MAIL_OUTCOME_UNKNOWN,
   incomingDocumentPath,
 } from "./billing-document-read.js";
 export type {
@@ -1120,6 +1123,7 @@ export {
   POS_RETURN_NOTE_MAX,
   posReturnLineGross,
 } from "./pos-return.js";
+export { isRefusalStatus } from "./lost-answer.js";
 export type { PosRedemptionCheck } from "./pos-redemption.js";
 export {
   checkPosRedemption,

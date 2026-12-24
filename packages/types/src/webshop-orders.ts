@@ -134,6 +134,8 @@ export interface WebshopOrderProforma {
   dueDate: string | null;
   /** A kiküldés állapota a bizonylaton (`BillingEmailStatus`); még nem ment ki: `null`. */
   emailStatus: string | null;
+  /** The last send got no answer: `emailStatus` is FAILED, but the letter may have arrived. */
+  emailUnanswered?: true;
   expired: boolean;
   /** A díjbekérő bruttó összege, tizedesponttal; kiállítás előtt `null`. */
   grossAmount: string | null;

@@ -18,9 +18,10 @@ import type {
   WorksheetSelectablePartner,
 } from "@acropora/types";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
+import { refusedByServer } from "@/lib/api/lost-answer";
 import { serviceJobsApi } from "@/lib/api/service-jobs";
 import { worksheetsApi } from "@/lib/api/worksheets";
 import { buildSiteOptions, matchingSiteIds } from "@/lib/partners/site-tree";
@@ -120,6 +121,9 @@ export function PilotServiceJobEditorPage() {
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // one form, one ticket: the server keeps the key only with a ticket it made, so a press after a lost answer finds that one
+  const operationId = useRef(crypto.randomUUID());
+  const [unresolved, setUnresolved] = useState(false);
   const canManage = Boolean(
     session && hasPermission(session.user, PERMISSIONS.SERVICE_MANAGE),
   );
@@ -229,12 +233,19 @@ export function PilotServiceJobEditorPage() {
           departmentId: departmentId || null,
           assetIds,
           assigneeIds,
+          clientOperationId: operationId.current,
         })
         .catch((cause: unknown) => {
-          setError(
+          const lost = !refusedByServer(cause);
+          const message =
             cause instanceof Error
               ? cause.message
-              : "A hibajegy nem jött létre.",
+              : "A hibajegy nem jött létre.";
+          setUnresolved(lost);
+          setError(
+            lost
+              ? `${message} A gombbal ugyanaz a bejelentés megy újra, és nem nyílik második jegy. A mezők addig nem módosíthatók.`
+              : message,
           );
           return null;
         }));
@@ -242,6 +253,7 @@ export function PilotServiceJobEditorPage() {
       setSaving(false);
       return;
     }
+    setUnresolved(false);
     setCreated(job);
 
     if (files.length) {
@@ -294,7 +306,11 @@ export function PilotServiceJobEditorPage() {
             error ? (
               <Alert
                 variant="danger"
-                title="Nem sikerült"
+                title={
+                  unresolved
+                    ? "Nem tudni, létrejött-e a hibajegy"
+                    : "Nem sikerült"
+                }
                 description={error}
               />
             ) : null
@@ -313,270 +329,274 @@ export function PilotServiceJobEditorPage() {
             />
           }
         >
-          <PilotFormCard title="Kinek és hol?">
-            <PilotField
-              id="hibajegy-partner-mezo"
-              label="Partner"
-              requirement="required"
-              htmlFor={customer ? undefined : "pilot-hibajegy-partner"}
-              error={errorOf("Partner", "Válassz partnert.")}
-              help={
-                customer
-                  ? undefined
-                  : "Helyszín csak partnerhez rendelve létezik."
-              }
-            >
-              {customer ? (
-                <div className="flex items-center gap-2 text-sm">
-                  <span className="font-medium text-pilot-grey-900">
-                    {customer.name}
-                  </span>
-                  <button
-                    type="button"
-                    className="cursor-pointer text-xs text-pilot-grey-400 underline hover:text-pilot-aqua-700"
-                    onClick={() => setCustomer(null)}
-                  >
-                    Másik partner
-                  </button>
-                </div>
-              ) : (
-                <PartnerPicker
-                  variant="pilot"
-                  id="pilot-hibajegy-partner"
-                  onPick={setCustomer}
-                />
-              )}
-            </PilotField>
-
-            <PilotField
-              id="hibajegy-helyszin-mezo"
-              label="Helyszín"
-              requirement="required"
-              htmlFor="pilot-hibajegy-helyszin"
-              error={errorOf("Helyszín", "Válassz helyszínt.")}
-              help={
-                !customer
-                  ? "A helyszínek a partner saját fájából jönnek."
-                  : undefined
-              }
-            >
-              {/* the disabled field in its place, not a sentence (Picasso 3.7) */}
-              {!customer ? (
-                <PilotWaitingField
-                  id="pilot-hibajegy-helyszin"
-                  waitingFor="Előbb válassz partnert"
-                />
-              ) : !departmentsLoaded ? (
-                <p className={PILOT_FIELD_HINT_CLASS}>Helyszínek betöltése…</p>
-              ) : nincsValaszthatoHelyszin ? (
-                <p className="text-sm text-pilot-grey-400">
-                  Ehhez a partnerhez nincs felvéve helyszín, ezért egyelőre nem
-                  nyitható jegy rá. Vegyél fel egyet a partner lapján.
-                </p>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  {siteSearchShown ? (
-                    <>
-                      <PilotInput
-                        id="pilot-hibajegy-helyszin-kereses"
-                        type="search"
-                        aria-label="Helyszín keresése"
-                        placeholder="Keresés: kód vagy név, pl. CAP/KMD"
-                        value={siteQuery}
-                        onChange={(nextValue) => {
-                          setSiteQuery(nextValue);
-                          // one match is the answer: pick it, the select shows it
-                          const ids = matchingSiteIds(departments, nextValue);
-                          if (nextValue.trim() && ids.size === 1)
-                            setDepartmentId([...ids][0]!);
-                        }}
-                        className="w-full"
-                      />
-                      {siteQuery.trim() ? (
-                        <p
-                          className={PILOT_FIELD_HINT_CLASS}
-                          aria-live="polite"
-                        >
-                          {siteMatches.size === 0
-                            ? "Nincs ilyen helyszín ennél a partnernél."
-                            : `${siteMatches.size} helyszín illeszkedik.`}
-                        </p>
-                      ) : null}
-                    </>
-                  ) : null}
-                  <PilotSelect
-                    id="pilot-hibajegy-helyszin"
-                    value={departmentId}
-                    onChange={(nextValue) => setDepartmentId(nextValue)}
-                    className="w-full"
-                    chevron
-                  >
-                    <option value="">Válassz helyszínt…</option>
-                    {shownSiteOptions.map((option) => (
-                      <option key={option.id} value={option.id}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </PilotSelect>
-                </div>
-              )}
-            </PilotField>
-
-            <PilotField
-              label="Eszköz"
-              requirement="optional"
-              help={
-                departmentId
-                  ? undefined
-                  : "Az eszközök a helyszínhez és az alatta lévő egységekhez tartoznak."
-              }
-            >
-              {/* A `JobAssetPicker` REGI STILUSBAN marad -- tobbszoros
-                  valasztast tud, a Figma egyetlen legordulojenel tobbet. Helyszin nelkul a kikapcsolt mezo all a helyen (Picasso 3.7). */}
-              {departmentId ? (
-                <JobAssetPicker
-                  hintClassName={PILOT_FIELD_HINT_CLASS}
-                  departmentId={departmentId}
-                  selected={assetIds}
-                  onChange={setAssetIds}
-                />
-              ) : (
-                <PilotWaitingField waitingFor="Előbb válassz helyszínt" />
-              )}
-            </PilotField>
-          </PilotFormCard>
-
-          <PilotFormCard title="Mi a munka?">
-            <PilotField
-              id="hibajegy-cim-mezo"
-              label="Mi a baj?"
-              requirement="required"
-              htmlFor="pilot-hibajegy-cim"
-              error={errorOf("Mi a baj?", "Írd le röviden, mi a baj.")}
-            >
-              <input
-                id="pilot-hibajegy-cim"
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-                placeholder="Például: a hármas medence szivattyúja nem indul"
-                className="w-full rounded-md px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
-              />
-            </PilotField>
-            <PilotField
-              label="Részletek"
-              requirement="optional"
-              htmlFor="pilot-hibajegy-leiras"
-            >
-              <textarea
-                id="pilot-hibajegy-leiras"
-                rows={5}
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
-                placeholder="Írd le a problémát részletesen…"
-                className="w-full resize-y rounded-md px-3 py-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
-              />
-            </PilotField>
-
-            <PilotField
-              label="Fotók"
-              requirement="optional"
-              help={
-                files.length
-                  ? `${files.length} fájl feltöltésre vár. A hibajegy megnyitása után töltjük fel.`
-                  : "JPEG, PNG vagy PDF, fájlonként legfeljebb 10 MB."
-              }
-            >
-              <div
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  setDragging(true);
-                }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  setDragging(false);
-                  setFiles((current) => [
-                    ...current,
-                    ...Array.from(event.dataTransfer.files),
-                  ]);
-                }}
-                className={`flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-8 transition-all ${
-                  dragging
-                    ? "border-pilot-aqua-500 bg-pilot-aqua-50"
-                    : "border-pilot-grey-200 hover:border-pilot-grey-300"
-                }`}
+          <fieldset disabled={unresolved} className="contents">
+            <PilotFormCard title="Kinek és hol?">
+              <PilotField
+                id="hibajegy-partner-mezo"
+                label="Partner"
+                requirement="required"
+                htmlFor={customer ? undefined : "pilot-hibajegy-partner"}
+                error={errorOf("Partner", "Válassz partnert.")}
+                help={
+                  customer
+                    ? undefined
+                    : "Helyszín csak partnerhez rendelve létezik."
+                }
               >
-                <svg
-                  width={28}
-                  height={28}
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="#9ba3ae"
-                  strokeWidth="1.2"
-                  strokeLinecap="round"
-                >
-                  <rect x="1" y="3" width="14" height="10" rx="1.5" />
-                  <circle cx="5" cy="6.5" r="1" />
-                  <path d="M1 10.5l3.5-3 3 3 2-2 4.5 4.5" />
-                </svg>
-                <p className="text-sm text-pilot-grey-500">
-                  Húzd ide a fotókat, vagy
-                </p>
-                <label className="cursor-pointer text-sm font-medium text-pilot-aqua-600 transition-colors hover:text-pilot-aqua-800">
-                  kattints a tallózáshoz
-                  <input
-                    type="file"
-                    multiple
-                    accept={uploadAccept(["jpeg", "png", "pdf"])}
-                    className="hidden"
-                    onChange={(event) =>
-                      setFiles((current) => [
-                        ...current,
-                        ...Array.from(event.target.files ?? []),
-                      ])
-                    }
-                  />
-                </label>
-                {files.length > 0 ? (
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    {files.map((file, index) => (
-                      <span
-                        key={`${file.name}-${index}`}
-                        className="rounded bg-pilot-grey-100 px-2 py-0.5 text-xs text-pilot-grey-600 ring-1 ring-pilot-grey-200"
-                      >
-                        {file.name}
-                      </span>
-                    ))}
+                {customer ? (
+                  <div className="flex items-center gap-2 text-sm">
+                    <span className="font-medium text-pilot-grey-900">
+                      {customer.name}
+                    </span>
+                    <button
+                      type="button"
+                      className="cursor-pointer text-xs text-pilot-grey-400 underline hover:text-pilot-aqua-700"
+                      onClick={() => setCustomer(null)}
+                    >
+                      Másik partner
+                    </button>
                   </div>
-                ) : null}
-              </div>
-            </PilotField>
-          </PilotFormCard>
+                ) : (
+                  <PartnerPicker
+                    variant="pilot"
+                    id="pilot-hibajegy-partner"
+                    onPick={setCustomer}
+                  />
+                )}
+              </PilotField>
 
-          <PilotFormCard title="Ki felel érte?">
-            {/*
+              <PilotField
+                id="hibajegy-helyszin-mezo"
+                label="Helyszín"
+                requirement="required"
+                htmlFor="pilot-hibajegy-helyszin"
+                error={errorOf("Helyszín", "Válassz helyszínt.")}
+                help={
+                  !customer
+                    ? "A helyszínek a partner saját fájából jönnek."
+                    : undefined
+                }
+              >
+                {/* the disabled field in its place, not a sentence (Picasso 3.7) */}
+                {!customer ? (
+                  <PilotWaitingField
+                    id="pilot-hibajegy-helyszin"
+                    waitingFor="Előbb válassz partnert"
+                  />
+                ) : !departmentsLoaded ? (
+                  <p className={PILOT_FIELD_HINT_CLASS}>
+                    Helyszínek betöltése…
+                  </p>
+                ) : nincsValaszthatoHelyszin ? (
+                  <p className="text-sm text-pilot-grey-400">
+                    Ehhez a partnerhez nincs felvéve helyszín, ezért egyelőre
+                    nem nyitható jegy rá. Vegyél fel egyet a partner lapján.
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {siteSearchShown ? (
+                      <>
+                        <PilotInput
+                          id="pilot-hibajegy-helyszin-kereses"
+                          type="search"
+                          aria-label="Helyszín keresése"
+                          placeholder="Keresés: kód vagy név, pl. CAP/KMD"
+                          value={siteQuery}
+                          onChange={(nextValue) => {
+                            setSiteQuery(nextValue);
+                            // one match is the answer: pick it, the select shows it
+                            const ids = matchingSiteIds(departments, nextValue);
+                            if (nextValue.trim() && ids.size === 1)
+                              setDepartmentId([...ids][0]!);
+                          }}
+                          className="w-full"
+                        />
+                        {siteQuery.trim() ? (
+                          <p
+                            className={PILOT_FIELD_HINT_CLASS}
+                            aria-live="polite"
+                          >
+                            {siteMatches.size === 0
+                              ? "Nincs ilyen helyszín ennél a partnernél."
+                              : `${siteMatches.size} helyszín illeszkedik.`}
+                          </p>
+                        ) : null}
+                      </>
+                    ) : null}
+                    <PilotSelect
+                      id="pilot-hibajegy-helyszin"
+                      value={departmentId}
+                      onChange={(nextValue) => setDepartmentId(nextValue)}
+                      className="w-full"
+                      chevron
+                    >
+                      <option value="">Válassz helyszínt…</option>
+                      {shownSiteOptions.map((option) => (
+                        <option key={option.id} value={option.id}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </PilotSelect>
+                  </div>
+                )}
+              </PilotField>
+
+              <PilotField
+                label="Eszköz"
+                requirement="optional"
+                help={
+                  departmentId
+                    ? undefined
+                    : "Az eszközök a helyszínhez és az alatta lévő egységekhez tartoznak."
+                }
+              >
+                {/* A `JobAssetPicker` REGI STILUSBAN marad -- tobbszoros
+                  valasztast tud, a Figma egyetlen legordulojenel tobbet. Helyszin nelkul a kikapcsolt mezo all a helyen (Picasso 3.7). */}
+                {departmentId ? (
+                  <JobAssetPicker
+                    hintClassName={PILOT_FIELD_HINT_CLASS}
+                    departmentId={departmentId}
+                    selected={assetIds}
+                    onChange={setAssetIds}
+                  />
+                ) : (
+                  <PilotWaitingField waitingFor="Előbb válassz helyszínt" />
+                )}
+              </PilotField>
+            </PilotFormCard>
+
+            <PilotFormCard title="Mi a munka?">
+              <PilotField
+                id="hibajegy-cim-mezo"
+                label="Mi a baj?"
+                requirement="required"
+                htmlFor="pilot-hibajegy-cim"
+                error={errorOf("Mi a baj?", "Írd le röviden, mi a baj.")}
+              >
+                <input
+                  id="pilot-hibajegy-cim"
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                  placeholder="Például: a hármas medence szivattyúja nem indul"
+                  className="w-full rounded-md px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                />
+              </PilotField>
+              <PilotField
+                label="Részletek"
+                requirement="optional"
+                htmlFor="pilot-hibajegy-leiras"
+              >
+                <textarea
+                  id="pilot-hibajegy-leiras"
+                  rows={5}
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                  placeholder="Írd le a problémát részletesen…"
+                  className="w-full resize-y rounded-md px-3 py-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                />
+              </PilotField>
+
+              <PilotField
+                label="Fotók"
+                requirement="optional"
+                help={
+                  files.length
+                    ? `${files.length} fájl feltöltésre vár. A hibajegy megnyitása után töltjük fel.`
+                    : "JPEG, PNG vagy PDF, fájlonként legfeljebb 10 MB."
+                }
+              >
+                <div
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    setDragging(true);
+                  }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    setDragging(false);
+                    setFiles((current) => [
+                      ...current,
+                      ...Array.from(event.dataTransfer.files),
+                    ]);
+                  }}
+                  className={`flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-8 transition-all ${
+                    dragging
+                      ? "border-pilot-aqua-500 bg-pilot-aqua-50"
+                      : "border-pilot-grey-200 hover:border-pilot-grey-300"
+                  }`}
+                >
+                  <svg
+                    width={28}
+                    height={28}
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="#9ba3ae"
+                    strokeWidth="1.2"
+                    strokeLinecap="round"
+                  >
+                    <rect x="1" y="3" width="14" height="10" rx="1.5" />
+                    <circle cx="5" cy="6.5" r="1" />
+                    <path d="M1 10.5l3.5-3 3 3 2-2 4.5 4.5" />
+                  </svg>
+                  <p className="text-sm text-pilot-grey-500">
+                    Húzd ide a fotókat, vagy
+                  </p>
+                  <label className="cursor-pointer text-sm font-medium text-pilot-aqua-600 transition-colors hover:text-pilot-aqua-800">
+                    kattints a tallózáshoz
+                    <input
+                      type="file"
+                      multiple
+                      accept={uploadAccept(["jpeg", "png", "pdf"])}
+                      className="hidden"
+                      onChange={(event) =>
+                        setFiles((current) => [
+                          ...current,
+                          ...Array.from(event.target.files ?? []),
+                        ])
+                      }
+                    />
+                  </label>
+                  {files.length > 0 ? (
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {files.map((file, index) => (
+                        <span
+                          key={`${file.name}-${index}`}
+                          className="rounded bg-pilot-grey-100 px-2 py-0.5 text-xs text-pilot-grey-600 ring-1 ring-pilot-grey-200"
+                        >
+                          {file.name}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              </PilotField>
+            </PilotFormCard>
+
+            <PilotFormCard title="Ki felel érte?">
+              {/*
               Felelős -- NINCS A TERVBEN, de Balázs kérte, hogy maradjon (msg 23156): a mai delegálás a felvitel-űrlapon megmarad.
               Egy felirat mindenhol: "Felelős" (picasso R5, Balázs D4).
             */}
-            <PilotField
-              label="Felelős"
-              requirement="optional"
-              help="A kiosztott kollégák értesítést kapnak a jegyről."
-            >
-              <WorksheetAssigneePicker
-                candidates={candidates}
-                selected={assigneeIds}
-                onToggle={(userId) =>
-                  setAssigneeIds((current) => toggleAssignee(current, userId))
-                }
-              />
-              {candidatesError ? (
-                <p className="text-xs font-medium text-rose-600">
-                  {candidatesError}
-                </p>
-              ) : null}
-            </PilotField>
-          </PilotFormCard>
+              <PilotField
+                label="Felelős"
+                requirement="optional"
+                help="A kiosztott kollégák értesítést kapnak a jegyről."
+              >
+                <WorksheetAssigneePicker
+                  candidates={candidates}
+                  selected={assigneeIds}
+                  onToggle={(userId) =>
+                    setAssigneeIds((current) => toggleAssignee(current, userId))
+                  }
+                />
+                {candidatesError ? (
+                  <p className="text-xs font-medium text-rose-600">
+                    {candidatesError}
+                  </p>
+                ) : null}
+              </PilotField>
+            </PilotFormCard>
+          </fieldset>
         </PilotFormLayout>
       </div>
     </PilotThemeRoot>

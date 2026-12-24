@@ -13,6 +13,8 @@ import {
 import {
   billingEmailDelivery,
   billingEmailModeFor,
+  BILLING_MAIL_NOT_SENT,
+  BILLING_MAIL_OUTCOME_UNKNOWN,
   type AuthenticatedUser,
   type BillingDocumentDetail,
   type BillingDocumentEmailInput,
@@ -63,6 +65,12 @@ const GATE_SENTENCE = {
     "A próbacím (TICKET_MAIL_REDIRECT_TO) nincs beállítva, ezért nem küldünk levelet.",
   "no-sender": "A levélküldő (Gmail) nincs beállítva ebben a környezetben.",
 } as const;
+
+const notSent = (message: string) => ({ code: BILLING_MAIL_NOT_SENT, message });
+const unknownOutcome = (message: string) => ({
+  code: BILLING_MAIL_OUTCOME_UNKNOWN,
+  message,
+});
 
 /**
  * A KIÁLLÍTOTT BIZONYLAT KIKÜLDÉSE (szerződés, `POST :id/email`).
@@ -209,11 +217,13 @@ export class BillingDocumentEmailService {
     }
 
     const closed = this.gateRefusal();
-    if (closed) throw new ServiceUnavailableException(closed);
+    if (closed) throw new ServiceUnavailableException(notSent(closed));
     // a `gateRefusal` mar kimondta, ha nincs kuldo; ez a sor a forditonak szol
     const sender = this.sender;
     if (!sender)
-      throw new ServiceUnavailableException(GATE_SENTENCE["no-sender"]);
+      throw new ServiceUnavailableException(
+        notSent(GATE_SENTENCE["no-sender"]),
+      );
 
     const pdfMissing = new ConflictException(
       `A(z) ${row.invoiceNumber ?? row.id} bizonylat PDF-je nem érhető el nálunk, ezért nincs mit csatolni.`,
@@ -287,20 +297,29 @@ export class BillingDocumentEmailService {
       this.logger.error(
         `A(z) ${row.invoiceNumber ?? id} kiküldésének rögzítése nem sikerült (kimenet: ${outcome}).`,
       );
+      // a letter that went out carries no code: it must not be read as "not sent"
       throw new InternalServerErrorException(
         outcome === "SENT"
           ? "A levél kiment, de a rögzítése nálunk nem sikerült. NE küldd újra; szólj a fejlesztőnek."
-          : "A kiküldés nem sikerült, és a rögzítése sem.",
+          : outcome === "FAILED"
+            ? notSent("A kiküldés nem sikerült, és a rögzítése sem.")
+            : unknownOutcome(
+                "Nem tudni, megérkezett-e a levél, és a kísérlet rögzítése sem sikerült. Előbb nézd meg a címzettnél; szólj a fejlesztőnek.",
+              ),
       );
     }
 
     if (outcome === "INDETERMINATE")
       throw new ServiceUnavailableException(
-        "A levél kiküldésének kimenetele bizonytalan: nem kaptunk választ, ezért nem tudjuk, megérkezett-e. NE próbáld újra azonnal: előbb nézd meg a címzettnél, hogy megkapta-e.",
+        unknownOutcome(
+          "A levél kiküldésének kimenetele bizonytalan: nem kaptunk választ, ezért nem tudjuk, megérkezett-e. NE próbáld újra azonnal: előbb nézd meg a címzettnél, hogy megkapta-e.",
+        ),
       );
     if (outcome === "FAILED")
       throw new BadGatewayException(
-        `A levél kiküldése nem sikerült (${error}). Az újrapróbálással megismételheted.`,
+        notSent(
+          `A levél kiküldése nem sikerült (${error}). Az újrapróbálással megismételheted.`,
+        ),
       );
     return this.detail(id);
   }
