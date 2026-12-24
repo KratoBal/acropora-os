@@ -99,6 +99,24 @@ describe("AquariumMeasurementsService.create -- a mérés ideje", () => {
     assert.equal(result.id, "2026-09-25T08:00:00.000Z");
   });
 
+  it("a pár perccel siető telefon mérése felmegy (5 perc tűrés)", async () => {
+    /* MI PIROSÍT: tűrés nélkül a siető órájú telefon offline mérése végleg elakad a sorban. */
+    let repositoryCalled = false;
+    const { service } = makeService({
+      create: async () => {
+        repositoryCalled = true;
+        return { occasion: { id: "m-1" }, created: true };
+      },
+    });
+    await service.create(
+      "aq-1",
+      input({ measuredAt: new Date(Date.now() + 4 * 60_000).toISOString() }),
+      "actor-1",
+      ACTOR,
+    );
+    assert.equal(repositoryCalled, true);
+  });
+
   it("jövőbeli measuredAt-re 400-at dob, ÉS A REPOSITORY-T MEG SEM HÍVJA", async () => {
     /*
       MI PIROSÍT: a jövő-ellenőrzés elhagyása. Enélkül a hívás lejutna a
@@ -112,7 +130,7 @@ describe("AquariumMeasurementsService.create -- a mérés ideje", () => {
         return { occasion: { id: "never" }, created: true };
       },
     });
-    const futureIso = new Date(Date.now() + 60_000).toISOString();
+    const futureIso = new Date(Date.now() + 6 * 60_000).toISOString();
 
     await assert.rejects(
       () =>

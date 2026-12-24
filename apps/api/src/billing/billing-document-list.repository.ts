@@ -50,11 +50,10 @@ export const LIST_SELECT = {
   status: true,
   emailStatus: true,
   // a "Kiküldve" jelzés ideje (kártya ac1ac9b8): a legutóbbi sikeres kiküldés
+  // every attempt of the row (a handful): the latest says whether it was answered, the latest SENT when it went
   mailDeliveries: {
-    where: { outcome: "SENT" },
-    orderBy: { createdAt: "desc" },
-    take: 1,
-    select: { createdAt: true },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { createdAt: true, outcome: true },
   },
   createdAt: true,
   // a PDF megléte a listán (Balázs, 2026-10-21), ugyanaz a mező, amit a havi csomag olvas

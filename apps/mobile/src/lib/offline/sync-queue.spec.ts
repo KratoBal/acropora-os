@@ -76,14 +76,21 @@ describe("a hiba besorolása", () => {
       atmenni valtoztatas nelkul. Ha hibanak vennenk, a sor vegtelenul
       ujraprobalna, es a kollega azt latna, hogy "meg dolgozik".
     */
-    assert.equal(classifyFailure(409), "conflict");
-    assert.equal(classifyFailure(422), "conflict");
+    assert.equal(classifyFailure(409, "create"), "conflict");
+    assert.equal(classifyFailure(422, "create"), "conflict");
+  });
+
+  /* card 48736471. WHAT TURNS RED: a refused recording sent eight times and then stuck with no way to drop it */
+  it("a felvitelnél a 400 is elutasítás; a fényképnél és a módosításnál marad újrapróbálható", () => {
+    assert.equal(classifyFailure(400, "create"), "conflict");
+    assert.equal(classifyFailure(400, "upload-photo"), "failed");
+    assert.equal(classifyFailure(400, "update"), "failed");
   });
 
   it("a hálózati és szerver-hiba újrapróbálható", () => {
-    assert.equal(classifyFailure(500), "failed");
-    assert.equal(classifyFailure(503), "failed");
-    assert.equal(classifyFailure(0), "failed");
+    assert.equal(classifyFailure(500, "create"), "failed");
+    assert.equal(classifyFailure(503, "create"), "failed");
+    assert.equal(classifyFailure(0, "create"), "failed");
   });
 });
 

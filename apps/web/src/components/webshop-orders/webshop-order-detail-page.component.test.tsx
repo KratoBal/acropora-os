@@ -16,6 +16,7 @@ import {
   mailStateOf,
   methodChangeText,
 } from "./webshop-order-detail-page";
+import { ApiError } from "@/lib/api/client";
 
 /*
   A WEBSHOP RENDELÉS ADATLAPJA, OLVASVA. MI PIROSÍT: a csomag lépés nem mondja,
@@ -1246,6 +1247,42 @@ describe("WebshopOrderDetailPage", () => {
     expect(await within(card).findByText("TESZT-2026-1A2B3C4D")).toBeTruthy();
     expect(within(card).getByTestId("invoice-mail").textContent).toMatch(
       /elkészült, de a levél nem ment ki.*ki van kapcsolva/,
+    );
+    expect(
+      within(card).queryByRole("button", { name: "Számla kiállítása" }),
+    ).toBeNull();
+  });
+
+  it("unanswered: issued, but the letter failed: the number shows, and the send's failure beside it", async () => {
+    api.detail.mockResolvedValue(detail);
+    api.issueInvoice.mockResolvedValue({
+      order: {
+        ...detail,
+        invoiceNumber: "TESZT-2026-1A2B3C4D",
+        invoice: {
+          id: "webshop-order_38",
+          status: "ISSUED",
+          number: "TESZT-2026-1A2B3C4D",
+        },
+      },
+      mail: {
+        to: "emese@example.hu",
+        sent: false,
+        error: "Előbb nézd meg a címzettnél.",
+        unanswered: true,
+      },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Számla" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Számla kiállítása" }),
+    );
+    const dialog = await invoiceDialog();
+    fireEvent.click(within(dialog).getByLabelText("Elküldöm e-mailben"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Kiállítom" }));
+    expect(await within(card).findByText("TESZT-2026-1A2B3C4D")).toBeTruthy();
+    expect(within(card).getByTestId("invoice-mail").textContent).toMatch(
+      /elkészült, de nem tudni, kiment-e a levél.*címzettnél/,
     );
     expect(
       within(card).queryByRole("button", { name: "Számla kiállítása" }),
@@ -3177,6 +3214,45 @@ describe("the proforma on the Fizetés card", () => {
     expect(payment.textContent).toContain("Nem tudni, kiment-e");
     expect(payment.textContent).toContain("kérdezd meg a címzettet");
     expect(payment.textContent).not.toContain("Nem ment ki");
+  });
+
+  /*
+    A RETRY THAT GOT NO ANSWER (card abe56bac): the card reads FAILED before and after, so the mode does not change. WHAT TURNS RED:
+    the meant next press carrying the same key, which the server only answers, so no letter goes.
+  */
+  it("after an unanswered retry the next press is a new request", async () => {
+    api.detail.mockResolvedValue(issued({ emailStatus: "FAILED" }));
+    api.sendProforma
+      .mockRejectedValueOnce(
+        new ApiError(
+          "Előbb nézd meg a címzettnél.",
+          503,
+          "MAIL_OUTCOME_UNKNOWN",
+        ),
+      )
+      .mockResolvedValue(issued());
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const payment = await card();
+    const press = async () => {
+      fireEvent.click(
+        await within(payment).findByRole("button", {
+          name: "Díjbekérő újraküldése",
+        }),
+      );
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Díjbekérő újraküldése",
+        }),
+      );
+    };
+    await press();
+    await within(payment).findByText("Előbb nézd meg a címzettnél.");
+    await press();
+    await vi.waitFor(() => expect(api.sendProforma).toHaveBeenCalledTimes(2));
+    const [one, two] = api.sendProforma.mock.calls.map(
+      (call) => call[4] as { requestId: string; mode: string },
+    );
+    expect(two!.requestId).not.toBe(one!.requestId);
   });
 
   /*

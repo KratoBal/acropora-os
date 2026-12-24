@@ -406,6 +406,7 @@ export class MaintenanceOrdersRepository {
       where,
       select: {
         id: true,
+        jobNumber: true,
         createdAt: true,
         status: true,
         contractId: true,
@@ -415,6 +416,7 @@ export class MaintenanceOrdersRepository {
     return job
       ? {
           id: job.id,
+          jobNumber: job.jobNumber,
           createdAt: job.createdAt,
           status: job.status,
           contractId: job.contractId,

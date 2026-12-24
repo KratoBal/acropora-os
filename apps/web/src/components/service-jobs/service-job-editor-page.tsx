@@ -39,6 +39,7 @@ import { serviceJobsApi } from "@/lib/api/service-jobs";
 import { worksheetsApi } from "@/lib/api/worksheets";
 import { buildSiteOptions } from "@/lib/partners/site-tree";
 import {
+  contractJobPartlyDone,
   keepsContractJobOperationId,
   newContractJobOperationId,
 } from "./contract-job-operation";
@@ -173,6 +174,8 @@ export function ServiceJobEditorPage({
    * the new choice would be lost without a word.
    */
   const [contractUnresolved, setContractUnresolved] = useState(false);
+  /** That request is partly done, and the server's message says what is ready (`contractJobPartlyDone`). */
+  const [contractPartlyDone, setContractPartlyDone] = useState(false);
 
   /**
    * A VALASZTHATO KOLLEGAK LISTAJA. A `canManage` a kapcsolo: jogosultsag
@@ -509,6 +512,7 @@ export function ServiceJobEditorPage({
           const keep = keepsContractJobOperationId(cause);
           if (!keep) contractOperationId.current = newContractJobOperationId();
           setContractUnresolved(keep);
+          setContractPartlyDone(contractJobPartlyDone(cause));
         }
         const message =
           cause instanceof Error
@@ -711,7 +715,13 @@ export function ServiceJobEditorPage({
                   ) : null}
                 </div>
               ) : null}
-              {contractUnresolved ? (
+              {contractUnresolved && contractPartlyDone ? (
+                <p className="text-sm font-medium text-pilot-grey-800">
+                  A lap megnyitása félbemaradt, a részletek és a teendő a
+                  hibaüzenetben. A partner, a szerződés, a tételek és a cím itt
+                  nem módosítható.
+                </p>
+              ) : contractUnresolved ? (
                 <p className="text-sm font-medium text-rose-600">
                   Az előző kérés eredménye ismeretlen, a lap létrejöhetett.
                   Előbb próbáld újra, és ne frissítsd az oldalt: frissítés után

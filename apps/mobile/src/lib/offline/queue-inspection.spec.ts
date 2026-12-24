@@ -405,6 +405,39 @@ describe("melyik sorral mit lehet kezdeni", () => {
   });
 });
 
+describe("az elakadt felvitelen az elvetés nem az egyetlen gomb", () => {
+  /*
+    MI PIROSIT: ha az elakadt felvitelen, amit a telefonon nem lehet javítani, csak az „Elvetem” marad. A 400 nem mindig a törzs
+    hibája (inaktív alegység, hiányzó hozzárendelés, a szerver óráját megelőző mérés): az ok elhárítása után ugyanaz a felvitel
+    felmegy, ha van mivel újraküldeni (barracuda, #3681).
+  */
+  it("ahol nincs javítás, ott újrapróbálás ÉS elvetés van", () => {
+    for (const entityType of [
+      "worksheet",
+      "worksheet-line",
+      "service-job",
+      "aquarium",
+      "aquarium-measurement",
+      "operations-entry",
+    ] as const) {
+      const [entry] = toQueueEntries([sor({ state: "conflict", entityType })]);
+      assert.equal(entry?.canRetry, true, entityType);
+      assert.equal(entry?.canDiscard, true, entityType);
+      assert.equal(entry?.canFix, false, entityType);
+      assert.match(entry?.fixHint ?? "", /újrapróbálhatod/, entityType);
+    }
+  });
+
+  it("ahol javítás van, vagy a sor nem felvitel, ott nincs újrapróbálás", () => {
+    const [eszkoz] = toQueueEntries([sor({ state: "conflict" })]);
+    assert.equal(eszkoz?.canRetry, false);
+    for (const operation of ["update", "upload-photo"] as const) {
+      const [entry] = toQueueEntries([sor({ state: "conflict", operation })]);
+      assert.equal(entry?.canRetry, false, operation);
+    }
+  });
+});
+
 describe("az elvetett sor nem a várakozók között van", () => {
   it("saját szakaszba kerül", () => {
     /*
