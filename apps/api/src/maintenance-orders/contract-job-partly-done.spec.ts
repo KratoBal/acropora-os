@@ -53,7 +53,8 @@ function world(reservations: Reservation[] = []) {
     items: [item("item-1", "RO-karbantartás"), item("item-2", "UV-csere")],
   };
   const jobs: Job[] = [];
-  const worksheetErrors: Error[] = [];
+  /** one per worksheet; null: it is made */
+  const worksheetErrors: Array<Error | null> = [];
   const repository = {
     contractForIssuance: async (_id: string, itemIds: string[]) => ({
       ...contract,
@@ -142,12 +143,13 @@ function world(reservations: Reservation[] = []) {
         } as never,
         ACTOR,
       );
-      return { status: 201, message: "", serviceJobIds };
+      return { status: 201, message: "", code: undefined, serviceJobIds };
     } catch (error) {
       if (!(error instanceof HttpException)) throw error;
       return {
         status: error.getStatus(),
         message: error.message,
+        code: (error.getResponse() as { code?: string }).code,
         serviceJobIds: [] as string[],
       };
     }
@@ -163,6 +165,7 @@ describe("a contract's maintenance sheet: no refusal while a sheet of the key is
     const first = await w.press(one);
     assert.equal(first.status, 503);
     assert.match(first.message, /most egy másik művelet foglalja/);
+    assert.equal(first.code, undefined);
     assert.equal(w.jobs.length, 0);
     assert.equal((await w.press(one)).status, 201);
     assert.equal(w.jobs.length, 1);
@@ -200,10 +203,13 @@ describe("a contract's maintenance sheet: no refusal while a sheet of the key is
     const w = world(["ok", "ok", "ok", "exhausted"]);
     const first = await w.press();
     assert.equal(first.status, 503);
-    assert.match(first.message, /Létrejött: KT-2026-001\./);
-    assert.match(first.message, /Nincs lapja: „UV-csere”\./);
-    assert.match(first.message, /elfogyott az évi alkalomkeret: UV-csere/);
-    assert.match(first.message, /csak a hiányzó tételeket jelöld ki/);
+    assert.equal(first.code, "CONTRACT_JOB_PARTLY_DONE");
+    assert.equal(
+      first.message.replace(/tételeknél \d{4}-b[ae]n/, "tételeknél ÉV"),
+      "Létrejött: KT-2026-001. Nincs lapja: „UV-csere”. A következő tételeknél ÉV elfogyott az évi alkalomkeret: UV-csere. " +
+        "Próbáld újra: ugyanez a kérés a hiányzó lapokat nyitja meg, a készekből nem nyit másikat. Ha megint ezt kapod, előbb az okot kell megszüntetni. " +
+        "Ha inkább új kérést indítasz, frissítsd az oldalt, és csak ezt jelöld ki: „UV-csere”.",
+    );
     w.reservations.push("exhausted");
     assert.equal((await w.press()).status, 503);
     assert.equal(w.jobs.length, 1);
@@ -214,8 +220,12 @@ describe("a contract's maintenance sheet: no refusal while a sheet of the key is
     assert.equal((await w.press()).status, 503);
     const again = await w.press();
     assert.equal(again.status, 503);
-    assert.match(again.message, /Létrejött: KT-2026-001\./);
-    assert.match(again.message, /Nincs lapja: „UV-csere”\./);
+    // no "try again" and no "start a new sheet": the one thing that helps, once
+    assert.equal(
+      again.message,
+      "Létrejött: KT-2026-001. Nincs lapja: „UV-csere”. Ez a kérés nem folytatható, mert egy lapja le van mondva: KT-2026-002. " +
+        "Új kéréshez frissítsd az oldalt, és csak ezt jelöld ki: „UV-csere”.",
+    );
     assert.deepEqual(
       w.jobs.map((job) => job.status),
       ["NEW", "CANCELLED"],
@@ -229,7 +239,7 @@ describe("a contract's maintenance sheet: no refusal while a sheet of the key is
     const again = await w.press();
     assert.equal(again.status, 503);
     assert.match(again.message, /megszűnt a helyszín-hozzárendelés/);
-    assert.match(again.message, /KT-2026-002 \(félbemaradt\)/);
+    assert.match(again.message, /KT-2026-002 \(„UV-csere”\)/);
   });
 
   it("the worksheet is refused after the sheet was opened: 503, and the next press finishes the same sheet", async () => {
@@ -237,10 +247,66 @@ describe("a contract's maintenance sheet: no refusal while a sheet of the key is
     w.worksheetErrors.push(new BadRequestException("Ismeretlen eszköz."));
     const first = await w.press(one);
     assert.equal(first.status, 503);
-    assert.match(first.message, /KT-2026-001 \(félbemaradt\)/);
-    assert.match(first.message, /Ismeretlen eszköz\./);
+    assert.equal(first.code, "CONTRACT_JOB_PARTLY_DONE");
+    assert.equal(
+      first.message,
+      "Félbemaradt, tétel nélkül áll: KT-2026-001 („RO-karbantartás”). Ismeretlen eszköz. " +
+        "Próbáld újra: ugyanez a kérés a félbemaradt lapot befejezi. Ha megint ezt kapod, előbb az okot kell megszüntetni. " +
+        "Ha inkább új kérést indítasz, frissítsd az oldalt, távolítsd el a félbemaradt lapot, és csak ezt jelöld ki: „RO-karbantartás”.",
+    );
     assert.deepEqual((await w.press(one)).serviceJobIds, ["job-1"]);
     assert.equal(w.jobs.length, 1);
+  });
+
+  it("three separate sheets, the middle one stays unfinished: its item is named, and a new request must ask for it too", async () => {
+    const w = world();
+    w.contract.items.push(item("item-3", "Szűrőcsere"));
+    // an inactive unit refuses the second worksheet at every press
+    const inactive = new BadRequestException(
+      "A megadott alegység már nem aktív.",
+    );
+    const all = { itemIds: ["item-1", "item-2", "item-3"] };
+    w.worksheetErrors.push(null, inactive);
+    const first = await w.press(all);
+    assert.equal(first.status, 503);
+    assert.match(first.message, /^Létrejött: KT-2026-001\. /);
+    assert.match(
+      first.message,
+      /Félbemaradt, tétel nélkül áll: KT-2026-002 \(„UV-csere”\)\. Nincs lapja: „Szűrőcsere”\. A megadott alegység/,
+    );
+    assert.match(
+      first.message,
+      /távolítsd el a félbemaradt lapot, és csak ezt jelöld ki: „UV-csere”, „Szűrőcsere”\.$/,
+    );
+    // the unit is active again: the same request finishes all three
+    assert.equal((await w.press(all)).serviceJobIds.length, 3);
+    assert.deepEqual(
+      w.jobs.map((job) => job.itemCount),
+      [1, 1, 1],
+    );
+  });
+
+  it("one sheet for two items stays unfinished: both items are named", async () => {
+    const w = world();
+    w.worksheetErrors.push(new BadRequestException("Ismeretlen eszköz."));
+    const answer = await w.press({ separate: false });
+    assert.match(
+      answer.message,
+      /KT-2026-001 \(„RO-karbantartás”, „UV-csere”\)/,
+    );
+  });
+
+  it("every item has its sheet, and the retry is refused: there is nothing left to ask for", async () => {
+    const w = world();
+    await w.press();
+    w.contract.status = "CLOSED";
+    const again = await w.press();
+    assert.equal(again.status, 503);
+    assert.match(
+      again.message,
+      /Minden tételnek van lapja: frissítsd az oldalt\.$/,
+    );
+    assert.doesNotMatch(again.message, /Próbáld újra/);
   });
 
   it("an unfinished sheet whose frame ran out before the retry is cancelled, and only then is it a 409", async () => {

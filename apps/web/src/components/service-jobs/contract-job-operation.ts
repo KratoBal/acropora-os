@@ -1,3 +1,4 @@
+import { ApiError } from "@/lib/api/client";
 import { refusedByServer } from "@/lib/api/lost-answer";
 
 /**
@@ -24,4 +25,12 @@ export function newContractJobOperationId(): string {
  */
 export function keepsContractJobOperationId(cause: unknown): boolean {
   return !refusedByServer(cause);
+}
+
+/**
+ * THE SERVER SAID WHAT IT HAS MADE AND WHAT IT HAS NOT (card 7a4abe3a). The key is kept, as after a lost answer, but the outcome is not
+ * unknown, and refreshing the page may be the way out the server's own sentence names: the "do not refresh" warning must not stand there.
+ */
+export function contractJobPartlyDone(cause: unknown): boolean {
+  return cause instanceof ApiError && cause.code === "CONTRACT_JOB_PARTLY_DONE";
 }

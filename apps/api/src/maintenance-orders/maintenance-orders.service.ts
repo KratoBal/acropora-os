@@ -42,6 +42,9 @@ import {
 } from "./maintenance-order-number.js";
 import { MaintenanceOrdersRepository } from "./maintenance-orders.repository.js";
 
+/** The web keeps the key at any 503; by this code it also knows that the outcome is not unknown (`contractJobPartlyDone`). */
+const CONTRACT_JOB_PARTLY_DONE = "CONTRACT_JOB_PARTLY_DONE";
+const SHEET_CANCELLED = "Ez a karbantartási lap le van mondva. Új lapot kezdj.";
 const OCCASIONS_BUSY =
   "A szerződés alkalomkeretét most egy másik művelet foglalja. Próbáld újra.";
 
@@ -96,10 +99,7 @@ function assertContinuable(
   job: { status: string; contractId: string | null },
   contractId: string,
 ): void {
-  if (job.status === "CANCELLED")
-    throw new ConflictException(
-      "Ez a karbantartási lap le van mondva. Új lapot kezdj.",
-    );
+  if (job.status === "CANCELLED") throw new ConflictException(SHEET_CANCELLED);
   if (job.contractId !== contractId)
     throw new ConflictException(
       "Ez a kérés-azonosító egy másik szerződés karbantartási lapjához tartozik. Új lapot kezdj.",
@@ -691,33 +691,57 @@ export class MaintenanceOrdersService {
     if (!(cause instanceof HttpException) || !contract) return null;
     if (![400, 409, 422].includes(cause.getStatus())) return null;
     const separate = dto.separate && contract.items.length > 1;
-    const made: string[] = [];
-    const missing: string[] = [];
-    for (const item of separate ? contract.items : [undefined]) {
+    const named = (items: readonly { description: string }[]) =>
+      items.map((item) => `„${item.description}”`).join(", ");
+    const ready: string[] = [];
+    const unfinished: string[] = [];
+    const cancelled: string[] = [];
+    const missing: typeof contract.items = [];
+    /** What a new request would have to ask for: an unfinished sheet has no item row, so its item is among them. */
+    const open: typeof contract.items = [];
+    for (const items of separate
+      ? contract.items.map((item) => [item])
+      : [contract.items]) {
       const job = await this.repository.serviceJobContractItemState({
-        clientOperationId: contractJobOperationId(key, item?.id),
+        clientOperationId: contractJobOperationId(
+          key,
+          separate ? items[0]!.id : undefined,
+        ),
       });
       // a cancelled sheet and another contract's sheet are not this request's work
-      if (job && job.status !== "CANCELLED" && job.contractId === contract.id)
-        made.push(
-          job.itemCount > 0 ? job.jobNumber : `${job.jobNumber} (félbemaradt)`,
-        );
-      else if (item) missing.push(`„${item.description}”`);
+      const own = job?.contractId === contract.id ? job : null;
+      const alive = own && own.status !== "CANCELLED";
+      if (alive && own.itemCount > 0) {
+        ready.push(own.jobNumber);
+        continue;
+      }
+      open.push(...items);
+      if (alive) unfinished.push(`${own.jobNumber} (${named(items)})`);
+      else missing.push(...items);
+      if (own && !alive) cancelled.push(own.jobNumber);
     }
-    if (made.length === 0) return null;
-    return new ServiceUnavailableException(
-      [
-        `Létrejött: ${made.join(", ")}.`,
-        ...(missing.length ? [`Nincs lapja: ${missing.join(", ")}.`] : []),
-        cause.message,
-        "Próbáld újra: a kérés a létrejött lapokat folytatja, nem nyit helyettük újat.",
-        ...(missing.length
-          ? [
-              "Ha megint ezt kapod, frissítés után csak a hiányzó tételeket jelöld ki.",
-            ]
+    if (ready.length + unfinished.length === 0) return null;
+    const advice = !open.length
+      ? ["Minden tételnek van lapja: frissítsd az oldalt."]
+      : [
+          cancelled.length
+            ? `Ez a kérés nem folytatható, mert egy lapja le van mondva: ${cancelled.join(", ")}.`
+            : `Próbáld újra: ugyanez a kérés ${unfinished.length ? "a félbemaradt lapot befejezi" : "a hiányzó lapokat nyitja meg"}${ready.length ? ", a készekből nem nyit másikat" : ""}. Ha megint ezt kapod, előbb az okot kell megszüntetni.`,
+          `${cancelled.length ? "Új kéréshez" : "Ha inkább új kérést indítasz,"} frissítsd az oldalt, ${unfinished.length ? "távolítsd el a félbemaradt lapot, " : ""}és csak ezt jelöld ki: ${named(open)}.`,
+        ];
+    return new ServiceUnavailableException({
+      code: CONTRACT_JOB_PARTLY_DONE,
+      message: [
+        ...(ready.length ? [`Létrejött: ${ready.join(", ")}.`] : []),
+        ...(unfinished.length
+          ? [`Félbemaradt, tétel nélkül áll: ${unfinished.join(", ")}.`]
           : []),
+        ...(missing.length ? [`Nincs lapja: ${named(missing)}.`] : []),
+        // "start a new sheet" would stand beside the advice below and say something else
+        ...(cause.message === SHEET_CANCELLED ? [] : [cause.message]),
+        ...advice,
       ].join(" "),
-    );
+    });
   }
 
   private async openContractJobs(
