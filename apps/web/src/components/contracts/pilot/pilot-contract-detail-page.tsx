@@ -1419,9 +1419,8 @@ export function PilotContractDetailPage({
                     ) : null}
                     {pendingJobItemIds && jobPartlyDone ? (
                       <p className="w-full text-xs font-medium text-pilot-grey-800">
-                        A kérés egy része elkészült, a hibaüzenet felsorolja. A
-                        gomb ugyanezt a kérést folytatja, ezért a tételek
-                        kijelölése addig nem módosítható.
+                        A kérés egy része elkészült, a részletek és a teendő a
+                        hibaüzenetben. A tételek kijelölése itt nem módosítható.
                       </p>
                     ) : pendingJobItemIds ? (
                       <p className="w-full text-xs font-medium text-red-600">

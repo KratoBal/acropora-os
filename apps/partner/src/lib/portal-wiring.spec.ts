@@ -294,14 +294,11 @@ describe("a bejelentő űrlap fájl-melléklete", () => {
   it("hozzárendelés nélküli partnernél a helyszín-doboz MEGNEVEZI az okot", () => {
     const s = kod(BEJELENTO);
     /*
-      MI PIROSIT: ha a felirat felteteltol fuggetlenul all ott (akkor betoltes
-      kozben is villanna, es epp a hibas allapotot utanozna), vagy ha a
-      felteteles ag eltunik es a valaszto csendben ures marad.
-
-      A `!loading` RESZE AZ ALLITASNAK: betoltes alatt a lista joggal ures.
+      MI PIROSIT: ha a doboz nem a dontes mondatat teszi ki, vagy a betoltes allapota nem jut el a dontesig. A MONDATOKAT es azt,
+      hogy betoltes alatt nincs egyik sem, a `new-ticket-state.spec.ts` meri viselkedesen (2026-12-24 ota ott all a dontes).
     */
-    assert.match(s, /!loading && locations\.length === 0 \?/);
-    assert.match(s, /nincs helyszín rendelve/);
+    assert.match(s, /departmentNote\(\{\s*loading,/);
+    assert.match(s, /\{note \? \(/);
   });
 
   it("az eszköz-doboz KÜLÖN mondatot ad a hozzárendelés hiányára", () => {

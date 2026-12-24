@@ -25,6 +25,7 @@ import {
 import { eszkozAzonosito } from "@/lib/eszkoz-azonosito";
 import { helyszinFa } from "@/lib/helyszin-fa";
 import { ApiError, partnerApi } from "@/lib/api";
+import { departmentNote, fieldsLocked } from "@/lib/new-ticket-state";
 import { useAuth } from "./auth";
 import { FilePick } from "./file-pick";
 import { Message } from "./ticket-list";
@@ -87,6 +88,8 @@ export function NewTicket() {
   // one form, one ticket: the server keeps the key only with a ticket it made, so a press after a lost answer finds that one
   const operationId = useRef(crypto.randomUUID());
   const [unresolved, setUnresolved] = useState(false);
+  const [departmentsFailed, setDepartmentsFailed] = useState(false);
+  const locked = fieldsLocked({ submitting, unresolved, createdId });
   const customerId = user?.customerId ?? "";
   const locations = useMemo(
     () => orderedDepartments(departments),
@@ -98,13 +101,14 @@ export function NewTicket() {
     void partnerApi
       .departments(customerId)
       .then((result) => setDepartments(result.items))
-      .catch((cause) =>
+      .catch((cause) => {
+        setDepartmentsFailed(true);
         setError(
           cause instanceof Error
             ? cause.message
             : "A helyszínek nem tölthetők be.",
-        ),
-      )
+        );
+      })
       .finally(() => setLoading(false));
   }, [customerId]);
   useEffect(() => {
@@ -127,6 +131,12 @@ export function NewTicket() {
         ),
       );
   }, [customerId, departmentId]);
+
+  const note = departmentNote({
+    loading,
+    failed: departmentsFailed,
+    count: locations.length,
+  });
 
   const submit = useCallback(
     async (event: FormEvent) => {
@@ -243,10 +253,7 @@ export function NewTicket() {
           SORRENDJE es TARTALMA valtozatlan, csak a korettartas tunt el.
         */}
         <form className="flex flex-col gap-6" onSubmit={submit}>
-          <fieldset
-            disabled={unresolved || createdId !== null}
-            className="contents"
-          >
+          <fieldset disabled={locked} className="contents">
             <PilotFormField label="Mi a probléma?" required>
               <PilotInput
                 value={title}
@@ -295,12 +302,8 @@ export function NewTicket() {
               A BETOLTES ALATT NEM SZOL: addig a lista joggal ures, es egy
               villano figyelmeztetes epp a hibas allapotot utanozna.
             */}
-              {!loading && locations.length === 0 ? (
-                <p className="text-xs leading-5 text-pilot-grey-400">
-                  Önhöz még nincs helyszín rendelve, ezért hibajegyet még nem
-                  tud nyitni. A hozzárendelést az Acropora ügyfélszolgálatán
-                  kérheti.
-                </p>
+              {note ? (
+                <p className="text-xs leading-5 text-pilot-grey-400">{note}</p>
               ) : null}
             </PilotFormField>
 

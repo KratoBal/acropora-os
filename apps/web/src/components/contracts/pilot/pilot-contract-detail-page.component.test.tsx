@@ -1250,7 +1250,9 @@ describe("PilotContractDetailPage -- lap megrendelőlap nélkül és vevői megr
     press();
 
     await screen.findByText(message);
-    expect(screen.getByText(/ugyanezt a kérést folytatja/)).toBeTruthy();
+    expect(
+      screen.getByText(/a részletek és a teendő a hibaüzenetben/),
+    ).toBeTruthy();
     expect(screen.queryByText(/eredménye ismeretlen/)).toBeNull();
     expect(screen.queryByText(/ne frissítsd/)).toBeNull();
     expect(locked()).toBe(true);
@@ -1258,7 +1260,9 @@ describe("PilotContractDetailPage -- lap megrendelőlap nélkül és vevői megr
     press();
     await screen.findByText(/eredménye ismeretlen/);
     expect(screen.getByText(/ne frissítsd az oldalt/)).toBeTruthy();
-    expect(screen.queryByText(/ugyanezt a kérést folytatja/)).toBeNull();
+    expect(
+      screen.queryByText(/a részletek és a teendő a hibaüzenetben/),
+    ).toBeNull();
     expect(locked()).toBe(true);
 
     press();
