@@ -144,7 +144,13 @@ export function icpRows(results: readonly IcpReportRowInput[]): ReportRow[] {
     const hasRange = range.min !== undefined || range.max !== undefined;
     // not detected: low where the laboratory asks for something above zero (the shared rule), graded as a zero; else no mark
     if (r.value === null) {
-      const low = icpRangePosition(r) === "BELOW";
+      const low =
+        icpRangePosition({
+          elementCode: r.elementCode,
+          value: r.value,
+          minimum: r.minimum,
+          maximum: r.maximum,
+        }) === "BELOW";
       return {
         label: r.elementCode,
         measured: "n.d.",
