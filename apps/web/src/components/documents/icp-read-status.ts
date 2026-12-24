@@ -46,6 +46,15 @@ export function icpReadLine(item: AquariumDocumentSummary): IcpReadLine | null {
       };
     }
     case "UNREADABLE":
+      // nothing is wrong with the report: only its day is missing, so it is asked, not reported as a failure
+      if (read.reasonCode === "SAMPLING_DATE_NEEDED")
+        return {
+          tone: "neutral",
+          headline: "Add meg a mintavétel napját",
+          detail: ICP_READ_FAILURE_MESSAGES.SAMPLING_DATE_NEEDED,
+          retry: true,
+          needsSamplingDay: true,
+        };
       return {
         tone: "warning",
         headline: "Az értékek nem olvashatók ki.",
@@ -53,7 +62,6 @@ export function icpReadLine(item: AquariumDocumentSummary): IcpReadLine | null {
           ? ICP_READ_FAILURE_MESSAGES[read.reasonCode]
           : null,
         retry: true,
-        needsSamplingDay: read.reasonCode === "SAMPLING_DATE_NEEDED",
       };
     case "CONFLICT":
       return {

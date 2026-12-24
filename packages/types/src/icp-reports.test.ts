@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  icpPositionRank,
+  icpElementLabel,
+  icpRowRank,
   icpRangePosition,
   icpReportNote,
 } from "./icp-reports.js";
@@ -140,13 +141,20 @@ describe("icpRangePosition", () => {
     assert.equal(position({ ...tin, elementCode: "Fe", value: 3.12 }), null);
   });
 
-  it("orders deviating, then detected, then the rest; names what a Modern Reef report leaves out", () => {
+  it("orders outside the limits, then the lab's yellow and red, then detected, then the rest", () => {
     assert.deepEqual(
-      (["WITHIN", "DETECTED", null, "ABOVE", "BELOW"] as const).map(
-        icpPositionRank,
-      ),
-      [2, 1, 2, 0, 0],
+      [
+        { position: "WITHIN" as const },
+        { position: "DETECTED" as const },
+        { position: null, labRating: "RED" as const },
+        { position: "WITHIN" as const, labRating: "YELLOW" as const },
+        { position: "WITHIN" as const, labRating: "GREEN" as const },
+        { position: "ABOVE" as const, labRating: "GREEN" as const },
+        { position: "BELOW" as const },
+      ].map(icpRowRank),
+      [3, 2, 1, 1, 3, 0, 0],
     );
+    assert.equal(icpElementLabel("SAC254"), "SAC254, fényelnyelés 254 nm-en");
     assert.match(icpReportNote("MODERNREEF")!, /„u\.” jelű sorai/);
     assert.equal(icpReportNote("OCEAMO"), null);
   });

@@ -76,6 +76,9 @@ export class IcpReportService {
     const timeoutMs = options.timeoutMs ?? ICP_READ_TIMEOUT_MS;
     // the request's budget is spent: the reader is not even started
     if (timeoutMs <= 0) return "TIMEOUT";
+    // one budget for the text, the screening and the marks together
+    const deadline = Date.now() + timeoutMs;
+    const left = () => Math.max(deadline - Date.now(), 0);
     let lines: string[];
     try {
       lines = await withTimeout(
@@ -101,17 +104,33 @@ export class IcpReportService {
       if (stored) outcome = readIcpLines(lines, { today, sampledAt: stored });
     }
     if (!outcome.ok) return outcome.failure;
+    let report = outcome.report;
+    const screening = ICP_LAB_ADAPTERS.find(
+      (a) => a.key === outcome.adapterKey,
+    )?.readScreening;
+    if (report.organic && screening) {
+      try {
+        report = {
+          ...report,
+          organic: {
+            ...report.organic,
+            screening: await withTimeout(screening(bytes), left()),
+          },
+        };
+      } catch (error) {
+        if (error instanceof IcpReadError) return error.code;
+        this.logger.warn(
+          `ICP screening of ${documentId}: ${(error as Error).message}`,
+        );
+        return "PDF_INVALID";
+      }
+    }
     // a failed SAVE is the document's recorded state too (barracuda): otherwise the surface would say nothing and offer no retry
     try {
       await this.repository.persistRead({
         aquariumId,
         documentId,
-        report: await this.marked(
-          outcome.adapterKey,
-          outcome.report,
-          bytes,
-          timeoutMs,
-        ),
+        report: await this.marked(outcome.adapterKey, report, bytes, left()),
         bytes,
       });
     } catch (error) {
@@ -131,7 +150,8 @@ export class IcpReportService {
     timeoutMs: number,
   ): Promise<IcpReadReport> {
     const adapter = ICP_LAB_ADAPTERS.find((a) => a.key === adapterKey);
-    if (!adapter?.readMarks) return report;
+    // no time left: the report is saved without its marks
+    if (!adapter?.readMarks || timeoutMs <= 0) return report;
     try {
       const marks = await withTimeout(adapter.readMarks(bytes), timeoutMs);
       return {
@@ -140,6 +160,17 @@ export class IcpReportService {
           ...r,
           labRating: marks.get(`${r.sampleKind}:${r.elementCode}`) ?? null,
         })),
+        ...(report.organic
+          ? {
+              organic: {
+                ...report.organic,
+                rows: report.organic.rows.map((r) => ({
+                  ...r,
+                  labRating: marks.get(r.name) ?? null,
+                })),
+              },
+            }
+          : {}),
       };
     } catch (error) {
       this.logger.warn(`ICP marks: ${(error as Error).message}`);

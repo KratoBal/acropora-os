@@ -7561,6 +7561,9 @@ model IcpReport {
   sampleNumber   String?
   aquariumId     String?
   laboratoryCode String
+  /// An ORGANIC report has no element results: its rows are `organicResults` and `screeningHits`. Whatever picks "the ICP report"
+  /// of an aquarium for element values must ask for INORGANIC.
+  kind           IcpReportKind @default(INORGANIC)
   sampledAt      DateTime?
   reportedAt     DateTime?
   sourceFileUrl  String?
@@ -7572,11 +7575,52 @@ model IcpReport {
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
   results        IcpResult[]
+  organicResults IcpOrganicResult[]
+  screeningHits  IcpScreeningHit[]
   reads          IcpDocumentRead[]
 
   @@unique([laboratoryCode, reportNumber])
   @@index([aquariumId, reportedAt])
   @@index([laboratoryCode, reportedAt])
+}
+
+enum IcpReportKind {
+  INORGANIC
+  ORGANIC
+}
+
+/// One substance of a targeted organic analysis. Kept apart from `IcpResult` (elements with limits), so nothing that draws or grades
+/// elements can take it in.
+model IcpOrganicResult {
+  id               String        @id @default(cuid())
+  reportId         String
+  /// a code of `ICP_ORGANIC_GROUPS`
+  groupCode        String
+  /// the laboratory's own name of the substance
+  name             String
+  /// NULL ONLY WHEN NOT DETECTED, as on `IcpResult` (a CHECK says the same)
+  value            Decimal?      @db.Decimal(19, 8)
+  notDetected      Boolean       @default(false)
+  unit             String
+  /// the laboratory's ideal amount; null where it prints none, or where the ideal is "not detected"
+  ideal            Decimal?      @db.Decimal(19, 8)
+  idealNotDetected Boolean       @default(false)
+  labRating        IcpLabRating?
+  report           IcpReport     @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@unique([reportId, name])
+}
+
+/// One substance of the wider, non-targeted search: a SIGNAL STRENGTH, not an amount. No unit, no limit, so it cannot be graded.
+model IcpScreeningHit {
+  id       String    @id @default(cuid())
+  reportId String
+  name     String
+  category String?
+  signal   Decimal   @db.Decimal(19, 3)
+  report   IcpReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@unique([reportId, name])
 }
 
 /// The laboratory's own colour mark beside a result, kept apart from the range.

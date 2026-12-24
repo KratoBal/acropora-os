@@ -13,6 +13,7 @@
 import {
   ICP_READ_FAILURES,
   type IcpLabRating,
+  type IcpOrganicGroup,
   type IcpReadFailure,
 } from "@acropora/types";
 
@@ -45,6 +46,28 @@ export interface IcpParsedResult {
   labRating?: IcpLabRating | null;
 }
 
+/** One row of a targeted organic analysis. */
+export interface IcpParsedOrganicRow {
+  groupCode: IcpOrganicGroup;
+  /** the laboratory's own name of the substance */
+  name: string;
+  /** A decimal as text; `null` ONLY when `notDetected`. */
+  value: string | null;
+  notDetected: boolean;
+  unit: string;
+  /** the laboratory's ideal amount; `null` where it prints none, or where the ideal is "not detected" */
+  ideal: string | null;
+  idealNotDetected: boolean;
+  labRating?: IcpLabRating | null;
+}
+
+/** A substance of a wider search: its SIGNAL STRENGTH, which is not an amount. */
+export interface IcpParsedScreeningHit {
+  name: string;
+  category: string | null;
+  signal: string;
+}
+
 export interface IcpParsedReport {
   laboratoryCode: string;
   /** The lab's ANALYSIS number, the report's identity (a re-analysis of the same sample is another report). */
@@ -56,6 +79,12 @@ export interface IcpParsedReport {
   /** `YYYY-MM-DD`: when the sample reached the laboratory, or, where it prints no such day, the day of the analysis */
   arrivedAt: string;
   results: IcpParsedResult[];
+  /** present on an ORGANIC report only, which has no element results */
+  organic?: {
+    rows: IcpParsedOrganicRow[];
+    /** filled after the text is read, from the page (`readScreening`) */
+    screening?: IcpParsedScreeningHit[];
+  };
 }
 
 export interface IcpLabAdapter {
@@ -67,10 +96,12 @@ export interface IcpLabAdapter {
   /** The main elements THIS report's package measures; without it the full set is required. */
   requiredTankElements?(lines: readonly string[]): readonly string[];
   /**
-   * The colour marks of the rows, read from the PDF's pictures (they are not in the text), keyed `${sampleKind}:${elementCode}`. A row
-   * whose mark is doubtful is absent; a failure here never fails the reading.
+   * The colour marks of the rows, read from the PDF's pictures (they are not in the text), keyed `${sampleKind}:${elementCode}`, on
+   * an organic report by the substance's name. A row whose mark is doubtful is absent; a failure here never fails the reading.
    */
   readMarks?(bytes: Uint8Array): Promise<ReadonlyMap<string, IcpLabRating>>;
+  /** The wider search of an organic report, read by the place of its texts. It is data of the report: a failure here FAILS the reading. */
+  readScreening?(bytes: Uint8Array): Promise<IcpParsedScreeningHit[]>;
 }
 
 /**

@@ -111,10 +111,17 @@ export function icpRangePosition(row: {
   return "WITHIN";
 }
 
-/** The order of the rows: what is outside the limits first, then the detected pollutants, then the rest. */
-export function icpPositionRank(position: IcpRangePosition | null): number {
-  if (position === "BELOW" || position === "ABOVE") return 0;
-  return position === "DETECTED" ? 1 : 2;
+/**
+ * The order of the rows: what is outside the limits, then what the laboratory flags (yellow or red: a red row without a limit must not
+ * sink to the bottom), then the detected pollutants, then the rest.
+ */
+export function icpRowRank(row: {
+  position: IcpRangePosition | null;
+  labRating?: IcpLabRating | null;
+}): number {
+  if (row.position === "BELOW" || row.position === "ABOVE") return 0;
+  if (row.labRating === "YELLOW" || row.labRating === "RED") return 1;
+  return row.position === "DETECTED" ? 2 : 3;
 }
 
 /** What a report of this laboratory leaves out, said on every surface that lists its rows; null where nothing is left out. */
@@ -219,6 +226,7 @@ const ELEMENT_NAMES: Readonly<Record<string, string>> = {
   NO3: "nitrát",
   PO4_ORTHO: "ortofoszfát",
   PO4_TOTAL: "összes foszfát",
+  SAC254: "fényelnyelés 254 nm-en",
   SIO2: "szilikát",
   SO4: "szulfát",
 };

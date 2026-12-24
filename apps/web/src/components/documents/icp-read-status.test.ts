@@ -44,6 +44,19 @@ describe("icpReadLine", () => {
     expect(line?.retry).toBe(true);
   });
 
+  it("a missing sampling day is asked for, not reported as a failure", () => {
+    const line = icpReadLine(
+      withRead({
+        status: "UNREADABLE",
+        reasonCode: "SAMPLING_DATE_NEEDED",
+        report: null,
+      }),
+    );
+    expect(line?.tone).toBe("neutral");
+    expect(line?.headline).toBe("Add meg a mintavétel napját");
+    expect(line?.needsSamplingDay).toBe(true);
+  });
+
   it("a read document shows the report it produced and no retry", () => {
     const line = icpReadLine(
       withRead({

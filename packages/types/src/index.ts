@@ -24,12 +24,14 @@ export type {
   OwnedDocumentOwnerType,
   OwnedDocumentSummary,
 } from "./owned-document.js";
+export { ICP_ORGANIC_GROUPS } from "./icp-organic.js";
+export type { IcpOrganicGroup } from "./icp-organic.js";
 export {
   ICP_LABORATORY_NAMES,
   ICP_LAB_RATINGS,
   icpElementLabel,
   icpLaboratoryName,
-  icpPositionRank,
+  icpRowRank,
   icpRangePosition,
   icpReportNote,
 } from "./icp-reports.js";

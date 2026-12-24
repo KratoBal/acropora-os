@@ -1,5 +1,5 @@
 import {
-  icpPositionRank,
+  icpRowRank,
   icpRangePosition,
   aquariumEffectiveMeasurementTargetRange,
   aquariumMeasurementParameter,
@@ -179,15 +179,16 @@ export function icpRows(results: readonly IcpReportRowInput[]): ReportRow[] {
   });
   // a stable sort: within each part the input's order stays
   const rank = (row: ReportRow) =>
-    icpPositionRank(
-      row.status === "WARN" || row.status === "ALERT"
-        ? row.direction === "LOW"
-          ? "BELOW"
-          : "ABOVE"
-        : row.detected
-          ? "DETECTED"
-          : null,
-    );
+    icpRowRank({
+      position:
+        row.status === "WARN" || row.status === "ALERT"
+          ? row.direction === "LOW"
+            ? "BELOW"
+            : "ABOVE"
+          : row.detected
+            ? "DETECTED"
+            : null,
+    });
   return rows.sort((a, b) => rank(a) - rank(b));
 }
 

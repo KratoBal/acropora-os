@@ -1,5 +1,6 @@
 import { faunaMarinIcpAdapter } from "./adapters/faunamarin.icp-adapter.js";
 import { modernReefIcpAdapter } from "./adapters/modernreef.icp-adapter.js";
+import { oceamoOrganicIcpAdapter } from "./adapters/oceamo-organic.icp-adapter.js";
 import { oceamoIcpAdapter } from "./adapters/oceamo.icp-adapter.js";
 import {
   ICP_MIN_TANK_ROWS,
@@ -88,6 +89,8 @@ function checkReport(
     report.arrivedAt > today
   )
     throw new IcpReadError("DATE_UNREADABLE");
+  // an organic report has no elements: its adapter counts its own rows
+  if (report.organic) return;
   const tank = report.results.filter((r) => r.sampleKind === "TANK");
   const present = new Set(
     tank.filter((r) => r.value !== null).map((r) => r.elementCode),
@@ -110,5 +113,6 @@ function checkReport(
 export const ICP_LAB_ADAPTERS: readonly IcpLabAdapter[] = [
   faunaMarinIcpAdapter,
   oceamoIcpAdapter,
+  oceamoOrganicIcpAdapter,
   modernReefIcpAdapter,
 ];

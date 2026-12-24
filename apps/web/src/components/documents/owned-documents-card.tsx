@@ -1,6 +1,11 @@
 "use client";
 
-import { Alert, ConfirmDialog, PilotDateField } from "@acropora/ui";
+import {
+  Alert,
+  ConfirmDialog,
+  PilotButton,
+  PilotDateField,
+} from "@acropora/ui";
 import {
   uploadAccept,
   type AquariumDocumentSummary,
@@ -197,14 +202,13 @@ export function OwnedDocumentsCard<Role extends string>({
                         }))
                       }
                     />
-                    <button
-                      type="button"
-                      className="underline disabled:opacity-50"
+                    <PilotButton
+                      variant="secondary"
                       disabled={rereading === item.id || !samplingDays[item.id]}
                       onClick={() => void reread(item, samplingDays[item.id])}
                     >
                       {rereading === item.id ? "Kiolvasás…" : "Beolvasás"}
-                    </button>
+                    </PilotButton>
                   </div>
                 ) : line.retry && canManage && api.rereadIcp ? (
                   <button

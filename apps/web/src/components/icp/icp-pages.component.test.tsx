@@ -314,6 +314,29 @@ describe("az ICP menü oldalai", () => {
     ).toBeNull();
   });
 
+  it("a labor sárga és piros sora a határon kívüliek után, a többi elé kerül: a határ nélküli piros sor sem süllyed le", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      results: [
+        row("Ca", 420, "WITHIN", { minimum: 400 }, false, "TANK", "GREEN"),
+        row("Zn", null, null, { target: 1 }, true, "TANK", "RED"),
+        row("Sn", 3.12, "DETECTED", { target: 0 }),
+        row("Mg", 1100, "BELOW", { minimum: 1200 }),
+      ],
+    });
+    render(<IcpDetailPage reportId="r1" />);
+    const table = await screen.findByLabelText("Medence elemei");
+    const names = within(table)
+      .getAllByText(/^(Ca|Zn|Sn|Mg),/)
+      .map((node) => node.textContent);
+    expect([...new Set(names)]).toEqual([
+      "Mg, magnézium",
+      "Zn, cink",
+      "Sn, ón",
+      "Ca, kalcium",
+    ]);
+  });
+
   it("a labor jelzése külön oszlop, a határoktól függetlenül; jelzés nélküli jelentésnél nincs oszlop", async () => {
     api.detail.mockResolvedValue({
       ...detail,
