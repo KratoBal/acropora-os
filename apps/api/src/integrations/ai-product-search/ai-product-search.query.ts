@@ -32,11 +32,11 @@ const ASKING_WORDS = wordSet(
 /**
  * The shop's services. Beside other words they stay required (dropping "rendelésem" from "Mikor érkezik meg a rendelésem?" would leave
  * a hit for "érkezik"); when nothing else is left, the question is not about a product, and the word would list every product whose
- * text mentions it.
+ * text mentions it. By their beginnings, for the endings ("garanciát", "szállítástok"); without accents, in lower case. "Szállító-" is
+ * a product (a transport box), only "szállítok, szállítotok" are not. "Csere" and "csomag" are missing on purpose: products have them.
  */
-const SERVICE_WORDS = wordSet(
-  "szállítás szállítási szállítást kiszállítás szállítjátok átvétel átvenni rendelés rendelésem rendelésemet garancia",
-);
+const SERVICE_WORD =
+  /^(?:garanci|jotall|szavatoss|(?:ki|hazhoz)?szallit(?!o(?!k$|tok$))|atvetel|atve(?:nni|het)|(?:meg)?rendeles|fizet|utanvet|visszakuld|nyitvatart|elerhetoseg)/;
 
 /**
  * Words that do not make a question one about a product either: the database's own filler words (Postgres `hungarian.stop`, which it
@@ -54,7 +54,8 @@ const FILLER_WORDS = wordSet(
   "neki nem néhány nélkül nincs olyan ott össze ő ők őket pedig persze rá s saját sem semmi sok sokat sokkal számára",
   "szemben szerint szinte talán tehát teljes tovább továbbá több úgy ugyanis új újabb újra után utána utolsó vagy vagyis",
   "valaki valami valamint való vagyok van vannak volt voltam voltak voltunk vissza vele viszont volna",
-  "nap napok napon belül hét héten óra órán idő ideig",
+  "nap napok napon belül hét héten hónap hónapig év évig óra órán idő ideig meddig",
+  "tudok tudom tudnék tudnám lehetne lehetséges",
 );
 
 function wordSet(...lines: string[]): ReadonlySet<string> {
@@ -72,7 +73,7 @@ export interface QuestionPiece {
   beginnings: string;
 }
 
-/** What is between two spaces, without the words that ask; empty when nothing else is left. */
+/** What is between two spaces, without the words that ask; empty when only the shop's services and filler words are left. */
 export function questionPieces(query: string): QuestionPiece[] {
   let product = false;
   // a control character ends a word (Postgres refuses a NUL), and so does a mark typed without a space: "Szia,Tunze"
@@ -84,7 +85,7 @@ export function questionPieces(query: string): QuestionPiece[] {
     if (parts.every(asks)) return [];
     product ||= parts.some(
       (part) =>
-        !SERVICE_WORDS.has(plain(part)) && !FILLER_WORDS.has(plain(part)),
+        !SERVICE_WORD.test(plain(part)) && !FILLER_WORDS.has(plain(part)),
     );
     const typed = word.replace(/^[^\p{L}\p{N}/]+|[^\p{L}\p{N}]+$/gu, "");
     return [
