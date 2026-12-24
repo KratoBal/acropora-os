@@ -31,6 +31,7 @@ import {
 import { handleContentReader } from "./medusa-brand-handle-content.js";
 import { MedusaBrandLinkRepository } from "./medusa-brand-link.repository.js";
 import { decideProjectionDue } from "./medusa-projection-due.js";
+import { productsNamingNewlyLinked } from "./medusa-new-link-due.js";
 import {
   MEDUSA_ORPHAN_METADATA_KEY,
   MEDUSA_PRODUCT_REFERENCE,
@@ -258,6 +259,8 @@ export type ProjectionSchedulerDatabase = Pick<
   | "product"
   | "externalReference"
   | "unasProductSnapshot"
+  /** Who names a product that has just got its shop link (ffeb7311). */
+  | "productRelation"
   /** A saját akció határa (T4.1-D3, akció 2. szelet): az átvett termék akciója a változaton áll. */
   | "productVariant"
   /** A tények változása (SEO P0 PR 8): a tény-írás a terméket nem érinti. */
@@ -300,6 +303,8 @@ export const PROJECTION_ROUND_SOURCES = [
   /** A bevetelezes (e4352fe7): a termek-sort nem erinti, a legutobbi beerkezes napja megis a vetites resze. */
   "receipt",
   "general",
+  /** Someone it names (similar, accessory, package component) got its shop link since (ffeb7311): after the changes, a list that is short is the smaller harm. */
+  "link",
   "inactive",
   /** A lassu frissitesi forgas (d8b512cb): a sor VEGEN, csak a maradek keretet toltheti. */
   "refresh",
@@ -916,6 +921,12 @@ export class MedusaProjectionScheduler
       napig is látható és vehető maradt.
     */
     const altalanos = await this.esedekesAzonositok(limit, arvak);
+    const kotes = (
+      await productsNamingNewlyLinked(
+        this.db,
+        new Date(kezdet.getTime() - AKCIO_ABLAK_MS),
+      )
+    ).filter(nemArva);
     const inaktivalt = await this.inaktivaltAzonositok(limit, arvak);
     const frissites = await this.frissitesAzonositok(
       new Set([
@@ -924,6 +935,7 @@ export class MedusaProjectionScheduler
         ...marka,
         ...bevetelezes,
         ...altalanos,
+        ...kotes,
         ...inaktivalt,
       ]),
       arvak,
@@ -941,6 +953,7 @@ export class MedusaProjectionScheduler
         ...marka,
         ...bevetelezes,
         ...altalanos,
+        ...kotes,
         ...inaktivalt,
         ...frissites,
       ]),
@@ -960,6 +973,7 @@ export class MedusaProjectionScheduler
       ...marka,
       ...bevetelezes,
       ...altalanos,
+      ...kotes,
     ]);
     this.inaktivEltolas += esedekes.filter(
       (id) => inaktivalt.includes(id) && !elotte.has(id),
@@ -970,6 +984,7 @@ export class MedusaProjectionScheduler
       brand: marka,
       receipt: bevetelezes,
       general: altalanos,
+      link: kotes,
       inactive: inaktivalt,
       refresh: frissites,
     };
