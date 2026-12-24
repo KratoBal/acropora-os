@@ -1085,6 +1085,15 @@ export const ANONYMIZATION_REGISTER: Readonly<
     unit: "business",
     trend: "business",
   },
+  IcpOrganicResult: {
+    groupCode: "business",
+    name: "business",
+    unit: "business",
+  },
+  IcpScreeningHit: {
+    name: "business",
+    category: "business",
+  },
   IcpDocumentRead: {
     aquariumId: "identifier",
     reasonCode: "business",

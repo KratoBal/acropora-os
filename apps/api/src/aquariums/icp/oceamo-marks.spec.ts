@@ -6,6 +6,7 @@ import PDFDocument from "pdfkit";
 
 import { matchMarks, ratingOfPixels } from "./adapters/oceamo-marks.js";
 import { oceamoIcpAdapter } from "./adapters/oceamo.icp-adapter.js";
+import { oceamoOrganicIcpAdapter } from "./adapters/oceamo-organic.icp-adapter.js";
 
 type Rgb = [number, number, number];
 const GREEN: Rgb = [102, 169, 70];
@@ -69,6 +70,32 @@ async function markedPdf(): Promise<Buffer> {
   return done;
 }
 
+/** SYNTHETIC: organic rows, two alike names and a wrapped one. */
+async function organicMarkedPdf(): Promise<Buffer> {
+  const document = new PDFDocument({ size: "A4", margin: 30 });
+  const chunks: Buffer[] = [];
+  document.on("data", (c: Buffer) => chunks.push(c));
+  const done = new Promise<Buffer>((resolve) =>
+    document.on("end", () => resolve(Buffer.concat(chunks))),
+  );
+  document.fontSize(8);
+  const at = (x: number, y: number, text: string) =>
+    document.text(text, x, y, { lineBreak: false });
+  const row = (name: string, y: number, colour: Rgb) => {
+    at(50, y, name);
+    at(230, y, "n.n.");
+    at(360, y, "n.n.");
+    document.image(png(colour), 490, y - 1, { width: 10, height: 10 });
+  };
+  at(480, 80, "Rating");
+  row("Atrazine", 100, GREEN);
+  row("Atrazine - desethyl", 118, YELLOW);
+  row("Dimethylsulfopropionate", 136, RED);
+  at(50, 149, "(DMSP)");
+  document.end();
+  return done;
+}
+
 /*
   OCEAMO'S COLOUR MARKS (card d9f9761f). MI PIROSÍT: ha egy ismeretlen szín jelzést kap; ha jelzés nélküli sor a szomszédjáét kapja;
   ha a jelmagyarázat ikonja jelzésnek számít; ha az ozmózisvíz sora a tankéba kerül; ha a fejléc nélküli második oldal elvész.
@@ -84,6 +111,17 @@ describe("Oceamo colour marks", () => {
       "TANK:NO3": "YELLOW",
       "RO_WATER:Si": "YELLOW",
       "TANK:Sn": "GREEN",
+    });
+  });
+
+  it("on an organic report keys the whole name: alike names apart, a wrapped one with its second line", async () => {
+    const marks = await oceamoOrganicIcpAdapter.readMarks!(
+      new Uint8Array(await organicMarkedPdf()),
+    );
+    assert.deepEqual(Object.fromEntries(marks), {
+      Atrazine: "GREEN",
+      "Atrazine - desethyl": "YELLOW",
+      "Dimethylsulfopropionate (DMSP)": "RED",
     });
   });
 

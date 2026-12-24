@@ -137,6 +137,8 @@ export class AquariumMeasurementsRepository {
     return prisma.icpReport.findMany({
       where: {
         aquariumId,
+        // an organic report has no element values: it must never stand in the inorganic one's place in the customer's PDF
+        kind: "INORGANIC",
         OR: [
           { sampledAt: { gte: from, lte: to } },
           { sampledAt: null, createdAt: { gte: from, lte: to } },

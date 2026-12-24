@@ -19,6 +19,8 @@ const COLOUR_TOLERANCE = 40;
 /** A mark is at most this many points wide; its centre stands at most this far from its row's baseline. */
 const MARK_MAX_WIDTH = 20;
 const ROW_TOLERANCE = 6;
+/** A wrapped name's second line ("(DMSP)") stands at most this far below the first, where the row and its mark are. */
+const WRAP_GAP = 16;
 /** How far left of the "Rating" heading and right of it a mark may stand. */
 const COLUMN_BEFORE = 20;
 const COLUMN_AFTER = 40;
@@ -84,8 +86,8 @@ type Matrix = number[];
 
 export async function readOceamoMarks(
   bytes: Uint8Array,
-  /** the key of the row a line's first text names, or null: the adapter's own name list */
-  rowKey: (name: string) => string | null,
+  /** the key of the row a line names, or null; the line's texts from left to right: the adapter's own reading of them */
+  rowKey: (texts: readonly string[], wrapped?: string) => string | null,
 ): Promise<ReadonlyMap<string, IcpLabRating>> {
   const task = getDocument({
     data: new Uint8Array(bytes),
@@ -116,15 +118,26 @@ export async function readOceamoMarks(
       if (heading) column = heading.x;
       if (column === null) continue;
 
-      // a row's name is the leftmost text of its line
-      const lines: { x: number; y: number; text: string }[] = [];
+      const lines: { y: number; texts: { x: number; text: string }[] }[] = [];
       for (const t of texts) {
         const line = lines.find((l) => Math.abs(l.y - t.y) <= 2);
-        if (!line) lines.push({ ...t });
-        else if (t.x < line.x) Object.assign(line, { x: t.x, text: t.text });
+        if (line) line.texts.push(t);
+        else lines.push({ y: t.y, texts: [t] });
       }
-      const rows = lines.flatMap((line) => {
-        const key = rowKey(line.text);
+      lines.sort((a, b) => b.y - a.y);
+      const rows = lines.flatMap((line, i) => {
+        const next = lines[i + 1];
+        const wrapped =
+          next &&
+          next.texts.length === 1 &&
+          /^\(.*\)$/.test(next.texts[0]!.text) &&
+          line.y - next.y <= WRAP_GAP
+            ? next.texts[0]!.text
+            : undefined;
+        const key = rowKey(
+          line.texts.sort((a, b) => a.x - b.x).map((t) => t.text),
+          wrapped,
+        );
         return key ? [{ key, y: line.y }] : [];
       });
       if (!rows.length) continue;

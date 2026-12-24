@@ -77,6 +77,7 @@ export class IcpReportRepository {
     }
     const reportData = {
       aquariumId,
+      kind: report.organic ? ("ORGANIC" as const) : ("INORGANIC" as const),
       sampleNumber: report.sampleNumber,
       sampledAt: new Date(`${report.sampledAt}T00:00:00.000Z`),
       sourceFileHash: createHash("sha256").update(input.bytes).digest("hex"),
@@ -93,15 +94,38 @@ export class IcpReportRepository {
       target: r.target,
       labRating: r.labRating ?? null,
     }));
+    const organic = (report.organic?.rows ?? []).map((r) => ({
+      groupCode: r.groupCode,
+      name: r.name,
+      value: r.value,
+      notDetected: r.notDetected,
+      unit: r.unit,
+      ideal: r.ideal,
+      idealNotDetected: r.idealNotDetected,
+      labRating: r.labRating ?? null,
+    }));
+    const screening = (report.organic?.screening ?? []).map((h) => ({
+      name: h.name,
+      category: h.category,
+      signal: h.signal,
+    }));
     let reportId: string;
     if (existing) {
       reportId = existing.id;
       // the report moves to this document: free the unique documentId on the old holder first (it is the same row, so only the
       // older document's READ record needs to change)
       await tx.icpResult.deleteMany({ where: { reportId } });
+      await tx.icpOrganicResult.deleteMany({ where: { reportId } });
+      await tx.icpScreeningHit.deleteMany({ where: { reportId } });
       await tx.icpReport.update({ where: { id: reportId }, data: reportData });
       await tx.icpResult.createMany({
         data: results.map((r) => ({ ...r, reportId })),
+      });
+      await tx.icpOrganicResult.createMany({
+        data: organic.map((r) => ({ ...r, reportId })),
+      });
+      await tx.icpScreeningHit.createMany({
+        data: screening.map((h) => ({ ...h, reportId })),
       });
       if (existing.documentId && existing.documentId !== documentId)
         await this.upsertRead(
@@ -119,6 +143,8 @@ export class IcpReportRepository {
           laboratoryCode: report.laboratoryCode,
           reportNumber: report.reportNumber,
           results: { create: results },
+          organicResults: { create: organic },
+          screeningHits: { create: screening },
         },
         select: { id: true },
       });

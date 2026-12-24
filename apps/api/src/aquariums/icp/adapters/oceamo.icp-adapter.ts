@@ -6,6 +6,7 @@ import {
   type IcpParsedResult,
   type IcpParsedSampleKind,
 } from "../icp-lab-adapter.js";
+import { oceamoDay } from "./oceamo-day.js";
 import { readOceamoMarks } from "./oceamo-marks.js";
 
 /**
@@ -174,32 +175,17 @@ function resultOf(
   };
 }
 
-/** `DD.MM.YYYY` in the line that starts with the label, as `YYYY-MM-DD`. */
-function dayAfter(lines: readonly string[], label: RegExp): string {
-  const line = lines.find((l) => label.test(l)) ?? "";
-  const m = /(\d{2})\.(\d{2})\.(\d{4})/.exec(line);
-  if (!m) throw new IcpReadError("DATE_UNREADABLE");
-  const [, day, month, year] = m as unknown as [string, string, string, string];
-  const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
-  if (
-    date.getUTCMonth() !== Number(month) - 1 ||
-    date.getUTCDate() !== Number(day)
-  )
-    throw new IcpReadError("DATE_UNREADABLE");
-  return `${year}-${month}-${day}`;
-}
-
 export const oceamoIcpAdapter: IcpLabAdapter = {
   key: "oceamo",
   laboratoryCode: LABORATORY_CODE,
   readMarks: (bytes) =>
-    readOceamoMarks(bytes, (name) => {
+    readOceamoMarks(bytes, ([name = ""]) => {
       const code = CODES[nameOf([name])];
       if (!code) return null;
       return `${/\(RO\)$/i.test(name) ? "RO_WATER" : "TANK"}:${code}`;
     }),
 
-  // the organic report is Oceamo's too and has none of the element tables: it is not this adapter's
+  // the organic report is Oceamo's too and has none of the element tables: it is `oceamo-organic`'s
   matches(lines) {
     return (
       lines.some((l) => /\boceamo\b/i.test(l)) &&
@@ -214,8 +200,8 @@ export const oceamoIcpAdapter: IcpLabAdapter = {
       if (m) reportNumber = m[1]!;
     }
     if (!reportNumber) throw new IcpReadError("NO_REPORT_NUMBER");
-    const sampledAt = dayAfter(lines, /^Date of Sampling:/i);
-    const arrivedAt = dayAfter(lines, /^Date of Analysis:/i);
+    const sampledAt = oceamoDay(lines, /^Date of Sampling:/i);
+    const arrivedAt = oceamoDay(lines, /^Date of Analysis:/i);
 
     const results: IcpParsedResult[] = [];
     const seen = new Set<string>();
