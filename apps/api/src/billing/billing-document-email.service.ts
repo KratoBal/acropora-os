@@ -70,7 +70,8 @@ const GATE_SENTENCE = {
  * SOHA NEM ÁLLÍT KI ÚJ BIZONYLATOT és a Számlázz.hu-t sem hívja: csak `ISSUED`
  * sorra fut, és a kiállításkor tárolt PDF megy csatolmányként. A sorrend:
  *
- *   1. ugyanaz a `requestId` a meglévő kézbesítést adja vissza, küldés nélkül;
+ *   1. ugyanaz a `requestId` a meglévő kézbesítést adja vissza, küldés nélkül; a SIKERTELEN (FAILED) küldés kérése
+ *      viszont újra küld (kártya 67fea282): arról tudjuk, hogy nem ment ki;
  *   2. az állapot és a mód (`billingEmailModeFor`, ugyanaz a szabály, mint a
  *      felületé): rossz mód 409, és megmondja, melyik illik;
  *   3. a címzettek és a sablon: hibás cím vagy feloldhatatlan változó 400, és
@@ -125,13 +126,13 @@ export class BillingDocumentEmailService {
     user: AuthenticatedUser,
   ): Promise<BillingDocumentDetail> {
     const previous = await this.repository.deliveryByRequestId(input.requestId);
-    if (previous) {
-      if (previous.invoiceId !== id)
-        throw new ConflictException(
-          "Ez a kérés-azonosító egy másik bizonylat kiküldéséhez tartozik.",
-        );
-      return this.detail(id);
-    }
+    if (previous && previous.invoiceId !== id)
+      throw new ConflictException(
+        "Ez a kérés-azonosító egy másik bizonylat kiküldéséhez tartozik.",
+      );
+    // a failed send is known not to have gone, so the same request sends again; every other one is only answered
+    const again = previous?.outcome === "FAILED";
+    if (previous && !again) return this.detail(id);
 
     const row = await this.documents.find(id);
     if (!row) throw new NotFoundException("A bizonylat nem található.");
@@ -146,12 +147,19 @@ export class BillingDocumentEmailService {
       ) === "NONE"
     )
       throw new ConflictException("Ez a bizonylattípus nem küldhető ki.");
+    // ...unless the letter went out, is going, or may have gone since that failure (another, unanswered send)
+    if (
+      again &&
+      (emailStatus !== "FAILED" ||
+        row.mailDeliveries[0]?.outcome === "INDETERMINATE")
+    )
+      return toBillingDocumentDetail(row);
     const mode = billingEmailModeFor(status, emailStatus);
     if (mode === null)
       throw new ConflictException(
         "Épp fut egy kiküldés ennél a bizonylatnál; várd meg az eredményét.",
       );
-    if (input.mode !== mode)
+    if (!again && input.mode !== mode)
       throw new ConflictException(
         `Ennél a bizonylatnál most ${MODE_LABEL[mode]} indítható, nem ${MODE_LABEL[input.mode]}.`,
       );
@@ -217,7 +225,10 @@ export class BillingDocumentEmailService {
     if (!(await this.repository.claim(id, mode))) {
       // A párhuzamos kérés nyert. Ha ugyanez a kérés volt, és már rögzítve
       // van, annak az eredménye a válasz; különben még fut.
-      if (await this.repository.deliveryByRequestId(input.requestId))
+      if (
+        !again &&
+        (await this.repository.deliveryByRequestId(input.requestId))
+      )
         return this.detail(id);
       throw new ConflictException(
         "Épp fut egy kiküldés ennél a bizonylatnál; várd meg az eredményét.",

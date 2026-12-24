@@ -1,4 +1,5 @@
 import type {
+  BillingEmailMode,
   BillingIssueConfirmation,
   WebshopInvoiceConfirmation,
   WebshopInvoiceIssueResult,
@@ -471,21 +472,22 @@ export const webshopOrdersApi = {
     confirmation?: BillingIssueConfirmation,
     /** What the window was opened with (an advance, card d31a66a3, 2a) and the amount it showed: every first send carries it. */
     shown?: { advance?: WebshopProformaAdvance; grossAmount: string },
+    /** Which send this press is (card 67fea282): a press after a lost answer repeats it, so one letter goes. */
+    press?: { requestId: string; mode: BillingEmailMode },
   ) {
     return apiRequest<WebshopOrderDetail>(
       `/webshop-orders/${encodeURIComponent(id)}/proforma`,
       token,
-      confirmation
-        ? {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              ...confirmation,
-              ...(shown?.advance ? advanceBody(shown.advance) : {}),
-              ...(shown ? { grossAmount: shown.grossAmount } : {}),
-            }),
-          }
-        : { method: "POST" },
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...confirmation,
+          ...(shown?.advance ? advanceBody(shown.advance) : {}),
+          ...(shown ? { grossAmount: shown.grossAmount } : {}),
+          ...press,
+        }),
+      },
     );
   },
   /** The proforma's confirmation window: the draft the first send would issue, and where it goes (the order's e-mail). */

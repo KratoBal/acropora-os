@@ -102,7 +102,7 @@ function setup(
     row?: BillingDocumentRow | null;
     env?: NodeJS.ProcessEnv;
     claim?: boolean;
-    previous?: { invoiceId: string } | null;
+    previous?: { invoiceId: string; outcome?: string } | null;
     sendError?: Error;
     sender?: boolean;
     /** The mail's language by the document's order (d5c6befd); left out = no language service, as before. */
@@ -271,9 +271,50 @@ describe("BillingDocumentEmailService", () => {
   });
 
   it("answers a repeated requestId with the document, without sending again", async () => {
-    const { service, calls } = setup({ previous: { invoiceId: "doc-1" } });
+    const { service, calls } = setup({
+      previous: { invoiceId: "doc-1", outcome: "SENT" },
+    });
     await service.send("doc-1", input(), USER);
     assert.deepEqual([calls.claim, calls.sent.length], [0, 0]);
+  });
+
+  /*
+    A FAILED SEND IS KNOWN NOT TO HAVE GONE (card 67fea282): the same request sends again. WHAT TURNS RED: a second press after a failure
+    that answers as if the letter went, or a replay that sends although the letter may have gone since (another send, or one unanswered).
+  */
+  it("sends again when the same request failed, whatever mode the stale page names", async () => {
+    const { service, calls } = setup({
+      previous: { invoiceId: "doc-1", outcome: "FAILED" },
+      row: row({ emailStatus: "FAILED" }),
+    });
+    await service.send("doc-1", input(), USER);
+    assert.equal(calls.sent.length, 1);
+    assert.deepEqual(
+      [calls.finished[0]!.mode, calls.finished[0]!.outcome],
+      ["RETRY", "SENT"],
+    );
+  });
+
+  it("does not send a failed request again once the letter went out, is going, or may have gone", async () => {
+    for (const overrides of [
+      { emailStatus: "SENT" },
+      { emailStatus: "SENDING" },
+      {
+        emailStatus: "FAILED",
+        mailDeliveries: [{ outcome: "INDETERMINATE" }],
+      },
+    ]) {
+      const { service, calls } = setup({
+        previous: { invoiceId: "doc-1", outcome: "FAILED" },
+        row: row(overrides as never),
+      });
+      await service.send("doc-1", input(), USER).catch(() => undefined);
+      assert.deepEqual(
+        [calls.claim, calls.sent.length],
+        [0, 0],
+        JSON.stringify(overrides),
+      );
+    }
   });
 
   it("refuses a requestId that belongs to another document", async () => {

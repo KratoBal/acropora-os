@@ -48,6 +48,9 @@ import {
   type WebshopProformaAdvance,
   type WebshopProformaSummary,
   WEBSHOP_INVOICE_BUYER_MISMATCH_PREFIX,
+  billingEmailModeFor,
+  type BillingEmailMode,
+  type BillingEmailStatus,
 } from "@acropora/types";
 import Link from "next/link";
 import {
@@ -56,6 +59,7 @@ import {
   useEffect,
   useState,
   type ReactNode,
+  useRef,
 } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import {
@@ -560,15 +564,18 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     setNow(Date.now());
   };
   const sendProforma = async (
-    confirmation?: BillingIssueConfirmation,
-    advance?: ProformaAdvanceSend,
+    confirmation: BillingIssueConfirmation | undefined,
+    advance: ProformaAdvanceSend | undefined,
+    press: ProformaPress,
   ) => {
     setOrder(
-      await (confirmation
-        ? advance
-          ? webshopOrdersApi.sendProforma(token, id, confirmation, advance)
-          : webshopOrdersApi.sendProforma(token, id, confirmation)
-        : webshopOrdersApi.sendProforma(token, id)),
+      await webshopOrdersApi.sendProforma(
+        token,
+        id,
+        confirmation,
+        advance,
+        press,
+      ),
     );
     setNow(Date.now());
   };
@@ -1327,6 +1334,8 @@ function TransferSwitchSection({
   );
 }
 
+type ProformaPress = { requestId: string; mode: BillingEmailMode };
+
 function ProformaSection({
   order,
   now,
@@ -1346,8 +1355,9 @@ function ProformaSection({
   /** Az „Utalás beérkezett” joga (a rendelés kezelése és a kiállítás joga). */
   canRecord: boolean;
   onSend: (
-    confirmation?: BillingIssueConfirmation,
-    advance?: ProformaAdvanceSend,
+    confirmation: BillingIssueConfirmation | undefined,
+    advance: ProformaAdvanceSend | undefined,
+    press: ProformaPress,
   ) => Promise<void>;
   /** The first send's confirmation window (card 7ba97e0d follow-up), for the whole order or an advance (d31a66a3, 2a). */
   onSummary: (
@@ -1390,9 +1400,28 @@ function ProformaSection({
       setBusy(false);
     }
   };
+  /*
+    ONE PRESS, ONE KEY (card 67fea282): the key stays until the send is answered with success, so the press after a lost answer is the
+    same request and the server sends once. The mode is what this card shows; when it changes (the order was read again), the next press
+    is a new send, not a repeat.
+  */
+  const pressed = useRef<(ProformaPress & { orderId: string }) | null>(null);
   const send = async (confirmation?: BillingIssueConfirmation) => {
     setBusy(true);
     setError(null);
+    const mode = issued
+      ? (billingEmailModeFor(
+          "ISSUED",
+          proforma.emailStatus as BillingEmailStatus | null,
+        ) ?? "RESEND")
+      : "SEND";
+    if (pressed.current?.mode !== mode || pressed.current.orderId !== order.id)
+      pressed.current = {
+        orderId: order.id,
+        mode,
+        requestId: crypto.randomUUID(),
+      };
+    const { requestId } = pressed.current;
     try {
       // every first send carries the amount its window showed, and the advance it was opened with (barracuda on #2837)
       await onSend(
@@ -1403,7 +1432,9 @@ function ProformaSection({
               grossAmount: summary.grossAmount,
             }
           : undefined,
+        { requestId, mode },
       );
+      pressed.current = null;
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "A művelet nem sikerült.",
@@ -2908,8 +2939,9 @@ function OrderBody({
   canSendProforma: boolean;
   canRecordTransfer: boolean;
   onSendProforma: (
-    confirmation?: BillingIssueConfirmation,
-    advance?: ProformaAdvanceSend,
+    confirmation: BillingIssueConfirmation | undefined,
+    advance: ProformaAdvanceSend | undefined,
+    press: ProformaPress,
   ) => Promise<void>;
   /** Átállítás előre utalásra (kártya d31a66a3). */
   onSwitchToTransfer: () => Promise<void>;

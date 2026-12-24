@@ -11,6 +11,7 @@ import {
   WEBSHOP_ORDER_STATUSES,
   billingEmailModeFor,
   type AuthenticatedUser,
+  type BillingEmailMode,
   type BillingEmailStatus,
   type BillingDocumentDetail,
   type BillingIssueConfirmation,
@@ -108,6 +109,12 @@ function requireTransferGross(
     );
 }
 
+/** Which send of the proforma the page means (card 67fea282). */
+export interface ProformaPress {
+  requestId?: string;
+  mode?: BillingEmailMode;
+}
+
 /**
  * A WEBSHOP RENDELÉS SZÁMLÁJA (Rendelések, 4. PR). A rendelésből vázlat
  * készül a számlázásban (`WEBSHOP_ORDER` forrás, rendelésenként egy, fix
@@ -162,6 +169,8 @@ export class WebshopOrderInvoiceService {
     advance?: WebshopProformaAdvance,
     /** The amount the window showed: every first send carries it, and the issue checks it (barracuda on #2837). */
     shownGross?: string,
+    /** The page's key and mode of this press (card 67fea282); an older page names neither. */
+    press?: ProformaPress,
   ): Promise<WebshopOrderDetail> {
     return this.serial(orderId, () =>
       this.sendProformaNow(
@@ -171,6 +180,7 @@ export class WebshopOrderInvoiceService {
         confirmation,
         advance,
         shownGross,
+        press,
       ),
     );
   }
@@ -321,6 +331,7 @@ export class WebshopOrderInvoiceService {
     confirmation?: BillingIssueConfirmation,
     advance?: WebshopProformaAdvance,
     shownGross?: string,
+    press?: ProformaPress,
   ): Promise<WebshopOrderDetail> {
     const prepared = await this.prepareProforma(orderId, user, now, advance);
     const { order } = prepared;
@@ -375,11 +386,12 @@ export class WebshopOrderInvoiceService {
     const letter = await this.emailDrafts.templateDraft(
       orderLanguageOf(order.metadata),
     );
+    // the sending service drops a repeated key, and refuses a named mode the document is past (a first send after one went out)
     await this.email.send(
       proforma.id,
       {
-        requestId: randomUUID(),
-        mode,
+        requestId: press?.requestId ?? randomUUID(),
+        mode: press?.mode ?? mode,
         to: [order.email!.trim()],
         cc: [],
         bcc: [],
