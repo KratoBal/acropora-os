@@ -223,6 +223,10 @@ export function loyaltySentence(loyalty: PosSaleLoyalty): string {
 const STOCK_UNKNOWN =
   "Azt, hogy közben negatívba fordult-e valamelyik készlet, ismételt kérésnél a rendszer nem jelzi: nézd meg a termékek készletét.";
 
+/** What is locked looks locked. The fieldsets have no box of their own (`contents`), so the fields and the buttons fade. */
+const FADED_WHEN_LOCKED =
+  "[&:disabled_:is(button,input,textarea)]:cursor-not-allowed [&:disabled_:is(button,input,textarea)]:opacity-50";
+
 /** One request to record what is in the cart, with its key: sent again as it is, the server gives back what it has already recorded. */
 type TillRequest =
   | { kind: "SALE"; input: CreatePosSaleInput }
@@ -354,6 +358,8 @@ export function PilotPosTerminalPage() {
   const [manualTried, setManualTried] = useState(false);
   const cartListRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  /** The text whose search has come back: anything else in the field (a scan just before the payment) is still to be looked up. */
+  const searchedTerm = useRef("");
 
   const loadRecentSales = useCallback(() => {
     // Gate on the permission, not on having a client-readable token: in
@@ -422,11 +428,16 @@ export function PilotPosTerminalPage() {
       setSearchResults([]);
       return;
     }
+    // a scan must not write into what was sent: it waits in the field, and is looked up when the lock is off
+    if (locked) return;
+    let stopped = false;
     const debouncer = createDebouncer((value: string) => {
       setSearching(true);
       void posApi
         .searchProducts(token, value)
         .then((results) => {
+          if (stopped) return;
+          searchedTerm.current = value;
           // A PÉNZTÁRI OLVASÓ (QR-lap, Balázs 2026-12-12): ha a beírt (vagy a magyar kiosztásból visszafordított) szöveg PONTOSAN egy cikkszám, a szerver ezt az egy találatot `exactSku`-nak jelöli: a csippantás
           // egy sor a kosárban, nem kell keresni és kattintani. Minden más találat a listában marad, a kosárba tétel az eladó kattintása.
           if (results.length === 1 && results[0]!.exactSku) {
@@ -437,22 +448,25 @@ export function PilotPosTerminalPage() {
           }
           setSearchResults(results);
         })
-        .catch(() => setSearchResults([]))
+        .catch(() => {
+          if (!stopped) setSearchResults([]);
+        })
         .finally(() => setSearching(false));
     }, 300);
     debouncer.schedule(searchTerm);
-    return () => debouncer.cancel();
-  }, [canView, searchTerm, token]);
+    return () => {
+      stopped = true;
+      debouncer.cancel();
+    };
+  }, [canView, locked, searchTerm, token]);
 
   useEffect(() => {
     if (!lastAdded) return;
     const list = cartListRef.current;
     const row = list
-      ? Array.from(list.children).find(
-          (child): child is HTMLElement =>
-            child instanceof HTMLElement &&
-            child.dataset.variantId === lastAdded.variantId,
-        )
+      ? Array.from(
+          list.querySelectorAll<HTMLElement>("[data-variant-id]"),
+        ).find((line) => line.dataset.variantId === lastAdded.variantId)
       : undefined;
     if (list && row) scrollRowIntoContainer(list, row);
     const timer = setTimeout(() => setLastAdded(null), CART_ADD_HIGHLIGHT_MS);
@@ -652,11 +666,13 @@ export function PilotPosTerminalPage() {
     const repeated = request === unanswered;
     setCheckingOut(true);
     setError(null);
+    // "Eladás rögzítve" of the customer before must not stand over a request nobody has answered
+    setLastResult(null);
+    setLastInternalUse(null);
     const recorded =
       request.kind === "SALE"
         ? posApi.createSale(token, request.input).then((result) => {
             setLastResult(result);
-            setLastInternalUse(null);
             setCustomer(null);
             resetRedemption();
             setCustomerNumber("");
@@ -664,7 +680,6 @@ export function PilotPosTerminalPage() {
           })
         : posApi.createInternalUse(token, request.input).then((result) => {
             setLastInternalUse(result);
-            setLastResult(null);
             setInternalNote("");
             setPaymentMethod("CASH");
           });
@@ -675,7 +690,8 @@ export function PilotPosTerminalPage() {
         setLastAdded(null);
         setCart([]);
         setDiscountPercent(0);
-        setSearchTerm("");
+        // a scan that was not looked up yet is no part of what was recorded: it stays, and opens the next cart
+        setSearchTerm((term) => (term === searchedTerm.current ? "" : term));
         setSearchResults([]);
         loadRecentSales();
       })
@@ -936,7 +952,10 @@ export function PilotPosTerminalPage() {
         className={`grid flex-1 grid-cols-1 items-start gap-6 ${PAGE_GUTTER_X} pb-8 lg:grid-cols-[minmax(0,1fr)_424px]`}
       >
         <div className="flex min-w-0 flex-col gap-5">
-          <fieldset disabled={locked} className="contents">
+          <fieldset
+            disabled={locked}
+            className={`contents ${FADED_WHEN_LOCKED}`}
+          >
             <PilotCard className="px-5 py-6">
               <div className="mb-3 flex items-center justify-between gap-3">
                 <h2 className="text-sm font-semibold text-pilot-grey-900">
@@ -1274,7 +1293,10 @@ export function PilotPosTerminalPage() {
                   </p>
                 </div>
               ) : (
-                <fieldset disabled={locked} className="min-w-0 space-y-2">
+                <fieldset
+                  disabled={locked}
+                  className={`min-w-0 space-y-2 ${FADED_WHEN_LOCKED}`}
+                >
                   {cart.map((line) => {
                     const justAdded = lastAdded?.variantId === line.variantId;
                     return (
@@ -1381,7 +1403,10 @@ export function PilotPosTerminalPage() {
                   </div>
                 </>
               ) : (
-                <fieldset disabled={locked} className="contents">
+                <fieldset
+                  disabled={locked}
+                  className={`contents ${FADED_WHEN_LOCKED}`}
+                >
                   {loyaltyCard ? (
                     <div
                       data-testid="pos-customer"

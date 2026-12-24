@@ -1077,6 +1077,31 @@ describe("PilotPosTerminalPage", () => {
    * kerülne, vagy a lista nem kapna saját görgetést, vagy a kártya nem
    * lenne a látótér magasságára korlátozva.
    */
+  it("a hozzáadott sorra a lista odagörget", async () => {
+    api.searchProducts.mockResolvedValue([searchResult]);
+    // nothing is laid out here: the row stands 400 px below the top of a 300 px high list
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.dataset.variantId
+          ? new DOMRect(0, 500, 300, 120)
+          : new DOMRect(0, 100, 300, 300);
+      });
+    try {
+      render(createElement(PilotPosTerminalPage));
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "Termék keresése" }),
+        { target: { value: "reef" } },
+      );
+      fireEvent.click(await screen.findByText("Red Sea ReefMat 500"));
+      await waitFor(() =>
+        expect(screen.getByTestId("pos-cart-lines").scrollTop).toBe(220),
+      );
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
   it("a tétel-lista külön görget, az összesítő és a Fizetés gomb a listán kívül, fix helyen áll", async () => {
     api.searchProducts.mockResolvedValue([searchResult]);
 
@@ -1793,6 +1818,90 @@ describe("PilotPosTerminalPage: a lost answer", () => {
     await screen.findByText("Eladás rögzítve: POS-0001");
     expect(search()).toBeEnabled();
     expect(screen.queryByText(/negatívba fordult-e/)).toBeNull();
+  });
+
+  describe("a scan that is still being looked up when the payment is pressed", () => {
+    const scanned = {
+      ...searchResult,
+      productId: "product-2",
+      variantId: "variant-2",
+      sku: "SCAN-2",
+      productName: "Beolvasott termék",
+      exactSku: true,
+    };
+    /** The cart has one item, a second one is scanned, and the payment is pressed before (`typed`) or while (`asked`) it is searched. */
+    async function scanAndPay(when: "typed" | "asked") {
+      await withCart();
+      let found: (results: unknown[]) => void = () => undefined;
+      api.searchProducts.mockReset();
+      api.searchProducts.mockReturnValueOnce(
+        new Promise((resolve) => {
+          found = resolve;
+        }),
+      );
+      api.searchProducts.mockResolvedValue([scanned]);
+      fireEvent.change(search(), { target: { value: "SCAN-2" } });
+      if (when === "asked")
+        await waitFor(() =>
+          expect(api.searchProducts).toHaveBeenCalledTimes(1),
+        );
+      fireEvent.click(screen.getByRole("button", { name: /^Fizetés/ }));
+      const late = () =>
+        act(async () => {
+          found([scanned]);
+          await new Promise((resolve) => setTimeout(resolve, 400));
+        });
+      return late;
+    }
+
+    it.each(["typed", "asked"] as const)(
+      "%s: the locked cart and its total stay as they were sent, and the item comes in when the lock is off",
+      async (when) => {
+        fetched
+          .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+          .mockResolvedValueOnce(answer(409, { message: "Nem adható el." }));
+        const late = await scanAndPay(when);
+        const again = await screen.findByRole("button", {
+          name: /^Újrapróbálás · /,
+        });
+        const label = again.textContent;
+        await late();
+        expect(again.textContent).toBe(label);
+        expect(screen.queryByText("Beolvasott termék")).toBeNull();
+        expect(search()).toHaveValue("SCAN-2");
+        fireEvent.click(again);
+        await screen.findByText("Nem adható el.");
+        expect(await screen.findByText("Beolvasott termék")).toBeVisible();
+        expect(search()).toHaveValue("");
+        expect(bodies()[1]).toEqual(bodies()[0]);
+      },
+    );
+
+    it.each(["typed", "asked"] as const)(
+      "%s: after a recorded sale the item opens the next cart instead of getting lost",
+      async (when) => {
+        fetched.mockResolvedValueOnce(answer(201, saleResult()));
+        const late = await scanAndPay(when);
+        await screen.findByText("Eladás rögzítve: POS-0001");
+        await late();
+        expect(await screen.findByText("Beolvasott termék")).toBeVisible();
+        expect(screen.queryByText(searchResult.productName)).toBeNull();
+      },
+    );
+  });
+
+  it("the message of the sale before is gone while a new one is on its way", async () => {
+    fetched
+      .mockResolvedValueOnce(answer(201, saleResult()))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await withCart();
+    fireEvent.click(screen.getByRole("button", { name: /^Fizetés/ }));
+    await screen.findByText("Eladás rögzítve: POS-0001");
+    fireEvent.change(search(), { target: { value: "reef" } });
+    fireEvent.click(await screen.findByText(searchResult.productName));
+    fireEvent.click(screen.getByRole("button", { name: /^Fizetés/ }));
+    await screen.findByText("Nem tudni, hogy az eladás rögzült-e");
+    expect(screen.queryByText("Eladás rögzítve: POS-0001")).toBeNull();
   });
 
   it.each([400, 409])(
