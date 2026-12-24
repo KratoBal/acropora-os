@@ -36,6 +36,9 @@ function listQueryString(query: PosSaleListQuery): string {
   return params.toString();
 }
 
+/** The payment waits for this answer. The server waits 3 seconds for the shop, so a longer silence is a broken connection. */
+export const POS_CUSTOMER_LOOKUP_TIMEOUT_MS = 8_000;
+
 export const posApi = {
   searchProducts(token: string, q: string) {
     const params = new URLSearchParams();
@@ -51,6 +54,7 @@ export const posApi = {
     return apiRequest<PosCustomerLookup>(
       `/pos/customers/lookup?${params.toString()}`,
       token,
+      { signal: AbortSignal.timeout(POS_CUSTOMER_LOOKUP_TIMEOUT_MS) },
     );
   },
   createSale(token: string, input: CreatePosSaleInput) {
