@@ -45,6 +45,8 @@ export interface WebshopMailLine {
   readonly title: string;
   readonly quantity: number;
   readonly total: number;
+  /** The line's price before a coupon; the shop sends it only when a coupon changed it. */
+  readonly original_total?: number;
 }
 
 /** commerce `LoadedOrder`, without what the mail does not show. */
@@ -54,9 +56,17 @@ export interface WebshopMailOrder {
   readonly shipping: readonly {
     readonly name: string;
     readonly amount: number;
+    readonly original_amount?: number;
   }[];
   readonly total: number;
   readonly payment: WebshopPaymentRole | null;
+  /*
+    What stands between the lines and the total, each sent only when there is one: a coupon's gross discount, what a gift
+    card paid, what points paid. OPTIONAL (`facts_version` stays 1): a shop that does not send them gets the lines as before.
+  */
+  readonly discount?: number;
+  readonly gift_card?: number;
+  readonly points_credit?: number;
 }
 
 /** commerce `MailOrder`: the pickup half of a mixed cart is `pickup: true`. */
@@ -756,6 +766,9 @@ export interface WebshopMailText {
   readonly toPay: string;
   readonly payment: string;
   readonly shipping: string;
+  readonly discount: string;
+  readonly giftCard: string;
+  readonly points: string;
   readonly paymentLabel: Record<WebshopPaymentRole, string>;
   /** The card sentence names the amount held on the card (card cdb171a9: Balázs 2026-12-17, the hold mail); the others are fixed texts. */
   readonly paymentSentence: Record<
@@ -818,6 +831,9 @@ const HU_TEXT: WebshopMailText = {
   toPay: "Fizetendő",
   payment: "Fizetés",
   shipping: "Szállítás",
+  discount: "Kedvezmény",
+  giftCard: "Ajándékkártya",
+  points: "Hűségpont",
   paymentLabel: {
     ONLINE_CARD: "Bankkártya",
     COD: "Utánvét",
@@ -904,6 +920,9 @@ const EN_TEXT: WebshopMailText = {
   toPay: "To pay",
   payment: "Payment",
   shipping: "Shipping",
+  discount: "Discount",
+  giftCard: "Gift card",
+  points: "Loyalty points",
   paymentLabel: {
     ONLINE_CARD: "Card payment",
     COD: "Cash on delivery",
@@ -991,14 +1010,29 @@ export const webshopMailText = (
   locale: WebshopMailLocale | undefined,
 ): WebshopMailText => MAIL_TEXT[locale ?? "hu"];
 
-const priced = (order: WebshopMailOrder, t: WebshopMailText) => [
-  ...order.items.map(
-    (i) => `${i.title} × ${i.quantity}: ${mailForint(i.total)}`,
-  ),
-  ...order.shipping.map(
-    (m) => `${t.shipping}: ${m.name}, ${mailForint(m.amount)}`,
-  ),
-];
+/**
+ * The money lines of an order, adding up to its total. Found on the test shop (2026-12-25): a card-paid order's mail said
+ * "Fizetendő: 48 500 Ft" under an 87 000 Ft item with nothing between, and a coupon was nowhere. With a discount the lines
+ * stand at their price BEFORE it, so that it is not taken off twice.
+ */
+const priced = (order: WebshopMailOrder, t: WebshopMailText) => {
+  const before = !!order.discount;
+  const off = (label: string, amount: number | undefined) =>
+    amount ? [`${label}: -${mailForint(amount)}`] : [];
+  return [
+    ...order.items.map(
+      (i) =>
+        `${i.title} × ${i.quantity}: ${mailForint(before ? (i.original_total ?? i.total) : i.total)}`,
+    ),
+    ...order.shipping.map(
+      (m) =>
+        `${t.shipping}: ${m.name}, ${mailForint(before ? (m.original_amount ?? m.amount) : m.amount)}`,
+    ),
+    ...off(t.discount, order.discount),
+    ...off(t.giftCard, order.gift_card),
+    ...off(t.points, order.points_credit),
+  ];
+};
 
 const paymentSentence = (
   role: WebshopPaymentRole | null,
@@ -1155,6 +1189,10 @@ function templateContent(
           ...priced(o, t),
           `${t.toPay}: ${mailForint(o.total)}`,
           ...(o.payment ? [`${t.payment}: ${t.paymentLabel[o.payment]}`] : []),
+          // a gift card paid everything: nothing is left to collect, and the card is the way it was paid
+          ...(!o.payment && o.gift_card && o.total === 0
+            ? [`${t.payment}: ${t.giftCard}`]
+            : []),
         ],
         after:
           o.payment === "ONLINE_CARD" && index !== firstCard
@@ -2003,6 +2041,16 @@ function num(v: unknown, path: string): number {
     throw new FactsError(`${path}: szám kell`);
   return v;
 }
+/** An optional money fact, tolerant: a positive finite number is kept under its key, anything else is as if not sent. */
+function optionalAmount<K extends string>(
+  o: Raw,
+  key: K,
+): Partial<Record<K, number>> {
+  const v = o[key];
+  return typeof v === "number" && Number.isFinite(v) && v > 0
+    ? ({ [key]: v } as Partial<Record<K, number>>)
+    : {};
+}
 function id(v: unknown, path: string): number | string {
   return typeof v === "number" ? num(v, path) : str(v, path);
 }
@@ -2064,6 +2112,7 @@ function order(v: unknown, path: string): WebshopMailOrder {
         title: str(i.title, `${p}.title`),
         quantity: num(i.quantity, `${p}.quantity`),
         total: num(i.total, `${p}.total`),
+        ...optionalAmount(i, "original_total"),
       };
     }),
     shipping: list(o.shipping, `${path}.shipping`, (x, p) => {
@@ -2071,10 +2120,14 @@ function order(v: unknown, path: string): WebshopMailOrder {
       return {
         name: str(m.name, `${p}.name`),
         amount: num(m.amount, `${p}.amount`),
+        ...optionalAmount(m, "original_amount"),
       };
     }),
     total: num(o.total, `${path}.total`),
     payment: role(o.payment, `${path}.payment`),
+    ...optionalAmount(o, "discount"),
+    ...optionalAmount(o, "gift_card"),
+    ...optionalAmount(o, "points_credit"),
   };
 }
 
