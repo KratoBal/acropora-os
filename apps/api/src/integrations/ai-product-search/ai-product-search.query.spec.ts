@@ -87,7 +87,16 @@ describe("questionPieces", () => {
         [[typed, without]],
         typed,
       );
-    for (const whole of ["Reef", "Kit", "só", "ból", "Trace"])
+    for (const whole of [
+      "Reef",
+      "Kit",
+      "só",
+      "ból",
+      "Trace",
+      "Amtra",
+      "Agent",
+      "kimért",
+    ])
       assert.deepEqual(questionPieces(whole)[0]?.texts, [whole], whole);
   });
 
@@ -365,12 +374,11 @@ describe("a size is one piece", () => {
       "Hány forint egy lehabzó 200 literhez?",
       "Hány forint egy lehabzó, ami 200 literhez kell?",
       "Hány literes lehabzó kell 200 literhez?",
-      "Mennyi a szűrő 200 literhez?",
       "Mit adjak a halaknak 200 literbe?",
       "Mennyibe kerül egy lehabzó 200 literhez?",
       "Mennyi a 200 literes hordó?",
-      "Mennyi pénz kell egy szűrőhöz 200 literre?",
-      "Mekkora szűrőt adjak 200 literhez?",
+      "Mennyi pénz kell egy lehabzóhoz 200 literre?",
+      "Mekkora lehabzót adjak 200 literhez?",
     ])
       assert.ok(joined(kept).includes("200"), kept);
     assert.ok(
@@ -417,11 +425,70 @@ describe("a size is one piece", () => {
       );
     }
     // the other devices do not say their litres, and a skimmer's part is no skimmer
-    for (const query of [
-      "Hány fűtő kell 200 literhez?",
-      "Hány lehabzópohár kell 200 literhez?",
+    for (const [device, asked] of [
+      ["fűtő", "fűtőt"],
+      ["hűtő", "akváriumhűtőt"],
+      ["szivattyú", "szivattyút"],
+      ["pumpa", "pumpát"],
+      ["szűrő", "szűrőt"],
+      ["lámpa", "UV lámpát"],
+      ["világítás", "világítást"],
+      ["áramoltató", "áramoltatót"],
+      ["sterilizáló", "sterilizálót"],
+      ["lehabzópohár", "lehabzópoharat"],
     ])
-      assert.ok(!joined(piecesFirst(query)).includes("200"), query);
+      for (const query of [
+        `Hány ${device} kell 200 literhez?`,
+        ...(device === "lehabzópohár"
+          ? []
+          : [
+              `Mekkora ${device} kell 1 200 literhez?`,
+              `Milyen ${device} kell 200 l-re?`,
+              `Milyen ${asked} ajánlasz 200 literhez?`,
+              `Hány wattos ${device} kell 200 literhez?`,
+              `Van ${device} 200 literhez?`,
+              `Mennyibe kerül egy ${device} 200 literre?`,
+            ]),
+      ]) {
+        const first = joined(piecesFirst(query));
+        assert.ok(first && !/\d|watt/.test(first), `${query} ${first}`);
+      }
+    // what goes into a device is chosen as before, and so is a size that is not of the water
+    for (const query of [
+      "Milyen szűrőanyag kell 200 literhez?",
+      "Milyen fűtő van 200 wattos?",
+    ])
+      assert.ok(joined(piecesFirst(query)).includes("200"), query);
+  });
+
+  it("the price beside the amount does not bring the litres back", () => {
+    for (const query of [
+      "Mennyi Reef Salt kell 200 literhez és mennyi az ára?",
+      "Mennyi Reef Salt kell 200 literre és mennyibe kerül?",
+    ])
+      assert.deepEqual(
+        piecesFirst(query).map(({ beginnings }) => beginnings),
+        ["Reef:*", "Salt:*"],
+        query,
+      );
+  });
+
+  it('"adj" asks as a verb, and names a pump otherwise', () => {
+    for (const query of [
+      "Van Newa ADJ?",
+      "van newa adj?",
+      "Mennyi az ADJ 1900?",
+    ])
+      assert.ok(
+        piecesFirst(query).some(({ beginnings }) => /^adj:/i.test(beginnings)),
+        query,
+      );
+    for (const query of ["Adj egy AMIN-t!", "Szia! adj még AMIN-t"])
+      assert.deepEqual(
+        piecesFirst(query).map(({ beginnings }) => beginnings),
+        ["AMIN:*"],
+        query,
+      );
   });
 
   it("beside a service alone it names no product", () => {
