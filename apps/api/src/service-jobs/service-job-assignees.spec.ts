@@ -46,6 +46,9 @@ function detailRow(assignees: Assignee[] = []) {
   };
 }
 
+/** A ticket opens only on a site. */
+const HELY = { customerId: "cust-1", departmentId: "dep-1" };
+
 /**
  * A NAPLO, AMIT A SZELETEK OLVASNAK: mit kapott a taroló, es mi ment ertesitesbe.
  *
@@ -67,6 +70,7 @@ function setup(
 
   const repository = {
     lastNumberOfYear: async () => null,
+    departmentBelongsToCustomer: async () => true,
     assignableUserIds: async (ids: readonly string[]) => new Set(ids),
     currentAssigneeIds: async () => new Set<string>(),
     create: async (input: Record<string, unknown>) => {
@@ -125,7 +129,11 @@ describe("a hibajegy delegálása felvitelkor", () => {
     const world = setup();
 
     await world.service.create(
-      { title: "Nem indul a szivattyú", assigneeIds: ["user-2", "user-3"] },
+      {
+        ...HELY,
+        title: "Nem indul a szivattyú",
+        assigneeIds: ["user-2", "user-3"],
+      },
       "user-1",
     );
 
@@ -139,7 +147,10 @@ describe("a hibajegy delegálása felvitelkor", () => {
   it("delegált nélkül is létrejön a jegy, üres listával", async () => {
     const world = setup();
 
-    await world.service.create({ title: "Nem indul a szivattyú" }, "user-1");
+    await world.service.create(
+      { ...HELY, title: "Nem indul a szivattyú" },
+      "user-1",
+    );
 
     assert.deepEqual(world.created[0]?.assigneeIds, []);
     assert.equal(world.notified.length, 0);
@@ -150,6 +161,7 @@ describe("a hibajegy delegálása felvitelkor", () => {
 
     await world.service.create(
       {
+        ...HELY,
         title: "Nem indul a szivattyú",
         assigneeIds: [" user-2 ", "user-2", "", "  ", "user-3"],
       },
@@ -171,7 +183,11 @@ describe("a hibajegy delegálása felvitelkor", () => {
     await assert.rejects(
       () =>
         world.service.create(
-          { title: "Nem indul a szivattyú", assigneeIds: ["user-2", "user-9"] },
+          {
+            ...HELY,
+            title: "Nem indul a szivattyú",
+            assigneeIds: ["user-2", "user-9"],
+          },
           "user-1",
         ),
       BadRequestException,
@@ -184,7 +200,11 @@ describe("a hibajegy delegálása felvitelkor", () => {
     const world = setup();
 
     await world.service.create(
-      { title: "Nem indul a szivattyú", assigneeIds: ["user-2", "user-3"] },
+      {
+        ...HELY,
+        title: "Nem indul a szivattyú",
+        assigneeIds: ["user-2", "user-3"],
+      },
       "user-1",
     );
 
@@ -207,6 +227,7 @@ describe("a karbantartási lap delegáltjának értesítése viszi a lap fajtáj
     const world = setup();
     await world.service.create(
       {
+        ...HELY,
         title: "Havi karbantartás",
         kind: "MAINTENANCE",
         assigneeIds: ["user-2"],
@@ -234,7 +255,7 @@ describe("a karbantartási lap delegáltjának értesítése viszi a lap fajtáj
   it("a hibajegyé nem kap fajtát", async () => {
     const world = setup();
     await world.service.create(
-      { title: "Nem indul", assigneeIds: ["user-2"] },
+      { ...HELY, title: "Nem indul", assigneeIds: ["user-2"] },
       "user-1",
     );
     assert.equal("kind" in (world.notified[0] ?? {}), false);
@@ -367,7 +388,7 @@ describe("a hibajegy delegálása a felvitel után", () => {
     await assert.rejects(
       () =>
         world.service.create(
-          { title: "Nem indul a szivattyú", assigneeIds: ["bot-1"] },
+          { ...HELY, title: "Nem indul a szivattyú", assigneeIds: ["bot-1"] },
           "user-1",
         ),
       BadRequestException,
@@ -498,6 +519,7 @@ describe("a kiosztó nem kap értesítést a saját tettéről", () => {
 
     await world.service.create(
       {
+        ...HELY,
         title: "Nem indul a szivattyú",
         assigneeIds: ["user-1", "user-2", "user-3"],
       },
@@ -561,7 +583,7 @@ describe("a kiosztó nem kap értesítést a saját tettéről", () => {
     const world = setup();
 
     await world.service.create(
-      { title: "Nem indul a szivattyú", assigneeIds: ["user-1"] },
+      { ...HELY, title: "Nem indul a szivattyú", assigneeIds: ["user-1"] },
       "user-1",
     );
 

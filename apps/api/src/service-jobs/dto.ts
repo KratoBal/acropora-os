@@ -157,9 +157,6 @@ export class CreateServiceJobDto {
    * lefutott, es csak a valasz veszett el -- kulcs nelkul az ujrakuldes MASODIK
    * jegyet nyitna ugyanarrol a hibarol.
    *
-   * ELHAGYHATO: a webes urlap nem kuld kulcsot, es terero mellett a felvitel
-   * nem is all sorba, tehat nincs mit ujrakuldeni.
-   *
    * ES MIERT NEM ELEG A DTO: a mezo ONMAGABAN csak atengedne a kerest. A
    * vedelmet a `ServiceJob.clientOperationId` EGYEDI oszlopa adja, plusz a
    * letrehozas ket aga (elozetes kereses, es a unique-utkozes elkapasa).

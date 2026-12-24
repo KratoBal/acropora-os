@@ -5,11 +5,15 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
 import { useRouter } from "next/navigation";
-import type { WorksheetDepartmentSummary } from "@acropora/types";
+import {
+  isRefusalStatus,
+  type WorksheetDepartmentSummary,
+} from "@acropora/types";
 import {
   PilotButton,
   PilotFormField,
@@ -20,7 +24,7 @@ import {
 
 import { eszkozAzonosito } from "@/lib/eszkoz-azonosito";
 import { helyszinFa } from "@/lib/helyszin-fa";
-import { partnerApi } from "@/lib/api";
+import { ApiError, partnerApi } from "@/lib/api";
 import { useAuth } from "./auth";
 import { FilePick } from "./file-pick";
 import { Message } from "./ticket-list";
@@ -80,6 +84,9 @@ export function NewTicket() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  // one form, one ticket: the server keeps the key only with a ticket it made, so a press after a lost answer finds that one
+  const operationId = useRef(crypto.randomUUID());
+  const [unresolved, setUnresolved] = useState(false);
   const customerId = user?.customerId ?? "";
   const locations = useMemo(
     () => orderedDepartments(departments),
@@ -125,14 +132,21 @@ export function NewTicket() {
     async (event: FormEvent) => {
       event.preventDefault();
       setError(null);
+      // the server opens no ticket without a department
+      if (!departmentId) {
+        setError("Válassza ki a helyszínt.");
+        return;
+      }
       setSubmitting(true);
       try {
         const created = await partnerApi.createTicket({
           title,
           description: description || undefined,
-          departmentId: departmentId || undefined,
+          departmentId,
           assetIds,
+          clientOperationId: operationId.current,
         });
+        setUnresolved(false);
         /*
           A FELTOLTES CSAK A LETREJOTT JEGYRE MEHET, tehat a sorrend kotott: a
           vegpont a jegy azonositojara ir (`POST service/jobs/:id/documents`),
@@ -165,10 +179,18 @@ export function NewTicket() {
         }
         router.replace(`/hibajegyek/${created.id}`);
       } catch (cause) {
-        setError(
+        const message =
           cause instanceof Error
             ? cause.message
-            : "A hibajegy nem nyitható meg.",
+            : "A hibajegy nem nyitható meg.";
+        const lost = !(
+          cause instanceof ApiError && isRefusalStatus(cause.status)
+        );
+        setUnresolved(lost);
+        setError(
+          lost
+            ? `Nem tudni, létrejött-e a hibajegy: ${message} Küldje be újra ugyanezzel a gombbal, második jegy nem nyílik. A mezők addig nem módosíthatók.`
+            : message,
         );
       } finally {
         setSubmitting(false);
@@ -221,39 +243,43 @@ export function NewTicket() {
           SORRENDJE es TARTALMA valtozatlan, csak a korettartas tunt el.
         */}
         <form className="flex flex-col gap-6" onSubmit={submit}>
-          <PilotFormField label="Mi a probléma?" required>
-            <PilotInput
-              value={title}
-              onChange={(value) => setTitle(value.slice(0, 300))}
-              placeholder="Például: A keringető szivattyú nem indul"
-            />
-          </PilotFormField>
-          <PilotFormField label="Részletes leírás">
-            <textarea
-              value={description}
-              onChange={(event) =>
-                setDescription(event.target.value.slice(0, 4000))
-              }
-              placeholder="Kérjük, írja le, mit tapasztalt."
-              rows={6}
-              className="w-full rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
-            />
-          </PilotFormField>
-          <PilotFormField label="Helyszín">
-            <PilotSelect
-              value={departmentId}
-              onChange={setDepartmentId}
-              disabled={loading}
-            >
-              <option value="">Nincs megadva</option>
-              {locations.map(({ item, depth }) => (
-                <option
-                  key={item.id}
-                  value={item.id}
-                >{`${"— ".repeat(depth)}${item.name} (${item.code})`}</option>
-              ))}
-            </PilotSelect>
-            {/*
+          <fieldset
+            disabled={unresolved || createdId !== null}
+            className="contents"
+          >
+            <PilotFormField label="Mi a probléma?" required>
+              <PilotInput
+                value={title}
+                onChange={(value) => setTitle(value.slice(0, 300))}
+                placeholder="Például: A keringető szivattyú nem indul"
+              />
+            </PilotFormField>
+            <PilotFormField label="Részletes leírás">
+              <textarea
+                value={description}
+                onChange={(event) =>
+                  setDescription(event.target.value.slice(0, 4000))
+                }
+                placeholder="Kérjük, írja le, mit tapasztalt."
+                rows={6}
+                className="w-full rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+              />
+            </PilotFormField>
+            <PilotFormField label="Helyszín" required>
+              <PilotSelect
+                value={departmentId}
+                onChange={setDepartmentId}
+                disabled={loading}
+              >
+                <option value="">Válasszon helyszínt</option>
+                {locations.map(({ item, depth }) => (
+                  <option
+                    key={item.id}
+                    value={item.id}
+                  >{`${"— ".repeat(depth)}${item.name} (${item.code})`}</option>
+                ))}
+              </PilotSelect>
+              {/*
               AZ URES VALASZTO MEGNEVEZI AZ OKOT, NEM CSAK URES.
 
               A lista a HOZZARENDELESI tablabol tolt, nem a vevo osszes
@@ -268,27 +294,23 @@ export function NewTicket() {
 
               A BETOLTES ALATT NEM SZOL: addig a lista joggal ures, es egy
               villano figyelmeztetes epp a hibas allapotot utanozna.
-
-              A SZOVEG MA IS IGAZ: helyszin nelkul ma MEG lehet jegyet nyitni, csak
-              eszkozt nem lehet valasztani. Ha a helyszin egyszer kotelezove valik
-              (15c9cd7a), ez a mondat BOVUL, nem cserelodik.
             */}
-            {!loading && locations.length === 0 ? (
-              <p className="text-xs leading-5 text-pilot-grey-400">
-                Önhöz még nincs helyszín rendelve. Amíg nincs, az eszközök
-                listája üres marad. A hozzárendelést az Acropora
-                ügyfélszolgálatán kérheti.
-              </p>
-            ) : null}
-          </PilotFormField>
+              {!loading && locations.length === 0 ? (
+                <p className="text-xs leading-5 text-pilot-grey-400">
+                  Önhöz még nincs helyszín rendelve, ezért hibajegyet még nem
+                  tud nyitni. A hozzárendelést az Acropora ügyfélszolgálatán
+                  kérheti.
+                </p>
+              ) : null}
+            </PilotFormField>
 
-          <PilotFormField label="Érintett eszközök">
-            <fieldset
-              disabled={!departmentId || submitting}
-              className="m-0 flex flex-col gap-2 border-0 p-0"
-            >
-              {!departmentId ? (
-                /*
+            <PilotFormField label="Érintett eszközök">
+              <fieldset
+                disabled={!departmentId || submitting}
+                className="m-0 flex flex-col gap-2 border-0 p-0"
+              >
+                {!departmentId ? (
+                  /*
                   KET ALLAPOT, KET MONDAT -- ES EDDIG EGY ALLT ITT.
 
                   Az "Előbb válasszon helyszínt" mondat annak szol, aki VALASZTHAT.
@@ -297,64 +319,64 @@ export function NewTicket() {
                   allapotot ugyanaz a felteteles ag hozta elo, tehat a mondat a
                   rosszabbik esetben felrevezetett.
                 */
-                <p className="text-sm text-pilot-grey-400">
-                  {locations.length === 0 && !loading
-                    ? "Ehhez a bejelentéshez nem tud eszközt kiválasztani, mert nincs Önhöz rendelt helyszín."
-                    : "Előbb válasszon helyszínt; ezután csak az ott található eszközök jelennek meg."}
-                </p>
-              ) : assets.length ? (
-                assets.map((asset) => (
-                  <label
-                    key={asset.id}
-                    className="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2 ring-1 ring-pilot-grey-200 hover:bg-pilot-grey-50"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={assetIds.includes(asset.id)}
-                      onChange={(event) =>
-                        setAssetIds((current) =>
-                          event.target.checked
-                            ? [...current, asset.id]
-                            : current.filter((id) => id !== asset.id),
-                        )
-                      }
-                      className="size-4 rounded accent-pilot-aqua-600"
-                    />
-                    <span className="text-sm text-pilot-grey-900">
-                      {asset.name}
-                    </span>
-                    <span className="ml-auto font-mono text-xs text-pilot-grey-400">
-                      {eszkozAzonosito(asset)}
-                    </span>
-                  </label>
-                ))
-              ) : (
-                <p className="text-sm text-pilot-grey-400">
-                  Ezen a helyszínen nincs megjeleníthető eszköz.
-                </p>
-              )}
-            </fieldset>
-          </PilotFormField>
+                  <p className="text-sm text-pilot-grey-400">
+                    {locations.length === 0 && !loading
+                      ? "Ehhez a bejelentéshez nem tud eszközt kiválasztani, mert nincs Önhöz rendelt helyszín."
+                      : "Előbb válasszon helyszínt; ezután csak az ott található eszközök jelennek meg."}
+                  </p>
+                ) : assets.length ? (
+                  assets.map((asset) => (
+                    <label
+                      key={asset.id}
+                      className="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2 ring-1 ring-pilot-grey-200 hover:bg-pilot-grey-50"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={assetIds.includes(asset.id)}
+                        onChange={(event) =>
+                          setAssetIds((current) =>
+                            event.target.checked
+                              ? [...current, asset.id]
+                              : current.filter((id) => id !== asset.id),
+                          )
+                        }
+                        className="size-4 rounded accent-pilot-aqua-600"
+                      />
+                      <span className="text-sm text-pilot-grey-900">
+                        {asset.name}
+                      </span>
+                      <span className="ml-auto font-mono text-xs text-pilot-grey-400">
+                        {eszkozAzonosito(asset)}
+                      </span>
+                    </label>
+                  ))
+                ) : (
+                  <p className="text-sm text-pilot-grey-400">
+                    Ezen a helyszínen nincs megjeleníthető eszköz.
+                  </p>
+                )}
+              </fieldset>
+            </PilotFormField>
 
-          <PilotFormField label="Fénykép, dokumentum">
-            {/*
+            <PilotFormField label="Fénykép, dokumentum">
+              {/*
               A HIBAT A KEPPEL EGYUTT JELENTI BE AZ EMBER. 2026-09-18-ig ez a mezo
               nem letezett: csatolni csak a MAR LETREJOTT jegy adatlapjan lehetett,
               tehat a bejelentonek ket lepesben kellett elmondania ugyanazt.
             */}
-            {/* saját gomb a natív fájlválasztó helyett (picasso P3), ugyanaz, mint az adatlapok feltöltőjén */}
-            <FilePick
-              multiple
-              accept={uploadAccept(["jpeg", "png", "pdf"])}
-              files={files}
-              onChange={setFiles}
-            />
-            <p className="text-xs text-pilot-grey-400">
-              Nem kötelező. A kép a bejelentés elküldése után kerül fel, és
-              utólag az adatlapon is pótolható.
-            </p>
-          </PilotFormField>
-
+              {/* saját gomb a natív fájlválasztó helyett (picasso P3), ugyanaz, mint az adatlapok feltöltőjén */}
+              <FilePick
+                multiple
+                accept={uploadAccept(["jpeg", "png", "pdf"])}
+                files={files}
+                onChange={setFiles}
+              />
+              <p className="text-xs text-pilot-grey-400">
+                Nem kötelező. A kép a bejelentés elküldése után kerül fel, és
+                utólag az adatlapon is pótolható.
+              </p>
+            </PilotFormField>
+          </fieldset>
           <div className="flex items-center gap-3 border-t border-pilot-grey-100 pt-4">
             <PilotButton
               variant="secondary"
@@ -363,7 +385,10 @@ export function NewTicket() {
             >
               Mégsem
             </PilotButton>
-            <PilotButton type="submit" disabled={submitting}>
+            <PilotButton
+              type="submit"
+              disabled={submitting || createdId !== null}
+            >
               {submitting ? "Hibajegy megnyitása…" : "Hibajegy megnyitása"}
             </PilotButton>
           </div>
