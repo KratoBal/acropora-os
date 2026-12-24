@@ -209,6 +209,8 @@ export interface BillingDocumentListItem {
   emailStatus: BillingEmailStatus | null;
   /** A legutóbbi sikeres kiküldés ideje (ISO; kártya ac1ac9b8); a külső soron és kiküldés nélkül hiányzik vagy `null`. */
   emailSentAt?: string | null;
+  /** The last send got no answer: `emailStatus` is FAILED, but the letter may have arrived. */
+  emailUnanswered?: true;
   /** A saját sztornó során az eredeti számla (`Invoice.id`): a sor annak a lapjára nyit. Máshol hiányzik. */
   stornoOf?: string | null;
   opens: BillingDocumentListTarget;
