@@ -59,17 +59,19 @@ const FOR_A_TANK =
  * - the water it goes into and the value to reach, ONLY in a question for an amount: "lehabzó 200 literhez" recommends, and its litres find the skimmers made for them.
  */
 const ASKED_UNIT =
-  /(?<!\p{L})(h[áa]ny|mennyi)\s+(?:kil[óo]\p{L}*|kg|deka\p{L}*|dkg|gramm\p{L}*|gr?|mg|(?:milli)?liter\p{L}*|m?l|csepp\p{L}*|kan[áa]l\p{L}*|kupak\p{L}*)(?:-\p{L}+)?(?![\p{L}\p{N}/])(?:\s+(?:akv[áa]rium|medenc[ée])(?:hoz|hez|ba|be|ra|re))?(?!\p{L})/giu;
+  /(?<!\p{L})(h[áa]ny|mennyi)\s+(?:kil[óo]\p{L}*|kg|deka\p{L}*|dkg|gramm\p{L}*|gr?|mg|(?:milli)?liter\p{L}*|m?l|csepp(?:et|nyi)?|kan[áa]l\p{L}*|kupak\p{L}*)(?:-\p{L}+)?(?![\p{L}\p{N}/])(?:\s+(?:akv[áa]rium|medenc[ée])(?:hoz|hez|ba|be|ra|re))?(?!\p{L})/giu;
+/** "Hány" and "mennyi" alone ask the price too ("Mennyi egy lehabzó 200 literhez?"): only with a unit after them, or with something needed or given later (barracuda on #3713). */
 const ASKS_AN_AMOUNT =
-  /(?<!\p{L})(?:h[áa]ny|mennyit?|adagol\p{L}*|adagj?a|adj(?:ak|am|unk|on))(?!\p{L})/iu;
-/** "Milyen lehabzót adjak 200 literhez?": which one, not how much. */
-const ASKS_WHICH = /(?<!\p{L})(?:milyen|melyik|aj[áa]nl|javas[ol])/iu;
+  /(?<!\p{L})(?:mennyit|adagol\p{L}*|adagj?a|adj(?:ak|am|unk|on)|(?:h[áa]ny|mennyi)(?:\s+(?:kil[óo]|kg|deka|dkg|gramm|gr?|mg|(?:milli)?liter|m?l|csepp|kan[áa]l|kupak)|(?=\s)[^]*(?<!\p{L})(?:kell|sz[üu]ks[ée]ges|tegyek|tegy[üu]nk|haszn[áa]ljak|oldjak|keverjek|el[ée]g)))(?!\p{L})/iu;
+/** "Milyen lehabzót adjak 200 literhez?": which one, what for, how big or for how much money, not how much of it. */
+const ASKS_WHICH =
+  /(?<!\p{L})(?:milyen|melyik|aj[áa]nl|javas[ol]|(?:mit|[áa]r(?:a|át|at|ban)|forint|ft|ker[üu]l)(?!\p{L})|h[áa]ny\s+(?:l\/h|literes|wattos)\s+(?!akv[áa]rium|medenc|v[íi]z)\p{L})/iu;
 const WATER = "(?:(?:tenger|csere|ozm[óo]zis)?v[íi]z|v[íi]zcser[ée])";
 const INTO = "(?:hoz|hez|ba|be|ra|re|ban|ben|nak|nek)";
 const FOR_THE_WATER = new RegExp(
   `(?<![\\p{L}\\p{N}.,])(?:(?:\\d[ .]\\d{3}|\\d+)(?:[.,]\\d+)?\\s*)?(?:(?:l|liter)-?${INTO}|literenk[ée]nt|(?:l|liter|literes)(?:-?es)?\\s+(?:(?:tengeri|s[óo]s|tiszta|friss)\\s+)?${WATER}${INTO})(?!\\p{L})` +
     `|(?<![\\p{L}\\p{N}.,])\\d+(?:[.,]\\d+)?\\s*(?:m?g\\/l(?:iter)?|ppt|ezrel[ée]k)(?:-?\\p{L}+)?(?!\\p{L})` +
-    `|(?<!\\p{L})(?:${WATER}${INTO}|c[ée]l(?:[ée]rt[ée]k\\p{L}*|om|hoz)?|tenni|ha|old(?:jak|jam|junk)(?:\\s+fel)?|keverj(?:ek|em|[üu]nk)(?:\\s+(?:be|ki|el))?)(?!\\p{L})`,
+    `|(?<!\\p{L})(?:${WATER}${INTO}|c[ée]l(?:[ée]rt[ée]k\\p{L}*|om|hoz)?|tenni|sz[üu]ks[ée]ges|ha|old(?:jak|jam|junk)(?:\\s+fel)?|keverj(?:ek|em|[üu]nk)(?:\\s+(?:be|ki|el))?)(?!\\p{L})`,
   "giu",
 );
 

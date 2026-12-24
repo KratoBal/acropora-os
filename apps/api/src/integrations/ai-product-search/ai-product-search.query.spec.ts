@@ -290,6 +290,10 @@ describe("a size is one piece", () => {
       "Mennyi Reef Salt-ot kell tenni a vízbe?",
       "Hány literes akváriumhoz jó a Reef Salt?",
       "Hány csepp Reef Salt kell 200 literbe?",
+      "Hány liter Reef Salt kell 200 literhez?",
+      "Mennyi Reef Salt szükséges 200 literhez?",
+      "Hány Reef Salt kell 200 literhez?",
+      "Hány kg Reef Salt 200 literhez?",
       "Reef Salt adagja 100 literre?",
     ])
       assert.deepEqual(words(query), ["Reef:*", "Salt:*"], query);
@@ -308,12 +312,25 @@ describe("a size is one piece", () => {
     );
     for (const kept of [
       "Milyen lehabzót adjak 200 literhez?",
+      // the price, the size or the kind is asked, not the amount (barracuda on #3713)
+      "Mennyi egy lehabzó 200 literhez?",
+      "Lehabzó 200 literhez, mennyi az ára?",
+      "Mennyi a 200 literhez kell lehabzó ára?",
+      "Hány forint egy lehabzó 200 literhez?",
+      "Hány forint egy lehabzó, ami 200 literhez kell?",
+      "Hány literes lehabzó kell 200 literhez?",
+      "Mennyi a szűrő 200 literhez?",
+      "Mit adjak a halaknak 200 literbe?",
       "Mennyibe kerül egy lehabzó 200 literhez?",
       "Mennyi a 200 literes hordó?",
     ])
       assert.ok(joined(kept).includes("200"), kept);
+    assert.ok(
+      !joined("Mennyi ideig elég az AMIN 200 literre?").includes("200"),
+    );
     // a type name that begins like a unit, and a water product
     assert.ok(joined("Mennyi G6 lámpa kell?").includes("G6"));
+    assert.ok(joined("Mennyi cseppentő kell?").includes("cseppentő"));
     assert.ok(joined("Mennyi ozmózis vizet tegyek bele?").includes("vizet"));
   });
 
