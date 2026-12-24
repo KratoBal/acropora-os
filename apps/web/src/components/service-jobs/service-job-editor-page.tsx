@@ -652,7 +652,7 @@ export function ServiceJobEditorPage({
             />
           }
         >
-          <fieldset disabled={plainUnresolved} className="contents">
+          <fieldset disabled={plainUnresolved || saving} className="contents">
             <PilotFormCard title="Kinek és hol?">
               <PilotField
                 id="hibajegy-partner-mezo"

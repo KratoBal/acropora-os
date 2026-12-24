@@ -1013,6 +1013,18 @@ describe("ServiceJobEditorPage", () => {
     expect(keys[1]).toBe(keys[0]);
   });
 
+  /* card 3adfd9e2: an edit made while the request runs would never be sent */
+  it("küldés közben a mezők nem módosíthatók", async () => {
+    api.create.mockReset().mockReturnValue(new Promise(() => {}));
+    await urlapKitoltve([]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Hibajegy megnyitása" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Mi a baj\?/)).toBeDisabled(),
+    );
+  });
+
   it("a szerver elutasítása után a sima felvitel mezői javíthatók", async () => {
     api.create
       .mockReset()

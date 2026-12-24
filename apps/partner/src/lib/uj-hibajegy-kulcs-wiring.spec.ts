@@ -26,8 +26,9 @@ describe("the partner's new ticket keeps one key per form", () => {
     assert.match(source, /isRefusalStatus\(cause\.status\)/);
     assert.match(
       source,
-      /<fieldset\s+disabled=\{unresolved \|\| createdId !== null\}/,
+      /const locked = fieldsLocked\(\{\s*submitting,\s*unresolved,\s*createdId,?\s*\}\)/,
     );
+    assert.match(source, /<fieldset disabled=\{locked\}/);
   });
 
   /*
