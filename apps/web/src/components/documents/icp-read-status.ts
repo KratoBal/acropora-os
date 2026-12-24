@@ -17,6 +17,8 @@ export interface IcpReadLine {
   /** the reason, in a second line; null when there is nothing more to say */
   detail: string | null;
   retry: boolean;
+  /** the report prints no sampling day: reading again needs one from the person */
+  needsSamplingDay?: boolean;
 }
 
 export function icpReadLine(item: AquariumDocumentSummary): IcpReadLine | null {
@@ -51,6 +53,7 @@ export function icpReadLine(item: AquariumDocumentSummary): IcpReadLine | null {
           ? ICP_READ_FAILURE_MESSAGES[read.reasonCode]
           : null,
         retry: true,
+        needsSamplingDay: read.reasonCode === "SAMPLING_DATE_NEEDED",
       };
     case "CONFLICT":
       return {

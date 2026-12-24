@@ -9,6 +9,7 @@ export const ICP_READ_FAILURES = [
   "NO_SAMPLE_NUMBER",
   "NO_REPORT_NUMBER",
   "DATE_UNREADABLE",
+  "SAMPLING_DATE_NEEDED",
   "TOO_FEW_ROWS",
   "NUMBER_FORMAT",
   "UNKNOWN_UNIT",
@@ -40,6 +41,8 @@ export const ICP_READ_FAILURE_MESSAGES: Readonly<
   NO_REPORT_NUMBER: "Az elemzésszám nem található a jelentésben.",
   DATE_UNREADABLE:
     "A mintavétel vagy a beérkezés napja nem olvasható, vagy nem egyezik a sorrenddel.",
+  SAMPLING_DATE_NEEDED:
+    "A jelentés nem írja ki a mintavétel napját: add meg (nem lehet későbbi az eredmény dátumánál), és olvasd be újra.",
   TOO_FEW_ROWS:
     "A jelentésben kevesebb sor vagy hiányzó fő elem van a vártnál.",
   NUMBER_FORMAT: "Egy szám formátuma kétértelmű (ezres elválasztó?).",

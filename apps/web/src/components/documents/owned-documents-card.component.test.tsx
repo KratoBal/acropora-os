@@ -134,6 +134,32 @@ describe("OwnedDocumentsCard", () => {
       await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
     });
 
+    it("ha a jelentes nem irja ki a mintavetel napjat, a kartya elkeri, es azzal olvastatja be", async () => {
+      api.list.mockResolvedValue({
+        items: [
+          {
+            ...unreadable,
+            icpRead: {
+              ...unreadable.icpRead,
+              reasonCode: "SAMPLING_DATE_NEEDED" as const,
+            },
+          },
+        ],
+      });
+      api.rereadIcp = vi.fn().mockResolvedValue({});
+      renderCard(api);
+      const button = await screen.findByRole("button", { name: "Beolvasás" });
+      expect(button.hasAttribute("disabled")).toBe(true);
+      expect(screen.queryByRole("button", { name: "Újra" })).toBeNull();
+      fireEvent.change(screen.getByLabelText("Mintavétel napja"), {
+        target: { value: "2026-11-02" },
+      });
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(api.rereadIcp).toHaveBeenCalledWith("doc-1", "2026-11-02"),
+      );
+    });
+
     it("kezelesi jog nelkul az ok latszik, de nincs Ujra gomb", async () => {
       api.list.mockResolvedValue({ items: [unreadable] });
       api.rereadIcp = vi.fn();

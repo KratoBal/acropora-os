@@ -1,4 +1,5 @@
 import { faunaMarinIcpAdapter } from "./adapters/faunamarin.icp-adapter.js";
+import { modernReefIcpAdapter } from "./adapters/modernreef.icp-adapter.js";
 import { oceamoIcpAdapter } from "./adapters/oceamo.icp-adapter.js";
 import {
   ICP_MIN_TANK_ROWS,
@@ -10,20 +11,25 @@ import {
   type IcpReadFailure,
 } from "./icp-lab-adapter.js";
 
+/** A report that was read: its sampling day is known, printed or given. */
+export type IcpReadReport = IcpParsedReport & { sampledAt: string };
+
 export type IcpReadOutcome =
-  | { ok: true; adapterKey: string; report: IcpParsedReport }
+  | { ok: true; adapterKey: string; report: IcpReadReport }
   | { ok: false; failure: IcpReadFailure; adapterKey: string | null };
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * THE COMMON PART OF A READING: pick the adapter, parse, and check what no adapter may skip (the dates against each other and against
- * today, the minimum rows, the main elements, the plausibility). `today` is the Budapest `YYYY-MM-DD`.
+ * today, the minimum rows, the main elements, the plausibility). `today` is the Budapest `YYYY-MM-DD`. `sampledAt` is the day given by
+ * a person, used ONLY where the report prints none; it is asked for last, when everything else in the report holds.
  */
 export function readIcpLines(
   lines: readonly string[],
   options: {
     today: string;
+    sampledAt?: string;
     adapters?: readonly IcpLabAdapter[];
   },
 ): IcpReadOutcome {
@@ -33,18 +39,29 @@ export function readIcpLines(
   const adapter = adapters.find((a) => a.matches(lines));
   if (!adapter) return { ok: false, failure: "UNKNOWN_LAB", adapterKey: null };
   try {
-    const report = adapter.parse(lines);
+    const parsed = adapter.parse(lines);
     checkReport(
-      report,
+      parsed,
       options.today,
       adapter.requiredTankElements?.(lines) ?? ICP_REQUIRED_TANK_ELEMENTS,
     );
+    const report = {
+      ...parsed,
+      sampledAt: parsed.sampledAt ?? givenDay(options.sampledAt, parsed),
+    };
     return { ok: true, adapterKey: adapter.key, report };
   } catch (error) {
     if (error instanceof IcpReadError)
       return { ok: false, failure: error.code, adapterKey: adapter.key };
     throw error;
   }
+}
+
+/** The given sampling day for a report that prints none; a missing one and one after the report's own day are asked for again. */
+function givenDay(given: string | undefined, report: IcpParsedReport): string {
+  if (!given || !DAY.test(given) || given > report.arrivedAt)
+    throw new IcpReadError("SAMPLING_DATE_NEEDED");
+  return given;
 }
 
 function checkReport(
@@ -54,9 +71,9 @@ function checkReport(
 ): void {
   // sampling <= arrival <= today: a day-month swap fails here even when the day is under 12
   if (
-    !DAY.test(report.sampledAt) ||
+    (report.sampledAt !== null &&
+      (!DAY.test(report.sampledAt) || report.sampledAt > report.arrivedAt)) ||
     !DAY.test(report.arrivedAt) ||
-    report.sampledAt > report.arrivedAt ||
     report.arrivedAt > today
   )
     throw new IcpReadError("DATE_UNREADABLE");
@@ -82,4 +99,5 @@ function checkReport(
 export const ICP_LAB_ADAPTERS: readonly IcpLabAdapter[] = [
   faunaMarinIcpAdapter,
   oceamoIcpAdapter,
+  modernReefIcpAdapter,
 ];

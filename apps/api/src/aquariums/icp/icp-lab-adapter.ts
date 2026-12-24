@@ -45,8 +45,8 @@ export interface IcpParsedReport {
   reportNumber: string;
   /** `null` when the laboratory gives none (Oceamo). */
   sampleNumber: string | null;
-  /** `YYYY-MM-DD` */
-  sampledAt: string;
+  /** `YYYY-MM-DD`; `null` when the laboratory prints none (Modern Reef): the person who uploads gives it, it is never guessed. */
+  sampledAt: string | null;
   /** `YYYY-MM-DD`: when the sample reached the laboratory, or, where it prints no such day, the day of the analysis */
   arrivedAt: string;
   results: IcpParsedResult[];

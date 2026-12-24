@@ -402,11 +402,23 @@ export const aquariumsApi = {
     );
   },
   /** Reads an ICP_RESULT document again; idempotent (the same report is replaced, never doubled). */
-  readIcpDocument(token: string, aquariumId: string, documentId: string) {
+  readIcpDocument(
+    token: string,
+    aquariumId: string,
+    documentId: string,
+    /** only for a report that prints no sampling day */
+    sampledAt?: string,
+  ) {
     return apiRequest<IcpDocumentReadSummary>(
       `/aquariums/${encodeURIComponent(aquariumId)}/documents/${encodeURIComponent(documentId)}/icp-read`,
       token,
-      { method: "POST" },
+      sampledAt
+        ? {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sampledAt }),
+          }
+        : { method: "POST" },
     );
   },
   deleteDocument(token: string, aquariumId: string, documentId: string) {

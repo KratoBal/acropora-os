@@ -25,6 +25,8 @@ export interface IcpReadOptions {
   timeoutMs?: number;
   /** the moment "today" is taken from (a test sets it) */
   now?: Date;
+  /** the sampling day a person gave, for a report that prints none */
+  sampledAt?: string;
 }
 
 const budapestDay = (now: Date) =>
@@ -85,9 +87,15 @@ export class IcpReportService {
       );
       return "PDF_INVALID";
     }
-    const outcome = readIcpLines(lines, {
-      today: budapestDay(options.now ?? new Date()),
-    });
+    const today = budapestDay(options.now ?? new Date());
+    let outcome = readIcpLines(lines, { today, sampledAt: options.sampledAt });
+    // only when a day is missing is the stored one looked up: a report that prints its own never needs it
+    if (!outcome.ok && outcome.failure === "SAMPLING_DATE_NEEDED") {
+      const stored = options.sampledAt
+        ? undefined
+        : await this.repository.sampledAtOf(documentId);
+      if (stored) outcome = readIcpLines(lines, { today, sampledAt: stored });
+    }
     if (!outcome.ok) return outcome.failure;
     // a failed SAVE is the document's recorded state too (barracuda): otherwise the surface would say nothing and offer no retry
     try {

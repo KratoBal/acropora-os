@@ -4,7 +4,7 @@ import { Injectable } from "@nestjs/common";
 import { Prisma, prisma } from "@acropora/database";
 import type { IcpDocumentReadSummary, IcpReadFailure } from "@acropora/types";
 
-import type { IcpParsedReport } from "./icp-lab-adapter.js";
+import type { IcpReadReport } from "./icp-reading.js";
 
 export type IcpPersistOutcome = "READ" | "CONFLICT";
 
@@ -21,10 +21,19 @@ const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
  */
 @Injectable()
 export class IcpReportRepository {
+  /** The sampling day already stored for this document's report, so that reading it again does not ask for it again. */
+  async sampledAtOf(documentId: string): Promise<string | undefined> {
+    const read = await prisma.icpDocumentRead.findUnique({
+      where: { documentId },
+      select: { report: { select: { sampledAt: true } } },
+    });
+    return read?.report?.sampledAt?.toISOString().slice(0, 10);
+  }
+
   async persistRead(input: {
     aquariumId: string;
     documentId: string;
-    report: IcpParsedReport;
+    report: IcpReadReport;
     bytes: Uint8Array;
   }): Promise<IcpPersistOutcome> {
     // two uploads of the same report at once race on the unique key: the loser retries and sees the winner's report
@@ -48,7 +57,7 @@ export class IcpReportRepository {
     input: {
       aquariumId: string;
       documentId: string;
-      report: IcpParsedReport;
+      report: IcpReadReport;
       bytes: Uint8Array;
     },
   ): Promise<IcpPersistOutcome> {

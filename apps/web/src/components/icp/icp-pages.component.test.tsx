@@ -240,6 +240,18 @@ describe("az ICP menü oldalai", () => {
     ).toBeTruthy();
   });
 
+  it("a Modern Reef jelentésénél kimondja, hogy az „u.” sorok nincsenek átvéve; más labornál nem", async () => {
+    api.detail.mockResolvedValue({ ...detail, laboratoryCode: "MODERNREEF" });
+    const reef = render(<IcpDetailPage reportId="r1" />);
+    expect(await screen.findByText(/sorai nincsenek átvéve/)).toBeTruthy();
+    reef.unmount();
+
+    api.detail.mockResolvedValue(detail);
+    render(<IcpDetailPage reportId="r1" />);
+    await screen.findByText("Medence");
+    expect(screen.queryByText(/sorai nincsenek átvéve/)).toBeNull();
+  });
+
   it("az icp.view önmagában kevés: az aquariums.view nélkül sem a lista, sem a jelentés nem tölt be", async () => {
     auth.session = {
       ...session("OWNER"),

@@ -172,6 +172,12 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
       </PilotSection>
 
       <PilotSection title="Medence">
+        {report.laboratoryCode === "MODERNREEF" ? (
+          <p className="mb-3 text-sm text-pilot-grey-400">
+            A jelentés „u.” jelű sorai nincsenek átvéve: a Modern Reef nem írja
+            le, hogy ez nem mért vagy nem kimutatható értéket jelent.
+          </p>
+        ) : null}
         <ResultsTable rows={tank} label="Medence elemei" />
       </PilotSection>
 
