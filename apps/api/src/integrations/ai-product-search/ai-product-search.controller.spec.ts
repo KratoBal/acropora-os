@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { BadRequestException } from "@nestjs/common";
 
-import { AI_PRODUCT_SEARCH_MAX_HITS } from "./ai-product-search.config.js";
+import {
+  AI_PRODUCT_SEARCH_DEFAULT_HITS,
+  AI_PRODUCT_SEARCH_MAX_HITS,
+} from "./ai-product-search.config.js";
 import { AiProductSearchController } from "./ai-product-search.controller.js";
 import type { AiProductSearchService } from "./ai-product-search.service.js";
 
@@ -76,10 +79,15 @@ describe("AiProductSearchController", () => {
       calls.map((call) => call.limit),
       [
         AI_PRODUCT_SEARCH_MAX_HITS,
-        AI_PRODUCT_SEARCH_MAX_HITS,
-        AI_PRODUCT_SEARCH_MAX_HITS,
+        AI_PRODUCT_SEARCH_DEFAULT_HITS,
+        AI_PRODUCT_SEARCH_DEFAULT_HITS,
         3,
       ],
+    );
+    // a caller that says nothing gets what it got before
+    assert.deepEqual(
+      [AI_PRODUCT_SEARCH_DEFAULT_HITS, AI_PRODUCT_SEARCH_MAX_HITS],
+      [10, 30],
     );
   });
 
@@ -93,7 +101,7 @@ describe("AiProductSearchController", () => {
     assert.deepEqual(calls, [
       { query: "fauna marin", limit: 3 },
       { query: "fauna marin", limit: 3 },
-      { query: "fauna marin", limit: AI_PRODUCT_SEARCH_MAX_HITS },
+      { query: "fauna marin", limit: AI_PRODUCT_SEARCH_DEFAULT_HITS },
     ]);
   });
 

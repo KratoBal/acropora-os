@@ -10,7 +10,10 @@ import {
 } from "@nestjs/common";
 
 import { Public } from "../../auth/decorators/public.decorator.js";
-import { AI_PRODUCT_SEARCH_MAX_HITS } from "./ai-product-search.config.js";
+import {
+  AI_PRODUCT_SEARCH_DEFAULT_HITS,
+  AI_PRODUCT_SEARCH_MAX_HITS,
+} from "./ai-product-search.config.js";
 import { AiProductSearchGuard } from "./ai-product-search.guard.js";
 import { AiProductSearchService } from "./ai-product-search.service.js";
 import type { AiProductSearchResult } from "./ai-product-search.types.js";
@@ -101,7 +104,7 @@ export class AiProductSearchController {
 }
 
 /**
- * A malformed `limit` falls back to the ceiling rather than failing.
+ * A missing or malformed `limit` falls back to the default rather than failing.
  *
  * The parameter is a convenience for the caller, not a contract: refusing the
  * whole search over a mistyped number would trade a useful answer for a
@@ -112,7 +115,7 @@ function parseLimit(raw: string | undefined): number {
   const parsed = Number(raw);
 
   if (!raw || !Number.isInteger(parsed) || parsed < 1)
-    return AI_PRODUCT_SEARCH_MAX_HITS;
+    return AI_PRODUCT_SEARCH_DEFAULT_HITS;
 
   return Math.min(parsed, AI_PRODUCT_SEARCH_MAX_HITS);
 }

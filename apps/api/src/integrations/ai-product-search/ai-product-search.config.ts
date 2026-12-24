@@ -35,13 +35,23 @@ export const AI_PRODUCT_SEARCH_ENVIRONMENT = Symbol(
 );
 
 /**
- * How many products one search may return.
+ * How many products one search returns when the caller does not say.
  *
- * A ceiling rather than a preference: the result travels into a model
- * context, and an unbounded list would push out the conversation itself. The
- * caller may ask for fewer, never for more.
+ * The result travels into a model context, and a long list would push out the
+ * conversation itself.
  */
-export const AI_PRODUCT_SEARCH_MAX_HITS = 10;
+export const AI_PRODUCT_SEARCH_DEFAULT_HITS = 10;
+
+/**
+ * The ceiling, for a caller that asks for more and chooses among them itself.
+ *
+ * Every pack is a product here, so ten places were six products to "Ajánlj egy
+ * másik aminosav tápot korallokhoz", and the Fauna Marin AMIN stood thirteenth
+ * behind the second sizes of others (the test catalogue, 2026-12-24). The AI
+ * service asks for this many for a recommendation, keeps one pack of each
+ * product the shop can sell, and gives the model ten.
+ */
+export const AI_PRODUCT_SEARCH_MAX_HITS = 30;
 
 /**
  * The shape version of the projection this endpoint returns.
