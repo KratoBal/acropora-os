@@ -1,4 +1,5 @@
 import {
+  ICP_REQUIRED_TANK_ELEMENTS,
   IcpReadError,
   normalizeIcpUnit,
   type IcpLabAdapter,
@@ -258,6 +259,21 @@ export const faunaMarinIcpAdapter: IcpLabAdapter = {
       lines.some((l) => /fauna\s*marin/i.test(l)) &&
       lines.some((l) => /reef\s*icp/i.test(l))
     );
+  },
+
+  /*
+    THE PLAIN "REEF ICP" MEASURES NO CHLORIDE (card a3a7da21, measured on a plain sample: no chlorine row at all). The package is
+    what the report calls itself in its upgrade offer ("Upgrade options for a Reef ICP:" against "... a Reef ICP Total:"),
+    never guessed from the missing row; anything else is held to the full set.
+  */
+  requiredTankElements(lines) {
+    const text = lines.map((line) => line.replace(/\s*\|\s*/g, " "));
+    const plain =
+      text.some((l) => /upgrade options for a reef\s*icp\s*:/i.test(l)) &&
+      !text.some((l) => /reef\s*icp\s*total/i.test(l));
+    return plain
+      ? ICP_REQUIRED_TANK_ELEMENTS.filter((code) => code !== "Cl")
+      : ICP_REQUIRED_TANK_ELEMENTS;
   },
 
   parse(lines): IcpParsedReport {

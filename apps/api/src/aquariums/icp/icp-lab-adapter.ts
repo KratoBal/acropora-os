@@ -57,6 +57,8 @@ export interface IcpLabAdapter {
   readonly laboratoryCode: string;
   matches(lines: readonly string[]): boolean;
   parse(lines: readonly string[]): IcpParsedReport;
+  /** The main elements THIS report's package measures; without it the full set is required. */
+  requiredTankElements?(lines: readonly string[]): readonly string[];
 }
 
 /**
@@ -92,7 +94,7 @@ export const ICP_PLAUSIBLE_TANK_RANGES: Readonly<
   KH: { unit: "°dKH", min: 2, max: 20 },
 };
 
-/** The elements without which a report is not a report: the six a salt-water analysis always carries. */
+/** The elements without which a report is not a report: the six a full salt-water analysis carries (a smaller package may say fewer, `requiredTankElements`). */
 export const ICP_REQUIRED_TANK_ELEMENTS = [
   "Na",
   "Mg",

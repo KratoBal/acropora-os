@@ -500,3 +500,44 @@ describe("normalizeIcpUnit", () => {
     assert.equal(normalizeIcpUnit("g/l"), null);
   });
 });
+
+/*
+  THE PLAIN "REEF ICP" (card a3a7da21): it measures no chloride, so it must not be refused for missing it; a Total report
+  without a chloride row is still a half-read report. Synthetic: the Total lines without chloride, named as the plain
+  package in the upgrade offer, which is how the real one names itself.
+*/
+describe("readIcpLines: what a package must carry", () => {
+  const withoutChloride = FAUNAMARIN_ICP_LINES.filter(
+    (line) => !line.startsWith("Chloride |"),
+  );
+  const plain = [
+    ...withoutChloride.map((line) =>
+      line.replace("Reef ICP Total", "Reef ICP"),
+    ),
+    "Upgrade options for a Reef ICP:",
+  ];
+
+  it("a plain report without chloride is read", () => {
+    assert.equal(failure(plain), "OK");
+  });
+
+  it("a Total report without chloride is refused, and so is one that does not say its package", () => {
+    assert.equal(
+      failure([...withoutChloride, "Upgrade options for a Reef ICP Total:"]),
+      "TOO_FEW_ROWS",
+    );
+    assert.equal(failure(withoutChloride), "TOO_FEW_ROWS");
+    // the plain offer line in a report that also calls itself Total does not loosen it
+    assert.equal(
+      failure([...withoutChloride, "Upgrade options for a Reef ICP:"]),
+      "TOO_FEW_ROWS",
+    );
+  });
+
+  it("a plain report still needs the other main elements", () => {
+    assert.equal(
+      failure(plain.filter((line) => !line.startsWith("Calcium |"))),
+      "TOO_FEW_ROWS",
+    );
+  });
+});
