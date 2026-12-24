@@ -71,6 +71,7 @@ function deps(
           torolt:
             meglevo[meglevoKulcs(input.sourceProductId, input.fajta)] ?? 0,
           irt: input.celProductIdk.length,
+          valtozatlan: false,
         };
       },
     },
@@ -116,6 +117,26 @@ describe("kapcsolat-újraépítés", () => {
       sorok.join(""),
       /SIMILAR: hivatkozást visel 1 termék, ebből 1 kap kapcsolatot \(1 sor\)/,
     );
+  });
+
+  it("a run says how many lists it left alone", async () => {
+    const { deps: d } = deps(
+      [jelolt("1", ["2"]), jelolt("2", ["1"]), jelolt("3", ["1"])],
+      ["1", "2", "3"],
+      { "p-1|SIMILAR": 1, "p-2|SIMILAR": 1, "p-3|SIMILAR": 1 },
+    );
+    const { out, sorok } = kimenet();
+    const ir: UjraepitesDeps["ir"] = async ({ sourceProductId }) =>
+      sourceProductId === "p-3"
+        ? { torolt: 1, irt: 1, valtozatlan: false }
+        : { torolt: 0, irt: 0, valtozatlan: true };
+
+    assert.equal(
+      await runKapcsolatUjraepitesCli(["--apply"], out, { ...d, ir }),
+      0,
+    );
+    assert.match(sorok.join(""), /megírva: 1 sor/);
+    assert.match(sorok.join(""), /változatlan, nem írtuk újra: 2 lista/);
   });
 
   /**
@@ -459,7 +480,7 @@ describe("kapcsolat-újraépítés", () => {
       },
       terkep: async () => new Map(),
       meglevoKapcsolatok: async () => new Map(),
-      ir: async () => ({ torolt: 0, irt: 0 }),
+      ir: async () => ({ torolt: 0, irt: 0, valtozatlan: false }),
       rogzit: async () => {},
     });
 
@@ -483,7 +504,7 @@ describe("kapcsolat-újraépítés", () => {
       },
       terkep: async () => new Map(),
       meglevoKapcsolatok: async () => new Map(),
-      ir: async () => ({ torolt: 0, irt: 0 }),
+      ir: async () => ({ torolt: 0, irt: 0, valtozatlan: false }),
       rogzit: async (sor) => {
         futasok.push(sor);
       },
@@ -525,7 +546,7 @@ describe("kapcsolat-újraépítés", () => {
       },
       terkep: async () => new Map(),
       meglevoKapcsolatok: async () => new Map(),
-      ir: async () => ({ torolt: 0, irt: 0 }),
+      ir: async () => ({ torolt: 0, irt: 0, valtozatlan: false }),
       rogzit: async () => {
         throw new Error("a futás-tábla sem érhető el");
       },

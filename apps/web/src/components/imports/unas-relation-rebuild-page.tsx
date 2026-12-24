@@ -300,7 +300,7 @@ export function UnasRelationRebuildPage() {
                         </td>
                         <td
                           className="px-3 py-2"
-                          title="terv / írt / eltávolított / feloldatlan"
+                          title="terv / újraírt (csak a változott termékeké) / eltávolított / feloldatlan"
                         >
                           {run.similarRelationsPlanned} /{" "}
                           {run.similarRelationsWritten} /{" "}
@@ -317,7 +317,7 @@ export function UnasRelationRebuildPage() {
                         </td>
                         <td
                           className="px-3 py-2"
-                          title="terv / írt / eltávolított / feloldatlan"
+                          title="terv / újraírt (csak a változott termékeké) / eltávolított / feloldatlan"
                         >
                           {run.accessoryRelationsPlanned} /{" "}
                           {run.accessoryRelationsWritten} /{" "}

@@ -106,6 +106,45 @@ export function prismaUjraepitesDeps(): UjraepitesDeps {
     },
     ir: async ({ sourceProductId, fajta, celProductIdk }) =>
       prisma.$transaction(async (tx) => {
+        /*
+          AN UNCHANGED LIST IS LEFT ALONE (card 8da3ed1a). The shop projection takes a product as due from the
+          `updatedAt` of its relation rows, so the nightly delete-and-rewrite made every product with relations
+          due every morning, and a real change waited hours behind them. A pair that is held under another source
+          is not ours and `skipDuplicates` leaves it out, so it is left out of the comparison too: otherwise that
+          product would look changed every night.
+        */
+        const current = await tx.productRelation.findMany({
+          where: { sourceProductId, relationType: fajta },
+          select: { targetProductId: true, sortOrder: true, source: true },
+        });
+        const ours = new Map(
+          current
+            .filter((row) => row.source === "UNAS")
+            .map((row) => [row.targetProductId, row.sortOrder]),
+        );
+        const others = new Set(
+          current
+            .filter((row) => row.source !== "UNAS")
+            .map((row) => row.targetProductId),
+        );
+        const wanted = celProductIdk
+          .map((targetProductId, sortOrder) => ({ targetProductId, sortOrder }))
+          .filter((row) => !others.has(row.targetProductId));
+        if (
+          wanted.length === ours.size &&
+          wanted.every((row) => ours.get(row.targetProductId) === row.sortOrder)
+        )
+          return { torolt: 0, irt: 0, valtozatlan: true };
+
+        /*
+          THE PRODUCT ROW MOVES WITH THE CHANGE: a relation that is gone has no row left to carry a timestamp, so
+          without this the shop would go on showing it.
+        */
+        await tx.product.update({
+          where: { id: sourceProductId },
+          data: { updatedAt: new Date() },
+        });
+
         /**
          * TOROL, MAJD UJRAIR -- ugyanaz a sorrend, amit a szinkron hasznal.
          *
@@ -115,7 +154,8 @@ export function prismaUjraepitesDeps(): UjraepitesDeps {
         const torolt = await tx.productRelation.deleteMany({
           where: { sourceProductId, relationType: fajta, source: "UNAS" },
         });
-        if (celProductIdk.length === 0) return { torolt: torolt.count, irt: 0 };
+        if (celProductIdk.length === 0)
+          return { torolt: torolt.count, irt: 0, valtozatlan: false };
         const created = await tx.productRelation.createMany({
           data: celProductIdk.map((targetProductId, index) => ({
             sourceProductId,
@@ -126,7 +166,11 @@ export function prismaUjraepitesDeps(): UjraepitesDeps {
           })),
           skipDuplicates: true,
         });
-        return { torolt: torolt.count, irt: created.count };
+        return {
+          torolt: torolt.count,
+          irt: created.count,
+          valtozatlan: false,
+        };
       }),
   };
 }
