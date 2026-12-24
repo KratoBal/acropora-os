@@ -16,6 +16,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { UnsavedChangesGuard } from "@/components/common/unsaved-changes-guard";
 import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import {
+  contractJobPartlyDone,
   keepsContractJobOperationId,
   newContractJobOperationId,
 } from "@/components/service-jobs/contract-job-operation";
@@ -276,6 +277,8 @@ export function PilotContractDetailPage({
   const [pendingJobItemIds, setPendingJobItemIds] = useState<string[] | null>(
     null,
   );
+  /** That request is partly done, and the server's message says what is ready (`contractJobPartlyDone`). */
+  const [jobPartlyDone, setJobPartlyDone] = useState(false);
   const chosenItemIds = useMemo(
     () => (pendingJobItemIds ? new Set(pendingJobItemIds) : selectedItemIds),
     [pendingJobItemIds, selectedItemIds],
@@ -608,6 +611,7 @@ export function PilotContractDetailPage({
       const keep = keepsContractJobOperationId(cause);
       if (!keep) jobOperationId.current = newContractJobOperationId();
       setPendingJobItemIds(keep ? [...chosenItemIds] : null);
+      setJobPartlyDone(contractJobPartlyDone(cause));
       setOrderError(
         cause instanceof Error
           ? cause.message
@@ -1413,7 +1417,13 @@ export function PilotContractDetailPage({
                         </ul>
                       </div>
                     ) : null}
-                    {pendingJobItemIds ? (
+                    {pendingJobItemIds && jobPartlyDone ? (
+                      <p className="w-full text-xs font-medium text-pilot-grey-800">
+                        A kérés egy része elkészült, a hibaüzenet felsorolja. A
+                        gomb ugyanezt a kérést folytatja, ezért a tételek
+                        kijelölése addig nem módosítható.
+                      </p>
+                    ) : pendingJobItemIds ? (
                       <p className="w-full text-xs font-medium text-red-600">
                         Az előző kérés eredménye ismeretlen, a lap
                         létrejöhetett. Előbb próbáld újra, és ne frissítsd az

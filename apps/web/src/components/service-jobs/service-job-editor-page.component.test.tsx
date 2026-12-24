@@ -1149,6 +1149,7 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
     ...overrides,
   });
 
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
     auth.session = sessionAs("OWNER");
     api.create.mockReset();
@@ -1362,6 +1363,63 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
     );
     expect(second?.clientOperationId).toBe(first?.clientOperationId);
     expect(second?.itemIds).toEqual(first?.itemIds);
+  });
+
+  it("WEB-JOB-CONTRACT-PARTLY-DONE: részben kész válasznál nincs 'ismeretlen' és 'ne frissítsd', a kulcs és a zár marad; kód nélküli 503-nál a figyelmeztetés visszajön", async () => {
+    // through the REAL client: the code has to get here from the response body
+    const real = await vi.importActual<
+      typeof import("@/lib/api/maintenance-orders")
+    >("@/lib/api/maintenance-orders");
+    orders.createContractJob
+      .mockReset()
+      .mockImplementation(real.maintenanceOrdersApi.createContractJob);
+    const message =
+      "Félbemaradt, tétel nélkül áll: KT-2026-001 („Szűrőcsere”).";
+    const answers = [
+      [503, { code: "CONTRACT_JOB_PARTLY_DONE", message }],
+      [503, { message: "A szolgáltatás nem érhető el." }],
+      [201, { serviceJobId: "job-szerz" }],
+    ] as const;
+    const fetchMock = vi.fn();
+    for (const [status, body] of answers)
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify(body), { status }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    await pickContract();
+    const press = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
+      );
+    const locked = () =>
+      screen
+        .getByRole("checkbox", { name: /1\. Szűrőcsere/ })
+        .hasAttribute("disabled");
+    press();
+
+    await screen.findByText(message);
+    expect(screen.getByText(/ugyanezt a kérést folytatja/)).toBeTruthy();
+    expect(screen.queryByText(/eredménye ismeretlen/)).toBeNull();
+    expect(screen.queryByText(/ne frissítsd/)).toBeNull();
+    expect(locked()).toBe(true);
+
+    press();
+    await screen.findByText(/eredménye ismeretlen/);
+    expect(screen.getByText(/ne frissítsd az oldalt/)).toBeTruthy();
+    expect(screen.queryByText(/ugyanezt a kérést folytatja/)).toBeNull();
+    expect(locked()).toBe(true);
+
+    press();
+    await waitFor(() =>
+      expect(navigation.push).toHaveBeenCalledWith(
+        "/szerviz/karbantartas/job-szerz",
+      ),
+    );
+    const keys = orders.createContractJob.mock.calls.map(
+      (sent) => (sent[1] as { clientOperationId: string }).clientOperationId,
+    );
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(1);
   });
 
   it("WEB-JOB-CONTRACT-REFUSED: 4xx elutasítás után nincs zár, a kijelölés módosítható", async () => {

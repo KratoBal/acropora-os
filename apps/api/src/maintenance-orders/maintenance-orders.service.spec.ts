@@ -1156,7 +1156,8 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
     });
     assert.match(String(result), /^409: .*UV-lámpa csere.*helyszín/);
     // a helyszín-szabály MINDEN tételre fut, mielőtt bármi létrejönne vagy foglalódna
-    assert.deepEqual(h.calls, []);
+    // (a "lookup" az elutasítás előtti olvasás: áll-e már lap a kulcs alatt)
+    assert.deepEqual(h.calls, ["lookup", "lookup"]);
     assert.equal(h.jobInputs.length, 0);
     assert.equal(h.reserveInputs.length, 0);
     assert.equal(h.inserted.length, 0);
@@ -1306,7 +1307,7 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
       [String(result).replace(/\d{4}-ban/, "ÉV-ban"), h.calls],
       [
         "409: A következő tételeknél ÉV-ban elfogyott az évi alkalomkeret: Cápasuli RO karbantartás.",
-        ["lookup", "reserve"],
+        ["lookup", "reserve", "lookup"],
       ],
     );
   });
@@ -1324,7 +1325,16 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
       [String(result).slice(0, 4), h.calls, jobId, h.inserted],
       [
         "409:",
-        ["lookup", "reserve", "job", "worksheet", "state", "reserve", "cancel"],
+        [
+          "lookup",
+          "reserve",
+          "job",
+          "worksheet",
+          "state",
+          "reserve",
+          "cancel",
+          "lookup",
+        ],
         "job-1",
         [],
       ],
@@ -1360,18 +1370,18 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
       ],
       [
         "409: Ez a karbantartási lap le van mondva. Új lapot kezdj.",
-        ["lookup"],
+        ["lookup", "lookup"],
         "409: Ez a kérés-azonosító egy másik szerződés karbantartási lapjához tartozik. Új lapot kezdj.",
-        ["lookup"],
+        ["lookup", "lookup"],
       ],
     );
   });
 
-  it("torlódás: a lejárt zár-várakozás 'próbáld újra' 409, nem keret-túllépés", async () => {
+  it("torlódás: a lejárt zár-várakozás 'próbáld újra' 503, nem keret-túllépés: a web megtartja a kulcsot (kártya 7a4abe3a)", async () => {
     const h = harness({ reservations: [{ ok: false, busy: true }] });
     assert.equal(
       await h.run(),
-      "409: A szerződés alkalomkeretét most egy másik művelet foglalja. Próbáld újra.",
+      "503: A szerződés alkalomkeretét most egy másik művelet foglalja. Próbáld újra.",
     );
   });
 });
