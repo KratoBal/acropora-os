@@ -9,6 +9,7 @@ import type { BillingDocumentDetail, Session, UserRole } from "@acropora/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { answered } from "@/test/answered";
+import { ApiError } from "@/lib/api/client";
 import { BillingDocumentDetailPage } from "./billing-document-detail-page";
 
 /**
@@ -440,6 +441,57 @@ describe("BillingDocumentDetailPage", () => {
     expect(screen.queryByText("Sikertelen kiküldés")).not.toBeInTheDocument();
     // the header badge and the sending card
     expect(screen.getAllByText("Nem tudni, kiment-e")).toHaveLength(2);
+  });
+
+  /*
+    AFTER "WE DO NOT KNOW" the colleague asks the recipient and presses again (card abe56bac). WHAT TURNS RED: the same request id,
+    which the server only answers, so nothing is sent and the page looks done; or the first press's mode on a row that is now FAILED.
+  */
+  it("after an unanswered send the next press is a new request, with the mode the document now needs", async () => {
+    api.detail.mockResolvedValueOnce(detail()).mockResolvedValue(
+      detail({
+        emailStatus: "FAILED",
+        delivery: {
+          status: "FAILED",
+          lastAttempt: {
+            recipients: { to: ["szamlazas@partner.hu"], cc: [], bcc: [] },
+            outcome: "INDETERMINATE",
+            at: "2026-09-30T12:32:00.000Z",
+            error: null,
+          },
+          canResend: true,
+        },
+      }),
+    );
+    api.email
+      .mockRejectedValueOnce(
+        new ApiError(
+          "Előbb nézd meg a címzettnél.",
+          503,
+          "MAIL_OUTCOME_UNKNOWN",
+        ),
+      )
+      .mockResolvedValue(detail());
+    render(<BillingDocumentDetailPage documentId="doc-1" />);
+    await screen.findByText("A levél újraküldése nem állít ki új számlát.");
+    fireEvent.click(
+      within(actions()).getByRole("button", { name: "E-mail újraküldése" }),
+    );
+    const drawer = await screen.findByRole("dialog");
+    await answered(api.emailDraft);
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: "E-mail újraküldése" }),
+    );
+    await within(drawer).findByText("Előbb nézd meg a címzettnél.");
+    fireEvent.click(
+      await within(drawer).findByRole("button", {
+        name: "Kiküldés újrapróbálása",
+      }),
+    );
+    await waitFor(() => expect(api.email).toHaveBeenCalledTimes(2));
+    const [first, second] = api.email.mock.calls.map((call) => call[2]);
+    expect([first.mode, second.mode]).toEqual(["RESEND", "RETRY"]);
+    expect(second.requestId).not.toBe(first.requestId);
   });
 
   it("a failed e-mail: the warning, a retry with the same request id, and only the e-mail endpoint", async () => {

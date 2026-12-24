@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ServiceUnavailableException } from "@nestjs/common";
 import { describe, it } from "node:test";
 
 import type {
@@ -112,6 +113,7 @@ function setup(
     buyerEmail?: string | null;
     /** The mail service throws (a closed gate, a provider error). */
     sendFails?: boolean;
+    sendError?: Error;
     /** The NAV check of the order's tax number (c977aed2, P2); alapból NONE. */
     taxCheck?: WebshopOrderTaxCheck;
     /** The prepaid order's recorded transfer (d31a66a3, S1); absent: none recorded. */
@@ -481,6 +483,7 @@ function setup(
   const email = {
     send: async (id: string, input: unknown) => {
       calls.push(`send ${id}`);
+      if (over.sendError) throw over.sendError;
       if (over.sendFails)
         throw new Error("A levelezés ezen a szerveren ki van kapcsolva.");
       sent.push(input);
@@ -1492,6 +1495,25 @@ describe("WebshopOrderInvoiceService, the confirmation window (card 7ba97e0d)", 
     assert.ok(
       calls.includes("issue webshop-order_38 2026-10-05T12:00:01.000Z"),
     );
+  });
+
+  it("an unanswered send after the issue is marked so beside the order", async () => {
+    const { service } = setup({
+      sendError: new ServiceUnavailableException({
+        code: "MAIL_OUTCOME_UNKNOWN",
+        message: "Nem jött válasz.",
+      }),
+    });
+    const result = await service.issue("order_38", USER, NOW, {
+      ...CONFIRMED,
+      send: true,
+    });
+    assert.deepEqual(result.mail, {
+      to: "emese@example.hu",
+      sent: false,
+      error: "Nem jött válasz.",
+      unanswered: true,
+    });
   });
 
   it("a sent invoice says so beside the order; unasked, the mail outcome is null", async () => {

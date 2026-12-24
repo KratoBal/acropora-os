@@ -2,6 +2,7 @@ import {
   BadGatewayException,
   BadRequestException,
   ConflictException,
+  HttpException,
   Inject,
   Injectable,
   InternalServerErrorException,
@@ -65,6 +66,15 @@ const GATE_SENTENCE = {
     "A próbacím (TICKET_MAIL_REDIRECT_TO) nincs beállítva, ezért nem küldünk levelet.",
   "no-sender": "A levélküldő (Gmail) nincs beállítva ebben a környezetben.",
 } as const;
+
+/** The send got no answer from the mail service: the letter may have arrived. */
+export function isUnansweredLetter(error: unknown): boolean {
+  return (
+    error instanceof HttpException &&
+    (error.getResponse() as { code?: string }).code ===
+      BILLING_MAIL_OUTCOME_UNKNOWN
+  );
+}
 
 const notSent = (message: string) => ({ code: BILLING_MAIL_NOT_SENT, message });
 const unknownOutcome = (message: string) => ({
