@@ -30,6 +30,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { UnsavedChangesGuard } from "@/components/common/unsaved-changes-guard";
 import { useMailImages } from "@/components/settings/mail-image-picker";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
+import { refusedByServer } from "@/lib/api/lost-answer";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
 import {
   BillingDocumentEmailDrawer,
@@ -753,6 +754,8 @@ export function BillingDocumentEditor({
         error: "A bizonylat most nem küldhető ki.",
       };
     }
+    // before the send itself nothing can have gone out, whatever fails
+    let posted = false;
     try {
       // AMIHEZ NEM NYÚLTAK, AZ A LEVELEZÉS OLDAL SABLONJA (nautilus #1293): a
       // helyi alapszöveg csak a fiók előnézete, a kiküldés a szerver vázlatát
@@ -767,6 +770,7 @@ export function BillingDocumentEditor({
           bodyHtml: draft.bodyHtml ?? billingEmailHtmlFromText(draft.body),
         };
       }
+      posted = true;
       const after = await billingDocumentsApi.email(token, issued.id, {
         requestId: crypto.randomUUID(),
         mode,
@@ -783,6 +787,7 @@ export function BillingDocumentEditor({
       return {
         ok: false,
         error: cause instanceof Error ? cause.message : "A levél nem ment ki.",
+        ...(posted && !refusedByServer(cause) ? { unknown: true } : {}),
       };
     }
   };
@@ -1033,7 +1038,22 @@ export function BillingDocumentEditor({
           description={`Az értesítő levél elment: ${sent.to}.`}
         />
       ) : null}
-      {sent && !sent.ok ? (
+      {sent && !sent.ok && sent.unknown ? (
+        <Alert
+          variant="danger"
+          title="A bizonylat kiállítva, de nem tudni, kiment-e a levél"
+          description={`${sent.error} A kiállítás ettől érvényes. Mielőtt újra küldöd, a bizonylat lapján nézd meg, hogy elküldöttként áll-e.`}
+          action={
+            <Link
+              href={`${BILLING_LIST_PATH}/${state.id}`}
+              className="text-sm font-semibold text-pilot-aqua-700 underline"
+            >
+              Megnézem a bizonylat lapján
+            </Link>
+          }
+        />
+      ) : null}
+      {sent && !sent.ok && !sent.unknown ? (
         <Alert
           variant="danger"
           title="A bizonylat kiállítva, de a levél nem ment ki"

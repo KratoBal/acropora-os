@@ -13,6 +13,7 @@ import {
 } from "@acropora/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/lib/api/client";
 import { BillingDocumentEditor } from "./billing-document-editor";
 import { BILLING_LIST_PATH } from "./billing-document-table";
 import {
@@ -1389,8 +1390,45 @@ describe("BillingDocumentEditor", () => {
       expect(api.email).not.toHaveBeenCalled();
     });
 
+    /*
+      AZ ELVESZETT VÁLASZ NEM SIKERTELEN KÜLDÉS (card b0090b95): the letter may have gone out. WHAT TURNS RED: a screen that says the
+      letter did not go when nobody knows, so the person sends a second one from the document page.
+    */
+    it.each([
+      ["a broken connection", 0],
+      ["a proxy in the way of the answer", 502],
+    ])(
+      "issued and the answer to the letter is lost (%s): says it is not known, and where to look",
+      async (_name, status) => {
+        api.email.mockRejectedValue(
+          new ApiError("A szerver nem érhető el.", status),
+        );
+        await readyEInvoice();
+        await confirmIssueAndSend();
+        const warning = await screen.findByText(
+          "A bizonylat kiállítva, de nem tudni, kiment-e a levél",
+        );
+        const box = warning.closest("[role=alert]")!;
+        expect(box).toHaveTextContent("A szerver nem érhető el.");
+        expect(box).toHaveTextContent(
+          "Mielőtt újra küldöd, a bizonylat lapján nézd meg, hogy elküldöttként áll-e.",
+        );
+        expect(
+          screen.queryByText("A bizonylat kiállítva, de a levél nem ment ki"),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.getByRole("link", { name: "Megnézem a bizonylat lapján" }),
+        ).toHaveAttribute(
+          "href",
+          `/penzugy/szamlazas/${api.create.mock.calls[0]![1].id}`,
+        );
+      },
+    );
+
     it("issued but the letter failed: says both, and points to the details for the retry", async () => {
-      api.email.mockRejectedValue(new Error("A levélküldés ki van kapcsolva."));
+      api.email.mockRejectedValue(
+        new ApiError("A levélküldés ki van kapcsolva.", 409),
+      );
       await readyEInvoice();
       await confirmIssueAndSend();
       const warning = await screen.findByText(
@@ -1474,28 +1512,36 @@ describe("BillingDocumentEditor", () => {
       ).toBeNull();
     });
 
-    it("a new invoice navigates after issuing: the new editor still shows that the letter failed", async () => {
-      window.sessionStorage.clear();
-      api.email.mockRejectedValue(new Error("A levélküldés ki van kapcsolva."));
-      const adopt = remountOnReplace();
-      api.issue.mockImplementation(async (_token, id) => ({
-        ...detailFrom(api.create.mock.calls[0]![1], id),
-        status: "ISSUED",
-        emailStatus: "PENDING",
-        documentNumber: "AC-2026-000002",
-      }));
-      adopt(render(<BillingDocumentEditor />));
-      await pickPartner();
-      addLine("Munkadíj", "1", "280000");
-      await confirmIssueAndSend();
-      await waitFor(() => expect(navigation.replace).toHaveBeenCalledTimes(1));
-      const warning = await screen.findByText(
-        "A bizonylat kiállítva, de a levél nem ment ki",
-      );
-      expect(warning.closest("[role=alert]")).toHaveTextContent(
-        "A levélküldés ki van kapcsolva.",
-      );
-    });
+    it.each([
+      ["refused", 409, "A bizonylat kiállítva, de a levél nem ment ki"],
+      ["lost", 0, "A bizonylat kiállítva, de nem tudni, kiment-e a levél"],
+    ])(
+      "a new invoice navigates after issuing: the new editor still shows that the letter's answer was %s",
+      async (_name, status, title) => {
+        window.sessionStorage.clear();
+        api.email.mockRejectedValue(
+          new ApiError("A levélküldés ki van kapcsolva.", status),
+        );
+        const adopt = remountOnReplace();
+        api.issue.mockImplementation(async (_token, id) => ({
+          ...detailFrom(api.create.mock.calls[0]![1], id),
+          status: "ISSUED",
+          emailStatus: "PENDING",
+          documentNumber: "AC-2026-000002",
+        }));
+        adopt(render(<BillingDocumentEditor />));
+        await pickPartner();
+        addLine("Munkadíj", "1", "280000");
+        await confirmIssueAndSend();
+        await waitFor(() =>
+          expect(navigation.replace).toHaveBeenCalledTimes(1),
+        );
+        const warning = await screen.findByText(title);
+        expect(warning.closest("[role=alert]")).toHaveTextContent(
+          "A levélküldés ki van kapcsolva.",
+        );
+      },
+    );
 
     /*
       BARRACUDA, #1729: ahol a böngésző a webhely-adatot tiltja, maga a
