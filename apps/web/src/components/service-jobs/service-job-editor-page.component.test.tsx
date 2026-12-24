@@ -564,6 +564,7 @@ describe("ServiceJobEditorPage", () => {
       // elhagyhatonak veszi, de egy ures tomb KIMONDJA, hogy a felvivo nem
       // delegalt -- egy hianyzo mezo ugyanugy nezne ki, mint egy elveszett.
       assigneeIds: [],
+      clientOperationId: expect.any(String),
     });
   });
 
@@ -984,6 +985,46 @@ describe("ServiceJobEditorPage", () => {
    * senki listajan nem jelenne meg -- es errol semmi nem szolna, mert a
    * delegalatlan jegy NEM hibas allapot.
    */
+  /*
+    AZ ELVESZETT VÁLASZ A SIMA FELVITELNÉL (card 82f375ec): the sheet or ticket may exist, so the next press is the SAME request. WHAT
+    TURNS RED: no key or a new key on the retry (a second record), or fields open under a kept key (the change would be dropped silently).
+  */
+  it("elveszett válasz után ugyanaz a kulcs megy újra, a mezők zárva; elutasítás után nyitva", async () => {
+    api.create
+      .mockReset()
+      .mockRejectedValueOnce(new ApiError("A szerver nem érhető el.", 0))
+      .mockResolvedValue({ id: "job-uj", jobNumber: "HJ-2026-009" });
+    await urlapKitoltve([]);
+    const open = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "Hibajegy megnyitása" }),
+      );
+    open();
+    expect(
+      await screen.findByText("Nem tudni, létrejött-e a hibajegy"),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Mi a baj\?/)).toBeDisabled();
+    open();
+    await waitFor(() => expect(navigation.push).toHaveBeenCalled());
+    const keys = api.create.mock.calls.map(
+      (call) => call[1].clientOperationId as string,
+    );
+    expect(keys[0]).toMatch(/^[A-Za-z0-9_.:-]{8,128}$/);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("a szerver elutasítása után a sima felvitel mezői javíthatók", async () => {
+    api.create
+      .mockReset()
+      .mockRejectedValue(new ApiError("A helyszín nem a partneré.", 400));
+    await urlapKitoltve([]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Hibajegy megnyitása" }),
+    );
+    expect(await screen.findByText("Nem sikerült")).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Mi a baj\?/)).not.toBeDisabled();
+  });
+
   it("a kiválasztott kollégákat a felvitellel együtt küldi", async () => {
     sheets.departments.mockResolvedValue({
       items: [
