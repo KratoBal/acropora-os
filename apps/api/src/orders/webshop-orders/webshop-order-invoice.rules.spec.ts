@@ -27,6 +27,7 @@ import {
   invoiceRefusal,
   newCustomerOf,
   proformaDraftOf,
+  proformaOf,
   orderLanguageOf,
 } from "./webshop-order-invoice.rules.js";
 
@@ -141,6 +142,28 @@ const grossOf = (
     assert.ok(amounts.ok);
     return Math.round((sum + Number(amounts.grossAmount)) * 100) / 100;
   }, 0);
+
+describe("the proforma on the order card: an unanswered letter", () => {
+  const shown = (emailStatus: string, lastOutcome: string | null) =>
+    proformaOf(
+      {
+        id: "p",
+        status: "ISSUED",
+        number: "D-1",
+        dueDate: null,
+        emailStatus,
+        lastOutcome,
+      },
+      new Date("2026-12-24T10:00:00Z"),
+    ).emailUnanswered;
+
+  it("is marked only when the stored FAILED comes from a send with no answer", () => {
+    assert.equal(shown("FAILED", "INDETERMINATE"), true);
+    assert.equal(shown("FAILED", "FAILED"), undefined);
+    // a new send is going: the old attempt says nothing about it
+    assert.equal(shown("SENDING", "INDETERMINATE"), undefined);
+  });
+});
 
 describe("the invoice draft from a webshop order", () => {
   // card 243c26b7: a measured product is sold in packs ("10 ml", "kg"); the line says the pack, the count stays the count

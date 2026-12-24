@@ -8,6 +8,7 @@ import {
   BadRequestException,
   ConflictException,
   ServiceUnavailableException,
+  type HttpException,
 } from "@nestjs/common";
 import { Prisma } from "@acropora/database";
 import type {
@@ -153,6 +154,13 @@ function setup(
   );
   return { service, calls };
 }
+
+/** The refusal's class and its machine code: the status alone does not say whether the letter went out. */
+const answeredWith =
+  (type: new (...args: never[]) => HttpException, code: string) =>
+  (error: unknown) =>
+    error instanceof type &&
+    (error.getResponse() as { code?: string }).code === code;
 
 describe("BillingDocumentEmailService", () => {
   /*
@@ -381,7 +389,7 @@ describe("BillingDocumentEmailService", () => {
       const { service, calls } = setup({ env, sender });
       await assert.rejects(
         service.send("doc-1", input(), USER),
-        ServiceUnavailableException,
+        answeredWith(ServiceUnavailableException, "MAIL_NOT_SENT"),
       );
       assert.deepEqual([calls.claim, calls.sent.length], [0, 0]);
     }
@@ -400,7 +408,7 @@ describe("BillingDocumentEmailService", () => {
     const failed = setup({ sendError: new Error("SMTP 550") });
     await assert.rejects(
       failed.service.send("doc-1", input(), USER),
-      BadGatewayException,
+      answeredWith(BadGatewayException, "MAIL_NOT_SENT"),
     );
     assert.equal(failed.calls.finished[0]!.outcome, "FAILED");
 
@@ -409,7 +417,7 @@ describe("BillingDocumentEmailService", () => {
     });
     await assert.rejects(
       unknown.service.send("doc-1", input(), USER),
-      ServiceUnavailableException,
+      answeredWith(ServiceUnavailableException, "MAIL_OUTCOME_UNKNOWN"),
     );
     assert.equal(unknown.calls.finished[0]!.outcome, "INDETERMINATE");
   });

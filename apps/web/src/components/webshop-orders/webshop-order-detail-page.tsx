@@ -1535,8 +1535,11 @@ function ProformaSection({
             </Field>
           ) : null}
           <Field label="Levél">
-            {(proforma.emailStatus && PROFORMA_MAIL[proforma.emailStatus]) ??
-              "Még nem ment ki"}
+            {proforma.emailUnanswered
+              ? "Nem tudni, kiment-e: kérdezd meg a címzettet, mielőtt újra küldöd."
+              : ((proforma.emailStatus &&
+                  PROFORMA_MAIL[proforma.emailStatus]) ??
+                "Még nem ment ki")}
           </Field>
         </div>
       ) : stuck ? (

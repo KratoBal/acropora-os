@@ -3,6 +3,7 @@ import {
   huBase,
 } from "../../partner-duplicates/partner-duplicate-groups.js";
 import {
+  billingEmailUnanswered,
   WEBSHOP_INVOICE_DUE_DAYS,
   WEBSHOP_PROFORMA_DUE_DAYS,
   szamlazzDocumentTotals,
@@ -1263,6 +1264,8 @@ export function proformaOf(
     number: string | null;
     dueDate: Date | null;
     emailStatus: string | null;
+    /** The last delivery's outcome; an unanswered one is stored as FAILED on the document. */
+    lastOutcome?: string | null;
     grossAmount?: { toFixed(digits: number): string } | null;
   },
   now: Date,
@@ -1274,6 +1277,9 @@ export function proformaOf(
     number: row.number,
     dueDate,
     emailStatus: row.emailStatus,
+    ...(billingEmailUnanswered(row.emailStatus, row.lastOutcome)
+      ? { emailUnanswered: true as const }
+      : {}),
     grossAmount: row.grossAmount ? row.grossAmount.toFixed(4) : null,
     expired: webshopProformaExpired(
       { status: row.status, dueDate },
