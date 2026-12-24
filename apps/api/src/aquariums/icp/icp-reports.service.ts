@@ -222,7 +222,12 @@ export class IcpReportsService {
           maximum,
           position:
             r.sampleKind === "TANK"
-              ? icpRangePosition({ value, minimum, maximum })
+              ? icpRangePosition({
+                  elementCode: r.elementCode,
+                  value,
+                  minimum,
+                  maximum,
+                })
               : null,
         };
       }),

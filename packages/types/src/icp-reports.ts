@@ -70,17 +70,31 @@ export interface IcpReportDetail {
   results: IcpReportResultRow[];
 }
 
+/** The pollutant group of the Fauna Marin sheet, as a closed list (acrobot 80490). */
+const ICP_POLLUTANTS: ReadonlySet<string> = new Set(
+  "Al Sb As Be Pb Cd La Hg Ag Ti W Sn Zr".split(" "),
+);
+
 /**
  * THE MARK AGAINST THE LABORATORY'S LIMITS: below the lower limit, within, above the upper one. A value is judged only where there is
- * a value (a "not detected" row has none, as in the measurement report: no value, no verdict) and a limit to judge against (the
- * reverse-osmosis rows carry none). The target is information, not a limit.
+ * a limit to judge against (the reverse-osmosis rows carry none). The target is information, not a limit. A NOT DETECTED value
+ * (`value: null`) is BELOW where the laboratory asks for a lower limit above zero: less than the laboratory can see is less than it
+ * asks for. Without such a limit it gets no mark, and a POLLUTANT never does, whatever lower number the laboratory prints beside it:
+ * not detected is good news there, and "low" would suggest dosing it (lanthanum is a phosphate binder). THE ONE RULE for the screen
+ * and the PDF.
  */
 export function icpRangePosition(row: {
+  elementCode: string;
   value: number | null;
   minimum: number | null;
   maximum: number | null;
 }): IcpRangePosition | null {
-  if (row.value === null) return null;
+  if (row.value === null)
+    return row.minimum !== null &&
+      row.minimum > 0 &&
+      !ICP_POLLUTANTS.has(row.elementCode)
+      ? "BELOW"
+      : null;
   if (row.minimum === null && row.maximum === null) return null;
   if (row.minimum !== null && row.value < row.minimum) return "BELOW";
   if (row.maximum !== null && row.value > row.maximum) return "ABOVE";

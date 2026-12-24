@@ -204,9 +204,15 @@ export const oceamoIcpAdapter: IcpLabAdapter = {
     const seen = new Set<string>();
     let kind: IcpParsedSampleKind | null = null;
     const first = lines.findIndex((l) => TABLES[l.trim().toLowerCase()]);
-    for (const raw of first < 0 ? [] : lines.slice(first)) {
-      const line = raw.trim();
-      if (LEGEND(line)) break;
+    const body = first < 0 ? [] : lines.slice(first).map((l) => l.trim());
+    for (let i = 0; i < body.length; i++) {
+      const line = body[i]!;
+      if (LEGEND(line)) {
+        // the legend ends the tables: a table after it would be lost without a word
+        if (body.slice(i).some((l) => HEADER(l)))
+          throw new IcpReadError("AMBIGUOUS_ROWS", "table after the legend");
+        break;
+      }
       if (line === "" || HEADER(line) || FOOTER(line)) continue;
       const table: IcpParsedSampleKind | undefined = TABLES[line.toLowerCase()];
       if (table) {

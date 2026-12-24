@@ -151,10 +151,12 @@ describe("the measurement report rows", () => {
   });
 
   /*
-    A "NOT DETECTED" RESULT IS NOT A ZERO (barracuda, plan review 70482). MI PIROSÍT: ha a n.d. sor "0 mg/l"-t ír (a `Number(null)` nulla),
-    ha a n.d. sor státuszt kap a tartományhoz mérve (egy nulla az alsó határ alatt "alacsony" lenne), ha beleszámít az eltérések számába.
+    A "NOT DETECTED" RESULT IS NOT A ZERO ON PAPER (barracuda, plan review 70482): it reads "n.d.", never "0". But where the laboratory
+    asks for a lower limit above zero it IS low (acrobot 80479: no mark there was a false reassurance). MI PIROSÍT: ha a n.d. sor
+    "0 mg/l"-t ír (a `Number(null)` nulla), ha az alsó határos n.d. sor jelzés nélkül marad vagy nem számít az eltérések közé, ha a
+    határ nélküli n.d. sor jelzést kap.
   */
-  it("a not-detected ICP result reads n.d., has no status and no deviation", () => {
+  it("a not-detected ICP result reads n.d.; only one the laboratory asks more than zero of is low", () => {
     const rows = icpRows([
       {
         elementCode: "Pb",
@@ -177,11 +179,11 @@ describe("the measurement report rows", () => {
       rows.map((r) => [r.measured, r.status, r.direction]),
       [
         ["n.d.", null, null],
-        ["n.d.", null, null],
+        ["n.d.", "ALERT", "LOW"],
       ],
     );
     assert.equal(rows[1]!.target, "380–420 mg/l");
-    assert.equal(deviationCount(rows), 0);
+    assert.equal(deviationCount(rows), 1);
   });
 
   it("D3: the latest report in the window, by its sampling day or else its upload day", () => {

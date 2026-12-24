@@ -107,6 +107,17 @@ describe("readIcpLines on an Oceamo report", () => {
     assert.equal(failure(replace("Pollutants", "Organics")), "AMBIGUOUS_ROWS");
   });
 
+  it("refuses a table after the legend instead of losing it", () => {
+    const legend = OCEAMO_ICP_LINES.findIndex((l) => l.startsWith("No action"));
+    const osmosis = OCEAMO_ICP_LINES.indexOf("Osmose");
+    const moved = [
+      ...OCEAMO_ICP_LINES.slice(0, osmosis),
+      OCEAMO_ICP_LINES[legend]!,
+      ...OCEAMO_ICP_LINES.slice(osmosis, legend),
+    ];
+    assert.equal(failure(moved), "AMBIGUOUS_ROWS");
+  });
+
   it("refuses a value printed in another unit than its ideal", () => {
     assert.equal(
       failure(replace("Calcium | 421 | mg/l", "Calcium | 421 | μg/l")),
