@@ -14,6 +14,7 @@ import {
 } from "@acropora/ui";
 import {
   hasAllPermissions,
+  icpElementLabel,
   PERMISSIONS,
   type IcpReportDetail,
   type IcpReportResultRow,
@@ -26,6 +27,7 @@ import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { icpReportsApi } from "@/lib/api/icp-reports";
 import {
+  ICP_LAB_RATING_LABELS,
   ICP_LIST_PATH,
   ICP_POSITION_LABELS,
   icpDay,
@@ -33,6 +35,19 @@ import {
   icpNumber,
   laboratoryName,
 } from "./icp-labels";
+
+const RATING_BADGE = {
+  GREEN: "success",
+  YELLOW: "amber",
+  RED: "danger",
+} as const satisfies Record<string, PilotBadgeVariant>;
+
+/** The rows that stand outside the limits come first; within both parts the laboratory's order (the list's) stays. */
+const deviatingFirst = (rows: IcpReportResultRow[]) => {
+  const off = (row: IcpReportResultRow) =>
+    row.position === "BELOW" || row.position === "ABOVE";
+  return [...rows.filter(off), ...rows.filter((row) => !off(row))];
+};
 
 const POSITION_BADGE = {
   BELOW: "danger",
@@ -104,8 +119,16 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
       </div>
     );
 
-  const tank = report.results.filter((r) => r.sampleKind === "TANK");
-  const osmosis = report.results.filter((r) => r.sampleKind === "RO_WATER");
+  const tank = deviatingFirst(
+    report.results.filter((r) => r.sampleKind === "TANK"),
+  );
+  const osmosis = deviatingFirst(
+    report.results.filter((r) => r.sampleKind === "RO_WATER"),
+  );
+  // the laboratory's own "something to do", which may differ from the limits
+  const flagged = report.results.filter(
+    (r) => r.labRating === "YELLOW" || r.labRating === "RED",
+  ).length;
   const high = tank.filter((r) => r.position === "ABOVE").length;
   const low = tank.filter((r) => r.position === "BELOW").length;
   const deviations = high + low;
@@ -138,6 +161,11 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
                       .filter(Boolean)
                       .join(", ")}`
                   : "Minden határral rendelkező elem megfelelő"}
+              </PilotBadge>
+            ) : null}
+            {flagged ? (
+              <PilotBadge variant="amber">
+                A labor {flagged} sornál jelez teendőt
               </PilotBadge>
             ) : null}
           </>
@@ -198,13 +226,17 @@ function ResultsTable({
   rows: IcpReportResultRow[];
   label: string;
 }) {
+  // the column stands only where the report carries marks at all
+  const columns = rows.some((row) => row.labRating)
+    ? [...COLUMNS, RATING_COLUMN]
+    : COLUMNS;
   return (
     <div aria-label={label}>
       <PilotDataTable
-        columns={COLUMNS}
+        columns={columns}
         rows={rows}
         rowKey={(row) => `${row.sampleKind}-${row.elementCode}`}
-        rowLabel={(row) => row.elementCode}
+        rowLabel={(row) => icpElementLabel(row.elementCode)}
         minWidth={640}
       />
     </div>
@@ -215,7 +247,9 @@ const COLUMNS: readonly PilotTableColumn<IcpReportResultRow>[] = [
   {
     id: "element",
     header: "Elem",
-    cell: (row) => <span className="font-medium">{row.elementCode}</span>,
+    cell: (row) => (
+      <span className="font-medium">{icpElementLabel(row.elementCode)}</span>
+    ),
   },
   {
     id: "value",
@@ -246,3 +280,16 @@ const COLUMNS: readonly PilotTableColumn<IcpReportResultRow>[] = [
       ),
   },
 ];
+
+const RATING_COLUMN: PilotTableColumn<IcpReportResultRow> = {
+  id: "labRating",
+  header: "Labor jelzése",
+  cell: (row) =>
+    row.labRating ? (
+      <PilotBadge variant={RATING_BADGE[row.labRating]}>
+        {ICP_LAB_RATING_LABELS[row.labRating]}
+      </PilotBadge>
+    ) : (
+      <span className="text-pilot-grey-400">–</span>
+    ),
+};

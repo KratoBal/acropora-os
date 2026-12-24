@@ -1,5 +1,7 @@
 import {
   ICP_READ_FAILURE_MESSAGES,
+  icpLaboratoryName,
+  type IcpLabRating,
   type IcpRangePosition,
   type IcpReadStatus,
   type IcpReportListItem,
@@ -10,14 +12,15 @@ import { formatDayHu } from "@/lib/format/date";
 export const ICP_LIST_PATH = "/icp";
 export const ICP_LIST_PAGE_SIZE = 25;
 
-/** The laboratories by their code in the database (`IcpReport.laboratoryCode`); an unknown code is shown as it is. */
-const LABORATORY_NAMES: Readonly<Record<string, string>> = {
-  FAUNAMARIN: "Fauna Marin",
-  OCEAMO: "Oceamo",
-  MODERNREEF: "Modern Reef",
-};
 export const laboratoryName = (code: string | null) =>
-  code === null ? "" : (LABORATORY_NAMES[code] ?? code);
+  code === null ? "" : icpLaboratoryName(code);
+
+/** The laboratory's own colour mark, in words. Not the same thing as the position against the limits. */
+export const ICP_LAB_RATING_LABELS: Readonly<Record<IcpLabRating, string>> = {
+  GREEN: "Rendben",
+  YELLOW: "Teendő",
+  RED: "Sürgős teendő",
+};
 
 export const ICP_STATUS_LABELS: Readonly<Record<IcpReadStatus, string>> = {
   READ: "Kiolvasva",

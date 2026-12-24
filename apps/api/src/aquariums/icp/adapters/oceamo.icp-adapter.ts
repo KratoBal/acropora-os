@@ -6,6 +6,7 @@ import {
   type IcpParsedResult,
   type IcpParsedSampleKind,
 } from "../icp-lab-adapter.js";
+import { readOceamoMarks } from "./oceamo-marks.js";
 
 /**
  * OCEAMO'S ICP REPORT (card d9f9761f). Everything that is Oceamo's is in this file.
@@ -20,8 +21,8 @@ import {
  *   - values use a decimal point, some ideal ranges a decimal comma, neither a thousands separator: a number that could carry one
  *     ("10.800") is a failure, never a guess.
  *   - the tables end at the legend of the colour marks; the letter and the dosing advice after it are not read.
- * The colour mark of a row ("Rating") is a picture beside it, not text: it is not read here, and it is never worked out from the ideal
- * (the laboratory marks some values outside its own range as fine).
+ * The colour mark of a row ("Rating") is a picture beside it, not text: `oceamo-marks.ts` reads it from the drawing. It is never
+ * worked out from the ideal (the laboratory marks some values outside its own range as fine).
  *
  * STRICT: between the first table and the legend every line must be a title, a header, the page footer or a known row. One sample is
  * not the whole layout, so anything else stops the reading instead of being left out.
@@ -191,6 +192,12 @@ function dayAfter(lines: readonly string[], label: RegExp): string {
 export const oceamoIcpAdapter: IcpLabAdapter = {
   key: "oceamo",
   laboratoryCode: LABORATORY_CODE,
+  readMarks: (bytes) =>
+    readOceamoMarks(bytes, (name) => {
+      const code = CODES[nameOf([name])];
+      if (!code) return null;
+      return `${/\(RO\)$/i.test(name) ? "RO_WATER" : "TANK"}:${code}`;
+    }),
 
   // the organic report is Oceamo's too and has none of the element tables: it is not this adapter's
   matches(lines) {

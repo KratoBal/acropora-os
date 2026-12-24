@@ -125,6 +125,7 @@ function row(
   },
   notDetected = false,
   sampleKind: "TANK" | "RO_WATER" = "TANK",
+  labRating: "GREEN" | "YELLOW" | "RED" | null = null,
 ): IcpReportDetail["results"][number] {
   return {
     sampleKind,
@@ -136,6 +137,7 @@ function row(
     target: limits.target ?? null,
     maximum: limits.maximum ?? null,
     position,
+    labRating,
   };
 }
 
@@ -250,6 +252,55 @@ describe("az ICP menü oldalai", () => {
     render(<IcpDetailPage reportId="r1" />);
     await screen.findByText("Medence");
     expect(screen.queryByText(/sorai nincsenek átvéve/)).toBeNull();
+  });
+
+  it("az eltérő sorok felül, a többi a saját sorrendjében; az elem mellett a magyar neve", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      results: [
+        row("Ca", 420, "WITHIN", { minimum: 400, maximum: 440 }),
+        row("Mg", 1100, "BELOW", { minimum: 1200 }),
+        row("Ba", 4, null, {}),
+        row("K", 450, "ABOVE", { maximum: 420 }),
+        row("XX", 1, null, {}),
+      ],
+    });
+    render(<IcpDetailPage reportId="r1" />);
+    const table = await screen.findByLabelText("Medence elemei");
+    const names = within(table)
+      .getAllByText(/^(Ca|Mg|Ba|K|XX)(,|$)/)
+      .map((node) => node.textContent);
+    expect([...new Set(names)]).toEqual([
+      "Mg, magnézium",
+      "K, kálium",
+      "Ca, kalcium",
+      "Ba, bárium",
+      "XX",
+    ]);
+  });
+
+  it("a labor jelzése külön oszlop, a határoktól függetlenül; jelzés nélküli jelentésnél nincs oszlop", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      results: [
+        // outside the laboratory's own range, and marked fine by the laboratory: both are shown
+        row("Li", 168, "ABOVE", { maximum: 150 }, false, "TANK", "GREEN"),
+        row("Zn", null, null, { target: 1 }, true, "TANK", "RED"),
+      ],
+    });
+    const marked = render(<IcpDetailPage reportId="r1" />);
+    expect(
+      (await screen.findAllByText("Labor jelzése")).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText("Rendben").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Sürgős teendő").length).toBeGreaterThan(0);
+    expect(screen.getByText("A labor 1 sornál jelez teendőt")).toBeTruthy();
+    marked.unmount();
+
+    api.detail.mockResolvedValue(detail);
+    render(<IcpDetailPage reportId="r1" />);
+    await screen.findByLabelText("Medence elemei");
+    expect(screen.queryByText("Labor jelzése")).toBeNull();
   });
 
   it("az icp.view önmagában kevés: az aquariums.view nélkül sem a lista, sem a jelentés nem tölt be", async () => {

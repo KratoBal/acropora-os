@@ -8,7 +8,11 @@ import {
 } from "../../purchasing/supplier-invoice-import/pdf-text-lines.js";
 import { SupplierInvoiceImportError } from "../../purchasing/supplier-invoice-import/supplier-invoice-import.error.js";
 import { IcpReadError } from "./icp-lab-adapter.js";
-import { readIcpLines } from "./icp-reading.js";
+import {
+  ICP_LAB_ADAPTERS,
+  readIcpLines,
+  type IcpReadReport,
+} from "./icp-reading.js";
 import { IcpReportRepository } from "./icp-report.repository.js";
 
 /** THE LIMITS OF THE SYNCHRONOUS READ (barracuda, plan review 70482, point a): a PDF is an untrusted input and the read runs in the upload's request. */
@@ -102,7 +106,12 @@ export class IcpReportService {
       await this.repository.persistRead({
         aquariumId,
         documentId,
-        report: outcome.report,
+        report: await this.marked(
+          outcome.adapterKey,
+          outcome.report,
+          bytes,
+          timeoutMs,
+        ),
         bytes,
       });
     } catch (error) {
@@ -112,6 +121,30 @@ export class IcpReportService {
       return "STORE_UNAVAILABLE";
     }
     return null;
+  }
+
+  /** The report with the laboratory's colour marks where its adapter reads them; without them when that fails: never a failed read. */
+  private async marked(
+    adapterKey: string,
+    report: IcpReadReport,
+    bytes: Uint8Array,
+    timeoutMs: number,
+  ): Promise<IcpReadReport> {
+    const adapter = ICP_LAB_ADAPTERS.find((a) => a.key === adapterKey);
+    if (!adapter?.readMarks) return report;
+    try {
+      const marks = await withTimeout(adapter.readMarks(bytes), timeoutMs);
+      return {
+        ...report,
+        results: report.results.map((r) => ({
+          ...r,
+          labRating: marks.get(`${r.sampleKind}:${r.elementCode}`) ?? null,
+        })),
+      };
+    } catch (error) {
+      this.logger.warn(`ICP marks: ${(error as Error).message}`);
+      return report;
+    }
   }
 
   summaries(aquariumId: string, documentIds: readonly string[]) {

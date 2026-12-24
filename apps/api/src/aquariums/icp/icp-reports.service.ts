@@ -174,6 +174,7 @@ export class IcpReportsService {
             minimum: true,
             target: true,
             maximum: true,
+            labRating: true,
           },
         },
       },
@@ -220,6 +221,7 @@ export class IcpReportsService {
           minimum,
           target: num(r.target),
           maximum,
+          labRating: r.labRating,
           position:
             r.sampleKind === "TANK"
               ? icpRangePosition({

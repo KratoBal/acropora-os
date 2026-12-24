@@ -9,6 +9,7 @@ import type {
   AquariumMeasurementOccasion,
   AuthenticatedUser,
 } from "@acropora/types";
+import { icpLaboratoryName } from "@acropora/types";
 
 import { AquariumMeasurementMailService } from "../notifications/mail/aquarium-measurement-mail.service.js";
 import { NotificationsService } from "../notifications/notifications.service.js";
@@ -338,7 +339,7 @@ export class AquariumMeasurementsService {
     const icp = report
       ? {
           // the sampling day, or the upload day when the laboratory gave none
-          title: `ICP eredmények · ${report.laboratoryCode} · ${report.sampledAt ? "minta" : "feltöltve"}: ${formatReportMoment(icpReportDay(report).toISOString()).replace(/ \d{1,2}:\d{2}$/, "")}`,
+          title: `ICP eredmények · ${icpLaboratoryName(report.laboratoryCode)} · ${report.sampledAt ? "minta" : "feltöltve"}: ${formatReportMoment(icpReportDay(report).toISOString()).replace(/ \d{1,2}:\d{2}$/, "")}`,
           rows: icpRows(
             report.results.map((r) => ({
               elementCode: r.elementCode,
