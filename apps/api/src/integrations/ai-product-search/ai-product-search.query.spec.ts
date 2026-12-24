@@ -5,7 +5,7 @@ import {
   asksOnlyAboutServices,
   everyWord,
   onlyAsks,
-  piecesBesideAsking,
+  piecesFirst,
   questionPieces,
 } from "./ai-product-search.query.js";
 
@@ -131,9 +131,9 @@ describe("questionPieces", () => {
   });
 });
 
-it("piecesBesideAsking: only when a word that asks was left out, and a product is left", () => {
+it("piecesFirst: only when a word that asks was left out or it holds a size, and a product is left", () => {
   assert.deepEqual(
-    piecesBesideAsking("Mennyibe kerül a Trace 1?"),
+    piecesFirst("Mennyibe kerül a Trace 1?"),
     questionPieces("Trace 1"),
   );
   for (const query of [
@@ -143,7 +143,7 @@ it("piecesBesideAsking: only when a word that asks was left out, and a product i
     "Mennyi az ára?",
     "",
   ])
-    assert.deepEqual(piecesBesideAsking(query), [], query);
+    assert.deepEqual(piecesFirst(query), [], query);
 });
 
 it("onlyAsks: every word asks, and nothing is left to look for", () => {
@@ -203,4 +203,52 @@ it("everyWord is the search as it was: each word glued together, nothing left ou
     "7028900",
     "hűtő",
   ]);
+});
+
+/*
+  WHAT TURNS THESE RED: "22 kg" and "22kg" asked for differently; a number without its unit; the last step losing the two words of a size.
+*/
+describe("a size is one piece", () => {
+  const pieces = (query: string) => piecesFirst(query);
+
+  it("the same whichever way it is written", () => {
+    for (const same of [
+      [
+        "Reef Salt 22 kg",
+        "Reef Salt 22kg",
+        "Reef Salt 22 kg-os",
+        "Reef Salt (22 KG)",
+        "Reef Salt 22 kilós",
+        "Reef Salt 22 kiló",
+      ],
+      ["AMIN 1000 ml", "AMIN 1000ml", "AMIN 1000 ml-es"],
+      ["Schego 350 l/h", "Schego 350l/h", "Schego 350 liter/h"],
+      ["só 7,5 kg", "só 7,5kg", "só 7.5 kg"],
+    ])
+      for (const query of same)
+        assert.deepEqual(pieces(query), pieces(same[0]!), query);
+    assert.equal(pieces("Reef Salt 22 kg").length, 3);
+  });
+
+  it("a number beside something else, and a unit without a number, are words as before", () => {
+    for (const query of [
+      "Trace 1 bárium",
+      "Hydra 32 HD",
+      "tengeri só /kg",
+      "Radion XR15 G5",
+    ])
+      assert.deepEqual(pieces(query), [], query);
+  });
+
+  it("the last step has the number and the unit apart, as the index may", () => {
+    assert.deepEqual(
+      questionPieces("Reef Salt 22 kg").map(({ beginnings }) => beginnings),
+      ["Reef:*", "Salt:*", "22:*", "kg:*"],
+    );
+  });
+
+  it("beside a service alone it names no product", () => {
+    assert.equal(asksOnlyAboutServices("Mennyi a szállítás 25 kg-ra?"), true);
+    assert.equal(asksOnlyAboutServices("25 kg só szállítása?"), false);
+  });
 });

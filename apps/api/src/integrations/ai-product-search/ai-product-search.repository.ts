@@ -8,7 +8,7 @@ import {
   asksOnlyAboutServices,
   everyWord,
   onlyAsks,
-  piecesBesideAsking,
+  piecesFirst,
   questionPieces,
   type QuestionPiece,
 } from "./ai-product-search.query.js";
@@ -287,10 +287,10 @@ export class AiProductSearchRepository extends Repository {
     const expression = terms.map((word) => `${word}:*`).join(" & ");
     const take = Math.min(limit, AI_PRODUCT_SEARCH_MAX_HITS);
 
-    // the words that ask are not the product's: without them first
-    const besideAsking = piecesBesideAsking(query);
-    if (besideAsking.length > 0) {
-      const beside = await this.matchPieces(besideAsking, take);
+    // the words that ask are not the product's, and a size is one word or two: without the first and with both ways of the second, first
+    const first = piecesFirst(query);
+    if (first.length > 0) {
+      const beside = await this.matchPieces(first, take);
       if (beside.totalMatched > 0) return beside;
     }
 
@@ -300,9 +300,10 @@ export class AiProductSearchRepository extends Repository {
     );
     if (found.totalMatched > 0) return found;
 
-    // nothing holds every word: its pieces, split the way the index splits them, unless they were just asked for
+    // nothing holds every word: its pieces, split the way the index splits them, unless the same ones were just asked for
     const pieces = questionPieces(query);
-    if (besideAsking.length > 0 || pieces.length === 0) return found;
+    if (pieces.length === 0 || JSON.stringify(pieces) === JSON.stringify(first))
+      return found;
     return this.matchPieces(pieces, take);
   }
 
