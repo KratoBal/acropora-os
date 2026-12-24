@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { everyWord, questionPieces } from "./ai-product-search.query.js";
+import {
+  asksOnlyAboutServices,
+  everyWord,
+  questionPieces,
+} from "./ai-product-search.query.js";
 
 const beginnings = (query: string) =>
   questionPieces(query).map((piece) => piece.beginnings);
@@ -81,11 +85,45 @@ describe("questionPieces", () => {
       "Meddig lehetséges a visszaküldés?",
       "Mennyi idő a szavatosság?",
       "Mennyi a fizetési idő?",
+      "Van személyes átvétel?",
+      "Mennyi a szállítási költség?",
+      "Van ingyenes szállítás?",
+      "Van házhoz szállítás?",
+      "Van 2 év garancia?",
       " - ",
       "",
     ])
       assert.deepEqual(questionPieces(query), [], query);
   });
+});
+
+it("asksOnlyAboutServices: a service is named, and nothing that may be a product", () => {
+  for (const query of [
+    "Van személyes átvétel?",
+    "Átvehetem személyesen?",
+    "Mennyi a szállítási díj?",
+    "Van garancia?",
+    "Van 2 év garancia?",
+  ])
+    assert.equal(asksOnlyAboutServices(query), true, query);
+  for (const query of [
+    // no service is named: the first step runs as before, whatever the words are
+    "Van raktáron?",
+    "személyes",
+    "20",
+    "",
+    // a product, or a type number, beside the service
+    "Van személyes átvétel a Tunze hűtőre?",
+    "Van garancia a 6045 típusra?",
+    "6045 garancia",
+    "Van szállítódoboz?",
+    "Van ingyenes csomag?",
+  ])
+    assert.equal(asksOnlyAboutServices(query), false, query);
+});
+
+it("a short number is still searched for when no service is named", () => {
+  assert.notDeepEqual(questionPieces("Van 20?"), []);
 });
 
 it("everyWord is the search as it was: each word glued together, nothing left out", () => {

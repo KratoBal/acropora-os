@@ -4,7 +4,11 @@ import { Prisma, Repository, prisma } from "@acropora/database";
 import { findMainWarehouse } from "../../common/warehouse.util.js";
 import { CORRECTED_COUNT_LINE } from "../../inventory/counted-variant.js";
 import { AI_PRODUCT_SEARCH_MAX_HITS } from "./ai-product-search.config.js";
-import { everyWord, questionPieces } from "./ai-product-search.query.js";
+import {
+  asksOnlyAboutServices,
+  everyWord,
+  questionPieces,
+} from "./ai-product-search.query.js";
 import type { OwnOfferVariant } from "./ai-product-search.own-offer.js";
 
 /**
@@ -255,7 +259,8 @@ export class AiProductSearchRepository extends Repository {
      * kifejezésre hibát dob, és egy hibaüzenet ugyanolyan üres eredmény,
      * csak drágábban és zajosabban.
      */
-    if (terms.length === 0) return { rows: [], totalMatched: 0 };
+    if (terms.length === 0 || asksOnlyAboutServices(query))
+      return { rows: [], totalMatched: 0 };
 
     /**
      * MINDEN SZO PREFIXKENT MEGY BE, ES EZ EGY MERT HIANYT POTOL.

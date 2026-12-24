@@ -3,6 +3,7 @@
  *
  * The AI service sends the customer's whole message on purpose, so turning it into search words is done here, in two steps:
  *
+ * 0. a question about the shop's services alone is not searched for at all (`asksOnlyAboutServices`);
  * 1. every word is required, as always (`everyWord`). Whatever this finds is the answer, unchanged;
  * 2. only when it finds nothing: the words that ask are left out, and the rest is split the way the index splits it
  *    (`questionPieces`). Every remaining word is still required: with one allowed to be missing, a question about the weather got
@@ -56,7 +57,11 @@ const FILLER_WORDS = wordSet(
   "valaki valami valamint való vagyok van vannak volt voltam voltak voltunk vissza vele viszont volna",
   "nap napok napon belül hét héten hónap hónapig év évig óra órán idő ideig meddig",
   "tudok tudom tudnék tudnám lehetne lehetséges",
+  "személyes személyesen költség költsége költséget díj díja díjat ingyenes ingyenesen ingyen házhoz",
 );
+
+/** "2 év garancia", "14 nap szállítás": beside a service word a number this short counts something. Longer ones are type numbers. */
+const COUNT = /^\d{1,2}$/;
 
 function wordSet(...lines: string[]): ReadonlySet<string> {
   return new Set(lines.join(" ").split(" ").map(plain));
@@ -73,9 +78,18 @@ export interface QuestionPiece {
   beginnings: string;
 }
 
-/** What is between two spaces, without the words that ask; empty when only the shop's services and filler words are left. */
-export function questionPieces(query: string): QuestionPiece[] {
+interface Question {
+  pieces: QuestionPiece[];
+  /** It names a service of the shop. */
+  service: boolean;
+  /** It holds a word that may name a product. */
+  product: boolean;
+}
+
+function readQuestion(query: string): Question {
+  let service = false;
   let product = false;
+  let count = false;
   // a control character ends a word (Postgres refuses a NUL), and so does a mark typed without a space: "Szia,Tunze"
   const words = query.split(/[\s\p{Cc}]+|(?<=\p{L})[,;:!?](?=\p{L})/u);
   const pieces = words.flatMap((word) => {
@@ -83,10 +97,11 @@ export function questionPieces(query: string): QuestionPiece[] {
     const asks = (part: string, index: number) =>
       ASKING_WORDS.has(plain(part)) || (index > 0 && plain(part) === "e"); // "van-e"
     if (parts.every(asks)) return [];
-    product ||= parts.some(
-      (part) =>
-        !SERVICE_WORD.test(plain(part)) && !FILLER_WORDS.has(plain(part)),
-    );
+    for (const part of parts.map(plain)) {
+      if (SERVICE_WORD.test(part)) service = true;
+      else if (COUNT.test(part)) count = true;
+      else if (!FILLER_WORDS.has(part)) product = true;
+    }
     const typed = word.replace(/^[^\p{L}\p{N}/]+|[^\p{L}\p{N}]+$/gu, "");
     return [
       {
@@ -95,5 +110,20 @@ export function questionPieces(query: string): QuestionPiece[] {
       },
     ];
   });
+  return { pieces, service, product: product || (count && !service) };
+}
+
+/** What is between two spaces, without the words that ask; empty when only the shop's services and filler words are left. */
+export function questionPieces(query: string): QuestionPiece[] {
+  const { pieces, product } = readQuestion(query);
   return product ? pieces : [];
+}
+
+/**
+ * "Van személyes átvétel?": a service and no product. It has nothing to look for, and the first step would still find something: the
+ * index drops "van", and 158 products have the other two words in their text (the test shop's catalogue, 2026-12-24).
+ */
+export function asksOnlyAboutServices(query: string): boolean {
+  const { service, product } = readQuestion(query);
+  return service && !product;
 }

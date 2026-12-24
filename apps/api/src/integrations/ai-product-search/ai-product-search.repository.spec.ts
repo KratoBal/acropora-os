@@ -108,6 +108,43 @@ describe("AiProductSearchRepository: the second step", () => {
     ]);
   });
 
+  it("neither step is asked for a question about the shop's services alone (the first would find: barracuda, #3670)", async () => {
+    for (const query of [
+      "Van személyes átvétel?",
+      "Mennyi a szállítási költség?",
+      "Van garancia?",
+      "Van 2 év garancia?",
+    ])
+      assert.deepEqual(await asked(query, true), {
+        totals: [],
+        totalMatched: 0,
+      });
+  });
+
+  it("with any other word in the question the first step is today's, to the letter", async () => {
+    for (const query of [
+      "Van személyes átvétel a Tunze hűtőre?",
+      "Mikor érkezik meg a rendelésem?",
+      "6045 garancia",
+      "Mag-Float garancia 2 év",
+      "személyes ingyenes díj",
+      "Van raktáron?",
+      "Van csere?",
+      "20",
+    ]) {
+      // written out here on purpose: the expression the search has always sent
+      const today = query
+        .split(/\s+/)
+        .map((word) => `${word.replace(/[^\p{L}\p{N}]+/gu, "")}:*`)
+        .join(" & ");
+      assert.deepEqual(
+        await asked(query, true),
+        { totals: [[today]], totalMatched: 1 },
+        query,
+      );
+    }
+  });
+
   it("is not asked when only asking words were typed", async () => {
     assert.deepEqual(await asked("Van raktáron?", false), {
       totals: [["Van:* & raktáron:*"]],
