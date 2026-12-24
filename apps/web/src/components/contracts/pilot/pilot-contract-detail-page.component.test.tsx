@@ -25,6 +25,7 @@ const api = vi.hoisted(() => ({
 const orderApi = vi.hoisted(() => ({
   list: vi.fn(),
   createContractJob: vi.fn(),
+  createMissingSheet: vi.fn(),
   uploadCustomerForm: vi.fn(),
 }));
 const worksheetsApi = vi.hoisted(() => ({ departments: vi.fn() }));
@@ -399,6 +400,43 @@ describe("PilotContractDetailPage -- tétel törlése", () => {
     expect(items.map((sent) => sent.id)).toEqual(["item-1"]);
     await waitFor(() => expect(screen.queryByText(/2000 Ft/)).toBeNull());
     expect(screen.getByText(/1000 Ft × 1 db/)).toBeTruthy();
+  });
+
+  it("WEB-CONTRACT-ORDER-NO-SHEET: az aláírt, lap nélküli megrendelőlap megmondja, miért, és a gombbal pótolható", async () => {
+    const signed = {
+      id: "order-1",
+      number: "MR-1",
+      status: "SIGNED",
+      source: "GENERATED",
+      serviceJobId: null,
+      missingSheetReason: "Archivált helyszínre nem nyitható munkalap: „A”.",
+      occasionYear: 2026,
+      contract: { id: "contract-1", number: "SZ", title: "T" },
+      items: [],
+      documents: [],
+    };
+    orderApi.list
+      .mockResolvedValueOnce([signed])
+      .mockResolvedValue([{ ...signed, serviceJobId: "job-9" }]);
+    orderApi.createMissingSheet.mockReset().mockResolvedValue({});
+    render(<PilotContractDetailPage contractId="contract-1" />);
+
+    expect(
+      await screen.findByText(/A karbantartási lap nem készült el/),
+    ).toBeTruthy();
+    expect(screen.getByText(/Archivált helyszínre nem nyitható/)).toBeTruthy();
+    const button = screen.getByRole("button", {
+      name: "Karbantartási lap elkészítése",
+    });
+    fireEvent.click(button);
+    expect(button.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(button);
+
+    expect(
+      await screen.findByRole("link", { name: "Karbantartási lap" }),
+    ).toBeTruthy();
+    expect(orderApi.createMissingSheet).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/nem készült el/)).toBeNull();
   });
 
   it("megrendelőlapban szereplő tétel nem törölhető, és ki van írva, miért", async () => {
@@ -1150,6 +1188,32 @@ describe("PilotContractDetailPage -- lap megrendelőlap nélkül és vevői megr
         .getByRole("checkbox", { name: /2\. Vízcsere/ })
         .hasAttribute("disabled"),
     ).toBe(false);
+  });
+
+  it("WEB-CONTRACT-JOB-SEPARATE-CLEARS: a külön lapok megnyitása után a kijelölés törlődik", async () => {
+    createContractJob()
+      .mockReset()
+      .mockResolvedValue({
+        serviceJobId: "job-1",
+        serviceJobIds: ["job-1", "job-2"],
+      });
+    render(<PilotContractDetailPage contractId="contract-1" />);
+    fireEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Tételenként külön lap és munkalap",
+      }),
+    );
+    const button = () =>
+      screen.getByRole("button", {
+        name: /Karbantartási lap megrendelőlap nélkül/,
+      });
+    fireEvent.click(button());
+    expect(await screen.findByText(/önálló lap/)).toBeTruthy();
+    for (const name of [/1\. Szűrőcsere/, /2\. Vízcsere/])
+      expect(
+        (screen.getByRole("checkbox", { name }) as HTMLInputElement).checked,
+      ).toBe(false);
+    expect(button().hasAttribute("disabled")).toBe(true);
   });
 
   it("WEB-CONTRACT-JOB: a kijelölt tételekből lapot nyit, és a lapra visz", async () => {

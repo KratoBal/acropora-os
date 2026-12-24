@@ -75,6 +75,7 @@ function wire(overrides: Record<string, unknown> = {}) {
       ids.map((id) => ({ id, name: id, parentId: null })),
     departmentPaths: async (ids: readonly string[]) =>
       new Map(ids.map((id) => [id, [id]])),
+    inactiveDepartments: async () => new Set<string>(),
     lastNumberOfYear: async () => null,
     reserveOccasions: async (
       _input: unknown,
