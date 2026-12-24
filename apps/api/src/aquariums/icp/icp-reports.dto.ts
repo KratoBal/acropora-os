@@ -1,5 +1,13 @@
 import { Type } from "class-transformer";
-import { IsIn, IsInt, IsOptional, IsString, Min } from "class-validator";
+import {
+  IsIn,
+  IsInt,
+  IsISO8601,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Min,
+} from "class-validator";
 import { ICP_READ_STATUSES, type IcpReadStatus } from "@acropora/types";
 
 export class IcpReportListQueryDto {
@@ -9,4 +17,13 @@ export class IcpReportListQueryDto {
   @IsString() @IsOptional() search?: string;
   @IsString() @IsOptional() aquariumId?: string;
   @IsIn(ICP_READ_STATUSES) @IsOptional() status?: IcpReadStatus;
+}
+
+export class UpdateIcpLetterDto {
+  @IsString() @MaxLength(10_000) text!: string;
+  @IsISO8601() expectedUpdatedAt!: string;
+}
+
+export class ApproveIcpLetterDto {
+  @IsISO8601() expectedUpdatedAt!: string;
 }

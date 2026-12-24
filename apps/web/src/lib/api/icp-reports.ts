@@ -1,4 +1,8 @@
-import type { IcpReportDetail, IcpReportListResponse } from "@acropora/types";
+import type {
+  IcpLetterView,
+  IcpReportDetail,
+  IcpReportListResponse,
+} from "@acropora/types";
 
 import { apiRequest } from "./client";
 
@@ -17,6 +21,35 @@ export const icpReportsApi = {
       `/icp-reports/${encodeURIComponent(id)}`,
       token,
       { signal },
+    );
+  },
+  requestLetter(token: string, id: string) {
+    return apiRequest<IcpLetterView>(
+      `/icp-reports/${encodeURIComponent(id)}/letter/request`,
+      token,
+      { method: "POST" },
+    );
+  },
+  saveLetter(
+    token: string,
+    id: string,
+    body: { text: string; expectedUpdatedAt: string },
+  ) {
+    return apiRequest<IcpLetterView>(
+      `/icp-reports/${encodeURIComponent(id)}/letter`,
+      token,
+      { method: "PATCH", body: JSON.stringify(body) },
+    );
+  },
+  approveLetter(
+    token: string,
+    id: string,
+    body: { expectedUpdatedAt: string },
+  ) {
+    return apiRequest<IcpLetterView>(
+      `/icp-reports/${encodeURIComponent(id)}/letter/approve`,
+      token,
+      { method: "POST", body: JSON.stringify(body) },
     );
   },
 };

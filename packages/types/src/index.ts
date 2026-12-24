@@ -25,14 +25,21 @@ export type {
   OwnedDocumentSummary,
 } from "./owned-document.js";
 export {
+  ICP_LETTER_TITLES,
   ICP_ORGANIC_GROUPS,
   ICP_ORGANIC_GROUP_LABELS,
   ICP_SCREENING_CATEGORY_LABELS,
+  icpLetterMentions,
+  icpLetterSections,
   icpOrganicDirection,
   icpOrganicName,
   icpOrganicSections,
 } from "./icp-organic.js";
 export type {
+  IcpLetterSection,
+  IcpLetterSectionKey,
+  IcpLetterStaffView,
+  IcpLetterView,
   IcpOrganicGroup,
   IcpOrganicResultRow,
   IcpOrganicSections,

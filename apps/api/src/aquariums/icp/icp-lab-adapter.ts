@@ -86,6 +86,8 @@ export interface IcpParsedReport {
     notMeasured: number;
     /** filled after the text is read, from the page (`readScreening`) */
     screening?: IcpParsedScreeningHit[];
+    /** the laboratory's letter, names masked; null where it could not be taken safely */
+    letter?: string | null;
   };
 }
 

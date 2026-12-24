@@ -1215,6 +1215,8 @@ model User {
   incomingReadingsReviewed            IncomingDocumentReading[]           @relation("IncomingDocumentReadingReviewedBy")
   measurementRecommendationsRequested AquariumMeasurementRecommendation[] @relation("MeasurementRecommendationRequestedBy")
   measurementRecommendationsApproved  AquariumMeasurementRecommendation[] @relation("MeasurementRecommendationApprovedBy")
+  icpLabLettersRequested              IcpLabLetter[]                      @relation("IcpLabLetterRequestedBy")
+  icpLabLettersApproved               IcpLabLetter[]                      @relation("IcpLabLetterApprovedBy")
   recordedDoseEffects                 ProductDoseEffect[]                 @relation("DoseEffectRecordedBy")
   verifiedDoseEffects                 ProductDoseEffect[]                 @relation("DoseEffectVerifiedBy")
   doseEffectVersions                  ProductDoseEffectVersion[]          @relation("DoseEffectVersionBy")
@@ -7579,6 +7581,7 @@ model IcpReport {
   results        IcpResult[]
   organicResults IcpOrganicResult[]
   screeningHits  IcpScreeningHit[]
+  letter         IcpLabLetter?
   reads          IcpDocumentRead[]
 
   @@unique([laboratoryCode, reportNumber])
@@ -7623,6 +7626,29 @@ model IcpScreeningHit {
   report   IcpReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
 
   @@unique([reportId, name])
+}
+
+/// THE LABORATORY'S LETTER of an organic report, and its Hungarian summary (an AI draft until a person approves it).
+model IcpLabLetter {
+  reportId      String    @id
+  /// the English letter without salutation and signature, the report's known names masked
+  text          String
+  /// exactly what the model was given (`text` with the OS's own names masked as well)
+  aiInput       String?
+  aiDraft       String?
+  aiModel       String?
+  aiRequestedAt DateTime?
+  draftText     String?
+  approvedText  String?
+  requestedById String?
+  approvedById  String?
+  approvedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  report      IcpReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  requestedBy User?     @relation("IcpLabLetterRequestedBy", fields: [requestedById], references: [id], onDelete: SetNull)
+  approvedBy  User?     @relation("IcpLabLetterApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
 }
 
 /// The laboratory's own colour mark beside a result, kept apart from the range.

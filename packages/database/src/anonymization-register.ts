@@ -1094,6 +1094,14 @@ export const ANONYMIZATION_REGISTER: Readonly<
     name: "business",
     category: "business",
   },
+  IcpLabLetter: {
+    text: "freeText",
+    aiInput: "freeText",
+    aiDraft: "freeText",
+    aiModel: "business",
+    draftText: "freeText",
+    approvedText: "freeText",
+  },
   IcpDocumentRead: {
     aquariumId: "identifier",
     reasonCode: "business",

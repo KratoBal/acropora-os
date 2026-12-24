@@ -11,6 +11,7 @@ import {
 } from "@acropora/types";
 
 import { AquariumsService } from "../aquariums.service.js";
+import { ICP_LETTER_SELECT, icpLetterView } from "./icp-letter.service.js";
 import type { IcpReportListQueryDto } from "./icp-reports.dto.js";
 
 const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
@@ -199,6 +200,7 @@ export class IcpReportsService {
           orderBy: { name: "asc" },
           select: { name: true, category: true, signal: true },
         },
+        letter: { select: ICP_LETTER_SELECT },
       },
     });
     const visibility = await this.aquariums.readVisibility(user);
@@ -209,6 +211,7 @@ export class IcpReportsService {
             id: true,
             name: true,
             sharedWithShopAt: true,
+            ownerAccountId: true,
             customer: { select: { displayName: true } },
           },
         })
@@ -245,6 +248,9 @@ export class IcpReportsService {
       kind: report.kind,
       companionReportId: companion?.id ?? null,
       unmeasuredRows: report.unmeasuredRows,
+      letter: report.letter
+        ? icpLetterView(report.letter, user, aquarium)
+        : null,
       organicResults: report.organicResults.map((r) => ({
         // written by the reader from the same closed list
         groupCode: r.groupCode as IcpOrganicGroup,

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  icpLetterMentions,
   icpOrganicDirection,
   icpOrganicName,
   icpOrganicSections,
@@ -29,6 +30,7 @@ import {
   icpNumber,
   laboratoryName,
 } from "./icp-labels";
+import { IcpLetterCard } from "./icp-letter-card";
 import { IcpReportTabs } from "./icp-report-tabs";
 
 /**
@@ -37,9 +39,11 @@ import { IcpReportTabs } from "./icp-report-tabs";
  * are the laboratory's own marks, and no page line says that everything is fine.
  */
 export function IcpOrganicReport({
+  token,
   report,
   data,
 }: {
+  token: string;
   report: IcpReportDetail;
   /** the report's own data block, shared with the inorganic page */
   data: ReactNode;
@@ -94,6 +98,15 @@ export function IcpOrganicReport({
         }
       />
       <IcpReportTabs report={report} />
+
+      {report.letter ? (
+        <IcpLetterCard
+          key={report.id}
+          token={token}
+          reportId={report.id}
+          initial={report.letter}
+        />
+      ) : null}
 
       {/* no marks read is not the same as nothing flagged, and must not look like it */}
       {!marked ? (
@@ -209,7 +222,11 @@ export function IcpOrganicReport({
           </p>
           <div aria-label="Szélesebb szűrés">
             <PilotDataTable
-              columns={SCREENING_COLUMNS}
+              columns={
+                report.letter
+                  ? [...SCREENING_COLUMNS, letterColumn(report.letter.original)]
+                  : SCREENING_COLUMNS
+              }
               rows={hits}
               rowKey={(row) => row.name}
               rowLabel={(row) => row.name}
@@ -399,3 +416,17 @@ const SCREENING_COLUMNS: readonly PilotTableColumn<IcpScreeningHitRow>[] = [
     ),
   },
 ];
+
+/** Whether the laboratory names the substance in its letter; without a letter there is no such column. */
+const letterColumn = (
+  letter: string,
+): PilotTableColumn<IcpScreeningHitRow> => ({
+  id: "letter",
+  header: "A levélben",
+  cell: (row) =>
+    icpLetterMentions(letter, row.name) ? (
+      <PilotBadge variant="grey">kiemeli</PilotBadge>
+    ) : (
+      "–"
+    ),
+});
