@@ -33,7 +33,11 @@ export function readIcpLines(
   if (!adapter) return { ok: false, failure: "UNKNOWN_LAB", adapterKey: null };
   try {
     const report = adapter.parse(lines);
-    checkReport(report, options.today);
+    checkReport(
+      report,
+      options.today,
+      adapter.requiredTankElements?.(lines) ?? ICP_REQUIRED_TANK_ELEMENTS,
+    );
     return { ok: true, adapterKey: adapter.key, report };
   } catch (error) {
     if (error instanceof IcpReadError)
@@ -42,7 +46,11 @@ export function readIcpLines(
   }
 }
 
-function checkReport(report: IcpParsedReport, today: string): void {
+function checkReport(
+  report: IcpParsedReport,
+  today: string,
+  required: readonly string[],
+): void {
   // sampling <= arrival <= today: a day-month swap fails here even when the day is under 12
   if (
     !DAY.test(report.sampledAt) ||
@@ -57,7 +65,7 @@ function checkReport(report: IcpParsedReport, today: string): void {
   );
   if (
     tank.length < ICP_MIN_TANK_ROWS ||
-    ICP_REQUIRED_TANK_ELEMENTS.some((code) => !present.has(code))
+    required.some((code) => !present.has(code))
   )
     throw new IcpReadError("TOO_FEW_ROWS");
   for (const r of tank) {
