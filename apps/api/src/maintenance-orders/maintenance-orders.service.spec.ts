@@ -1641,7 +1641,7 @@ describe("MaintenanceOrdersService: an archived site (card 639f8515)", () => {
     assert.match((await reasonOf(signed(), archived)) ?? "", /Archivált/);
     assert.equal(
       await reasonOf(signed()),
-      "A megszakadt lépés a gombbal befejezhető.",
+      "Az aláírt példány megvan; a partner portálról feltöltött példánynál (vagy megszakadt lépés után) a lapot a gombbal kell elkészíteni.",
     );
     assert.equal(await reasonOf(signed("job-1"), archived), null);
     assert.equal(await reasonOf(orderRow("ISSUED"), archived), null);
@@ -1671,5 +1671,57 @@ describe("MaintenanceOrdersService: an archived site (card 639f8515)", () => {
       /Csak aláírt megrendelőlaphoz/,
     );
     assert.deepEqual(unsigned.writes, []);
+  });
+});
+
+describe("MaintenanceOrdersService: a partner uploads the signed copy (card a6ae8266)", () => {
+  const PARTNER: AuthenticatedUser = { ...ACTOR, customerId: "customer-1" };
+  const pdf = {
+    mimetype: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4 ..."),
+    originalname: "alairt.pdf",
+    size: 10,
+  } as Express.Multer.File;
+  /** the job and worksheet services refuse a partner, as the real ones do */
+  function portal(status: "ISSUED" | "SIGNED") {
+    const saved: string[] = [];
+    const refused = async () => {
+      throw new BadRequestException(
+        "Karbantartási lapot csak a szerviz nyithat",
+      );
+    };
+    let current: "ISSUED" | "SIGNED" = status;
+    const repository = fakeRepository({
+      detail: async () => ({ ...orderRow(current), serviceJobId: null }),
+      saveSignedDocumentAndMarkSigned: async () => {
+        saved.push("signed-document");
+        current = "SIGNED";
+      },
+    });
+    const wired = new MaintenanceOrdersService(
+      repository as never,
+      { create: refused } as never,
+      { create: refused } as never,
+    );
+    return { wired, saved };
+  }
+
+  it("succeeds once the paper is stored, opens no sheet, and says the sheet waits for the button", async () => {
+    const { wired, saved } = portal("ISSUED");
+    const result = await wired.uploadSignedDocument("order-1", pdf, PARTNER);
+    assert.deepEqual(saved, ["signed-document"]);
+    assert.match(
+      (result as { missingSheetReason?: string }).missingSheetReason ?? "",
+      /a partner portálról feltöltött példánynál/,
+    );
+  });
+
+  it("a second file on an already signed order is refused, not dropped in silence", async () => {
+    const { wired, saved } = portal("SIGNED");
+    await assert.rejects(
+      () => wired.uploadSignedDocument("order-1", pdf, PARTNER),
+      /már alá van írva/,
+    );
+    assert.deepEqual(saved, []);
   });
 });
