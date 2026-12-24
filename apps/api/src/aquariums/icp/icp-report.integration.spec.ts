@@ -492,6 +492,8 @@ describe(
         [saved.kind, saved.results.length, saved.screeningHits.length],
         ["ORGANIC", 0, 3],
       );
+      // inside the range asked below, so an empty answer there is the kind filter and not the dates
+      assert.equal(saved.sampledAt?.toISOString().slice(0, 10), "2026-11-02");
       const rows = saved.organicResults;
       assert.equal(new Set(rows.map((r) => r.name)).size, rows.length);
       assert.ok(rows.length > 100);
