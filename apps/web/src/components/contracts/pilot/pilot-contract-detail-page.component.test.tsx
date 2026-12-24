@@ -1190,6 +1190,32 @@ describe("PilotContractDetailPage -- lap megrendelőlap nélkül és vevői megr
     ).toBe(false);
   });
 
+  it("WEB-CONTRACT-JOB-SEPARATE-CLEARS: a külön lapok megnyitása után a kijelölés törlődik", async () => {
+    createContractJob()
+      .mockReset()
+      .mockResolvedValue({
+        serviceJobId: "job-1",
+        serviceJobIds: ["job-1", "job-2"],
+      });
+    render(<PilotContractDetailPage contractId="contract-1" />);
+    fireEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Tételenként külön lap és munkalap",
+      }),
+    );
+    const button = () =>
+      screen.getByRole("button", {
+        name: /Karbantartási lap megrendelőlap nélkül/,
+      });
+    fireEvent.click(button());
+    expect(await screen.findByText(/önálló lap/)).toBeTruthy();
+    for (const name of [/1\. Szűrőcsere/, /2\. Vízcsere/])
+      expect(
+        (screen.getByRole("checkbox", { name }) as HTMLInputElement).checked,
+      ).toBe(false);
+    expect(button().hasAttribute("disabled")).toBe(true);
+  });
+
   it("WEB-CONTRACT-JOB: a kijelölt tételekből lapot nyit, és a lapra visz", async () => {
     createContractJob().mockResolvedValue({ serviceJobId: "job-9" });
     render(<PilotContractDetailPage contractId="contract-1" />);

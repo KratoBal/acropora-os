@@ -606,6 +606,8 @@ export function PilotContractDetailPage({
       if (separateJobs && (serviceJobIds?.length ?? 0) > 1) {
         // több önálló lap: nem visszük el az elsőre, hanem felsoroljuk őket
         setCreatedJobIds(serviceJobIds!);
+        // the sheets stand: the next press must not open them again out of habit (card 61294fa7)
+        setSelectedItemIds(new Set());
         setOrderLines({});
         jobOperationId.current = newContractJobOperationId();
         setCreatingJob(false);
