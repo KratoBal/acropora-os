@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, ConflictException } from "@nestjs/common";
 import { Prisma } from "@acropora/database";
 import type { CreatePosSaleInput, PosSaleStockWarning } from "@acropora/types";
 
@@ -119,6 +119,8 @@ function buildService(options: {
   unas?: ConstructorParameters<typeof PosSaleService>[3];
   unasRedemption?: ConstructorParameters<typeof PosSaleService>[4];
   createSale?: (params: CreatePosSaleParams) => Promise<CreatePosSaleResult>;
+  /** Only a request with a key is looked up; without this option such a request fails the test. */
+  findByRequestKey?: (key: string) => Promise<unknown>;
 }) {
   let capturedCreateSaleParams: CreatePosSaleParams | undefined;
   let currentStockCallCount = 0;
@@ -144,6 +146,7 @@ function buildService(options: {
       if (options.createSale) return options.createSale(params);
       return fakeSaleResult(params, options.variants);
     },
+    findByRequestKey: options.findByRequestKey,
   } as unknown as PosSaleRepository;
   const service = new PosSaleService(
     repository,
@@ -987,6 +990,119 @@ describe("PosSaleService.createSale: the points spent at the till (e295215d, 4th
       /visszagörgetve/,
     );
     assert.deepEqual(released, ["red-1"]);
+  });
+
+  /*
+    THE REPEATED REQUEST (53db2255). WHAT TURNS IT RED: the repeat of a sale paid with points asks for the points again and is refused as
+    closed; the first request, still running when the second came, is not found after the second was refused; an unrelated error swallowed.
+  */
+  describe("the repeated request", () => {
+    const input = baseInput({
+      ...gross12700,
+      key: "eladas-0001",
+      customerId: "os-cus-1",
+      loyaltyRedeem: redeem,
+    });
+    const known = () => {
+      const { detail } = fakeSaleResult(
+        {
+          orderNumber: "POS-1",
+          paymentMethod: "CASH",
+          lines: [],
+          totals: { totalNet: 10000, totalTax: 2700, totalGross: 12700 },
+        } as unknown as CreatePosSaleParams,
+        new Map(),
+      );
+      return {
+        detail,
+        row: {
+          paymentMethod: "CASH",
+          customerId: "os-cus-1",
+          discountPercent: null,
+          loyaltyRedeemedPoints: 1000,
+          loyaltyRedeemedHuf: new Prisma.Decimal(1000),
+          lines: [
+            {
+              variantId: "variant-1",
+              description: "x",
+              quantity: new Prisma.Decimal(1),
+              taxRate: new Prisma.Decimal(27),
+              lineGross: new Prisma.Decimal(12700),
+              discountPercent: null,
+            },
+          ],
+        },
+      };
+    };
+
+    it("is answered before the points and the stock are asked for, and reports the points of the recorded sale", async () => {
+      const { redemption, loyalty, reserved, accrued } = withRedemption();
+      const asked: string[] = [];
+      const { service, getCurrentStockCallCount, getCapturedCreateSaleParams } =
+        buildService({
+          variants: new Map([["variant-1", variant()]]),
+          loyalty,
+          redemption,
+          findByRequestKey: async (key) => {
+            asked.push(key);
+            return known();
+          },
+        });
+      const result = await service.createSale(input, "user-1");
+      assert.equal(result.detail.orderNumber, "POS-1");
+      assert.equal(result.loyalty?.state, "ACCRUED");
+      assert.equal(
+        (accrued[0] as { totalGross: string }).totalGross,
+        "11700",
+        "a pontra fizetett rész most sem gyűjt",
+      );
+      assert.deepEqual(asked, ["eladas-0001"]);
+      assert.deepEqual(reserved, []);
+      assert.equal(getCurrentStockCallCount(), 0);
+      assert.equal(getCapturedCreateSaleParams(), undefined);
+    });
+
+    it("finds the sale its twin recorded meanwhile, whether the points or the write refused it", async () => {
+      for (const refusedAt of ["points", "write"] as const) {
+        const { redemption, released } = withRedemption({
+          reserve: async () => {
+            if (refusedAt === "points")
+              throw new ConflictException("Ez a kísérlet már lezárult.");
+            return { id: "red-1", points: 1000, valueHuf: 1000 };
+          },
+        });
+        let looks = 0;
+        const { service } = buildService({
+          variants: new Map([["variant-1", variant()]]),
+          redemption,
+          findByRequestKey: async () => ((looks += 1) === 1 ? null : known()),
+          createSale: async () => {
+            throw new Error("unique: posRequestKey");
+          },
+        });
+        const result = await service.createSale(input, "user-1");
+        assert.equal(result.detail.orderNumber, "POS-1", refusedAt);
+        assert.equal(looks, 2);
+        assert.deepEqual(released, refusedAt === "write" ? ["red-1"] : []);
+      }
+    });
+
+    it("a failure without a recorded twin stays that failure, and the key goes into the write", async () => {
+      const { redemption } = withRedemption();
+      const { service, getCapturedCreateSaleParams } = buildService({
+        variants: new Map([["variant-1", variant()]]),
+        redemption,
+        findByRequestKey: async () => null,
+        createSale: async () => {
+          throw new Error("a tranzakció visszagörgetve");
+        },
+      });
+      await assert.rejects(
+        () => service.createSale(input, "user-1"),
+        /visszagörgetve/,
+      );
+      assert.equal(getCapturedCreateSaleParams()!.requestKey, "eladas-0001");
+    });
   });
 
   it("a redemption without a customer, or without the redemption service, is a 400 and nothing is reserved", async () => {

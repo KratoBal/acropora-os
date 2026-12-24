@@ -25,6 +25,7 @@ export interface SalesOrderWithRelations {
   totalTax: Prisma.Decimal;
   totalGross: Prisma.Decimal;
   discountPercent: Prisma.Decimal | null;
+  customerId?: string | null;
   /** A pontból fizetett rész (4. szelet); a `totalGross` az áru értéke marad. */
   loyaltyRedeemedPoints?: number | null;
   loyaltyRedeemedHuf?: Prisma.Decimal | null;

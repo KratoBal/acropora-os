@@ -578,6 +578,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
   },
   SalesOrder: {
     orderNumber: "identifier",
+    posRequestKey: "identifier",
     currency: "business",
     unasExistenceCheckClaimedBy: "business",
     buyerName: "partyName",
@@ -2167,6 +2168,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
   },
   PosInternalUse: {
     number: "identifier",
+    requestKey: "identifier",
     note: "freeText",
   },
   // a pénztári visszavétel: a pénztár kulcsa és a szám azonosító, a megjegyzés szabad szöveg

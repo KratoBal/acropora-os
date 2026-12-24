@@ -68,7 +68,12 @@ export interface PosLoyaltyRedeemInput {
   key: string;
 }
 
+/** The key of one request at the till; the same key again gives the record that is already there, not a second one. */
+export const POS_REQUEST_KEY_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
+
 export interface CreatePosSaleInput {
+  /** `POS_REQUEST_KEY_PATTERN`; absent from a till page opened before the key existed, and then a repeat is not recognised. */
+  key?: string;
   paymentMethod: PosPaymentMethod;
   customerId?: string | null;
   /** Hűségpont beváltása az eladásra (vevő kell hozzá); a `totalGross` marad az áru értéke, a fizetési mód a maradékra szól. */
@@ -255,6 +260,8 @@ export interface PosPaymentSummaryResponse {
 export const POS_INTERNAL_USE_NOTE_MAX = 500;
 
 export interface CreatePosInternalUseInput {
+  /** As `CreatePosSaleInput.key`. */
+  key?: string;
   /** Miért vették ki (kötelező, legfeljebb `POS_INTERNAL_USE_NOTE_MAX` karakter). */
   note: string;
   lines: { variantId: string; quantity: number }[];

@@ -134,6 +134,8 @@ export function lineStockOf(
 
 export interface CreatePosSaleParams {
   orderNumber: string;
+  /** The till's key for this request (`CreatePosSaleInput.key`); unique, so a second record of the same request cannot be written. */
+  requestKey: string | null;
   warehouseId: string;
   actorUserId: string;
   paymentMethod: PosPaymentMethod;
@@ -392,17 +394,10 @@ export class PosSaleRepository extends Repository {
     return { warehouseId: warehouse.id, variants: result };
   }
 
-  /// Stabil, üzleti azonosítóból (nem véletlenszerűen) származó
-  /// idempotenciakulcs a postInventoryMovement számára. KORLÁT: az
-  /// orderNumber-t a service minden hívásnál újra generálja
-  /// (generateCode("POS")), és a jelenlegi CreatePosSaleInput/kliens nem
-  /// küld semmilyen stabil checkout/fizetési/nyugta-azonosítót, amire
-  /// támaszkodni lehetne (l. PosSaleService.createSale megjegyzése) - így
-  /// ez a kulcs UGYANAZT a feldolgozási kísérletet (pl. egy belső retry,
-  /// ami ugyanazt az orderNumber-t újra látja) védi ki, de egy tényleges
-  /// kliensoldali dupla-submitot (két különböző orderNumber-rel) NEM.
-  /// Új kötelező mezőt a kérésbe emiatt szándékosan NEM vezetünk be - ez
-  /// dokumentált, ismert korlát, amíg a POS UI nem küld stabil kulcsot.
+  /// A készletmozgás idempotenciakulcsa az eladás számából: UGYANAZT a
+  /// feldolgozási kísérletet védi (egy belső újrafuttatás ugyanazt az
+  /// `orderNumber`-t látja). A pénztár ismételt kérését NEM ez fogja meg,
+  /// hanem a `SalesOrder.posRequestKey` egyedi oszlopa (53db2255).
   private buildIdempotencyKey(orderNumber: string): string {
     return `POS_SALE:${orderNumber}`;
   }
@@ -435,6 +430,7 @@ export class PosSaleRepository extends Repository {
         const order = await transaction.salesOrder.create({
           data: {
             orderNumber: params.orderNumber,
+            posRequestKey: params.requestKey,
             channel: "POS",
             status: "COMPLETED",
             customerId: params.customerId,
@@ -655,6 +651,17 @@ export class PosSaleRepository extends Repository {
       select: { occurredAt: true, refundMethod: true, totalGross: true },
     });
     return summarizePosPayments(from, to, rows, returns);
+  }
+
+  /** The sale a till request recorded, with the row beside it: the caller compares it with what is asked now. */
+  async findByRequestKey(
+    requestKey: string,
+  ): Promise<{ row: SalesOrderWithRelations; detail: PosSaleDetail } | null> {
+    const row = await this.saleDatabase.salesOrder.findUnique({
+      where: { posRequestKey: requestKey },
+      include: detailInclude,
+    });
+    return row ? { row, detail: toPosSaleDetail(row) } : null;
   }
 
   async findById(id: string): Promise<PosSaleDetail | null> {

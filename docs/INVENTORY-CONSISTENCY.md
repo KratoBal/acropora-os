@@ -1273,7 +1273,9 @@ A csomagtermék sora nem számít bele, mert annak a készletét a leltár nem �
   ne érintse.
 - A POS-eladás idempotenciájának ismert hiánya (nincs stabil kliensoldali
   checkout-azonosító) a checkpoint 3-ban elfogadott, még nyitott
-  architekturális rés - ezt a UNAS-delta munka nem érinti.
+  architekturális rés - ezt a UNAS-delta munka nem érinti. (LEZÁRVA
+  2026-12-24, 53db2255: a pénztár kulcsot küldhet, `SalesOrder.posRequestKey`
+  egyedi, az ismételt kérés a már rögzített eladást kapja vissza.)
 - Checkpoint 6: `prisma validate`/`prisma format` nem futtatható ebben a
   sandboxban (a `prisma` CLI a schema-engine bináris letöltésekor
   `403 Forbidden`-nel bukik - hálózati korlátozás) - a séma és a
