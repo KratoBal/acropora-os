@@ -27,6 +27,7 @@ const orderApi = vi.hoisted(() => ({
   createContractJob: vi.fn(),
   createMissingSheet: vi.fn(),
   uploadCustomerForm: vi.fn(),
+  uploadSignedDocument: vi.fn(),
 }));
 const worksheetsApi = vi.hoisted(() => ({ departments: vi.fn() }));
 const assetsApi = vi.hoisted(() => ({ list: vi.fn(), scanLabel: vi.fn() }));
@@ -190,6 +191,80 @@ describe("PilotContractDetailPage -- tétel helyszíne és eszközei", () => {
     expect(
       await screen.findByRole("option", { name: "Cápasuli (CAP)" }),
     ).toBeTruthy();
+  });
+
+  it("a tétel archivált helyszíne névvel és (archivált) jelzéssel látszik, nem választható, más archivált nincs a listában", async () => {
+    const archived = { ...DEPARTMENT, id: "old-1", code: "OLD", name: "Régi" };
+    worksheetsApi.departments.mockResolvedValue({
+      items: [
+        DEPARTMENT,
+        { ...archived, isActive: false },
+        { ...archived, id: "old-2", code: "OL2", isActive: false },
+      ],
+    });
+    const stored = contractWithItem();
+    stored.items[0]!.departmentId = "old-1";
+    api.detail.mockResolvedValue(stored);
+
+    render(<PilotContractDetailPage contractId="contract-1" />);
+    const option = (await screen.findByRole("option", {
+      name: "Régi (OLD) (archivált)",
+    })) as HTMLOptionElement;
+
+    expect(option.disabled).toBe(true);
+    expect(option.selected).toBe(true);
+    expect(screen.queryByRole("option", { name: /OL2/ })).toBeNull();
+  });
+
+  it("ha a partnernek csak archivált helyszíne van, a lap kimondja, hogy nincs választható", async () => {
+    worksheetsApi.departments.mockResolvedValue({
+      items: [{ ...DEPARTMENT, isActive: false }],
+    });
+    api.detail.mockResolvedValue(contractWithItem());
+
+    render(<PilotContractDetailPage contractId="contract-1" />);
+
+    expect(
+      await screen.findByText("Ehhez a partnerhez nincs felvéve helyszín."),
+    ).toBeTruthy();
+  });
+
+  it("az aláírt PDF feltöltésének elutasítása után a lista újra betöltődik", async () => {
+    const issued = {
+      id: "order-1",
+      number: "MR-1",
+      status: "ISSUED",
+      source: "GENERATED",
+      serviceJobId: null,
+      missingSheetReason: null,
+      occasionYear: 2026,
+      contract: { id: "contract-1", number: "SZ", title: "T" },
+      items: [],
+      documents: [],
+    };
+    orderApi.list
+      .mockResolvedValueOnce([issued])
+      .mockResolvedValue([{ ...issued, status: "REVOKED" }]);
+    orderApi.uploadSignedDocument
+      .mockReset()
+      .mockRejectedValue(new ApiError("Közben visszavonták.", 409));
+    api.detail.mockResolvedValue(contractWithItem());
+
+    render(<PilotContractDetailPage contractId="contract-1" />);
+    const input = (
+      await screen.findByText("Aláírt PDF feltöltése")
+    ).querySelector("input") as HTMLInputElement;
+    fireEvent.change(input, {
+      target: {
+        files: [new File(["x"], "a.pdf", { type: "application/pdf" })],
+      },
+    });
+
+    expect(await screen.findByText("Közben visszavonták.")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByText("Aláírt PDF feltöltése")).toBeNull(),
+    );
+    expect(orderApi.list).toHaveBeenCalledTimes(2);
   });
 
   it("a kiválasztott helyszínt elküldi a mentéskor, a tétel többi adatával együtt", async () => {

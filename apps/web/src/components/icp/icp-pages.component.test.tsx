@@ -275,6 +275,23 @@ describe("az ICP menü oldalai", () => {
     ).toBeTruthy();
   });
 
+  it("a labor teendő-jelzése mellett a fejléc nem mondja, hogy minden megfelelő", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      results: [
+        row("Ca", 420, "WITHIN", { minimum: 400, maximum: 440 }),
+        row("Mo", 12, null, { minimum: 10, maximum: 15 }, false, "TANK", "RED"),
+      ],
+    });
+    render(<IcpDetailPage reportId="r1" />);
+    expect(
+      await screen.findByText("A labor 1 sornál jelez teendőt"),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("Minden határral rendelkező elem megfelelő"),
+    ).toBeNull();
+  });
+
   it("értékelt sor nélkül a fejléc nem állítja, hogy minden megfelelő; a határon belüli sorokkal igen", async () => {
     api.detail.mockResolvedValue({
       ...detail,

@@ -105,8 +105,27 @@ const ICP_POLLUTANTS: ReadonlySet<string> = new Set(
  *
  * A POLLUTANT WHOSE TARGET IS ZERO, with no limit, that was found (above zero) is DETECTED: a neutral mark. It is not a deviation
  * ("high" would raise an alarm on every trace), but it must not look like nothing either. THE ONE RULE for the screen and the PDF.
+ *
+ * THE LABORATORY'S OWN MARK IS NEVER CONTRADICTED (card d9f9761f, 2026-12-24). Where the laboratory marks the row GREEN, nothing
+ * is called low or high, not even a not detected copper or iron with a lower limit: the row reads as within. Where it marks YELLOW
+ * or RED, a value inside the limits is not called fine (no mark of ours; the laboratory's stands beside it). Without a mark, as on
+ * a report that prints none, only the limits decide.
  */
 export function icpRangePosition(row: {
+  elementCode: string;
+  value: number | null;
+  minimum: number | null;
+  maximum: number | null;
+  target: number | null;
+  labRating?: IcpLabRating | null;
+}): IcpRangePosition | null {
+  const own = positionAgainstLimits(row);
+  if (row.labRating === "GREEN")
+    return own === "BELOW" || own === "ABOVE" ? "WITHIN" : own;
+  return row.labRating && own === "WITHIN" ? null : own;
+}
+
+function positionAgainstLimits(row: {
   elementCode: string;
   value: number | null;
   minimum: number | null;
@@ -151,8 +170,8 @@ export function icpReportNote(laboratoryCode: string): string | null {
 }
 
 /**
- * THE LABORATORY'S OWN COLOUR MARK (card d9f9761f), a closed list. It is kept APART from `position`: neither is worked out from the
- * other (Oceamo marks a value outside its own range as fine).
+ * THE LABORATORY'S OWN COLOUR MARK (card d9f9761f), a closed list, stored and shown as printed. `position` comes from the limits
+ * but never contradicts it (`icpRangePosition`): Oceamo marks some values outside its own range as fine.
  */
 export const ICP_LAB_RATINGS = ["GREEN", "YELLOW", "RED"] as const;
 export type IcpLabRating = (typeof ICP_LAB_RATINGS)[number];
