@@ -51,6 +51,7 @@ const repository = (overrides: Record<string, unknown> = {}) =>
       materialRequestsWaiting: 0,
       maintenanceOrderFormsWaitingForSignature: 0,
     }),
+    signedOrdersWithoutSheet: async () => undefined,
     deadlines: async () => ({ items: [] }),
     teamLoad: async () => ({ items: [] }),
     hasMaterialRequestCapability: async () => true,
@@ -112,6 +113,40 @@ describe("DashboardService", () => {
         `${block} nem kerülhet a válaszba ${permission} nélkül`,
       );
     }
+  });
+
+  it("the signed-without-sheet count is only for who may open a sheet", async () => {
+    const waiting = { count: 2, contractId: "contract-1" };
+    const tilesFor = async (role: (typeof USER_ROLES)[number]) =>
+      (
+        await new DashboardService(
+          repository({ signedOrdersWithoutSheet: async () => waiting }),
+          reconciliation,
+        ).summary(user(role))
+      ).managerTiles;
+    const may =
+      (permission: Permission) => (role: (typeof USER_ROLES)[number]) =>
+        hasPermission({ role }, permission);
+    const opener = USER_ROLES.find(
+      (role) =>
+        may(PERMISSIONS.SERVICE_MANAGE)(role) &&
+        may(PERMISSIONS.PARTNERS_MANAGE)(role),
+    );
+    assert.ok(opener);
+    assert.deepEqual(
+      (await tilesFor(opener))?.signedOrdersWithoutSheet,
+      waiting,
+    );
+
+    const other = USER_ROLES.find(
+      (role) =>
+        may(PERMISSIONS.SERVICE_MANAGE)(role) &&
+        !may(PERMISSIONS.PARTNERS_MANAGE)(role),
+    );
+    assert.ok(other, "no role manages service without partners");
+    const tiles = await tilesFor(other);
+    assert.ok(tiles);
+    assert.equal("signedOrdersWithoutSheet" in tiles, false);
   });
 
   it("a korlátozott szerelő csak a hozzá rendelt helyszínek halmazával kéri a hibajegyeket és munkalapokat", async () => {

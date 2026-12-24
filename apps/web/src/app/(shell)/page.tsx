@@ -256,11 +256,24 @@ function ManagerTiles({
       icon: "calendar",
       color: "red",
     },
+    ...(data.signedOrdersWithoutSheet
+      ? [
+          {
+            href: `/partnerek/szerzodesek/${data.signedOrdersWithoutSheet.contractId}`,
+            label: "Aláírt, lap nélkül",
+            value: data.signedOrdersWithoutSheet.count,
+            icon: "calendar",
+            color: "red",
+          } as const,
+        ]
+      : []),
   ] as const;
 
   return (
     <section
-      className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
+      className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${
+        tiles.length > 4 ? "xl:grid-cols-5" : "xl:grid-cols-4"
+      }`}
       aria-label="Szerviz áttekintés"
     >
       {tiles.map((tile) => {
