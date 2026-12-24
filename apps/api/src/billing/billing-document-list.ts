@@ -1,5 +1,6 @@
 import { Prisma } from "@acropora/database";
 import {
+  billingEmailUnanswered,
   szamlazzDocumentTotals,
   outgoingMissingPayments,
   paymentStateOf,
@@ -260,7 +261,16 @@ export function toListItem(
     ...(row.documentType === "STORNO" && row.referencedInvoiceId
       ? { stornoOf: row.referencedInvoiceId }
       : {}),
-    emailSentAt: row.mailDeliveries?.[0]?.createdAt.toISOString() ?? null,
+    emailSentAt:
+      row.mailDeliveries
+        ?.find((delivery) => delivery.outcome === "SENT")
+        ?.createdAt.toISOString() ?? null,
+    ...(billingEmailUnanswered(
+      row.emailStatus,
+      row.mailDeliveries?.[0]?.outcome,
+    )
+      ? { emailUnanswered: true as const }
+      : {}),
     opens: maintenanceDraft
       ? "DETAIL"
       : status === "DRAFT"

@@ -49,6 +49,7 @@ import {
   type WebshopProformaSummary,
   WEBSHOP_INVOICE_BUYER_MISMATCH_PREFIX,
   billingEmailModeFor,
+  BILLING_MAIL_OUTCOME_UNKNOWN,
   type BillingEmailMode,
   type BillingEmailStatus,
 } from "@acropora/types";
@@ -70,6 +71,7 @@ import {
 } from "@/components/pilot/pilot-ui";
 import { formatStatusAge } from "@/components/webshop/webshop-orders-page";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
+import { ApiError } from "@/lib/api/client";
 import { webshopOrdersApi } from "@/lib/api/webshop-orders";
 import { BillingIssueConfirmDialog } from "@/components/billing/billing-issue-confirm-dialog";
 import { useBillingTestIssuer } from "@/components/billing/use-billing-test-issuer";
@@ -1129,7 +1131,9 @@ function InvoiceCard({
           >
             {mail.sent
               ? `A számla elment: ${mail.to}.`
-              : `A számla elkészült, de a levél nem ment ki (${mail.to}): ${mail.error} A bizonylatnál újra elküldhető.`}
+              : mail.unanswered
+                ? `A számla elkészült, de nem tudni, kiment-e a levél (${mail.to}): ${mail.error}`
+                : `A számla elkészült, de a levél nem ment ki (${mail.to}): ${mail.error} A bizonylatnál újra elküldhető.`}
           </p>
         ) : null}
       </div>
@@ -1445,6 +1449,12 @@ function ProformaSection({
       );
       pressed.current = null;
     } catch (cause) {
+      // "we do not know" (abe56bac): the same key would only be answered, so the meant next press is a new send
+      if (
+        cause instanceof ApiError &&
+        cause.code === BILLING_MAIL_OUTCOME_UNKNOWN
+      )
+        pressed.current = null;
       setError(
         cause instanceof Error ? cause.message : "A művelet nem sikerült.",
       );
