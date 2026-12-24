@@ -1,3 +1,4 @@
+import { icpReportNote } from "@acropora/types";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
@@ -366,6 +367,33 @@ describe("the measurement report PDF (Figma 06, 2:470)", () => {
     }
   });
 
+  it("says what the laboratory's report leaves out, and names a detected pollutant without grading it", async () => {
+    const icp = {
+      title: "ICP eredmények · Modern Reef",
+      note: icpReportNote("MODERNREEF"),
+      rows: icpRows([
+        {
+          elementCode: "Sn",
+          value: 3.12,
+          unit: "µg/l",
+          minimum: null,
+          maximum: null,
+          target: 0,
+          trend: null,
+        },
+      ]),
+    };
+    const text = await textOf(marine({ icp }));
+    // the ICP table only: the notes and the legend below have their own words
+    const icpPart = text.slice(
+      text.indexOf("ICP EREDMÉNYEK"),
+      text.indexOf("JAVASOLT"),
+    );
+    assert.match(icpPart, /nincsenek átvéve/);
+    assert.match(icpPart, /kimutatható/);
+    assert.doesNotMatch(icpPart, /magas|alacsony/);
+  });
+
   it("with an ICP report, the title says so and the elements are listed", async () => {
     const icp = {
       title: "ICP eredmények · Fauna Marin",
@@ -376,6 +404,7 @@ describe("the measurement report PDF (Figma 06, 2:470)", () => {
           unit: "mg/l",
           minimum: 7,
           maximum: 9,
+          target: null,
           trend: null,
         },
         {
@@ -384,6 +413,7 @@ describe("the measurement report PDF (Figma 06, 2:470)", () => {
           unit: "mg/l",
           minimum: 400,
           maximum: 440,
+          target: null,
           trend: null,
         },
       ]),

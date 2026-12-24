@@ -45,6 +45,7 @@ export const ICP_POSITION_LABELS: Readonly<Record<IcpRangePosition, string>> = {
   BELOW: "Alacsony",
   WITHIN: "Megfelelő",
   ABOVE: "Magas",
+  DETECTED: "Kimutatható",
 };
 
 /** An ISO day in the list form (`2026. 11. 02.`), a dash where the laboratory gave none. */

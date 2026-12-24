@@ -229,6 +229,7 @@ export class IcpReportsService {
                   value,
                   minimum,
                   maximum,
+                  target: r.target === null ? null : Number(r.target),
                 })
               : null,
         };

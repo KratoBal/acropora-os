@@ -29,7 +29,9 @@ export {
   ICP_LAB_RATINGS,
   icpElementLabel,
   icpLaboratoryName,
+  icpPositionRank,
   icpRangePosition,
+  icpReportNote,
 } from "./icp-reports.js";
 export type {
   IcpLabRating,

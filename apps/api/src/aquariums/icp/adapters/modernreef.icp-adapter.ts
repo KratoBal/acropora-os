@@ -79,6 +79,16 @@ const cellsOf = (line: string) =>
     .map((c) => c.trim())
     .filter((c) => c !== "");
 
+/** A group head, a column head or a row's label line: what a line of the report's data looks like. */
+function isData(line: string): boolean {
+  const cells = cellsOf(line);
+  return (
+    GROUP.test(line) ||
+    COLUMNS.test(line) ||
+    (cells.length === 2 && CODES[cells[0]!] !== undefined)
+  );
+}
+
 function unitOf(text: string, code: string): string {
   const other = OTHER_UNITS[text];
   if (other !== undefined) return other;
@@ -164,7 +174,12 @@ export const modernReefIcpAdapter: IcpLabAdapter = {
       .filter((l) => l !== "");
     for (let i = 0; i < body.length; i++) {
       const line = body[i]!;
-      if (END.test(line)) break;
+      if (END.test(line)) {
+        // rows after the end would be lost without a word
+        if (body.slice(i + 1).some(isData))
+          throw new IcpReadError("AMBIGUOUS_ROWS", line);
+        break;
+      }
       if (GROUP.test(line) || COLUMNS.test(line) || PAGE.test(line)) continue;
       const cells = cellsOf(line);
       const label = cellsOf(body[i + 1] ?? "");

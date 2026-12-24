@@ -39,7 +39,7 @@ export interface IcpReportListResponse {
 }
 
 /** Where a value stands against the laboratory's own limits; null where no verdict is given (see `icpRangePosition`). */
-export type IcpRangePosition = "BELOW" | "WITHIN" | "ABOVE";
+export type IcpRangePosition = "BELOW" | "WITHIN" | "ABOVE" | "DETECTED";
 
 export interface IcpReportResultRow {
   sampleKind: "TANK" | "RO_WATER";
@@ -82,14 +82,17 @@ const ICP_POLLUTANTS: ReadonlySet<string> = new Set(
  * a limit to judge against (the reverse-osmosis rows carry none). The target is information, not a limit. A NOT DETECTED value
  * (`value: null`) is BELOW where the laboratory asks for a lower limit above zero: less than the laboratory can see is less than it
  * asks for. Without such a limit it gets no mark, and a POLLUTANT never does, whatever lower number the laboratory prints beside it:
- * not detected is good news there, and "low" would suggest dosing it (lanthanum is a phosphate binder). THE ONE RULE for the screen
- * and the PDF.
+ * not detected is good news there, and "low" would suggest dosing it (lanthanum is a phosphate binder).
+ *
+ * A POLLUTANT WHOSE TARGET IS ZERO, with no limit, that was found (above zero) is DETECTED: a neutral mark. It is not a deviation
+ * ("high" would raise an alarm on every trace), but it must not look like nothing either. THE ONE RULE for the screen and the PDF.
  */
 export function icpRangePosition(row: {
   elementCode: string;
   value: number | null;
   minimum: number | null;
   maximum: number | null;
+  target: number | null;
 }): IcpRangePosition | null {
   if (row.value === null)
     return row.minimum !== null &&
@@ -97,10 +100,28 @@ export function icpRangePosition(row: {
       !ICP_POLLUTANTS.has(row.elementCode)
       ? "BELOW"
       : null;
-  if (row.minimum === null && row.maximum === null) return null;
+  if (row.minimum === null && row.maximum === null)
+    return row.target === 0 &&
+      row.value > 0 &&
+      ICP_POLLUTANTS.has(row.elementCode)
+      ? "DETECTED"
+      : null;
   if (row.minimum !== null && row.value < row.minimum) return "BELOW";
   if (row.maximum !== null && row.value > row.maximum) return "ABOVE";
   return "WITHIN";
+}
+
+/** The order of the rows: what is outside the limits first, then the detected pollutants, then the rest. */
+export function icpPositionRank(position: IcpRangePosition | null): number {
+  if (position === "BELOW" || position === "ABOVE") return 0;
+  return position === "DETECTED" ? 1 : 2;
+}
+
+/** What a report of this laboratory leaves out, said on every surface that lists its rows; null where nothing is left out. */
+export function icpReportNote(laboratoryCode: string): string | null {
+  return laboratoryCode === "MODERNREEF"
+    ? "A jelentés „u.” jelű sorai nincsenek átvéve: a Modern Reef nem írja le, hogy ez nem mért vagy nem kimutatható értéket jelent."
+    : null;
 }
 
 /**

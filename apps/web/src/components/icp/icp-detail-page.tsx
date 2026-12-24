@@ -15,6 +15,8 @@ import {
 import {
   hasAllPermissions,
   icpElementLabel,
+  icpPositionRank,
+  icpReportNote,
   PERMISSIONS,
   type IcpReportDetail,
   type IcpReportResultRow,
@@ -42,17 +44,17 @@ const RATING_BADGE = {
   RED: "danger",
 } as const satisfies Record<string, PilotBadgeVariant>;
 
-/** The rows that stand outside the limits come first; within both parts the laboratory's order (the list's) stays. */
-const deviatingFirst = (rows: IcpReportResultRow[]) => {
-  const off = (row: IcpReportResultRow) =>
-    row.position === "BELOW" || row.position === "ABOVE";
-  return [...rows.filter(off), ...rows.filter((row) => !off(row))];
-};
+/** Outside the limits first, then the detected pollutants; within each part the laboratory's order (the list's) stays. */
+const ranked = (rows: IcpReportResultRow[]) =>
+  [...rows].sort(
+    (a, b) => icpPositionRank(a.position) - icpPositionRank(b.position),
+  );
 
 const POSITION_BADGE = {
   BELOW: "danger",
   WITHIN: "success",
   ABOVE: "danger",
+  DETECTED: "grey",
 } as const satisfies Record<string, PilotBadgeVariant>;
 
 /**
@@ -119,10 +121,8 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
       </div>
     );
 
-  const tank = deviatingFirst(
-    report.results.filter((r) => r.sampleKind === "TANK"),
-  );
-  const osmosis = deviatingFirst(
+  const tank = ranked(report.results.filter((r) => r.sampleKind === "TANK"));
+  const osmosis = ranked(
     report.results.filter((r) => r.sampleKind === "RO_WATER"),
   );
   // the laboratory's own "something to do", which may differ from the limits
@@ -133,7 +133,9 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
   const low = tank.filter((r) => r.position === "BELOW").length;
   const deviations = high + low;
   // "everything is fine" may only be said of rows that were actually judged
-  const judged = tank.some((r) => r.position !== null);
+  const judged = tank.some(
+    (r) => r.position !== null && r.position !== "DETECTED",
+  );
 
   return (
     <PilotThemeRoot theme="light" className="space-y-6">
@@ -201,10 +203,9 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
       </PilotSection>
 
       <PilotSection title="Medence">
-        {report.laboratoryCode === "MODERNREEF" ? (
+        {icpReportNote(report.laboratoryCode) ? (
           <p className="mb-3 text-sm text-pilot-grey-400">
-            A jelentés „u.” jelű sorai nincsenek átvéve: a Modern Reef nem írja
-            le, hogy ez nem mért vagy nem kimutatható értéket jelent.
+            {icpReportNote(report.laboratoryCode)}
           </p>
         ) : null}
         <ResultsTable rows={tank} label="Medence elemei" />

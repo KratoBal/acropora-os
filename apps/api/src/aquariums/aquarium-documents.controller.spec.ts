@@ -34,6 +34,7 @@ function setup(visible: boolean, behaviour: Behaviour = {}) {
   const calls: string[] = [];
   const unlinkCleanups: unknown[] = [];
   const timeouts: (number | undefined)[] = [];
+  const days: (string | undefined)[] = [];
   const gate = (name: string) => async () => {
     calls.push(name);
     if (!visible) throw new NotFoundException("Az akvárium nem található.");
@@ -69,6 +70,7 @@ function setup(visible: boolean, behaviour: Behaviour = {}) {
     readDocument: async (...args: unknown[]) => {
       calls.push(`icp.read:${String(args[0])}:${String(args[1])}`);
       timeouts.push((args[3] as { timeoutMs?: number } | undefined)?.timeoutMs);
+      days.push((args[3] as { sampledAt?: string } | undefined)?.sampledAt);
       behaviour.onRead?.();
       if (behaviour.icp === "throws") throw new Error("boom");
       return { status: "READ", reasonCode: null, report: null };
@@ -88,6 +90,7 @@ function setup(visible: boolean, behaviour: Behaviour = {}) {
     calls,
     unlinkCleanups,
     timeouts,
+    days,
   };
 }
 
@@ -141,6 +144,18 @@ describe("a medence dokumentumainak kapui", () => {
 */
 describe("az ICP-kiolvasas bekotese", () => {
   const pdf = { id: "d9", role: "ICP_RESULT", contentType: "application/pdf" };
+
+  it("az ujraolvasasnal megadott mintaveteli nap eljut az olvasoig; a kihagyott nap nem lesz ures szoveg", async () => {
+    const { controller, days } = setup(true, {
+      listed: [
+        { id: "d9", role: "ICP_RESULT", contentType: "application/pdf" },
+      ],
+    });
+    await controller.readAgain("a1", "d9", user, { sampledAt: "2026-11-02" });
+    await controller.readAgain("a1", "d9", user, { sampledAt: null });
+    await controller.readAgain("a1", "d9", user);
+    assert.deepEqual(days, ["2026-11-02", undefined, undefined]);
+  });
 
   it("egy ICP_RESULT PDF feltoltese utan kiolvasast indit, es az allapotot a valaszban adja", async () => {
     const { controller, calls } = setup(true, { uploaded: pdf });

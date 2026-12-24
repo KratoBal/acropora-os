@@ -116,7 +116,7 @@ const detail: IcpReportDetail = {
 function row(
   elementCode: string,
   value: number | null,
-  position: "BELOW" | "WITHIN" | "ABOVE" | null,
+  position: IcpReportDetail["results"][number]["position"],
   limits: {
     minimum?: number;
     target?: number;
@@ -277,6 +277,41 @@ describe("az ICP menü oldalai", () => {
       "Ba, bárium",
       "XX",
     ]);
+  });
+
+  it("a 0 célértékű szennyező mért értéke semleges: az eltérők után, a többi előtt, és nem számít eltérésnek", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      results: [
+        row("Ca", 420, "WITHIN", { minimum: 400, maximum: 440 }),
+        row("Sn", 3.12, "DETECTED", { target: 0 }),
+        row("Mg", 1100, "BELOW", { minimum: 1200 }),
+      ],
+    });
+    render(<IcpDetailPage reportId="r1" />);
+    const table = await screen.findByLabelText("Medence elemei");
+    const names = within(table)
+      .getAllByText(/^(Ca|Mg|Sn),/)
+      .map((node) => node.textContent);
+    expect([...new Set(names)]).toEqual([
+      "Mg, magnézium",
+      "Sn, ón",
+      "Ca, kalcium",
+    ]);
+    expect(screen.getAllByText("Kimutatható").length).toBeGreaterThan(0);
+    expect(screen.getByText("1 elem nem megfelelő: 1 alacsony")).toBeTruthy();
+  });
+
+  it("ha csak kimutatható szennyező kapott jelet, nem mondja, hogy minden megfelelő", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      results: [row("Sn", 3.12, "DETECTED", { target: 0 })],
+    });
+    render(<IcpDetailPage reportId="r1" />);
+    await screen.findByLabelText("Medence elemei");
+    expect(
+      screen.queryByText("Minden határral rendelkező elem megfelelő"),
+    ).toBeNull();
   });
 
   it("a labor jelzése külön oszlop, a határoktól függetlenül; jelzés nélküli jelentésnél nincs oszlop", async () => {

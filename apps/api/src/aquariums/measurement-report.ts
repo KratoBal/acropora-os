@@ -1,4 +1,5 @@
 import {
+  icpPositionRank,
   icpRangePosition,
   aquariumEffectiveMeasurementTargetRange,
   aquariumMeasurementParameter,
@@ -49,6 +50,8 @@ export interface ReportRow {
   status: ReportStatus | null;
   direction: "LOW" | "HIGH" | null;
   trend: ReportTrend | null;
+  /** an ICP pollutant that was found where the laboratory's target is zero: said, not graded */
+  detected?: true;
 }
 
 /** Hungarian decimals: a comma, and the number as it was measured. */
@@ -131,12 +134,13 @@ export interface IcpReportRowInput {
   unit: string;
   minimum: number | null;
   maximum: number | null;
+  target: number | null;
   trend: string | null;
 }
 
-/** ICP rows: the laboratory's own range and trend (D3 picks the report). */
+/** ICP rows: the laboratory's own range and trend (D3 picks the report); deviating first, then the detected pollutants. */
 export function icpRows(results: readonly IcpReportRowInput[]): ReportRow[] {
-  return results.map((r) => {
+  const rows = results.map((r): ReportRow => {
     const range: ReportRange = {
       ...(r.minimum !== null ? { min: r.minimum } : {}),
       ...(r.maximum !== null ? { max: r.maximum } : {}),
@@ -150,6 +154,7 @@ export function icpRows(results: readonly IcpReportRowInput[]): ReportRow[] {
           value: r.value,
           minimum: r.minimum,
           maximum: r.maximum,
+          target: r.target,
         }) === "BELOW";
       return {
         label: r.elementCode,
@@ -169,8 +174,21 @@ export function icpRows(results: readonly IcpReportRowInput[]): ReportRow[] {
       status: hasRange ? reportStatus(r.value, range) : null,
       direction: hasRange ? distanceFromRange(r.value, range).direction : null,
       trend: null,
+      ...(icpRangePosition(r) === "DETECTED" ? { detected: true } : {}),
     };
   });
+  // a stable sort: within each part the input's order stays
+  const rank = (row: ReportRow) =>
+    icpPositionRank(
+      row.status === "WARN" || row.status === "ALERT"
+        ? row.direction === "LOW"
+          ? "BELOW"
+          : "ABOVE"
+        : row.detected
+          ? "DETECTED"
+          : null,
+    );
+  return rows.sort((a, b) => rank(a) - rank(b));
 }
 
 /** D3: the latest ICP report sampled within 14 days before the occasion. */

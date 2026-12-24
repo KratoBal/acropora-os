@@ -157,6 +157,7 @@ export class AquariumMeasurementsRepository {
             unit: true,
             minimum: true,
             maximum: true,
+            target: true,
             trend: true,
           },
         },

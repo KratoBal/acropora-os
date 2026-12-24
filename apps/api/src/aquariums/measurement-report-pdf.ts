@@ -35,7 +35,8 @@ export interface MeasurementReportPdfInput {
   volumeAndMoment: string;
   examination: string;
   rows: ReportRow[];
-  icp: { title: string; rows: ReportRow[] } | null;
+  /** `note`: what the laboratory's report leaves out, printed above its rows */
+  icp: { title: string; note?: string | null; rows: ReportRow[] } | null;
   deviations: number;
   notes: string | null;
   /**
@@ -110,9 +111,18 @@ export function renderMeasurementReportPdf(
     rows: ReportRow[],
     firstColumn: string,
     okWord: string = "rendben",
+    note: string | null = null,
   ) => {
-    ensure(headingHeight + HEAD_HEIGHT + ROW_HEIGHT);
+    const noteStyle = { size: 8, color: MUTED };
+    const noteHeight = note
+      ? measure(doc, note, noteStyle, CONTENT_WIDTH) + 8
+      : 0;
+    ensure(headingHeight + noteHeight + HEAD_HEIGHT + ROW_HEIGHT);
     y = heading(doc, title, y);
+    if (note) {
+      write(doc, note, LEFT, y, noteStyle, CONTENT_WIDTH);
+      y += noteHeight;
+    }
     const drawHead = () => {
       doc
         .roundedRect(LEFT, y, CONTENT_WIDTH, HEAD_HEIGHT, 2)
@@ -166,7 +176,13 @@ export function renderMeasurementReportPdf(
   };
   table("Mért paraméterek", input.rows, "Paraméter");
   if (input.icp)
-    table(input.icp.title, input.icp.rows, "Elem", ICP_WITHIN_WORD);
+    table(
+      input.icp.title,
+      input.icp.rows,
+      "Elem",
+      ICP_WITHIN_WORD,
+      input.icp.note,
+    );
 
   if (input.notes) {
     const height = measure(
@@ -447,7 +463,14 @@ function drawDeviation(
   okWord: string,
 ) {
   if (!row.status) {
-    write(doc, "–", x, y, style, COLUMN_WIDTHS[4]);
+    write(
+      doc,
+      row.detected ? "kimutatható" : "–",
+      x,
+      y,
+      style,
+      COLUMN_WIDTHS[4],
+    );
     return;
   }
   const mark = row.status === "OK" ? "✓" : row.direction === "LOW" ? "↓" : "↑";
