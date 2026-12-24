@@ -1,4 +1,4 @@
-import type { PosPaymentMethod } from "./pos.js";
+import { POS_REQUEST_KEY_PATTERN, type PosPaymentMethod } from "./pos.js";
 
 /**
  * THE TILL RETURN (card 0beddccf). Lines of a recorded till sale, or a part of them, come back: the goods to the stock, the price
@@ -9,7 +9,7 @@ import type { PosPaymentMethod } from "./pos.js";
 export const POS_RETURN_NOTE_MAX = 500;
 
 /** The key of one request at the till; the same key again gives the same return. */
-export const POS_RETURN_KEY_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
+export const POS_RETURN_KEY_PATTERN = POS_REQUEST_KEY_PATTERN;
 
 export interface CreatePosReturnLineInput {
   /** `PosSaleLineDetail.id` */

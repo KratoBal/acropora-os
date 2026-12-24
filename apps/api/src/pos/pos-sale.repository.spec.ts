@@ -222,6 +222,7 @@ function baseParams(
 ): CreatePosSaleParams {
   return {
     orderNumber: "POS-1",
+    requestKey: null,
     warehouseId: "wh-1",
     actorUserId: "user-1",
     paymentMethod: "CASH",

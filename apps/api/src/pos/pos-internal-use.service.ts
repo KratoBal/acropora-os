@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -21,6 +22,7 @@ import {
   PosInternalUseRepository,
   type CreatePosInternalUseLine,
 } from "./pos-internal-use.repository.js";
+import { isSameInternalUse } from "./pos-request-repeat.js";
 import { PosSaleRepository } from "./pos-sale.repository.js";
 import { PosSaleService } from "./pos-sale.service.js";
 
@@ -92,6 +94,11 @@ export class PosInternalUseService {
       );
     }
 
+    // the repeated request, as at the sale (`PosSaleService.recordedSale`): before the catalogue, and once more when the write fails
+    const recorded = () => this.recordedUse(input, quantities);
+    const known = await recorded();
+    if (known) return known;
+
     const { warehouseId, variants } = await this.sales.currentStock([
       ...quantities.keys(),
     ]);
@@ -147,15 +154,39 @@ export class PosInternalUseService {
         )
       : null;
 
-    return withUniqueCode({ prefix: "BFH", field: "number" }, (number) =>
-      this.internalUses.create({
-        number,
-        warehouseId,
-        actorUserId,
-        note,
-        totalCost,
-        lines,
-      }),
-    );
+    try {
+      return await withUniqueCode(
+        { prefix: "BFH", field: "number" },
+        (number) =>
+          this.internalUses.create({
+            number,
+            requestKey: input.key ?? null,
+            warehouseId,
+            actorUserId,
+            note,
+            totalCost,
+            lines,
+          }),
+      );
+    } catch (error) {
+      const twin = await recorded();
+      if (twin) return twin;
+      throw error;
+    }
+  }
+
+  /** The record this request has already made, or null. `stockWarnings` is empty, as on a repeated sale. */
+  private async recordedUse(
+    input: CreatePosInternalUseInput,
+    quantities: ReadonlyMap<string, number>,
+  ): Promise<PosInternalUseResult | null> {
+    if (!input.key) return null;
+    const detail = await this.internalUses.findByRequestKey(input.key);
+    if (!detail) return null;
+    if (!isSameInternalUse(detail, input, quantities))
+      throw new ConflictException(
+        `Ez a kérés már rögzített egy másik belső felhasználást (${detail.number}). Ellenőrizd a listában, és rögzítsd újra, ami hiányzik.`,
+      );
+    return { detail, stockWarnings: [] };
   }
 }
