@@ -52,6 +52,18 @@ const PRODUCTS = [
   },
   { name: "Grotech ReefClear -1000ml szűrőfolyadék" },
   { name: "Hydra Flex Arm - lámpa tartó / konzol Hydra 32/64-hez" },
+  { name: "Aquaforest Reef Salt - Tengeri só 22kg (vödör)" },
+  { name: "Aquaforest Reef Salt - Tengeri só 2kg" },
+  { name: "Aquaforest Reef Salt - Tengeri só 7,5kg" },
+  // a set whose text holds "20" and "kg", but no 2 kg
+  {
+    name: "Aquaforest Reef Salt kezdő szett",
+    description: "20 literes akváriumhoz, benne 5 kg só.",
+  },
+  { name: "Fauna Marin AMIN 1000ml - aminosav" },
+  { name: "Arka csepegtető - 3 ml-es pipetta" },
+  { name: "Tropic Marin Bio-Magnesium 5 liter" },
+  { name: "Ecotech Marine Vectra - VL 2 11.500 l/h-s felnyomó szivattyú" },
 ] as const;
 
 describe(
@@ -144,6 +156,42 @@ describe(
             `${question} ${name}`,
           );
         }
+    });
+
+    it("a size however it is written, and only that size", async () => {
+      for (const [index, questions] of [
+        [
+          17,
+          [
+            "Aquaforest Reef Salt 22 kg",
+            "Aquaforest Reef Salt 22kg",
+            "Mennyibe kerül az Aquaforest Reef Salt 22 kg-os?",
+            "Aquaforest só 22 kilós",
+          ],
+        ],
+        [18, ["Aquaforest Reef Salt 2 kg", "Aquaforest Reef Salt 2kg"]],
+        [19, ["Aquaforest Reef Salt 7,5 kg", "Aquaforest Reef Salt 7.5 kg"]],
+        [21, ["AMIN 1 liter", "AMIN 1000 ml", "Van AMIN 1 l?"]],
+        [22, ["Arka pipetta 3 ml", "Arka pipetta 3ml"]],
+        [23, ["Bio-Magnesium 5000 ml", "Bio-Magnesium 5l"]],
+        [24, ["Ecotech Vectra 11,500 l/h"]],
+        [8, ["Red Sea só 20kg", "Red Sea só 20 kg"]],
+        [3, ["Schego 350 l/h", "Schego 350 liter/h"]],
+        [5, ["Stone Fix 100 g"]],
+        [15, ["ReefClear 1000 ml", "ReefClear 1 liter"]],
+      ] as const)
+        for (const question of questions)
+          assert.deepEqual(
+            await found(question),
+            [PRODUCTS[index].name],
+            question,
+          );
+      for (const question of [
+        "Aquaforest Reef Salt 25 kg",
+
+        "Mennyi a szállítás 25 kg-ra?",
+      ])
+        assert.deepEqual(await found(question), [], question);
     });
 
     it("nothing for what we do not have, and for a question that is not about a product", async () => {

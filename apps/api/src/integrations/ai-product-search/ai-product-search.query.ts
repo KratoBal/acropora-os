@@ -5,8 +5,8 @@
  *
  * 0. a question about the shop's services alone (`asksOnlyAboutServices`), or with nothing but words that ask (`onlyAsks`), is not
  *    searched for at all;
- * 1. when it holds words that ask ("mennyibe kerül", "adagolása"), they are left out FIRST, and the rest is split the way the index
- *    splits it (`piecesBesideAsking`). With every word required, "Mennyi a ... adagolása?" missed 1150 of the shop's 1497 products by
+ * 1. when it holds words that ask ("mennyibe kerül", "adagolása") or a size ("22 kg"), the words that ask are left out FIRST, and the rest is split the way the index
+ *    splits it (`piecesFirst`). With every word required, "Mennyi a ... adagolása?" missed 1150 of the shop's 1497 products by
  *    their own full names, and "Mennyibe kerül a Fauna Marin Trace 1 ..." gave the Trace 2 alone, whose text happens to say "kerül"
  *    (2026-12-24);
  * 2. every word is required (`everyWord`), for a product's bare name, and when the first finds nothing;
@@ -83,7 +83,7 @@ function plain(word: string): string {
 export interface QuestionPiece {
   /** For the index's own parser: "7028.900" is one number there, "350l/h" and "/100g" are one path each. */
   texts: string[];
-  /** Its parts by their beginnings, all of them required. */
+  /** Its parts by their beginnings, all of them required; for a size, the ways it is written. */
   beginnings: string;
 }
 
@@ -91,9 +91,101 @@ export interface QuestionPiece {
 const TYPED_ENDING =
   /(?<=[\p{L}\p{N})"])-(?:[aeoöáé]?t|[aeoö]?s|[aeoö]?k|b[ae]n?|b[óő]l|r[óő]l|t[óő]l|h[oeö]z|n[ae]k|n[áé]l|v[ae]l|r[ae]|ért|ig)(?=[^\p{L}\p{N}]*$)/u;
 
+/**
+ * THE SIZE, HOWEVER IT IS WRITTEN. The index holds "22kg" as one word and "22 kg" as two, and 861 of the shop's 1981 names write it together: asked with a space, 425 of
+ * them were not found ("Aquaforest Reef Salt 22 kg"), and "Reef Salt 2 kg" gave two aquarium sets that say "20" and "kg" somewhere (2026-12-24). So a number and its unit
+ * are one piece, side by side in the text, and the number is that number. Each row: the same unit in the ways it is written, without accents.
+ */
+const UNITS: ReadonlyArray<readonly string[]> = [
+  ["kg", "kilo", "kilos", "kilogramm", "kilogrammos"],
+  ["g", "gr", "gramm", "grammos"],
+  ["ml", "milliliter", "milliliteres"],
+  ["l", "liter", "literes"],
+  ["mm", "millimeter", "millimeteres"],
+  ["cm", "centi", "centis", "centimeter", "centimeteres"],
+  ["m", "meter", "meteres"],
+  ["w", "watt", "wattos"],
+];
+/** "l/h", "liter/nap": the same units, by the time. */
+const PER = /^(\p{L}+)\/(h|ora|nap|perc|min)$/u;
+const NUMBER = /^[^\p{L}\p{N}-]*-?(\d+)(?:[.,](\d+))?$/u;
+const NUMBER_AND_UNIT =
+  /^[^\p{L}\p{N}-]*-?(\d+)(?:[.,](\d+))?(\p{L}+(?:\/\p{L}+)?)$/u;
+
+function unitsOf(word: string): string[] | undefined {
+  const written = plain(word.replace(/[^\p{L}\p{N}]+$/u, ""));
+  const [, unit, per] = PER.exec(written) ?? [];
+  const ways = UNITS.find((row) => row.includes(unit ?? written));
+  return ways?.map((way) => (per ? `${way}/${per}` : way));
+}
+
+/** One amount in one unit, as the index splits it: "7,5kg" is "7" and "5kg" there, "11.500" one number, "-1000ml" a minus number, "/100g" and "350l/h" one path each, and
+ * "3 ml-es" has "ml-es" between the number and the unit. */
+function writtenAs(
+  whole: string,
+  fraction: string | undefined,
+  unit: string,
+): string[] {
+  const path = unit.includes("/");
+  const lead = fraction === undefined ? "" : `${whole} <-> `;
+  const number = `${lead}${fraction ?? whole}`;
+  // a path keeps the ending that was typed after it: "l/h-s"
+  const apart = path ? `'${unit}':*` : unit;
+  return [
+    path ? `${lead}'${fraction ?? whole}${unit}':*` : `${number}${unit}`,
+    `${number} <-> ${apart}`,
+    `${number} <2> ${apart}`,
+    ...(path
+      ? [
+          `${number} <-> ${unit.replace("/", " <-> ")}`,
+          `${number}${unit.replace("/", " <-> ")}`,
+        ]
+      : []),
+    ...(fraction === undefined
+      ? [
+          `'-${whole}' <-> ${apart}`,
+          `'/${whole}' <-> ${apart}`,
+          `'/${whole}${unit}':*`,
+        ]
+      : [`'${whole}.${fraction}' <-> ${apart}`]),
+  ];
+}
+
+/** A litre is a thousand millilitres to the customer, and so is a kilogram a thousand grams: "AMIN 1 liter" is the "AMIN 1000ml". */
+const THOUSANDS: ReadonlyArray<readonly [big: string, small: string]> = [
+  ["l", "ml"],
+  ["kg", "g"],
+];
+
+function sizePiece(
+  whole: string,
+  fraction: string | undefined,
+  units: readonly string[],
+): QuestionPiece {
+  const ways = units.flatMap((unit) => writtenAs(whole, fraction, unit));
+  const value = Number(`${whole}.${fraction ?? 0}`);
+  for (const [big, small] of THOUSANDS) {
+    const [other, amount] = units.includes(big)
+      ? [small, value * 1000]
+      : units.includes(small)
+        ? [big, value / 1000]
+        : [undefined, 0];
+    const same = /^(\d+)(?:\.(\d{1,3}))?$/.exec(String(amount));
+    if (other && same && amount > 0)
+      ways.push(
+        ...unitsOf(other)!.flatMap((unit) =>
+          writtenAs(same[1]!, same[2], unit),
+        ),
+      );
+  }
+  return { texts: [], beginnings: ways.map((way) => `(${way})`).join(" | ") };
+}
+
 interface Question {
   /** Words that ask stood in it, and were left out. */
   asks: boolean;
+  /** It holds a size. */
+  sized: boolean;
   pieces: QuestionPiece[];
   /** It names a service of the shop. */
   service: boolean;
@@ -101,18 +193,34 @@ interface Question {
   product: boolean;
 }
 
-function readQuestion(query: string): Question {
+function readQuestion(query: string, sizes = true): Question {
   let asked = false;
   let service = false;
   let product = false;
   let count = false;
+  let sized = false;
   // a control character ends a word (Postgres refuses a NUL), and so does a mark typed without a space: "Szia,Tunze"
   const words = query.split(/[\s\p{Cc}]+|(?<=\p{L})[,;:!?](?=\p{L})/u);
-  const pieces = words.flatMap((whole) => {
+  const pieces = words.flatMap((whole, index) => {
     const word = whole.replace(TYPED_ENDING, "");
+    // "22 kg": the unit goes with the number before it
+    if (sizes && NUMBER.test(words[index - 1] ?? "") && unitsOf(word))
+      return [];
+    const alone = NUMBER.exec(word);
+    const size =
+      alone ?? NUMBER_AND_UNIT.exec(word.replace(/[^\p{L}\p{N}]+$/u, ""));
+    const units = unitsOf(
+      alone
+        ? (words[index + 1] ?? "").replace(TYPED_ENDING, "")
+        : (size?.[3] ?? ""),
+    );
+    if (sizes && size && units) {
+      sized = true;
+      return [sizePiece(size[1]!, size[2], units)];
+    }
     const parts = word.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-    const asks = (part: string, index: number) =>
-      ASKING_WORDS.has(plain(part)) || (index > 0 && plain(part) === "e"); // "van-e"
+    const asks = (part: string, at: number) =>
+      ASKING_WORDS.has(plain(part)) || (at > 0 && plain(part) === "e"); // "van-e"
     if (parts.every(asks)) {
       if (parts.length > 0) asked = true;
       return [];
@@ -144,21 +252,25 @@ function readQuestion(query: string): Question {
   return {
     pieces,
     asks: asked,
+    sized,
     service,
-    product: product || (count && !service),
+    product: product || ((count || sized) && !service),
   };
 }
 
-/** What is between two spaces, without the words that ask; empty when only the shop's services and filler words are left. */
+/**
+ * What is between two spaces, without the words that ask; empty when only the shop's services and filler words are left. The number and its unit apart here: the last step,
+ * for a size the index holds in a way `sizePiece` does not know.
+ */
 export function questionPieces(query: string): QuestionPiece[] {
-  const { pieces, product } = readQuestion(query);
+  const { pieces, product } = readQuestion(query, false);
   return product ? pieces : [];
 }
 
-/** The same, only when words that ask were left out: what is searched for first. Empty for a product's bare name. */
-export function piecesBesideAsking(query: string): QuestionPiece[] {
-  const { pieces, asks, product } = readQuestion(query);
-  return asks && product ? pieces : [];
+/** The same, only when words that ask were left out or it holds a size: what is searched for first. Empty for any other bare name. */
+export function piecesFirst(query: string): QuestionPiece[] {
+  const { pieces, asks, sized, product } = readQuestion(query);
+  return (asks || sized) && product ? pieces : [];
 }
 
 /**
