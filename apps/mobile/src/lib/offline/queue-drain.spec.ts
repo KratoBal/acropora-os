@@ -28,6 +28,7 @@ const sor = (
   id: "op1",
   state: allapot,
   attemptCount: n,
+  operation: "create" as const,
 });
 
 describe("a sor kiürülése", () => {
@@ -40,6 +41,18 @@ describe("a sor kiürülése", () => {
       errorMessage: null,
     });
     assert.equal(out.type, "done");
+  });
+
+  it("egy elutasított (400) felvitel az első válaszra elakad, nem nyolcadszorra", () => {
+    const out = decideDrain({
+      row: sor("pending"),
+      httpStatus: 400,
+      errorMessage: "Hibajegyet csak helyszínnel lehet nyitni.",
+    });
+    assert.deepEqual(out, {
+      type: "conflict",
+      lastError: "Hibajegyet csak helyszínnel lehet nyitni.",
+    });
   });
 
   it("HÁLÓZAT NÉLKÜL marad, és újrapróbálható", () => {
