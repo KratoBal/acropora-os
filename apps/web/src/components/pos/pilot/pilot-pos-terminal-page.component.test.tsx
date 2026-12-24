@@ -13,8 +13,9 @@ import type {
   PosSaleResult,
   Session,
 } from "@acropora/types";
+import { POS_REQUEST_KEY_PATTERN } from "@acropora/types";
 import { createElement } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   CART_ADD_HIGHLIGHT_MS,
@@ -23,6 +24,7 @@ import {
   loyaltySentence,
 } from "./pilot-pos-terminal-page";
 import { readPosInvoiceHandoff } from "@/components/billing/pos-invoice-handoff";
+import { ApiError } from "@/lib/api/client";
 
 /**
  * A `next/font/local` HÍVÁSA A NEXT.JS FORDÍTÓI MAKRÓJA -- vitest alatt,
@@ -353,6 +355,7 @@ describe("PilotPosTerminalPage", () => {
 
     await waitFor(() =>
       expect(api.createSale).toHaveBeenCalledWith("token-OWNER", {
+        key: expect.any(String),
         paymentMethod: "CASH",
         discountPercent: 20,
         lines: [
@@ -490,6 +493,7 @@ describe("PilotPosTerminalPage", () => {
 
     await waitFor(() =>
       expect(api.createInternalUse).toHaveBeenCalledWith("token-OWNER", {
+        key: expect.any(String),
         note: "bemutató akvárium",
         lines: [{ variantId: "variant-1", quantity: 2 }],
       }),
@@ -1259,9 +1263,9 @@ describe("PilotPosTerminalPage", () => {
     });
   });
 
-  it("mentési hiba a footerben marad, a kosár megmarad és újrapróbálható", async () => {
+  it("a szerver elutasítása a footerben marad, a kosár megmarad és javítva újra küldhető, új kulccsal", async () => {
     api.searchProducts.mockResolvedValue([searchResult]);
-    api.createSale.mockRejectedValue(new Error("Teszt mentési hiba"));
+    api.createSale.mockRejectedValue(new ApiError("Teszt mentési hiba", 400));
     render(createElement(PilotPosTerminalPage));
     fireEvent.change(screen.getByRole("textbox", { name: "Termék keresése" }), {
       target: { value: "reef" },
@@ -1275,7 +1279,14 @@ describe("PilotPosTerminalPage", () => {
     expect(
       screen.getByRole("spinbutton", { name: "Mennyiség (db)" }),
     ).toHaveValue(1);
-    expect(screen.getByRole("button", { name: /^Fizetés/ })).toBeEnabled();
+    const pay = screen.getByRole("button", { name: /^Fizetés/ });
+    expect(pay).toBeEnabled();
+    fireEvent.click(pay);
+    await waitFor(() => expect(api.createSale).toHaveBeenCalledTimes(2));
+    const keys = api.createSale.mock.calls.map(
+      (call) => (call[1] as { key: string }).key,
+    );
+    expect(keys[1]).not.toBe(keys[0]);
   });
   it("éjfélkor törli a tegnapi listát és az új nap 10 eladását kéri", async () => {
     vi.useFakeTimers();
@@ -1638,29 +1649,31 @@ describe("PilotPosTerminalPage: a pont beváltása a pénztárnál (e295215d, 4.
     );
   });
 
-  it("a sikertelen fizetés után ugyanazzal a pontszámmal ugyanaz a kulcs megy, a pont módosítása új kulcsot ad", async () => {
+  it("elveszett válasz után ugyanaz a beváltás megy újra; a szerver elutasítása után a pont új kulccsal", async () => {
     api.createSale
-      .mockRejectedValueOnce(new Error("hálózati hiba"))
-      .mockRejectedValueOnce(new Error("hálózati hiba"))
+      .mockRejectedValueOnce(new ApiError("A szerver nem érhető el.", 0))
+      .mockRejectedValueOnce(
+        new ApiError("Ez a beváltási kísérlet már lezárult.", 409),
+      )
       .mockResolvedValue(saleResult());
     await readyWith(customer);
     fireEvent.change(pointsField(), { target: { value: "1000" } });
-    const pay = () => screen.getByRole("button", { name: /^Fizetés/ });
-    fireEvent.click(pay());
-    await waitFor(() => expect(api.createSale).toHaveBeenCalledTimes(1));
-    await screen.findByText("hálózati hiba");
-    fireEvent.click(pay());
-    await waitFor(() => expect(api.createSale).toHaveBeenCalledTimes(2));
-    await screen.findByText("hálózati hiba");
-    fireEvent.change(pointsField(), { target: { value: "1200" } });
-    fireEvent.click(pay());
-    await waitFor(() => expect(api.createSale).toHaveBeenCalledTimes(3));
-    const keys = api.createSale.mock.calls.map(
-      (call) =>
-        (call[1] as { loyaltyRedeem: { key: string } }).loyaltyRedeem.key,
+    fireEvent.click(screen.getByRole("button", { name: /^Fizetés/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Újrapróbálás/ }),
     );
-    expect(keys[1]).toBe(keys[0]);
-    expect(keys[2]).not.toBe(keys[0]);
+    // refused: the customer and the points are still there, and the next request takes them under a new key
+    await screen.findByText(/már lezárult/);
+    expect(pointsField()).toHaveValue(1000);
+    fireEvent.click(screen.getByRole("button", { name: /^Fizetés/ }));
+    await screen.findByText(/Eladás rögzítve/);
+    const sent = api.createSale.mock.calls.map((call) => call[1]) as {
+      key: string;
+      loyaltyRedeem: { key: string };
+    }[];
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[2]!.key).not.toBe(sent[0]!.key);
+    expect(sent[2]!.loyaltyRedeem.key).not.toBe(sent[0]!.loyaltyRedeem.key);
   });
 
   it("belső felhasználásnál és számlázásnál nincs beváltás-mező", async () => {
@@ -1669,5 +1682,176 @@ describe("PilotPosTerminalPage: a pont beváltása a pénztárnál (e295215d, 4.
     expect(screen.getByTestId("pos-redeem")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Belső felhasználás" }));
     expect(screen.queryByTestId("pos-redeem")).not.toBeInTheDocument();
+  });
+});
+
+/*
+  A LOST ANSWER AT THE TILL (53db2255), through the REAL client. WHAT TURNS IT RED: the next press sends a new request, so the same goods
+  are recorded twice; the cart can be changed while it is not known whether it was recorded; the lock stays after the server's answer.
+*/
+describe("PilotPosTerminalPage: a lost answer", () => {
+  const answer = (status: number, body: unknown) =>
+    new Response(typeof body === "string" ? body : JSON.stringify(body), {
+      status,
+    });
+  let fetched: ReturnType<typeof vi.fn>;
+
+  beforeEach(async () => {
+    const real =
+      await vi.importActual<typeof import("@/lib/api/pos")>("@/lib/api/pos");
+    api.createSale.mockImplementation(real.posApi.createSale);
+    api.createInternalUse.mockImplementation(real.posApi.createInternalUse);
+    api.searchProducts.mockResolvedValue([searchResult]);
+    fetched = vi.fn();
+    vi.stubGlobal("fetch", fetched);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const bodies = () =>
+    fetched.mock.calls.map(
+      (call) =>
+        JSON.parse((call[1] as RequestInit).body as string) as {
+          key: string;
+        },
+    );
+  const search = () => screen.getByRole("textbox", { name: "Termék keresése" });
+  async function withCart() {
+    render(createElement(PilotPosTerminalPage));
+    fireEvent.change(search(), { target: { value: "reef" } });
+    fireEvent.click(await screen.findByText(searchResult.productName));
+  }
+
+  it("a sale: the cart is locked and only the same request goes again, until the recorded sale comes back", async () => {
+    fetched
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      // the proxy, while the server behind it is being replaced
+      .mockResolvedValueOnce(answer(404, "404 page not found"))
+      .mockResolvedValueOnce(answer(201, '{"detail":{"id":"sa'))
+      .mockResolvedValueOnce(answer(201, saleResult()));
+    await withCart();
+    fireEvent.click(screen.getByRole("button", { name: /^Fizetés/ }));
+
+    for (let times = 2; times <= 4; times++) {
+      const again = await screen.findByRole("button", {
+        name: /^Újrapróbálás · /,
+      });
+      await waitFor(() => expect(again).toBeEnabled());
+      expect(
+        screen.getByText("Nem tudni, hogy az eladás rögzült-e"),
+      ).toBeVisible();
+      expect(screen.queryByText(/JSON|Unexpected|Unterminated/)).toBeNull();
+      // nothing that could make it another cart, or a second sale
+      expect(search()).toBeDisabled();
+      expect(
+        screen.getByRole("spinbutton", { name: "Mennyiség (db)" }),
+      ).toBeDisabled();
+      expect(
+        screen.getByRole("button", { name: /eltávolítása$/ }),
+      ).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Kézi tétel" })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: /^Fizetés/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Kártya" })).toBeNull();
+      expect(
+        screen.queryByRole("spinbutton", { name: "Végösszeg kedvezmény" }),
+      ).toBeNull();
+      // a real press takes the focus along, fireEvent does not
+      again.focus();
+      expect(search()).not.toHaveFocus();
+      fireEvent.click(again);
+      await waitFor(() => expect(fetched).toHaveBeenCalledTimes(times));
+    }
+
+    await screen.findByText("Eladás rögzítve: POS-0001");
+    // the repeat's answer carries no stock warnings: that is not "the stock is fine"
+    expect(
+      screen.getByText(/negatívba fordult-e valamelyik készlet/),
+    ).toBeVisible();
+    const sent = bodies();
+    expect(sent[0]!.key).toMatch(POS_REQUEST_KEY_PATTERN);
+    for (const body of sent) expect(body).toEqual(sent[0]);
+    expect(screen.getByText(/A kosár üres/)).toBeVisible();
+    // the next customer: the scanner's field is open and has the focus
+    expect(search()).toBeEnabled();
+    expect(search()).toHaveFocus();
+  });
+
+  it("while the first request is on its way, what was sent cannot be changed", async () => {
+    let arrive: (response: Response) => void = () => undefined;
+    fetched.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        arrive = resolve;
+      }),
+    );
+    await withCart();
+    fireEvent.click(screen.getByRole("button", { name: /^Fizetés/ }));
+    await screen.findByRole("button", { name: "Fizetés folyamatban…" });
+    expect(search()).toBeDisabled();
+    for (const name of ["Mennyiség (db)", "Végösszeg kedvezmény"])
+      expect(screen.getByRole("spinbutton", { name })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Kártya" })).toBeDisabled();
+    arrive(answer(201, saleResult()));
+    await screen.findByText("Eladás rögzítve: POS-0001");
+    expect(search()).toBeEnabled();
+    expect(screen.queryByText(/negatívba fordult-e/)).toBeNull();
+  });
+
+  it.each([400, 409])(
+    "the server's refusal of the retry (%i) opens the cart again, and the corrected one goes with a new key",
+    async (status) => {
+      fetched
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(
+          answer(status, { message: "A termék a pénztárban nem adható el." }),
+        )
+        .mockResolvedValueOnce(answer(201, saleResult()));
+      await withCart();
+      fireEvent.click(screen.getByRole("button", { name: /^Fizetés/ }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: /^Újrapróbálás/ }),
+      );
+      await screen.findByText("A termék a pénztárban nem adható el.");
+      const quantity = screen.getByRole("spinbutton", {
+        name: "Mennyiség (db)",
+      });
+      expect(quantity).toBeEnabled();
+      fireEvent.change(quantity, { target: { value: "2" } });
+      fireEvent.click(screen.getByRole("button", { name: /^Fizetés/ }));
+      await screen.findByText("Eladás rögzítve: POS-0001");
+      const [first, again, corrected] = bodies();
+      expect(again).toEqual(first);
+      expect(corrected!.key).not.toBe(first!.key);
+    },
+  );
+
+  it("an internal use: the same request again, with its note", async () => {
+    fetched
+      .mockResolvedValueOnce(answer(502, "Bad gateway"))
+      .mockResolvedValueOnce(
+        answer(201, {
+          detail: { id: "bfh-1", number: "BFH-0001", lines: [] },
+          stockWarnings: [],
+        }),
+      );
+    await withCart();
+    fireEvent.click(screen.getByRole("button", { name: "Belső felhasználás" }));
+    fireEvent.change(screen.getByRole("textbox", { name: /Miért vették ki/ }), {
+      target: { value: "Bemutató akvárium" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Belső felhasználás rögzítése" }),
+    );
+    const again = await screen.findByRole("button", { name: "Újrapróbálás" });
+    expect(
+      screen.getByText("Nem tudni, hogy a belső felhasználás rögzült-e"),
+    ).toBeVisible();
+    await waitFor(() => expect(again).toBeEnabled());
+    fireEvent.click(again);
+    await screen.findByText("Belső felhasználás rögzítve: BFH-0001");
+    expect(
+      screen.getByText(/negatívba fordult-e valamelyik készlet/),
+    ).toBeVisible();
+    const [first, second] = bodies();
+    expect(first!.key).toMatch(POS_REQUEST_KEY_PATTERN);
+    expect(second).toEqual(first);
   });
 });
