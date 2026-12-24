@@ -43,7 +43,8 @@ const POSITION_BADGE = {
 /**
  * EGY ICP-JELENTÉS (kártya 8c0f2138): az elem-sorok a labor saját határaival, alatta / benne / felette jelöléssel. A medence és az
  * ozmózisvíz két külön táblában áll (az ozmózisvíznek nincs határa, ott jelölés sincs). A kimutathatatlan ("n.d.") sor értéke
- * üres és jelölést nem kap: ahol nincs érték, ott ítélet sincs.
+ * üres; "Alacsony" jelölést kap, ha a labor nullánál nagyobb alsó határt ad hozzá és az elem nem szennyező (a szabály:
+ * `icpRangePosition`), különben jelölés nélkül marad.
  */
 export function IcpDetailPage({ reportId }: { reportId: string }) {
   const { session } = useAuth();

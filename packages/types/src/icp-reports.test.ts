@@ -73,6 +73,8 @@ describe("icpRangePosition", () => {
     const limits = { value: null, minimum: 2, maximum: 10 };
     assert.equal(icpRangePosition({ elementCode: "La", ...limits }), null);
     assert.equal(icpRangePosition({ elementCode: "I", ...limits }), "BELOW");
+    for (const elementCode of ["Bi", "U", "Tl"])
+      assert.equal(icpRangePosition({ elementCode, ...limits }), null);
     // a MEASURED pollutant is still judged against what the laboratory prints
     assert.equal(
       icpRangePosition({

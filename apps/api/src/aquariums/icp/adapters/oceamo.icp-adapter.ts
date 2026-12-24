@@ -102,6 +102,16 @@ const LEGEND = (line: string) =>
 const NOT_DETECTED = /^n\.n\.?$/i;
 const NOT_MEASURED = /^n\.b\.?$/i;
 
+/** The name of a row's first cell, without the osmosis mark. */
+const nameOf = (cells: readonly string[]) =>
+  (cells[0] ?? "").replace(/\s*\(RO\)$/i, "").toLowerCase();
+
+/** A line that would be a result row: a known name with a value and a unit (the letter and the advice have neither shape). */
+const isKnownRow = (line: string) => {
+  const cells = cellsOf(line);
+  return cells.length >= 3 && CODES[nameOf(cells)] !== undefined;
+};
+
 /** A decimal as text with a "." point; anything that may hide a thousands separator is a failure. */
 function number(token: string, code: string): string {
   if (!/^\d+([.,]\d+)?$/.test(token) || /^[1-9]\d{0,2}[.,]\d{3}$/.test(token))
@@ -208,9 +218,9 @@ export const oceamoIcpAdapter: IcpLabAdapter = {
     for (let i = 0; i < body.length; i++) {
       const line = body[i]!;
       if (LEGEND(line)) {
-        // the legend ends the tables: a table after it would be lost without a word
-        if (body.slice(i).some((l) => HEADER(l)))
-          throw new IcpReadError("AMBIGUOUS_ROWS", "table after the legend");
+        // the legend ends the tables: a table, or rows carried over a page without a header, would be lost without a word
+        if (body.slice(i).some((l) => HEADER(l) || isKnownRow(l)))
+          throw new IcpReadError("AMBIGUOUS_ROWS", "rows after the legend");
         break;
       }
       if (line === "" || HEADER(line) || FOOTER(line)) continue;
@@ -220,8 +230,7 @@ export const oceamoIcpAdapter: IcpLabAdapter = {
         continue;
       }
       const cells = cellsOf(line);
-      const name = (cells[0] ?? "").replace(/\s*\(RO\)$/i, "").toLowerCase();
-      const code = CODES[name];
+      const code = CODES[nameOf(cells)];
       if (!code || !kind || cells.length < 3)
         throw new IcpReadError("AMBIGUOUS_ROWS", cells[0]);
       const key = `${kind}:${code}`;
