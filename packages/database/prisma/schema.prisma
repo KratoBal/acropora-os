@@ -7564,6 +7564,8 @@ model IcpReport {
   /// An ORGANIC report has no element results: its rows are `organicResults` and `screeningHits`. Whatever picks "the ICP report"
   /// of an aquarium for element values must ask for INORGANIC.
   kind           IcpReportKind @default(INORGANIC)
+  /// rows of an organic report the laboratory did not measure ("n.b"): they are not stored, only counted
+  unmeasuredRows Int?
   sampledAt      DateTime?
   reportedAt     DateTime?
   sourceFileUrl  String?

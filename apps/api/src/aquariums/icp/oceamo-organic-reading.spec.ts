@@ -95,6 +95,8 @@ describe("readIcpLines on an Oceamo organic analysis", () => {
       report().organic!.rows.some((r) => r.name === "Thiamine"),
       false,
     );
+    // left out, but counted: the page says how many the laboratory did not measure
+    assert.equal(report().organic!.notMeasured, 1);
   });
 
   it("keeps a number inside a name, a wrapped name and a group carried over a page", () => {

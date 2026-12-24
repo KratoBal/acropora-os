@@ -506,6 +506,22 @@ describe(
         ),
         [],
       );
+      // the fixture's one unmeasured row is counted, not stored
+      assert.equal(saved.unmeasuredRows, 1);
+      // an ideal is an amount or "not detected", never both
+      await assert.rejects(
+        prisma.icpOrganicResult.create({
+          data: {
+            reportId: saved.id,
+            groupCode: "OTHER",
+            name: "Invented double ideal",
+            value: "1",
+            unit: "µg/l",
+            ideal: "1",
+            idealNotDetected: true,
+          },
+        }),
+      );
       await assert.rejects(
         prisma.icpOrganicResult.create({
           data: {

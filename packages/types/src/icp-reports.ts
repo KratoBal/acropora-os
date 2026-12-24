@@ -1,3 +1,8 @@
+import type {
+  IcpOrganicResultRow,
+  IcpReportKind,
+  IcpScreeningHitRow,
+} from "./icp-organic.js";
 import type { IcpReadFailure, IcpReadStatus } from "./icp-read.js";
 
 /**
@@ -26,6 +31,8 @@ export interface IcpReportListItem {
   sampleNumber: string | null;
   /** `YYYY-MM-DD` */
   sampledAt: string | null;
+  /** null where nothing was read out of the document */
+  kind: IcpReportKind | null;
 }
 
 export interface IcpReportListResponse {
@@ -69,7 +76,16 @@ export interface IcpReportDetail {
   sampledAt: string | null;
   documentId: string | null;
   documentName: string | null;
+  kind: IcpReportKind;
+  /** empty on an organic report */
   results: IcpReportResultRow[];
+  /** empty on an inorganic one, as `screeningHits` */
+  organicResults: IcpOrganicResultRow[];
+  screeningHits: IcpScreeningHitRow[];
+  /** the other sort of report of the same aquarium and sampling day, where there is one */
+  companionReportId: string | null;
+  /** rows of an organic report the laboratory did not measure; null where it was not counted */
+  unmeasuredRows: number | null;
 }
 
 /** The pollutants, as a closed list: the Fauna Marin sheet's group, and the bismuth and uranium Oceamo adds to it. */

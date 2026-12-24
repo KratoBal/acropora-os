@@ -28,6 +28,7 @@ const item = (extra: Partial<IcpReportListItem>): IcpReportListItem => ({
   reportNumber: "90001",
   sampleNumber: null,
   sampledAt: "2026-11-02",
+  kind: "INORGANIC",
   ...extra,
 });
 

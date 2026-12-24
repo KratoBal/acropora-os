@@ -82,6 +82,8 @@ export interface IcpParsedReport {
   /** present on an ORGANIC report only, which has no element results */
   organic?: {
     rows: IcpParsedOrganicRow[];
+    /** rows the laboratory did not measure: left out of `rows`, only counted */
+    notMeasured: number;
     /** filled after the text is read, from the page (`readScreening`) */
     screening?: IcpParsedScreeningHit[];
   };

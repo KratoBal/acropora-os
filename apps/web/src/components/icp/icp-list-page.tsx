@@ -37,6 +37,7 @@ import {
   icpDay,
   icpStatusDetail,
   laboratoryName,
+  ICP_KIND_LABELS,
 } from "./icp-labels";
 
 /**
@@ -259,6 +260,11 @@ const COLUMNS: readonly PilotTableColumn<IcpReportListItem>[] = [
     id: "laboratory",
     header: "Labor",
     cell: (row) => laboratoryName(row.laboratoryCode) || "–",
+  },
+  {
+    id: "kind",
+    header: "Típus",
+    cell: (row) => (row.kind ? ICP_KIND_LABELS[row.kind] : "–"),
   },
   {
     id: "reportNumber",

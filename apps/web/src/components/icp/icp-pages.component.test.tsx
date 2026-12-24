@@ -71,6 +71,7 @@ const list: IcpReportListResponse = {
       reportNumber: "90001",
       sampleNumber: "S-90001",
       sampledAt: "2026-11-02",
+      kind: "INORGANIC",
     },
     {
       documentId: "d2",
@@ -87,12 +88,18 @@ const list: IcpReportListResponse = {
       reportNumber: null,
       sampleNumber: null,
       sampledAt: null,
+      kind: null,
     },
   ],
   pagination: { page: 1, pageSize: 25, totalItems: 2, totalPages: 1 },
 };
 
 const detail: IcpReportDetail = {
+  kind: "INORGANIC",
+  organicResults: [],
+  screeningHits: [],
+  companionReportId: null,
+  unmeasuredRows: null,
   id: "r1",
   aquariumId: "a1",
   aquariumName: "Korallos teszt",
@@ -110,6 +117,48 @@ const detail: IcpReportDetail = {
     row("K", 450, "ABOVE", { minimum: 380, target: 395, maximum: 420 }),
     row("Co", null, null, { maximum: 1.9, unit: "µg/l" }, true),
     row("Na", 1.9, null, {}, false, "RO_WATER"),
+  ],
+};
+
+type Organic = IcpReportDetail["organicResults"][number];
+const substance = (
+  name: string,
+  groupCode: Organic["groupCode"],
+  value: number | null,
+  ideal: number | "nd" | null,
+  labRating: Organic["labRating"] = "GREEN",
+): Organic => ({
+  groupCode,
+  name,
+  value,
+  notDetected: value === null,
+  unit: "µg/l",
+  ideal: typeof ideal === "number" ? ideal : null,
+  idealNotDetected: ideal === "nd",
+  labRating,
+});
+
+/** Invented values only. */
+const organic: IcpReportDetail = {
+  ...detail,
+  kind: "ORGANIC",
+  laboratoryCode: "OCEAMO",
+  reportNumber: "OMS000001",
+  results: [],
+  organicResults: [
+    substance("Arginine", "AMINO_ACIDS", null, 0.7, "RED"),
+    substance("Glutamic acid", "AMINO_ACIDS", 1.8, 0.7, "YELLOW"),
+    substance("Diethylphthalate", "PLASTICISERS", 2.5, "nd"),
+    substance("Nicotinamide", "VITAMINS", 0.02, null),
+    substance("Palytoxin", "MARINE_TOXINS", null, "nd"),
+    substance("Domoic acid", "MARINE_TOXINS", null, "nd"),
+  ],
+  screeningHits: [
+    {
+      name: "Invented substance",
+      category: "Industrial Chemicals",
+      signal: 1643108,
+    },
   ],
 };
 
@@ -388,5 +437,108 @@ describe("az ICP menü oldalai", () => {
     expect(
       await screen.findByText("Az ICP-jelentés nem található."),
     ).toBeTruthy();
+  });
+
+  it("a szerves lelet: a labor jelzései, a nem kívánt kimutatott, a többi, a nem kimutatható csoportonként, a szűrés; a sárga sorok csukva", async () => {
+    api.detail.mockResolvedValue(organic);
+    render(<IcpDetailPage reportId="r1" />);
+    expect(
+      await screen.findByText("Szerves vízanalízis OMS000001"),
+    ).toBeTruthy();
+    expect(screen.getByText("1 sürgős teendő")).toBeTruthy();
+    expect(screen.getByText("1 teendő")).toBeTruthy();
+    // nothing on an organic page says that everything is fine, and there is no element table
+    expect(screen.queryByText(/megfelelő/i)).toBeNull();
+    expect(screen.queryByLabelText("Medence elemei")).toBeNull();
+
+    const red = screen.getByLabelText("Sürgős teendők");
+    expect(within(red).getAllByText("arginin").length).toBeGreaterThan(0);
+    expect(within(red).getAllByText("nem kimutatható").length).toBeGreaterThan(
+      0,
+    );
+    expect(within(red).getAllByText("az ideálisnál kevesebb,")[0]).toBeTruthy();
+    const yellow = screen.getByText("1 teendő, mind aminosav");
+    expect(yellow.closest("details")!.open).toBe(false);
+    expect(
+      within(yellow.closest("details")!).getAllByText("az ideálisnál több,")[0],
+    ).toBeTruthy();
+
+    const unwanted = screen.getByLabelText("Kimutatva, bár nem kellene");
+    expect(
+      within(unwanted).getAllByText("Diethylphthalate").length,
+    ).toBeGreaterThan(0);
+    expect(within(unwanted).getAllByText("Kimutatható")[0]).toBeTruthy();
+    expect(
+      within(screen.getByLabelText("További kimutatott értékek")).getAllByText(
+        "Nicotinamide",
+      )[0],
+    ).toBeTruthy();
+
+    const toxins = screen.getByText("Tengeri méreganyagok").closest("details")!;
+    expect(toxins.open).toBe(false);
+    expect(
+      within(toxins).getByText("2 nem kimutatható (2 vizsgált)"),
+    ).toBeTruthy();
+    // a flagged not-detected substance is shown with the flags, not folded away a second time
+    expect(screen.queryByText("Aminosavak")).toBeNull();
+
+    const screening = screen.getByLabelText("Szélesebb szűrés");
+    expect(within(screening).getAllByText("Ipari vegyszerek")[0]).toBeTruthy();
+    expect(within(screening).getAllByText(/^1\s643\s108$/)[0]).toBeTruthy();
+    // nothing unmeasured, nothing said about it
+    expect(screen.queryByText(/nem mért meg/)).toBeNull();
+    // no tabs without a companion report
+    expect(screen.queryByLabelText("A mintavétel jelentései")).toBeNull();
+  });
+
+  it("a labor nem mért sorait megmondja, a számukkal", async () => {
+    api.detail.mockResolvedValue({ ...organic, unmeasuredRows: 3 });
+    render(<IcpDetailPage reportId="r1" />);
+    expect(await screen.findByText(/A labor 3 sort nem mért meg/)).toBeTruthy();
+  });
+
+  it("a kiolvasatlan jelzés nem látszik „nincs jelzés”-nek", async () => {
+    api.detail.mockResolvedValue({
+      ...organic,
+      organicResults: organic.organicResults.map((r) => ({
+        ...r,
+        labRating: null,
+      })),
+    });
+    render(<IcpDetailPage reportId="r1" />);
+    expect(
+      await screen.findByText(/jelzéseit nem sikerült kiolvasni/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/sürgős teendő/)).toBeNull();
+  });
+
+  it("ha ugyanarról a mintavételről mindkét jelentés megvan, két fül visz egyikről a másikra, mindkét lapon", async () => {
+    api.detail.mockResolvedValue({ ...organic, companionReportId: "r2" });
+    const first = render(<IcpDetailPage reportId="r1" />);
+    let tabs = within(
+      await screen.findByLabelText("A mintavétel jelentései"),
+    ).getAllByRole("link");
+    expect(tabs.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["Szervetlen ICP", "/icp/r2"],
+      ["Szerves", "/icp/r1"],
+    ]);
+    expect(tabs[1]!.getAttribute("aria-current")).toBe("page");
+    first.unmount();
+
+    api.detail.mockResolvedValue({ ...detail, companionReportId: "r2" });
+    render(<IcpDetailPage reportId="r1" />);
+    tabs = within(
+      await screen.findByLabelText("A mintavétel jelentései"),
+    ).getAllByRole("link");
+    expect(tabs.map((a) => a.getAttribute("href"))).toEqual([
+      "/icp/r1",
+      "/icp/r2",
+    ]);
+  });
+
+  it("a lista Típus oszlopa a jelentés fajtáját írja", async () => {
+    render(<IcpListPage />);
+    const okRow = (await screen.findByText("90001")).closest("tr")!;
+    expect(within(okRow).getByText("Szervetlen")).toBeTruthy();
   });
 });

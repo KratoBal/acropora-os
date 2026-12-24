@@ -4,6 +4,7 @@ import {
   type IcpLabRating,
   type IcpRangePosition,
   type IcpReadStatus,
+  type IcpReportKind,
   type IcpReportListItem,
 } from "@acropora/types";
 
@@ -11,6 +12,13 @@ import { formatDayHu } from "@/lib/format/date";
 
 export const ICP_LIST_PATH = "/icp";
 export const ICP_LIST_PAGE_SIZE = 25;
+export const icpReportPath = (id: string) =>
+  `${ICP_LIST_PATH}/${encodeURIComponent(id)}`;
+
+export const ICP_KIND_LABELS: Readonly<Record<IcpReportKind, string>> = {
+  INORGANIC: "Szervetlen",
+  ORGANIC: "Szerves",
+};
 
 export const laboratoryName = (code: string | null) =>
   code === null ? "" : icpLaboratoryName(code);
