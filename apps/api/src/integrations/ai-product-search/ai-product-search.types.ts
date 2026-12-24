@@ -117,6 +117,12 @@ export interface AiProductSearchHit {
     at: string | null;
   } | null;
   /**
+   * THE SHOP TAKES AN ORDER FOR IT WITH NONE IN STOCK: its page then says "Rendelhető" (Balázs, 2026-08-27). The same rule the shop's own
+   * projection sets by (`decideWysiwygBackorder`): everything but a one-off piece. It is no promise of a delivery date, and none in stock is
+   * still what `stock` says.
+   */
+  orderableWhenOut: boolean;
+  /**
    * When this product was last written by the sync. This and the two mirror
    * fields below are null for a product WE own: its mirror is frozen, and an
    * old sync date or a MISSING would say something about it that is not true.

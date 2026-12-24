@@ -34,6 +34,7 @@ async function variantSelect(warehouse: { id: string; name: string } | null) {
         },
       },
       attributeDefinition: { findMany: async () => [] },
+      category: { findMany: async () => [] },
     },
   });
   await repository.search("só", 5);
@@ -93,6 +94,7 @@ describe("AiProductSearchRepository: the order of the steps", () => {
         warehouse: { findFirst: async () => null },
         product: { findMany: async () => [] },
         attributeDefinition: { findMany: async () => [] },
+        category: { findMany: async () => [] },
       },
     });
     const { totalMatched } = await repository.search(query, 5);
@@ -160,4 +162,49 @@ describe("AiProductSearchRepository: the order of the steps", () => {
         query,
       );
   });
+});
+
+/*
+  WHAT TURNS IT RED: a one-off piece from below the WYSIWYG branch told as one that can still be ordered, or an ordinary product told as a one-off.
+*/
+it("AiProductSearchRepository: a one-off piece is known by its category's branch, as the shop knows it", async () => {
+  const repository = new AiProductSearchRepository();
+  const inCategory = (id: string, category: string) => ({
+    id,
+    categories: [{ category: { id: category, name: category } }],
+  });
+  Object.defineProperty(repository, "database", {
+    value: {
+      $queryRaw: async (parts: TemplateStringsArray) =>
+        parts.join("").includes("count(*)")
+          ? [{ total: 2n }]
+          : [
+              { productId: "salt", score: 2 },
+              { productId: "coral", score: 1 },
+            ],
+      warehouse: { findFirst: async () => null },
+      product: {
+        findMany: async () => [
+          inCategory("coral", "acropora"),
+          inCategory("salt", "salts"),
+        ],
+      },
+      attributeDefinition: { findMany: async () => [] },
+      category: {
+        findMany: async () => [
+          { id: "pieces", name: "WYSIWYG", parentId: null },
+          { id: "acropora", name: "Acropora", parentId: "pieces" },
+          { id: "salts", name: "Sók", parentId: null },
+        ],
+      },
+    },
+  });
+  const { rows } = await repository.search("Trace", 5);
+  assert.deepEqual(
+    rows.map(({ id, uniquePiece }) => [id, uniquePiece]),
+    [
+      ["salt", false],
+      ["coral", true],
+    ],
+  );
 });

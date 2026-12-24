@@ -20,6 +20,7 @@ const row = (overrides: Partial<ProductSearchRow> = {}): ProductSearchRow => ({
   lastSyncedAt: new Date("2026-08-27T06:00:00.000Z"),
   brand: { name: "Fauna Marin" },
   categories: [{ category: { name: "Adalékok" } }],
+  uniquePiece: false,
   stockTracked: true,
   variants: [
     {
@@ -57,6 +58,24 @@ const serviceWith = (rows: ProductSearchRow[], totalMatched = rows.length) =>
   } as unknown as AiProductSearchRepository);
 
 describe("AiProductSearchService projekció", () => {
+  it("says that the shop takes an order with none in stock, for all but a one-off piece", async () => {
+    const none = { ...row().unasSnapshot!, reportedStock: "0" };
+    const { hits } = await serviceWith([
+      row({ unasSnapshot: none }),
+      row({ unasSnapshot: none, uniquePiece: true }),
+    ]).search({ query: "balling" });
+    assert.deepEqual(
+      hits.map(({ stock, orderableWhenOut }) => [
+        stock?.quantity,
+        orderableWhenOut,
+      ]),
+      [
+        [0, true],
+        [0, false],
+      ],
+    );
+  });
+
   it("az árat és a készletet STRUKTURÁLTAN adja, nem a szövegbe olvasztva", async () => {
     /**
      * A projekció legfontosabb szabálya. Amit a modell szövegként kap, azt
@@ -207,6 +226,7 @@ describe("AiProductSearchService projekció", () => {
       "mirrorState",
       "missingSince",
       "name",
+      "orderableWhenOut",
       "parameters",
       "parametersSource",
       "price",

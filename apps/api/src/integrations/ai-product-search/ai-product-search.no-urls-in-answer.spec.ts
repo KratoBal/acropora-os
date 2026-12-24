@@ -61,6 +61,7 @@ const row = (overrides: Partial<ProductSearchRow> = {}): ProductSearchRow => ({
   lastSyncedAt: new Date("2026-08-27T06:00:00.000Z"),
   brand: { name: "Fauna Marin" },
   categories: [{ category: { name: "Adalékok" } }],
+  uniquePiece: false,
   stockTracked: true,
   variants: [
     {

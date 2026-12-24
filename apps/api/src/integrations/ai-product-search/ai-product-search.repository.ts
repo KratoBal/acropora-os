@@ -1,6 +1,10 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma, Repository, prisma } from "@acropora/database";
 
+import {
+  isWysiwygProduct,
+  wysiwygSubtreeIds,
+} from "../medusa/medusa-wysiwyg.policy.js";
 import { findMainWarehouse } from "../../common/warehouse.util.js";
 import { CORRECTED_COUNT_LINE } from "../../inventory/counted-variant.js";
 import { AI_PRODUCT_SEARCH_MAX_HITS } from "./ai-product-search.config.js";
@@ -35,6 +39,8 @@ export interface ProductSearchRow {
   lastSyncedAt: Date | null;
   brand: { name: string } | null;
   categories: Array<{ category: { name: string } }>;
+  /** One given piece (the WYSIWYG branch), by the same rule the shop is told it. */
+  uniquePiece: boolean;
   /** Without stock tracking the product has no stock to say. */
   stockTracked: boolean;
   variants: Array<
@@ -140,7 +146,9 @@ export class AiProductSearchRepository extends Repository {
       missingSince: true,
       lastSyncedAt: true,
       brand: { select: { name: true } },
-      categories: { select: { category: { select: { name: true } } } },
+      categories: {
+        select: { category: { select: { id: true, name: true } } },
+      },
       variants: {
         select: {
           sku: true,
@@ -206,17 +214,31 @@ export class AiProductSearchRepository extends Repository {
      * identical to the surface, and the person judging the answer cannot tell
      * a thin catalogue from a narrow window.
      */
-    const [found, visible] = await Promise.all([
+    const [found, visible, tree] = await Promise.all([
       this.database.product.findMany({ where, select }),
       // only what the definitions let the AI see (`aiVisible`), today
       this.database.attributeDefinition.findMany({
         where: { aiVisible: true, isActive: true },
         select: { key: true },
       }),
+      this.database.category.findMany({
+        select: { id: true, name: true, parentId: true },
+      }),
     ]);
+    const unique = wysiwygSubtreeIds(tree);
     const aiKeys = new Set(visible.map((d) => d.key));
-    const rows = (found as ProductSearchRow[]).map((row) => ({
+    const rows = (
+      found as Array<
+        Omit<ProductSearchRow, "uniquePiece" | "categories"> & {
+          categories: Array<{ category: { id: string; name: string } }>;
+        }
+      >
+    ).map((row) => ({
       ...row,
+      uniquePiece: isWysiwygProduct(
+        row.categories.map(({ category }) => category.id),
+        unique,
+      ),
       knowledgeFacts: (row.knowledgeFacts ?? []).filter((f) =>
         aiKeys.has(f.field),
       ),

@@ -182,6 +182,7 @@ export class AiProductSearchService {
               source: "unas" as const,
               at: snapshot?.reportedStockSyncedAt?.toISOString() ?? null,
             },
+      orderableWhenOut: !row.uniquePiece,
       lastSyncedAt: ours ? null : (row.lastSyncedAt?.toISOString() ?? null),
       mirrorState: ours ? null : row.mirrorState,
       missingSince: ours ? null : (row.missingSince?.toISOString() ?? null),
