@@ -251,6 +251,7 @@ export class MedusaInventoryScheduler implements OnModuleInit, OnModuleDestroy {
           { stdout: () => undefined, stderr: () => undefined },
         );
         failures = result.failures;
+        for (const warning of result.warnings) this.naplo.warn(warning);
         for (const action of result.actions) variants[action] += 1;
       } catch (error) {
         failures = [error instanceof Error ? error.message : String(error)];

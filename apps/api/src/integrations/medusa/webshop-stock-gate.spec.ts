@@ -31,6 +31,7 @@ function database(events: string[]) {
         return { id: "v1" };
       },
     },
+    product: { findMany: async () => [] },
     warehouse: {
       findFirst: async () => ({ id: "w1" }),
       findUnique: async () => ({ id: "w1" }),

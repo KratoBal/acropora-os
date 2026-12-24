@@ -1,4 +1,4 @@
-import { prisma } from "@acropora/database";
+import { Prisma, prisma } from "@acropora/database";
 
 import { webshopStockSettleEnabled } from "../../billing/webshop-stock-settle.js";
 import { ensureMainWarehouse } from "../../common/warehouse.util.js";
@@ -8,6 +8,10 @@ import {
   type StockLockDatabase,
 } from "../../common/webshop-stock-lock.js";
 import type { ProjectableStock } from "./medusa-inventory-projection.service.js";
+import {
+  packageShopStock,
+  type PackageShopStockDatabase,
+} from "./medusa-package-stock.js";
 
 /** The projector's read and write of one product's stock, as one step against the invoice (card 24a40d20). */
 export type WebshopStockGate = <T>(
@@ -34,6 +38,19 @@ export async function currentStock(
   });
   if (!variant) return stock;
   const warehouse = await ensureMainWarehouse(database);
+  // a csomagnál a friss szám is az összetevőkből jön, különben a zár alatti olvasás a saját sort írná vissza a boltba
+  const pack = await packageShopStock(
+    // a cast, not a structural check: comparing the whole Prisma client with the narrow shape exhausts tsc's heap
+    database as unknown as PackageShopStockDatabase,
+    stock.osProductId,
+    warehouse.id,
+  );
+  if (pack.kind === "components")
+    return {
+      ...stock,
+      onHand: pack.quantity,
+      reserved: new Prisma.Decimal(0),
+    };
   const row = await database.stockItem.findFirst({
     where: {
       variantId: variant.id,
