@@ -194,6 +194,28 @@ describe(
         assert.deepEqual(await found(question), [], question);
     });
 
+    it("how much of it is needed: the product, not the amount or the water", async () => {
+      for (const { name } of PRODUCTS)
+        for (const question of [
+          "Hány kiló X kell?",
+          "Mennyi X kell egy 300 literes akváriumhoz?",
+          "Mennyi X kell 100 liter vízhez, ha 35 g/l a cél?",
+        ])
+          assert.ok(
+            (await found(question.replace("X", name))).includes(name),
+            `${question} ${name}`,
+          );
+      for (const [question, index] of [
+        ["Mennyi AMIN-t adjak 200 literre?", 21],
+        ["Hány 22 kg-os Reef Salt kell 500 literhez?", 17],
+      ] as const)
+        assert.deepEqual(
+          await found(question),
+          [PRODUCTS[index].name],
+          question,
+        );
+    });
+
     it("a recommendation is looked for by what it is about", async () => {
       const [amin, coral, seaLamp] = [21, 10, 11].map(
         (index) => PRODUCTS[index]!.name,
@@ -239,6 +261,7 @@ describe(
         "Mennyibe kerül?",
         "Hogyan kell használni?",
         "Mennyit adjak naponta?",
+        "Mennyit adjak 200 literre?",
       ])
         assert.deepEqual(await found(question), [], question);
     });

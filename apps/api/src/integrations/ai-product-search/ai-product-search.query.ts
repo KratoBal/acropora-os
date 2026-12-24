@@ -53,6 +53,27 @@ const FOR_A_TANK =
   /(?<![\p{L}\p{N}.,])(?:\d[ .]\d{3}|\d+)(?:[.,]\d+)?\s*(?:l|liter|literes)(?:-?es)?\s+(?:tengeri\s+|korallos\s+)?(?:akv[áa]rium|medenc[ée]|rendszer)(?:[aeo]?m|[ue]?nk)?(?:hoz|hez|ba|be|ra|re|ban|ben|nak|nek)(?!\p{L})/giu;
 
 /**
+ * HOW MUCH OF IT, AND FOR HOW MUCH WATER. "Hány kiló Reef Salt kell?" required the word "kiló" and found nothing, "Mennyi AMIN-t adjak 200 literre?" gave a bottle of 200 ml and two
+ * fish: 21 and 52 of the shop's 1982 products were found by their own full names (2026-12-24). None of it is the product's:
+ * - the unit that is asked for, right after "hány" or "mennyi";
+ * - the water it goes into and the value to reach, ONLY in a question for an amount: "lehabzó 200 literhez" recommends, and its litres find the skimmers made for them.
+ */
+const ASKED_UNIT =
+  /(?<!\p{L})(h[áa]ny|mennyi)\s+(?:kil[óo]\p{L}*|kg|deka\p{L}*|dkg|gramm\p{L}*|gr?|mg|(?:milli)?liter\p{L}*|m?l|csepp\p{L}*|kan[áa]l\p{L}*|kupak\p{L}*)(?:-\p{L}+)?(?![\p{L}\p{N}/])(?:\s+(?:akv[áa]rium|medenc[ée])(?:hoz|hez|ba|be|ra|re))?(?!\p{L})/giu;
+const ASKS_AN_AMOUNT =
+  /(?<!\p{L})(?:h[áa]ny|mennyit?|adagol\p{L}*|adagj?a|adj(?:ak|am|unk|on))(?!\p{L})/iu;
+/** "Milyen lehabzót adjak 200 literhez?": which one, not how much. */
+const ASKS_WHICH = /(?<!\p{L})(?:milyen|melyik|aj[áa]nl|javas[ol])/iu;
+const WATER = "(?:(?:tenger|csere|ozm[óo]zis)?v[íi]z|v[íi]zcser[ée])";
+const INTO = "(?:hoz|hez|ba|be|ra|re|ban|ben|nak|nek)";
+const FOR_THE_WATER = new RegExp(
+  `(?<![\\p{L}\\p{N}.,])(?:(?:\\d[ .]\\d{3}|\\d+)(?:[.,]\\d+)?\\s*)?(?:(?:l|liter)-?${INTO}|literenk[ée]nt|(?:l|liter|literes)(?:-?es)?\\s+(?:(?:tengeri|s[óo]s|tiszta|friss)\\s+)?${WATER}${INTO})(?!\\p{L})` +
+    `|(?<![\\p{L}\\p{N}.,])\\d+(?:[.,]\\d+)?\\s*(?:m?g\\/l(?:iter)?|ppt|ezrel[ée]k)(?:-?\\p{L}+)?(?!\\p{L})` +
+    `|(?<!\\p{L})(?:${WATER}${INTO}|c[ée]l(?:[ée]rt[ée]k\\p{L}*|om|hoz)?|tenni|ha|old(?:jak|jam|junk)(?:\\s+fel)?|keverj(?:ek|em|[üu]nk)(?:\\s+(?:be|ki|el))?)(?!\\p{L})`,
+  "giu",
+);
+
+/**
  * The shop's services. Beside other words they stay required (dropping "rendelésem" from "Mikor érkezik meg a rendelésem?" would leave
  * a hit for "érkezik"); when nothing else is left, the question is not about a product, and the word would list every product whose
  * text mentions it. By their beginnings, for the endings ("garanciát", "szállítástok"); without accents, in lower case. "Szállító-" is
@@ -213,7 +234,11 @@ function readQuestion(query: string, sizes = true): Question {
   let count = false;
   let sized = false;
   // a control character ends a word (Postgres refuses a NUL), and so does a mark typed without a space: "Szia,Tunze"
-  const withoutTank = query.replace(FOR_A_TANK, " ");
+  const withoutUnit = query.replace(ASKED_UNIT, "$1").replace(FOR_A_TANK, " ");
+  const withoutTank =
+    ASKS_AN_AMOUNT.test(query) && !ASKS_WHICH.test(query)
+      ? withoutUnit.replace(FOR_THE_WATER, " ")
+      : withoutUnit;
   if (withoutTank !== query) asked = true;
   const words = withoutTank.split(/[\s\p{Cc}]+|(?<=\p{L})[,;:!?](?=\p{L})/u);
   const pieces = words.flatMap((whole, index) => {
