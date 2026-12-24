@@ -111,6 +111,8 @@ export async function refuseInactiveSites(
     "inactiveDepartments" | "departmentPaths"
   >,
   items: readonly Pick<ContractItemForJob, "departmentId" | "description">[],
+  /** what cannot be done there; the order issue says its own */
+  refused = "Archivált helyszínre nem nyitható munkalap",
 ): Promise<void> {
   const ids = [
     ...new Set(items.flatMap((item) => item.departmentId ?? [])),
@@ -125,7 +127,7 @@ export async function refuseInactiveSites(
       return `„${item.description}”${path ? ` (${path.join(" / ")})` : ""}`;
     });
   throw new ConflictException(
-    `Archivált helyszínre nem nyitható munkalap: ${named.join(", ")}. Állítsd vissza a helyszínt a partner adatlapján, vagy válassz a tételhez másikat a szerződésben.`,
+    `${refused}: ${named.join(", ")}. Állítsd vissza a helyszínt a partner adatlapján, vagy válassz a tételhez másikat a szerződésben.`,
   );
 }
 

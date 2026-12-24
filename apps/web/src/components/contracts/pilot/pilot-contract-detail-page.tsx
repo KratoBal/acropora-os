@@ -251,6 +251,8 @@ export function PilotContractDetailPage({
 
   const [orders, setOrders] = useState<MaintenanceOrderSummary[] | null>(null);
   const [orderError, setOrderError] = useState<string | null>(null);
+  /** The signed order whose missing sheet is being made: its button is closed meanwhile. */
+  const [makingSheetFor, setMakingSheetFor] = useState<string | null>(null);
   const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(
     new Set(),
   );
@@ -671,6 +673,24 @@ export function PilotContractDetailPage({
           ? cause.message
           : "Az aláírt PDF nem tölthető fel.",
       );
+    }
+  };
+
+  const createMissingSheet = async (orderId: string) => {
+    setOrderError(null);
+    setMakingSheetFor(orderId);
+    try {
+      await maintenanceOrdersApi.createMissingSheet(token, orderId);
+      await loadOrders();
+    } catch (cause) {
+      setOrderError(
+        cause instanceof Error
+          ? cause.message
+          : "A karbantartási lap nem készült el.",
+      );
+      await loadOrders();
+    } finally {
+      setMakingSheetFor(null);
     }
   };
 
@@ -1530,6 +1550,29 @@ export function PilotContractDetailPage({
                             </div>
                           ) : null}
                         </div>
+                        {order.status === "SIGNED" && !order.serviceJobId ? (
+                          <div
+                            role="alert"
+                            className="flex flex-col items-start gap-2 rounded-lg bg-pilot-red-50 px-3 py-2 text-xs text-pilot-red-700"
+                          >
+                            <p>
+                              <span className="font-semibold">
+                                A karbantartási lap nem készült el.
+                              </span>{" "}
+                              {order.missingSheetReason}
+                            </p>
+                            <PilotButton
+                              type="button"
+                              variant="secondary"
+                              disabled={makingSheetFor !== null}
+                              onClick={() => void createMissingSheet(order.id)}
+                            >
+                              {makingSheetFor === order.id
+                                ? "Készül…"
+                                : "Karbantartási lap elkészítése"}
+                            </PilotButton>
+                          </div>
+                        ) : null}
                         <ul className="flex flex-col gap-1">
                           {order.documents.map((documentSummary) => (
                             <li key={documentSummary.id}>
