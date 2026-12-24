@@ -259,7 +259,7 @@ export function PilotPosSaleDetailPage({ saleId }: { saleId: string }) {
           <>
             <PilotCard>
               <PilotCardHeader title="Áttekintés" />
-              <div className="grid gap-6 p-4 md:grid-cols-[minmax(0,1fr)_280px] md:gap-8">
+              <div className="grid grid-cols-1 gap-6 p-4 md:grid-cols-[minmax(0,1fr)_280px] md:gap-8">
                 <dl className="grid grid-cols-2 gap-x-8 gap-y-6 text-xs">
                   <div>
                     <dt className="mb-2 text-[10px] text-pilot-grey-500">
