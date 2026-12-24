@@ -329,6 +329,7 @@ export function PilotPosTerminalPage() {
   const [customerNumber, setCustomerNumber] = useState("");
   const [customer, setCustomer] = useState<PosCustomerLookup | null>(null);
   const [customerError, setCustomerError] = useState<string | null>(null);
+  /** The payment waits for the customer (8 seconds at most, `posApi.lookupCustomer`): one found later would miss this sale, or get on the next one. */
   const [lookingUpCustomer, setLookingUpCustomer] = useState(false);
   // a pontból fizetett rész (4. szelet)
   const [redeemPoints, setRedeemPoints] = useState(0);
@@ -425,6 +426,8 @@ export function PilotPosTerminalPage() {
   useEffect(() => {
     if (!canView) return;
     if (!searchTerm.trim()) {
+      // the next text is a new question, even if it is the same item number again (2bb45fc8)
+      searchedTerm.current = "";
       setSearchResults([]);
       return;
     }
@@ -722,6 +725,7 @@ export function PilotPosTerminalPage() {
       !canManage ||
       cart.length === 0 ||
       checkingOut ||
+      lookingUpCustomer ||
       missingVat.length > 0 ||
       redemptionRefused
     )
@@ -1705,6 +1709,7 @@ export function PilotPosTerminalPage() {
                         disabled={
                           cart.length === 0 ||
                           checkingOut ||
+                          lookingUpCustomer ||
                           internalNoteMissing ||
                           internalUseManualLines.length > 0
                         }
@@ -1724,6 +1729,7 @@ export function PilotPosTerminalPage() {
                         disabled={
                           cart.length === 0 ||
                           checkingOut ||
+                          lookingUpCustomer ||
                           missingVat.length > 0 ||
                           unsellableLines.length > 0 ||
                           redemptionRefused
@@ -1731,7 +1737,9 @@ export function PilotPosTerminalPage() {
                       >
                         {checkingOut
                           ? "Fizetés folyamatban…"
-                          : `Fizetés · ${formatMoney(totalGross - redeemedHuf, "HUF", { fractionDigits: 2 })}`}
+                          : lookingUpCustomer
+                            ? "Vevő keresése…"
+                            : `Fizetés · ${formatMoney(totalGross - redeemedHuf, "HUF", { fractionDigits: 2 })}`}
                       </PilotButton>
                     </div>
                   ) : null}
