@@ -8,6 +8,7 @@ import {
 import type { Session } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/lib/api/client";
 import { PilotServiceJobEditorPage } from "./pilot-service-job-editor-page";
 
 /**
@@ -229,10 +230,65 @@ describe("az új hibajegy űrlap viselkedése (a régi szabályok)", () => {
       departmentId: "dep-1",
       assetIds: ["asset-1"],
       assigneeIds: ["user-2"],
+      clientOperationId: expect.any(String),
     });
     await waitFor(() =>
       expect(navigation.push).toHaveBeenCalledWith("/szerviz/hibajegyek/job-1"),
     );
+  });
+
+  const fill = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Partner (kötelező)" }));
+    fireEvent.change(
+      await screen.findByLabelText(/Helyszín/, { selector: "select" }),
+      { target: { value: "dep-1" } },
+    );
+    fireEvent.change(screen.getByLabelText(/Mi a baj\?/), {
+      target: { value: "Nem indul a szivattyú" },
+    });
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+  };
+  const keys = () =>
+    jobs.create.mock.calls.map((call) => call[1].clientOperationId as string);
+
+  /*
+    AZ ELVESZETT VÁLASZ (card 82f375ec): the ticket may exist, so the next press is the SAME request. WHAT TURNS RED: a new key on the
+    retry, or fields that can be changed under a kept key (the server would answer with the old ticket and drop the change).
+  */
+  it("elveszett válasz után ugyanaz a kulcs megy újra, és a mezők nem módosíthatók", async () => {
+    jobs.create
+      .mockReset()
+      .mockRejectedValueOnce(new ApiError("A szerver nem érhető el.", 0))
+      .mockResolvedValue({ id: "job-1", jobNumber: "HJ-2026-0001" });
+    render(<PilotServiceJobEditorPage />);
+    await fill();
+    fireEvent.click(SAVE());
+    expect(
+      await screen.findByText("Nem tudni, létrejött-e a hibajegy"),
+    ).toBeTruthy();
+    expect(screen.getByLabelText(/Mi a baj\?/)).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Eszköz kiválasztása" }),
+    ).toBeDisabled();
+    fireEvent.click(SAVE());
+    await waitFor(() =>
+      expect(navigation.push).toHaveBeenCalledWith("/szerviz/hibajegyek/job-1"),
+    );
+    expect(keys()[0]).toMatch(/^[A-Za-z0-9_.:-]{8,128}$/);
+    expect(keys()[1]).toBe(keys()[0]);
+  });
+
+  it("a szerver elutasítása után a mezők javíthatók", async () => {
+    jobs.create
+      .mockReset()
+      .mockRejectedValue(
+        new ApiError("A helyszín nem ehhez a partnerhez tartozik.", 400),
+      );
+    render(<PilotServiceJobEditorPage />);
+    await fill();
+    fireEvent.click(SAVE());
+    expect(await screen.findByText("Nem sikerült")).toBeTruthy();
+    expect(screen.getByLabelText(/Mi a baj\?/)).not.toBeDisabled();
   });
 
   it("a jogosultság nélkül nincs űrlap", () => {
