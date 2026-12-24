@@ -108,6 +108,8 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
   const high = tank.filter((r) => r.position === "ABOVE").length;
   const low = tank.filter((r) => r.position === "BELOW").length;
   const deviations = high + low;
+  // "everything is fine" may only be said of rows that were actually judged
+  const judged = tank.some((r) => r.position !== null);
 
   return (
     <PilotThemeRoot theme="light" className="space-y-6">
@@ -121,20 +123,22 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
             <PilotBadge variant="grey">
               Mintavétel: {icpDay(report.sampledAt)}
             </PilotBadge>
-            <PilotBadge variant={deviations ? "danger" : "success"}>
-              {deviations
-                ? `${deviations} elem nem megfelelő: ${[
-                    high
-                      ? `${high} ${ICP_POSITION_LABELS.ABOVE.toLowerCase()}`
-                      : null,
-                    low
-                      ? `${low} ${ICP_POSITION_LABELS.BELOW.toLowerCase()}`
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(", ")}`
-                : "Minden határral rendelkező elem megfelelő"}
-            </PilotBadge>
+            {judged ? (
+              <PilotBadge variant={deviations ? "danger" : "success"}>
+                {deviations
+                  ? `${deviations} elem nem megfelelő: ${[
+                      high
+                        ? `${high} ${ICP_POSITION_LABELS.ABOVE.toLowerCase()}`
+                        : null,
+                      low
+                        ? `${low} ${ICP_POSITION_LABELS.BELOW.toLowerCase()}`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}`
+                  : "Minden határral rendelkező elem megfelelő"}
+              </PilotBadge>
+            ) : null}
           </>
         }
       />

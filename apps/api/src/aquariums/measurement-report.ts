@@ -1,4 +1,5 @@
 import {
+  icpRangePosition,
   aquariumEffectiveMeasurementTargetRange,
   aquariumMeasurementParameter,
   measurementDistanceFromRange,
@@ -141,17 +142,19 @@ export function icpRows(results: readonly IcpReportRowInput[]): ReportRow[] {
       ...(r.maximum !== null ? { max: r.maximum } : {}),
     };
     const hasRange = range.min !== undefined || range.max !== undefined;
-    // not detected: no value to judge against the range, so no status, no direction (and so no deviation count)
-    if (r.value === null)
+    // not detected: low where the laboratory asks for something above zero (the shared rule), graded as a zero; else no mark
+    if (r.value === null) {
+      const low = icpRangePosition(r) === "BELOW";
       return {
         label: r.elementCode,
         measured: "n.d.",
         previous: null,
         target: hasRange ? formatReportRange(range, r.unit) : null,
-        status: null,
-        direction: null,
+        status: low ? reportStatus(0, range) : null,
+        direction: low ? "LOW" : null,
         trend: null,
       };
+    }
     return {
       label: r.elementCode,
       measured: `${formatReportNumber(r.value)} ${r.unit}`.trim(),

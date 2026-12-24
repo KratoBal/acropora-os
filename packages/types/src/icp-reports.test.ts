@@ -32,9 +32,22 @@ describe("icpRangePosition", () => {
       icpRangePosition({ value: 5, minimum: null, maximum: null }),
       null,
     );
+  });
+
+  it("a not detected value is below a lower limit above zero, and gets no mark without one", () => {
     assert.equal(
       icpRangePosition({ value: null, minimum: 1, maximum: 2 }),
-      null,
+      "BELOW",
     );
+    assert.equal(
+      icpRangePosition({ value: null, minimum: 0.03, maximum: null }),
+      "BELOW",
+    );
+    for (const limits of [
+      { minimum: null, maximum: null },
+      { minimum: null, maximum: 0.5 },
+      { minimum: 0, maximum: 5 },
+    ])
+      assert.equal(icpRangePosition({ value: null, ...limits }), null);
   });
 });

@@ -217,6 +217,29 @@ describe("az ICP menü oldalai", () => {
     ).toBeTruthy();
   });
 
+  it("értékelt sor nélkül a fejléc nem állítja, hogy minden megfelelő; a határon belüli sorokkal igen", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      results: [
+        row("Co", null, null, { maximum: 1.9, unit: "µg/l" }, true),
+        row("Ba", 4, null, {}),
+      ],
+    });
+    const none = render(<IcpDetailPage reportId="r1" />);
+    await screen.findByText("Medence");
+    expect(screen.queryByText(/megfelelő/i)).toBeNull();
+    none.unmount();
+
+    api.detail.mockResolvedValue({
+      ...detail,
+      results: [row("Ca", 420, "WITHIN", { minimum: 400, maximum: 440 })],
+    });
+    render(<IcpDetailPage reportId="r1" />);
+    expect(
+      await screen.findByText("Minden határral rendelkező elem megfelelő"),
+    ).toBeTruthy();
+  });
+
   it("az icp.view önmagában kevés: az aquariums.view nélkül sem a lista, sem a jelentés nem tölt be", async () => {
     auth.session = {
       ...session("OWNER"),

@@ -72,15 +72,17 @@ export interface IcpReportDetail {
 
 /**
  * THE MARK AGAINST THE LABORATORY'S LIMITS: below the lower limit, within, above the upper one. A value is judged only where there is
- * a value (a "not detected" row has none, as in the measurement report: no value, no verdict) and a limit to judge against (the
- * reverse-osmosis rows carry none). The target is information, not a limit.
+ * a limit to judge against (the reverse-osmosis rows carry none). The target is information, not a limit. A NOT DETECTED value
+ * (`value: null`) is BELOW where the laboratory asks for a lower limit above zero: less than the laboratory can see is less than it
+ * asks for. Without such a limit (a pollutant) it gets no mark. THE ONE RULE for the screen and the PDF.
  */
 export function icpRangePosition(row: {
   value: number | null;
   minimum: number | null;
   maximum: number | null;
 }): IcpRangePosition | null {
-  if (row.value === null) return null;
+  if (row.value === null)
+    return row.minimum !== null && row.minimum > 0 ? "BELOW" : null;
   if (row.minimum === null && row.maximum === null) return null;
   if (row.minimum !== null && row.value < row.minimum) return "BELOW";
   if (row.maximum !== null && row.value > row.maximum) return "ABOVE";
