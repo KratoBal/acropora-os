@@ -25,7 +25,11 @@ import {
   PilotInput,
   PilotSelect,
 } from "@/components/pilot/pilot-ui";
-import { newPosRequestKey, POS_PAYMENT_METHOD_LABEL } from "./pilot-pos-shared";
+import {
+  newPosRequestKey,
+  POS_PAYMENT_METHOD_LABEL,
+  posRequestRefused,
+} from "./pilot-pos-shared";
 
 /*
   THE TILL RETURN (card 0beddccf). Which lines come back, how many of each, whether they go back to the stock and how the money is given
@@ -105,7 +109,8 @@ export function PilotPosSaleReturn({
   const [error, setError] = useState<string | null>(null);
   /**
    * THE ANSWER WAS LOST: the return may have been recorded. Only this same request can be sent again (the server answers the same key
-   * with the same return); a changed one could take the goods back a second time.
+   * with the same return); a changed one could take the goods back a second time. It stands in place of the form, and stays even when
+   * the sale read again has nothing left to return: that may be this very return, and its steps are still to be told.
    */
   const [unanswered, setUnanswered] = useState<CreatePosReturnInput | null>(
     null,
@@ -169,7 +174,6 @@ export function PilotPosSaleReturn({
         0,
       );
   const toStock = chosen.filter(({ restock }) => restock).length;
-  const locked = busy || unanswered !== null;
   const returnedTotal = state.returns.reduce(
     (sum, row) => sum + Number(row.totalGross),
     0,
@@ -194,12 +198,12 @@ export function PilotPosSaleReturn({
       setDone(recorded);
       onReturned();
     } catch (cause) {
-      const answered = cause instanceof ApiError && cause.status < 500;
-      setUnanswered(answered ? null : input);
+      const refused = posRequestRefused(cause);
+      setUnanswered(refused ? null : input);
       setError(
-        answered
+        refused
           ? cause.message
-          : "Nem jött válasz, ezért nem tudni, hogy a visszavétel rögzült-e. Próbáld újra: ugyanaz a visszavétel kétszer nem rögzül.",
+          : `${cause instanceof ApiError ? `${cause.message} ` : ""}A visszavétel lehet, hogy rögzült. Próbáld újra: ugyanaz a visszavétel kétszer nem rögzül. Ha előbb újratöltöd a lapot, nézd meg a korábbi visszavételek között, mielőtt újra rögzíted.`,
       );
     }
     // also after a refusal: another till may have taken something back meanwhile
@@ -254,13 +258,13 @@ export function PilotPosSaleReturn({
           </p>
         ) : null}
 
-        {canManage && !state.refusal && open.length > 0 ? (
+        {canManage && !state.refusal && open.length > 0 && !unanswered ? (
           <form
             aria-label="Visszavétel"
             className="flex flex-col gap-4"
             onSubmit={(event) => {
               event.preventDefault();
-              if (!locked && chosen.length > 0 && !invalid && !needsNote)
+              if (!busy && chosen.length > 0 && !invalid && !needsNote)
                 setAsking(true);
             }}
           >
@@ -296,7 +300,7 @@ export function PilotPosSaleReturn({
                           max={Number(line.returnableQuantity)}
                           step="any"
                           placeholder="0"
-                          disabled={locked}
+                          disabled={busy}
                           aria-label={`Visszavett darab: ${nameOf(line.lineId)}`}
                           value={row.quantity}
                           onChange={(quantity) =>
@@ -306,7 +310,7 @@ export function PilotPosSaleReturn({
                         <PilotSelect
                           className="col-span-2 sm:col-span-1"
                           aria-label={`Hová kerül: ${nameOf(line.lineId)}`}
-                          disabled={locked}
+                          disabled={busy}
                           value={row.restock ? "yes" : "no"}
                           onChange={(value) =>
                             change(line.lineId, { restock: value === "yes" })
@@ -336,7 +340,7 @@ export function PilotPosSaleReturn({
               >
                 <PilotSelect
                   id="pos-return-method"
-                  disabled={locked}
+                  disabled={busy}
                   value={method}
                   onChange={(value) => setMethod(value as PosPaymentMethod)}
                 >
@@ -361,7 +365,7 @@ export function PilotPosSaleReturn({
               >
                 <PilotInput
                   id="pos-return-note"
-                  disabled={locked}
+                  disabled={busy}
                   maxLength={POS_RETURN_NOTE_MAX}
                   aria-invalid={needsNote}
                   value={note}
@@ -375,27 +379,16 @@ export function PilotPosSaleReturn({
                 darab nem pozitív.
               </p>
             ) : null}
-            {error ? (
-              <Alert
-                variant="danger"
-                title={
-                  unanswered
-                    ? "Nem tudni, hogy rögzült-e"
-                    : "A visszavétel nem rögzült"
-                }
-                description={error}
-              />
-            ) : null}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm font-semibold tabular-nums text-pilot-grey-900">
                 Visszajár: {forint(total)}
               </p>
               <div className="flex flex-wrap gap-2">
-                {state.wholeOnly || unanswered ? null : (
+                {state.wholeOnly ? null : (
                   <PilotButton
                     variant="secondary"
                     size="regular"
-                    disabled={locked}
+                    disabled={busy}
                     onClick={() =>
                       setRows((current) =>
                         Object.fromEntries(
@@ -413,32 +406,51 @@ export function PilotPosSaleReturn({
                     Minden tétel
                   </PilotButton>
                 )}
-                {unanswered ? (
-                  <PilotButton
-                    variant="danger"
-                    size="regular"
-                    disabled={busy}
-                    onClick={() => void send(unanswered)}
-                  >
-                    Újrapróbálás
-                  </PilotButton>
-                ) : (
-                  <PilotButton
-                    variant="danger"
-                    size="regular"
-                    type="submit"
-                    disabled={
-                      locked || chosen.length === 0 || invalid || needsNote
-                    }
-                  >
-                    {state.wholeOnly
-                      ? "Minden megmaradt tétel visszavétele"
-                      : "Visszavétel"}
-                  </PilotButton>
-                )}
+                <PilotButton
+                  variant="danger"
+                  size="regular"
+                  type="submit"
+                  disabled={busy || chosen.length === 0 || invalid || needsNote}
+                >
+                  {state.wholeOnly
+                    ? "Minden megmaradt tétel visszavétele"
+                    : "Visszavétel"}
+                </PilotButton>
               </div>
             </div>
           </form>
+        ) : null}
+
+        {error ? (
+          <Alert
+            variant="danger"
+            title={
+              unanswered
+                ? "Nem tudni, hogy rögzült-e"
+                : "A visszavétel nem rögzült"
+            }
+            description={error}
+          />
+        ) : null}
+        {unanswered ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <ul aria-label="Az elküldött visszavétel">
+              {unanswered.lines.map((line) => (
+                <li key={line.lineId} className="text-pilot-grey-900">
+                  {nameOf(line.lineId)}: {line.quantity}{" "}
+                  {names.get(line.lineId)?.unit ?? ""}
+                </li>
+              ))}
+            </ul>
+            <PilotButton
+              variant="danger"
+              size="regular"
+              disabled={busy}
+              onClick={() => void send(unanswered)}
+            >
+              Újrapróbálás
+            </PilotButton>
+          </div>
         ) : null}
 
         {state.returns.length > 0 ? (

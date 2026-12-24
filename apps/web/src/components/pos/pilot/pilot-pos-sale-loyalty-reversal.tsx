@@ -2,11 +2,12 @@
 
 import { Alert } from "@acropora/ui";
 import type {
+  CreatePosLoyaltyReversalInput,
   PosLoyaltyReversalState,
   PosSaleDetail,
   PosSaleLoyaltyReversals,
 } from "@acropora/types";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { ApiError } from "@/lib/api/client";
 import { posApi } from "@/lib/api/pos";
@@ -17,7 +18,7 @@ import {
   PilotCardHeader,
   type PilotBadgeVariant,
 } from "@/components/pilot/pilot-ui";
-import { newPosRequestKey } from "./pilot-pos-shared";
+import { newPosRequestKey, posRequestRefused } from "./pilot-pos-shared";
 
 /*
   A BOLTI ELADÁS PONTJÁNAK VISSZAVONÁSA (d21d0594, ac1ef733; acrobot 65293, az A változat). Tételenként (darabra), részlegesen is;
@@ -75,7 +76,9 @@ export function PilotPosSaleLoyaltyReversal({
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const keyRef = useRef<string | null>(null);
+  /** The answer was lost: only this same request may go again (`posRequestRefused`), so the points cannot be taken twice. */
+  const [unanswered, setUnanswered] =
+    useState<CreatePosLoyaltyReversalInput | null>(null);
 
   const load = useCallback(
     () =>
@@ -110,21 +113,21 @@ export function PilotPosSaleLoyaltyReversal({
   const submit = async () => {
     setBusy(true);
     setError(null);
-    keyRef.current ??= newPosRequestKey("storno");
+    const input = unanswered ?? {
+      key: newPosRequestKey("storno"),
+      lines: requested,
+    };
     try {
-      await posApi.reverseSaleLoyalty(token, sale.id, {
-        key: keyRef.current,
-        lines: requested,
-      });
-      keyRef.current = null;
+      await posApi.reverseSaleLoyalty(token, sale.id, input);
+      setUnanswered(null);
       await load();
     } catch (cause) {
-      // a szerver válaszolt (a kérés hibás, vagy nincs mit visszavonni): új kérés új kulcsot kap; hálózati hibánál a kulcs marad,
-      // és az újrapróbálás ugyanazt a visszavonást kéri
-      if (cause instanceof ApiError && cause.status < 500)
-        keyRef.current = null;
+      const refused = posRequestRefused(cause);
+      setUnanswered(refused ? null : input);
       setError(
-        cause instanceof Error ? cause.message : "A visszavonás nem sikerült.",
+        refused
+          ? cause.message
+          : `${cause instanceof ApiError ? `${cause.message} ` : ""}A visszavonás lehet, hogy rögzült. Próbáld újra: ugyanaz a visszavonás kétszer nem von le pontot.`,
       );
     } finally {
       setBusy(false);
@@ -164,7 +167,8 @@ export function PilotPosSaleLoyaltyReversal({
             className="flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault();
-              if (!busy && requested.length > 0 && !invalid) void submit();
+              if (!busy && (unanswered || (requested.length > 0 && !invalid)))
+                void submit();
             }}
           >
             <ul className="flex flex-col gap-2">
@@ -188,7 +192,7 @@ export function PilotPosSaleLoyaltyReversal({
                       min={0}
                       max={max}
                       step="any"
-                      disabled={max <= 0}
+                      disabled={max <= 0 || busy || unanswered !== null}
                       aria-label={`Visszavont darab: ${detail?.productName ?? line.lineId}`}
                       value={quantities[line.lineId] ?? 0}
                       onChange={(event) =>
@@ -214,7 +218,9 @@ export function PilotPosSaleLoyaltyReversal({
             {error ? (
               <Alert
                 variant="danger"
-                title="Hiba történt"
+                title={
+                  unanswered ? "Nem tudni, hogy rögzült-e" : "Hiba történt"
+                }
                 description={error}
               />
             ) : null}
@@ -222,7 +228,7 @@ export function PilotPosSaleLoyaltyReversal({
               <PilotButton
                 variant="secondary"
                 size="regular"
-                disabled={busy}
+                disabled={busy || unanswered !== null}
                 onClick={() =>
                   setQuantities(
                     Object.fromEntries(
@@ -237,9 +243,11 @@ export function PilotPosSaleLoyaltyReversal({
                 variant="danger"
                 size="regular"
                 type="submit"
-                disabled={busy || requested.length === 0 || invalid}
+                disabled={
+                  busy || (!unanswered && (requested.length === 0 || invalid))
+                }
               >
-                Pont visszavonása
+                {unanswered ? "Újrapróbálás" : "Pont visszavonása"}
               </PilotButton>
             </div>
           </form>

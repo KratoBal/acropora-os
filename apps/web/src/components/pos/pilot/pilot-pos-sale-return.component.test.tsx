@@ -13,11 +13,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api/client";
 import { PilotPosSaleReturn } from "./pilot-pos-sale-return";
+import { posRequestRefused } from "./pilot-pos-shared";
 
 /*
   THE RETURN CARD (card 0beddccf). WHAT TURNS IT RED: a return sent without being asked, with other lines than chosen, more than is left,
   or a piece kept off the stock without a reason; the shown money is not what the server will give back; after a lost answer a CHANGED
-  request can be sent, or the same one with a new key (either takes the goods back twice); an older sale that can only come back whole
+  request can be sent, or the same one with a new key (either takes the goods back twice), or the retry is gone; a broken connection, as the
+  real client reports it, is taken for a refusal; an older sale that can only come back whole
   offers a choice; the steps the OS does not do are not written out; the form is there without orders.manage or against a refusal.
 */
 
@@ -179,7 +181,7 @@ describe("PilotPosSaleReturn", () => {
 
   it("after a lost answer only the SAME request can go again; the next return has a new key", async () => {
     api.returnSale
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new ApiError("A szerver nem érhető el.", 0))
       .mockRejectedValueOnce(new ApiError("Bad gateway", 502));
     mount();
     await screen.findByText("ReefMat 500");
@@ -187,14 +189,13 @@ describe("PilotPosSaleReturn", () => {
     fireEvent.click(submit());
     press("Visszavétel rögzítése");
     await screen.findByText("Nem tudni, hogy rögzült-e");
-    // the request is over: what holds the fields from here is the missing answer, not the running call
     const again = await screen.findByRole("button", { name: "Újrapróbálás" });
     await waitFor(() => expect(again).toBeEnabled());
+    // no form to change the request in, only what was sent
+    expect(screen.queryByRole("form")).toBeNull();
     expect(
-      screen.getByLabelText("Visszavett darab: ReefMat 500"),
-    ).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Visszavétel" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Minden tétel" })).toBeNull();
+      screen.getByRole("list", { name: "Az elküldött visszavétel" }),
+    ).toHaveTextContent("ReefMat 500: 1 db");
     expect(onReturned).not.toHaveBeenCalled();
 
     const retry = async (times: number) => {
@@ -224,6 +225,111 @@ describe("PilotPosSaleReturn", () => {
     expect(sent(3).key).not.toBe(sent(0).key);
   });
 
+  it("through the REAL client: a broken connection and a proxy's 502 are lost answers, and the same body goes again", async () => {
+    const real =
+      await vi.importActual<typeof import("@/lib/api/pos")>("@/lib/api/pos");
+    api.returnSale.mockImplementation(real.posApi.returnSale);
+    const fetched = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(new Response("Bad gateway", { status: 502 }))
+      // the answer broke off half-way
+      .mockResolvedValueOnce(new Response('{"id":"r1","numb', { status: 201 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(recorded), { status: 201 }),
+      );
+    vi.stubGlobal("fetch", fetched);
+    try {
+      mount();
+      await screen.findByText("ReefMat 500");
+      type("Visszavett darab: ReefMat 500", "1");
+      fireEvent.click(submit());
+      press("Visszavétel rögzítése");
+      for (let times = 2; times <= 4; times++) {
+        await waitFor(() =>
+          expect(
+            screen.getByRole("button", { name: "Újrapróbálás" }),
+          ).toBeEnabled(),
+        );
+        expect(screen.getByText("Nem tudni, hogy rögzült-e")).toBeVisible();
+        press("Újrapróbálás");
+        await waitFor(() => expect(fetched).toHaveBeenCalledTimes(times));
+      }
+      expect(await screen.findByRole("status")).toHaveTextContent("VISSZ-1");
+      const bodies = fetched.mock.calls.map(([, init]) => init.body);
+      expect(bodies[0]).toContain('"key":"visszavetel-');
+      expect(new Set(bodies).size).toBe(1);
+      expect(onReturned).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("the lost return took the last piece: the retry stays, and its steps are told", async () => {
+    api.returnSale.mockRejectedValueOnce(
+      new ApiError("A szerver nem érhető el.", 0),
+    );
+    mount();
+    await screen.findByText("ReefMat 500");
+    press("Minden tétel");
+    // it was recorded after all: the sale read again has nothing left
+    api.saleReturns.mockResolvedValue(
+      state({
+        lines: [line("l1", 3, 3, 1000, 1000), line("l2", 1, 1, 5000, 5000)],
+      }),
+    );
+    fireEvent.click(submit());
+    press("Visszavétel rögzítése");
+    await screen.findByText("Az eladás minden tételét visszavették.");
+    expect(screen.getByText("Nem tudni, hogy rögzült-e")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Újrapróbálás" }),
+      ).toBeEnabled(),
+    );
+    press("Újrapróbálás");
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /kártyás terminálon/,
+    );
+    expect(sent(1)).toEqual(sent(0));
+    expect(onReturned).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Nem tudni, hogy rögzült-e")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Újrapróbálás" })).toBeNull();
+  });
+
+  it("a refusal of the retry is shown even when there is no form any more", async () => {
+    api.returnSale
+      .mockRejectedValueOnce(new ApiError("A szerver nem érhető el.", 0))
+      .mockRejectedValueOnce(new ApiError("Az eladást közben törölték.", 409));
+    mount();
+    await screen.findByText("ReefMat 500");
+    type("Visszavett darab: ReefMat 500", "1");
+    api.saleReturns.mockResolvedValue(state({ refusal: "Törölt eladás." }));
+    fireEvent.click(submit());
+    press("Visszavétel rögzítése");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Újrapróbálás" }),
+      ).toBeEnabled(),
+    );
+    press("Újrapróbálás");
+    await screen.findByText("Az eladást közben törölték.");
+    expect(screen.getByText("A visszavétel nem rögzült")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Újrapróbálás" })).toBeNull();
+  });
+
+  it("only the server's own refusal frees the request", () => {
+    for (const status of [400, 404, 409, 422])
+      expect(posRequestRefused(new ApiError("x", status)), `${status}`).toBe(
+        true,
+      );
+    for (const status of [0, 401, 403, 408, 429, 500, 502, 503, 504])
+      expect(posRequestRefused(new ApiError("x", status)), `${status}`).toBe(
+        false,
+      );
+    expect(posRequestRefused(new TypeError("Failed to fetch"))).toBe(false);
+  });
+
   it("shows the server's refusal and what is left now, and lets the person correct it", async () => {
     api.returnSale.mockRejectedValueOnce(
       new ApiError("Legfeljebb 1 db vehető vissza.", 409),
@@ -239,7 +345,10 @@ describe("PilotPosSaleReturn", () => {
     expect(
       await screen.findByText("Legfeljebb 1 db vehető vissza."),
     ).toBeInTheDocument();
-    expect(await screen.findByText(/Visszavehető: 1 db/)).toBeInTheDocument();
+    // with the amount: the other line has one piece left from the start
+    expect(
+      await screen.findByText(/Visszavehető: 1 db, 333/),
+    ).toBeInTheDocument();
     expect(submit()).toBeDisabled();
     type("Visszavett darab: ReefMat 500", "1");
     await waitFor(() => expect(submit()).toBeEnabled());
