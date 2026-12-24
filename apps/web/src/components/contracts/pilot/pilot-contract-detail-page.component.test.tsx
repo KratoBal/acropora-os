@@ -1103,6 +1103,55 @@ describe("PilotContractDetailPage -- lap megrendelőlap nélkül és vevői megr
   const createContractJob = () => orderApi.createContractJob;
   const uploadCustomerForm = () => orderApi.uploadCustomerForm;
 
+  it("WEB-CONTRACT-JOB-SEPARATE-RETRY: a külön lapok sikeres újrapróbálása után nem marad figyelmeztetés és zár", async () => {
+    const real = await vi.importActual<
+      typeof import("@/lib/api/maintenance-orders")
+    >("@/lib/api/maintenance-orders");
+    createContractJob()
+      .mockReset()
+      .mockImplementation(real.maintenanceOrdersApi.createContractJob);
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              serviceJobId: "job-1",
+              serviceJobIds: ["job-1", "job-2"],
+            }),
+            { status: 201 },
+          ),
+        ),
+    );
+    render(<PilotContractDetailPage contractId="contract-1" />);
+    fireEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Tételenként külön lap és munkalap",
+      }),
+    );
+    const press = () =>
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Karbantartási lap megrendelőlap nélkül/,
+        }),
+      );
+    press();
+    expect(
+      await screen.findByText(/Az előző kérés eredménye ismeretlen/),
+    ).toBeTruthy();
+
+    press();
+    expect(await screen.findByText(/önálló lap/)).toBeTruthy();
+    expect(screen.queryByText(/eredménye ismeretlen/)).toBeNull();
+    expect(
+      screen
+        .getByRole("checkbox", { name: /2\. Vízcsere/ })
+        .hasAttribute("disabled"),
+    ).toBe(false);
+  });
+
   it("WEB-CONTRACT-JOB: a kijelölt tételekből lapot nyit, és a lapra visz", async () => {
     createContractJob().mockResolvedValue({ serviceJobId: "job-9" });
     render(<PilotContractDetailPage contractId="contract-1" />);

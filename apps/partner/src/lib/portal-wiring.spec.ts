@@ -314,6 +314,8 @@ describe("a bejelentő űrlap fájl-melléklete", () => {
       kulon szerepel.
     */
     assert.match(s, /nincs Önhöz rendelt helyszín/);
+    // a failed load is not "no site assigned": the note above already asks for a reload
+    assert.match(s, /!loading && !departmentsFailed/);
     assert.match(s, /Előbb válasszon helyszínt/);
   });
 });
