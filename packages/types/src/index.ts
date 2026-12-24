@@ -1106,6 +1106,20 @@ export type {
   PosSaleStockWarning,
   SalesOrderLineSyncStatus,
 } from "./pos.js";
+export type {
+  CreatePosReturnInput,
+  CreatePosReturnLineInput,
+  PosReturnLineView,
+  PosReturnListResponse,
+  PosReturnView,
+  PosSaleReturnableLine,
+  PosSaleReturns,
+} from "./pos-return.js";
+export {
+  POS_RETURN_KEY_PATTERN,
+  POS_RETURN_NOTE_MAX,
+  posReturnLineGross,
+} from "./pos-return.js";
 export type { PosRedemptionCheck } from "./pos-redemption.js";
 export {
   checkPosRedemption,

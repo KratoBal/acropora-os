@@ -40,6 +40,7 @@ const ownerSession: Session = {
 };
 
 const zero = { count: 0, totalGross: "0.00" };
+const returned = { byMethod: {}, total: zero };
 
 function summary(from: string, to: string): PosPaymentSummaryResponse {
   return {
@@ -55,6 +56,7 @@ function summary(from: string, to: string): PosPaymentSummaryResponse {
           CASH_DESK: { count: 3, totalGross: "12500.00" },
         },
         total: { count: 5, totalGross: "42500.00" },
+        returned,
       },
     ],
     totals: {
@@ -64,6 +66,7 @@ function summary(from: string, to: string): PosPaymentSummaryResponse {
         CASH_DESK: { count: 3, totalGross: "12500.00" },
       },
       total: { count: 5, totalGross: "42500.00" },
+      returned,
     },
   };
 }

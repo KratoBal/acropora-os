@@ -1,4 +1,8 @@
-import { posSalePaidLineGross, type BillingPosSale } from "@acropora/types";
+import {
+  formatMoney,
+  posSalePaidLineGross,
+  type BillingPosSale,
+} from "@acropora/types";
 import { Prisma } from "@acropora/database";
 
 import { budapestDayKey } from "../dashboard/budapest-day.js";
@@ -25,8 +29,23 @@ export interface PosSaleRow {
     taxRate: Prisma.Decimal;
     lineGross: Prisma.Decimal;
     variant: { productId: string } | null;
+    /** What came back of the line since the sale (card 0beddccf). */
+    posReturnLines: { quantity: Prisma.Decimal; gross: Prisma.Decimal }[];
   }[];
 }
+
+const returnedOf = (line: PosSaleRow["lines"][number]) =>
+  line.posReturnLines.reduce(
+    (sum, row) => ({
+      quantity: sum.quantity.plus(row.quantity),
+      gross: sum.gross.plus(row.gross),
+    }),
+    { quantity: new Prisma.Decimal(0), gross: new Prisma.Decimal(0) },
+  );
+
+/** The pieces the customer kept: sold, less what was returned. */
+const keptQuantity = (line: PosSaleRow["lines"][number]): Prisma.Decimal =>
+  line.quantity.minus(returnedOf(line).quantity);
 
 /** An issued or issuing invoice of the sale; `cancelled`: its OS storno is out, or it was cancelled on the Számlázz.hu site. */
 export interface PosSaleInvoiceFact {
@@ -38,6 +57,8 @@ export interface PosSaleInvoiceFact {
 /** The draft as the rule reads it: the lines before saving and the stored lines both fit. */
 export interface PosSaleDraftFacts {
   documentType: string;
+  currency: string;
+  grossAmount: { toString(): string } | null;
   lines: readonly {
     kind: string;
     productId: string | null;
@@ -65,13 +86,19 @@ export function posSaleRefusal(
     return `A(z) ${sale.orderNumber} eladásról már van számla (${live.number ?? "kiállítás alatt"}). Egy eladásról egy számla készül; ha hibás, előbb sztornózd.`;
   if (sale.loyaltyRedeemedHuf?.gt(0))
     return `A(z) ${sale.orderNumber} eladás egy részét hűségponttal fizették. Ilyen eladásból itt még nem készíthető számla.`;
+  if (
+    sale.lines.length > 0 &&
+    sale.lines.every((line) => keptQuantity(line).lte(0))
+  )
+    return `A(z) ${sale.orderNumber} eladás minden tételét visszavették, nincs mit számlázni.`;
   return null;
 }
 
 /**
  * THE INVOICE HOLDS NO MORE GOODS THAN THE SALE (card 159ffef1): the source switches the movement off for EVERY line, so a product
  * added in the editor would leave the shop without ever leaving the stock. Fewer goods, a changed text or price and a line without a
- * product are the person's decision. Only an invoice: the goods are handed over and paid, there is nothing to ask an advance for.
+ * product are the person's decision. What was returned since is not on the sale any more (card 0beddccf). Only an invoice: the goods
+ * are handed over and paid, there is nothing to ask an advance for.
  */
 export function posSaleDraftProblem(
   sale: PosSaleRow,
@@ -91,8 +118,9 @@ export function posSaleDraftProblem(
   const soldByProduct = new Map<string, Prisma.Decimal>();
   const soldByVariant = new Map<string, Prisma.Decimal>();
   for (const line of sale.lines) {
-    if (line.variantId) add(soldByVariant, line.variantId, line.quantity);
-    if (line.variant) add(soldByProduct, line.variant.productId, line.quantity);
+    const kept = keptQuantity(line);
+    if (line.variantId) add(soldByVariant, line.variantId, kept);
+    if (line.variant) add(soldByProduct, line.variant.productId, kept);
   }
   const byProduct = new Map<string, Prisma.Decimal>();
   const byVariant = new Map<string, Prisma.Decimal>();
@@ -108,9 +136,72 @@ export function posSaleDraftProblem(
         byVariant
           .get(line.variantId!)!
           .gt(soldByVariant.get(line.variantId!) ?? 0));
+    const partlyReturned = sale.lines.some(
+      (sold) =>
+        sold.variant?.productId === line.productId &&
+        sold.posReturnLines.length > 0,
+    );
+    if (over && partlyReturned)
+      return `A(z) „${line.description}” tételből több van a számlán, mint amennyi a(z) ${sale.orderNumber} eladásból a vevőnél maradt: egy részét visszavették. Írd át a mennyiséget, vagy kezdj új számlát az eladás lapjáról.`;
     if (over)
       return `A(z) „${line.description}” tételből több van a számlán, mint amennyit a(z) ${sale.orderNumber} eladáson eladtak. Ez a számla nem von le készletet, mert az eladás már levonta: a többit külön számlázd.`;
   }
+  return returnedOnDraftProblem(sale, draft);
+}
+
+/** One name for the same goods, however it was typed. */
+const nameOf = (description: string) =>
+  description.trim().replace(/\s+/g, " ").toLocaleLowerCase("hu");
+
+/**
+ * WHAT CAME BACK, ON A LINE WITHOUT A PRODUCT (barracuda, #3666): a typed line, or one whose product was cleared, has no product to
+ * count by. Two limits, and only on a sale with a return: no more under the same name than was kept, and no more money than the
+ * customer paid less the refund, which also holds a renamed line and a rewritten price. The draft's own content is read, not its
+ * time: the editor saves a draft right before it issues it, so an old draft is never older than the return.
+ */
+function returnedOnDraftProblem(
+  sale: PosSaleRow,
+  draft: PosSaleDraftFacts,
+): string | null {
+  const returned = sale.lines.filter((line) => line.posReturnLines.length > 0);
+  if (returned.length === 0) return null;
+  const items = draft.lines.filter((line) => line.kind === "ITEM");
+  for (const name of new Set(
+    returned.map((line) => nameOf(line.description)),
+  )) {
+    const kept = sale.lines
+      .filter((line) => nameOf(line.description) === name)
+      .reduce(
+        (sum, line) => sum.plus(keptQuantity(line)),
+        new Prisma.Decimal(0),
+      );
+    const typed = items.filter(
+      (line) => !line.productId && nameOf(line.description) === name,
+    );
+    const onDraft = typed.reduce(
+      (sum, line) => sum.plus(line.quantity.toString()),
+      new Prisma.Decimal(0),
+    );
+    if (onDraft.gt(kept))
+      return `A(z) „${typed[0]!.description}” tételből több van a számlán, mint amennyi a(z) ${sale.orderNumber} eladásból a vevőnél maradt: visszavették, vagy egy részét. Vedd ki a tételt, vagy írd át a mennyiséget.`;
+  }
+  if (draft.currency !== "HUF")
+    return `A(z) ${sale.orderNumber} eladásból visszavettek, ezért a számlája csak forintban készülhet: abban fizettek, és abban kapták vissza a pénzt.`;
+  const keptMoney = returned.reduce(
+    (sum, line) => sum.minus(returnedOf(line).gross),
+    sale.totalGross,
+  );
+  // a line is rounded to a whole forint, and a typed unit price holds two decimals
+  const rounding = items.reduce(
+    (sum, line) =>
+      sum
+        .plus(1)
+        .plus(new Prisma.Decimal(line.quantity.toString()).times("0.01")),
+    new Prisma.Decimal(0),
+  );
+  const asked = new Prisma.Decimal(draft.grossAmount?.toString() ?? 0);
+  if (asked.gt(keptMoney.plus(rounding)))
+    return `A számla végösszege (${formatMoney(asked.toString(), "HUF")}) több, mint amennyit a vevő a(z) ${sale.orderNumber} eladásért a visszavétel után fizetett (${formatMoney(keptMoney.toString(), "HUF")}). Vedd ki, amit visszahozott, vagy kezdj új számlát az eladás lapjáról.`;
   return null;
 }
 
@@ -132,16 +223,25 @@ export function billingPosSaleOf(
     customerId: sale.customerId,
     soldOn: budapestDayKey(sale.completedAt ?? sale.createdAt),
     paymentMethod: sale.paymentMethod,
-    lines: sale.lines.map((line, index) => ({
-      productId: line.variant?.productId ?? null,
-      variantId: line.variant ? line.variantId : null,
-      sku: line.sku,
-      description: line.description,
-      quantity: line.quantity.toString(),
-      unit: line.unit,
-      vatRatePercent: line.taxRate.toString(),
-      lineGross: paid[index]!,
-    })),
+    // what the customer kept, at what it cost: the paid price less the money given back for the line
+    lines: sale.lines.flatMap((line, index) => {
+      const kept = keptQuantity(line);
+      if (kept.lte(0)) return [];
+      return [
+        {
+          productId: line.variant?.productId ?? null,
+          variantId: line.variant ? line.variantId : null,
+          sku: line.sku,
+          description: line.description,
+          quantity: kept.toString(),
+          unit: line.unit,
+          vatRatePercent: line.taxRate.toString(),
+          lineGross: new Prisma.Decimal(paid[index]!)
+            .minus(returnedOf(line).gross)
+            .toString(),
+        },
+      ];
+    }),
     invoice: live ? { id: live.id, number: live.number } : null,
     draft: live ? null : draft,
     refusal: posSaleRefusal(sale, invoices),

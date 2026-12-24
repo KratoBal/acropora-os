@@ -58,6 +58,8 @@ export type InventoryMovementSourceProcess =
   | "POS_SALE"
   /** A POS „Belső felhasználás”: saját célra levett termék, nem eladás (kártya ec51e614). */
   | "POS_INTERNAL_USE"
+  /** A pénztári visszavétel: az eladás tételei, vagy egy részük vissza a készletre (kártya 0beddccf). */
+  | "POS_RETURN"
   | "UNAS_ORDER_IMPORT"
   | "UNAS_ORDER_UPDATE"
   | "UNAS_ORDER_CANCEL"

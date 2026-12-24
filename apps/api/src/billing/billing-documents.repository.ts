@@ -628,6 +628,8 @@ export class BillingDocumentsRepository {
             taxRate: true,
             lineGross: true,
             variant: { select: { productId: true } },
+            // what came back since: the invoice is of what the customer kept (card 0beddccf)
+            posReturnLines: { select: { quantity: true, gross: true } },
           },
         },
       },

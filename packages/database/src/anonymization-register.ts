@@ -2169,6 +2169,14 @@ export const ANONYMIZATION_REGISTER: Readonly<
     number: "identifier",
     note: "freeText",
   },
+  // a pénztári visszavétel: a pénztár kulcsa és a szám azonosító, a megjegyzés szabad szöveg
+  PosSaleLineStock: { unit: "business" },
+  PosReturn: {
+    number: "identifier",
+    requestKey: "identifier",
+    note: "freeText",
+  },
+  PosReturnStock: { unit: "business" },
   PosInternalUseLine: {
     sku: "business",
     productName: "business",

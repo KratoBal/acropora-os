@@ -231,6 +231,7 @@ describe("copying an issued document into a new draft", () => {
           variantId: "var-1",
           quantity: original.lines[0]!.quantity,
           variant: { productId: "prod-1" },
+          posReturnLines: [],
         },
       ],
     };

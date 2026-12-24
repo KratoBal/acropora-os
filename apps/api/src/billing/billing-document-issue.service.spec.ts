@@ -484,8 +484,10 @@ describe("BillingDocumentIssueService", () => {
     lines: [
       {
         variantId: "v-1",
+        description: "Só",
         quantity: d("1"),
         variant: { productId: "p-1" },
+        posReturnLines: [],
       },
     ],
   } as unknown as PosSaleRow;
@@ -540,6 +542,42 @@ describe("BillingDocumentIssueService", () => {
     const gone = setup({ over: posRow, posSale: null });
     await assert.rejects(issue(gone.service), /nem található/);
     assert.deepEqual([extra.calls.claim, gone.calls.claim], [0, 0]);
+  });
+
+  // WHAT TURNS IT RED: a line typed by hand has no product to count by, and the invoice asks for the money given back (#3666)
+  it("POS-SALE-RETURNED: a typed line that came back since the draft was saved stops before the claim, and the window says it too", async () => {
+    const typed = {
+      variantId: null,
+      description: "Beüzemelés",
+      quantity: d("1"),
+      variant: null,
+    };
+    const setupWith = (posReturnLines: unknown[]) =>
+      setup({
+        over: {
+          ...posRow,
+          lines: [
+            {
+              ...row().lines[0]!,
+              productId: null,
+              variantId: null,
+              description: "Beüzemelés",
+              quantity: d("1"),
+            },
+          ],
+        },
+        posSale: {
+          ...posSale,
+          totalGross: d("1000000"),
+          lines: [posSale.lines[0]!, { ...typed, posReturnLines }],
+        } as unknown as PosSaleRow,
+      });
+    const back = setupWith([{ quantity: d("1"), gross: d("2000") }]);
+    await assert.rejects(issue(back.service), /„Beüzemelés”.*visszavették/);
+    await assert.rejects(back.service.summary("doc-1"), /visszavették/);
+    assert.deepEqual([back.calls.claim, back.calls.generate], [0, 0]);
+    const kept = setupWith([]);
+    assert.equal((await issue(kept.service)).status, "ISSUED");
   });
 
   /*

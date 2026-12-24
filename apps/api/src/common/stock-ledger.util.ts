@@ -48,7 +48,9 @@ import { Prisma } from "@acropora/database";
 /// correction) by the mortality log since 2026-10-07 (mortality-stock.ts),
 /// always with SCRAP = -1, as listed below; INTERNAL_USE by the POS "Belső
 /// felhasználás" since 2026-11-20 (pos-internal-use.repository.ts, card
-/// ec51e614), always a decrease, INTERNAL_USE = -1. DAMAGE/OPENING_BALANCE have an
+/// ec51e614), always a decrease, INTERNAL_USE = -1; RETURN_IN also by the
+/// till return since 2026-12 (pos-return.repository.ts, card 0beddccf),
+/// referenced as `PosReturn`, never `SalesOrder`. DAMAGE/OPENING_BALANCE have an
 /// intuitively fixed sign and are listed below for forward-compatibility
 /// (so wiring up a future producer for them doesn't ALSO require touching
 /// the reconciliation engine), but since nothing produces them yet there is

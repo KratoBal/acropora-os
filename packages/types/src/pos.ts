@@ -226,6 +226,14 @@ export interface PosPaymentSummaryDay {
   date: string;
   byMethod: Partial<Record<PosPaymentSummaryKey, PosPaymentSummaryCell>>;
   total: PosPaymentSummaryCell;
+  /**
+   * The money given back on this day (card 0beddccf), by how it was given back; only the methods that were used are present. It is
+   * NOT taken off `byMethod` and `total`: those stay the day's sales, and a return never changes the day of its sale.
+   */
+  returned: {
+    byMethod: Partial<Record<PosPaymentMethod, PosPaymentSummaryCell>>;
+    total: PosPaymentSummaryCell;
+  };
 }
 
 export interface PosPaymentSummaryResponse {
