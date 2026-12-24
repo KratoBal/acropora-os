@@ -208,8 +208,8 @@ export function PilotAquariumEditorPage({
             setCaption: (id, caption) =>
               aquariumsApi.setDocumentCaption(token, aquariumId, id, caption),
             remove: (id) => aquariumsApi.deleteDocument(token, aquariumId, id),
-            rereadIcp: (id) =>
-              aquariumsApi.readIcpDocument(token, aquariumId, id),
+            rereadIcp: (id, sampledAt) =>
+              aquariumsApi.readIcpDocument(token, aquariumId, id, sampledAt),
           }
         : null,
     [token, aquariumId],

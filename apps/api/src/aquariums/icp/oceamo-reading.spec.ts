@@ -118,6 +118,18 @@ describe("readIcpLines on an Oceamo report", () => {
     assert.equal(failure(moved), "AMBIGUOUS_ROWS");
   });
 
+  it("refuses rows carried over after the legend without a header", () => {
+    const legend = OCEAMO_ICP_LINES.findIndex((l) => l.startsWith("No action"));
+    const tin = OCEAMO_ICP_LINES.findIndex((l) => l.startsWith("Tin |"));
+    const moved = [
+      ...OCEAMO_ICP_LINES.slice(0, tin),
+      OCEAMO_ICP_LINES[legend]!,
+      OCEAMO_ICP_LINES[tin]!,
+      ...OCEAMO_ICP_LINES.slice(legend + 1),
+    ];
+    assert.equal(failure(moved), "AMBIGUOUS_ROWS");
+  });
+
   it("refuses a value printed in another unit than its ideal", () => {
     assert.equal(
       failure(replace("Calcium | 421 | mg/l", "Calcium | 421 | μg/l")),

@@ -14,6 +14,7 @@ export const ICP_LIST_PAGE_SIZE = 25;
 const LABORATORY_NAMES: Readonly<Record<string, string>> = {
   FAUNAMARIN: "Fauna Marin",
   OCEAMO: "Oceamo",
+  MODERNREEF: "Modern Reef",
 };
 export const laboratoryName = (code: string | null) =>
   code === null ? "" : (LABORATORY_NAMES[code] ?? code);

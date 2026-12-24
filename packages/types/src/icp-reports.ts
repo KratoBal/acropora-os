@@ -70,9 +70,9 @@ export interface IcpReportDetail {
   results: IcpReportResultRow[];
 }
 
-/** The pollutant group of the Fauna Marin sheet, as a closed list (acrobot 80490). */
+/** The pollutants, as a closed list: the Fauna Marin sheet's group, and the bismuth and uranium Oceamo adds to it. */
 const ICP_POLLUTANTS: ReadonlySet<string> = new Set(
-  "Al Sb As Be Pb Cd La Hg Ag Ti W Sn Zr".split(" "),
+  "Al Sb As Be Pb Cd La Hg Ag Ti W Sn Zr Bi U Tl".split(" "),
 );
 
 /**

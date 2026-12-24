@@ -29,6 +29,7 @@ import { DOCUMENT_UPLOAD_LIMITS } from "../documents/document-upload-limits.js";
 import { OwnedDocumentsService } from "../documents/owned-documents.service.js";
 import type { OwnedDocumentOwner } from "../documents/owned-documents.repository.js";
 import {
+  ReadIcpDocumentDto,
   UpdateAquariumDocumentCaptionDto,
   UploadAquariumDocumentDto,
 } from "./aquarium-documents.dto.js";
@@ -166,6 +167,7 @@ export class AquariumDocumentsController {
     @Param("id") id: string,
     @Param("documentId") documentId: string,
     @CurrentUser() user: AuthenticatedUser,
+    @Body() input?: ReadIcpDocumentDto,
   ) {
     await this.aquariums.writable(id, user);
     const document = (await this.documents.list(owner(id))).find(
@@ -176,7 +178,9 @@ export class AquariumDocumentsController {
     if (document.contentType !== "application/pdf")
       throw new BadRequestException("Csak PDF olvasható ki.");
     const stored = await this.documents.bytes(owner(id), documentId);
-    return this.icp.readDocument(id, documentId, stored.bytes);
+    return this.icp.readDocument(id, documentId, stored.bytes, {
+      sampledAt: input?.sampledAt ?? undefined,
+    });
   }
 
   @Get(":id/documents/:documentId")

@@ -13,6 +13,7 @@ import { CustomersRepository } from "../../customers/customers.repository.js";
 import { AquariumsRepository } from "../aquariums.repository.js";
 import { AquariumsService } from "../aquariums.service.js";
 import type { IcpParsedReport } from "./icp-lab-adapter.js";
+import type { IcpReadReport } from "./icp-reading.js";
 import { IcpReportRepository } from "./icp-report.repository.js";
 import { IcpReportsService } from "./icp-reports.service.js";
 
@@ -50,7 +51,7 @@ function report(
   reportNumber: string,
   sampleNumber: string,
   sampledAt: string,
-): IcpParsedReport {
+): IcpReadReport {
   return {
     laboratoryCode: "FAUNAMARIN",
     reportNumber,
@@ -121,7 +122,7 @@ describe("Az ICP menü az adatbázison", { skip: gate.mode === "skip" }, () => {
     return row.id;
   }
 
-  async function read(aquariumId: string, parsed: IcpParsedReport) {
+  async function read(aquariumId: string, parsed: IcpReadReport) {
     const documentId = await document(parsed.reportNumber);
     await writer.persistRead({
       aquariumId,

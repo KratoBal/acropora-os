@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, ConfirmDialog } from "@acropora/ui";
+import { Alert, ConfirmDialog, PilotDateField } from "@acropora/ui";
 import {
   uploadAccept,
   type AquariumDocumentSummary,
@@ -30,7 +30,7 @@ export interface OwnedDocumentsApi<Role extends string> {
   setCaption(documentId: string, caption: string | null): Promise<unknown>;
   remove(documentId: string): Promise<unknown>;
   /** Only the aquarium has it: read an ICP_RESULT document again (the "Újra" button). */
-  rereadIcp?(documentId: string): Promise<unknown>;
+  rereadIcp?(documentId: string, sampledAt?: string): Promise<unknown>;
 }
 
 export function OwnedDocumentsCard<Role extends string>({
@@ -119,11 +119,16 @@ export function OwnedDocumentsCard<Role extends string>({
     }
   };
 
-  const reread = async (item: OwnedDocumentSummary) => {
+  /** The sampling day typed beside a report that prints none, per document. */
+  const [samplingDays, setSamplingDays] = useState<Record<string, string>>({});
+
+  const reread = async (item: OwnedDocumentSummary, sampledAt?: string) => {
     if (!api.rereadIcp) return;
     setRereading(item.id);
     try {
-      await api.rereadIcp(item.id);
+      await (sampledAt
+        ? api.rereadIcp(item.id, sampledAt)
+        : api.rereadIcp(item.id));
       await load();
     } catch (cause) {
       setError(
@@ -179,7 +184,29 @@ export function OwnedDocumentsCard<Role extends string>({
                 {line.detail ? (
                   <p className="text-dusk-500">{line.detail}</p>
                 ) : null}
-                {line.retry && canManage && api.rereadIcp ? (
+                {line.needsSamplingDay && canManage && api.rereadIcp ? (
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <PilotDateField
+                      aria-label="Mintavétel napja"
+                      className="w-44"
+                      value={samplingDays[item.id] ?? ""}
+                      onChange={(day) =>
+                        setSamplingDays((days) => ({
+                          ...days,
+                          [item.id]: day,
+                        }))
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="underline disabled:opacity-50"
+                      disabled={rereading === item.id || !samplingDays[item.id]}
+                      onClick={() => void reread(item, samplingDays[item.id])}
+                    >
+                      {rereading === item.id ? "Kiolvasás…" : "Beolvasás"}
+                    </button>
+                  </div>
+                ) : line.retry && canManage && api.rereadIcp ? (
                   <button
                     type="button"
                     className="mt-1 underline disabled:opacity-50"
