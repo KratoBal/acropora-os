@@ -204,6 +204,7 @@ describe(
         ["Melyik a legjobb aminosav, mit javasolsz?", [amin]],
         ["Milyen LED lámpát ajánlasz 200 literes akváriumhoz?", [seaLamp]],
         ["LED lámpa a 1 200 l-es tengeri medencémbe", [seaLamp]],
+        ["Milyen LED lampat ajanlasz 200 literes akvariumhoz?", [seaLamp]],
         ["Vannak korallotok?", [coral]],
         ["Ajánlj macskaalmot!", []],
         ["Ajánlj valamit!", []],
