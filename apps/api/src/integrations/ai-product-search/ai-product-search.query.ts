@@ -36,8 +36,20 @@ const ASKING_WORDS = wordSet(
   "adagolás adagolása adagolását adagolásáról adagolni adagoljam adagoljuk adagoljak adagolható adagja adagját",
   "használat használata használatát használni használjam használjuk használjak használható hogyan mire jó",
   "adjak adjam adjunk tegyek tegyem tegyünk mennyit gyakran naponta hetente bele hozzá terméket termékből termékről termék",
+  // of a recommendation; none of these stands in a product's name
+  "tudsz tudnál vegyek vegyem veszek válassz válasszak mutass mutasd mutatni mutatnál keress mondj segíts segítesz légy szíves légyszi",
+  "legjobb jobb legolcsóbb olcsóbb megfelelő ideális hasonló másik másikat más mást valami valamit valamilyen bármi kezdőknek",
   "hogy és vagy is a az egy ez ezt azt még most azonnal való milyen melyik mi mit hány darab db belőle ebből",
 );
+
+/** "Ajánlj egy másik aminosav tápot korallokhoz" found nothing, the 46 products with an amino acid needed the word "ajánlj" too (murena, 2026-12-24). By its beginning, for the endings. */
+const RECOMMEND_WORD = /^(?:ajanl|javas[ol])/;
+
+/**
+ * "200 literes akváriumhoz": the tank the product is for, not a size of the product. Only with an ending that says for or into, so "Juwel 200 literes akvárium" keeps its size.
+ */
+const FOR_A_TANK =
+  /(?<![\p{L}\p{N}.,])\d+(?:[ .]\d{3})*(?:[.,]\d+)?\s*(?:l|liter|literes)(?:-?es)?\s+(?:tengeri\s+|korallos\s+)?(?:akvárium|medencé|rendszer)(?:[aeo]?m|[ue]?nk)?(?:hoz|hez|ba|be|ra|re|ban|ben|nak|nek)(?!\p{L})/giu;
 
 /**
  * The shop's services. Beside other words they stay required (dropping "rendelésem" from "Mikor érkezik meg a rendelésem?" would leave
@@ -200,7 +212,9 @@ function readQuestion(query: string, sizes = true): Question {
   let count = false;
   let sized = false;
   // a control character ends a word (Postgres refuses a NUL), and so does a mark typed without a space: "Szia,Tunze"
-  const words = query.split(/[\s\p{Cc}]+|(?<=\p{L})[,;:!?](?=\p{L})/u);
+  const withoutTank = query.replace(FOR_A_TANK, " ");
+  if (withoutTank !== query) asked = true;
+  const words = withoutTank.split(/[\s\p{Cc}]+|(?<=\p{L})[,;:!?](?=\p{L})/u);
   const pieces = words.flatMap((whole, index) => {
     const word = whole.replace(TYPED_ENDING, "");
     // "22 kg": the unit goes with the number before it
@@ -220,7 +234,9 @@ function readQuestion(query: string, sizes = true): Question {
     }
     const parts = word.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
     const asks = (part: string, at: number) =>
-      ASKING_WORDS.has(plain(part)) || (at > 0 && plain(part) === "e"); // "van-e"
+      ASKING_WORDS.has(plain(part)) ||
+      RECOMMEND_WORD.test(plain(part)) ||
+      (at > 0 && plain(part) === "e"); // "van-e"
     if (parts.every(asks)) {
       if (parts.length > 0) asked = true;
       return [];
@@ -241,6 +257,10 @@ function readQuestion(query: string, sizes = true): Question {
             typed.replace(/^\/+/, ""),
             // "Hydra 32/64-hez" is a name, and one path in the index with its ending
             bare(whole),
+            // "a koralltápotok": yours, the shop's
+            ...(/^\p{L}{4,}(?:[oeö]t[oeö]k|[aeáé]tok|[eé]tek)$/iu.test(typed)
+              ? [typed.replace(/(?:[oeö]t[oeö]k|t[oe]k)$/iu, "")]
+              : []),
             // "ReefClear -1000ml" is a minus number there
             ...(/^\d/.test(typed) ? [`-${typed}`] : []),
           ]),

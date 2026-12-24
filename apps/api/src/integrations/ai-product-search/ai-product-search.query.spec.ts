@@ -247,6 +247,23 @@ describe("a size is one piece", () => {
     );
   });
 
+  it("the tank it is for is no size of the product, a tank for sale keeps its size", () => {
+    const words = (query: string) =>
+      piecesFirst(query).map(({ beginnings }) => beginnings);
+    for (const tank of [
+      "200 literes akváriumhoz",
+      "200l akváriumomba",
+      "1 200 l-es tengeri medencémbe",
+      "112,5 liter rendszerre",
+    ])
+      assert.deepEqual(words(`szűrő ${tank}`), ["szűrő:*"], tank);
+    for (const kept of [
+      "Juwel 200 literes akvárium",
+      "szűrő 200 literes akvárium",
+    ])
+      assert.ok(words(kept).join().includes("200"), kept);
+  });
+
   it("beside a service alone it names no product", () => {
     assert.equal(asksOnlyAboutServices("Mennyi a szállítás 25 kg-ra?"), true);
     assert.equal(asksOnlyAboutServices("25 kg só szállítása?"), false);
