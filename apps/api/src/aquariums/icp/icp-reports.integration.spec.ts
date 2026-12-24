@@ -461,8 +461,9 @@ describe("Az ICP menü az adatbázison", { skip: gate.mode === "skip" }, () => {
         ],
       },
     });
-    // the same sampling day in another aquarium is not a companion
+    // the same sampling day in another aquarium is not a companion, and neither is a later report of another day
     await read(otherId, report("91003", "S-91003", "2026-09-01"));
+    await read(aquariumId, report("91004", "S-91004", "2026-09-02"));
 
     const listed = await service.list(query({ aquariumId }), user);
     const idOf = (number: string) =>
@@ -470,6 +471,7 @@ describe("Az ICP menü az adatbázison", { skip: gate.mode === "skip" }, () => {
     assert.deepEqual(listed.items.map((i) => [i.reportNumber, i.kind]).sort(), [
       ["91001", "INORGANIC"],
       ["91002", "ORGANIC"],
+      ["91004", "INORGANIC"],
     ]);
 
     const organic = await service.detail(idOf("91002"), user);

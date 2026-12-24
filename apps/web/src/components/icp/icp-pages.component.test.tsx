@@ -463,7 +463,11 @@ describe("az ICP menü oldalai", () => {
       within(yellow.closest("details")!).getAllByText("az ideálisnál több,")[0],
     ).toBeTruthy();
 
-    const unwanted = screen.getByLabelText("Kimutatva, bár nem kellene");
+    const unwanted = screen.getByLabelText(
+      "Kimutatva, bár a labor ideális értéke „nem kimutatható”",
+    );
+    expect(screen.getByText(/nem számítjuk eltérésnek/)).toBeTruthy();
+    expect(screen.queryByText(/nem sikerült kiolvasni/)).toBeNull();
     expect(
       within(unwanted).getAllByText("Diethylphthalate").length,
     ).toBeGreaterThan(0);
@@ -510,6 +514,26 @@ describe("az ICP menü oldalai", () => {
       await screen.findByText(/jelzéseit nem sikerült kiolvasni/),
     ).toBeTruthy();
     expect(screen.queryByText(/sürgős teendő/)).toBeNull();
+    // without the marks the page does not judge in the laboratory's place
+    expect(screen.queryByText(/nem számítjuk eltérésnek/i)).toBeNull();
+    expect(screen.getByText(/nem mindegyiknél ismert/)).toBeTruthy();
+  });
+
+  it("ha akár egy sornak nincs jelzése, a lap megmondja, hánynak, és megnevezi", async () => {
+    const without = new Set(["Arginine", "Diethylphthalate"]);
+    api.detail.mockResolvedValue({
+      ...organic,
+      organicResults: organic.organicResults.map((r) =>
+        without.has(r.name) ? { ...r, labRating: null } : r,
+      ),
+    });
+    render(<IcpDetailPage reportId="r1" />);
+    const note = await screen.findByText(
+      /2 sornál nem sikerült kiolvasni a labor jelzését/,
+    );
+    expect(note.textContent).toContain("Arginine, Diethylphthalate");
+    expect(screen.getByText("2 sor jelzése nem olvasható")).toBeTruthy();
+    expect(screen.queryByText(/nem számítjuk eltérésnek/i)).toBeNull();
   });
 
   it("ha ugyanarról a mintavételről mindkét jelentés megvan, két fül visz egyikről a másikra, mindkét lapon", async () => {

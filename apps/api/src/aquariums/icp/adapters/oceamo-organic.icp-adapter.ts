@@ -130,6 +130,8 @@ function rowsOf(lines: readonly string[]): {
   let group: IcpOrganicGroup | null = null;
   let ended = false;
   let notMeasured = 0;
+  // the row just read was not measured: a second line of its name belongs to no row we keep
+  let unmeasuredName = false;
   for (let i = 0; i < body.length; i++) {
     const line = body[i]!;
     if (END.test(line)) {
@@ -145,13 +147,14 @@ function rowsOf(lines: readonly string[]): {
     // the second line of a wrapped name: "(DMSP)"
     const last = rows.at(-1);
     if (last && /^\([^|]+\)$/.test(line)) {
-      last.name = `${last.name} ${line}`;
+      if (!unmeasuredName) last.name = `${last.name} ${line}`;
       continue;
     }
     const cells = cellsOf(line);
     const at = organicValueAt(cells);
     if (at < 0 || !group) throw new IcpReadError("AMBIGUOUS_ROWS", cells[0]);
     const row = rowOf(cells, at, group);
+    unmeasuredName = !row;
     if (!row) {
       notMeasured++;
       continue;

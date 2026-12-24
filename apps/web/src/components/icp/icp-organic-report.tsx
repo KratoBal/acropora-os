@@ -46,7 +46,9 @@ export function IcpOrganicReport({
 }) {
   const rows = report.organicResults;
   const sections = icpOrganicSections(rows);
-  const marked = rows.some((row) => row.labRating);
+  // the marks are read row by row: any of them can be missing, and a missing one is not "nothing flagged"
+  const unmarked = rows.filter((row) => !row.labRating);
+  const marked = unmarked.length < rows.length;
   const absent = sections.absent.reduce((n, g) => n + g.rows.length, 0);
   const hits = report.screeningHits;
   const flaggedCounts = [
@@ -78,6 +80,11 @@ export function IcpOrganicReport({
                 {sections.yellow.length} teendő
               </PilotBadge>
             ) : null}
+            {marked && unmarked.length ? (
+              <PilotBadge variant="amber">
+                {unmarked.length} sor jelzése nem olvasható
+              </PilotBadge>
+            ) : null}
             {hits.length ? (
               <PilotBadge variant="grey">
                 {hits.length} anyag a szélesebb szűrésben
@@ -96,9 +103,19 @@ export function IcpOrganicReport({
             dokumentumban láthatók.
           </p>
         </PilotSection>
-      ) : flaggedCounts ? (
-        <PilotSection title="A labor jelzései" subtitle={flaggedCounts}>
+      ) : flaggedCounts || unmarked.length ? (
+        <PilotSection
+          title="A labor jelzései"
+          subtitle={flaggedCounts || undefined}
+        >
           <div className="space-y-3">
+            {unmarked.length ? (
+              <p className="break-words text-sm font-medium text-pilot-grey-900">
+                {unmarked.length} sornál nem sikerült kiolvasni a labor
+                jelzését, ezek az eredeti dokumentumban láthatók:{" "}
+                {unmarked.map((row) => row.name).join(", ")}.
+              </p>
+            ) : null}
             {sections.red.length ? (
               <OrganicTable
                 label="Sürgős teendők"
@@ -130,10 +147,10 @@ export function IcpOrganicReport({
           <p className="mb-3 text-sm text-pilot-grey-500">
             {sections.unwanted.every((r) => r.labRating === "GREEN")
               ? "A labor ezeket rendben jelöli; nem számítjuk eltérésnek, de nem is rejtjük el."
-              : "Nem számítjuk eltérésnek, de nem is rejtjük el."}
+              : "A labor jelzése ezek közül nem mindegyiknél ismert."}
           </p>
           <OrganicTable
-            label="Kimutatva, bár nem kellene"
+            label="Kimutatva, bár a labor ideális értéke „nem kimutatható”"
             columns={UNWANTED_COLUMNS}
             rows={sections.unwanted}
           />
