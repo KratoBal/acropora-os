@@ -590,6 +590,7 @@ export class WebshopOrdersController {
         : undefined,
       proformaAdvanceOf(input),
       input?.grossAmount,
+      { requestId: input?.requestId, mode: input?.mode },
     );
   }
 

@@ -3064,6 +3064,7 @@ describe("the proforma on the Fizetés card", () => {
       "order_38",
       PROFORMA_CONFIRMED,
       { grossAmount: PROFORMA_SUMMARY.grossAmount },
+      { requestId: expect.any(String), mode: "SEND" },
     );
     expect(within(payment).getByText("2026-10-14")).toBeTruthy();
     expect(within(payment).getByText("Kiküldve")).toBeTruthy();
@@ -3115,6 +3116,7 @@ describe("the proforma on the Fizetés card", () => {
       "order_38",
       PROFORMA_CONFIRMED,
       { advance: { amount: "10000" }, grossAmount: "10000.0000" },
+      { requestId: expect.any(String), mode: "SEND" },
     );
     expect(within(payment).getByTestId("proforma-amount").textContent).toMatch(
       /\(előleg\)$/,
@@ -3156,8 +3158,53 @@ describe("the proforma on the Fizetés card", () => {
       within(confirm).getByRole("button", { name: "Díjbekérő újraküldése" }),
     );
     await vi.waitFor(() =>
-      expect(api.sendProforma).toHaveBeenCalledWith("token", "order_38"),
+      expect(api.sendProforma).toHaveBeenCalledWith(
+        "token",
+        "order_38",
+        undefined,
+        undefined,
+        { requestId: expect.any(String), mode: "RESEND" },
+      ),
     );
+  });
+
+  /*
+    A LOST ANSWER (card 67fea282): the press after it carries the same key, so the letter goes once. WHAT TURNS RED: a new key on every
+    press (two letters), or a key kept after a success (the next, meant resend would be swallowed).
+  */
+  it("the press after a lost answer carries the same key; after a success the next one is a new send", async () => {
+    api.detail.mockResolvedValue(issued());
+    api.sendProforma
+      .mockRejectedValueOnce(new Error("A szerver nem érhető el."))
+      .mockResolvedValue(issued());
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const payment = await card();
+    const resend = async (times: number) => {
+      fireEvent.click(
+        within(payment).getByRole("button", {
+          name: "Díjbekérő újraküldése",
+        }),
+      );
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Díjbekérő újraküldése",
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(api.sendProforma).toHaveBeenCalledTimes(times),
+      );
+      await vi.waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+    };
+    await resend(1);
+    await resend(2);
+    await resend(3);
+    const keys = api.sendProforma.mock.calls.map(
+      (call) => (call[4] as { requestId: string }).requestId,
+    );
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[1]);
   });
 
   it("no button while issuing, while sending, without the billing rights, or on a failed order", async () => {

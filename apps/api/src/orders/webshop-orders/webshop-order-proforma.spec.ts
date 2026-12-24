@@ -134,6 +134,7 @@ function setup(over: {
   const drafts: Record<string, unknown>[] = [];
   const languages: unknown[] = [];
   const sentSubjects: string[] = [];
+  const requestIds: string[] = [];
   const confirmations: unknown[] = [];
   const sendTos: unknown[] = [];
   const marks: string[] = [];
@@ -262,9 +263,15 @@ function setup(over: {
       gateRefusal: () => over.mailClosed ?? null,
       send: async (
         id: string,
-        input: { mode: string; to: string[]; subject: string },
+        input: {
+          requestId: string;
+          mode: string;
+          to: string[];
+          subject: string;
+        },
       ) => {
         calls.push(`send ${id} ${input.mode} to ${input.to.join(",")}`);
+        requestIds.push(input.requestId);
         sentSubjects.push(input.subject);
         return {} as BillingDocumentDetail;
       },
@@ -293,6 +300,7 @@ function setup(over: {
     drafts,
     languages,
     sentSubjects,
+    requestIds,
     confirmations,
     sendTos,
     marks,
@@ -403,6 +411,36 @@ describe("sending the proforma from the order page", () => {
       calls.filter((c) => !c.startsWith("invoices")),
       ["send doc_1 RESEND to vevo@example.test"],
     );
+  });
+
+  /*
+    THE PAGE SAYS WHICH SEND IT MEANS (card 67fea282): its key and mode go to the sending service, which drops a repeated press and refuses a
+    first send when one already went out. An older page names neither, and the send goes as before.
+  */
+  it("passes the page's key and mode to the sending; an older page without them sends as before", async () => {
+    const stored = {
+      proforma: { id: "doc_1", status: "ISSUED", number: "D-1" },
+      emailStatus: "SENT",
+    } as const;
+    const named = setup(stored);
+    await named.service.sendProforma(
+      "order_55",
+      USER,
+      NOW,
+      undefined,
+      undefined,
+      undefined,
+      { requestId: "7d1f3c2e-2f4b-4c1a-9e1d-0a1b2c3d4e5f", mode: "SEND" },
+    );
+    assert.deepEqual(named.requestIds, [
+      "7d1f3c2e-2f4b-4c1a-9e1d-0a1b2c3d4e5f",
+    ]);
+    assert.ok(named.calls.includes("send doc_1 SEND to vevo@example.test"));
+
+    const old = setup(stored);
+    await old.service.sendProforma("order_55", USER, NOW);
+    assert.match(old.requestIds[0]!, /^[0-9a-f-]{36}$/);
+    assert.ok(old.calls.includes("send doc_1 RESEND to vevo@example.test"));
   });
 
   it("a proforma being issued or refused is not replaced by a new one", async () => {

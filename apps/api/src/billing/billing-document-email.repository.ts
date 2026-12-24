@@ -23,7 +23,7 @@ export class BillingDocumentEmailRepository {
   deliveryByRequestId(requestId: string) {
     return this.database.billingDocumentMailDelivery.findUnique({
       where: { requestId },
-      select: { invoiceId: true },
+      select: { invoiceId: true, outcome: true },
     });
   }
 
@@ -52,16 +52,22 @@ export class BillingDocumentEmailRepository {
     error: string | null;
   }): Promise<void> {
     await this.database.$transaction(async (transaction) => {
-      await transaction.billingDocumentMailDelivery.create({
-        data: {
+      // one row per request: the retry of a failed send rewrites it (every attempt stays in the audit log)
+      const delivery = {
+        initiatedByUserId: input.userId,
+        recipients: input.recipients as unknown as Prisma.InputJsonValue,
+        subject: input.subject,
+        outcome: input.outcome,
+        error: input.error,
+      };
+      await transaction.billingDocumentMailDelivery.upsert({
+        where: { requestId: input.requestId },
+        create: {
           invoiceId: input.id,
           requestId: input.requestId,
-          initiatedByUserId: input.userId,
-          recipients: input.recipients as unknown as Prisma.InputJsonValue,
-          subject: input.subject,
-          outcome: input.outcome,
-          error: input.error,
+          ...delivery,
         },
+        update: { ...delivery, createdAt: new Date() },
       });
       await transaction.invoice.update({
         where: { id: input.id },
