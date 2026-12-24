@@ -323,7 +323,7 @@ export function NewTicket() {
                   rosszabbik esetben felrevezetett.
                 */
                   <p className="text-sm text-pilot-grey-400">
-                    {locations.length === 0 && !loading
+                    {locations.length === 0 && !loading && !departmentsFailed
                       ? "Ehhez a bejelentéshez nem tud eszközt kiválasztani, mert nincs Önhöz rendelt helyszín."
                       : "Előbb válasszon helyszínt; ezután csak az ott található eszközök jelennek meg."}
                   </p>
