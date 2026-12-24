@@ -8,6 +8,9 @@ import { prisma } from "@acropora/database";
 import { integrationDatabaseGate } from "../../common/integration-database.js";
 import { nincsMaradek } from "../../common/takaritas-leltar.js";
 import { OwnedDocumentsRepository } from "../../documents/owned-documents.repository.js";
+import { OCEAMO_ORGANIC_LINES } from "../../testing/oceamo-organic-icp-lines.fixture.js";
+import { screeningPdf } from "../../testing/oceamo-screening-pdf.js";
+import { AquariumMeasurementsRepository } from "../aquarium-measurements.repository.js";
 import { FAUNAMARIN_ICP_LINES } from "../../testing/faunamarin-icp-lines.fixture.js";
 import { icpPdfFromLines } from "../../testing/icp-pdf-from-lines.js";
 import { IcpReportRepository } from "./icp-report.repository.js";
@@ -414,6 +417,104 @@ describe(
           map.has("no-such-document"),
         ],
         ["READ", "341777", false],
+      );
+    });
+  },
+);
+
+/**
+ * AN ORGANIC REPORT IN THE DATABASE (card d9f9761f). WHAT TURNS THIS RED: rows landing among the element results; a second read doubling
+ * them; the measurement PDF's query taking the organic report for the aquarium's ICP report; the database accepting a value beside
+ * "not detected".
+ */
+describe(
+  "A szerves lelet az adatbazisban",
+  { skip: gate.mode === "skip" },
+  () => {
+    const service = new IcpReportService(new IcpReportRepository());
+    const aquariumId = `${PREFIX}ORG`;
+    const report = {
+      where: { laboratoryCode: "OCEAMO", reportNumber: "OMS000001" },
+    };
+    let documentId: string;
+
+    before(async () => {
+      if (gate.mode === "refuse") throw new Error(gate.reason);
+      if (gate.mode !== "run") return;
+      await prisma.icpReport.deleteMany(report);
+      documentId = (
+        await prisma.document.create({
+          data: {
+            kind: "INCOMING",
+            fileName: `${PREFIX}organic.pdf`,
+            contentType: "application/pdf",
+            sizeBytes: 1,
+            sha256: "6".repeat(64),
+            content: Uint8Array.from([6]),
+            retentionClass: "HOST_LIFETIME",
+          },
+          select: { id: true },
+        })
+      ).id;
+    });
+
+    after(async () => {
+      if (gate.mode !== "run") return;
+      await prisma.icpReport.deleteMany(report);
+      await prisma.document.deleteMany({ where: { id: documentId } });
+      nincsMaradek([
+        {
+          nev: "a suite szerves jelentese bent maradt",
+          darab: await prisma.icpReport.count(report),
+        },
+      ]);
+    });
+
+    it("keeps its rows and screening apart from the elements, once, and out of the measurement PDF", async () => {
+      const bytes = await screeningPdf();
+      const read = () =>
+        service.readDocument(aquariumId, documentId, bytes, {
+          now: NOW,
+          lines: async () => [...OCEAMO_ORGANIC_LINES],
+        });
+      assert.equal((await read()).status, "READ");
+      assert.equal((await read()).status, "READ");
+
+      const saved = await prisma.icpReport.findFirstOrThrow({
+        ...report,
+        include: {
+          results: true,
+          organicResults: true,
+          screeningHits: true,
+        },
+      });
+      assert.deepEqual(
+        [saved.kind, saved.results.length, saved.screeningHits.length],
+        ["ORGANIC", 0, 3],
+      );
+      const rows = saved.organicResults;
+      assert.equal(new Set(rows.map((r) => r.name)).size, rows.length);
+      assert.ok(rows.length > 100);
+
+      assert.deepEqual(
+        await new AquariumMeasurementsRepository().icpReportsIn(
+          aquariumId,
+          new Date("2026-10-30T00:00:00Z"),
+          new Date("2026-11-05T00:00:00Z"),
+        ),
+        [],
+      );
+      await assert.rejects(
+        prisma.icpOrganicResult.create({
+          data: {
+            reportId: saved.id,
+            groupCode: "OTHER",
+            name: "Invented contradiction",
+            value: "1",
+            notDetected: true,
+            unit: "µg/l",
+          },
+        }),
       );
     });
   },
