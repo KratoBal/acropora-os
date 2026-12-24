@@ -10,6 +10,7 @@ import {
   onlyAsks,
   piecesFirst,
   questionPieces,
+  sizedDevice,
   type QuestionPiece,
 } from "./ai-product-search.query.js";
 import type { OwnOfferVariant } from "./ai-product-search.own-offer.js";
@@ -286,6 +287,13 @@ export class AiProductSearchRepository extends Repository {
      */
     const expression = terms.map((word) => `${word}:*`).join(" & ");
     const take = Math.min(limit, AI_PRODUCT_SEARCH_MAX_HITS);
+
+    // "hűtő 300 literhez": the coolers made for so many, when there are any
+    const sized = sizedDevice(query);
+    if (sized.length > 0) {
+      const made = await this.matchPieces(sized, take);
+      if (made.totalMatched > 0) return made;
+    }
 
     // the words that ask are not the product's, and a size is one word or two: without the first and with both ways of the second, first
     const first = piecesFirst(query);
