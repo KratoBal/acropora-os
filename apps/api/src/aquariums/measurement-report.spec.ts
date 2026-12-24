@@ -192,6 +192,42 @@ describe("the measurement report rows", () => {
     assert.equal(deviationCount(rows), 1);
   });
 
+  // WHAT TURNS IT RED: a green row counted as a deviation on paper, or a flagged one inside the limits printed as fine or sunk
+  it("the laboratory's mark is not contradicted on paper either", () => {
+    const row = (
+      elementCode: string,
+      value: number | null,
+      minimum: number,
+      maximum: number,
+      labRating: "GREEN" | "RED" | null,
+    ) => ({
+      elementCode,
+      value,
+      unit: "µg/l",
+      minimum,
+      maximum,
+      target: null,
+      trend: null,
+      labRating,
+    });
+    const rows = icpRows([
+      row("Ca", 420, 400, 440, "GREEN"),
+      row("Cu", null, 1, 3, "GREEN"),
+      row("Li", 168, 50, 150, "GREEN"),
+      row("Mo", 12, 10, 15, "RED"),
+    ]);
+    assert.deepEqual(
+      rows.map((r) => [r.label, r.status, r.direction]),
+      [
+        ["Mo", null, null],
+        ["Ca", "OK", null],
+        ["Cu", "OK", null],
+        ["Li", "OK", null],
+      ],
+    );
+    assert.equal(deviationCount(rows), 0);
+  });
+
   it("D3: the latest report in the window, by its sampling day or else its upload day", () => {
     const window = icpWindow("2026-10-15T10:00:00.000Z");
     const sampled = {

@@ -350,6 +350,7 @@ export class AquariumMeasurementsService {
               maximum: r.maximum === null ? null : Number(r.maximum),
               target: r.target === null ? null : Number(r.target),
               trend: r.trend,
+              labRating: r.labRating,
             })),
           ),
         }

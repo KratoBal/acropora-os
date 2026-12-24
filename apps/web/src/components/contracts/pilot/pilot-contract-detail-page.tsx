@@ -367,7 +367,8 @@ export function PilotContractDetailPage({
           customerId,
           signal,
         );
-        setDepartments(response.items.filter((item) => item.isActive));
+        // the archived ones too: an item may stand on one, and it is named, not shown as "no site"
+        setDepartments(response.items);
         setDepartmentsLoaded(true);
       } catch (cause) {
         if (!(cause instanceof DOMException && cause.name === "AbortError"))
@@ -661,6 +662,8 @@ export function PilotContractDetailPage({
           ? cause.message
           : "A megrendelőlap nem vonható vissza.",
       );
+      // the refusal is often someone else's change (already signed): show the list as it stands
+      await loadOrders();
     }
   };
 
@@ -675,6 +678,7 @@ export function PilotContractDetailPage({
           ? cause.message
           : "Az aláírt PDF nem tölthető fel.",
       );
+      await loadOrders();
     }
   };
 
@@ -1175,11 +1179,23 @@ export function PilotContractDetailPage({
                             }
                           >
                             <option value="">Nincs megadva</option>
-                            {departmentOptions.map((option) => (
-                              <option key={option.id} value={option.id}>
-                                {option.label}
-                              </option>
-                            ))}
+                            {departmentOptions
+                              .filter(
+                                (option) =>
+                                  option.isActive ||
+                                  option.id === itemDepartmentId[item.id],
+                              )
+                              .map((option) => (
+                                <option
+                                  key={option.id}
+                                  value={option.id}
+                                  disabled={!option.isActive}
+                                >
+                                  {option.isActive
+                                    ? option.label
+                                    : `${option.label} (archivált)`}
+                                </option>
+                              ))}
                           </PilotSelect>
                         </PilotFormField>
                         <div className="flex flex-col gap-1">

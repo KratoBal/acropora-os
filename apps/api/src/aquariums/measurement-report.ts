@@ -1,6 +1,7 @@
 import {
   icpRowRank,
   icpRangePosition,
+  type IcpLabRating,
   aquariumEffectiveMeasurementTargetRange,
   aquariumMeasurementParameter,
   measurementDistanceFromRange,
@@ -52,6 +53,8 @@ export interface ReportRow {
   trend: ReportTrend | null;
   /** an ICP pollutant that was found where the laboratory's target is zero: said, not graded */
   detected?: true;
+  /** the laboratory marks this ICP row yellow or red: it is listed with the deviating ones even where the limits say nothing */
+  flagged?: true;
 }
 
 /** Hungarian decimals: a comma, and the number as it was measured. */
@@ -136,6 +139,8 @@ export interface IcpReportRowInput {
   maximum: number | null;
   target: number | null;
   trend: string | null;
+  /** the laboratory's own colour mark, where the report has one: never contradicted (`icpRangePosition`) */
+  labRating?: IcpLabRating | null;
 }
 
 /** ICP rows: the laboratory's own range and trend (D3 picks the report); deviating first, then the detected pollutants. */
@@ -146,35 +151,53 @@ export function icpRows(results: readonly IcpReportRowInput[]): ReportRow[] {
       ...(r.maximum !== null ? { max: r.maximum } : {}),
     };
     const hasRange = range.min !== undefined || range.max !== undefined;
-    // not detected: low where the laboratory asks for something above zero (the shared rule), graded as a zero; else no mark
+    // the shared rule, the laboratory's mark included
+    const position = icpRangePosition(r);
+    const flagged =
+      r.labRating === "YELLOW" || r.labRating === "RED"
+        ? { flagged: true as const }
+        : {};
+    // not detected: low where the laboratory asks for something above zero, graded as a zero; else no mark
     if (r.value === null) {
-      const low =
-        icpRangePosition({
-          elementCode: r.elementCode,
-          value: r.value,
-          minimum: r.minimum,
-          maximum: r.maximum,
-          target: r.target,
-        }) === "BELOW";
+      const low = position === "BELOW";
       return {
         label: r.elementCode,
         measured: "n.d.",
         previous: null,
         target: hasRange ? formatReportRange(range, r.unit) : null,
-        status: low ? reportStatus(0, range) : null,
+        status: low
+          ? reportStatus(0, range)
+          : position === "WITHIN"
+            ? "OK"
+            : null,
         direction: low ? "LOW" : null,
         trend: null,
+        ...flagged,
       };
     }
+    const graded = hasRange ? reportStatus(r.value, range) : null;
+    // a green row is fine; a flagged one inside the limits is not called fine
+    const status =
+      r.labRating === "GREEN"
+        ? hasRange
+          ? "OK"
+          : null
+        : r.labRating && graded === "OK"
+          ? null
+          : graded;
     return {
       label: r.elementCode,
       measured: `${formatReportNumber(r.value)} ${r.unit}`.trim(),
       previous: null,
       target: hasRange ? formatReportRange(range, r.unit) : null,
-      status: hasRange ? reportStatus(r.value, range) : null,
-      direction: hasRange ? distanceFromRange(r.value, range).direction : null,
+      status,
+      direction:
+        hasRange && r.labRating !== "GREEN"
+          ? distanceFromRange(r.value, range).direction
+          : null,
       trend: null,
-      ...(icpRangePosition(r) === "DETECTED" ? { detected: true } : {}),
+      ...(position === "DETECTED" ? { detected: true } : {}),
+      ...flagged,
     };
   });
   // a stable sort: within each part the input's order stays
@@ -188,6 +211,7 @@ export function icpRows(results: readonly IcpReportRowInput[]): ReportRow[] {
           : row.detected
             ? "DETECTED"
             : null,
+      labRating: row.flagged ? "YELLOW" : null,
     });
   return rows.sort((a, b) => rank(a) - rank(b));
 }

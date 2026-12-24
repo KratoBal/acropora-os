@@ -141,9 +141,12 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
   const high = tank.filter((r) => r.position === "ABOVE").length;
   const low = tank.filter((r) => r.position === "BELOW").length;
   const deviations = high + low;
-  // "everything is fine" may only be said of rows that were actually judged
+  // "everything is fine" may only be said of rows that were actually judged, and not over the laboratory's "something to do"
   const judged = tank.some(
     (r) => r.position !== null && r.position !== "DETECTED",
+  );
+  const flaggedTank = tank.some(
+    (r) => r.labRating === "YELLOW" || r.labRating === "RED",
   );
 
   return (
@@ -158,7 +161,7 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
             <PilotBadge variant="grey">
               Mintavétel: {icpDay(report.sampledAt)}
             </PilotBadge>
-            {judged ? (
+            {judged && (deviations || !flaggedTank) ? (
               <PilotBadge variant={deviations ? "danger" : "success"}>
                 {deviations
                   ? `${deviations} elem nem megfelelő: ${[

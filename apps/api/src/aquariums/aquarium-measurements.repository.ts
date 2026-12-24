@@ -161,6 +161,7 @@ export class AquariumMeasurementsRepository {
             maximum: true,
             target: true,
             trend: true,
+            labRating: true,
           },
         },
       },

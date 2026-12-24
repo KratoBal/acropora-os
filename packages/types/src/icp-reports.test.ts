@@ -42,6 +42,59 @@ describe("icpRangePosition", () => {
     );
   });
 
+  /*
+    The laboratory's own mark wins (2026-12-24). WHAT TURNS IT RED: a green copper or iron that is not detected, or a green value
+    outside the printed range, called low or high; a red value inside the limits called fine; a row without a mark judged any
+    other way than by its limits.
+  */
+  it("never contradicts the laboratory's mark, and without one only the limits decide", () => {
+    const cases = [
+      ["Cu", null, 1, 3],
+      ["Fe", null, 1, 3],
+      ["Li", 168, 50, 150],
+      ["Ba", 1.9, 10, 100],
+      ["Ca", 420, 400, 440],
+    ] as const;
+    const marked = (labRating: "GREEN" | "YELLOW" | "RED" | null) =>
+      cases.map(([elementCode, value, minimum, maximum]) =>
+        position({ elementCode, value, minimum, maximum, labRating }),
+      );
+    assert.deepEqual(marked(null), [
+      "BELOW",
+      "BELOW",
+      "ABOVE",
+      "BELOW",
+      "WITHIN",
+    ]);
+    assert.deepEqual(marked("GREEN"), [
+      "WITHIN",
+      "WITHIN",
+      "WITHIN",
+      "WITHIN",
+      "WITHIN",
+    ]);
+    for (const rating of ["YELLOW", "RED"] as const)
+      assert.deepEqual(marked(rating), [
+        "BELOW",
+        "BELOW",
+        "ABOVE",
+        "BELOW",
+        null,
+      ]);
+    // a row no limit judges stays unjudged whatever the mark says
+    for (const labRating of ["GREEN", "RED"] as const)
+      assert.equal(
+        position({
+          elementCode: "Ba",
+          value: 4,
+          labRating,
+          minimum: null,
+          maximum: null,
+        }),
+        null,
+      );
+  });
+
   it("judges against the one limit there is, and gives no verdict without a value or without any limit", () => {
     assert.equal(
       position({
