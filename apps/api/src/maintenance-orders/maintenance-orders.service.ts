@@ -33,6 +33,7 @@ import {
 import {
   createJobFromContractItems,
   ensureOneSite,
+  refuseInactiveSites,
   siteForContractItems,
 } from "./job-from-contract-items.js";
 import { maintenanceOrderOccasionYear } from "./maintenance-order-occasion-year.js";
@@ -788,7 +789,7 @@ export class MaintenanceOrdersService {
     /*
       TÉTELENKÉNT KÜLÖN LAP ÉS MUNKALAP (Luca, 2026-11-13): minden kijelölt tételből önálló lap, a saját
       munkalapjával. ELŐBB MINDEN ELLENŐRZÉS MINDEN TÉTELRE, írás nélkül: a helyszín-szabály (a tételnek van
-      helyszíne) és a keret (egyszer, a kért alkalmakkal). Ha bármelyik tételen elbukik, nem jön létre az első lap
+      helyszíne, és az nem archivált) és a keret (egyszer, a kért alkalmakkal). Ha bármelyik tételen elbukik, nem jön létre az első lap
       sem, ugyanúgy, mint az egy-lapos módban. Utána tételenként a megszokott út, saját kulccsal
       (`<kulcs>-<tétel>`), tehát egy újrahívás ugyanazt a lapot kapja vissza, nem újat. A helyszínszabály
       tételenként érvényes: a külön lapoknak nem kell közös helyszín.
@@ -811,6 +812,7 @@ export class MaintenanceOrdersService {
       clientOperationId: contractJobOperationId(key, contract.items[0]!.id),
     });
     if (!existing) {
+      await refuseInactiveSites(this.repository, contract.items);
       const precheck = await this.repository.reserveOccasions(
         {
           contractId: contract.id,
@@ -889,6 +891,7 @@ export class MaintenanceOrdersService {
     if (existing) assertContinuable(existing, contract.id);
 
     if (!existing) {
+      await refuseInactiveSites(this.repository, contractItems);
       const precheck = await this.repository.reserveOccasions(
         { ...reservation, year: nowYear },
         async () => null,

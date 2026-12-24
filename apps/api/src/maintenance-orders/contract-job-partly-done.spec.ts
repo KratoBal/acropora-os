@@ -61,6 +61,7 @@ function world(reservations: Reservation[] = []) {
       items: contract.items.filter((row) => itemIds.includes(row.id)),
     }),
     departmentTree: async () => [],
+    inactiveDepartments: async () => new Set(),
     departmentPaths: async () => new Map(),
     itemAssetsBySite: async () => new Map(),
     serviceJobContractItemState: async (

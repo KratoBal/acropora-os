@@ -100,6 +100,35 @@ export async function siteForContractItems(
   );
 }
 
+/**
+ * AN ARCHIVED UNIT IS REFUSED BEFORE THE SHEET (card d3bc6df5). The sheet's own check looks only at the partner, the
+ * worksheet's also at the switch (`requireDepartment`), so the refusal used to come when the sheet already stood, and
+ * left it there without a worksheet. Every such item is named at once: with one at a time, each press would find the next.
+ */
+export async function refuseInactiveSites(
+  repository: Pick<
+    MaintenanceOrdersRepository,
+    "inactiveDepartments" | "departmentPaths"
+  >,
+  items: readonly Pick<ContractItemForJob, "departmentId" | "description">[],
+): Promise<void> {
+  const ids = [
+    ...new Set(items.flatMap((item) => item.departmentId ?? [])),
+  ] as string[];
+  const inactive = await repository.inactiveDepartments(ids);
+  if (inactive.size === 0) return;
+  const paths = await repository.departmentPaths([...inactive]);
+  const named = items
+    .filter((item) => item.departmentId && inactive.has(item.departmentId))
+    .map((item) => {
+      const path = paths.get(item.departmentId as string);
+      return `„${item.description}”${path ? ` (${path.join(" / ")})` : ""}`;
+    });
+  throw new ConflictException(
+    `Archivált helyszínre nem nyitható munkalap: ${named.join(", ")}. Állítsd vissza a helyszínt a partner adatlapján, vagy válassz a tételhez másikat a szerződésben.`,
+  );
+}
+
 export interface JobFromContractItemsInput {
   title: string;
   contract: { id: string; customerId: string };

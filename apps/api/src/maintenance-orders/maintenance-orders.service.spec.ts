@@ -98,6 +98,7 @@ function fakeRepository(overrides: Partial<Record<string, unknown>> = {}) {
     detail: async () => null,
     departmentPaths: async (ids: readonly string[]) =>
       new Map(ids.map((id) => [id, [id]])),
+    inactiveDepartments: async () => new Set<string>(),
     // alapból minden helyszín külön gyökér: nincs közös felső helyszín
     departmentTree: async (ids: readonly string[]) =>
       ids.map((id) => ({ id, name: id, parentId: null })),
@@ -922,6 +923,8 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
       jobContractId?: string | null;
       // a kulcs alatt MÁR létező lap (újrahívás); alapból nincs ilyen
       existing?: { status?: string; contractId?: string; itemCount: number };
+      // the archived units; none by default
+      archived?: string[];
     } = {},
   ) {
     const calls: string[] = [];
@@ -934,6 +937,10 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
     const queue = [...(opts.reservations ?? [{ ok: true }, { ok: true }])];
     const repository = fakeRepository({
       contractForIssuance: async () => opts.contract ?? contractRow(),
+      inactiveDepartments: async (ids: readonly string[]) =>
+        new Set(ids.filter((id) => opts.archived?.includes(id))),
+      departmentPaths: async (ids: readonly string[]) =>
+        new Map(ids.map((id) => [id, ["Állatkert", id]])),
       reserveOccasions: async (
         input: { year: number },
         write: (tx: unknown) => Promise<unknown>,
@@ -1063,6 +1070,50 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
         },
       ],
     });
+
+  // RED IF an archived unit is found only by the worksheet, when the sheet already stands (card d3bc6df5)
+  it("refuses an archived unit before the first sheet, and names every item on one", async () => {
+    // everything but the reads of what stands under the key
+    const written = (h: { calls: string[] }) =>
+      h.calls.filter((call) => call !== "lookup");
+    const one = harness({ archived: ["department-1"] });
+    assert.equal(
+      await one.run(),
+      "409: Archivált helyszínre nem nyitható munkalap: „Cápasuli RO karbantartás” (Állatkert / department-1). Állítsd vissza a helyszínt a partner adatlapján, vagy válassz a tételhez másikat a szerződésben.",
+    );
+    assert.deepEqual(written(one), []);
+
+    // the second item's unit is the archived one: the first item's own sheet must not be opened either
+    const both = { itemIds: ["item-1", "item-2"], separate: true };
+    const second = harness({
+      contract: twoItems(),
+      archived: ["department-2"],
+    });
+    const refusal = String(await second.run(both));
+    assert.match(refusal, /^409: .*munkalap: „UV-lámpa csere” \(/);
+    assert.deepEqual(written(second), []);
+
+    const all = harness({
+      contract: twoItems(),
+      archived: ["department-1", "department-2"],
+    });
+    assert.match(
+      String(await all.run(both)),
+      /„Cápasuli RO karbantartás” \([^)]+\), „UV-lámpa csere” \(/,
+    );
+  });
+
+  it("does not stop a sheet that already stands under the key", async () => {
+    const h = harness({
+      archived: ["department-1"],
+      existing: { itemCount: 1 },
+      itemCount: 1,
+    });
+    assert.deepEqual(await h.run(), {
+      serviceJobId: "job-1",
+      serviceJobIds: ["job-1"],
+    });
+  });
 
   it("a kért darab- és alkalomszám a tételsorba és a foglalásba megy, a munkalapokra alkalmanként egy lap (kártya c873bf3a)", async () => {
     const h = harness();

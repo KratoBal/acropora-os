@@ -204,6 +204,17 @@ export class MaintenanceOrdersRepository {
     return unitPathsFor(this.database, [...departmentIds]);
   }
 
+  /** The archived ones among these units: no worksheet can be opened on them. */
+  async inactiveDepartments(
+    departmentIds: readonly string[],
+  ): Promise<Set<string>> {
+    const rows = await this.database.worksheetDepartment.findMany({
+      where: { id: { in: [...departmentIds] }, isActive: false },
+      select: { id: true },
+    });
+    return new Set(rows.map((row) => row.id));
+  }
+
   /** A helyszínek gazdáinak teljes fája (a közös felső helyszínhez). */
   departmentTree(departmentIds: readonly string[]) {
     return unitRowsFor(this.database, departmentIds);
