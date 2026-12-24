@@ -5,6 +5,7 @@ import {
   Injectable,
 } from "@nestjs/common";
 import { Prisma } from "@acropora/database";
+import { FUTURE_TOLERANCE_MS } from "@acropora/aquarium-calc";
 import {
   aquariumEffectiveMeasurementTargetRange,
   aquariumMeasurementParameter,
@@ -442,7 +443,8 @@ export class ReefClubAquariumsService {
     const measuredAt = input.measuredAt
       ? new Date(input.measuredAt)
       : new Date();
-    if (measuredAt.getTime() > Date.now())
+    // a phone clock may run a few minutes ahead: the same tolerance the recommendation allows
+    if (measuredAt.getTime() > Date.now() + FUTURE_TOLERANCE_MS)
       throw new BadRequestException("A mérés ideje nem lehet a jövőben.");
     const codes = new Set(input.values.map((v) => v.parameterCode));
     if (codes.size !== input.values.length)

@@ -71,11 +71,10 @@ export interface QueueEntryView {
   /**
    * MEGJELENJEN-E A JAVITAS GOMB.
    *
-   * A `canRetry` PARJA, es szandekosan KIZARO: az ujraprobalas a megallt
-   * (`stalled`) soron van, a javitas az ELAKADTON (`conflict`). A ket sor
-   * teendoje MAS -- ott a szerverrel van baj es varni kell, itt a felvitelt
-   * kell atirni --, es egy gomb, ami a rossz soron all, a rossz teendore
-   * kuldi a szerelot.
+   * A `canRetry` PARJA, es a ketto KIZARJA egymast: ahol a felvitel a
+   * telefonon javithato, ott nincs ujraprobalas (valtozatlanul ujrakuldve
+   * ugyanaz a valasz jonne). Ujraprobalas a megallt (`stalled`) soron van, es
+   * azon az elakadt felvitelen, ami nem javithato.
    *
    * A dontes a `queue-resend.ts`-ben all, mert ott merheto, es mert ugyanaz a
    * szabaly kell a kepernyonek es a mentesnek.
