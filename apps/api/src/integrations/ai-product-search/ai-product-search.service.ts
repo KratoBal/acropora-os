@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 
 import {
+  AI_PRODUCT_SEARCH_DEFAULT_HITS,
   AI_PRODUCT_SEARCH_MAX_HITS,
   AI_PRODUCT_SEARCH_PROJECTION_VERSION,
 } from "./ai-product-search.config.js";
@@ -43,7 +44,7 @@ export class AiProductSearchService {
   }): Promise<AiProductSearchResult> {
     const query = input.query.trim();
     const limit = Math.min(
-      Math.max(input.limit ?? AI_PRODUCT_SEARCH_MAX_HITS, 1),
+      Math.max(input.limit ?? AI_PRODUCT_SEARCH_DEFAULT_HITS, 1),
       AI_PRODUCT_SEARCH_MAX_HITS,
     );
 
