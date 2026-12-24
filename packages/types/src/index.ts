@@ -1120,6 +1120,7 @@ export {
   POS_RETURN_NOTE_MAX,
   posReturnLineGross,
 } from "./pos-return.js";
+export { isRefusalStatus } from "./lost-answer.js";
 export type { PosRedemptionCheck } from "./pos-redemption.js";
 export {
   checkPosRedemption,
