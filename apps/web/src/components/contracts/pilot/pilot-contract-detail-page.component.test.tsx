@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Session } from "@acropora/types";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PilotContractDetailPage } from "./pilot-contract-detail-page";
 import { readContractInvoiceHandoff } from "@/components/billing/contract-invoice-handoff";
@@ -1087,6 +1087,7 @@ describe("PilotContractDetailPage -- lap megrendelőlap nélkül és vevői megr
     ...overrides,
   });
 
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
     auth.session = session("dev-token");
     api.detail.mockReset().mockResolvedValue(twoItems());

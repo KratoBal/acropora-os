@@ -1149,6 +1149,7 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
     ...overrides,
   });
 
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
     auth.session = sessionAs("OWNER");
     api.create.mockReset();
