@@ -9,9 +9,10 @@ import { AiProductSearchRepository } from "./ai-product-search.repository.js";
 import { writeSearchDocument } from "./ai-product-search.writer.js";
 
 /*
-  A QUESTION TYPED AS A SENTENCE, ON THE REAL INDEX (card 9a183cf4): the dictionary and the index's own word splitting live in the
+  A QUESTION TYPED AS A SENTENCE, ON THE REAL INDEX (cards 9a183cf4, 6455ae85): the dictionary and the index's own word splitting live in the
   database, so no pretended one can tell what is found. WHAT TURNS IT RED: a product not found by its own name or by a plain question; a
-  hit for a question that has none. That the second step never touches what the first one found is in the repository's own spec.
+  hit for a question that has none; another product, because its text holds the words that ask. The order of the steps is in the
+  repository's own spec.
 */
 const gate = integrationDatabaseGate(process.env);
 const PREFIX = "ai-search-questions-";
@@ -42,6 +43,15 @@ const PRODUCTS = [
   },
   { name: "Maxspect Jump LED 93W LED lámpa" },
   { name: "Aqua Medic Ocean Runner 6500 pumpa" },
+  { name: "Fauna Marin Trace 1 - bárium, stroncium 1000 ml" },
+  // its text holds the words of a question about the Trace 1
+  {
+    name: "Fauna Marin Trace 2 - fémek 1000 ml",
+    description:
+      "A Trace 1 bárium, stroncium oldata mellé kerül. Mennyi az adagolása és mire jó: hogyan kell adagolni, azt a termék címkéje írja.",
+  },
+  { name: "Grotech ReefClear -1000ml szűrőfolyadék" },
+  { name: "Hydra Flex Arm - lámpa tartó / konzol Hydra 32/64-hez" },
 ] as const;
 
 describe(
@@ -116,6 +126,26 @@ describe(
         );
     });
 
+    it("the same product, whatever is asked of it", async () => {
+      for (const index of [2, 3, 13, 15, 16])
+        for (const question of [
+          "Mennyibe kerül a X?",
+          "Mennyi a X ára?",
+          "Mennyi a X adagolása?",
+          "Hogyan kell adagolni a X terméket?",
+          "Hogyan adagoljam a X-t?",
+          "Mire jó a X?",
+          "Szia! A X termék kapható?",
+        ]) {
+          const { name } = PRODUCTS[index]!;
+          assert.equal(
+            (await found(question.replace("X", name)))[0],
+            name,
+            `${question} ${name}`,
+          );
+        }
+    });
+
     it("nothing for what we do not have, and for a question that is not about a product", async () => {
       for (const question of [
         "Van raktáron nálatok Red Sea Reefer 250 akvárium?",
@@ -138,6 +168,11 @@ describe(
         "Hány fok volt ma Budapesten?",
         "Mennyibe kerül az Aqua Medic Ocean Runner 9500 pumpa?",
         "Melyik a jobb választás, a T5 vagy a LED?",
+        "Mennyi az adagolása?",
+        "Mire jó?",
+        "Mennyibe kerül?",
+        "Hogyan kell használni?",
+        "Mennyit adjak naponta?",
       ])
         assert.deepEqual(await found(question), [], question);
     });
