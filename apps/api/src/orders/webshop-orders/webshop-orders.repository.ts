@@ -102,6 +102,7 @@ export interface WebshopOrderProformaRow {
   number: string | null;
   dueDate: Date | null;
   emailStatus: string | null;
+  lastOutcome?: string | null;
   grossAmount?: Prisma.Decimal | null;
 }
 
@@ -1413,6 +1414,11 @@ export class WebshopOrdersRepository {
         dueDate: true,
         emailStatus: true,
         grossAmount: true,
+        mailDeliveries: {
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: 1,
+          select: { outcome: true },
+        },
       },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
@@ -1425,6 +1431,7 @@ export class WebshopOrdersRepository {
           number: row.invoiceNumber,
           dueDate: row.dueDate,
           emailStatus: row.emailStatus,
+          lastOutcome: row.mailDeliveries?.[0]?.outcome ?? null,
           grossAmount: row.grossAmount,
         });
     return result;

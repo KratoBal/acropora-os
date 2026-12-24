@@ -11,6 +11,8 @@ import {
 import {
   billingEmailDelivery,
   billingEmailModeFor,
+  BILLING_MAIL_NOT_SENT,
+  BILLING_MAIL_OUTCOME_UNKNOWN,
   billingIssueConfirm,
   getDocumentCapabilities,
   hasAnyPermission,
@@ -30,7 +32,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { UnsavedChangesGuard } from "@/components/common/unsaved-changes-guard";
 import { useMailImages } from "@/components/settings/mail-image-picker";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
-import { refusedByServer } from "@/lib/api/lost-answer";
+import { ApiError } from "@/lib/api/client";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
 import {
   BillingDocumentEmailDrawer,
@@ -115,6 +117,21 @@ function today(): string {
   const now = new Date();
   const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
   return local.toISOString().slice(0, 10);
+}
+
+/**
+ * DID THE LETTER GO, after the send failed? The status alone does not say (the server answers 502 and 503 both for "did not go" and,
+ * 503, for "no answer"), so its code decides. A 4xx is refused before anything is sent. Everything else is a lost answer.
+ */
+function letterDoubt(cause: unknown): { unknown?: "answer-lost" | "server" } {
+  if (cause instanceof ApiError) {
+    if (cause.code === BILLING_MAIL_OUTCOME_UNKNOWN)
+      return { unknown: "server" };
+    if (cause.code === BILLING_MAIL_NOT_SENT) return {};
+    if (cause.status >= 400 && cause.status < 500 && cause.status !== 408)
+      return {};
+  }
+  return { unknown: "answer-lost" };
 }
 
 /**
@@ -787,7 +804,7 @@ export function BillingDocumentEditor({
       return {
         ok: false,
         error: cause instanceof Error ? cause.message : "A levél nem ment ki.",
-        ...(posted && !refusedByServer(cause) ? { unknown: true } : {}),
+        ...(posted ? letterDoubt(cause) : {}),
       };
     }
   };
@@ -1042,14 +1059,20 @@ export function BillingDocumentEditor({
         <Alert
           variant="danger"
           title="A bizonylat kiállítva, de nem tudni, kiment-e a levél"
-          description={`${sent.error} A kiállítás ettől érvényes. Mielőtt újra küldöd, a bizonylat lapján nézd meg, hogy elküldöttként áll-e.`}
+          description={
+            sent.unknown === "server"
+              ? `${sent.error} A kiállítás ettől érvényes.`
+              : `${sent.error} A kiállítás ettől érvényes. Mielőtt újra küldöd, a bizonylat lapján nézd meg, hogy elküldöttként áll-e.`
+          }
           action={
-            <Link
-              href={`${BILLING_LIST_PATH}/${state.id}`}
-              className="text-sm font-semibold text-pilot-aqua-700 underline"
-            >
-              Megnézem a bizonylat lapján
-            </Link>
+            sent.unknown === "server" ? undefined : (
+              <Link
+                href={`${BILLING_LIST_PATH}/${state.id}`}
+                className="text-sm font-semibold text-pilot-aqua-700 underline"
+              >
+                Megnézem a bizonylat lapján
+              </Link>
+            )
           }
         />
       ) : null}

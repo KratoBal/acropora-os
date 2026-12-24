@@ -1394,6 +1394,51 @@ describe("BillingDocumentEditor", () => {
       AZ ELVESZETT VÁLASZ NEM SIKERTELEN KÜLDÉS (card b0090b95): the letter may have gone out. WHAT TURNS RED: a screen that says the
       letter did not go when nobody knows, so the person sends a second one from the document page.
     */
+    /*
+      THE SERVER'S OWN ANSWERS: the status alone does not tell (503 is both "switched off" and "no answer from the mail service"), the
+      code does. WHAT TURNS RED: a letter that surely did not go shown as unknown, or an unanswered one sent to the document page, which
+      shows it as failed with a retry button.
+    */
+    it.each([
+      ["the mail service refused it", 502],
+      ["sending is switched off", 503],
+    ])("the server says the letter did not go (%s)", async (_name, status) => {
+      api.email.mockRejectedValue(
+        new ApiError(
+          "A levél kiküldése nem sikerült.",
+          status,
+          "MAIL_NOT_SENT",
+        ),
+      );
+      await readyEInvoice();
+      await confirmIssueAndSend();
+      await screen.findByText("A bizonylat kiállítva, de a levél nem ment ki");
+      expect(
+        screen.queryByText(
+          "A bizonylat kiállítva, de nem tudni, kiment-e a levél",
+        ),
+      ).not.toBeInTheDocument();
+    });
+
+    it("the server says it does not know: its sentence, and no advice to look at the document page", async () => {
+      api.email.mockRejectedValue(
+        new ApiError(
+          "Előbb nézd meg a címzettnél, hogy megkapta-e.",
+          503,
+          "MAIL_OUTCOME_UNKNOWN",
+        ),
+      );
+      await readyEInvoice();
+      await confirmIssueAndSend();
+      const warning = await screen.findByText(
+        "A bizonylat kiállítva, de nem tudni, kiment-e a levél",
+      );
+      const box = warning.closest("[role=alert]") as HTMLElement;
+      expect(box).toHaveTextContent("Előbb nézd meg a címzettnél");
+      expect(box).not.toHaveTextContent("a bizonylat lapján");
+      expect(within(box).queryByRole("link")).not.toBeInTheDocument();
+    });
+
     it.each([
       ["a broken connection", 0],
       ["a proxy in the way of the answer", 502],
@@ -1427,7 +1472,7 @@ describe("BillingDocumentEditor", () => {
 
     it("issued but the letter failed: says both, and points to the details for the retry", async () => {
       api.email.mockRejectedValue(
-        new ApiError("A levélküldés ki van kapcsolva.", 409),
+        new ApiError("A levélküldés ki van kapcsolva.", 503, "MAIL_NOT_SENT"),
       );
       await readyEInvoice();
       await confirmIssueAndSend();
@@ -1514,13 +1559,23 @@ describe("BillingDocumentEditor", () => {
 
     it.each([
       ["refused", 409, "A bizonylat kiállítva, de a levél nem ment ki"],
+      // the code, not the status, carries it over the navigation
+      [
+        "unanswered",
+        503,
+        "A bizonylat kiállítva, de nem tudni, kiment-e a levél",
+      ],
       ["lost", 0, "A bizonylat kiállítva, de nem tudni, kiment-e a levél"],
     ])(
       "a new invoice navigates after issuing: the new editor still shows that the letter's answer was %s",
       async (_name, status, title) => {
         window.sessionStorage.clear();
         api.email.mockRejectedValue(
-          new ApiError("A levélküldés ki van kapcsolva.", status),
+          new ApiError(
+            "A levélküldés ki van kapcsolva.",
+            status,
+            status === 503 ? "MAIL_OUTCOME_UNKNOWN" : undefined,
+          ),
         );
         const adopt = remountOnReplace();
         api.issue.mockImplementation(async (_token, id) => ({

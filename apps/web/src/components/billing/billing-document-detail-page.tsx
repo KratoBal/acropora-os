@@ -19,6 +19,7 @@ import {
   billingEmailDelivery,
   getDocumentCapabilities,
   billingEmailModeFor,
+  billingEmailUnanswered,
   hasAnyPermission,
   hasPermission,
   INVOICE_FORMAT_LABELS,
@@ -236,6 +237,10 @@ export function BillingDocumentDetailPage({
         detail.customer?.email ??
         "",
     );
+  const unanswered = billingEmailUnanswered(
+    detail.delivery?.status ?? detail.emailStatus,
+    detail.delivery?.lastAttempt?.outcome,
+  );
   const title = detail.documentNumber ?? "Piszkozat";
   // végszámlán a fizetendő (a tételek és az előleg levonása együtt, 2026-12-16): ezt kéri a számla, ez megy a levélbe is
   const deduction = detail.advanceDeduction ?? null;
@@ -352,6 +357,7 @@ export function BillingDocumentDetailPage({
             <BillingDocumentStatus
               status={detail.status}
               emailStatus={detail.delivery?.status ?? detail.emailStatus}
+              emailUnanswered={unanswered}
             />
             <PaperOriginalPill marked={detail.paperOriginal ?? false} />
           </>
@@ -846,11 +852,13 @@ export function BillingDocumentDetailPage({
                     "—"}
                 </PilotDataItem>
                 <PilotDataItem label="Státusz">
-                  {(detail.delivery?.status ?? detail.emailStatus)
-                    ? BILLING_EMAIL_STATUS_LABELS[
-                        (detail.delivery?.status ?? detail.emailStatus)!
-                      ]
-                    : "—"}
+                  {unanswered
+                    ? "Nem tudni, kiment-e"
+                    : (detail.delivery?.status ?? detail.emailStatus)
+                      ? BILLING_EMAIL_STATUS_LABELS[
+                          (detail.delivery?.status ?? detail.emailStatus)!
+                        ]
+                      : "—"}
                 </PilotDataItem>
                 <PilotDataItem label="Küldve">
                   {detail.delivery?.lastAttempt?.at
@@ -865,8 +873,18 @@ export function BillingDocumentDetailPage({
                   role="alert"
                   className="mt-3 rounded-lg bg-pilot-red-50 px-4 py-3 text-xs text-pilot-red-700"
                 >
-                  <p className="font-semibold">A levél nem ment ki</p>
+                  <p className="font-semibold">
+                    {unanswered
+                      ? "Nem tudni, kiment-e a levél"
+                      : "A levél nem ment ki"}
+                  </p>
                   <p className="mt-1">{detail.delivery.lastAttempt.error}</p>
+                  {unanswered ? (
+                    <p className="mt-1">
+                      Mielőtt újra küldöd, kérdezd meg a címzettet, hogy
+                      megkapta-e.
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
               <p className="mt-3 rounded-lg bg-pilot-aqua-50 px-4 py-3 text-xs text-pilot-aqua-700">

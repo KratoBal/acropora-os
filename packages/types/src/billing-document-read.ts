@@ -579,3 +579,15 @@ export function billingEmailModeFor(
       return null;
   }
 }
+
+/** The `code` of a failed send's answer: the status alone does not say whether the letter went out. */
+export const BILLING_MAIL_NOT_SENT = "MAIL_NOT_SENT";
+export const BILLING_MAIL_OUTCOME_UNKNOWN = "MAIL_OUTCOME_UNKNOWN";
+
+/** The last send got no answer: FAILED is what is stored, but the letter may have arrived. */
+export function billingEmailUnanswered(
+  emailStatus: string | null,
+  lastOutcome: string | null | undefined,
+): boolean {
+  return emailStatus === "FAILED" && lastOutcome === "INDETERMINATE";
+}
