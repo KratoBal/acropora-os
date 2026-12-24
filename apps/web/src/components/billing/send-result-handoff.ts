@@ -6,7 +6,9 @@
  * olvasható, és csak a következő felépülő szerkesztő veszi fel.
  */
 export type EditorSendResult =
-  { ok: true; to: string } | { ok: false; error: string };
+  | { ok: true; to: string }
+  /** `unknown`: the answer to the send was lost, so the letter may have gone out (card b0090b95). */
+  | { ok: false; error: string; unknown?: true };
 
 const STORAGE_PREFIX = "billing-send-result.";
 
@@ -46,7 +48,9 @@ export function takeSendResultHandoff(
     if (record.ok === true && typeof record.to === "string")
       return { ok: true, to: record.to };
     if (record.ok === false && typeof record.error === "string")
-      return { ok: false, error: record.error };
+      return record.unknown === true
+        ? { ok: false, error: record.error, unknown: true }
+        : { ok: false, error: record.error };
     return null;
   } catch {
     return null;
