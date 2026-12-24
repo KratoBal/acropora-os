@@ -78,6 +78,7 @@ export class IcpReportRepository {
     const reportData = {
       aquariumId,
       kind: report.organic ? ("ORGANIC" as const) : ("INORGANIC" as const),
+      unmeasuredRows: report.organic?.notMeasured ?? null,
       sampleNumber: report.sampleNumber,
       sampledAt: new Date(`${report.sampledAt}T00:00:00.000Z`),
       sourceFileHash: createHash("sha256").update(input.bytes).digest("hex"),

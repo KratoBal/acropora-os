@@ -435,4 +435,70 @@ describe("Az ICP menü az adatbázison", { skip: gate.mode === "skip" }, () => {
       Math.max(1, Math.ceil(all.pagination.totalItems / 10)),
     );
   });
+
+  it("an organic report comes with its rows and screening, and each of the two sorts of one sampling names the other", async () => {
+    const aquariumId = await aquarium("szerves");
+    await read(aquariumId, report("91001", "S-91001", "2026-09-01"));
+    await read(aquariumId, {
+      ...report("91002", "S-91002", "2026-09-01"),
+      results: [],
+      organic: {
+        rows: [
+          {
+            groupCode: "AMINO_ACIDS",
+            name: "Invented acid",
+            value: null,
+            notDetected: true,
+            unit: "µg/l",
+            ideal: "0.70",
+            idealNotDetected: false,
+            labRating: "RED",
+          },
+        ],
+        notMeasured: 2,
+        screening: [
+          { name: "Invented substance", category: null, signal: "1643108" },
+        ],
+      },
+    });
+    // the same sampling day in another aquarium is not a companion, and neither is a later report of another day
+    await read(otherId, report("91003", "S-91003", "2026-09-01"));
+    await read(aquariumId, report("91004", "S-91004", "2026-09-02"));
+
+    const listed = await service.list(query({ aquariumId }), user);
+    const idOf = (number: string) =>
+      listed.items.find((i) => i.reportNumber === number)!.reportId!;
+    assert.deepEqual(listed.items.map((i) => [i.reportNumber, i.kind]).sort(), [
+      ["91001", "INORGANIC"],
+      ["91002", "ORGANIC"],
+      ["91004", "INORGANIC"],
+    ]);
+
+    const organic = await service.detail(idOf("91002"), user);
+    assert.deepEqual(
+      [organic.kind, organic.results, organic.companionReportId],
+      ["ORGANIC", [], idOf("91001")],
+    );
+    assert.deepEqual(organic.organicResults, [
+      {
+        groupCode: "AMINO_ACIDS",
+        name: "Invented acid",
+        value: null,
+        notDetected: true,
+        unit: "µg/l",
+        ideal: 0.7,
+        idealNotDetected: false,
+        labRating: "RED",
+      },
+    ]);
+    assert.equal(organic.unmeasuredRows, 2);
+    assert.deepEqual(organic.screeningHits, [
+      { name: "Invented substance", category: null, signal: 1643108 },
+    ]);
+    const inorganic = await service.detail(idOf("91001"), user);
+    assert.deepEqual(
+      [inorganic.kind, inorganic.companionReportId, inorganic.organicResults],
+      ["INORGANIC", idOf("91002"), []],
+    );
+  });
 });

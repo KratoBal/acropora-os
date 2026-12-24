@@ -37,6 +37,8 @@ import {
   icpNumber,
   laboratoryName,
 } from "./icp-labels";
+import { IcpOrganicReport } from "./icp-organic-report";
+import { IcpReportTabs } from "./icp-report-tabs";
 
 const RATING_BADGE = {
   GREEN: "success",
@@ -119,6 +121,11 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
       </div>
     );
 
+  if (report.kind === "ORGANIC")
+    return (
+      <IcpOrganicReport report={report} data={<ReportData report={report} />} />
+    );
+
   const tank = ranked(report.results.filter((r) => r.sampleKind === "TANK"));
   const osmosis = ranked(
     report.results.filter((r) => r.sampleKind === "RO_WATER"),
@@ -171,34 +178,9 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
           </>
         }
       />
+      <IcpReportTabs report={report} />
 
-      <PilotSection title="A jelentés adatai">
-        <PilotDataGrid columns={2}>
-          <PilotDataItem label="Akvárium">
-            <Link
-              href={`/akvariumok/${encodeURIComponent(report.aquariumId)}`}
-              className="hover:underline"
-            >
-              {report.aquariumName}
-            </Link>
-          </PilotDataItem>
-          <PilotDataItem label="Labor">
-            {laboratoryName(report.laboratoryCode)}
-          </PilotDataItem>
-          <PilotDataItem label="Elemzésszám">
-            {report.reportNumber}
-          </PilotDataItem>
-          <PilotDataItem label="Mintaszám">
-            {report.sampleNumber ?? "–"}
-          </PilotDataItem>
-          <PilotDataItem label="Mintavétel napja">
-            {icpDay(report.sampledAt)}
-          </PilotDataItem>
-          <PilotDataItem label="Forrásfájl">
-            {report.documentName ?? "–"}
-          </PilotDataItem>
-        </PilotDataGrid>
-      </PilotSection>
+      <ReportData report={report} />
 
       <PilotSection title="Medence">
         {icpReportNote(report.laboratoryCode) ? (
@@ -215,6 +197,36 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
         </PilotSection>
       ) : null}
     </PilotThemeRoot>
+  );
+}
+
+function ReportData({ report }: { report: IcpReportDetail }) {
+  return (
+    <PilotSection title="A jelentés adatai">
+      <PilotDataGrid columns={2}>
+        <PilotDataItem label="Akvárium">
+          <Link
+            href={`/akvariumok/${encodeURIComponent(report.aquariumId)}`}
+            className="hover:underline"
+          >
+            {report.aquariumName}
+          </Link>
+        </PilotDataItem>
+        <PilotDataItem label="Labor">
+          {laboratoryName(report.laboratoryCode)}
+        </PilotDataItem>
+        <PilotDataItem label="Elemzésszám">{report.reportNumber}</PilotDataItem>
+        <PilotDataItem label="Mintaszám">
+          {report.sampleNumber ?? "–"}
+        </PilotDataItem>
+        <PilotDataItem label="Mintavétel napja">
+          {icpDay(report.sampledAt)}
+        </PilotDataItem>
+        <PilotDataItem label="Forrásfájl">
+          {report.documentName ?? "–"}
+        </PilotDataItem>
+      </PilotDataGrid>
+    </PilotSection>
   );
 }
 

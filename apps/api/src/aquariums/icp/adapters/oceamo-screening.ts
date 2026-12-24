@@ -1,3 +1,4 @@
+import { ICP_SCREENING_CATEGORY_LABELS } from "@acropora/types";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 import { PDFJS_VERBOSITY_ERRORS_ONLY } from "../../../documents/pdf/pdfjs-verbosity.js";
@@ -25,15 +26,7 @@ export interface DrawnText {
 }
 
 /** The laboratory's categories: a wrapped one is put together against this list; another one is kept as its lines say. */
-const CATEGORIES = [
-  "Steroids/Vitamins/Hormones",
-  "Endogenous Metabolites",
-  "Natural Products/Medicines",
-  "Excipients/Additives/Colorants",
-  "Therapeutics/Prescription Drugs",
-  "Pesticides/Herbicides",
-  "Industrial Chemicals",
-];
+const CATEGORIES = Object.keys(ICP_SCREENING_CATEGORY_LABELS);
 
 /** Below this height is the page's footer. */
 const FOOTER_Y = 60;

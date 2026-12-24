@@ -117,7 +117,10 @@ function rowOf(
   };
 }
 
-function rowsOf(lines: readonly string[]): IcpParsedOrganicRow[] {
+function rowsOf(lines: readonly string[]): {
+  rows: IcpParsedOrganicRow[];
+  notMeasured: number;
+} {
   const trimmed = lines.map((l) => l.trim()).filter((l) => l !== "");
   const first = trimmed.findIndex((l) => HEADER.test(l)) - 1;
   if (first < 0) throw new IcpReadError("TOO_FEW_ROWS");
@@ -126,6 +129,9 @@ function rowsOf(lines: readonly string[]): IcpParsedOrganicRow[] {
   const seen = new Set<string>();
   let group: IcpOrganicGroup | null = null;
   let ended = false;
+  let notMeasured = 0;
+  // the row just read was not measured: a second line of its name belongs to no row we keep
+  let unmeasuredName = false;
   for (let i = 0; i < body.length; i++) {
     const line = body[i]!;
     if (END.test(line)) {
@@ -141,20 +147,24 @@ function rowsOf(lines: readonly string[]): IcpParsedOrganicRow[] {
     // the second line of a wrapped name: "(DMSP)"
     const last = rows.at(-1);
     if (last && /^\([^|]+\)$/.test(line)) {
-      last.name = `${last.name} ${line}`;
+      if (!unmeasuredName) last.name = `${last.name} ${line}`;
       continue;
     }
     const cells = cellsOf(line);
     const at = organicValueAt(cells);
     if (at < 0 || !group) throw new IcpReadError("AMBIGUOUS_ROWS", cells[0]);
     const row = rowOf(cells, at, group);
-    if (!row) continue;
+    unmeasuredName = !row;
+    if (!row) {
+      notMeasured++;
+      continue;
+    }
     if (seen.has(row.name)) throw new IcpReadError("AMBIGUOUS_ROWS", row.name);
     seen.add(row.name);
     rows.push(row);
   }
   if (!ended || rows.length < MIN_ROWS) throw new IcpReadError("TOO_FEW_ROWS");
-  return rows;
+  return { rows, notMeasured };
 }
 
 export const oceamoOrganicIcpAdapter: IcpLabAdapter = {
@@ -182,7 +192,7 @@ export const oceamoOrganicIcpAdapter: IcpLabAdapter = {
       sampledAt: oceamoDay(lines, /^Date of Sampling:/i),
       arrivedAt: oceamoDay(lines, /^Date of Analysis:/i),
       results: [],
-      organic: { rows: rowsOf(lines) },
+      organic: rowsOf(lines),
     };
   },
 

@@ -3,6 +3,7 @@ import { Prisma, prisma } from "@acropora/database";
 import {
   icpRangePosition,
   type AuthenticatedUser,
+  type IcpOrganicGroup,
   type IcpReadFailure,
   type IcpReportDetail,
   type IcpReportListItem,
@@ -108,6 +109,7 @@ export class IcpReportsService {
               reportNumber: true,
               sampleNumber: true,
               sampledAt: true,
+              kind: true,
             },
           },
         },
@@ -130,6 +132,7 @@ export class IcpReportsService {
         reportNumber: row.report?.reportNumber ?? null,
         sampleNumber: row.report?.sampleNumber ?? null,
         sampledAt: day(row.report?.sampledAt ?? null),
+        kind: row.report?.kind ?? null,
       };
     });
     await this.logSharedReads(
@@ -162,6 +165,8 @@ export class IcpReportsService {
         reportNumber: true,
         sampleNumber: true,
         sampledAt: true,
+        kind: true,
+        unmeasuredRows: true,
         document: { select: { id: true, fileName: true } },
         results: {
           orderBy: [{ sampleKind: "asc" }, { elementCode: "asc" }],
@@ -176,6 +181,23 @@ export class IcpReportsService {
             maximum: true,
             labRating: true,
           },
+        },
+        organicResults: {
+          orderBy: { name: "asc" },
+          select: {
+            groupCode: true,
+            name: true,
+            value: true,
+            notDetected: true,
+            unit: true,
+            ideal: true,
+            idealNotDetected: true,
+            labRating: true,
+          },
+        },
+        screeningHits: {
+          orderBy: { name: "asc" },
+          select: { name: true, category: true, signal: true },
         },
       },
     });
@@ -196,6 +218,18 @@ export class IcpReportsService {
       throw new NotFoundException("Az ICP-jelentés nem található.");
     if (aquarium.sharedWithShopAt)
       await this.logSharedReads(user, [aquarium.id], "ICP jelentés");
+    // the same aquarium's other sort of report from the same sampling: readable for whoever reads this one
+    const companion = report.sampledAt
+      ? await prisma.icpReport.findFirst({
+          where: {
+            aquariumId: aquarium.id,
+            sampledAt: report.sampledAt,
+            kind: report.kind === "ORGANIC" ? "INORGANIC" : "ORGANIC",
+          },
+          orderBy: { createdAt: "desc" },
+          select: { id: true },
+        })
+      : null;
     return {
       id: report.id,
       aquariumId: aquarium.id,
@@ -208,6 +242,25 @@ export class IcpReportsService {
       sampledAt: day(report.sampledAt),
       documentId: report.document?.id ?? null,
       documentName: report.document?.fileName ?? null,
+      kind: report.kind,
+      companionReportId: companion?.id ?? null,
+      unmeasuredRows: report.unmeasuredRows,
+      organicResults: report.organicResults.map((r) => ({
+        // written by the reader from the same closed list
+        groupCode: r.groupCode as IcpOrganicGroup,
+        name: r.name,
+        value: num(r.value),
+        notDetected: r.notDetected,
+        unit: r.unit,
+        ideal: num(r.ideal),
+        idealNotDetected: r.idealNotDetected,
+        labRating: r.labRating,
+      })),
+      screeningHits: report.screeningHits.map((hit) => ({
+        name: hit.name,
+        category: hit.category,
+        signal: Number(hit.signal),
+      })),
       results: report.results.map((r) => {
         const value = num(r.value);
         const minimum = num(r.minimum);

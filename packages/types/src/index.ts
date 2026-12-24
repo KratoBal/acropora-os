@@ -24,8 +24,21 @@ export type {
   OwnedDocumentOwnerType,
   OwnedDocumentSummary,
 } from "./owned-document.js";
-export { ICP_ORGANIC_GROUPS } from "./icp-organic.js";
-export type { IcpOrganicGroup } from "./icp-organic.js";
+export {
+  ICP_ORGANIC_GROUPS,
+  ICP_ORGANIC_GROUP_LABELS,
+  ICP_SCREENING_CATEGORY_LABELS,
+  icpOrganicDirection,
+  icpOrganicName,
+  icpOrganicSections,
+} from "./icp-organic.js";
+export type {
+  IcpOrganicGroup,
+  IcpOrganicResultRow,
+  IcpOrganicSections,
+  IcpReportKind,
+  IcpScreeningHitRow,
+} from "./icp-organic.js";
 export {
   ICP_LABORATORY_NAMES,
   ICP_LAB_RATINGS,
