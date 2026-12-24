@@ -39,7 +39,7 @@ export interface IcpReportListResponse {
 }
 
 /** Where a value stands against the laboratory's own limits; null where no verdict is given (see `icpRangePosition`). */
-export type IcpRangePosition = "BELOW" | "WITHIN" | "ABOVE";
+export type IcpRangePosition = "BELOW" | "WITHIN" | "ABOVE" | "DETECTED";
 
 export interface IcpReportResultRow {
   sampleKind: "TANK" | "RO_WATER";
@@ -52,6 +52,8 @@ export interface IcpReportResultRow {
   target: number | null;
   maximum: number | null;
   position: IcpRangePosition | null;
+  /** the laboratory's own colour mark beside the row; null where the report has none or it cannot be tied to the row */
+  labRating: IcpLabRating | null;
 }
 
 export interface IcpReportDetail {
@@ -80,14 +82,17 @@ const ICP_POLLUTANTS: ReadonlySet<string> = new Set(
  * a limit to judge against (the reverse-osmosis rows carry none). The target is information, not a limit. A NOT DETECTED value
  * (`value: null`) is BELOW where the laboratory asks for a lower limit above zero: less than the laboratory can see is less than it
  * asks for. Without such a limit it gets no mark, and a POLLUTANT never does, whatever lower number the laboratory prints beside it:
- * not detected is good news there, and "low" would suggest dosing it (lanthanum is a phosphate binder). THE ONE RULE for the screen
- * and the PDF.
+ * not detected is good news there, and "low" would suggest dosing it (lanthanum is a phosphate binder).
+ *
+ * A POLLUTANT WHOSE TARGET IS ZERO, with no limit, that was found (above zero) is DETECTED: a neutral mark. It is not a deviation
+ * ("high" would raise an alarm on every trace), but it must not look like nothing either. THE ONE RULE for the screen and the PDF.
  */
 export function icpRangePosition(row: {
   elementCode: string;
   value: number | null;
   minimum: number | null;
   maximum: number | null;
+  target: number | null;
 }): IcpRangePosition | null {
   if (row.value === null)
     return row.minimum !== null &&
@@ -95,8 +100,144 @@ export function icpRangePosition(row: {
       !ICP_POLLUTANTS.has(row.elementCode)
       ? "BELOW"
       : null;
-  if (row.minimum === null && row.maximum === null) return null;
+  if (row.minimum === null && row.maximum === null)
+    return row.target === 0 &&
+      row.value > 0 &&
+      ICP_POLLUTANTS.has(row.elementCode)
+      ? "DETECTED"
+      : null;
   if (row.minimum !== null && row.value < row.minimum) return "BELOW";
   if (row.maximum !== null && row.value > row.maximum) return "ABOVE";
   return "WITHIN";
+}
+
+/** The order of the rows: what is outside the limits first, then the detected pollutants, then the rest. */
+export function icpPositionRank(position: IcpRangePosition | null): number {
+  if (position === "BELOW" || position === "ABOVE") return 0;
+  return position === "DETECTED" ? 1 : 2;
+}
+
+/** What a report of this laboratory leaves out, said on every surface that lists its rows; null where nothing is left out. */
+export function icpReportNote(laboratoryCode: string): string | null {
+  return laboratoryCode === "MODERNREEF"
+    ? "A jelentés „u.” jelű sorai nincsenek átvéve: a Modern Reef nem írja le, hogy ez nem mért vagy nem kimutatható értéket jelent."
+    : null;
+}
+
+/**
+ * THE LABORATORY'S OWN COLOUR MARK (card d9f9761f), a closed list. It is kept APART from `position`: neither is worked out from the
+ * other (Oceamo marks a value outside its own range as fine).
+ */
+export const ICP_LAB_RATINGS = ["GREEN", "YELLOW", "RED"] as const;
+export type IcpLabRating = (typeof ICP_LAB_RATINGS)[number];
+
+/** The laboratories by their code in the database (`IcpReport.laboratoryCode`); an unknown code is shown as it is. */
+export const ICP_LABORATORY_NAMES: Readonly<Record<string, string>> = {
+  FAUNAMARIN: "Fauna Marin",
+  OCEAMO: "Oceamo",
+  MODERNREEF: "Modern Reef",
+};
+export const icpLaboratoryName = (code: string): string =>
+  ICP_LABORATORY_NAMES[code] ?? code;
+
+/** The Hungarian names of the elements a report may carry, by symbol (or by the code of a row that is no element). */
+const ELEMENT_NAMES: Readonly<Record<string, string>> = {
+  Ag: "ezüst",
+  Al: "alumínium",
+  As: "arzén",
+  Au: "arany",
+  B: "bór",
+  Ba: "bárium",
+  Be: "berillium",
+  Bi: "bizmut",
+  Br: "bróm",
+  Ca: "kalcium",
+  Cd: "kadmium",
+  Ce: "cérium",
+  Cl: "klór",
+  Co: "kobalt",
+  Cr: "króm",
+  Cs: "cézium",
+  Cu: "réz",
+  Dy: "diszprózium",
+  Er: "erbium",
+  Eu: "európium",
+  F: "fluor",
+  Fe: "vas",
+  Ga: "gallium",
+  Gd: "gadolínium",
+  Ge: "germánium",
+  Hf: "hafnium",
+  Hg: "higany",
+  Ho: "holmium",
+  I: "jód",
+  In: "indium",
+  K: "kálium",
+  La: "lantán",
+  Li: "lítium",
+  Lu: "lutécium",
+  Mg: "magnézium",
+  Mn: "mangán",
+  Mo: "molibdén",
+  Na: "nátrium",
+  Nb: "nióbium",
+  Nd: "neodímium",
+  Ni: "nikkel",
+  P: "foszfor",
+  Pb: "ólom",
+  Pr: "prazeodímium",
+  Pt: "platina",
+  Rb: "rubídium",
+  Re: "rénium",
+  Rh: "ródium",
+  Ru: "ruténium",
+  S: "kén",
+  Sb: "antimon",
+  Sc: "szkandium",
+  Se: "szelén",
+  Si: "szilícium",
+  Sm: "szamárium",
+  Sn: "ón",
+  Sr: "stroncium",
+  Ta: "tantál",
+  Tb: "terbium",
+  Te: "tellúr",
+  Th: "tórium",
+  Ti: "titán",
+  Tl: "tallium",
+  Tm: "túlium",
+  U: "urán",
+  V: "vanádium",
+  W: "volfrám",
+  Y: "ittrium",
+  Yb: "itterbium",
+  Zn: "cink",
+  Zr: "cirkónium",
+  CO2: "szén-dioxid",
+  KH: "karbonátkeménység",
+  NO2: "nitrit",
+  NO3: "nitrát",
+  PO4_ORTHO: "ortofoszfát",
+  PO4_TOTAL: "összes foszfát",
+  SIO2: "szilikát",
+  SO4: "szulfát",
+};
+
+/** Rows that are not an element or a compound: the name stands alone. */
+const NAMED_ROWS: Readonly<Record<string, string>> = {
+  CONDUCTIVITY: "Vezetőképesség",
+  PAR_LOSS: "PAR-veszteség",
+  PH: "pH",
+  SALINITY: "Sótartalom",
+  SG: "Fajsúly",
+  TURBIDITY: "Zavarosság",
+};
+
+/** "Al, alumínium"; a row that is no element by its name alone; an unknown code as it is. */
+export function icpElementLabel(code: string): string {
+  const named = NAMED_ROWS[code];
+  if (named) return named;
+  const name = ELEMENT_NAMES[code];
+  const symbol = code.replace(/_(ORTHO|TOTAL)$/, "");
+  return name ? `${symbol === "SIO2" ? "SiO2" : symbol}, ${name}` : code;
 }

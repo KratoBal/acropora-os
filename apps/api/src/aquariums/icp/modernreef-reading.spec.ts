@@ -35,6 +35,24 @@ const numbers = (code: string) => {
   kimarad; egy tizedesvesszős szám átmegy.
 */
 describe("readIcpLines on a Modern Reef report", () => {
+  it("asks again for a day more than a year before the result: a slip in the year", () => {
+    for (const day of ["1999-01-01", "0026-01-01", "2025-11-08"])
+      assert.equal(
+        failure(MODERNREEF_ICP_LINES, day),
+        "SAMPLING_DATE_NEEDED",
+        day,
+      );
+    assert.equal(failure(MODERNREEF_ICP_LINES, "2025-11-09"), "OK");
+  });
+
+  it("stops on a row after the end of the report instead of dropping it", () => {
+    const after = (...lines: string[]) =>
+      failure([...MODERNREEF_ICP_LINES, "Powered by", ...lines]);
+    assert.equal(after("3.1 μg/l | 0 μg/l", "Sn | Tin"), "AMBIGUOUS_ROWS");
+    assert.equal(after("POLLUTANTS GROUP"), "AMBIGUOUS_ROWS");
+    assert.equal(after("Invented footer"), "OK");
+  });
+
   it("is the sample's barcode, has no sample number, and takes the sampling day from the person who uploads", () => {
     const r = report();
     assert.deepEqual(

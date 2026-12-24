@@ -42,7 +42,7 @@ export const ICP_READ_FAILURE_MESSAGES: Readonly<
   DATE_UNREADABLE:
     "A mintavétel vagy a beérkezés napja nem olvasható, vagy nem egyezik a sorrenddel.",
   SAMPLING_DATE_NEEDED:
-    "A jelentés nem írja ki a mintavétel napját: add meg (nem lehet későbbi az eredmény dátumánál), és olvasd be újra.",
+    "A jelentés nem írja ki a mintavétel napját: add meg (az eredmény dátumánál nem későbbi és legfeljebb egy évvel korábbi napot), és olvasd be újra.",
   TOO_FEW_ROWS:
     "A jelentésben kevesebb sor vagy hiányzó fő elem van a vártnál.",
   NUMBER_FORMAT: "Egy szám formátuma kétértelmű (ezres elválasztó?).",

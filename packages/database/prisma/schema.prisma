@@ -7579,6 +7579,13 @@ model IcpReport {
   @@index([laboratoryCode, reportedAt])
 }
 
+/// The laboratory's own colour mark beside a result, kept apart from the range.
+enum IcpLabRating {
+  GREEN
+  YELLOW
+  RED
+}
+
 model IcpResult {
   id          String        @id @default(cuid())
   reportId    String
@@ -7593,6 +7600,7 @@ model IcpResult {
   maximum     Decimal?      @db.Decimal(19, 8)
   target      Decimal?      @db.Decimal(19, 8)
   trend       String?
+  labRating   IcpLabRating?
   report      IcpReport     @relation(fields: [reportId], references: [id], onDelete: Cascade)
 
   @@unique([reportId, sampleKind, elementCode])

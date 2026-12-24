@@ -10,7 +10,11 @@
  * shows next to the kept document (`IcpDocumentRead.reasonCode`). THE LIST OF CODES lives in `@acropora/types` (`ICP_READ_FAILURES`): the
  * surface says each one in Hungarian from there.
  */
-import { ICP_READ_FAILURES, type IcpReadFailure } from "@acropora/types";
+import {
+  ICP_READ_FAILURES,
+  type IcpLabRating,
+  type IcpReadFailure,
+} from "@acropora/types";
 
 export { ICP_READ_FAILURES, type IcpReadFailure };
 
@@ -37,6 +41,8 @@ export interface IcpParsedResult {
   minimum: string | null;
   maximum: string | null;
   target: string | null;
+  /** the laboratory's colour mark, where the report's picture could be tied to this row */
+  labRating?: IcpLabRating | null;
 }
 
 export interface IcpParsedReport {
@@ -60,6 +66,11 @@ export interface IcpLabAdapter {
   parse(lines: readonly string[]): IcpParsedReport;
   /** The main elements THIS report's package measures; without it the full set is required. */
   requiredTankElements?(lines: readonly string[]): readonly string[];
+  /**
+   * The colour marks of the rows, read from the PDF's pictures (they are not in the text), keyed `${sampleKind}:${elementCode}`. A row
+   * whose mark is doubtful is absent; a failure here never fails the reading.
+   */
+  readMarks?(bytes: Uint8Array): Promise<ReadonlyMap<string, IcpLabRating>>;
 }
 
 /**

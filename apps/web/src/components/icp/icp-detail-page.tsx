@@ -14,6 +14,9 @@ import {
 } from "@acropora/ui";
 import {
   hasAllPermissions,
+  icpElementLabel,
+  icpPositionRank,
+  icpReportNote,
   PERMISSIONS,
   type IcpReportDetail,
   type IcpReportResultRow,
@@ -26,6 +29,7 @@ import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { icpReportsApi } from "@/lib/api/icp-reports";
 import {
+  ICP_LAB_RATING_LABELS,
   ICP_LIST_PATH,
   ICP_POSITION_LABELS,
   icpDay,
@@ -34,10 +38,23 @@ import {
   laboratoryName,
 } from "./icp-labels";
 
+const RATING_BADGE = {
+  GREEN: "success",
+  YELLOW: "amber",
+  RED: "danger",
+} as const satisfies Record<string, PilotBadgeVariant>;
+
+/** Outside the limits first, then the detected pollutants; within each part the laboratory's order (the list's) stays. */
+const ranked = (rows: IcpReportResultRow[]) =>
+  [...rows].sort(
+    (a, b) => icpPositionRank(a.position) - icpPositionRank(b.position),
+  );
+
 const POSITION_BADGE = {
   BELOW: "danger",
   WITHIN: "success",
   ABOVE: "danger",
+  DETECTED: "grey",
 } as const satisfies Record<string, PilotBadgeVariant>;
 
 /**
@@ -104,13 +121,21 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
       </div>
     );
 
-  const tank = report.results.filter((r) => r.sampleKind === "TANK");
-  const osmosis = report.results.filter((r) => r.sampleKind === "RO_WATER");
+  const tank = ranked(report.results.filter((r) => r.sampleKind === "TANK"));
+  const osmosis = ranked(
+    report.results.filter((r) => r.sampleKind === "RO_WATER"),
+  );
+  // the laboratory's own "something to do", which may differ from the limits
+  const flagged = report.results.filter(
+    (r) => r.labRating === "YELLOW" || r.labRating === "RED",
+  ).length;
   const high = tank.filter((r) => r.position === "ABOVE").length;
   const low = tank.filter((r) => r.position === "BELOW").length;
   const deviations = high + low;
   // "everything is fine" may only be said of rows that were actually judged
-  const judged = tank.some((r) => r.position !== null);
+  const judged = tank.some(
+    (r) => r.position !== null && r.position !== "DETECTED",
+  );
 
   return (
     <PilotThemeRoot theme="light" className="space-y-6">
@@ -138,6 +163,11 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
                       .filter(Boolean)
                       .join(", ")}`
                   : "Minden határral rendelkező elem megfelelő"}
+              </PilotBadge>
+            ) : null}
+            {flagged ? (
+              <PilotBadge variant="amber">
+                A labor {flagged} sornál jelez teendőt
               </PilotBadge>
             ) : null}
           </>
@@ -173,10 +203,9 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
       </PilotSection>
 
       <PilotSection title="Medence">
-        {report.laboratoryCode === "MODERNREEF" ? (
+        {icpReportNote(report.laboratoryCode) ? (
           <p className="mb-3 text-sm text-pilot-grey-400">
-            A jelentés „u.” jelű sorai nincsenek átvéve: a Modern Reef nem írja
-            le, hogy ez nem mért vagy nem kimutatható értéket jelent.
+            {icpReportNote(report.laboratoryCode)}
           </p>
         ) : null}
         <ResultsTable rows={tank} label="Medence elemei" />
@@ -198,13 +227,17 @@ function ResultsTable({
   rows: IcpReportResultRow[];
   label: string;
 }) {
+  // the column stands only where the report carries marks at all
+  const columns = rows.some((row) => row.labRating)
+    ? [...COLUMNS, RATING_COLUMN]
+    : COLUMNS;
   return (
     <div aria-label={label}>
       <PilotDataTable
-        columns={COLUMNS}
+        columns={columns}
         rows={rows}
         rowKey={(row) => `${row.sampleKind}-${row.elementCode}`}
-        rowLabel={(row) => row.elementCode}
+        rowLabel={(row) => icpElementLabel(row.elementCode)}
         minWidth={640}
       />
     </div>
@@ -215,7 +248,9 @@ const COLUMNS: readonly PilotTableColumn<IcpReportResultRow>[] = [
   {
     id: "element",
     header: "Elem",
-    cell: (row) => <span className="font-medium">{row.elementCode}</span>,
+    cell: (row) => (
+      <span className="font-medium">{icpElementLabel(row.elementCode)}</span>
+    ),
   },
   {
     id: "value",
@@ -246,3 +281,16 @@ const COLUMNS: readonly PilotTableColumn<IcpReportResultRow>[] = [
       ),
   },
 ];
+
+const RATING_COLUMN: PilotTableColumn<IcpReportResultRow> = {
+  id: "labRating",
+  header: "Labor jelzése",
+  cell: (row) =>
+    row.labRating ? (
+      <PilotBadge variant={RATING_BADGE[row.labRating]}>
+        {ICP_LAB_RATING_LABELS[row.labRating]}
+      </PilotBadge>
+    ) : (
+      <span className="text-pilot-grey-400">–</span>
+    ),
+};

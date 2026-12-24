@@ -24,8 +24,17 @@ export type {
   OwnedDocumentOwnerType,
   OwnedDocumentSummary,
 } from "./owned-document.js";
-export { icpRangePosition } from "./icp-reports.js";
+export {
+  ICP_LABORATORY_NAMES,
+  ICP_LAB_RATINGS,
+  icpElementLabel,
+  icpLaboratoryName,
+  icpPositionRank,
+  icpRangePosition,
+  icpReportNote,
+} from "./icp-reports.js";
 export type {
+  IcpLabRating,
   IcpRangePosition,
   IcpReportDetail,
   IcpReportListItem,

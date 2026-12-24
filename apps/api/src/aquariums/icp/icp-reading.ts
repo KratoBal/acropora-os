@@ -57,9 +57,20 @@ export function readIcpLines(
   }
 }
 
-/** The given sampling day for a report that prints none; a missing one and one after the report's own day are asked for again. */
+/**
+ * The given sampling day for a report that prints none. Missing, after the report's own day, or more than a year before it (a slip
+ * in the year) is asked for again.
+ */
 function givenDay(given: string | undefined, report: IcpParsedReport): string {
-  if (!given || !DAY.test(given) || given > report.arrivedAt)
+  const year = Number(report.arrivedAt.slice(0, 4)) - 1;
+  // as text: "2027-02-29" compares right although no such day exists
+  const earliest = `${year}${report.arrivedAt.slice(4)}`;
+  if (
+    !given ||
+    !DAY.test(given) ||
+    given > report.arrivedAt ||
+    given < earliest
+  )
     throw new IcpReadError("SAMPLING_DATE_NEEDED");
   return given;
 }

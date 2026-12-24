@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { icpRangePosition } from "./icp-reports.js";
+import {
+  icpPositionRank,
+  icpRangePosition,
+  icpReportNote,
+} from "./icp-reports.js";
+
+/** The rule with no target unless the case is about one. */
+const position = (
+  row: Omit<Parameters<typeof icpRangePosition>[0], "target"> & {
+    target?: number | null;
+  },
+) => icpRangePosition({ target: null, ...row });
 
 /** WHAT TURNS THIS RED: a limit counted as outside (the limit itself is within), a missing limit judged as if it were zero or infinite, a not-detected value given a verdict. */
 describe("icpRangePosition", () => {
@@ -9,30 +20,30 @@ describe("icpRangePosition", () => {
 
   it("marks below, within and above the laboratory's limits, the limits themselves within", () => {
     assert.equal(
-      icpRangePosition({ elementCode: "Ca", value: 9.99, ...range }),
+      position({ elementCode: "Ca", value: 9.99, ...range }),
       "BELOW",
     );
     assert.equal(
-      icpRangePosition({ elementCode: "Ca", value: 10, ...range }),
+      position({ elementCode: "Ca", value: 10, ...range }),
       "WITHIN",
     );
     assert.equal(
-      icpRangePosition({ elementCode: "Ca", value: 15, ...range }),
+      position({ elementCode: "Ca", value: 15, ...range }),
       "WITHIN",
     );
     assert.equal(
-      icpRangePosition({ elementCode: "Ca", value: 20, ...range }),
+      position({ elementCode: "Ca", value: 20, ...range }),
       "WITHIN",
     );
     assert.equal(
-      icpRangePosition({ elementCode: "Ca", value: 20.01, ...range }),
+      position({ elementCode: "Ca", value: 20.01, ...range }),
       "ABOVE",
     );
   });
 
   it("judges against the one limit there is, and gives no verdict without a value or without any limit", () => {
     assert.equal(
-      icpRangePosition({
+      position({
         elementCode: "Ca",
         value: 0,
         minimum: null,
@@ -41,7 +52,7 @@ describe("icpRangePosition", () => {
       "WITHIN",
     );
     assert.equal(
-      icpRangePosition({
+      position({
         elementCode: "Ca",
         value: 2,
         minimum: null,
@@ -50,7 +61,7 @@ describe("icpRangePosition", () => {
       "ABOVE",
     );
     assert.equal(
-      icpRangePosition({
+      position({
         elementCode: "Ca",
         value: 0.5,
         minimum: 1,
@@ -59,7 +70,7 @@ describe("icpRangePosition", () => {
       "BELOW",
     );
     assert.equal(
-      icpRangePosition({
+      position({
         elementCode: "Ca",
         value: 5,
         minimum: null,
@@ -71,13 +82,13 @@ describe("icpRangePosition", () => {
 
   it("a not detected pollutant gets no mark even with a lower limit; not detected iodine is low", () => {
     const limits = { value: null, minimum: 2, maximum: 10 };
-    assert.equal(icpRangePosition({ elementCode: "La", ...limits }), null);
-    assert.equal(icpRangePosition({ elementCode: "I", ...limits }), "BELOW");
+    assert.equal(position({ elementCode: "La", ...limits }), null);
+    assert.equal(position({ elementCode: "I", ...limits }), "BELOW");
     for (const elementCode of ["Bi", "U", "Tl"])
-      assert.equal(icpRangePosition({ elementCode, ...limits }), null);
+      assert.equal(position({ elementCode, ...limits }), null);
     // a MEASURED pollutant is still judged against what the laboratory prints
     assert.equal(
-      icpRangePosition({
+      position({
         elementCode: "La",
         value: 1,
         minimum: 2,
@@ -89,7 +100,7 @@ describe("icpRangePosition", () => {
 
   it("a not detected value is below a lower limit above zero, and gets no mark without one", () => {
     assert.equal(
-      icpRangePosition({
+      position({
         elementCode: "Ca",
         value: null,
         minimum: 1,
@@ -98,7 +109,7 @@ describe("icpRangePosition", () => {
       "BELOW",
     );
     assert.equal(
-      icpRangePosition({
+      position({
         elementCode: "Ca",
         value: null,
         minimum: 0.03,
@@ -112,8 +123,31 @@ describe("icpRangePosition", () => {
       { minimum: 0, maximum: 5 },
     ])
       assert.equal(
-        icpRangePosition({ elementCode: "Ca", value: null, ...limits }),
+        position({ elementCode: "Ca", value: null, ...limits }),
         null,
       );
+  });
+
+  it("a pollutant found where the target is zero is DETECTED: neutral, and only without a limit", () => {
+    const tin = { elementCode: "Sn", minimum: null, maximum: null, target: 0 };
+    assert.equal(position({ ...tin, value: 3.12 }), "DETECTED");
+    assert.equal(position({ ...tin, value: 0 }), null);
+    assert.equal(position({ ...tin, value: null }), null);
+    assert.equal(position({ ...tin, value: 3.12, target: 5 }), null);
+    // with a limit the limit speaks
+    assert.equal(position({ ...tin, value: 3.12, maximum: 2 }), "ABOVE");
+    // no pollutant: a zero target says nothing
+    assert.equal(position({ ...tin, elementCode: "Fe", value: 3.12 }), null);
+  });
+
+  it("orders deviating, then detected, then the rest; names what a Modern Reef report leaves out", () => {
+    assert.deepEqual(
+      (["WITHIN", "DETECTED", null, "ABOVE", "BELOW"] as const).map(
+        icpPositionRank,
+      ),
+      [2, 1, 2, 0, 0],
+    );
+    assert.match(icpReportNote("MODERNREEF")!, /„u\.” jelű sorai/);
+    assert.equal(icpReportNote("OCEAMO"), null);
   });
 });

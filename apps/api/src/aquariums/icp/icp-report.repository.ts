@@ -91,6 +91,7 @@ export class IcpReportRepository {
       minimum: r.minimum,
       maximum: r.maximum,
       target: r.target,
+      labRating: r.labRating ?? null,
     }));
     let reportId: string;
     if (existing) {
