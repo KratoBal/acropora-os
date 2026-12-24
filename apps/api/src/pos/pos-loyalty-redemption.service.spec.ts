@@ -98,7 +98,7 @@ type ShopCall = {
 
 function build(
   options: {
-    balance?: number;
+    balance?: number | (() => Promise<number>);
     adjust?: (call: ShopCall) => Promise<void>;
     redemptionEnabled?: boolean;
     /** `LOYALTY_CARD` in the service's environment; default on (the live default is off). */
@@ -125,7 +125,10 @@ function build(
       calls.push(call);
       return { entryId: `entry-${calls.length}`, balance: 0, created: true };
     },
-    balance: async () => options.balance ?? 3000,
+    balance: async () =>
+      typeof options.balance === "function"
+        ? options.balance()
+        : (options.balance ?? 3000),
   };
   const linker: PosLoyaltyLinker = {
     // the redemption resolves the link with `medusaCustomerFor`; the lookup's `existingFor` is not this service's path
@@ -273,6 +276,31 @@ describe("PosLoyaltyRedemptionService.reserve", () => {
     const again = await service.reserve(request);
     assert.equal(again.id, first.id);
     assert.equal(calls.length, 1, "a debit already in the row is not repeated");
+  });
+
+  it("the same request again while the first one runs: its own debit has emptied the balance, and that is no refusal (5f634220)", async () => {
+    // the first one has debited before the second looks for the key
+    let left = 1000;
+    const later = build({ balance: async () => left });
+    const first = await later.service.reserve(request);
+    left = 0;
+    assert.equal((await later.service.reserve(request)).id, first.id);
+    assert.equal(later.calls.length, 1);
+
+    // or in between: the second found no key yet, and reads the balance after the first one's debit
+    let twin: { id: string } | null = null;
+    let reads = 0;
+    const meanwhile = build({
+      balance: async () => {
+        reads += 1;
+        if (reads > 1) return 1000;
+        twin = await meanwhile.service.reserve(request);
+        return 0;
+      },
+    });
+    const second = await meanwhile.service.reserve(request);
+    assert.equal(second.id, twin!["id"]);
+    assert.equal(meanwhile.calls.length, 1);
   });
 
   it("a closed key (completed or undone) or the same key with other points is 409, never a second debit", async () => {

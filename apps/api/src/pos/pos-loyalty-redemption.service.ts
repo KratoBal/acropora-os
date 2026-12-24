@@ -138,7 +138,12 @@ export class PosLoyaltyRedemptionService {
     }
     try {
       const balance = await this.shop.balance(medusaCustomerId);
-      if (balance < check.points)
+      // the same request sent again while the first one still runs: these very points are gone from the balance already, and a 400 would
+      // tell the till that nothing was recorded (5f634220). Read after the balance, or the first one could take them in between.
+      if (
+        balance < check.points &&
+        !(await this.rows.redemptionByKey(input.key))
+      )
         throw new BadRequestException(
           `A vevő egyenlege ${balance} pont, ennyi nem váltható be.`,
         );

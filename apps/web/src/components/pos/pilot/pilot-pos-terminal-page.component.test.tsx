@@ -1439,6 +1439,85 @@ describe("PilotPosTerminalPage: a vevő-mező és a hűségpont", () => {
     expect(screen.queryByTestId("pos-customer-chosen")).not.toBeInTheDocument();
   });
 
+  it("a fizetés megvárja a vevő keresését: a vevő arra az eladásra kerül, amelyhez beolvasták", async () => {
+    let found: (value: PosCustomerLookup) => void = () => undefined;
+    api.lookupCustomer.mockReturnValueOnce(
+      new Promise((resolve) => {
+        found = resolve;
+      }),
+    );
+    api.createSale.mockResolvedValue(saleResult());
+    await cartWithOneProduct();
+    scan("VEVO-0001");
+    expect(
+      await screen.findByRole("button", { name: "Vevő keresése…" }),
+    ).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /^Fizetés/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Belső felhasználás" }));
+    fireEvent.change(screen.getByRole("textbox", { name: /Miért vették ki/ }), {
+      target: { value: "Bolti minta" },
+    });
+    expect(
+      screen.getByRole("button", { name: "Belső felhasználás rögzítése" }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Kártya" }));
+
+    await act(async () => found(customer));
+    const pay = screen.getByRole("button", { name: /^Fizetés/ });
+    expect(pay).toBeEnabled();
+    fireEvent.click(pay);
+    await waitFor(() =>
+      expect(api.createSale).toHaveBeenCalledWith(
+        "token-OWNER",
+        expect.objectContaining({ customerId: "os-cus-1" }),
+      ),
+    );
+  });
+
+  it("ha a kapcsolat megszakad, a keresés magától feladja, és a fizetés kinyílik", async () => {
+    const real =
+      await vi.importActual<typeof import("@/lib/api/pos")>("@/lib/api/pos");
+    api.lookupCustomer.mockImplementation(real.posApi.lookupCustomer);
+    const clock = new AbortController();
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(clock.signal);
+    // no answer ever comes: only the signal ends it
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) =>
+            init.signal?.addEventListener("abort", () =>
+              reject(init.signal!.reason),
+            ),
+          ),
+      ),
+    );
+    try {
+      await cartWithOneProduct();
+      scan("VEVO-0001");
+      await screen.findByRole("button", { name: "Vevő keresése…" });
+      expect(timeout).toHaveBeenCalledWith(8_000);
+      clock.abort(new DOMException("signal timed out", "TimeoutError"));
+      expect(await screen.findByTestId("pos-customer-error")).toHaveTextContent(
+        "A szerver nem érhető el.",
+      );
+      expect(screen.getByRole("button", { name: /^Fizetés/ })).toBeEnabled();
+    } finally {
+      timeout.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a vevő keresésének hibája után a fizetés vevő nélkül is mehet", async () => {
+    api.lookupCustomer.mockRejectedValue(new Error("Nincs ilyen vevőszám."));
+    await cartWithOneProduct();
+    scan("VEVO-9999");
+    await screen.findByText("Nincs ilyen vevőszám.");
+    expect(screen.getByRole("button", { name: /^Fizetés/ })).toBeEnabled();
+  });
+
   it("vevő nélkül az eladás nem küld customerId-t", async () => {
     api.createSale.mockResolvedValue(saleResult());
     await cartWithOneProduct();
@@ -1888,6 +1967,24 @@ describe("PilotPosTerminalPage: a lost answer", () => {
         expect(screen.queryByText(searchResult.productName)).toBeNull();
       },
     );
+  });
+
+  it("the same item scanned twice: the second one, typed just before the payment, opens the next cart (2bb45fc8)", async () => {
+    const scanned = { ...searchResult, sku: "SCAN-1", exactSku: true };
+    api.searchProducts.mockResolvedValue([scanned]);
+    fetched.mockResolvedValueOnce(answer(201, saleResult()));
+    render(createElement(PilotPosTerminalPage));
+    fireEvent.change(search(), { target: { value: "SCAN-1" } });
+    await screen.findByRole("spinbutton", { name: "Mennyiség (db)" });
+    expect(search()).toHaveValue("");
+    fireEvent.change(search(), { target: { value: "SCAN-1" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Fizetés/ }));
+    await screen.findByText("Eladás rögzítve: POS-0001");
+    expect(
+      await screen.findByRole("spinbutton", { name: "Mennyiség (db)" }),
+    ).toHaveValue(1);
+    expect(search()).toHaveValue("");
+    expect(api.searchProducts).toHaveBeenCalledTimes(2);
   });
 
   it("the message of the sale before is gone while a new one is on its way", async () => {
