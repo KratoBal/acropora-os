@@ -34,6 +34,9 @@ import { renderMeasurementReportPdf } from "./measurement-report-pdf.js";
 import { MeasurementRecommendationService } from "./recommendation/measurement-recommendation.service.js";
 import type { CreateAquariumMeasurementDto } from "./dto/aquarium-measurement.dto.js";
 
+/** A phone clock may run a few minutes ahead of the server; its measurement is still accepted. */
+const FUTURE_TOLERANCE_MS = 5 * 60_000;
+
 @Injectable()
 export class AquariumMeasurementsService {
   private readonly logger = new Logger(AquariumMeasurementsService.name);
@@ -284,13 +287,14 @@ export class AquariumMeasurementsService {
    * A "MÉRÉS IDEJE" MEZŐ MOSTANTÓL SZERKESZTHETŐ (Balázs kérése,
    * 2026-09-25: "elofordulhat, hogy nem akkor mertuk, amikor rogzitjuk"),
    * DE A JÖVŐBE NEM MUTATHAT: az akvárium ma nem tud olyan mérést, amit
-   * még nem végeztek el. Csak akkor ellenőrizzük, ha a hívó egyáltalán
+   * még nem végeztek el. 5 PERC TŰRÉSSEL, mint az üzemeltetési naplónál: a
+   * pár perccel siető telefon mérése különben a sorban végleg elakadna. Csak akkor ellenőrizzük, ha a hívó egyáltalán
    * küldött `measuredAt`-et -- a mező hiányában a repository a mentés
    * pillanatát írja, ami definíció szerint nem lehet jövőbeli.
    */
   private rejectFutureMeasuredAt(measuredAt: string | undefined): void {
     if (!measuredAt) return;
-    if (new Date(measuredAt).getTime() > Date.now())
+    if (new Date(measuredAt).getTime() > Date.now() + FUTURE_TOLERANCE_MS)
       throw new BadRequestException("A mérés ideje nem lehet a jövőben.");
   }
 
