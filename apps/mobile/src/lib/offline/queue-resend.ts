@@ -195,7 +195,7 @@ const JAVITAS_ELUTASITAS: Record<SyncEntityType, string | null> = {
   worksheet:
     "Ezt a felvitelt egyelőre csak az irodából lehet feloldani. Szándékos szűkítés: ma az eszköz-felvitel javítható a telefonon.",
   "worksheet-line":
-    "Ezt a tételt nem a szövege miatt utasította el a szerver, hanem azért, mert a munkalap időközben lezárult, és lezárt lapra tétel nem vehető fel. Átírni tehát nincs mit rajta: vagy az irodában nyitnak új verziót a lapból, vagy elveted. Amit beírtál, addig itt marad.",
+    "Ezt a tételt a telefonon nem lehet átírni; az elutasítás oka fent áll. Ha a munkalap időközben lezárult, lezárt lapra tétel nem vehető fel: az irodában nyitnak új verziót a lapból. Különben elveted, és újra felveszed. Amit beírtál, addig itt marad.",
   /**
    * A JEGY EGYELORE NEM JAVITHATO A TELEFONON, es ez SZUKITES, nem hiany.
    *
