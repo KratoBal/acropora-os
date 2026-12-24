@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, ConfirmDialog } from "@acropora/ui";
+import { Alert, ConfirmDialog, PilotDateField } from "@acropora/ui";
 import {
   uploadAccept,
   type AquariumDocumentSummary,
@@ -186,15 +186,14 @@ export function OwnedDocumentsCard<Role extends string>({
                 ) : null}
                 {line.needsSamplingDay && canManage && api.rereadIcp ? (
                   <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <input
-                      type="date"
+                    <PilotDateField
                       aria-label="Mintavétel napja"
-                      className="rounded border border-pilot-grey-200 px-2 py-1"
+                      className="w-44"
                       value={samplingDays[item.id] ?? ""}
-                      onChange={(event) =>
+                      onChange={(day) =>
                         setSamplingDays((days) => ({
                           ...days,
-                          [item.id]: event.target.value,
+                          [item.id]: day,
                         }))
                       }
                     />

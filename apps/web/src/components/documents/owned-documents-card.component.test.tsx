@@ -152,7 +152,8 @@ describe("OwnedDocumentsCard", () => {
       expect(button.hasAttribute("disabled")).toBe(true);
       expect(screen.queryByRole("button", { name: "Újra" })).toBeNull();
       fireEvent.change(screen.getByLabelText("Mintavétel napja"), {
-        target: { value: "2026-11-02" },
+        // the shared date field takes the day as typed and hands on the ISO form
+        target: { value: "20261102" },
       });
       fireEvent.click(button);
       await waitFor(() =>
