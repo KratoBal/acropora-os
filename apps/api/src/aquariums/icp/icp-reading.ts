@@ -1,4 +1,5 @@
 import { faunaMarinIcpAdapter } from "./adapters/faunamarin.icp-adapter.js";
+import { oceamoIcpAdapter } from "./adapters/oceamo.icp-adapter.js";
 import {
   ICP_MIN_TANK_ROWS,
   ICP_PLAUSIBLE_TANK_RANGES,
@@ -80,4 +81,5 @@ function checkReport(
 /** The first adapter that recognises the report wins, so an adapter recognises only ITS laboratory. */
 export const ICP_LAB_ADAPTERS: readonly IcpLabAdapter[] = [
   faunaMarinIcpAdapter,
+  oceamoIcpAdapter,
 ];
