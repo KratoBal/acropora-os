@@ -35,7 +35,11 @@ const PRODUCTS = [
     name: "Red Sea szűrőzsák",
     description: "250 literes tengeri akvárium vize mellé.",
   },
-  { name: "Tubastrea korall", description: "Érkezés után pihentetjük." },
+  {
+    name: "Tubastrea korall",
+    description:
+      "Érkezés után pihentetjük. Csak személyes átvétellel, a házhoz szállítás költsége egyedi. 2 év garancia nincs.",
+  },
   { name: "Maxspect Jump LED 93W LED lámpa" },
   { name: "Aqua Medic Ocean Runner 6500 pumpa" },
 ] as const;
@@ -102,6 +106,7 @@ describe(
         ["Szeretnék venni Schego légpumpát, van most?", 3],
         ["Kapható nálatok a Hanna HI780-25?", 4],
         ["Red Sea só 20 kg mennyibe kerül?", 8],
+        ["Van személyes átvétel a Tubastrea korallra?", 10],
         ["Szia,Tunze Aquawind\u0000lesz még?", 1],
       ] as const)
         assert.deepEqual(
@@ -125,6 +130,10 @@ describe(
         "Mennyi garanciát adtok?",
         "Mennyi a szállítotok?",
         "Hogyan tudok rendelni?",
+        "Van személyes átvétel?",
+        "Van házhoz szállítás?",
+        "Mennyi a szállítás költsége?",
+        "Van 2 év garancia?",
         "Van raktáron?",
         "Hány fok volt ma Budapesten?",
         "Mennyibe kerül az Aqua Medic Ocean Runner 9500 pumpa?",

@@ -407,6 +407,7 @@ describe(
       assert.deepEqual((await drafts.posSale(sale.id)).invoice, {
         id: issued[0]!.id,
         number,
+        holdsReturned: false,
       });
       await assert.rejects(forSale(), new RegExp(number));
 

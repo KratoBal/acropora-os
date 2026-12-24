@@ -5,7 +5,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { BillingPosSale, PosSaleDetail, Session } from "@acropora/types";
+import type {
+  BillingPosSale,
+  PosSaleDetail,
+  PosSaleReturns,
+  Session,
+} from "@acropora/types";
 import { PERMISSIONS } from "@acropora/types";
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,6 +44,8 @@ const api = vi.hoisted(() => ({
   getSale: vi.fn(),
   // the point reversal card (d21d0594): no accrued point here, so the card stays away
   saleLoyaltyReversals: vi.fn(),
+  saleReturns: vi.fn(),
+  returnSale: vi.fn(),
 }));
 
 const auth = vi.hoisted(() => ({
@@ -124,12 +131,32 @@ const saleInvoice = (over: Partial<BillingPosSale> = {}): BillingPosSale => ({
   ...over,
 });
 
+// the return card (0beddccf) has its own spec; here one line can come back
+const nothingReturned: PosSaleReturns = {
+  refusal: null,
+  wholeOnly: false,
+  lines: [
+    {
+      lineId: "line-1",
+      quantity: "1",
+      returnedQuantity: "0",
+      returnableQuantity: "1",
+      paidGross: "24900",
+      returnableGross: "24900",
+    },
+  ],
+  returns: [],
+};
+
 beforeEach(() => {
   auth.session = ownerSession;
   navigation.push.mockReset();
   api.getSale.mockReset();
   api.saleLoyaltyReversals.mockReset();
   api.saleLoyaltyReversals.mockResolvedValue({ mode: null });
+  api.returnSale.mockReset();
+  api.saleReturns.mockReset();
+  api.saleReturns.mockResolvedValue(nothingReturned);
   billing.posSale.mockReset();
   billing.posSale.mockResolvedValue(saleInvoice());
 });
@@ -161,7 +188,7 @@ describe("the sale's invoice", () => {
   it("opens the live invoice, and offers no new one", async () => {
     billing.posSale.mockResolvedValue(
       saleInvoice({
-        invoice: { id: "inv-1", number: "E-7" },
+        invoice: { id: "inv-1", number: "E-7", holdsReturned: false },
         refusal: "már van számla",
       }),
     );
@@ -170,6 +197,36 @@ describe("the sale's invoice", () => {
     expect(screen.queryByRole("button", { name: /készítése/ })).toBeNull();
     press("Számla megnyitása");
     expect(navigation.push).toHaveBeenCalledWith("/penzugy/szamlazas/inv-1");
+  });
+
+  it("an invoice that still holds returned goods asks to be cancelled; read again after a return is recorded", async () => {
+    billing.posSale.mockResolvedValueOnce(
+      saleInvoice({
+        invoice: { id: "inv-1", number: "E-7", holdsReturned: false },
+        refusal: "már van számla",
+      }),
+    );
+    await show();
+    expect(screen.queryByText(/Sztornózd a számlát/)).toBeNull();
+    billing.posSale.mockResolvedValue(
+      saleInvoice({
+        invoice: { id: "inv-1", number: "E-7", holdsReturned: true },
+        refusal: "már van számla",
+      }),
+    );
+    api.returnSale.mockResolvedValue({
+      id: "r1",
+      number: "VISSZ-1",
+      totalGross: "24900",
+      refundMethod: "CASH",
+      lines: [],
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Minden tétel" }),
+    );
+    press("Visszavétel");
+    press("Visszavétel rögzítése");
+    expect(await screen.findByText(/Sztornózd a számlát/)).toBeInTheDocument();
   });
 
   it("continues the draft", async () => {

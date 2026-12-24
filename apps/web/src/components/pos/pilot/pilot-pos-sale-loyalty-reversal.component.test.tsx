@@ -3,13 +3,14 @@ import type { PosSaleDetail, PosSaleLoyaltyReversals } from "@acropora/types";
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/lib/api/client";
 import { PilotPosSaleLoyaltyReversal } from "./pilot-pos-sale-loyalty-reversal";
 
 /*
   THE POINT REVERSAL CARD (d21d0594). WHAT TURNS RED: the card shown without an accrued point; the form shown to someone without
   orders.manage; the request sent without the chosen lines or with more than is left; a retry after a lost answer sent with a NEW
-  key (the server would take it as a second reversal), or the next reversal sent with the OLD one; the "only the points" sentence
-  missing.
+  key (the server would take it as a second reversal), or the next reversal sent with the OLD one; a broken connection, as the real
+  client reports it, taken for a refusal; the "only the points" sentence missing.
 */
 
 vi.mock("next/font/local", () => ({
@@ -99,7 +100,7 @@ describe("PilotPosSaleLoyaltyReversal", () => {
   it("fills what is left, sends it with one key, keeps the key for a retry after a lost answer, and a new one after success", async () => {
     api.saleLoyaltyReversals.mockResolvedValue(summary());
     api.reverseSaleLoyalty
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new ApiError("A szerver nem érhető el.", 0))
       .mockResolvedValueOnce({ id: "r1" })
       .mockResolvedValueOnce({ id: "r2" });
     mount();
@@ -109,8 +110,11 @@ describe("PilotPosSaleLoyaltyReversal", () => {
     const submit = screen.getByRole("button", { name: "Pont visszavonása" });
 
     fireEvent.click(submit);
-    await screen.findByText("Failed to fetch");
-    fireEvent.click(submit);
+    await screen.findByText("Nem tudni, hogy rögzült-e");
+    // the server answers the same key with the first reversal, whatever lines come with it: nothing may be changed meanwhile
+    expect(screen.getByLabelText("Visszavont darab: Só 20 kg")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Minden tétel" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Újrapróbálás" }));
     await waitFor(() =>
       expect(api.saleLoyaltyReversals).toHaveBeenCalledTimes(2),
     );
@@ -123,8 +127,11 @@ describe("PilotPosSaleLoyaltyReversal", () => {
         { lineId: "l2", quantity: 1 },
       ],
     });
-    expect(second![2].key).toBe(first![2].key);
+    expect(second![2]).toEqual(first![2]);
 
+    await waitFor(() =>
+      expect(screen.getByLabelText("Visszavont darab: Só 20 kg")).toBeEnabled(),
+    );
     fireEvent.change(screen.getByLabelText("Visszavont darab: Só 20 kg"), {
       target: { value: "1" },
     });
@@ -135,6 +142,45 @@ describe("PilotPosSaleLoyaltyReversal", () => {
     expect(api.reverseSaleLoyalty.mock.calls[2]![2].key).not.toBe(
       first![2].key,
     );
+  });
+
+  it("through the REAL client: a broken connection keeps the key, the server's refusal frees it", async () => {
+    const real =
+      await vi.importActual<typeof import("@/lib/api/pos")>("@/lib/api/pos");
+    api.saleLoyaltyReversals.mockResolvedValue(summary());
+    api.reverseSaleLoyalty.mockImplementation(real.posApi.reverseSaleLoyalty);
+    const fetched = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(
+        new Response('{"message":"Nincs mit visszavonni."}', { status: 409 }),
+      )
+      .mockResolvedValueOnce(new Response('{"id":"r1"}', { status: 201 }));
+    vi.stubGlobal("fetch", fetched);
+    try {
+      mount();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Minden tétel" }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Pont visszavonása" }),
+      );
+      const again = await screen.findByRole("button", { name: "Újrapróbálás" });
+      await waitFor(() => expect(again).toBeEnabled());
+      fireEvent.click(again);
+      await screen.findByText("Nincs mit visszavonni.");
+      const next = screen.getByRole("button", { name: "Pont visszavonása" });
+      await waitFor(() => expect(next).toBeEnabled());
+      fireEvent.click(next);
+      await waitFor(() => expect(fetched).toHaveBeenCalledTimes(3));
+      const keys = fetched.mock.calls.map(
+        ([, init]) => (JSON.parse(init.body as string) as { key: string }).key,
+      );
+      expect(keys[1]).toBe(keys[0]);
+      expect(keys[2]).not.toBe(keys[0]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("does not send more than is left", async () => {

@@ -126,6 +126,8 @@ export interface PosSaleListItem {
   customerName: string | null;
   soldByName: string | null;
   totalGross: string;
+  /** The money given back for what came back of the sale; `null`: nothing came back. `totalGross` stays what was sold. */
+  returnedGross: string | null;
   lineCount: number;
   createdAt: string;
 }

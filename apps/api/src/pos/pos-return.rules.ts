@@ -321,6 +321,16 @@ export function planPosReturn(input: {
   return { ok: true, lines, unassignedStock, totalGross };
 }
 
+/** The money given back over a sale's returns, for the lists; `null`: nothing came back (a free line gives 0). */
+export const posReturnedGross = (
+  returns: readonly { totalGross: Prisma.Decimal }[],
+): string | null =>
+  returns.length === 0
+    ? null
+    : returns
+        .reduce((sum, row) => sum.plus(row.totalGross), new Prisma.Decimal(0))
+        .toString();
+
 /** Why nothing can be returned from this sale at all; `null`: it can. */
 export function posReturnRefusal(sale: {
   orderNumber: string;
