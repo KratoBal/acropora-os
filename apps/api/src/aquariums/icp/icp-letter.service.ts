@@ -37,7 +37,7 @@ export type IcpLetterRow = Prisma.IcpLabLetterGetPayload<{
 }>;
 
 /**
- * WHAT A CALLER GETS OF THE LETTER. The draft and the model's input never leave the staff side: anyone else gets the English letter
+ * WHAT A CALLER GETS OF THE LETTER. The draft, the model's input and the approver's name never leave the staff side: anyone else gets the English letter
  * and, once a person approved one, the Hungarian summary. A ReefClub aquarium takes no write, so nothing can be edited there.
  */
 export function icpLetterView(
@@ -45,22 +45,23 @@ export function icpLetterView(
   user: AuthenticatedUser,
   aquarium: { ownerAccountId: string | null },
 ): IcpLetterView {
+  const internal = partnerScopeOf(user).kind === "internal";
   return {
     original: row.text,
     approvedText: row.approvedText,
-    approvedByName: row.approvedBy?.displayName ?? null,
+    // a colleague's name is not the outside viewer's business
+    approvedByName: internal ? (row.approvedBy?.displayName ?? null) : null,
     approvedAt: row.approvedAt?.toISOString() ?? null,
-    staff:
-      partnerScopeOf(user).kind === "internal"
-        ? {
-            draftText: row.draftText,
-            aiInput: row.aiInput,
-            updatedAt: row.updatedAt.toISOString(),
-            canEdit:
-              aquarium.ownerAccountId === null &&
-              hasAllPermissions(user, [PERMISSIONS.AQUARIUMS_MANAGE]),
-          }
-        : null,
+    staff: internal
+      ? {
+          draftText: row.draftText,
+          aiInput: row.aiInput,
+          updatedAt: row.updatedAt.toISOString(),
+          canEdit:
+            aquarium.ownerAccountId === null &&
+            hasAllPermissions(user, [PERMISSIONS.AQUARIUMS_MANAGE]),
+        }
+      : null,
   };
 }
 

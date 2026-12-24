@@ -32,13 +32,21 @@ describe("icpLetterView", () => {
     const view = icpLetterView(row, partner, own);
     assert.equal(view.staff, null);
     assert.doesNotMatch(JSON.stringify(view), /vázlat|model input/);
-    const approved = icpLetterView(
-      { ...row, approvedText: "jóváhagyott" },
-      partner,
-      own,
-    );
+    const signed = {
+      ...row,
+      approvedText: "jóváhagyott",
+      approvedBy: { displayName: "Jóváhagyó Kolléga" },
+    };
+    const approved = icpLetterView(signed, partner, own);
     assert.equal(approved.approvedText, "jóváhagyott");
     assert.equal(approved.staff, null);
+    // the approver's name stays inside
+    assert.equal(approved.approvedByName, null);
+    assert.doesNotMatch(JSON.stringify(approved), /Jóváhagyó Kolléga/);
+    assert.equal(
+      icpLetterView(signed, user({}), own).approvedByName,
+      "Jóváhagyó Kolléga",
+    );
   });
 
   it("gives staff the draft and the input, editable only with the right and never on a ReefClub aquarium", () => {

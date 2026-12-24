@@ -110,4 +110,43 @@ describe("maskLetter", () => {
     assert.equal(mask(text, []), text);
     assert.equal(mask("06 30 123 4567", []), "[telefonszám]");
   });
+
+  it("compares without accents, in both directions, and across composed and split letters", () => {
+    const said = "Mr Kitalalt and Evo wrote.";
+    assert.equal(mask(said, ["Kitalált Évő"]), "Mr [név] and [név] wrote.");
+    assert.equal(
+      mask("Mr Kitalált and Évő wrote.", ["Kitalalt Evo"]),
+      "Mr [név] and [név] wrote.",
+    );
+    // the head's name split into letter and mark, the letter's composed, and the other way round
+    assert.equal(
+      mask("Dear Évő, hi.", ["Évő".normalize("NFD")]),
+      "Dear [név], hi.",
+    );
+    assert.equal(
+      mask("Dear Évő, hi.".normalize("NFD"), ["Évő"]),
+      "Dear [név], hi.",
+    );
+    // the text around a mark stays as it was written
+    assert.equal(
+      mask("Árnyék, Évő és Evőkanál", ["Évő"]),
+      "Árnyék, [név] és Evőkanál",
+    );
+    assert.equal(
+      mask("Mueller, Muller and Müller; Søren as Soren.", ["Müller", "Søren"]),
+      "[név], [név] and [név]; [név] as [név].",
+    );
+  });
+
+  it("masks a phone written with points, and leaves a date and a small value written that way", () => {
+    for (const phone of [
+      "+43.650.123.45.67",
+      "00 43 650 1234567",
+      "06.30.123.4567",
+      "06/30 123-4567",
+    ])
+      assert.equal(mask(`Call ${phone}.`, []), "Call [telefonszám].", phone);
+    const text = "On 06.12.2026 it was 0.001234567 mg, +0.000123456 more.";
+    assert.equal(mask(text, []), text);
+  });
 });
