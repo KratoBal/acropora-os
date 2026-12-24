@@ -344,7 +344,8 @@ export function classifyFailure(
 ): SyncState {
   if (httpStatus === 409 || httpStatus === 422) return "conflict";
   /*
-    A 400 A FELVITELNEL UGYANIGY ELUTASITAS: a torzs hibas, a kilencedik kuldesre is. Addig nyolcszor probaltuk, es utana
+    A 400 A FELVITELNEL UGYANIGY ELUTASITAS: magatol nem mulik el (ha az iroda elharitja az okat, kezzel ujrakuldheto, lasd
+    `toQueueEntries`). Addig nyolcszor probaltuk, es utana
     "Megallt" lett, amit sem javitani, sem elvetni nem lehetett. CSAK A FELVITELNEL: egy fenykep-feltoltes 400-a lehet a
     felbeszakadt atvitele, es annak az elvetese vegleges.
   */

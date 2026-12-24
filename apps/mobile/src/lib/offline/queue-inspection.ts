@@ -5,7 +5,12 @@ import {
   queueResendEligibility,
   queueResolveEligibility,
 } from "./queue-resend";
-import type { SyncEntityType, SyncOperation, SyncQueueRow } from "./sync-queue";
+import {
+  isSyncEntityType,
+  type SyncEntityType,
+  type SyncOperation,
+  type SyncQueueRow,
+} from "./sync-queue";
 import { readQueuedWorksheetLine } from "../worksheets/worksheet-line";
 import { readQueuedWorksheetStep } from "../worksheets/maintenance-steps";
 import {
@@ -57,9 +62,10 @@ export interface QueueEntryView {
   /**
    * MEGJELENJEN-E AZ UJRAPROBALAS GOMB.
    *
-   * CSAK a megallt (`stalled`) soron. Egy `conflict` sornal ugyanaz a keres
-   * ugyanazt a valaszt kapna, es a gomb AZT IGERNE, hogy megoldodik -- egy
-   * gomb, ami nem tud segiteni, rosszabb a hianyanal.
+   * A megallt (`stalled`) soron, es azon az elakadt FELVITELEN, ami a
+   * telefonon nem javithato: az elutasitas oka az irodaban elharithato
+   * lehet, es utana ugyanaz a keres atmegy. Ahol javitas vagy feloldas van,
+   * ott nincs: valtozatlanul ujrakuldve ugyanaz a valasz jonne.
    */
   canRetry: boolean;
   /**
@@ -345,7 +351,16 @@ export function toQueueEntries(
       createdAt: row.createdAt,
       attemptCount: row.attemptCount,
       error: describeQueueError(row.lastError),
-      canRetry: section === "stalled",
+      /*
+        AZ ELAKADT FELVITELEN IS, HA A TELEFONON NEM JAVÍTHATÓ: az elutasítás oka sokszor az irodában hárítható el, és
+        újrapróbálás nélkül az „Elvetem” lenne az egyetlen gomb.
+      */
+      canRetry:
+        section === "stalled" ||
+        (section === "conflict" &&
+          row.operation === "create" &&
+          isSyncEntityType(row.entityType) &&
+          !javitas.ok),
       canFix: javitas.ok,
       canDiscard: queueDiscardEligibility(row).ok,
       canResolve: queueResolveEligibility(row).ok,
@@ -395,7 +410,7 @@ export const QUEUE_SECTIONS: {
   {
     section: "conflict",
     title: "Elakadt",
-    hint: "A szerver elutasította. Ezen az újrapróbálás nem segít: a felvitelt kell javítani, vagy elvetni.",
+    hint: "A szerver elutasította, az oka a felvitelnél áll. Javítsd, vagy ha az iroda elhárította az okát, próbáld újra. Ha nem kell, vesd el.",
   },
   {
     section: "waiting",
