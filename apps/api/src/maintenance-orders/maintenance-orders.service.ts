@@ -430,7 +430,7 @@ export class MaintenanceOrdersService {
       if (order.status !== "ISSUED")
         throw new BadRequestException("Ez a megrendelőlap már alá van írva.");
       await this.acceptPdf(file);
-      await this.repository.saveSignedDocumentAndMarkSigned(id, file);
+      await this.saveSigned(id, file);
       return this.detail(id);
     }
 
@@ -447,7 +447,7 @@ export class MaintenanceOrdersService {
 
     if (order.status === "ISSUED") {
       await this.acceptPdf(file);
-      await this.repository.saveSignedDocumentAndMarkSigned(id, file);
+      await this.saveSigned(id, file);
     }
 
     // the signed paper is kept whatever happens to the sheet: a site archived since the issue holds the sheet back, not the upload
@@ -457,6 +457,17 @@ export class MaintenanceOrdersService {
     if (inactive.size > 0) return this.detail(id);
 
     return this.openSignedSheet(order, departmentId, actor);
+  }
+
+  /** The signed copy, if the order still waits for one; a writer who came second gets a 409 and leaves nothing behind. */
+  private async saveSigned(id: string, file: Express.Multer.File) {
+    if (await this.repository.saveSignedDocumentAndMarkSigned(id, file)) return;
+    const { status } = await this.orderOrThrow(id);
+    throw new ConflictException(
+      status === "REVOKED"
+        ? "Ezt a megrendelőlapot közben visszavonták, az aláírt példány nem lett elmentve."
+        : "Ezt a megrendelőlapot közben már aláírták, ez a példány nem lett elmentve.",
+    );
   }
 
   /** The continue step of a signed order whose sheet was not made. A second press finds the sheet and makes nothing. */
@@ -725,11 +736,16 @@ export class MaintenanceOrdersService {
           ? "Ez a megrendelőlap már alá van írva, nem vonható vissza."
           : "Ez a megrendelőlap már vissza van vonva.",
       );
-    return this.repository.markRevoked(
+    const revoked = await this.repository.markRevoked(
       id,
       actor.displayName,
       dto.reason?.trim() || null,
     );
+    if (!revoked)
+      throw new ConflictException(
+        "Ez a megrendelőlap közben megváltozott (aláírták vagy visszavonták), most nem lett visszavonva. Töltsd újra.",
+      );
+    return revoked;
   }
 
   /**

@@ -112,6 +112,7 @@ function wire(overrides: Record<string, unknown> = {}) {
       new Map([["item-1", { onSite: ["szivattyu"], outside: [] }]]),
     saveSignedDocumentAndMarkSigned: async () => {
       calls.saveSigned += 1;
+      return true;
     },
     attachServiceJob: async (id: string, serviceJobId: string) => {
       calls.attached = [id, serviceJobId];
