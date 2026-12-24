@@ -82,4 +82,48 @@ describe("AiProductSearchController", () => {
       ],
     );
   });
+
+  it("answers a question sent in the body with the same search", async () => {
+    const { controller, calls } = controllerWith();
+
+    await controller.searchFromBody({ q: "  fauna marin  ", limit: 3 });
+    await controller.searchFromBody({ q: "fauna marin", limit: "3" });
+    await controller.searchFromBody({ q: "fauna marin" });
+
+    assert.deepEqual(calls, [
+      { query: "fauna marin", limit: 3 },
+      { query: "fauna marin", limit: 3 },
+      { query: "fauna marin", limit: AI_PRODUCT_SEARCH_MAX_HITS },
+    ]);
+  });
+
+  it("refuses the same questions in the body as in the address", async () => {
+    const { controller, calls } = controllerWith();
+
+    for (const body of [
+      undefined,
+      null,
+      {},
+      { q: "   " },
+      { q: 42 },
+      { q: ["fauna"] },
+      { q: "x".repeat(201) },
+    ]) {
+      await assert.rejects(
+        async () => controller.searchFromBody(body),
+        BadRequestException,
+        JSON.stringify(body),
+      );
+    }
+
+    assert.deepEqual(calls, []);
+  });
+
+  it("caps the limit of a question in the body", async () => {
+    const { controller, calls } = controllerWith();
+
+    await controller.searchFromBody({ q: "x", limit: 999 });
+
+    assert.equal(calls[0]?.limit, AI_PRODUCT_SEARCH_MAX_HITS);
+  });
 });
