@@ -20,7 +20,8 @@ const PRODUCTS = [
   { name: "Acropora szárazkő (élőkőből) akváriumi szirtépítéshez /kg" },
   {
     name: "Tunze Aquawind 7028.900 - akváriumhűtő",
-    description: "Szállítás előtt egyeztetünk, a javítás pár nap.",
+    description:
+      "Szállítás előtt egyeztetünk, a javítás pár nap. Egy év garanciával, tudományos háttérrel; ide nem szállítottuk.",
   },
   { name: "Mag-Float extra large mágnes 20-30mm üveghez" },
   { name: "Schego WS3 légpumpa - 350l/h" },
@@ -120,6 +121,10 @@ describe(
         "Mennyi lesz a szállítás?",
         "Mennyibe kerül majd a szállítás?",
         "Hány nap a szállítás?",
+        "Hány év garancia van?",
+        "Mennyi garanciát adtok?",
+        "Mennyi a szállítotok?",
+        "Hogyan tudok rendelni?",
         "Van raktáron?",
         "Hány fok volt ma Budapesten?",
         "Mennyibe kerül az Aqua Medic Ocean Runner 9500 pumpa?",

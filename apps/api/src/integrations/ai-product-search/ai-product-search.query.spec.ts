@@ -52,6 +52,16 @@ describe("questionPieces", () => {
     ]);
   });
 
+  it("a product whose name begins like a service word is still a product", () => {
+    for (const query of [
+      "Mennyibe kerül a szállítódoboz?",
+      "Van szállítótasak?",
+      "Mennyi a cserefej?",
+      "Mennyi a csomag?",
+    ])
+      assert.notDeepEqual(questionPieces(query), [], query);
+  });
+
   it("a question about the shop alone asks for no product", () => {
     for (const query of [
       "Van raktáron?",
@@ -61,6 +71,16 @@ describe("questionPieces", () => {
       "Hány nap a szállítás?",
       "Mikor lesz meg a rendelésem?",
       "Mennyi az ára?",
+      // the endings of the service words (card 9a183cf4)
+      "Hány év garancia van?",
+      "Mennyi garanciát adtok?",
+      "Mennyi a garanciája?",
+      "Mennyi a szállítástok?",
+      "Mennyi a szállítotok?",
+      "Hogyan tudok rendelni?",
+      "Meddig lehetséges a visszaküldés?",
+      "Mennyi idő a szavatosság?",
+      "Mennyi a fizetési idő?",
       " - ",
       "",
     ])
