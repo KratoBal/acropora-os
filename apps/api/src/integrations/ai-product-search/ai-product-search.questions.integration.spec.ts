@@ -64,6 +64,11 @@ const PRODUCTS = [
   { name: "Arka csepegtető - 3 ml-es pipetta" },
   { name: "Tropic Marin Bio-Magnesium 5 liter" },
   { name: "Ecotech Marine Vectra - VL 2 11.500 l/h-s felnyomó szivattyú" },
+  {
+    name: "Ultra Reef 160 lehabzó",
+    description: "200 literes akváriumhoz ajánljuk.",
+  },
+  { name: "Nyos Quantum 300 lehabzó - 900 literig" },
 ] as const;
 
 describe(
@@ -200,6 +205,8 @@ describe(
           "Hány kiló X kell?",
           "Mennyi X kell egy 300 literes akváriumhoz?",
           "Mennyi X kell 100 liter vízhez, ha 35 g/l a cél?",
+          "Mennyi X megy 300 literhez?",
+          "Mennyi X szükséges, mennyit öntsek 300 literhez?",
         ])
           assert.ok(
             (await found(question.replace("X", name))).includes(name),
@@ -208,6 +215,36 @@ describe(
       for (const [question, index] of [
         ["Mennyi AMIN-t adjak 200 literre?", 21],
         ["Hány 22 kg-os Reef Salt kell 500 literhez?", 17],
+        ["Hány zsák 22 kg-os Reef Salt-ra van szükségem 500 literhez?", 17],
+      ] as const)
+        assert.deepEqual(
+          await found(question),
+          [PRODUCTS[index].name],
+          question,
+        );
+    });
+
+    it("a skimmer by its litres, and any when none is made for so many", async () => {
+      const [small, big] = [25, 26].map((index) => PRODUCTS[index]!.name);
+      for (const question of [
+        "Mennyi egy lehabzó, ami 200 literhez kell?",
+        "Hány lehabzó kell 200 literhez?",
+        "Mekkora lehabzó elég 200 literhez?",
+      ])
+        assert.deepEqual(await found(question), [small], question);
+      assert.deepEqual(
+        (await found("Hány lehabzó kell 700 literhez?")).sort(),
+        [big, small].sort(),
+      );
+    });
+
+    it("a name with an ending typed without a hyphen", async () => {
+      for (const [question, index] of [
+        ["Mennyibe kerül a Reef Saltból a 22 kg?", 17],
+        ["Mennyibe kerül a Reef Saltot 22 kg-os vödörben?", 17],
+        ["Van az AMINból?", 21],
+        ["Mit tudsz a Tubastreáról?", 10],
+        ["Kérek a Schegótól egy légpumpát", 3],
       ] as const)
         assert.deepEqual(
           await found(question),
