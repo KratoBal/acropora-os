@@ -273,6 +273,11 @@ describe(
       const heaters = await found("Mekkora fűtő kell 350 literhez?");
       for (const name of [heater!, PRODUCTS[31]!.name])
         assert.ok(heaters.includes(name), name);
+      // 45 is not the 450 of "(250-450l)": none is made for so many, so every skimmer comes
+      assert.deepEqual(
+        (await found("Milyen lehabzó kell 45 literhez?")).sort(),
+        [25, 26, 32, 33].map((index) => PRODUCTS[index]!.name).sort(),
+      );
       // the number stands in the name alone
       assert.deepEqual(await found("Milyen lehabzó kell 800 literhez?"), [
         PRODUCTS[33]!.name,

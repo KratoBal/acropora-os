@@ -412,7 +412,7 @@ export function sizedDevice(query: string): QuestionPiece[] {
     {
       texts: [],
       beginnings: [
-        `${many}l:* | '-${many}l':*`,
+        `${many}l:*`,
         // in the name, "(200-600liter)" or "V4 300 literig", or right before the unit in the text
         `(${many}:A | '-${many}':A) & ${unit}`,
         `(${many} | '-${many}') <-> ${unit}`,
