@@ -7,7 +7,10 @@ import { AI_PRODUCT_SEARCH_MAX_HITS } from "./ai-product-search.config.js";
 import {
   asksOnlyAboutServices,
   everyWord,
+  onlyAsks,
+  piecesBesideAsking,
   questionPieces,
+  type QuestionPiece,
 } from "./ai-product-search.query.js";
 import type { OwnOfferVariant } from "./ai-product-search.own-offer.js";
 
@@ -259,7 +262,7 @@ export class AiProductSearchRepository extends Repository {
      * kifejezésre hibát dob, és egy hibaüzenet ugyanolyan üres eredmény,
      * csak drágábban és zajosabban.
      */
-    if (terms.length === 0 || asksOnlyAboutServices(query))
+    if (terms.length === 0 || onlyAsks(query) || asksOnlyAboutServices(query))
       return { rows: [], totalMatched: 0 };
 
     /**
@@ -284,15 +287,33 @@ export class AiProductSearchRepository extends Repository {
     const expression = terms.map((word) => `${word}:*`).join(" & ");
     const take = Math.min(limit, AI_PRODUCT_SEARCH_MAX_HITS);
 
+    // the words that ask are not the product's: without them first
+    const besideAsking = piecesBesideAsking(query);
+    if (besideAsking.length > 0) {
+      const beside = await this.matchPieces(besideAsking, take);
+      if (beside.totalMatched > 0) return beside;
+    }
+
     const found = await this.match(
       Prisma.sql`to_tsquery('acropora_hu', ${expression})`,
       take,
     );
     if (found.totalMatched > 0) return found;
 
-    // nothing holds every word: the question without the words that ask (`ai-product-search.query.ts`)
+    // nothing holds every word: its pieces, split the way the index splits them, unless they were just asked for
     const pieces = questionPieces(query);
-    if (pieces.length === 0) return found;
+    if (besideAsking.length > 0 || pieces.length === 0) return found;
+    return this.matchPieces(pieces, take);
+  }
+
+  /** The products that hold every piece. */
+  private async matchPieces(
+    pieces: readonly QuestionPiece[],
+    take: number,
+  ): Promise<{
+    rows: Array<{ productId: string; score: number }>;
+    totalMatched: number;
+  }> {
     return this.match(
       Prisma.join(
         pieces.map(
