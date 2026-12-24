@@ -568,15 +568,24 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     advance: ProformaAdvanceSend | undefined,
     press: ProformaPress,
   ) => {
-    setOrder(
-      await webshopOrdersApi.sendProforma(
-        token,
-        id,
-        confirmation,
-        advance,
-        press,
-      ),
-    );
+    try {
+      setOrder(
+        await webshopOrdersApi.sendProforma(
+          token,
+          id,
+          confirmation,
+          advance,
+          press,
+        ),
+      );
+    } catch (cause) {
+      // the server may have issued the proforma, or failed the letter: the card shows what stands before the next press
+      await webshopOrdersApi
+        .detail(token, id)
+        .then(setOrder)
+        .catch(() => undefined);
+      throw cause;
+    }
     setNow(Date.now());
   };
   const proformaSummary = (advance?: WebshopProformaAdvance) =>
