@@ -270,6 +270,70 @@ describe("a size is one piece", () => {
       assert.ok(words(kept).join().includes("200"), kept);
   });
 
+  it("how much of it, and for how much water, is not the product's", () => {
+    const words = (query: string) =>
+      piecesFirst(query).map(({ beginnings }) => beginnings);
+    for (const query of [
+      "Hány kiló Reef Salt kell?",
+      "hany kilo Reef Salt kell",
+      "Hány kg-ot vegyek, Reef Salt?",
+      "Hány g Reef Salt kell 1 liter vízhez?",
+      "Hány grammot adjak, Reef Salt?",
+      "Mennyi Reef Salt-et adjak 200 literre?",
+      "Mennyi Reef Salt kell egy 300 literes akváriumhoz?",
+      "Mennyi Reef Salt kell 1 000 l-re?",
+      "Mennyi Reef Salt kell 100 liter sós vízhez?",
+      "Mennyi Reef Salt kell egy 20 literes vízcseréhez?",
+      "Mennyi Reef Salt kell literenként, ha 35 g/l a cél?",
+      "Mennyi Reef Salt kell a 35 ppt célértékhez?",
+      "Mennyi Reef Salt-ot oldjak fel 100 liter ozmózisvízben?",
+      "Mennyi Reef Salt-ot kell tenni a vízbe?",
+      "Hány literes akváriumhoz jó a Reef Salt?",
+      "Hány csepp Reef Salt kell 200 literbe?",
+      "Hány liter Reef Salt kell 200 literhez?",
+      "Mennyi Reef Salt szükséges 200 literhez?",
+      "Hány Reef Salt kell 200 literhez?",
+      "Hány kg Reef Salt 200 literhez?",
+      "Reef Salt adagja 100 literre?",
+    ])
+      assert.deepEqual(words(query), ["Reef:*", "Salt:*"], query);
+    for (const query of ["Mennyit adjak 200 literre?", "Hány liter kell?"])
+      assert.equal(onlyAsks(query), true, query);
+  });
+
+  it("the size of the pack stays beside the amount, and the litres stay in a question for which one", () => {
+    const joined = (query: string) =>
+      piecesFirst(query)
+        .map(({ beginnings }) => beginnings)
+        .join();
+    assert.deepEqual(
+      piecesFirst("Hány 22 kg-os Reef Salt kell 500 literhez?"),
+      piecesFirst("22kg Reef Salt"),
+    );
+    for (const kept of [
+      "Milyen lehabzót adjak 200 literhez?",
+      // the price, the size or the kind is asked, not the amount (barracuda on #3713)
+      "Mennyi egy lehabzó 200 literhez?",
+      "Lehabzó 200 literhez, mennyi az ára?",
+      "Mennyi a 200 literhez kell lehabzó ára?",
+      "Hány forint egy lehabzó 200 literhez?",
+      "Hány forint egy lehabzó, ami 200 literhez kell?",
+      "Hány literes lehabzó kell 200 literhez?",
+      "Mennyi a szűrő 200 literhez?",
+      "Mit adjak a halaknak 200 literbe?",
+      "Mennyibe kerül egy lehabzó 200 literhez?",
+      "Mennyi a 200 literes hordó?",
+    ])
+      assert.ok(joined(kept).includes("200"), kept);
+    assert.ok(
+      !joined("Mennyi ideig elég az AMIN 200 literre?").includes("200"),
+    );
+    // a type name that begins like a unit, and a water product
+    assert.ok(joined("Mennyi G6 lámpa kell?").includes("G6"));
+    assert.ok(joined("Mennyi cseppentő kell?").includes("cseppentő"));
+    assert.ok(joined("Mennyi ozmózis vizet tegyek bele?").includes("vizet"));
+  });
+
   it("beside a service alone it names no product", () => {
     assert.equal(asksOnlyAboutServices("Mennyi a szállítás 25 kg-ra?"), true);
     assert.equal(asksOnlyAboutServices("25 kg só szállítása?"), false);
