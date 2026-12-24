@@ -316,6 +316,29 @@ describe(
       );
     });
 
+    it("rewrites only a FAILED delivery row: a second send recorded under a sent one's key is loud", async () => {
+      const sentKey = (
+        await prisma.billingDocumentMailDelivery.findFirst({
+          where: { invoiceId: documentId, outcome: "SENT" },
+          select: { requestId: true },
+        })
+      )?.requestId;
+      assert.ok(sentKey);
+      await assert.rejects(
+        new BillingDocumentEmailRepository().finish({
+          id: documentId,
+          requestId: sentKey,
+          mode: "RESEND",
+          userId: user.id,
+          previousEmailStatus: "SENT",
+          recipients: { to: ["szamla@example.invalid"], cc: [], bcc: [] },
+          subject: "x",
+          outcome: "SENT",
+          error: null,
+        }),
+      );
+    });
+
     it("refuses the same requestId once the database holds it, even on another row", async () => {
       const taken = (
         await prisma.billingDocumentMailDelivery.findFirst({
