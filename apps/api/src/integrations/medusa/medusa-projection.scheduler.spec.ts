@@ -118,6 +118,9 @@ function adatbazis(
           "ProductPrice"
         )
           return arSorok;
+        // the links that are new in the window (ffeb7311): none, unless the test replaces it
+        if ((args as { where: { createdAt?: unknown } }).where.createdAt)
+          return [];
         const aKorVegen = !(args as { select: Record<string, unknown> }).select
           .lastSyncedAt;
         return aKorVegen ? (kotesek ?? lekepezesek) : lekepezesek;
@@ -160,6 +163,7 @@ function adatbazis(
     // a kezdolap kapcsoloja: itt nincs sor, tehat ki van kapcsolva
     homepageContent: { findUnique: async () => null },
     // a bevetelezes (e4352fe7): alapbol nincs; a sajat teszt cserel
+    productRelation: { findMany: async () => [] },
     stockMovementLine: { findMany: async () => [] },
     purchaseInvoice: { findMany: async () => [] },
   } as unknown as ProjectionSchedulerDatabase;
@@ -567,6 +571,7 @@ describe("MedusaProjectionScheduler ures kor naploja", () => {
       attributeDefinition: { findMany: async () => [] },
       brand: { findMany: async () => [] },
       homepageContent: { findUnique: async () => null },
+      productRelation: { findMany: async () => [] },
       stockMovementLine: { findMany: async () => [] },
       purchaseInvoice: { findMany: async () => [] },
     } as unknown as ProjectionSchedulerDatabase;
@@ -2103,6 +2108,57 @@ describe("a márka változása is esedékessé teszi a termékeit (t11)", () => 
 });
 
 /*
+  A PRODUCT THAT NAMES ONE WITH A NEW SHOP LINK (ffeb7311). The rule itself is measured on the database (`medusa-new-link-due.integration.spec.ts`); here: that the
+  round asks for it, over a week, that it stands behind the general changes, and that the report counts it under its own name.
+*/
+describe("a new shop link as a source of the round", () => {
+  it("goes after the general ones, once, and the report says so", async () => {
+    const { run, kapott } = futtato(0);
+    const before = new Date(MOST.getTime() - 60_000);
+    // prod-1 changed since it went out; prod-2 did not, it only names prod-3, whose link is new
+    const { db } = adatbazis(
+      [termek({ updatedAt: MOST }), termek({ id: "prod-2", updatedAt: REGEN })],
+      [
+        { entityId: "prod-2", lastSyncedAt: before },
+        { entityId: "prod-1", lastSyncedAt: before },
+      ],
+    );
+    const links = db.externalReference as unknown as {
+      findMany: (args: {
+        where: { createdAt?: { gt: Date } };
+      }) => Promise<unknown>;
+    };
+    const known = links.findMany;
+    let since: Date | undefined;
+    links.findMany = async (args) => {
+      if (!args.where.createdAt) return known(args);
+      since = args.where.createdAt.gt;
+      return [{ entityId: "prod-3", createdAt: MOST }];
+    };
+    (db.productRelation as unknown as { findMany: unknown }).findMany =
+      async () => [
+        { sourceProductId: "prod-1", targetProductId: "prod-3" },
+        { sourceProductId: "prod-2", targetProductId: "prod-3" },
+      ];
+    // no package here; the fake's own answer is the sale rows
+    const now = new Date(MOST.getTime() + 1_000);
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: run,
+      runPricing: arFuttato().run,
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+      now: () => now,
+    });
+    await scheduler.runOnce();
+    assert.deepEqual(kapott, [["prod-1", "prod-2"]]);
+    const { candidates, taken } = scheduler.allapot().lastRound!;
+    assert.deepEqual([candidates!.link, taken!.link], [2, 1]);
+    assert.equal(now.getTime() - since!.getTime(), 7 * 24 * 60 * 60 * 1000);
+  });
+});
+
+/*
   A BEVÉTELEZÉS IS ESEDÉKESSÉ TESZI A TERMÉKET (e4352fe7, barracuda 71386). MI PIROSÍT: a vetítés utáni bevételezés nem teszi
   esedékessé a terméket (a beérkezés napja csak a következő, más okú vetítéssel menne ki); egy korábbi, egy sztornózott számlához tartozó,
   egy javításból jövő vagy egy nulla mennyiségű sor esedékessé teszi; a kör jelentése nem a saját forrásánál számolja.
@@ -2630,6 +2686,7 @@ describe("a vetítő sorának állapota kívülről (ca422e92, acrobot 45402)", 
       brand: 0,
       receipt: 0,
       general: 1,
+      link: 0,
       inactive: 3,
       refresh: 0,
     });
@@ -2639,6 +2696,7 @@ describe("a vetítő sorának állapota kívülről (ca422e92, acrobot 45402)", 
       brand: 0,
       receipt: 0,
       general: 1,
+      link: 0,
       inactive: 2,
       refresh: 0,
     });
