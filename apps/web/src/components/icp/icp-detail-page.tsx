@@ -15,7 +15,7 @@ import {
 import {
   hasAllPermissions,
   icpElementLabel,
-  icpPositionRank,
+  icpRowRank,
   icpReportNote,
   PERMISSIONS,
   type IcpReportDetail,
@@ -44,11 +44,9 @@ const RATING_BADGE = {
   RED: "danger",
 } as const satisfies Record<string, PilotBadgeVariant>;
 
-/** Outside the limits first, then the detected pollutants; within each part the laboratory's order (the list's) stays. */
+/** By `icpRowRank`; within each part the laboratory's order (the list's) stays. */
 const ranked = (rows: IcpReportResultRow[]) =>
-  [...rows].sort(
-    (a, b) => icpPositionRank(a.position) - icpPositionRank(b.position),
-  );
+  [...rows].sort((a, b) => icpRowRank(a) - icpRowRank(b));
 
 const POSITION_BADGE = {
   BELOW: "danger",
@@ -204,7 +202,7 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
 
       <PilotSection title="Medence">
         {icpReportNote(report.laboratoryCode) ? (
-          <p className="mb-3 text-sm text-pilot-grey-400">
+          <p className="mb-3 text-sm text-pilot-grey-500">
             {icpReportNote(report.laboratoryCode)}
           </p>
         ) : null}

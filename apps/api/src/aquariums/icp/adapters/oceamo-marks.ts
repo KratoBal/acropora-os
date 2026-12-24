@@ -16,6 +16,8 @@ const COLOURS: readonly [IcpLabRating, number, number, number][] = [
   ["RED", 238, 72, 51],
 ];
 const COLOUR_TOLERANCE = 40;
+/** A mark is a 40 by 40 picture: a page's larger pictures are not even decoded. */
+const MAX_IMAGE_PIXELS = 250_000;
 /** A mark is at most this many points wide; its centre stands at most this far from its row's baseline. */
 const MARK_MAX_WIDTH = 20;
 const ROW_TOLERANCE = 6;
@@ -93,6 +95,7 @@ export async function readOceamoMarks(
     data: new Uint8Array(bytes),
     useWorkerFetch: false,
     useSystemFonts: true,
+    maxImageSize: MAX_IMAGE_PIXELS,
     verbosity: PDFJS_VERBOSITY_ERRORS_ONLY,
   });
   const found = new Map<string, IcpLabRating>();

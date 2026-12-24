@@ -150,6 +150,12 @@ describe("OwnedDocumentsCard", () => {
       renderCard(api);
       const button = await screen.findByRole("button", { name: "Beolvasás" });
       expect(button.hasAttribute("disabled")).toBe(true);
+      // asked, not reported as a failure
+      expect(screen.getByText("Add meg a mintavétel napját")).toBeTruthy();
+      expect(screen.queryByText("Az értékek nem olvashatók ki.")).toBeNull();
+      expect(
+        screen.getByTestId("icp-read-status").getAttribute("role"),
+      ).toBeNull();
       expect(screen.queryByRole("button", { name: "Újra" })).toBeNull();
       fireEvent.change(screen.getByLabelText("Mintavétel napja"), {
         // the shared date field takes the day as typed and hands on the ISO form

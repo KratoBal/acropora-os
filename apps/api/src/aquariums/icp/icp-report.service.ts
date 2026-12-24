@@ -76,6 +76,9 @@ export class IcpReportService {
     const timeoutMs = options.timeoutMs ?? ICP_READ_TIMEOUT_MS;
     // the request's budget is spent: the reader is not even started
     if (timeoutMs <= 0) return "TIMEOUT";
+    // one budget for the text, the screening and the marks together
+    const deadline = Date.now() + timeoutMs;
+    const left = () => Math.max(deadline - Date.now(), 0);
     let lines: string[];
     try {
       lines = await withTimeout(
@@ -111,7 +114,7 @@ export class IcpReportService {
           ...report,
           organic: {
             ...report.organic,
-            screening: await withTimeout(screening(bytes), timeoutMs),
+            screening: await withTimeout(screening(bytes), left()),
           },
         };
       } catch (error) {
@@ -127,7 +130,7 @@ export class IcpReportService {
       await this.repository.persistRead({
         aquariumId,
         documentId,
-        report: await this.marked(outcome.adapterKey, report, bytes, timeoutMs),
+        report: await this.marked(outcome.adapterKey, report, bytes, left()),
         bytes,
       });
     } catch (error) {
@@ -147,7 +150,8 @@ export class IcpReportService {
     timeoutMs: number,
   ): Promise<IcpReadReport> {
     const adapter = ICP_LAB_ADAPTERS.find((a) => a.key === adapterKey);
-    if (!adapter?.readMarks) return report;
+    // no time left: the report is saved without its marks
+    if (!adapter?.readMarks || timeoutMs <= 0) return report;
     try {
       const marks = await withTimeout(adapter.readMarks(bytes), timeoutMs);
       return {
