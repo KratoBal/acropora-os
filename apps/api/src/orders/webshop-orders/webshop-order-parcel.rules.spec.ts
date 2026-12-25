@@ -392,3 +392,15 @@ describe("an MPL order's parcel", () => {
     assert.equal(shown?.carrier, "MPL");
   });
 });
+
+// a gift card that paid all leaves no money for the courier, whatever session stayed on the order (card 50df4bfe)
+describe("a fully paid order with a cash-on-delivery session", () => {
+  it("gets a parcel without cash on delivery", () => {
+    const result = parcelInputOf({
+      ...pending("pp_acropora_cod"),
+      total: 0,
+    });
+    assert.ok(result.ok);
+    assert.equal("codHuf" in result, false);
+  });
+});

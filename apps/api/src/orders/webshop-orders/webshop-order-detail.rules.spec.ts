@@ -1089,3 +1089,130 @@ describe("Kiszállítás straight from Visszaigazolva", () => {
     ]);
   });
 });
+
+/*
+  KUPON ÉS TELJES FEDEZET (kártya 50df4bfe). MI PIROSÍT: a részösszeg a kedvezmény utáni összeg; az ingyenes szállítás kuponja
+  kétszer vonódik le; a jóváírással teljesen fedezett rendelés fizetésre vár; a lemondott, a részben fedezett, a pénzt tartó vagy
+  ismeretlen jóváírású rendelés fizetettnek látszik.
+*/
+describe("the order's sums and a fully covered order", () => {
+  const NOW_AT = NOW;
+  const read = (over: Partial<MedusaOrderDetailRow>, status?: string) =>
+    toDetail({
+      order: order({ metadata: null, ...over }),
+      status: status
+        ? ({ status } as unknown as MedusaOrderBusinessStatus)
+        : null,
+      facts: NO_FACTS,
+      customerOrderCount: null,
+      relatedDisplayId: null,
+      now: NOW_AT,
+    });
+  const goods = (total: number) =>
+    [
+      {
+        id: "i1",
+        title: "Salt",
+        product_title: "Salt",
+        variant_title: null,
+        variant_sku: "S",
+        quantity: 1,
+        unit_price: 8000,
+        total,
+        metadata: null,
+      },
+    ] as unknown as MedusaOrderDetailRow["items"];
+  const card = (amount: number, reference = "gift_card") => [
+    {
+      id: "ordcl_1",
+      amount,
+      reference,
+      reference_id: null,
+      metadata: null,
+    },
+  ];
+  const emptyCollection = (over: Record<string, unknown> = {}) =>
+    [
+      {
+        status: "not_paid",
+        amount: 0,
+        authorized_amount: 0,
+        captured_amount: 0,
+        refunded_amount: 0,
+        payments: [],
+        ...over,
+      },
+    ] as unknown as MedusaOrderDetailRow["payment_collections"];
+  const covered = {
+    total: 0,
+    items: goods(7200),
+    credit_lines: card(10700),
+    payment_collections: [] as MedusaOrderDetailRow["payment_collections"],
+  };
+
+  it("a coupon order's lines add up from the subtotal before the discount", () => {
+    const { totals } = read({
+      total: 7200,
+      items: goods(7200),
+      shipping_methods: [],
+      discount_total: 800,
+      shipping_total: 0,
+      original_item_total: 8000,
+      original_shipping_total: 0,
+    });
+    assert.deepEqual(
+      [totals.subtotal, totals.discount, totals.total],
+      [8000, 800, 7200],
+    );
+  });
+
+  it("a free-shipping coupon is taken off once, and the fee stays out of the subtotal", () => {
+    const { totals } = read({
+      total: 8450,
+      items: [
+        ...goods(8000),
+        ...order().items.filter((item) => item.id === "fee"),
+      ],
+      discount_total: 1490,
+      shipping_total: 0,
+      original_item_total: 8450,
+      original_shipping_total: 1490,
+    });
+    assert.equal(
+      totals.subtotal - totals.discount + totals.shipping + totals.codFee,
+      totals.total,
+    );
+    assert.deepEqual([totals.subtotal, totals.shipping], [8000, 1490]);
+  });
+
+  it("a gift card that pays all is a paid order, with no payment collection or an empty one", () => {
+    for (const payment_collections of [[], emptyCollection()]) {
+      const { payment } = read({ ...covered, payment_collections });
+      assert.equal(payment?.method, "Ajándékkártya");
+      assert.equal(payment?.state, "CAPTURED");
+      assert.equal(payment?.paidByCredits, 10700);
+    }
+    // points alone say so
+    assert.equal(
+      read({ ...covered, credit_lines: card(10700, "loyalty_points") }).payment
+        ?.method,
+      "Hűségpont",
+    );
+  });
+
+  it("is not paid by credits when called off, partly covered, holding money, or with an unknown credit", () => {
+    assert.equal(read(covered, "closed_unsuccessfully").payment, null);
+    assert.equal(read({ ...covered, status: "canceled" }).payment, null);
+    assert.equal(read({ ...covered, total: 500 }).payment, null);
+    assert.equal(
+      read({ ...covered, credit_lines: card(10700, "mystery") }).payment,
+      null,
+    );
+    for (const held of [{ captured_amount: 100 }, { authorized_amount: 100 }])
+      assert.equal(
+        read({ ...covered, payment_collections: emptyCollection(held) }).payment
+          ?.paidByCredits,
+        undefined,
+      );
+  });
+});

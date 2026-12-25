@@ -15,6 +15,7 @@ import {
 } from "@acropora/types";
 
 import { holdWarningOf } from "./webshop-order-card-payment.rules.js";
+import { creditCoverOf } from "./webshop-order-credits.rules.js";
 import type { MedusaOrderOverviewRow } from "../../integrations/medusa/medusa-admin.client.js";
 
 /**
@@ -314,6 +315,35 @@ export function stageOf(
   return null;
 }
 
+/** A fizetés a listán; a jóváírásokkal teljesen fedezett rendelés fizetett (`creditCoverOf`, az adatlappal egyezően). */
+function listPaymentOf(
+  row: MedusaOrderOverviewRow,
+  code: WebshopOrderStatus | null,
+  now: Date,
+): WebshopOrderListItem["payment"] {
+  const cover =
+    code !== "closed_unsuccessfully" &&
+    !(row.payment?.captured_amount || row.payment?.refunded_amount)
+      ? creditCoverOf(Number(row.total), {
+          giftCard: Number(row.gift_card_total ?? 0),
+          loyalty: Number(row.loyalty_total ?? 0),
+        })
+      : null;
+  if (cover)
+    return {
+      method: cover.method,
+      state: "CAPTURED",
+      holdExpiresAt: null,
+      holdWarning: null,
+    };
+  return {
+    method: paymentMethodLabel(row.payment?.provider_id ?? null),
+    state: paymentStateOf(row.payment),
+    holdExpiresAt: row.payment?.hold_expires_at ?? null,
+    holdWarning: holdWarningOf(row.payment?.hold_expires_at, code, now),
+  };
+}
+
 export function toListItem(
   row: MedusaOrderOverviewRow,
   facts: WebshopOrderFacts,
@@ -349,12 +379,7 @@ export function toListItem(
       pointKind: pointKindOf(row.pickup_point?.type),
       storePickup,
     },
-    payment: {
-      method: paymentMethodLabel(row.payment?.provider_id ?? null),
-      state: paymentStateOf(row.payment),
-      holdExpiresAt: row.payment?.hold_expires_at ?? null,
-      holdWarning: holdWarningOf(row.payment?.hold_expires_at, code, now),
-    },
+    payment: listPaymentOf(row, code, now),
     invoiceNumber: facts.invoiceNumber,
     parcelNumber: facts.parcel?.parcelNumber ?? null,
     proformaExpired: facts.proformaExpired,

@@ -799,7 +799,11 @@ export class WebshopOrdersService {
           receipts.has(row.id) || !!externals.get(row.id)?.paid,
           externalSettlingNumber(externals.get(row.id)),
           proformaMissingOf({
-            providerId: row.payment?.provider_id ?? null,
+            // nothing left to pay (a gift card covered it): no pro forma is missing
+            providerId:
+              Math.round(Number(row.total)) > 0
+                ? (row.payment?.provider_id ?? null)
+                : null,
             statusCode: row.business_status.code,
             createdAt: row.created_at,
             proformaStatus: proformas.get(row.id)?.status,

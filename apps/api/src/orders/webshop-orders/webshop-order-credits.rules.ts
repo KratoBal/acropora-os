@@ -66,6 +66,36 @@ export const creditTotalOf = (credits: readonly WebshopOrderCredit[]): number =>
   100;
 
 /**
+ * A JÓVÁÍRÁSOKKAL TELJESEN KIFIZETETT RENDELÉS (kártya 50df4bfe; a teszt boltban a #332: 10 700 Ft ajándékkártya, végösszeg 0): nincs mit
+ * fizetni, tehát fizetett, akármit mond a webshop fizetési gyűjtője (nincs, vagy üres és örökké vár). A mód a jóváírásé. Ismeretlen
+ * jóváírásnál nem találgatunk. A végösszeg egész forintra kerekítve nulla (a Medusa -6,1e-21 alakú maradékot is ad).
+ */
+export function creditCoverOf(
+  total: number,
+  paid: { giftCard: number; loyalty: number },
+): { method: "Ajándékkártya" | "Hűségpont"; amount: number } | null {
+  if (!Number.isFinite(total) || Math.round(total) > 0) return null;
+  const amount = paid.giftCard + paid.loyalty;
+  if (!(amount > 0)) return null;
+  return {
+    method: paid.giftCard > 0 ? "Ajándékkártya" : "Hűségpont",
+    amount: Math.round(amount * 100) / 100,
+  };
+}
+
+/** A jóváírások fajtánként, a `creditCoverOf`-hoz; ismeretlen hivatkozásnál mindkettő nulla (nem mondunk fizetettet). */
+export function creditsPaidOf(credits: readonly WebshopOrderCredit[]): {
+  giftCard: number;
+  loyalty: number;
+} {
+  if (credits.some((credit) => credit.kind === "other"))
+    return { giftCard: 0, loyalty: 0 };
+  const sumOf = (kind: WebshopOrderCredit["kind"]) =>
+    creditTotalOf(credits.filter((credit) => credit.kind === kind));
+  return { giftCard: sumOf("gift_card"), loyalty: sumOf("loyalty") };
+}
+
+/**
  * A HŰSÉGPONT SORÁNAK ALAKJA A SZÁMLÁN (lásd `creditLinesOf` a `webshop-order-invoice.rules.ts`-ben): `discount` (ALAP, A: árengedmény,
  * az ÁFA-alap csökken) vagy `payment` (B: fizetés, az ÁFA a teljes árból marad). BALÁZS DÖNTÖTT, 2026-11-24 13:10 UTC (Eldöntendő szál,
  * msg 1574774095386775627): az UNAS-ban a beváltott pont külön tételként „kedvezmény” sorként került a számlára (10 000 Ft bruttó kosár,
