@@ -3,6 +3,7 @@ import { Prisma, Repository, prisma } from "@acropora/database";
 
 import { findMainWarehouse } from "../../common/warehouse.util.js";
 import { CORRECTED_COUNT_LINE } from "../../inventory/counted-variant.js";
+import { productsWithDisputedDose } from "../../products/knowledge/dose-dispute.js";
 import { AI_PRODUCT_SEARCH_MAX_HITS } from "./ai-product-search.config.js";
 import {
   asksOnlyAboutServices,
@@ -13,16 +14,6 @@ import {
   sizedDevice,
   type QuestionPiece,
 } from "./ai-product-search.query.js";
-import {
-  acceptedPages,
-  doseStands,
-  type DoseResult,
-} from "./ai-product-search.disputed-dose.js";
-import {
-  modeAllowsDose,
-  type LatestModeResult,
-  type ModeFact,
-} from "./ai-product-search.dosing-mode.js";
 import type { OwnOfferVariant } from "./ai-product-search.own-offer.js";
 
 /**
@@ -71,7 +62,8 @@ export interface ProductSearchRow {
   } | null;
   /**
    * The accepted facts the projection may show (VERIFIED, product-level, an
-   * `aiVisible` definition, and no disputed `dosing`, see `withoutTheirDose`);
+   * `aiVisible` definition, and no disputed `dosing`, see
+   * `productsWithDisputedDose`);
    * absent in a row built before Product Knowledge.
    */
   knowledgeFacts?: Array<{
@@ -82,20 +74,6 @@ export interface ProductSearchRow {
     fieldResult: { sourceType: string | null };
   }>;
 }
-
-/** The finished checks' results of a field, as the knowledge service reads them. */
-const finishedResultsOf = (field: string, productIds: readonly string[]) =>
-  ({
-    field,
-    check: {
-      productId: { in: [...productIds] },
-      run: { status: { in: ["COMPLETED", "LIMIT_REACHED"] } },
-    },
-  }) satisfies Prisma.ProductEnrichmentFieldResultWhereInput;
-const NEWEST_FIRST = [
-  { check: { checkedAt: "desc" } },
-  { id: "desc" },
-] satisfies Prisma.ProductEnrichmentFieldResultOrderByWithRelationInput[];
 
 @Injectable()
 export class AiProductSearchRepository extends Repository {
@@ -247,14 +225,17 @@ export class AiProductSearchRepository extends Repository {
         aiKeys.has(f.field),
       ),
     }));
-    const doses = shown.flatMap((row) =>
-      row.knowledgeFacts
-        .filter((f) => f.field === "dosing")
-        .map((f) => ({ id: row.id, byRule: f.acceptedByRule !== null })),
-    );
-    const noDose = await this.withoutTheirDose(
-      doses.map((d) => d.id),
-      doses.filter((d) => d.byRule).map((d) => d.id),
+    // the select above reads only VERIFIED facts, and shows no dispute
+    const noDose = await productsWithDisputedDose(
+      this.database,
+      shown.flatMap((row) =>
+        row.knowledgeFacts
+          .filter((f) => f.field === "dosing")
+          .map((f) => ({
+            productId: row.id,
+            byRule: f.acceptedByRule !== null,
+          })),
+      ),
     );
     const rows = shown.map((row) =>
       noDose.has(row.id)
@@ -282,120 +263,6 @@ export class AiProductSearchRepository extends Repository {
     );
 
     return { rows: ordered, totalMatched: ranked.totalMatched };
-  }
-
-  /**
-   * Of the products with a dose to say, the ones it must not be said for: their
-   * `dosingMode` is disputed (`modeAllowsDose`), or a later run disputes a dose
-   * only the rule accepted (`doseStands`). The select above reads only VERIFIED
-   * facts, and shows neither.
-   */
-  private async withoutTheirDose(
-    productIds: readonly string[],
-    byRule: readonly string[],
-  ): Promise<ReadonlySet<string>> {
-    if (productIds.length === 0) return new Set();
-    const [disputedMode, disputedDose] = await Promise.all([
-      this.withDisputedMode(productIds),
-      this.withDisputedDose(byRule),
-    ]);
-    return new Set([...disputedMode, ...disputedDose]);
-  }
-
-  private async withDisputedMode(
-    productIds: readonly string[],
-  ): Promise<string[]> {
-    const [facts, results] = await Promise.all([
-      this.database.productKnowledgeFact.findMany({
-        where: {
-          productId: { in: [...productIds] },
-          scopeKey: "",
-          field: "dosingMode",
-        },
-        select: {
-          productId: true,
-          status: true,
-          value: true,
-          acceptedByRule: true,
-        },
-      }),
-      this.database.productEnrichmentFieldResult.findMany({
-        where: finishedResultsOf("dosingMode", productIds),
-        orderBy: NEWEST_FIRST,
-        select: {
-          status: true,
-          value: true,
-          check: { select: { productId: true } },
-        },
-      }),
-    ]);
-    const fact = new Map<string, ModeFact>(facts.map((f) => [f.productId, f]));
-    // a run that found no mode says nothing of it: it does not end a dispute
-    const latest = new Map<string, LatestModeResult>();
-    for (const result of results)
-      if (result.status !== "MISSING" && !latest.has(result.check.productId))
-        latest.set(result.check.productId, result);
-    return productIds.filter(
-      (id) => !modeAllowsDose(fact.get(id) ?? null, latest.get(id) ?? null),
-    );
-  }
-
-  private async withDisputedDose(
-    productIds: readonly string[],
-  ): Promise<string[]> {
-    if (productIds.length === 0) return [];
-    const [facts, results] = await Promise.all([
-      this.database.productKnowledgeFact.findMany({
-        where: {
-          productId: { in: [...productIds] },
-          scopeKey: "",
-          field: "dosing",
-        },
-        select: {
-          productId: true,
-          value: true,
-          acceptedByRule: true,
-          // the pages' addresses stay here: only the decision leaves
-          fieldResult: { select: { evidence: true } },
-        },
-      }),
-      this.database.productEnrichmentFieldResult.findMany({
-        where: finishedResultsOf("dosing", productIds),
-        orderBy: NEWEST_FIRST,
-        select: {
-          status: true,
-          value: true,
-          check: {
-            select: {
-              productId: true,
-              fetches: {
-                where: { outcome: "FETCHED" },
-                select: { url: true },
-              },
-            },
-          },
-        },
-      }),
-    ]);
-    const byProduct = new Map<string, DoseResult[]>();
-    for (const { status, value, check } of results)
-      byProduct.set(check.productId, [
-        ...(byProduct.get(check.productId) ?? []),
-        { status, value, read: check.fetches.map((f) => f.url) },
-      ]);
-    return facts
-      .filter(
-        (fact) =>
-          !doseStands(
-            {
-              value: fact.value,
-              acceptedByRule: fact.acceptedByRule,
-              pages: acceptedPages(fact.fieldResult.evidence),
-            },
-            byProduct.get(fact.productId) ?? [],
-          ),
-      )
-      .map((fact) => fact.productId);
   }
 
   /**
