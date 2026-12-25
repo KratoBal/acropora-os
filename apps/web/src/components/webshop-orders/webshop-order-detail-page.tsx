@@ -2812,6 +2812,11 @@ function ParcelSection({
             </p>
           ) : null}
         </>
+      ) : order.cancelled || order.status.code === "closed_unsuccessfully" ? (
+        // no parcel for an order that is over, so no button and no „issue the invoice first” (card cc4a8ccb)
+        <p className="text-xs text-pilot-grey-500">
+          A rendelés nem teljesül, csomag nem adható fel.
+        </p>
       ) : !order.invoiceNumber || order.dispatchPreview?.ready === false ? (
         /*
           A GOMB OTT ÁLL, LETILTVA, ÉS MEGMONDJA, MIÉRT (a prompt 6. pontja):

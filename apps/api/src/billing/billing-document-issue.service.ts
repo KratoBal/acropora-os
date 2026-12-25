@@ -120,6 +120,7 @@ const WEBSHOP_REQUEST_NAMES: Partial<Record<string, string>> = {
   ADVANCE_INVOICE: "előlegszámla",
   FINAL_INVOICE: "végszámla",
   PROFORMA: "díjbekérő",
+  DELIVERY_NOTE: "szállítólevél",
 };
 
 @Injectable()
@@ -505,7 +506,7 @@ export class BillingDocumentIssueService {
       const cancelled = await this.cancellation.of(billedOrder);
       if (cancelled === "unreadable")
         throw new ServiceUnavailableException(
-          `A webshop nem olvasható, ezért nem tudjuk, le van-e mondva a rendelés: a ${billed} most nem megy ki. Próbáld újra, amikor a webshop elérhető.`,
+          `A webshop nem olvasható, ezért nem tudjuk, le van-e mondva a rendelés: ${billed === "előlegszámla" ? "az" : "a"} ${billed} most nem megy ki. Próbáld újra, amikor a webshop elérhető.`,
         );
       if (cancelled)
         throw new ConflictException(

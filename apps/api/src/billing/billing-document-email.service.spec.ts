@@ -108,6 +108,8 @@ function setup(
     sender?: boolean;
     /** The mail's language by the document's order (d5c6befd); left out = no language service, as before. */
     language?: "hu" | "en";
+    /** What the shop says of the document's webshop order (card cc4a8ccb); left out = open. */
+    cancelled?: "canceled" | "unreadable" | null;
   } = {},
 ) {
   const calls = {
@@ -151,6 +153,7 @@ function setup(
     options.language === undefined
       ? null
       : ({ of: async () => options.language } as never),
+    { of: async () => options.cancelled ?? null } as never,
   );
   return { service, calls };
 }
@@ -420,5 +423,43 @@ describe("BillingDocumentEmailService", () => {
       answeredWith(ServiceUnavailableException, "MAIL_OUTCOME_UNKNOWN"),
     );
     assert.equal(unknown.calls.finished[0]!.outcome, "INDETERMINATE");
+  });
+});
+
+// card cc4a8ccb. RED when: the proforma of a canceled webshop order goes out from the billing page, or its invoice does not
+describe("the proforma of an order that is over", () => {
+  const shopRow = (documentType: string) =>
+    row({
+      documentType,
+      sourceType: "WEBSHOP_ORDER",
+      sourceId: "order_1",
+    } as never);
+
+  it("is refused, nothing is claimed or sent", async () => {
+    for (const [cancelled, status, message] of [
+      ["canceled", 409, /le van mondva a webshopban: a díjbekérő nem küldhető/],
+      ["unreadable", 503, /a díjbekérő most nem megy ki/],
+    ] as const) {
+      const s = setup({ row: shopRow("PROFORMA"), cancelled });
+      await assert.rejects(
+        s.service.send("doc-1", input(), USER),
+        (error: HttpException) =>
+          error.getStatus() === status &&
+          message.test(JSON.stringify(error.getResponse())),
+        cancelled,
+      );
+      assert.deepEqual([s.calls.claim, s.calls.sent.length], [0, 0]);
+    }
+  });
+
+  it("an open order's proforma and a canceled order's invoice go out", async () => {
+    for (const [documentType, cancelled] of [
+      ["PROFORMA", null],
+      ["INVOICE", "canceled"],
+    ] as const) {
+      const s = setup({ row: shopRow(documentType), cancelled });
+      await s.service.send("doc-1", input(), USER);
+      assert.equal(s.calls.sent.length, 1, documentType);
+    }
   });
 });

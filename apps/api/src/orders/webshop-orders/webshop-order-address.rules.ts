@@ -5,6 +5,7 @@ import type {
 } from "@acropora/types";
 
 import type { MedusaOrderAddressRow } from "../../integrations/medusa/medusa-admin.client.js";
+import { cancelledOrderRefusal } from "./webshop-order-invoice.rules.js";
 
 /**
  * A CÍMEK SZERKESZTÉSE AZ ADATLAPRÓL (a Figma 494:386 ceruzái; acrobot 26502).
@@ -23,10 +24,14 @@ export function addressEditOf(input: {
   status: WebshopOrderStatus | null;
   invoice: WebshopOrderDetail["invoice"];
   parcel: WebshopOrderDetail["parcel"];
+  /** Canceled in the shop (card cc4a8ccb). */
+  cancelled?: boolean;
 }): WebshopOrderDetail["addressEdit"] {
   const closed = CLOSED.includes(input.status)
     ? "Lezárt rendelés címe nem szerkeszthető."
-    : null;
+    : input.cancelled
+      ? cancelledOrderRefusal("canceled", "a cím nem szerkeszthető")
+      : null;
   const billing =
     closed ??
     (input.invoice?.status === "ISSUED" || input.invoice?.status === "ISSUING"
@@ -56,18 +61,22 @@ export function pointEditOf(input: {
   hasPoint: boolean;
   /** MPL (card 0588e52b): the shop's point change knows Foxpost and GLS only. */
   mpl?: boolean;
+  /** Canceled in the shop (card cc4a8ccb). */
+  cancelled?: boolean;
 }): WebshopOrderDetail["pointEdit"] {
   const reason = CLOSED.includes(input.status)
     ? "Lezárt rendelés csomagpontja nem cserélhető."
-    : !input.hasPoint
-      ? "Ez a rendelés nem csomagpontra megy."
-      : input.mpl
-        ? "Az MPL-pont cseréje még nincs bekötve: a webshop pontcseréje Foxpostot és GLS-t ismer."
-        : input.parcel
-          ? "A csomag már fel van adva erre a pontra: a pont csak a csomag lemondása után cserélhető."
-          : input.status === "out_for_delivery"
-            ? "A rendelés már kiszállítás alatt van."
-            : null;
+    : input.cancelled
+      ? cancelledOrderRefusal("canceled", "a csomagpont nem cserélhető")
+      : !input.hasPoint
+        ? "Ez a rendelés nem csomagpontra megy."
+        : input.mpl
+          ? "Az MPL-pont cseréje még nincs bekötve: a webshop pontcseréje Foxpostot és GLS-t ismer."
+          : input.parcel
+            ? "A csomag már fel van adva erre a pontra: a pont csak a csomag lemondása után cserélhető."
+            : input.status === "out_for_delivery"
+              ? "A rendelés már kiszállítás alatt van."
+              : null;
   return { allowed: reason === null, reason };
 }
 
@@ -82,19 +91,23 @@ export function methodEditOf(input: {
   invoice: WebshopOrderDetail["invoice"];
   parcel: WebshopOrderDetail["parcel"];
   storePickup: boolean;
+  /** Canceled in the shop (card cc4a8ccb). */
+  cancelled?: boolean;
 }): WebshopOrderDetail["methodEdit"] {
   const reason = CLOSED.includes(input.status)
     ? "Lezárt rendelés szállítási módja nem cserélhető."
-    : input.storePickup
-      ? "Bolti átvételnél nincs futáros szállítási mód."
-      : input.status === "out_for_delivery"
-        ? "A rendelés már kiszállítás alatt van."
-        : input.parcel
-          ? "A csomag már fel van adva: a mód csak a csomag lemondása után cserélhető."
-          : input.invoice?.status === "ISSUED" ||
-              input.invoice?.status === "ISSUING"
-            ? "A számla már ki van állítva: a díj a számla összegét is változtatná, a mód csak a számla sztornója után cserélhető."
-            : null;
+    : input.cancelled
+      ? cancelledOrderRefusal("canceled", "a szállítási mód nem cserélhető")
+      : input.storePickup
+        ? "Bolti átvételnél nincs futáros szállítási mód."
+        : input.status === "out_for_delivery"
+          ? "A rendelés már kiszállítás alatt van."
+          : input.parcel
+            ? "A csomag már fel van adva: a mód csak a csomag lemondása után cserélhető."
+            : input.invoice?.status === "ISSUED" ||
+                input.invoice?.status === "ISSUING"
+              ? "A számla már ki van állítva: a díj a számla összegét is változtatná, a mód csak a számla sztornója után cserélhető."
+              : null;
   return { allowed: reason === null, reason };
 }
 

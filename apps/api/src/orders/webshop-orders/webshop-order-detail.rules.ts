@@ -858,17 +858,20 @@ export function toDetail(input: {
       invoice: facts.invoice,
       parcel: facts.parcel,
       storePickup: shipping.storePickup,
+      cancelled,
     }),
     pointEdit: pointEditOf({
       status: code,
       parcel: facts.parcel,
       hasPoint: !!shipping.pickupPoint,
       mpl: shipping.carrier === "MPL",
+      cancelled,
     }),
     addressEdit: addressEditOf({
       status: code,
       invoice: facts.invoice,
       parcel: facts.parcel,
+      cancelled,
     }),
     lineEdit: (() => {
       const reason = cancelled
