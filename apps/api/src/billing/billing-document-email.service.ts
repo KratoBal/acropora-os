@@ -53,8 +53,14 @@ import {
 import { BillingDocumentLanguageService } from "./billing-document-language.service.js";
 import { BillingDocumentEmailRepository } from "./billing-document-email.repository.js";
 import { issuedPdfKey } from "./issued-pdf-key.js";
-import { BillingDocumentsRepository } from "./billing-documents.repository.js";
+import {
+  BillingDocumentsRepository,
+  type BillingDocumentRow,
+} from "./billing-documents.repository.js";
 import { toBillingDocumentDetail } from "./billing-documents.service.js";
+import { WebshopOrderCancellationService } from "./webshop-order-cancellation.service.js";
+import { webshopOrderOf } from "./billing-document-issue.js";
+import { cancelledOrderRefusal } from "../orders/webshop-orders/webshop-order-invoice.rules.js";
 
 /** Miért nem megy ki levél ebben a környezetben: a teendő a hibaüzenetben. */
 const GATE_SENTENCE = {
@@ -118,6 +124,10 @@ export class BillingDocumentEmailService {
     @Optional()
     @Inject(BillingDocumentLanguageService)
     private readonly language: BillingDocumentLanguageService | null = null,
+    /** Whether a webshop order is over (card cc4a8ccb); without it a webshop proforma is not sent. */
+    @Optional()
+    @Inject(WebshopOrderCancellationService)
+    private readonly cancellation: WebshopOrderCancellationService | null = null,
   ) {}
 
   /**
@@ -136,6 +146,29 @@ export class BillingDocumentEmailService {
     if (gate.kind === "closed") return GATE_SENTENCE[gate.reason];
     if (!this.sender) return GATE_SENTENCE["no-sender"];
     return null;
+  }
+
+  /**
+   * A proforma asks for money, so it does not go out for an order that is over, even one issued before (card cc4a8ccb).
+   * An invoice, a storno or a correction still does.
+   */
+  private async refuseProformaOfCalledOffOrder(
+    row: BillingDocumentRow,
+  ): Promise<void> {
+    const orderId =
+      row.documentType === "PROFORMA" ? webshopOrderOf(row) : null;
+    if (!orderId) return;
+    const state = (await this.cancellation?.of(orderId)) ?? null;
+    if (state === "unreadable" || !this.cancellation)
+      throw new ServiceUnavailableException(
+        notSent(
+          "A webshop nem olvasható, ezért nem tudjuk, le van-e mondva a rendelés: a díjbekérő most nem megy ki. Próbáld újra, amikor a webshop elérhető.",
+        ),
+      );
+    if (state)
+      throw new ConflictException(
+        cancelledOrderRefusal(state, "a díjbekérő nem küldhető"),
+      );
   }
 
   async send(
@@ -165,6 +198,7 @@ export class BillingDocumentEmailService {
       ) === "NONE"
     )
       throw new ConflictException("Ez a bizonylattípus nem küldhető ki.");
+    await this.refuseProformaOfCalledOffOrder(row);
     // ...unless the letter went out, is going, or may have gone since that failure (another, unanswered send)
     if (
       again &&

@@ -1119,6 +1119,13 @@ export class WebshopOrderInvoiceService {
       await this.repository.invoices([orderId], "DELIVERY_NOTE")
     ).get(orderId);
     if (existing?.status === "ISSUED") return this.orders.detail(orderId, now);
+    // nothing leaves for an order that is over (card cc4a8ccb)
+    const { order, status } = await this.orders.source(orderId);
+    const calledOff = cancelledOrderOf(order, status?.status);
+    if (calledOff)
+      throw new ConflictException(
+        cancelledOrderRefusal(calledOff, "szállítólevél nem állítható ki"),
+      );
     if (existing?.status === "ISSUING")
       throw new ConflictException(
         "Ennek a rendelésnek a szállítólevele már kiállítás alatt van, és ellenőrzésre vár: nézd meg a Számlázz.hu-n, mielőtt újra próbálod.",

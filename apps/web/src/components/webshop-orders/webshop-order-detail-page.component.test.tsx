@@ -4009,6 +4009,21 @@ describe("a cancelled order", () => {
     ).toBe("/penzugy/szamlazas/webshop-order_38");
   });
 
+  it("offers no parcel and does not ask for an invoice first", async () => {
+    const view = await show({ ...open, parcel: null, invoiceNumber: null });
+    expect(
+      screen.getByRole("button", { name: "Csomag feladása" }),
+    ).toBeTruthy();
+    view.unmount();
+    await show({ ...cancelled, parcel: null, invoiceNumber: null });
+    expect(
+      screen.queryByRole("button", { name: "Csomag feladása" }),
+    ).toBeNull();
+    expect(
+      screen.getByText("A rendelés nem teljesül, csomag nem adható fel."),
+    ).toBeTruthy();
+  });
+
   it("shows no amount to capture and offers no shortage; the open order has both", async () => {
     const payment = {
       method: "Utánvét",

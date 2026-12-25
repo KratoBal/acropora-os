@@ -1454,6 +1454,20 @@ describe("the cancellation in the history", () => {
     });
   });
 
+  it("neither the addresses, the method nor the point can be changed", () => {
+    const gone = detail({ status: "canceled", canceled_at: at });
+    for (const rule of [
+      gone.addressEdit.billing,
+      gone.addressEdit.shipping,
+      gone.methodEdit,
+      gone.pointEdit,
+    ]) {
+      assert.equal(rule.allowed, false);
+      assert.match(rule.reason ?? "", /le van mondva a webshopban/);
+    }
+    assert.equal(detail({}).addressEdit.shipping.allowed, true);
+  });
+
   it("and the switch to bank transfer is not offered", () => {
     assert.equal(
       detail({ status: "canceled", canceled_at: at }).transferSwitch.allowed,
