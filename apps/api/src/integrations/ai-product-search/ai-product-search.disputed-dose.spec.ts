@@ -41,6 +41,8 @@ describe("doseStands", () => {
   it("the sources disagree now, or say another dose: it does not", () => {
     for (const later of [
       CONFLICT,
+      // found on other pages than the dose's own: it still says something
+      result("CONFLICTING_SOURCES", null, [OTHER_PAGE]),
       result("VERIFIED", "2 ml/100 L/day"),
       result("UNVERIFIED"),
       result("POSSIBLE_WRONG_VALUE"),
