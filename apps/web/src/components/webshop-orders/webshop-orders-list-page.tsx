@@ -233,7 +233,9 @@ function StatusCell({
         <ShortageFlag item={item} />
       </span>
     );
-  const tile = STATUS_TILE[item.status.code];
+  // canceled in the shop: the unsuccessful tile, and no status age (the stored status did not change then)
+  const tile =
+    STATUS_TILE[item.cancelled ? "closed_unsuccessfully" : item.status.code];
   return (
     <span className="flex items-start gap-2">
       <span
@@ -246,12 +248,14 @@ function StatusCell({
         <span className="block text-[13px] font-semibold text-pilot-grey-900">
           {item.status.label}
         </span>
-        <span
-          className={`block text-xs ${item.status.stale ? "font-medium text-pilot-amber-700" : "text-pilot-grey-500"}`}
-        >
-          {formatStatusAge(item.status.changedAt, now)}
-          {item.status.stale ? " · elavult" : ""}
-        </span>
+        {item.cancelled ? null : (
+          <span
+            className={`block text-xs ${item.status.stale ? "font-medium text-pilot-amber-700" : "text-pilot-grey-500"}`}
+          >
+            {formatStatusAge(item.status.changedAt, now)}
+            {item.status.stale ? " · elavult" : ""}
+          </span>
+        )}
         <ShortageFlag item={item} />
       </span>
     </span>

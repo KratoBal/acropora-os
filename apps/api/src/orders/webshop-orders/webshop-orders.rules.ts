@@ -350,6 +350,16 @@ function listPaymentOf(
   };
 }
 
+/**
+ * LEMONDVA, AMIT AZ ÜZLETI STÁTUSZ NEM MOND (kártya cc4a8ccb). A „Sikertelenül lezárt” maga mondja le a rendelést a
+ * webshopban (commerce `cancel-on-unsuccessful-close`), az a saját szavát tartja meg. Minden más státusz mellett a lemondás
+ * az erősebb: a lezárt rendelés utána is lemondható, és a lemondott utána is lezárható.
+ */
+export const cancelledInShop = (
+  medusaCancelled: boolean,
+  code: WebshopOrderStatus | null,
+): boolean => medusaCancelled && code !== "closed_unsuccessfully";
+
 export function toListItem(
   row: MedusaOrderOverviewRow,
   facts: WebshopOrderFacts,
@@ -363,6 +373,8 @@ export function toListItem(
     shippingOptionId: row.shipping_option_id,
     name: row.shipping_method,
   });
+  // canceled in the shop (card cc4a8ccb): nothing waits for this order; the stored business status is not rewritten
+  const cancelled = cancelledInShop(row.status === "canceled", code);
   return {
     id: row.id,
     displayId: row.display_id,
@@ -388,24 +400,28 @@ export function toListItem(
     payment: listPaymentOf(row, code, now),
     invoiceNumber: facts.invoiceNumber,
     parcelNumber: facts.parcel?.parcelNumber ?? null,
-    proformaExpired: facts.proformaExpired,
-    proformaMissing: facts.proformaMissing,
+    proformaExpired: !cancelled && facts.proformaExpired,
+    proformaMissing: !cancelled && facts.proformaMissing,
     transferReceived: facts.transferReceived,
     stockShortage: facts.stockShortage,
-    status: {
-      code,
-      label: code ? WEBSHOP_ORDER_STATUS_LABELS[code] : null,
-      changedAt: row.business_status.changed_at,
-      stale: isStale(code, row.business_status.changed_at, now, thresholds),
-    },
-    stage: stageOf(code, storePickup, facts),
+    status: cancelled
+      ? { code, label: "Lemondva", changedAt: null, stale: false }
+      : {
+          code,
+          label: code ? WEBSHOP_ORDER_STATUS_LABELS[code] : null,
+          changedAt: row.business_status.changed_at,
+          stale: isStale(code, row.business_status.changed_at, now, thresholds),
+        },
+    ...(cancelled && { cancelled: true as const }),
+    stage: cancelled ? null : stageOf(code, storePickup, facts),
     relatedOrder: row.related_order,
   };
 }
 
 const isOpen = (item: WebshopOrderListItem) =>
-  !item.status.code ||
-  !WEBSHOP_ORDER_CLOSED_STATUSES.includes(item.status.code);
+  !item.cancelled &&
+  (!item.status.code ||
+    !WEBSHOP_ORDER_CLOSED_STATUSES.includes(item.status.code));
 
 /** A számlálók a nézet halmazán (Nyitott/Összes), a többi szűrőtől függetlenül. */
 export function countersOf(
@@ -475,7 +491,9 @@ export function applyFilters(
     const day = budapestDay(item.createdAt);
     if (query.from && day < query.from) return false;
     if (query.to && day > query.to) return false;
-    if (query.status && item.status.code !== query.status) return false;
+    // a canceled order reads „Lemondva”, so it is not found under the status it was left in
+    if (query.status && (item.cancelled || item.status.code !== query.status))
+      return false;
     if (query.shippingMethod && item.shipping.method !== query.shippingMethod)
       return false;
     if (query.paymentMethod && item.payment.method !== query.paymentMethod)
@@ -510,6 +528,11 @@ export function sortItems(
 ): WebshopOrderListItem[] {
   const sign = direction === "asc" ? 1 : -1;
   const key = (a: WebshopOrderListItem, b: WebshopOrderListItem): number => {
+    // a canceled order sorts where the unsuccessful ones do, not under the status it was left in
+    const rank = (item: WebshopOrderListItem) =>
+      STATUS_ORDER.get(
+        item.cancelled ? "closed_unsuccessfully" : item.status.code!,
+      ) ?? 99;
     switch (sort) {
       case "displayId":
         return a.displayId - b.displayId;
@@ -518,10 +541,7 @@ export function sortItems(
       case "total":
         return a.total - b.total;
       case "status":
-        return (
-          (STATUS_ORDER.get(a.status.code!) ?? 99) -
-          (STATUS_ORDER.get(b.status.code!) ?? 99)
-        );
+        return rank(a) - rank(b);
       default:
         return a.createdAt.localeCompare(b.createdAt);
     }

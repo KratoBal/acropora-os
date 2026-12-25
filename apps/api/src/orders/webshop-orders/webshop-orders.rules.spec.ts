@@ -768,3 +768,79 @@ describe("a covered row that keeps its old reading (card 50df4bfe)", () => {
     assert.equal(payment.method, null);
   });
 });
+
+/*
+  A WEBSHOPBAN LEMONDOTT RENDELÉS A LISTÁN (kártya cc4a8ccb). MI PIROSÍT: a sor a régi üzleti státuszt írja; nyitottnak vagy
+  számlálóban teendőnek számít; a régi státuszára szűrve előjön; díjbekérő-hiányt jelez. A tárolt kód nem íródik át.
+*/
+describe("an order canceled in the shop, on the list", () => {
+  // pending_processing has a stale threshold (4 hours), so the control below can be stale and wait in a stage
+  const stale = {
+    code: "pending_processing",
+    label: "Feldolgozásra vár",
+    changed_at: hoursAgo(24 * 30),
+  };
+  const gone = toListItem(
+    row({ id: "gone", status: "canceled", business_status: stale }),
+    { ...NO_FACTS, proformaMissing: true },
+    NOW,
+  );
+  const open = item({ id: "open", business_status: stale });
+  const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
+
+  it("reads Lemondva, waits for nothing and keeps its stored code", () => {
+    assert.equal(gone.cancelled, true);
+    assert.deepEqual(gone.status, {
+      code: "pending_processing",
+      label: "Lemondva",
+      changedAt: null,
+      stale: false,
+    });
+    assert.equal(gone.stage, null);
+    assert.equal(gone.proformaMissing, false);
+    // the open order beside it, the same in all else, is stale and waits
+    assert.equal(open.cancelled, undefined);
+    assert.equal(open.status.stale, true);
+    assert.equal(open.stage, "processing");
+  });
+
+  it("is not open: out of the open view and of every counter", () => {
+    assert.deepEqual(ids(inView([gone, open], "open")), ["open"]);
+    assert.deepEqual(ids(inView([gone, open], "all")), ["gone", "open"]);
+    assert.deepEqual(countersOf([gone]), {
+      processing: 0,
+      invoice: 0,
+      dispatch: 0,
+      pickup: 0,
+      stale: 0,
+    });
+  });
+
+  it("is not found under the status it was left in", () => {
+    assert.deepEqual(
+      ids(applyFilters([gone, open], { status: "pending_processing" })),
+      ["open"],
+    );
+  });
+
+  it("sorts by status with the unsuccessful ones, not where it was left", () => {
+    const delivering = item({
+      id: "out",
+      business_status: { ...stale, code: "out_for_delivery" },
+    });
+    assert.deepEqual(ids(sortItems([gone, delivering], "status", "asc")), [
+      "out",
+      "gone",
+    ]);
+  });
+
+  it("an unsuccessful close keeps its own words, canceled by that close", () => {
+    const closed = item({
+      id: "c",
+      status: "canceled",
+      business_status: { ...stale, code: "closed_unsuccessfully" },
+    });
+    assert.equal(closed.cancelled, undefined);
+    assert.equal(closed.status.label, "Sikertelenül lezárt rendelés");
+  });
+});

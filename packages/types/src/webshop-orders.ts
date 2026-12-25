@@ -307,6 +307,8 @@ export interface WebshopOrderListItem {
     changedAt: string | null;
     stale: boolean;
   };
+  /** Canceled in the shop (card cc4a8ccb): `status.label` reads „Lemondva”, the order is not open and waits for nothing. */
+  cancelled?: true;
   /** Melyik számlálóba esik (legfeljebb egybe, plusz az elavult külön). */
   stage: Exclude<WebshopOrderStage, "stale"> | null;
   relatedOrder: { id: string; role: "pickup" | "parent" } | null;
