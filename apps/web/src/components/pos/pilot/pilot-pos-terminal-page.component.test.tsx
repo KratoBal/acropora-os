@@ -1876,7 +1876,8 @@ describe("PilotPosTerminalPage: a lost answer", () => {
     expect(screen.getByText(/A kosár üres/)).toBeVisible();
     // the next customer: the scanner's field is open and has the focus
     expect(search()).toBeEnabled();
-    expect(search()).toHaveFocus();
+    // an effect after the render gives it back: the text above can be found before that ran
+    await waitFor(() => expect(search()).toHaveFocus());
   });
 
   it("while the first request is on its way, what was sent cannot be changed", async () => {

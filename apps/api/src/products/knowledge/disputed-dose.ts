@@ -1,3 +1,5 @@
+import { pageKey } from "../enrichment/enrichment-sources.js";
+
 /**
  * MAY A DOSE ONLY THE RULE ACCEPTED STILL BE SAID (task t-20261225-vitatott-adag)?
  *
@@ -12,10 +14,15 @@
  * A MISSING RESULT IS TWO THINGS. The run writes it when no page gave a dose it
  * could take, whether the page answered 404 or was read and had none (or one
  * the reader could not take: a range, a second dose). The fetches tell the two
- * apart: when none of the pages the dose was accepted from was read, the run
- * learned nothing, and the result before it counts; when one was, the page does
- * not say this dose any more as far as we can read it. (A NO_DATA is a
- * `dosingMode`, and holds the dose back there.)
+ * apart: when none of the dose's pages was read, the run learned nothing, and
+ * the result before it counts; when one was, the page does not say this dose
+ * any more as far as we can read it. (A NO_DATA is a `dosingMode`, and holds
+ * the dose back there.)
+ *
+ * THE DOSE'S PAGES are those it was accepted from, and those the newest VERIFIED
+ * result stands on: a maker moves a page, and the fact keeps the old address
+ * until it is accepted again (barracuda, #3726). They are compared by the run's
+ * own `pageKey`, so a trailing slash or a `?variant=` is not another page.
  */
 export interface AcceptedDose {
   value: string | null;
@@ -29,6 +36,9 @@ export interface AcceptedDose {
 export interface DoseResult {
   status: string;
   value: string | null;
+  /** The pages its accepted evidence names. */
+  pages: readonly string[];
+  /** The pages its check read. */
   read: readonly string[];
 }
 
@@ -38,10 +48,14 @@ export function doseStands(
   results: readonly DoseResult[],
 ): boolean {
   if (dose.acceptedByRule === null) return true;
+  const verified = results.find((result) => result.status === "VERIFIED");
+  const itsPages = new Set(
+    [...dose.pages, ...(verified?.pages ?? [])].map(pageKey),
+  );
   const latest = results.find(
     (result) =>
       result.status !== "MISSING" ||
-      result.read.some((url) => dose.pages.includes(url)),
+      result.read.some((url) => itsPages.has(pageKey(url))),
   );
   return latest?.status === "VERIFIED" && latest.value === dose.value;
 }
