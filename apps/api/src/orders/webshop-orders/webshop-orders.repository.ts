@@ -1495,6 +1495,7 @@ export class WebshopOrdersRepository {
       | "notes-edited"
       | "loyalty-adjusted"
       | "manual-refund-settled"
+      | "transfer-refund-sent"
       | "split"
       | "shipping-method-changed";
     before: unknown;
@@ -1516,7 +1517,10 @@ export class WebshopOrdersRepository {
   }
 
   /** Van-e mar az OS-ben ilyen rendeles-szerkesztesi naplosor (a keso potlas ebbol dont). */
-  async hasOrderEdit(orderId: string, action: "manual-refund-settled") {
+  async hasOrderEdit(
+    orderId: string,
+    action: "manual-refund-settled" | "transfer-refund-sent",
+  ) {
     const row = await prisma.auditLog.findFirst({
       where: {
         action: `webshop-order.${action}`,

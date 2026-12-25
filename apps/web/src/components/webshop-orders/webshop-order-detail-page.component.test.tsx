@@ -58,6 +58,7 @@ const api = vi.hoisted(() => ({
   sendProforma: vi.fn(),
   proformaSummary: vi.fn(),
   recordTransferReceived: vi.fn(),
+  recordTransferRefund: vi.fn(),
   recordBalanceReceived: vi.fn(),
   syncTransferToShop: vi.fn(),
   createParcel: vi.fn(),
@@ -4007,6 +4008,90 @@ describe("a cancelled order", () => {
         .getByRole("link", { name: "Megnyitás a Számlázásban" })
         .getAttribute("href"),
     ).toBe("/penzugy/szamlazas/webshop-order_38");
+  });
+
+  // RED when: an invoiced order closed as unsuccessful still offers a delivery note the server refuses
+  it("offers no delivery note on an invoiced order closed as unsuccessful or canceled", async () => {
+    const issued = {
+      invoiceNumber: "E-1",
+      invoice: {
+        id: "webshop-order_38",
+        status: "ISSUED" as const,
+        number: "E-1",
+      },
+    };
+    const name = { name: "Szállítólevél kiállítása" };
+    const view = await show({ ...open, ...issued });
+    expect(screen.getByRole("button", name)).toBeTruthy();
+    view.unmount();
+    for (const order of [
+      {
+        ...open,
+        status: { ...open.status, code: "closed_unsuccessfully" },
+      },
+      cancelled,
+    ]) {
+      const gone = await show({ ...order, ...issued });
+      expect(screen.queryByRole("button", name)).toBeNull();
+      gone.unmount();
+    }
+  });
+
+  it("records the sent back transfer: amount from the shop, day in the dialog", async () => {
+    api.recordTransferRefund.mockResolvedValue({
+      ...cancelled,
+      transferRefund: {
+        amount: 5000,
+        sent: { refundedOn: "2026-10-05", by: "Kiss Anna", at: "x" },
+        available: true,
+      },
+    });
+    await show({
+      ...cancelled,
+      transferRefund: { available: true, amount: 5000, sent: null },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Visszautaltuk" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    expect((await screen.findByText(/^Visszautaltuk: /)).textContent).toContain(
+      "Kiss Anna",
+    );
+    expect(api.recordTransferRefund.mock.calls[0]?.[2]).toMatchObject({
+      amount: 5000,
+    });
+    expect(screen.queryByRole("button", { name: "Visszautaltuk" })).toBeNull();
+  });
+
+  it("says so instead of the button while the shop does not know the record", async () => {
+    await show({ ...cancelled, transferRefund: { available: false } });
+    expect(screen.getByText(/a webshop még nem ismeri/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Visszautaltuk" })).toBeNull();
+  });
+
+  // RED when: the box says the money was refunded (the shop's own booking on cancel) while nobody has sent it yet
+  it("says nothing was refunded until the transfer is recorded as sent", async () => {
+    const paid = {
+      ...cancelled,
+      payment: {
+        ...cancelled.payment!,
+        state: "REFUNDED" as const,
+        refunded: 5000,
+      },
+    };
+    const sent = { refundedOn: "2026-10-05", by: "Kiss Anna", at: "x" };
+    for (const transferRefund of [
+      { available: true as const, amount: 5000, sent: null },
+      { available: false as const },
+    ]) {
+      const view = await show({ ...paid, transferRefund });
+      expect(screen.queryByText("Visszatérítve")).toBeNull();
+      view.unmount();
+    }
+    await show({
+      ...paid,
+      transferRefund: { available: true as const, amount: 5000, sent },
+    });
+    // the badge and the field
+    expect(screen.getAllByText("Visszatérítve")).toHaveLength(2);
   });
 
   it("offers no parcel and does not ask for an invoice first", async () => {

@@ -32,6 +32,7 @@ import {
   WebshopOrderNoteDto,
   WebshopLoyaltyAdjustmentDto,
   WebshopOrderManualRefundSettleDto,
+  WebshopTransferRefundDto,
   WebshopOrderNotesDto,
   WebshopOrderMethodDto,
   WebshopOrderPointDto,
@@ -206,6 +207,18 @@ export class WebshopOrdersController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.edits.settleManualRefund(id, body, user);
+  }
+
+  /** "Visszautaltuk" (card 30372fb9): records that a canceled order's bank transfer was sent back; moves no money. */
+  @Post(":id/transfer-refund")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  recordTransferRefund(
+    @Param("id") id: string,
+    @Body() body: WebshopTransferRefundDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.edits.recordTransferRefund(id, body, user);
   }
 
   /** A rendelés vevőjének hűségpontjai: egyenleg és a legújabb sorok (commerce #808). Vendég rendelésnél `available: false`. */

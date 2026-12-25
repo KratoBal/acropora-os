@@ -41,6 +41,7 @@ import {
   type WebshopPickupPointSearch,
   type WebshopParcelTracking,
   type WebshopTransferReceiptInput,
+  type WebshopTransferRefundInput,
   type BillingIssueConfirmation,
   type WebshopInvoiceConfirmation,
   type WebshopInvoiceIssueResult,
@@ -84,6 +85,7 @@ import {
   NoteDialog,
   PointDialog,
   TransferReceivedDialog,
+  TransferRefundDialog,
 } from "./webshop-order-edits";
 import {
   WebshopOrderLoyalty,
@@ -692,6 +694,10 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     setOrder(result);
     setNow(Date.now());
   };
+  const recordTransferRefund = async (input: WebshopTransferRefundInput) => {
+    setOrder(await webshopOrdersApi.recordTransferRefund(token, id, input));
+    setNow(Date.now());
+  };
   const sendPaymentLink = async (notifyCustomer: boolean) => {
     const result = await webshopOrdersApi.sendPaymentLink(
       token,
@@ -827,6 +833,7 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           onSearchVariants={searchVariants}
           onReleaseHold={releaseHold}
           onSettleManualRefund={settleManualRefund}
+          onRecordTransferRefund={recordTransferRefund}
           onSendPaymentLink={sendPaymentLink}
           onUpdateAddress={updateAddress}
           onSaveNote={saveNote}
@@ -1085,7 +1092,11 @@ function InvoiceCard({
             </div>
             <DeliveryNoteField
               note={order.deliveryNote}
-              canIssue={canIssue}
+              canIssue={
+                canIssue &&
+                !order.cancelled &&
+                order.status.code !== "closed_unsuccessfully"
+              }
               busy={busy}
               onIssue={() => setConfirming("deliveryNote")}
               onOpenPdf={(documentId) => void run(() => onOpenPdf(documentId))}
@@ -1726,7 +1737,8 @@ function ProformaSection({
           Hátralék beérkezett
         </PilotButton>
       ) : null}
-      {order.cancelled ? (
+      {order.cancelled &&
+      !(order.transferRefund?.available && order.transferRefund.sent) ? (
         <p className="text-sm text-pilot-grey-700">
           Ha már érkezett rá pénz, azt kézzel kell visszautalni.
         </p>
@@ -2208,6 +2220,63 @@ function ResendStatusMail({ onResend }: { onResend: () => Promise<void> }) {
         >
           {error}
         </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** The bank transfer of a canceled order (card 30372fb9): still to be sent back, or recorded as sent. */
+function TransferRefundNotice({
+  refund,
+  money,
+  today,
+  canRecord,
+  onSave,
+}: {
+  refund: NonNullable<WebshopOrderDetail["transferRefund"]>;
+  money: (value: number) => string;
+  today: string;
+  canRecord: boolean;
+  onSave: (refundedOn: string) => Promise<void>;
+}) {
+  const [recording, setRecording] = useState(false);
+  if (!refund.available)
+    return (
+      <p className="text-sm text-pilot-amber-700">
+        A visszautalás rögzítését a webshop még nem ismeri, ezért itt most nem
+        jelölhető.
+      </p>
+    );
+  if (refund.sent)
+    return (
+      <p className="text-sm text-pilot-green-700">
+        Visszautaltuk: {money(refund.amount)} ·{" "}
+        {LONG_DATE.format(new Date(`${refund.sent.refundedOn}T12:00:00Z`))} ·{" "}
+        {refund.sent.by}
+      </p>
+    );
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-pilot-amber-700">
+        Visszautalandó: {money(refund.amount)}. Az utalást a bankban kell
+        elindítani; itt azt rögzíted, hogy megtörtént.
+      </p>
+      {canRecord ? (
+        <PilotButton
+          size="regular"
+          variant="secondary"
+          onClick={() => setRecording(true)}
+        >
+          Visszautaltuk
+        </PilotButton>
+      ) : null}
+      {recording ? (
+        <TransferRefundDialog
+          today={today}
+          amount={money(refund.amount)}
+          onClose={() => setRecording(false)}
+          onSave={onSave}
+        />
       ) : null}
     </div>
   );
@@ -2979,6 +3048,7 @@ function OrderBody({
   onSearchVariants,
   onReleaseHold,
   onSettleManualRefund,
+  onRecordTransferRefund,
   onSendPaymentLink,
   onUpdateAddress,
   onSaveNote,
@@ -3051,6 +3121,7 @@ function OrderBody({
   onReleaseHold: (notifyCustomer: boolean) => Promise<string>;
   /** „Visszatérítve” (kártya abf3f8f4): a kézi kártya-visszatérítés rendezése; a „ki” a szerveren a bejelentkezett felhasználó. */
   onSettleManualRefund: (note: string) => Promise<void>;
+  onRecordTransferRefund: (input: WebshopTransferRefundInput) => Promise<void>;
   onSendPaymentLink: (notifyCustomer: boolean) => Promise<string>;
   onUpdateAddress: (input: WebshopOrderAddressInput) => Promise<void>;
   onSaveNote: (text: string) => Promise<void>;
@@ -3086,6 +3157,11 @@ function OrderBody({
   // nothing is captured on an order that was called off (card cc4a8ccb)
   const calledOff =
     !!order.cancelled || order.status.code === "closed_unsuccessfully";
+  // the shop books a refund on cancel for a bank transfer too, though no money moved (card 30372fb9): until a person has
+  // recorded it sent, the payment box does not say it was refunded
+  const transferUnsent =
+    !!order.transferRefund &&
+    !(order.transferRefund.available && order.transferRefund.sent);
   // a webshopban lemondott rendelés is végállapot, akármit mond a tárolt státusza
   const terminal =
     !!order.cancelled ||
@@ -3584,7 +3660,12 @@ function OrderBody({
             {payment ? (
               <div className="space-y-4">
                 <Field label="Mód">{payment.method ?? "—"}</Field>
-                {payment.state ? (
+                {payment.state &&
+                !(
+                  transferUnsent &&
+                  (payment.state === "REFUNDED" ||
+                    payment.state === "PARTIALLY_REFUNDED")
+                ) ? (
                   <span className="inline-block rounded-full bg-pilot-blue-50 px-3 py-1 text-xs font-medium text-pilot-blue-700">
                     {WEBSHOP_ORDER_PAYMENT_STATE_LABELS[payment.state]}
                   </span>
@@ -3609,7 +3690,7 @@ function OrderBody({
                     {payment.captured ? (
                       <Field label="Levonva">{money(payment.captured)}</Field>
                     ) : null}
-                    {payment.refunded ? (
+                    {payment.refunded && !transferUnsent ? (
                       <Field label="Visszatérítve">
                         {money(payment.refunded)}
                       </Field>
@@ -3637,6 +3718,23 @@ function OrderBody({
                     money={money}
                     canManage={canManage}
                     onSettle={onSettleManualRefund}
+                  />
+                ) : null}
+                {order.transferRefund ? (
+                  <TransferRefundNotice
+                    refund={order.transferRefund}
+                    money={money}
+                    today={BUDAPEST_DAY.format(new Date(now))}
+                    canRecord={canManage}
+                    onSave={(refundedOn) =>
+                      onRecordTransferRefund({
+                        refundedOn,
+                        // the button exists only on an available one
+                        amount: order.transferRefund!.available
+                          ? order.transferRefund!.amount
+                          : 0,
+                      })
+                    }
                   />
                 ) : null}
                 {order.cardPayment ? (

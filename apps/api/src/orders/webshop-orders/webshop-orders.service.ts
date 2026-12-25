@@ -68,6 +68,7 @@ import {
   sortItems,
   toListItem,
   externalSettlingNumber,
+  BANK_TRANSFER_PROVIDER_ID,
 } from "./webshop-orders.rules.js";
 import { toDetail } from "./webshop-order-detail.rules.js";
 import {
@@ -477,8 +478,10 @@ export class WebshopOrdersService {
       [invoices.get(id), finalInvoices.get(id)],
       cancelled,
     );
+    const transferRefund = await this.transferRefundOf(client, order);
     return {
       ...detail,
+      ...(transferRefund && { transferRefund }),
       // a canceled order ships nothing, so no line warns about stock (card cc4a8ccb)
       lines: withStockFlags(
         detail.lines,
@@ -566,6 +569,48 @@ export class WebshopOrdersService {
   ): Promise<MedusaShippingNoticeResult> {
     const client = await this.client();
     return client.sendShippingNotice(id, notice);
+  }
+
+  /**
+   * „Visszautaltuk” (card 30372fb9): the shop's own numbers, asked only for a canceled order whose bank transfer came in.
+   * A shop without the route is said so; a shop that cannot be asked leaves the block out and the page stands.
+   */
+  private async transferRefundOf(
+    client: MedusaAdminClient,
+    order: MedusaOrderDetailRow,
+  ): Promise<WebshopOrderDetail["transferRefund"]> {
+    const transferCameIn = order.payment_collections?.some(
+      (collection) =>
+        Number(collection.captured_amount ?? 0) > 0 &&
+        collection.payments?.some(
+          (payment) => payment.provider_id === BANK_TRANSFER_PROVIDER_ID,
+        ),
+    );
+    // the shop's cancel, not the page's „Lemondva”: an unsuccessful close of an unshipped order cancels it too
+    if (!transferCameIn || order.status !== "canceled") return null;
+    try {
+      const state = await client.transferRefundState(order.id);
+      if (!state) return { available: false };
+      const { record } = state;
+      if (record)
+        return {
+          available: true,
+          amount: record.amount,
+          sent: {
+            refundedOn: record.refunded_on,
+            by: record.by,
+            at: record.at,
+          },
+        };
+      return state.recordable
+        ? { available: true, amount: state.amount, sent: null }
+        : null;
+    } catch (error) {
+      this.logger.warn(
+        `order ${order.id}: the transfer refund state could not be read (${error instanceof Error ? error.name : "error"})`,
+      );
+      return null;
+    }
   }
 
   /** A rendelés és az üzleti státusza a webshopból, nyersen (a számla ebből készül). */

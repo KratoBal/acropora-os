@@ -660,6 +660,19 @@ export interface WebshopOrderDetail {
   /** A kártyás fizetés útja (zárolás, feloldás, fizetési link); más fizetésnél `null`. */
   cardPayment: WebshopOrderCardPayment | null;
   /**
+   * THE BANK TRANSFER OF A CANCELED ORDER (card 30372fb9), as the shop counts it: `amount` came in by transfer and goes back
+   * by hand, `sent` is a person's record that it was sent. `available: false`: the shop cannot take that record yet. `null`
+   * or absent: nothing of the kind.
+   */
+  transferRefund?:
+    | { available: false }
+    | {
+        available: true;
+        amount: number;
+        sent: { refundedOn: string; by: string; at: string } | null;
+      }
+    | null;
+  /**
    * KÉZI VISSZATÉRÍTÉS KELL (commerce #895, kártya 527ba41e): a sikertelen lezárás a pontot és az ajándékkártyát visszaadta, de a
    * kártyán RÖGZÍTETT összeget nem térítette vissza (a feladott csomag fulfillmentjét a webshop nem mondja le, így a rendelés sem
    * mondható le). `amount` a rögzített, vissza nem térített összeg a rendelés pénznemében, `creditLines` a visszaadott jóváírás-sorok
@@ -1128,4 +1141,10 @@ export interface WebshopOrderTransferSwitchResult {
   from: string | null;
   /** Lekerült-e az utánvét-díj sora. */
   removedCodFee: boolean;
+}
+
+/** "Visszautaltuk": the day the money was sent, and the amount the page showed. */
+export interface WebshopTransferRefundInput {
+  refundedOn: string;
+  amount: number;
 }
