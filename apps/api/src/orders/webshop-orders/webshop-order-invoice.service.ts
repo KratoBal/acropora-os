@@ -241,6 +241,11 @@ export class WebshopOrderInvoiceService {
   > {
     this.requireIssuing();
     const { order, status } = await this.orders.source(orderId);
+    // canceled in the shop (card cc4a8ccb): no payment request, neither a new one nor an issued one again
+    if (order.status === "canceled")
+      throw new ConflictException(
+        cancelledOrderRefusal("canceled", "díjbekérő nem küldhető"),
+      );
     if (
       orderPaymentProviderId(
         primaryPaymentCollection(order.payment_collections),
@@ -857,6 +862,11 @@ export class WebshopOrderInvoiceService {
       );
 
     const { order, status } = await this.orders.source(orderId);
+    const cancelled = cancelledOrderOf(order, status?.status);
+    if (cancelled)
+      throw new ConflictException(
+        cancelledOrderRefusal(cancelled, "előlegszámla nem állítható ki"),
+      );
     const refusal = proformaRefusal(statusOf(status?.status));
     if (refusal) throw new ConflictException(refusal);
     if (

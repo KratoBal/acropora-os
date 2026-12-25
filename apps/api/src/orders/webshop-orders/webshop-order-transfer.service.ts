@@ -99,7 +99,12 @@ export class WebshopOrderTransferService {
         "A beérkezés napja nem lehet a jövőben.",
       );
 
-    const { order } = await this.orders.source(orderId);
+    const { order, status } = await this.orders.source(orderId);
+    const cancelled = cancelledOrderOf(order, status?.status);
+    if (cancelled)
+      throw new ConflictException(
+        cancelledOrderRefusal(cancelled, "a beérkezés nem rögzíthető"),
+      );
     if (
       orderPaymentProviderId(
         primaryPaymentCollection(order.payment_collections),

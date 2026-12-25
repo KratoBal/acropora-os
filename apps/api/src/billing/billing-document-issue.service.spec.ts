@@ -853,6 +853,44 @@ describe("BillingDocumentIssueService", () => {
     assert.equal(asked.length, 3);
   });
 
+  // kártya cc4a8ccb. MI PIROSÍT: a lemondás előtt mentett számla-, előleg- vagy díjbekérő-vázlat a Számlázásból kiállítható; a
+  // sztornó vagy a helyesbítő is a zárba akad (azoknak a lemondott rendelésen is mennie kell)
+  it("WEBSHOP-CANCELLED: no invoice, advance or proforma goes out for a canceled order; a correction is not asked", async () => {
+    for (const [documentType, name] of [
+      ["INVOICE", "számla"],
+      ["ADVANCE_INVOICE", "előlegszámla"],
+      ["PROFORMA", "díjbekérő"],
+    ] as const) {
+      const s = setup({
+        over: { ...webshopRow, documentType },
+        cancellation: { of: async () => "canceled" },
+      });
+      await assert.rejects(
+        issue(s.service),
+        {
+          status: 409,
+          message: `A rendelés le van mondva a webshopban: ${name} nem állítható ki. Ha már érkezett rá pénz, azt kézzel kell visszautalni.`,
+        },
+        documentType,
+      );
+      assert.deepEqual([s.calls.claim, s.calls.generate], [0, 0], documentType);
+    }
+    for (const documentType of ["CORRECTION", "STORNO"]) {
+      const asked: string[] = [];
+      const s = setup({
+        over: { ...webshopRow, documentType },
+        cancellation: {
+          of: async (orderId: string) => {
+            asked.push(orderId);
+            return "canceled";
+          },
+        },
+      });
+      await issue(s.service).catch(() => undefined);
+      assert.deepEqual(asked, [], documentType);
+    }
+  });
+
   it("WEBSHOP-FINAL-RELABELLED (barracuda on #2980): a final invoice written to MANUAL still meets the balance and claims nothing", async () => {
     const relabelled = {
       ...webshopFinal,

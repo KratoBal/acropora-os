@@ -4009,6 +4009,46 @@ describe("a cancelled order", () => {
     ).toBe("/penzugy/szamlazas/webshop-order_38");
   });
 
+  it("offers no mail resend and no receipt button, and says to send money back by hand", async () => {
+    const proforma = {
+      id: "p-38",
+      status: "ISSUED" as const,
+      number: "D-ACR-38",
+      dueDate: "2026-10-14",
+      emailStatus: "SENT" as const,
+      grossAmount: "18900.0000",
+      expired: false,
+    };
+    const money = { invoiceNumber: null, bankTransfer: true, proforma };
+    const view = await show({ ...open, ...money });
+    expect(
+      screen.getByRole("button", { name: "Értesítő újraküldése" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Utalás beérkezett" }),
+    ).toBeTruthy();
+    view.unmount();
+    await show({ ...cancelled, ...money });
+    expect(
+      screen.queryByRole("button", { name: "Értesítő újraküldése" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /beérkezett/ })).toBeNull();
+    expect(document.body.textContent).toContain(
+      "Ha már érkezett rá pénz, azt kézzel kell visszautalni.",
+    );
+  });
+
+  it("offers no proforma; the open transfer order offers one", async () => {
+    const transfer = { ...open, invoiceNumber: null, bankTransfer: true };
+    const view = await show(transfer);
+    expect(
+      screen.getByRole("button", { name: "Díjbekérő kiküldése" }),
+    ).toBeTruthy();
+    view.unmount();
+    await show({ ...cancelled, invoiceNumber: null, bankTransfer: true });
+    expect(screen.queryByRole("button", { name: /Díjbekérő/ })).toBeNull();
+  });
+
   it("offers neither a parcel nor an invoice; the open order offers both", async () => {
     const view = await show(open);
     expect(

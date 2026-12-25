@@ -184,7 +184,7 @@ export const cancelledOrderRefusal = (
   cancelled: "canceled" | "closed_unsuccessfully",
   what: string,
 ) =>
-  `A rendelés ${cancelled === "canceled" ? "le van mondva a webshopban" : "sikertelenül lezárt"}: ${what}. A beérkezett pénz visszatérítés, kézzel rendezd.`;
+  `A rendelés ${cancelled === "canceled" ? "le van mondva a webshopban" : "sikertelenül lezárt"}: ${what}. Ha már érkezett rá pénz, azt kézzel kell visszautalni.`;
 
 /** Ezekben az állapotokban még (vagy már) nem állítunk ki számlát. */
 const NOT_INVOICEABLE: readonly WebshopOrderStatus[] = [

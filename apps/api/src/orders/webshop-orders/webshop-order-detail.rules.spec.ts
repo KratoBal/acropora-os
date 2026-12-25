@@ -790,6 +790,23 @@ describe("the processing bar", () => {
     assert.deepEqual(result.nextStatuses, []);
   });
 
+  // the line edit and the split services refuse on these two fields, with the reason
+  it("an order canceled in the shop offers no line change", () => {
+    const refusal = {
+      allowed: false,
+      reason: /le van mondva a webshopban/,
+    };
+    for (const edit of [
+      detail({ status: "canceled" }).lineEdit,
+      detail({ status: "canceled" }).splitEdit,
+    ]) {
+      assert.equal(edit.allowed, refusal.allowed);
+      assert.match(edit.reason!, refusal.reason);
+    }
+    assert.equal(detail().lineEdit.allowed, true);
+    assert.equal(detail().splitEdit.allowed, true);
+  });
+
   it("an open order and an unsuccessful close keep their own status words", () => {
     const open = detail();
     assert.equal(open.cancelled, undefined);
