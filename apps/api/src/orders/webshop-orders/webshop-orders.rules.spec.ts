@@ -1,7 +1,12 @@
+import "reflect-metadata";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { plainToInstance } from "class-transformer";
+import { validate } from "class-validator";
+
 import type { MedusaOrderOverviewRow } from "../../integrations/medusa/medusa-admin.client.js";
+import { WebshopOrderListQueryDto } from "./dto/webshop-order-list-query.dto.js";
 import {
   NO_FACTS,
   applyFilters,
@@ -821,6 +826,21 @@ describe("an order canceled in the shop, on the list", () => {
       ids(applyFilters([gone, open], { status: "pending_processing" })),
       ["open"],
     );
+  });
+
+  it("is found under the Lemondva filter, and only it", () => {
+    assert.deepEqual(ids(applyFilters([gone, open], { status: "cancelled" })), [
+      "gone",
+    ]);
+  });
+
+  it("the list query accepts the Lemondva filter", async () => {
+    const problems = async (status: string) =>
+      (
+        await validate(plainToInstance(WebshopOrderListQueryDto, { status }))
+      ).map((error) => error.property);
+    assert.deepEqual(await problems("cancelled"), []);
+    assert.deepEqual(await problems("gone"), ["status"]);
   });
 
   it("sorts by status with the unsuccessful ones, not where it was left", () => {

@@ -479,7 +479,12 @@ export class WebshopOrdersService {
     );
     return {
       ...detail,
-      lines: withStockFlags(detail.lines, detail.status.code, stock),
+      // a canceled order ships nothing, so no line warns about stock (card cc4a8ccb)
+      lines: withStockFlags(
+        detail.lines,
+        detail.cancelled ? null : detail.status.code,
+        stock,
+      ),
       ...(stockWarnings.length ? { stockWarnings } : {}),
     };
   }

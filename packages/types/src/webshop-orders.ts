@@ -325,7 +325,8 @@ export interface WebshopOrderListQuery {
   /** ÉÉÉÉ-HH-NN, a leadás napja, a kettő zárt intervallum. */
   from?: string;
   to?: string;
-  status?: WebshopOrderStatus;
+  /** `cancelled`: canceled in the shop, which is not a business status (card cc4a8ccb). */
+  status?: WebshopOrderStatus | "cancelled";
   shippingMethod?: string;
   paymentMethod?: string;
   paymentState?: WebshopOrderPaymentState;

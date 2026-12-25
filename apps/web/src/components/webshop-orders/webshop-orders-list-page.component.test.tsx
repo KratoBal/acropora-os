@@ -703,4 +703,35 @@ describe("an order canceled in the shop", () => {
     expect(line.textContent).toContain("✕");
     expect(line.textContent).not.toContain("Státuszváltás ideje ismeretlen");
   });
+
+  it("without a business status it still reads Lemondva", async () => {
+    api.list.mockResolvedValue(
+      response([
+        order({
+          cancelled: true,
+          status: {
+            code: null,
+            label: "Lemondva",
+            changedAt: null,
+            stale: false,
+          },
+        }),
+      ]),
+    );
+    render(createElement(WebshopOrdersListPage));
+    const line = await row(/#38 megnyitása$/);
+    expect(line.textContent).toContain("Lemondva");
+    expect(line.textContent).not.toContain("Nincs státusz");
+  });
+
+  it("the status filter offers Lemondva, which opens the all view with it", async () => {
+    api.list.mockResolvedValue(response([order()]));
+    render(createElement(WebshopOrdersListPage));
+    await row(/#38 megnyitása$/);
+    const select = screen.getByRole("combobox", { name: "Státusz" });
+    fireEvent.change(select, { target: { value: "cancelled" } });
+    const url = String(nav.replace.mock.calls.at(-1)?.[0]);
+    expect(url).toContain("status=cancelled");
+    expect(url).toContain("view=all");
+  });
 });

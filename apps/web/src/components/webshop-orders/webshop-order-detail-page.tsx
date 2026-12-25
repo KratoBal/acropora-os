@@ -3078,6 +3078,9 @@ function OrderBody({
     | null
   >(null);
   const selection = useLineSelection(order.lines.map((line) => line.id));
+  // nothing is captured on an order that was called off (card cc4a8ccb)
+  const calledOff =
+    !!order.cancelled || order.status.code === "closed_unsuccessfully";
   // a webshopban lemondott rendelés is végállapot, akármit mond a tárolt státusza
   const terminal =
     !!order.cancelled ||
@@ -3506,7 +3509,8 @@ function OrderBody({
             ) : null}
             <div className="mt-4 flex flex-col-reverse gap-4 border-t border-pilot-grey-200 pt-4 sm:flex-row sm:items-end sm:justify-between">
               <div className="flex flex-wrap gap-2">
-                {payment?.authorized != null &&
+                {!calledOff &&
+                payment?.authorized != null &&
                 payment.state === "AUTHORIZED" ? (
                   <>
                     <span className="rounded-full bg-pilot-blue-50 px-3 py-1 text-xs font-medium text-pilot-blue-700">
@@ -3565,6 +3569,7 @@ function OrderBody({
           <ShortagesCard
             order={order}
             canManage={canManage}
+            calledOff={calledOff}
             onSearchVariants={onSearchVariants}
           />
         </div>
@@ -3591,7 +3596,11 @@ function OrderBody({
                         ? money(payment.authorized)
                         : "—"}
                     </Field>
-                    <Field label="Levonandó">{money(payment.toCapture)}</Field>
+                    {calledOff ? null : (
+                      <Field label="Levonandó">
+                        {money(payment.toCapture)}
+                      </Field>
+                    )}
                     {payment.captured ? (
                       <Field label="Levonva">{money(payment.captured)}</Field>
                     ) : null}

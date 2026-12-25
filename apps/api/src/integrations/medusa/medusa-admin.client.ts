@@ -876,6 +876,8 @@ export interface MedusaWithdrawal {
 export interface MedusaOrderDetailRow {
   id: string;
   /** Medusa's own order state (`pending`, `completed`, `canceled`, ...); an older answer lacks it. */
+  /** When the order was canceled; absent on an open order. */
+  canceled_at?: string | null;
   status?: string | null;
   display_id: number;
   created_at: string;
@@ -2166,6 +2168,8 @@ export const ORDER_DETAIL_FIELDS = [
   "id",
   // Medusa's own state: `canceled` after the shop's cancel (barracuda N3a: the OS stops the balance, the final invoice and the pairing)
   "status",
+  // when it was canceled (card cc4a8ccb): the history's own row
+  "canceled_at",
   "display_id",
   "created_at",
   "email",

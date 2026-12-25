@@ -19,6 +19,7 @@ import type {
 
 import { WebshopOrderLinesService } from "./webshop-order-lines.service.js";
 import { WebshopOrdersService } from "./webshop-orders.service.js";
+import { cancelledOrderRefusal } from "./webshop-order-invoice.rules.js";
 
 export const WEBSHOP_SHORTAGE_STORE = Symbol("WEBSHOP_SHORTAGE_STORE");
 
@@ -115,6 +116,16 @@ export class WebshopOrderShortagesService {
   ): Promise<WebshopOrderShortageView> {
     // a rendelésnek léteznie kell a webshopban (a 404 a webshop mondata), és a tételei innen jönnek
     const detail = await this.orders.detail(orderId);
+    // nothing is to be bought for an order that will not ship (card cc4a8ccb)
+    const calledOff = detail.cancelled
+      ? "canceled"
+      : detail.status.code === "closed_unsuccessfully"
+        ? "closed_unsuccessfully"
+        : null;
+    if (calledOff)
+      throw new ConflictException(
+        cancelledOrderRefusal(calledOff, "hiány nem vehető fel"),
+      );
     if (input.lines.length < 1 || input.lines.length > LINES_MAX)
       refuse(`A hiánynak 1 és ${LINES_MAX} közötti számú tétele lehet.`);
     const seen = new Set<string>();

@@ -93,10 +93,13 @@ const isWhole = (value: number) => Number.isInteger(value);
 export function ShortagesCard({
   order,
   canManage,
+  calledOff,
   onSearchVariants,
 }: {
   order: OrderForShortages;
   canManage: boolean;
+  /** Canceled or unsuccessfully closed: no new shortage is recorded (card cc4a8ccb). */
+  calledOff?: boolean;
   /** The page's own variant search: the replacement is picked from the same list as the line replace dialog. */
   onSearchVariants: (query: string) => Promise<WebshopVariantOption[]>;
 }) {
@@ -139,7 +142,7 @@ export function ShortagesCard({
         <h2 className="text-base font-semibold text-pilot-grey-900">
           Készlethiány
         </h2>
-        {canManage ? (
+        {canManage && !calledOff ? (
           <PilotButton
             size="regular"
             variant="secondary"

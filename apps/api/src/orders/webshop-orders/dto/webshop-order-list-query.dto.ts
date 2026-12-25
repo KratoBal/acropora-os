@@ -45,7 +45,8 @@ export class WebshopOrderListQueryDto implements WebshopOrderListQuery {
   @IsOptional() @IsString() @MaxLength(100) q?: string;
   @IsOptional() @Matches(DAY) from?: string;
   @IsOptional() @Matches(DAY) to?: string;
-  @IsOptional() @IsIn([...WEBSHOP_ORDER_STATUSES]) status?: WebshopOrderStatus;
+  @IsOptional() @IsIn([...WEBSHOP_ORDER_STATUSES, "cancelled"]) status?:
+    WebshopOrderStatus | "cancelled";
   @IsOptional() @IsString() @MaxLength(100) shippingMethod?: string;
   @IsOptional() @IsString() @MaxLength(100) paymentMethod?: string;
   @IsOptional() @IsIn(PAYMENT_STATES) paymentState?: WebshopOrderPaymentState;
