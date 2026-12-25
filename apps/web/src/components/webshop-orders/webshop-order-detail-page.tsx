@@ -74,6 +74,7 @@ import {
 import { formatStatusAge } from "@/components/webshop/webshop-orders-page";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
 import { ApiError } from "@/lib/api/client";
+import { formatDayHu } from "@/lib/format/date";
 import { webshopOrdersApi } from "@/lib/api/webshop-orders";
 import { BillingIssueConfirmDialog } from "@/components/billing/billing-issue-confirm-dialog";
 import { useBillingTestIssuer } from "@/components/billing/use-billing-test-issuer";
@@ -2251,8 +2252,7 @@ function TransferRefundNotice({
     return (
       <p className="text-sm text-pilot-green-700">
         Visszautaltuk: {money(refund.amount)} ·{" "}
-        {LONG_DATE.format(new Date(`${refund.sent.refundedOn}T12:00:00Z`))} ·{" "}
-        {refund.sent.by}
+        {formatDayHu(refund.sent.refundedOn)} · {refund.sent.by}
       </p>
     );
   return (

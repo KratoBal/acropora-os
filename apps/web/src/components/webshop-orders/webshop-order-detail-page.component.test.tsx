@@ -4052,9 +4052,10 @@ describe("a cancelled order", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Visszautaltuk" }));
     fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
-    expect((await screen.findByText(/^Visszautaltuk: /)).textContent).toContain(
-      "Kiss Anna",
-    );
+    const done = (await screen.findByText(/^Visszautaltuk: /)).textContent!;
+    // the day as given, with no clock time it never had
+    expect(done).toContain("2026. 10. 05. · Kiss Anna");
+    expect(done).not.toMatch(/\d{1,2}:\d{2}/);
     expect(api.recordTransferRefund.mock.calls[0]?.[2]).toMatchObject({
       amount: 5000,
     });
