@@ -9,6 +9,7 @@ import {
   szamlazzDocumentTotals,
   szamlazzLineAmounts,
   szamlazzUnitNetFromGross,
+  webshopNegativeTotalRefusal,
   webshopProformaExpired,
   type BillingDocumentDetail,
   type BillingDocumentStatus,
@@ -920,6 +921,9 @@ export function invoiceDraftOf(
       message:
         "A webshop nem adta meg a rendelés végösszegét, ezért a számla nem állítható ki.",
     };
+  // the invoice's, the final invoice's and the proforma's one draft: none of them below zero (card d305e78a)
+  const negative = webshopNegativeTotalRefusal(orderTotal, currency);
+  if (negative) return { ok: false, message: negative };
   const difference = Math.round((invoiceGross - orderTotal) * 100) / 100;
   if (Math.abs(difference) >= 1)
     return {

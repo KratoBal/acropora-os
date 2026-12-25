@@ -12,6 +12,7 @@ import {
   billingEmailDelivery,
   checkBillingIssueDates,
   OPEN_ADVANCES_SHOWN,
+  webshopNegativeTotalRefusal,
   type AuthenticatedUser,
   type BillingDocumentDetail,
   type BillingDocumentType,
@@ -446,6 +447,15 @@ export class BillingDocumentIssueService {
         )),
     );
     if (finalProblem) throw new BadRequestException(finalProblem);
+    // NO NEGATIVE DOCUMENT FOR A WEBSHOP ORDER (card d305e78a): a saved draft too, whoever issues it. Credit notes and
+    // cancellations take other paths, and a document of no webshop order is not asked
+    const negativeProblem = webshopOrderOf(row)
+      ? webshopNegativeTotalRefusal(
+          Number(input.totals.grossAmount),
+          row.currency,
+        )
+      : null;
+    if (negativeProblem) throw new ConflictException(negativeProblem);
     // AZ ELŐLEGEZETT MUNKA SIMA SZÁMLÁJA (L6): a foglalás és a Számlázz.hu előtt
     const advanceProblem = await this.openAdvanceProblem(row);
     if (advanceProblem) throw new ConflictException(advanceProblem);

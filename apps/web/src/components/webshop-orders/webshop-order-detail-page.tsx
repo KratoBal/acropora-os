@@ -48,6 +48,7 @@ import {
   type WebshopProformaAdvance,
   type WebshopProformaSummary,
   WEBSHOP_INVOICE_BUYER_MISMATCH_PREFIX,
+  webshopNegativeTotalRefusal,
   billingEmailModeFor,
   BILLING_MAIL_OUTCOME_UNKNOWN,
   type BillingEmailMode,
@@ -983,6 +984,11 @@ function InvoiceCard({
   // a prepaid order covered in full after its pro forma waits for no transfer: nothing is left to pay, and no money came in by one
   const nothingDue =
     !order.transferReceipt && Math.round(order.totals.total) <= 0;
+  // more credit than the order costs: no invoice is issued, and the card says why instead of the button (card d305e78a)
+  const negative = webshopNegativeTotalRefusal(
+    order.totals.total,
+    order.currency,
+  );
   const transferWait =
     !invoice && order.bankTransfer && !external && !nothingDue
       ? transferInvoiceWait(order.transferReceipt)
@@ -1101,6 +1107,14 @@ function InvoiceCard({
                 {order.status.code === "pending_processing"
                   ? "A számla a visszaigazolás után állítható ki."
                   : "Erre a rendelésre nem állítunk ki számlát."}
+              </p>
+            ) : negative ? (
+              <p
+                role="alert"
+                data-testid="webshop-negative-total"
+                className="rounded-lg bg-pilot-amber-50 p-3 text-sm text-pilot-amber-700"
+              >
+                {negative}
               </p>
             ) : canIssue ? (
               <PilotButton

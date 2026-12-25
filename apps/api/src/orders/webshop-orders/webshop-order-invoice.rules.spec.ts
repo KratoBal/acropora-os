@@ -1655,3 +1655,42 @@ describe("the invoice of an order with nothing left to pay", () => {
     );
   });
 });
+
+/*
+  MORE CREDIT THAN THE ORDER (card d305e78a; on the test shop, order #333: items 11 500, gift card 12 000, total -500). MI PIROSÍT:
+  a negative total makes a draft (the invoice, the proforma), or a fully covered order (0, or Medusa's dust) stops being invoiceable.
+*/
+describe("an order with more credit than it costs", () => {
+  const overCovered = (total: number) =>
+    order({
+      total,
+      credit_lines: [
+        {
+          id: "cl_1",
+          amount: 26840 - total,
+          reference: "gift_card",
+          reference_id: null,
+          metadata: null,
+        },
+      ],
+      payment_collections: [],
+    });
+
+  it("makes neither an invoice nor a proforma, and says why", () => {
+    for (const build of [invoiceDraftOf, proformaDraftOf]) {
+      const result = build(overCovered(-500), { customerId: "c1", now: NOW });
+      assert.ok(!result.ok);
+      assert.match(result.message, /végösszege negatív \(-500 Ft\)/);
+    }
+  });
+
+  it("still invoices a total of 0 and the dust below it", () => {
+    for (const total of [0, -6.1e-21]) {
+      const result = invoiceDraftOf(overCovered(total), {
+        customerId: "c1",
+        now: NOW,
+      });
+      assert.ok(result.ok, result.ok ? "" : result.message);
+    }
+  });
+});
