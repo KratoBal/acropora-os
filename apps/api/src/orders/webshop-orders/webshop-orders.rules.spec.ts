@@ -774,6 +774,56 @@ describe("a covered row that keeps its old reading (card 50df4bfe)", () => {
   });
 });
 
+// card ec19e178. RED when: a called-off transfer row says the money was refunded (the shop's own booking on cancel), or a
+// card row or an open row loses its state
+describe("the payment state of a called off transfer row", () => {
+  const refunded = (provider_id: string) => ({
+    provider_id,
+    status: "completed",
+    amount: 16500,
+    captured_amount: 16500,
+    refunded_amount: 16500,
+  });
+  const stateOf = (over: Partial<MedusaOrderOverviewRow>) =>
+    item({ id: "t", ...over }).payment.state;
+  const unsuccessful = {
+    code: "closed_unsuccessfully",
+    label: "Sikertelen",
+    changed_at: hoursAgo(1),
+  };
+
+  it("names the method alone on a canceled or unsuccessfully closed one", () => {
+    const payment = refunded("pp_acropora_transfer");
+    assert.equal(stateOf({ payment, status: "canceled" }), null);
+    assert.equal(stateOf({ payment, business_status: unsuccessful }), null);
+    assert.equal(
+      stateOf({
+        payment: { ...payment, refunded_amount: 500 },
+        status: "canceled",
+      }),
+      null,
+    );
+    assert.equal(
+      item({ id: "t", payment, status: "canceled" }).payment.method,
+      "Előre utalás",
+    );
+  });
+
+  it("keeps the state of a card row and of an open transfer row", () => {
+    assert.equal(
+      stateOf({
+        payment: refunded("pp_stripe_stripe"),
+        status: "canceled",
+      }),
+      "REFUNDED",
+    );
+    assert.equal(
+      stateOf({ payment: refunded("pp_acropora_transfer") }),
+      "REFUNDED",
+    );
+  });
+});
+
 /*
   A WEBSHOPBAN LEMONDOTT RENDELÉS A LISTÁN (kártya cc4a8ccb). MI PIROSÍT: a sor a régi üzleti státuszt írja; nyitottnak vagy
   számlálóban teendőnek számít; a régi státuszára szűrve előjön; díjbekérő-hiányt jelez. A tárolt kód nem íródik át.

@@ -342,9 +342,16 @@ function listPaymentOf(
       holdExpiresAt: null,
       holdWarning: null,
     };
+  const state = paymentStateOf(row.payment);
+  // the shop books a refund on cancel for a bank transfer too, though no money moved, and the row does not say whether a
+  // person has sent it since (card ec19e178): a called-off transfer row names the method alone
+  const unsentRefundUnknown =
+    (row.status === "canceled" || code === "closed_unsuccessfully") &&
+    row.payment?.provider_id === BANK_TRANSFER_PROVIDER_ID &&
+    (state === "REFUNDED" || state === "PARTIALLY_REFUNDED");
   return {
     method: paymentMethodLabel(row.payment?.provider_id ?? null),
-    state: paymentStateOf(row.payment),
+    state: unsentRefundUnknown ? null : state,
     holdExpiresAt: row.payment?.hold_expires_at ?? null,
     holdWarning: holdWarningOf(row.payment?.hold_expires_at, code, now),
   };
