@@ -226,7 +226,7 @@ function StatusCell({
   item: WebshopOrderListItem;
   now: number;
 }) {
-  if (!item.status.code)
+  if (!item.status.code && !item.cancelled)
     return (
       <span className="block">
         <span className="text-pilot-grey-500">Nincs státusz</span>
@@ -234,8 +234,9 @@ function StatusCell({
       </span>
     );
   // canceled in the shop: the unsuccessful tile, and no status age (the stored status did not change then)
+  // a canceled order may have no business status at all
   const tile =
-    STATUS_TILE[item.cancelled ? "closed_unsuccessfully" : item.status.code];
+    STATUS_TILE[item.cancelled ? "closed_unsuccessfully" : item.status.code!];
   return (
     <span className="flex items-start gap-2">
       <span
@@ -772,7 +773,15 @@ export function WebshopOrdersListPage() {
             chevron
             aria-label="Státusz"
             value={params.get("status") ?? ""}
-            onChange={(value) => setParam("status", value)}
+            onChange={(value) =>
+              value === "cancelled"
+                ? // canceled orders are not open: the filter shows them in the all view
+                  replace((next) => {
+                    next.set("status", value);
+                    next.set("view", "all");
+                  })
+                : setParam("status", value)
+            }
             className="min-w-[180px] flex-[1_1_180px] [&_select]:h-10"
           >
             <option value="">Minden státusz</option>
@@ -781,6 +790,7 @@ export function WebshopOrdersListPage() {
                 {WEBSHOP_ORDER_STATUS_LABELS[status]}
               </option>
             ))}
+            <option value="cancelled">Lemondva</option>
           </PilotSelect>
           <PilotSelect
             chevron

@@ -472,6 +472,12 @@ export function historyOf(
   }));
 }
 
+/** The shop's cancel as a history row (card cc4a8ccb): the business status history does not carry it. */
+const cancelRowOf = (
+  at: string | null | undefined,
+): WebshopOrderDetail["history"] =>
+  at ? [{ at, text: "Lemondva a webshopban", mail: null }] : [];
+
 const relatedOf = (
   metadata: Record<string, unknown> | null,
 ): { id: string; role: "pickup" | "parent" } | null => {
@@ -619,6 +625,8 @@ export function transferSwitchOf(input: {
   paymentState: string | null;
   invoice: unknown;
   related: boolean;
+  /** Canceled in the shop (card cc4a8ccb). */
+  cancelled?: boolean;
 }): { allowed: boolean; reason: string | null } {
   const reason = input.bankTransfer
     ? "A rendelés már előre utalásos."
@@ -626,18 +634,20 @@ export function transferSwitchOf(input: {
         input.status === "closed" ||
         input.status === "closed_unsuccessfully"
       ? "A rendelés már úton van vagy lezárult."
-      : input.related
-        ? "Vegyes kosár rendelése (élő állat és kiszállítandó tétel két rendelésben): most nem állítható át."
-        : input.invoice
-          ? "A rendelésen már van számla."
-          : input.paymentState === "CAPTURED" ||
-              input.paymentState === "PARTIALLY_CAPTURED" ||
-              input.paymentState === "PARTIALLY_REFUNDED" ||
-              input.paymentState === "REFUNDED"
-            ? "A rendelést már kifizették."
-            : !input.paymentMethod
-              ? "A rendelés fizetési módja nem ismert."
-              : null;
+      : input.cancelled
+        ? cancelledOrderRefusal("canceled", "előre utalásra nem állítható")
+        : input.related
+          ? "Vegyes kosár rendelése (élő állat és kiszállítandó tétel két rendelésben): most nem állítható át."
+          : input.invoice
+            ? "A rendelésen már van számla."
+            : input.paymentState === "CAPTURED" ||
+                input.paymentState === "PARTIALLY_CAPTURED" ||
+                input.paymentState === "PARTIALLY_REFUNDED" ||
+                input.paymentState === "REFUNDED"
+              ? "A rendelést már kifizették."
+              : !input.paymentMethod
+                ? "A rendelés fizetési módja nem ismert."
+                : null;
   return { allowed: reason === null, reason };
 }
 
@@ -890,6 +900,7 @@ export function toDetail(input: {
       paymentState: payment?.state ?? null,
       invoice: facts.invoice,
       related: !!related,
+      cancelled,
     }),
     split: input.split ?? { from: null, into: [] },
     steps: stepsOf(
@@ -909,6 +920,10 @@ export function toDetail(input: {
     relatedOrder: related
       ? { ...related, displayId: input.relatedDisplayId }
       : null,
-    history: historyOf(status),
+    history: cancelled
+      ? [...historyOf(status), ...cancelRowOf(order.canceled_at)].sort((a, b) =>
+          a.at.localeCompare(b.at),
+        )
+      : historyOf(status),
   };
 }

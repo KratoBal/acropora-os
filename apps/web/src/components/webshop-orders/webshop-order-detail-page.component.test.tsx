@@ -4009,6 +4009,29 @@ describe("a cancelled order", () => {
     ).toBe("/penzugy/szamlazas/webshop-order_38");
   });
 
+  it("shows no amount to capture and offers no shortage; the open order has both", async () => {
+    const payment = {
+      method: "Utánvét",
+      state: "AWAITING" as const,
+      authorized: 0,
+      toCapture: 9600,
+      captured: 0,
+      refunded: 0,
+      stripePaymentIntentId: null,
+    };
+    const view = await show({ ...open, payment });
+    expect(screen.getByText("Levonandó")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Hiány felvétele" }),
+    ).toBeTruthy();
+    view.unmount();
+    await show({ ...cancelled, payment });
+    expect(screen.queryByText("Levonandó")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Hiány felvétele" }),
+    ).toBeNull();
+  });
+
   it("offers no mail resend and no receipt button, and says to send money back by hand", async () => {
     const proforma = {
       id: "p-38",

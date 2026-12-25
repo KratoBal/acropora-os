@@ -491,8 +491,13 @@ export function applyFilters(
     const day = budapestDay(item.createdAt);
     if (query.from && day < query.from) return false;
     if (query.to && day > query.to) return false;
-    // a canceled order reads „Lemondva”, so it is not found under the status it was left in
-    if (query.status && (item.cancelled || item.status.code !== query.status))
+    // a canceled order reads „Lemondva”: found under that filter only, not under the status it was left in
+    if (
+      query.status &&
+      (query.status === "cancelled"
+        ? !item.cancelled
+        : item.cancelled || item.status.code !== query.status)
+    )
       return false;
     if (query.shippingMethod && item.shipping.method !== query.shippingMethod)
       return false;

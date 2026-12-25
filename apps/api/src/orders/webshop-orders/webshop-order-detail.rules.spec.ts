@@ -346,6 +346,7 @@ describe("the detail", () => {
       [{ bankTransfer: true }, /már előre utalásos/],
       [{ status: "out_for_delivery" }, /úton van vagy lezárult/],
       [{ status: "closed_unsuccessfully" }, /úton van vagy lezárult/],
+      [{ cancelled: true }, /le van mondva a webshopban: előre utalásra/],
       [{ related: true }, /Vegyes kosár/],
       [{ invoice: { number: "ACR-1" } }, /már van számla/],
       [{ paymentState: "CAPTURED" }, /már kifizették/],
@@ -1437,5 +1438,34 @@ describe("a fully covered prepaid order", () => {
     assert.equal(result.steps[1]!.detail, "Számla kiállítása");
     // the control: with something to pay it waits as before
     assert.equal(prepaid({}).steps[1]!.detail, TRANSFER_INVOICE_STEP);
+  });
+});
+
+// kártya cc4a8ccb. MI PIROSÍT: az előzményekből nem derül ki, hogy és mikor mondták le a rendelést
+describe("the cancellation in the history", () => {
+  // after the status rows of the helper, so it has to come last
+  const at = "2026-10-05T11:45:00.000Z";
+  it("a canceled order has its own row, with the shop's time", () => {
+    const history = detail({ status: "canceled", canceled_at: at }).history;
+    assert.deepEqual(history.at(-1), {
+      at,
+      text: "Lemondva a webshopban",
+      mail: null,
+    });
+  });
+
+  it("and the switch to bank transfer is not offered", () => {
+    assert.equal(
+      detail({ status: "canceled", canceled_at: at }).transferSwitch.allowed,
+      false,
+    );
+  });
+
+  it("an open order has none, and an unsuccessful close says it with its own status row", () => {
+    const rows = [
+      detail({}),
+      detail({ status: "canceled", canceled_at: at }, "closed_unsuccessfully"),
+    ].flatMap((result) => result.history.map((entry) => entry.text));
+    assert.ok(!rows.includes("Lemondva a webshopban"), rows.join(" | "));
   });
 });

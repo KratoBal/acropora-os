@@ -525,6 +525,8 @@ describe("WebshopOrdersService.detail", () => {
       http?: boolean;
       split?: boolean;
       status?: string;
+      /** Medusa's own order is canceled. */
+      canceled?: boolean;
     } = {},
   ) {
     const counted: string[] = [];
@@ -540,7 +542,7 @@ describe("WebshopOrdersService.detail", () => {
             acropora_parent_order_id: "order_38",
           });
         }
-        return detailOrder(
+        const found = detailOrder(
           "order_38",
           options.split
             ? {
@@ -550,6 +552,7 @@ describe("WebshopOrdersService.detail", () => {
             : { acropora_pickup_order_id: "order_39" },
           options.guest ? null : "cus_1",
         );
+        return options.canceled ? { ...found, status: "canceled" } : found;
       },
       orderBusinessStatus: async () =>
         options.status
@@ -642,6 +645,24 @@ describe("WebshopOrdersService.detail", () => {
       delete process.env["WEBSHOP_STOCK_SETTLE"];
       delete process.env["WEBSHOP_STOCK_SETTLE_SINCE"];
     }
+  });
+
+  // kártya cc4a8ccb. MI PIROSÍT: a lemondott rendelés tételén készlet-figyelmeztetés áll, pedig onnan nem megy ki semmi
+  it("a canceled order's lines carry no stock warning", async () => {
+    const lines = (
+      await detailService({ status: "confirmed" }).orders.detail(
+        "order_38",
+        NOW,
+      )
+    ).lines;
+    stockNow.map = new Map([[lines[0]!.sku!, lines[0]!.quantity - 1]]);
+    const gone = await detailService({
+      status: "confirmed",
+      canceled: true,
+    }).orders.detail("order_38", NOW);
+    assert.equal(gone.lines[0]!.exceedsStock, false);
+    assert.equal(gone.lines[0]!.stockOnHand, null);
+    stockNow.map = new Map();
   });
 
   it("flags the detail line whose ordered quantity exceeds the OS stock, computed on read (task os-webshop-rendeles-keszlet-jelzo)", async () => {

@@ -62,7 +62,7 @@ const line = (id: string, quantity: number, sku = `SKU-${id}`): OrderLine => ({
   total: 1000 * quantity,
 });
 
-function fakeOrders(lines: OrderLine[]) {
+function fakeOrders(lines: OrderLine[], cancelled = false) {
   const asked: string[] = [];
   return {
     asked,
@@ -71,7 +71,11 @@ function fakeOrders(lines: OrderLine[]) {
         asked.push(id);
         if (id !== "order_1")
           throw new NotFoundException("A rendelés nem található a webshopban.");
-        return { lines };
+        return {
+          lines,
+          status: { code: "confirmed" },
+          ...(cancelled && { cancelled: true }),
+        };
       },
     },
   };
@@ -212,9 +216,11 @@ function setup(
     ignoreExpect?: boolean;
     lineRefusal?: Error;
     refuseFrom?: number;
+    /** Canceled in the shop. */
+    cancelled?: boolean;
   } = {},
 ) {
-  const o = fakeOrders(lines);
+  const o = fakeOrders(lines, options.cancelled);
   const s = fakeStore(options);
   const l = fakeLines(options.lineRefusal ?? null, options.refuseFrom ?? 1);
   const service = new WebshopOrderShortagesService(
@@ -246,6 +252,16 @@ async function opened(ctx: ReturnType<typeof setup>) {
 }
 
 describe("a készlethiány felvétele", () => {
+  // kártya cc4a8ccb. MI PIROSÍT: lemondott rendelésre hiány vehető fel, és beszerzendőnek látszik
+  it("is refused on an order canceled in the shop, nothing is recorded", async () => {
+    const ctx = setup(undefined, { cancelled: true });
+    await assert.rejects(opened(ctx), {
+      status: 409,
+      message: /le van mondva a webshopban: hiány nem vehető fel/,
+    });
+    assert.deepEqual(ctx.calls, []);
+  });
+
   it("records the quantity the ORDER holds, the sku and title as a snapshot, and who opened it", async () => {
     const ctx = setup();
     const view = await ctx.service.open(
