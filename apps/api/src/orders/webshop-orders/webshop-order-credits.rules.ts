@@ -95,6 +95,46 @@ export function creditsPaidOf(credits: readonly WebshopOrderCredit[]): {
   return { giftCard: sumOf("gift_card"), loyalty: sumOf("loyalty") };
 }
 
+/** PÉNZ ÁLL A RENDELÉSEN: valamelyik fizetési gyűjtőn levont, visszatérített vagy zárolt összeg van. A puszta kért összeg nem pénz. */
+export function moneyOnOrder(
+  collections: MedusaOrderDetailRow["payment_collections"] | undefined,
+): boolean {
+  return (collections ?? []).some(
+    (collection) =>
+      money(collection.captured_amount) > 0 ||
+      money(collection.refunded_amount) > 0 ||
+      money(collection.authorized_amount) > 0,
+  );
+}
+
+/**
+ * NINCS MIT FIZETNI (kártya 50df4bfe): a végösszeg egész forintra nulla, mert jóváírás vagy kedvezmény mindent fedez, és a
+ * rendelésen nem áll pénz. A lemondott rendelés és az ismeretlen jóváírás nem ilyen. A hiányzó végösszeg nem nulla.
+ * `giftCard`: a fedezetben ajándékkártya is van.
+ */
+export function nothingToPayOf(
+  order: Pick<
+    MedusaOrderDetailRow,
+    | "total"
+    | "status"
+    | "discount_total"
+    | "credit_lines"
+    | "payment_collections"
+  >,
+): { giftCard: boolean } | null {
+  if (order.total === null || order.total === undefined) return null;
+  const total = money(order.total);
+  if (!Number.isFinite(total) || Math.round(total) > 0) return null;
+  if (order.status === "canceled" || moneyOnOrder(order.payment_collections))
+    return null;
+  const credits = orderCreditsOf(order);
+  if (credits.some((credit) => credit.kind === "other")) return null;
+  const paid = creditsPaidOf(credits);
+  if (!(paid.giftCard + paid.loyalty > 0) && !(money(order.discount_total) > 0))
+    return null;
+  return { giftCard: paid.giftCard > 0 };
+}
+
 /**
  * A HŰSÉGPONT SORÁNAK ALAKJA A SZÁMLÁN (lásd `creditLinesOf` a `webshop-order-invoice.rules.ts`-ben): `discount` (ALAP, A: árengedmény,
  * az ÁFA-alap csökken) vagy `payment` (B: fizetés, az ÁFA a teljes árból marad). BALÁZS DÖNTÖTT, 2026-11-24 13:10 UTC (Eldöntendő szál,

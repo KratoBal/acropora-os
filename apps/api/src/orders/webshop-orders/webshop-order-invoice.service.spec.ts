@@ -705,6 +705,25 @@ describe("WebshopOrderInvoiceService", () => {
     assert.deepEqual(calls, ["source", "transferReceipts"]);
   });
 
+  // MI PIROSÍT: a teljesen fedezett (0 Ft) előre utalásos rendelés számlája utalásra vár (kártya 50df4bfe)
+  it("a prepaid order with nothing left to pay does not wait for a transfer", async () => {
+    const { calls, service } = setup({
+      provider: TRANSFER,
+      orderOverride: {
+        ...ORDER,
+        total: 0,
+        discount_total: 26390,
+        items: ORDER.items.map((item) => ({ ...item, total: 0 })),
+        shipping_methods: [],
+      },
+    });
+    await service.issue("order_38", USER, NOW);
+    assert.ok(
+      calls.some((call) => call.startsWith("issue webshop-order_38")),
+      calls.join(),
+    );
+  });
+
   it("an advance transfer is not invoiced as the whole order", async () => {
     const { calls, service } = setup({
       provider: TRANSFER,

@@ -1216,3 +1216,48 @@ describe("the order's sums and a fully covered order", () => {
       );
   });
 });
+
+// a prepaid order covered in full later waits for no transfer (card 50df4bfe)
+describe("a fully covered prepaid order", () => {
+  const prepaid = (over: Partial<MedusaOrderDetailRow>) =>
+    toDetail({
+      order: order({
+        metadata: null,
+        payment_collections: [
+          {
+            status: "not_paid",
+            amount: 26390,
+            payment_sessions: [
+              { provider_id: "pp_acropora_transfer", status: "pending" },
+            ],
+          },
+        ],
+        ...over,
+      } as unknown as Partial<MedusaOrderDetailRow>),
+      status: { status: "confirmed" } as unknown as MedusaOrderBusinessStatus,
+      facts: NO_FACTS,
+      customerOrderCount: null,
+      relatedDisplayId: null,
+      now: NOW,
+    });
+
+  it("is paid, offers no pro forma, and its invoice step does not wait", () => {
+    const result = prepaid({
+      total: 0,
+      credit_lines: [
+        {
+          id: "cl",
+          amount: 26390,
+          reference: "gift_card",
+          reference_id: null,
+          metadata: null,
+        },
+      ],
+    });
+    assert.equal(result.payment?.paidByCredits, 26390);
+    assert.equal(result.bankTransfer, false);
+    assert.equal(result.steps[1]!.detail, "Számla kiállítása");
+    // the control: with something to pay it waits as before
+    assert.equal(prepaid({}).steps[1]!.detail, TRANSFER_INVOICE_STEP);
+  });
+});
