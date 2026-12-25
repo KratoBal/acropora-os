@@ -509,11 +509,12 @@ describe("the detail", () => {
 });
 
 describe("the processing bar", () => {
+  const OPEN = { cancelled: false, passed: [] };
   const states = (steps: ReturnType<typeof stepsOf>) =>
     steps.map((step) => `${step.key}:${step.state}`);
 
   it("delivery: invoice before parcel, and the parcel says why it waits", () => {
-    const steps = stepsOf("confirmed", false, NO_FACTS, true, false);
+    const steps = stepsOf("confirmed", false, NO_FACTS, true, false, OPEN);
     assert.deepEqual(states(steps), [
       "confirm:done",
       "invoice:current",
@@ -543,6 +544,7 @@ describe("the processing bar", () => {
           },
           false,
           false,
+          OPEN,
         ),
       ),
       [
@@ -553,6 +555,7 @@ describe("the processing bar", () => {
         "closed:todo",
       ],
     );
+    // all five, by name: "every step is done" would hold for a bar that lost them
     assert.deepEqual(
       states(
         stepsOf(
@@ -570,9 +573,16 @@ describe("the processing bar", () => {
           },
           true,
           false,
+          OPEN,
         ),
-      ).every((s) => s.endsWith(":done")),
-      true,
+      ),
+      [
+        "confirm:done",
+        "invoice:done",
+        "parcel:done",
+        "delivery:done",
+        "closed:done",
+      ],
     );
   });
 
@@ -594,12 +604,13 @@ describe("the processing bar", () => {
           },
           false,
           false,
+          OPEN,
         ),
       ),
       ["confirm:done", "invoice:done", "pickup:done", "closed:current"],
     );
     assert.equal(
-      stepsOf("closed_unsuccessfully", false, NO_FACTS, true, false).some(
+      stepsOf("closed_unsuccessfully", false, NO_FACTS, true, false, OPEN).some(
         (step) => step.state === "current",
       ),
       false,
@@ -613,7 +624,7 @@ describe("the processing bar", () => {
     jelző nem jut el a sávig, vagy a régi „kiállítás” szöveg marad.
   */
   it("prepayment: the invoice step and the parcel name the payment, not issuing", () => {
-    const steps = stepsOf("confirmed", false, NO_FACTS, false, true);
+    const steps = stepsOf("confirmed", false, NO_FACTS, false, true, OPEN);
     assert.deepEqual(states(steps), [
       "confirm:done",
       "invoice:current",
@@ -636,10 +647,103 @@ describe("the processing bar", () => {
       { ...NO_FACTS, invoiceNumber: "E-ACR-2026-1" },
       false,
       true,
+      OPEN,
     );
     assert.equal(steps[1]!.detail, "E-ACR-2026-1");
     assert.equal(steps[1]!.state, "done");
     assert.equal(steps[2]!.state, "current");
+  });
+
+  /*
+    VÉGÁLLAPOT (t-20261225-lepes-sor-vegallapot; a teszt bolt #336-ja: a
+    sikertelenül lezárt rendelésen „Visszaigazolásra vár” állt). A sáv a
+    ténylegesen megtett lépéseket és magát a végállapotot mutatja. MI PIROSÍT:
+    egy lezárt, sikertelen vagy lemondott rendelésen függő lépés marad, vagy
+    egy megtett lépés eltűnik.
+  */
+  const labels = (steps: ReturnType<typeof stepsOf>) =>
+    steps.map((step) => `${step.label}: ${step.detail}`);
+
+  it("a closed order with no invoice and no parcel offers neither", () => {
+    assert.deepEqual(
+      states(stepsOf("closed", false, NO_FACTS, false, false, OPEN)),
+      ["confirm:done", "delivery:done", "closed:done"],
+    );
+    assert.deepEqual(
+      states(stepsOf("closed", true, NO_FACTS, false, true, OPEN)),
+      ["confirm:done", "pickup:done", "closed:done"],
+    );
+  });
+
+  it("an unsuccessfully closed order that went nowhere shows its end alone", () => {
+    const steps = stepsOf(
+      "closed_unsuccessfully",
+      true,
+      NO_FACTS,
+      false,
+      false,
+      {
+        cancelled: false,
+        passed: ["pending_processing", "closed_unsuccessfully"],
+      },
+    );
+    assert.deepEqual(states(steps), ["closed:done"]);
+    assert.deepEqual(labels(steps), ["Sikertelenül lezárva: Végállapot"]);
+  });
+
+  it("an unsuccessfully closed order keeps the steps it went through", () => {
+    assert.deepEqual(
+      states(
+        stepsOf(
+          "closed_unsuccessfully",
+          false,
+          { ...NO_FACTS, invoiceNumber: "ACR-1", hasParcel: true },
+          true,
+          false,
+          {
+            cancelled: false,
+            passed: ["confirmed", "stocking", "out_for_delivery"],
+          },
+        ),
+      ),
+      [
+        "confirm:done",
+        "invoice:done",
+        "parcel:done",
+        "delivery:done",
+        "closed:done",
+      ],
+    );
+    assert.deepEqual(
+      states(
+        stepsOf("closed_unsuccessfully", true, NO_FACTS, false, false, {
+          cancelled: false,
+          passed: ["confirmed", "ready_for_pickup"],
+        }),
+      ),
+      ["confirm:done", "pickup:done", "closed:done"],
+    );
+  });
+
+  it("a cancelled order shows what was done and that it was cancelled", () => {
+    const steps = stepsOf("confirmed", false, NO_FACTS, true, false, {
+      cancelled: true,
+      passed: ["pending_processing", "confirmed"],
+    });
+    assert.deepEqual(states(steps), ["confirm:done", "closed:done"]);
+    assert.equal(steps[1]!.label, "Lemondva");
+  });
+
+  it("the order's own cancellation and history reach the bar", () => {
+    assert.deepEqual(states(detail({ status: "canceled" }).steps), [
+      "confirm:done",
+      "closed:done",
+    ]);
+    // the status's history says it had been confirmed before it failed
+    assert.deepEqual(states(detail({}, "closed_unsuccessfully").steps), [
+      "confirm:done",
+      "closed:done",
+    ]);
   });
 });
 
