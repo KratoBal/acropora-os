@@ -4010,8 +4010,8 @@ describe("a cancelled order", () => {
     ).toBe("/penzugy/szamlazas/webshop-order_38");
   });
 
-  // RED when: an invoiced canceled order still offers a delivery note the server refuses
-  it("offers no delivery note on an invoiced canceled order, only on an open one", async () => {
+  // RED when: an invoiced order closed as unsuccessful still offers a delivery note the server refuses
+  it("offers no delivery note on an invoiced order closed as unsuccessful or canceled", async () => {
     const issued = {
       invoiceNumber: "E-1",
       invoice: {
@@ -4024,8 +4024,17 @@ describe("a cancelled order", () => {
     const view = await show({ ...open, ...issued });
     expect(screen.getByRole("button", name)).toBeTruthy();
     view.unmount();
-    await show({ ...cancelled, ...issued });
-    expect(screen.queryByRole("button", name)).toBeNull();
+    for (const order of [
+      {
+        ...open,
+        status: { ...open.status, code: "closed_unsuccessfully" },
+      },
+      cancelled,
+    ]) {
+      const gone = await show({ ...order, ...issued });
+      expect(screen.queryByRole("button", name)).toBeNull();
+      gone.unmount();
+    }
   });
 
   it("records the sent back transfer: amount from the shop, day in the dialog", async () => {
