@@ -27,7 +27,7 @@ import {
   pointEditOf,
 } from "./webshop-order-address.rules.js";
 import { cardPaymentOf } from "./webshop-order-card-payment.rules.js";
-import { cancelledOrderRefusal } from "./webshop-order-invoice.rules.js";
+import { cancelledOrderReason } from "./webshop-order-invoice.rules.js";
 import { lineEditRefusal } from "./webshop-order-lines.rules.js";
 import { shippingGateMissing } from "./webshop-order-shipping-gate.rules.js";
 import {
@@ -635,7 +635,7 @@ export function transferSwitchOf(input: {
         input.status === "closed_unsuccessfully"
       ? "A rendelés már úton van vagy lezárult."
       : input.cancelled
-        ? cancelledOrderRefusal("canceled", "előre utalásra nem állítható")
+        ? cancelledOrderReason("canceled", "előre utalásra nem állítható")
         : input.related
           ? "Vegyes kosár rendelése (élő állat és kiszállítandó tétel két rendelésben): most nem állítható át."
           : input.invoice
@@ -875,7 +875,7 @@ export function toDetail(input: {
     }),
     lineEdit: (() => {
       const reason = cancelled
-        ? cancelledOrderRefusal("canceled", "a tétel nem módosítható")
+        ? cancelledOrderReason("canceled", "a tétel nem módosítható")
         : lineEditRefusal({
             status: code,
             invoice: facts.invoice,
@@ -887,7 +887,7 @@ export function toDetail(input: {
     // a bontás az eredeti tételeit csökkenti: a tételek határa az övé is
     splitEdit: (() => {
       const reason = cancelled
-        ? cancelledOrderRefusal("canceled", "a rendelés nem bontható szét")
+        ? cancelledOrderReason("canceled", "a rendelés nem bontható szét")
         : lineEditRefusal({
             status: code,
             invoice: facts.invoice,
