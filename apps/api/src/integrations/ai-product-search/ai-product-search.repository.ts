@@ -13,6 +13,11 @@ import {
   sizedDevice,
   type QuestionPiece,
 } from "./ai-product-search.query.js";
+import {
+  modeAllowsDose,
+  type LatestModeResult,
+  type ModeFact,
+} from "./ai-product-search.dosing-mode.js";
 import type { OwnOfferVariant } from "./ai-product-search.own-offer.js";
 
 /**
@@ -61,7 +66,8 @@ export interface ProductSearchRow {
   } | null;
   /**
    * The accepted facts the projection may show (VERIFIED, product-level, an
-   * `aiVisible` definition); absent in a row built before Product Knowledge.
+   * `aiVisible` definition, and no `dosing` beside a disputed `dosingMode`);
+   * absent in a row built before Product Knowledge.
    */
   knowledgeFacts?: Array<{
     field: string;
@@ -216,12 +222,27 @@ export class AiProductSearchRepository extends Repository {
       }),
     ]);
     const aiKeys = new Set(visible.map((d) => d.key));
-    const rows = (found as ProductSearchRow[]).map((row) => ({
+    const shown = (found as ProductSearchRow[]).map((row) => ({
       ...row,
       knowledgeFacts: (row.knowledgeFacts ?? []).filter((f) =>
         aiKeys.has(f.field),
       ),
     }));
+    const noDose = await this.withoutTheirDose(
+      shown
+        .filter((row) => row.knowledgeFacts.some((f) => f.field === "dosing"))
+        .map((row) => row.id),
+    );
+    const rows = shown.map((row) =>
+      noDose.has(row.id)
+        ? {
+            ...row,
+            knowledgeFacts: row.knowledgeFacts.filter(
+              (f) => f.field !== "dosing",
+            ),
+          }
+        : row,
+    );
 
     /**
      * A MOTOR SORRENDJE DÖNT, NEM AZ ADATBÁZISÉ.
@@ -238,6 +259,58 @@ export class AiProductSearchRepository extends Repository {
     );
 
     return { rows: ordered, totalMatched: ranked.totalMatched };
+  }
+
+  /**
+   * Of the products with a dose to say, the ones it must not be said for: their
+   * `dosingMode` is disputed (`modeAllowsDose`). The select above reads only
+   * VERIFIED facts, so there a disputed mode looks like a mode nobody recorded.
+   */
+  private async withoutTheirDose(
+    productIds: readonly string[],
+  ): Promise<ReadonlySet<string>> {
+    if (productIds.length === 0) return new Set();
+    const [facts, results] = await Promise.all([
+      this.database.productKnowledgeFact.findMany({
+        where: {
+          productId: { in: [...productIds] },
+          scopeKey: "",
+          field: "dosingMode",
+        },
+        select: {
+          productId: true,
+          status: true,
+          value: true,
+          acceptedByRule: true,
+        },
+      }),
+      // newest first, as the knowledge service reads "the latest result"
+      this.database.productEnrichmentFieldResult.findMany({
+        where: {
+          field: "dosingMode",
+          check: {
+            productId: { in: [...productIds] },
+            run: { status: { in: ["COMPLETED", "LIMIT_REACHED"] } },
+          },
+        },
+        orderBy: [{ check: { checkedAt: "desc" } }, { id: "desc" }],
+        select: {
+          status: true,
+          value: true,
+          check: { select: { productId: true } },
+        },
+      }),
+    ]);
+    const fact = new Map<string, ModeFact>(facts.map((f) => [f.productId, f]));
+    const latest = new Map<string, LatestModeResult>();
+    for (const result of results)
+      if (!latest.has(result.check.productId))
+        latest.set(result.check.productId, result);
+    return new Set(
+      productIds.filter(
+        (id) => !modeAllowsDose(fact.get(id) ?? null, latest.get(id) ?? null),
+      ),
+    );
   }
 
   /**
