@@ -747,6 +747,8 @@ describe("WebshopOrdersService.changeStatus", () => {
   function statusService(
     options: {
       transitionError?: MedusaAdminHttpError;
+      /** Medusa's own order is canceled. */
+      cancelled?: boolean;
       resendError?: MedusaAdminHttpError;
       noStatus?: boolean;
       /** The gate's facts: by default the order has an issued invoice and a confirmed parcel, and ships. */
@@ -762,6 +764,7 @@ describe("WebshopOrdersService.changeStatus", () => {
     const audited: unknown[] = [];
     const client = {
       order: async () => ({
+        ...(options.cancelled ? { status: "canceled" } : {}),
         id: "order_38",
         display_id: 38,
         created_at: "2026-10-05T10:00:00.000Z",
@@ -910,6 +913,17 @@ describe("WebshopOrdersService.changeStatus", () => {
     ]);
     assert.equal(result.order.id, "order_38");
     assert.deepEqual(result.mail, { sent: false, reason: "mail_off" });
+  });
+
+  // kártya cc4a8ccb. MI PIROSÍT: a webshopban lemondott rendelés egy régi lapról mégis továbbléptethető
+  it("a canceled order is not stepped on, and nothing is written", async () => {
+    const { orders, sent, audited } = statusService({ cancelled: true });
+    await assert.rejects(
+      orders.changeStatus("order_38", "out_for_delivery", "user_1", true, NOW),
+      { status: 409, message: /le van mondva a webshopban/ },
+    );
+    assert.deepEqual(sent, []);
+    assert.deepEqual(audited, []);
   });
 
   /**

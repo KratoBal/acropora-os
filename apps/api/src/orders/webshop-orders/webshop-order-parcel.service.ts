@@ -43,6 +43,7 @@ import {
   primaryPaymentCollection,
   externalSettlingNumber,
 } from "./webshop-orders.rules.js";
+import { cancelledOrderRefusal } from "./webshop-order-invoice.rules.js";
 import { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 import { WebshopOrdersService } from "./webshop-orders.service.js";
 
@@ -143,6 +144,10 @@ export class WebshopOrderParcelService {
     now = new Date(),
   ): Promise<WebshopOrderParcelResult> {
     const { order, status } = await this.orders.source(orderId);
+    if (order.status === "canceled")
+      throw new ConflictException(
+        cancelledOrderRefusal("canceled", "csomag nem adható fel"),
+      );
     // the invoice, or after an advance the issued final invoice (S4): either releases the parcel
     const invoice = (await this.repository.settlingInvoices([orderId])).get(
       orderId,

@@ -216,6 +216,14 @@ const STEP_STATE_LABEL: Record<WebshopOrderStep["state"], string> = {
   todo: "még nem",
 };
 
+/** A sikertelen vég (lemondva, sikertelenül lezárva): elért lépés, de sem pipa, sem „kész” (kártya cc4a8ccb). */
+const UNSUCCESSFUL_STEP = {
+  mark: "✕",
+  label: "végállapot",
+  circle: "bg-pilot-grey-100 text-pilot-grey-700",
+  detail: "text-pilot-grey-500",
+};
+
 function Address({ address }: { address: WebshopOrderAddress | null }) {
   if (!address) return <span className="text-pilot-grey-500">—</span>;
   return (
@@ -979,7 +987,8 @@ function InvoiceCard({
       Megnyitás a Számlázásban
     </Link>
   ) : null;
-  const waiting = NOT_INVOICEABLE.includes(order.status.code);
+  const waiting =
+    !!order.cancelled || NOT_INVOICEABLE.includes(order.status.code);
   const external = order.externalInvoice;
   // a prepaid order covered in full after its pro forma waits for no transfer: nothing is left to pay, and no money came in by one
   const nothingDue =
@@ -1104,7 +1113,7 @@ function InvoiceCard({
             </p>
             {waiting ? (
               <p className="text-xs text-pilot-grey-500">
-                {order.status.code === "pending_processing"
+                {!order.cancelled && order.status.code === "pending_processing"
                   ? "A számla a visszaigazolás után állítható ki."
                   : "Erre a rendelésre nem állítunk ki számlát."}
               </p>
@@ -2726,6 +2735,7 @@ function ParcelSection({
   };
   const canCreate =
     canManage &&
+    !order.cancelled &&
     !parcel &&
     !!order.invoiceNumber &&
     PARCEL_STATUSES.includes(order.status.code) &&
@@ -3060,8 +3070,15 @@ function OrderBody({
     | null
   >(null);
   const selection = useLineSelection(order.lines.map((line) => line.id));
-  const terminal = !!order.status.code && TERMINAL.includes(order.status.code);
-  const tile = order.status.code ? STATUS_TILE[order.status.code] : null;
+  // a webshopban lemondott rendelés is végállapot, akármit mond a tárolt státusza
+  const terminal =
+    !!order.cancelled ||
+    (!!order.status.code && TERMINAL.includes(order.status.code));
+  const tile = order.cancelled
+    ? STATUS_TILE.closed_unsuccessfully
+    : order.status.code
+      ? STATUS_TILE[order.status.code]
+      : null;
   const money = (value: number) =>
     formatMoney(value, order.currency, { fractionDigits: 2 });
   const payment = order.payment;
@@ -3139,30 +3156,41 @@ function OrderBody({
           className="grid grid-cols-1 gap-3 md:grid-cols-5"
           aria-label="Feldolgozási lépések"
         >
-          {order.steps.map((step, index) => (
-            <li
-              key={step.key}
-              aria-label={`${index + 1}. ${step.label}: ${STEP_STATE_LABEL[step.state]}`}
-              className="rounded-xl border border-pilot-grey-200 p-3"
-            >
-              <span className="flex items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${STEP_STYLE[step.state].circle}`}
-                >
-                  {step.state === "done" ? "✓" : index + 1}
-                </span>
-                <span className="text-sm font-semibold text-pilot-grey-900">
-                  {step.label}
-                </span>
-              </span>
-              <span
-                className={`mt-2 block text-xs ${STEP_STYLE[step.state].detail}`}
+          {order.steps.map((step, index) => {
+            const style = step.unsuccessful
+              ? UNSUCCESSFUL_STEP
+              : STEP_STYLE[step.state];
+            const said = step.unsuccessful
+              ? UNSUCCESSFUL_STEP.label
+              : STEP_STATE_LABEL[step.state];
+            const mark = step.unsuccessful
+              ? UNSUCCESSFUL_STEP.mark
+              : step.state === "done"
+                ? "✓"
+                : index + 1;
+            return (
+              <li
+                key={step.key}
+                aria-label={`${index + 1}. ${step.label}: ${said}`}
+                className="rounded-xl border border-pilot-grey-200 p-3"
               >
-                {step.detail}
-              </span>
-            </li>
-          ))}
+                <span className="flex items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${style.circle}`}
+                  >
+                    {mark}
+                  </span>
+                  <span className="text-sm font-semibold text-pilot-grey-900">
+                    {step.label}
+                  </span>
+                </span>
+                <span className={`mt-2 block text-xs ${style.detail}`}>
+                  {step.detail}
+                </span>
+              </li>
+            );
+          })}
         </ol>
       </Card>
 
@@ -3674,7 +3702,7 @@ function OrderBody({
 
           <InvoiceCard
             order={order}
-            canIssue={canIssue}
+            canIssue={canIssue && !order.cancelled}
             testIssuer={testIssuer}
             onIssue={onIssueInvoice}
             mail={invoiceMail}

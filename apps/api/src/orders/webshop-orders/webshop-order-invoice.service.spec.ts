@@ -585,6 +585,15 @@ describe("WebshopOrderInvoiceService: the tax number check", () => {
 });
 
 describe("WebshopOrderInvoiceService", () => {
+  it("a canceled order gets no invoice: no partner, no draft", async () => {
+    const { calls, service } = setup({ orderStatus: "canceled" });
+    await assert.rejects(service.issue("order_38", USER, NOW), {
+      status: 409,
+      message: /le van mondva a webshopban/,
+    });
+    assert.deepEqual(calls, ["source"]);
+  });
+
   it("a guest gets a partner and a link, then one draft and one issue", async () => {
     const { calls, service } = setup();
     await service.issue("order_38", USER, NOW);
