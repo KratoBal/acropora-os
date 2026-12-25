@@ -1308,3 +1308,94 @@ describe("parseWebshopMailFacts", () => {
     assert.equal(parseWebshopMailFacts("payment-refunded", facts).ok, false);
   });
 });
+
+/*
+  THE MAIL'S LINES ADD UP TO ITS TOTAL (test shop, 2026-12-25: a card-paid order's mail showed an 87 000 Ft item and "to
+  pay 48 500" with nothing between; a coupon was nowhere). Red when the parser drops the new facts, when a row is missing,
+  when a coupon is shown under an already reduced line, or when a card that paid all names no way of paying.
+*/
+describe("the order's money lines: gift card, coupon, points", () => {
+  const placed = (order: Record<string, unknown>) => {
+    const parsed = parseWebshopMailFacts("order-placed", {
+      orders: [
+        {
+          display_id: 331,
+          items: [{ title: "Áramoltató", quantity: 1, total: 87000 }],
+          shipping: [{ name: "GLS házhozszállítás", amount: 0 }],
+          total: 87000,
+          payment: null,
+          pickup: false,
+          ...order,
+        },
+      ],
+      legal_version: null,
+      customer_name: null,
+      order_created_at: null,
+    });
+    assert.ok(parsed.ok, parsed.ok ? "" : parsed.error);
+    return (
+      webshopMailContent(parsed.facts)
+        .blocks.rendeles_tetelek?.text.split("\n")
+        .filter((line) => line.startsWith("- "))
+        // the thousands are set apart by a non-breaking space
+        .map((line) => line.replace(/\s/g, " ")) ?? []
+    );
+  };
+
+  it("a card that paid a part stands between the lines and the total", () => {
+    assert.deepEqual(
+      placed({ gift_card: 38500, total: 48500, payment: "ONLINE_CARD" }),
+      [
+        "- Áramoltató × 1: 87 000 Ft",
+        "- Szállítás: GLS házhozszállítás, 0 Ft",
+        "- Ajándékkártya: -38 500 Ft",
+        "- Fizetendő: 48 500 Ft",
+        "- Fizetés: Bankkártya",
+      ],
+    );
+  });
+
+  it("a card that paid all is the way of paying", () => {
+    assert.deepEqual(placed({ gift_card: 87000, total: 0 }).slice(2), [
+      "- Ajándékkártya: -87 000 Ft",
+      "- Fizetendő: 0 Ft",
+      "- Fizetés: Ajándékkártya",
+    ]);
+  });
+
+  it("a coupon: lines at their price before it, then the discount; points on their own row", () => {
+    assert.deepEqual(
+      placed({
+        items: [
+          {
+            title: "Haleledel",
+            quantity: 1,
+            total: 7200,
+            original_total: 8000,
+          },
+        ],
+        shipping: [{ name: "Foxpost", amount: 0, original_amount: 1150 }],
+        discount: 1950,
+        points_credit: 200,
+        total: 7000,
+        payment: "COD",
+      }),
+      [
+        "- Haleledel × 1: 8 000 Ft",
+        "- Szállítás: Foxpost, 1 150 Ft",
+        "- Kedvezmény: -1 950 Ft",
+        "- Hűségpont: -200 Ft",
+        "- Fizetendő: 7 000 Ft",
+        "- Fizetés: Utánvét",
+      ],
+    );
+  });
+
+  it("a shop that sends none of them gets the lines as before; a junk value is as if not sent", () => {
+    assert.deepEqual(placed({ gift_card: "38500", discount: -5 }), [
+      "- Áramoltató × 1: 87 000 Ft",
+      "- Szállítás: GLS házhozszállítás, 0 Ft",
+      "- Fizetendő: 87 000 Ft",
+    ]);
+  });
+});
