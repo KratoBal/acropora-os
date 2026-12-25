@@ -2250,6 +2250,7 @@ export type {
   WebshopBalanceReceipt,
   WebshopExternalInvoice,
   WebshopTransferReceiptInput,
+  WebshopTransferRefundInput,
   WebshopOrderHistoryEntry,
   WebshopOrderLine,
   WebshopOrderStep,
