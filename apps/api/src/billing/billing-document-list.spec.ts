@@ -28,6 +28,7 @@ import {
   type SimplePaySettlementLine,
   type MergeRow,
 } from "./billing-document-list.js";
+import { projectExternalInvoice } from "./external-szamlazz-invoice.js";
 import { billingDocumentPath } from "@acropora/types";
 import {
   OWN_ROWS,
@@ -1968,6 +1969,56 @@ describe("the number prefix choices are read from the list's own set", () => {
         (where) => JSON.stringify(where) === JSON.stringify(externalWhere({})),
       ),
       JSON.stringify(seen.external),
+    );
+  });
+});
+
+/*
+  THE 0 Ft INVOICE OF A FULLY COVERED ORDER, AS SZÁMLÁZZ.HU SENDS IT BACK (card 50df4bfe; acrobot read E-CR-2026-13 and -14 back from the
+  test account on 2026-12-25): `fizmodunified` is "egyéb" for the gift card, the gross is 0 and there is NO `kifizetesek` element,
+  although the invoice went out `fizetve=true`. WHAT TURNS THIS RED: such an invoice listed as unpaid or as "no data".
+  Only the fields the reading uses are copied; the parties are made up.
+*/
+describe("a 0 Ft invoice read back from the feed", () => {
+  const readBack = (method: string, unified: string) =>
+    projectExternalInvoice(`<?xml version="1.0" encoding="UTF-8"?>
+<szamla xmlns="http://www.szamlazz.hu/szamla">
+  <szallito><id>1</id><nev>Teszt Kft.</nev></szallito>
+  <alap><id>987942028</id><szamlaszam>E-CR-2026-13</szamlaszam><tipus>SZ</tipus><eszamla>3</eszamla>
+    <kelt>2026-12-25</kelt><telj>2026-12-25</telj><fizh>2026-12-25</fizh>
+    <fizmod>${method}</fizmod><fizmodunified>${unified}</fizmodunified>
+    <devizanem>HUF</devizanem></alap>
+  <vevo><nev>Teszt Vevő</nev></vevo>
+  <tetelek></tetelek>
+  <osszegek><totalossz><netto>0</netto><afa>0</afa><brutto>0</brutto></totalossz></osszegek>
+</szamla>`);
+  const stateOf = (method: string, unified: string) => {
+    const read = readBack(method, unified);
+    assert.equal(read.paymentsKnown, false);
+    return externalPaymentFields(
+      external({
+        grossAmount: D(read.grossAmount),
+        paidAmount: D(read.paidAmount),
+        paymentsKnown: read.paymentsKnown,
+        paymentMethod: read.paymentMethod,
+        paymentMethodUnified: read.paymentMethodUnified,
+      }),
+    );
+  };
+
+  it("is paid, for the gift card and for cash", () => {
+    assert.deepEqual(stateOf("Ajándékkártya", "egyéb"), {
+      paymentState: "PAID",
+      paidAmount: "0",
+      lastPaymentDate: null,
+      // not "CARD_AT_ORDER": read as a bank card it would mislead the bank reconciliation
+      paymentSource: "GIFT_CARD_AT_ORDER",
+    });
+    assert.equal(stateOf("Készpénz", "készpénz").paymentState, "PAID");
+    // the control: a bank card stays a bank card
+    assert.equal(
+      stateOf("Bankkártya", "bankkártya").paymentSource,
+      "CARD_AT_ORDER",
     );
   });
 });

@@ -3665,6 +3665,22 @@ describe("the proforma on the Fizetés card", () => {
     expect(within(invoiceCard).queryByRole("button")).toBeNull();
   });
 
+  // a pro forma went out, then a gift card covered everything: the card must not go on waiting for a transfer (card 50df4bfe)
+  it("a prepaid order with nothing left to pay offers the invoice, not the wait", async () => {
+    api.detail.mockResolvedValue({
+      ...issued(),
+      totals: { ...issued().totals, total: 0 },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const invoiceCard = await screen.findByRole("region", { name: "Számla" });
+    expect(invoiceCard.textContent).not.toContain(
+      "az utalás beérkezése után állítható ki",
+    );
+    expect(
+      within(invoiceCard).getByRole("button", { name: "Számla kiállítása" }),
+    ).toBeTruthy();
+  });
+
   it("an advance transfer gets no whole-order invoice button", async () => {
     api.detail.mockResolvedValue(paid({ advance: true }));
     render(createElement(WebshopOrderDetailPage, { id: "order_38" }));

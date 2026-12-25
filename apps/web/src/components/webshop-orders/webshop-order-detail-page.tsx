@@ -980,8 +980,11 @@ function InvoiceCard({
   ) : null;
   const waiting = NOT_INVOICEABLE.includes(order.status.code);
   const external = order.externalInvoice;
+  // a prepaid order covered in full after its pro forma waits for no transfer: nothing is left to pay, and no money came in by one
+  const nothingDue =
+    !order.transferReceipt && Math.round(order.totals.total) <= 0;
   const transferWait =
-    !invoice && order.bankTransfer && !external
+    !invoice && order.bankTransfer && !external && !nothingDue
       ? transferInvoiceWait(order.transferReceipt)
       : null;
   return (

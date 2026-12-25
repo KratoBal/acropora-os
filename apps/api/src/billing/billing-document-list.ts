@@ -713,6 +713,13 @@ export function simplePayPayment(
   };
 }
 
+const isGiftCardMethod = (paymentMethod: string | null) =>
+  paymentMethod
+    ?.normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .trim()
+    .toLowerCase() === "ajandekkartya";
+
 export function externalPaymentFields(
   row: {
     grossAmount: Prisma.Decimal;
@@ -797,6 +804,14 @@ export function externalPaymentFields(
   );
   if (missing === "UNPAID") return recorded(true);
   if (missing === "UNKNOWN") return recorded(false);
+  // az „Ajándékkártya” szövege a „kártya” szó miatt a kártyás ágra esik; a forrás mégis a sajátja, mert bankkártyának olvasható
+  if (missing === "CARD_AT_ORDER" && isGiftCardMethod(row.paymentMethod))
+    return {
+      paymentState: "PAID",
+      paidAmount: row.grossAmount.toFixed(decimals),
+      lastPaymentDate: null,
+      paymentSource: "GIFT_CARD_AT_ORDER",
+    };
   // a kártyás számla tényleges kifizetése, ha a SimplePay elszámolta
   if (missing === "CARD_AT_ORDER") {
     const settled = simplePayPayment(simplePay, row.grossAmount, row.currency);
