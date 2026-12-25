@@ -233,6 +233,9 @@ describe(
           );
       for (const [question, index] of [
         ["Mennyi AMIN-t adjak 200 literre?", 21],
+        ["Mennyit adagoljak az AMIN 1000 ml-esből 200 literre?", 21],
+        ["200 literes akváriumom van, mennyi AMIN-t adjak naponta?", 21],
+        ["Az akváriumom 200 literes, mennyi az AMIN napi adagja?", 21],
         ["Hány 22 kg-os Reef Salt kell 500 literhez?", 17],
         ["Hány zsák 22 kg-os Reef Salt-ra van szükségem 500 literhez?", 17],
       ] as const)
