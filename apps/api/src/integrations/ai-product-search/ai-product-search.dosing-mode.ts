@@ -8,7 +8,8 @@
  *
  * Two places can hold the dispute, and both are read:
  * - the ACCEPTED fact: a conflict a person accepted as a conflict has no value;
- * - the LATEST JEV RESULT, when no person has settled the mode. This is the
+ * - the LATEST JEV RESULT that found any mode (a MISSING one says nothing, and
+ *   does not end a dispute), when no person has settled the mode. This is the
  *   usual one: the accept rule leaves the mode to a person when the sources
  *   disagree or when it contradicts the dose, and accepts the dose alone.
  * A person's own FIXED settles it, whatever the result they resolved says.
@@ -24,6 +25,7 @@ export interface ModeFact {
   acceptedByRule: string | null;
 }
 
+/** Never a MISSING one: the caller passes the newest result before it. */
 export interface LatestModeResult {
   status: string;
   value: string | null;
@@ -35,7 +37,7 @@ export function modeAllowsDose(
 ): boolean {
   if (fact && !isFixed(fact)) return false;
   if (fact && fact.acceptedByRule === null) return true;
-  return latest === null || latest.status === "MISSING" || isFixed(latest);
+  return latest === null || isFixed(latest);
 }
 
 /** The two statuses that carry a value (`factFromResult`), and the value. */
