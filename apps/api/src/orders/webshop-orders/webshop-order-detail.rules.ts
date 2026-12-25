@@ -37,6 +37,7 @@ import {
   orderCreditsOf,
 } from "./webshop-order-credits.rules.js";
 import {
+  cancelledInShop,
   isStorePickupMethod,
   storePickupOptionIdFrom,
   BANK_TRANSFER_PROVIDER_ID,
@@ -318,16 +319,6 @@ export interface WebshopOrderStepsEnd {
   /** The business statuses the order has been through (the status history). */
   passed: readonly string[];
 }
-
-/**
- * LEMONDVA, AMIT AZ ÜZLETI STÁTUSZ NEM MOND (kártya cc4a8ccb). A „Sikertelenül lezárt” maga mondja le a rendelést a
- * webshopban (commerce `cancel-on-unsuccessful-close`), az a saját szavát tartja meg. Minden más státusz mellett a lemondás
- * az erősebb: a lezárt rendelés utána is lemondható, és a lemondott utána is lezárható.
- */
-export const cancelledInShop = (
-  medusaCancelled: boolean,
-  code: WebshopOrderStatus | null,
-): boolean => medusaCancelled && code !== "closed_unsuccessfully";
 
 /**
  * A FELDOLGOZÁSI SÁV (a prompt 5. pontja). Kiszállításnál öt lépés, bolti

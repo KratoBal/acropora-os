@@ -680,3 +680,27 @@ describe("the MPL day's close", () => {
     expect(screen.queryByRole("button", { name: "MPL napi zárás" })).toBeNull();
   });
 });
+
+// kártya cc4a8ccb. MI PIROSÍT: a lemondott sor a tárolt státusza jelét kapja, vagy „ismeretlen idejű” státuszváltást ír
+describe("an order canceled in the shop", () => {
+  it("shows Lemondva with the unsuccessful tile and no status age", async () => {
+    api.list.mockResolvedValue(
+      response([
+        order({
+          cancelled: true,
+          status: {
+            code: "confirmed",
+            label: "Lemondva",
+            changedAt: null,
+            stale: false,
+          },
+        }),
+      ]),
+    );
+    render(createElement(WebshopOrdersListPage));
+    const line = await row(/#38 megnyitása$/);
+    expect(line.textContent).toContain("Lemondva");
+    expect(line.textContent).toContain("✕");
+    expect(line.textContent).not.toContain("Státuszváltás ideje ismeretlen");
+  });
+});
