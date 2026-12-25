@@ -3,6 +3,7 @@ import {
   webshopStockSettleSince,
 } from "../../billing/webshop-stock-settle.js";
 import {
+  cancelledOrderRefusal,
   goodsOf,
   siteStornoStockWarning,
 } from "./webshop-order-invoice.rules.js";
@@ -604,6 +605,12 @@ export class WebshopOrdersService {
     );
     if (!current)
       throw new NotFoundException("A rendelésnek nincs státusza a webshopban.");
+    // a webshopban lemondott rendelés nem léptethető, akármit mond az üzleti státusza (kártya cc4a8ccb)
+    const order = await this.fromWebshop(() => client.order(id));
+    if (order?.status === "canceled")
+      throw new ConflictException(
+        cancelledOrderRefusal("canceled", "a státusz nem léptethető"),
+      );
     if (!current.next_statuses.some((next) => next.status === to))
       throw new ConflictException(
         `A rendelés „${current.label}” állapotból nem léptethető „${WEBSHOP_ORDER_STATUS_LABELS[to]}” állapotba. Frissítsd az oldalt.`,

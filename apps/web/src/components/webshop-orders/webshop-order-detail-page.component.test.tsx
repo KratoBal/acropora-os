@@ -3928,3 +3928,113 @@ describe("the proforma on the Fizetés card", () => {
     );
   });
 });
+
+/*
+  A LEMONDOTT ÉS A SIKERTELEN VÉG (kártya cc4a8ccb). MI PIROSÍT: a sikertelen vég zöld pipát kap vagy „kész”-t mond; a
+  webshopban lemondott rendelés léptethető, számlázható vagy feladható marad.
+*/
+describe("a cancelled order", () => {
+  const open = {
+    ...detail,
+    invoiceNumber: "E-1",
+    status: {
+      ...detail.status,
+      code: "stocking" as const,
+      label: "Készletezés alatt",
+    },
+  };
+  const cancelled = {
+    ...open,
+    cancelled: true as const,
+    status: { ...open.status, label: "Lemondva", changedAt: null },
+    steps: [
+      { ...detail.steps[0]! },
+      {
+        key: "closed",
+        label: "Lemondva",
+        detail: "Végállapot",
+        state: "done" as const,
+        unsuccessful: true as const,
+      },
+    ],
+  };
+  const show = async (order: object) => {
+    api.detail.mockResolvedValue(order);
+    const view = render(
+      createElement(WebshopOrderDetailPage, { id: "order_38" }),
+    );
+    await screen.findByRole("heading", { name: "#38" });
+    return view;
+  };
+
+  it("the end step has no tick and says the end, the done step keeps both", async () => {
+    await show(cancelled);
+    const steps = screen.getByRole("list", { name: "Feldolgozási lépések" });
+    const end = within(steps).getByRole("listitem", {
+      name: "2. Lemondva: végállapot",
+    });
+    expect(end.textContent).toContain("✕");
+    expect(end.textContent).not.toContain("✓");
+    const confirm = within(steps).getByRole("listitem", {
+      name: "1. Visszaigazolás: kész",
+    });
+    expect(confirm.textContent).toContain("✓");
+  });
+
+  it("the header says Lemondva and Végállapot, with no status button even if a step came along", async () => {
+    await show(cancelled);
+    expect(
+      screen.getByText("Lemondva", { selector: "span.rounded-full" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Végállapot", { selector: "header > div > span" }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Státusz módosítása" }),
+    ).toBeNull();
+    expect(document.body.textContent).not.toContain("ebben a státuszban");
+  });
+
+  // the storno of an invoice issued before the cancel is reached through the billing editor's link
+  it("keeps the way to an already issued invoice", async () => {
+    await show({
+      ...cancelled,
+      invoice: { id: "webshop-order_38", status: "ISSUED", number: "E-1" },
+    });
+    const card = screen.getByRole("region", { name: "Számla" });
+    expect(
+      within(card)
+        .getByRole("link", { name: "Megnyitás a Számlázásban" })
+        .getAttribute("href"),
+    ).toBe("/penzugy/szamlazas/webshop-order_38");
+  });
+
+  it("offers neither a parcel nor an invoice; the open order offers both", async () => {
+    const view = await show(open);
+    expect(
+      screen.getByRole("button", { name: "Csomag feladása" }),
+    ).toBeTruthy();
+    view.unmount();
+
+    const gone = await show(cancelled);
+    expect(
+      screen.queryByRole("button", { name: "Csomag feladása" }),
+    ).toBeNull();
+    gone.unmount();
+
+    const unbilled = await show({ ...open, invoiceNumber: null });
+    expect(
+      screen.getByRole("button", { name: "Számla kiállítása" }),
+    ).toBeTruthy();
+    unbilled.unmount();
+
+    await show({ ...cancelled, invoiceNumber: null });
+    const card = screen.getByRole("region", { name: "Számla" });
+    expect(
+      within(card).queryByRole("button", { name: "Számla kiállítása" }),
+    ).toBeNull();
+    expect(card.textContent).toContain(
+      "Erre a rendelésre nem állítunk ki számlát.",
+    );
+  });
+});

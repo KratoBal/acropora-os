@@ -725,6 +725,9 @@ describe("the processing bar", () => {
     );
   });
 
+  const marks = (steps: ReturnType<typeof stepsOf>) =>
+    steps.filter((step) => step.unsuccessful).map((step) => step.label);
+
   it("a cancelled order shows what was done and that it was cancelled", () => {
     const steps = stepsOf("confirmed", false, NO_FACTS, true, false, {
       cancelled: true,
@@ -732,6 +735,31 @@ describe("the processing bar", () => {
     });
     assert.deepEqual(states(steps), ["confirm:done", "closed:done"]);
     assert.equal(steps[1]!.label, "Lemondva");
+  });
+
+  /*
+    A LEMONDOTT ÉS A SIKERTELEN VÉG JELE (kártya cc4a8ccb). MI PIROSÍT: a sikertelen vég jelzés nélkül áll (a web zöld pipát
+    rajzol rá); a sikeres vég jelzést kap; a webshopban lemondott, üzletileg lezárt rendelés „Átvéve” marad.
+  */
+  it("the end of an order that did not succeed is marked, a successful one is not", () => {
+    const end = (
+      code: "closed" | "closed_unsuccessfully" | "confirmed",
+      cancelled: boolean,
+    ) =>
+      marks(
+        stepsOf(code, false, NO_FACTS, false, false, { cancelled, passed: [] }),
+      );
+    assert.deepEqual(end("closed", false), []);
+    assert.deepEqual(end("closed_unsuccessfully", false), [
+      "Sikertelenül lezárva",
+    ]);
+    assert.deepEqual(end("confirmed", true), ["Lemondva"]);
+    assert.deepEqual(end("closed", true), ["Lemondva"]);
+    // the unsuccessful close cancels the order itself: it keeps its own words
+    assert.deepEqual(end("closed_unsuccessfully", true), [
+      "Sikertelenül lezárva",
+    ]);
+    assert.deepEqual(end("confirmed", false), []);
   });
 
   it("the order's own cancellation and history reach the bar", () => {
@@ -744,6 +772,35 @@ describe("the processing bar", () => {
       "confirm:done",
       "closed:done",
     ]);
+  });
+
+  /*
+    A FEJLÉC ÉS A LÉPTETÉS (kártya cc4a8ccb). MI PIROSÍT: a webshopban lemondott rendelés fejléce a régi üzleti státuszt írja,
+    vagy léptethető marad; a tárolt státusz átíródik; a sikertelenül lezárt (a lezárás maga mondja le) „Lemondva” lesz.
+  */
+  it("an order canceled in the shop reads Lemondva and offers no step", () => {
+    const result = detail({ status: "canceled" });
+    assert.equal(result.cancelled, true);
+    assert.deepEqual(result.status, {
+      code: "confirmed",
+      label: "Lemondva",
+      changedAt: null,
+      stale: false,
+    });
+    assert.deepEqual(result.nextStatuses, []);
+  });
+
+  it("an open order and an unsuccessful close keep their own status words", () => {
+    const open = detail();
+    assert.equal(open.cancelled, undefined);
+    assert.equal(open.status.label, "Visszaigazolva");
+    assert.equal(open.nextStatuses.length, 1);
+    const unsuccessful = detail(
+      { status: "canceled" },
+      "closed_unsuccessfully",
+    );
+    assert.equal(unsuccessful.cancelled, undefined);
+    assert.equal(unsuccessful.status.label, "Sikertelenül lezárt rendelés");
   });
 });
 

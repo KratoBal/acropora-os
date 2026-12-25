@@ -320,6 +320,16 @@ export interface WebshopOrderStepsEnd {
 }
 
 /**
+ * LEMONDVA, AMIT AZ ÜZLETI STÁTUSZ NEM MOND (kártya cc4a8ccb). A „Sikertelenül lezárt” maga mondja le a rendelést a
+ * webshopban (commerce `cancel-on-unsuccessful-close`), az a saját szavát tartja meg. Minden más státusz mellett a lemondás
+ * az erősebb: a lezárt rendelés utána is lemondható, és a lemondott utána is lezárható.
+ */
+export const cancelledInShop = (
+  medusaCancelled: boolean,
+  code: WebshopOrderStatus | null,
+): boolean => medusaCancelled && code !== "closed_unsuccessfully";
+
+/**
  * A FELDOLGOZÁSI SÁV (a prompt 5. pontja). Kiszállításnál öt lépés, bolti
  * átvételnél négy. Az első nem kész lépés a jelenlegi; egy későbbi lépés,
  * aminek konkrét akadálya van, „blocked” a mondatával (a csomag a számla
@@ -327,7 +337,8 @@ export interface WebshopOrderStepsEnd {
  *
  * VÉGÁLLAPOTBAN (lezárt, sikertelenül lezárt vagy lemondott rendelés) nincs
  * függő lépés: a sáv a ténylegesen megtett lépéseket és magát a végállapotot
- * mutatja.
+ * mutatja. A webshopban lemondott rendelés vége „Lemondva” akkor is, ha
+ * üzletileg lezárt (`cancelledInShop`); a sikertelen vég jelzést kap.
  */
 export function stepsOf(
   code: WebshopOrderStatus | null,
@@ -412,16 +423,25 @@ export function stepsOf(
   }
   if (over) {
     const last = draft.at(-1)!;
-    const label =
-      code === "closed"
-        ? last.label
-        : code === "closed_unsuccessfully"
-          ? "Sikertelenül lezárva"
-          : "Lemondva";
+    const cancelled = cancelledInShop(end.cancelled, code);
+    const label = cancelled
+      ? "Lemondva"
+      : code === "closed_unsuccessfully"
+        ? "Sikertelenül lezárva"
+        : last.label;
+    const unsuccessful = cancelled || code === "closed_unsuccessfully";
     return [
-      ...draft.slice(0, -1).filter((step) => done.has(step.key)),
-      { ...last, label },
-    ].map((step) => ({ ...step, state: "done" as const }));
+      ...draft
+        .slice(0, -1)
+        .filter((step) => done.has(step.key))
+        .map((step) => ({ ...step, state: "done" as const })),
+      {
+        ...last,
+        label,
+        state: "done" as const,
+        ...(unsuccessful ? { unsuccessful: true as const } : {}),
+      },
+    ];
   }
 
   let currentGiven = false;
@@ -739,28 +759,39 @@ export function toDetail(input: {
     orderPaymentProviderId(
       primaryPaymentCollection(order.payment_collections),
     ) === BANK_TRANSFER_PROVIDER_ID;
+  const cancelled = cancelledInShop(order.status === "canceled", code);
   return {
     id: order.id,
     displayId: order.display_id,
     createdAt: order.created_at,
     currency: (order.currency_code ?? "huf").toUpperCase(),
+    // a cancelled order's stored status is not rewritten: the code stays, the words and the age do not
     status: {
       code,
-      label: code ? WEBSHOP_ORDER_STATUS_LABELS[code] : null,
-      changedAt: status?.changed_at ?? null,
-      stale: isStale(code, status?.changed_at ?? null, now, input.staleHours),
+      label: cancelled
+        ? "Lemondva"
+        : code
+          ? WEBSHOP_ORDER_STATUS_LABELS[code]
+          : null,
+      changedAt: cancelled ? null : (status?.changed_at ?? null),
+      stale:
+        !cancelled &&
+        isStale(code, status?.changed_at ?? null, now, input.staleHours),
     },
-    nextStatuses: offeredNextStatuses(
-      code,
-      (status?.next_statuses ?? [])
-        .filter((next) => isStatus(next.status))
-        .map((next) => ({
-          status: next.status as WebshopOrderStatus,
-          label: next.label,
-        })),
-      shipping.storePickup,
-      facts,
-    ),
+    ...(cancelled ? { cancelled: true as const } : {}),
+    nextStatuses: cancelled
+      ? []
+      : offeredNextStatuses(
+          code,
+          (status?.next_statuses ?? [])
+            .filter((next) => isStatus(next.status))
+            .map((next) => ({
+              status: next.status as WebshopOrderStatus,
+              label: next.label,
+            })),
+          shipping.storePickup,
+          facts,
+        ),
     customer: {
       name: delivery?.name ?? billing?.name ?? null,
       email: order.email ?? "",

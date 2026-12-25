@@ -703,6 +703,11 @@ export class WebshopOrderInvoiceService {
     if (cancelled) await this.requireRestored(orderId);
 
     const { order, status } = await this.orders.source(orderId);
+    // canceled in the shop's admin, whatever the business status says (card cc4a8ccb)
+    if (order.status === "canceled")
+      throw new ConflictException(
+        cancelledOrderRefusal("canceled", "számla nem állítható ki"),
+      );
     const refusal = invoiceRefusal(statusOf(status?.status));
     if (refusal) throw new ConflictException(refusal);
     // a gift card's sale document is the order's one document (S5): a second one is not made here

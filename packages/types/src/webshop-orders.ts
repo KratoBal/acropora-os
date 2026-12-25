@@ -391,6 +391,8 @@ export interface WebshopOrderStep {
   label: string;
   detail: string;
   state: "done" | "current" | "blocked" | "todo";
+  /** The end of an order that did not succeed (cancelled or closed unsuccessfully): reached, and no tick on it. */
+  unsuccessful?: true;
 }
 
 export interface WebshopOrderHistoryEntry {
@@ -469,6 +471,11 @@ export interface WebshopOrderDetail {
   createdAt: string;
   currency: string;
   status: WebshopOrderListItem["status"];
+  /**
+   * A webshopban lemondták (Medusa admin), és az üzleti státusz ezt nem mondja: a fejléc „Lemondva”, léptetni nem lehet. A
+   * tárolt státuszkód nem íródik át. A „Sikertelenül lezárt” maga mondja le a rendelést, az nem kap jelzést.
+   */
+  cancelled?: true;
   /** A webshop átmenet-táblájából: ide léptetheti a kezelő most. */
   nextStatuses: { status: WebshopOrderStatus; label: string }[];
   customer: {

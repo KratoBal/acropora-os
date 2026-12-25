@@ -180,6 +180,19 @@ function setup(
 }
 
 describe("WebshopOrderParcelService", () => {
+  it("a canceled order gets no parcel: nothing is asked of the carrier", async () => {
+    const { created, notices, service } = setup({
+      invoice: ISSUED,
+      order: { ...ORDER, status: "canceled" },
+    });
+    await assert.rejects(service.create("order_38", { size: "m" }, USER), {
+      status: 409,
+      message: /le van mondva a webshopban/,
+    });
+    assert.deepEqual(created, []);
+    assert.deepEqual(notices, []);
+  });
+
   it("creates the parcel from the order, then asks the webshop for the shipped mail", async () => {
     const { created, notices, service } = setup({ invoice: ISSUED });
     const result = await service.create("order_38", { size: "m" }, USER);
