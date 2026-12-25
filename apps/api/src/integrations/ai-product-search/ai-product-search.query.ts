@@ -85,9 +85,11 @@ const DOSE_A_DAY =
  * names (2026-12-25). It names no product. For a device it is the litres it has to be made for, so there it reads as "200 literhez" (`sizedDevice`).
  */
 const MY_TANK =
-  "(?:akv[áa]rium|medenc[ée]|rendszer)(?:[aeo]?m|[ue]?nk)(?!\\p{L})(?:\\s+van(?!\\p{L}))?";
-const HOW_MANY =
-  "(?<![\\p{L}\\p{N}.,])((?:\\d[ .]\\d{3}|\\d+)(?:[.,]\\d+)?)\\s*(?:l|liter|literes)(?:-?es)?(?!\\p{L})";
+  "(?:(?:akv[áa]rium|medenc[ée]|rendszer)(?:[aeo]?m|[uüe]?nk)(?:ban|ben)?|v[ií]z(?:em|[üu]nk))(?!\\p{L})(?:\\s+(?:van|m[ée]rete|t[ée]rfogata)(?!\\p{L}))?";
+/** "Kétszáz", "százhúsz", "ezerkétszáz": tens and above, for "hat" and "fél" are other words too. */
+const COUNTED =
+  "(?:(?:(?:k[ée]t|h[áa]rom|n[ée]gy|[öo]t)?ezer)?(?:(?:k[ée]t|h[áa]rom|n[ée]gy|[öo]t|hat|h[ée]t|nyolc|kilenc)?sz[áa]z)?(?:t[íi]z|h[úu]sz|harminc|negyven|[öo]tven|hatvan|hetven|nyolcvan|kilencven)|(?:(?:k[ée]t|h[áa]rom|n[ée]gy|[öo]t)?ezer)?(?:k[ée]t|h[áa]rom|n[ée]gy|[öo]t|hat|h[ée]t|nyolc|kilenc)?sz[áa]z|(?:k[ée]t|h[áa]rom|n[ée]gy|[öo]t)?ezer)";
+const HOW_MANY = `(?<![\\p{L}\\p{N}.,])((?:\\d[ .]\\d{3}|\\d+)(?:[.,]\\d+)?|${COUNTED})\\s*(?:l|liter|literes)(?:-?es)?(?!\\p{L})(?:\\s+v[ií]z(?:\\s+van)?(?!\\p{L}))?`;
 const OWN_TANK = new RegExp(
   `${HOW_MANY}\\s+(?:(?:az?|tengeri|korallos)\\s+)?${MY_TANK}|(?<!\\p{L})${MY_TANK}\\s+(?:(?:kb\\.?|k[öo]r[üu]lbel[üu]l|nett[óo]|brutt[óo])\\s+)?${HOW_MANY}`,
   "giu",
@@ -276,8 +278,14 @@ function sizePiece(
   return { texts: [], beginnings: ways.map((way) => `(${way})`).join(" | ") };
 }
 
+/** A number in words is left out for a device too: no text of a product has "kétszáz". */
 const readOwnTank = (query: string) =>
-  query.replace(OWN_TANK, DEVICE.test(query) ? "$1$2 literhez" : " ");
+  query.replace(OWN_TANK, (_, before?: string, after?: string) => {
+    const litres = before ?? after ?? "";
+    return DEVICE.test(query) && /^\d/u.test(litres)
+      ? `${litres} literhez`
+      : " ";
+  });
 
 interface Question {
   /** Words that ask stood in it, and were left out. */

@@ -507,6 +507,12 @@ describe("a size is one piece", () => {
       "200 literes az akváriumom, jó hozzá a Reef Salt?",
       "Az akváriumom 200 literes, mennyi Reef Salt-ot adjak?",
       "A rendszerem kb. 200 l, a Reef Salt-ból mennyi kell?",
+      "Van egy 120 literes rendszerünk, mennyi Reef Salt kell?",
+      "200 liter vizem van, mennyi Reef Salt kell?",
+      "Az akváriumom mérete 200 liter, mennyi Reef Salt kell?",
+      "Az akváriumomban 200 liter víz van, mennyi Reef Salt kell?",
+      "Kétszáz literes akváriumom van, mennyi Reef Salt kell?",
+      "Az akvariumom szazhusz literes, mennyi Reef Salt kell?",
       "Mennyi a Reef Salt napi adagja?",
       "A Reef Salt-ból mennyi a heti adag 200 literre?",
       "Hányszor adjak Reef Salt-ot hetente?",
@@ -519,10 +525,15 @@ describe("a size is one piece", () => {
       "32:*",
     ]);
     assert.ok(words("Mennyi a 2 havi adag Trident?").includes("adag:*"));
+    // their water without litres, and litres that are nobody's, stay in the question
+    assert.ok(words("A vizem zavaros, mit adjak?").join().includes("vizem"));
+    assert.ok(words("20 liter víz").join().includes("víz"));
     // a device has to be made for it
     for (const query of [
       "Van egy 200 literes akváriumom, milyen lehabzót ajánlasz?",
       "Az akváriumom 200 literes, milyen lehabzót ajánlasz?",
+      "Az akváriumomban 200 liter víz van, milyen lehabzót ajánlasz?",
+      "200 liter vizem van, milyen lehabzót ajánlasz?",
     ]) {
       assert.deepEqual(
         sizedDevice(query),
@@ -531,6 +542,11 @@ describe("a size is one piece", () => {
       );
       assert.deepEqual(words(query), ["lehabzót:*"], query);
     }
+    const inWords = "Kétszáz literes akváriumom van, milyen lehabzót ajánlasz?";
+    assert.deepEqual(
+      [sizedDevice(inWords), words(inWords)],
+      [[], ["lehabzót:*"]],
+    );
   });
 
   it("a size with two endings is the size", () => {
