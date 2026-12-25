@@ -34,7 +34,17 @@ export interface PrompterScript {
 }
 
 const PAUSE = /^\[\s*sz[üu]net\s*\]$/i;
-const HEADING = /^={2,}\s*(.+?)\s*={2,}$/;
+/** The text of a "== Cím ==" line. Read by hand: the pattern for it took seconds on a long line of "=" and froze the page. */
+function headingText(line: string): string | null {
+  let start = 0,
+    end = line.length;
+  while (line[start] === "=") start++;
+  if (start === line.length) return start >= 5 ? "=" : null;
+  while (line[end - 1] === "=") end--;
+  return start >= 2 && line.length - end >= 2
+    ? line.slice(start, end).trim()
+    : null;
+}
 
 /** Lower case, accents off (ő -> o, ű -> u), only letters and digits. "Kalcium-karbonát," -> "kalciumkarbonat". */
 export function normalizePrompterWord(word: string): string {
@@ -60,12 +70,12 @@ export function parsePrompterScript(source: string): PrompterScript {
   for (const raw of source.replace(/\r\n?/g, "\n").split("\n")) {
     const text = raw.trim();
     if (!text) continue;
-    const heading = HEADING.exec(text);
-    if (heading) {
+    const heading = headingText(text);
+    if (heading !== null) {
       seenHeading = true;
       lines.push({
         kind: "heading",
-        text: heading[1] ?? text,
+        text: heading,
         firstWord: words.length,
         wordCount: 0,
       });
