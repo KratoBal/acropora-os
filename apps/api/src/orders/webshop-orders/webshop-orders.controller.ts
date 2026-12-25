@@ -212,7 +212,7 @@ export class WebshopOrdersController {
   /** "Visszautaltuk" (card 30372fb9): records that a canceled order's bank transfer was sent back; moves no money. */
   @Post(":id/transfer-refund")
   @HttpCode(200)
-  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE, PERMISSIONS.FINANCE_MANAGE)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
   recordTransferRefund(
     @Param("id") id: string,
     @Body() body: WebshopTransferRefundDto,

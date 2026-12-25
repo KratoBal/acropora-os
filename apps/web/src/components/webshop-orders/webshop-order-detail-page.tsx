@@ -3715,7 +3715,7 @@ function OrderBody({
                     refund={order.transferRefund}
                     money={money}
                     today={BUDAPEST_DAY.format(new Date(now))}
-                    canRecord={canManage && canRecordTransfer}
+                    canRecord={canManage}
                     onSave={(refundedOn) =>
                       onRecordTransferRefund({
                         refundedOn,
