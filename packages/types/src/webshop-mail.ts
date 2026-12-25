@@ -1010,6 +1010,14 @@ export const webshopMailText = (
   locale: WebshopMailLocale | undefined,
 ): WebshopMailText => MAIL_TEXT[locale ?? "hu"];
 
+/** The line naming the way of paying. A gift card that paid everything leaves no payment method: it is the way. */
+const paidBy = (order: WebshopMailOrder, t: WebshopMailText): string[] => {
+  if (order.payment) return [`${t.payment}: ${t.paymentLabel[order.payment]}`];
+  return order.gift_card && order.total === 0
+    ? [`${t.payment}: ${t.giftCard}`]
+    : [];
+};
+
 /**
  * The money lines of an order, adding up to its total. Found on the test shop (2026-12-25): a card-paid order's mail said
  * "Fizetendő: 48 500 Ft" under an 87 000 Ft item with nothing between, and a coupon was nowhere. With a discount the lines
@@ -1188,11 +1196,7 @@ function templateContent(
         lines: [
           ...priced(o, t),
           `${t.toPay}: ${mailForint(o.total)}`,
-          ...(o.payment ? [`${t.payment}: ${t.paymentLabel[o.payment]}`] : []),
-          // a gift card paid everything: nothing is left to collect, and the card is the way it was paid
-          ...(!o.payment && o.gift_card && o.total === 0
-            ? [`${t.payment}: ${t.giftCard}`]
-            : []),
+          ...paidBy(o, t),
         ],
         after:
           o.payment === "ONLINE_CARD" && index !== firstCard
@@ -1288,9 +1292,7 @@ function templateContent(
               lines: [
                 ...priced(o, t),
                 `${t.finalTotal}: ${mailForint(o.total)}`,
-                ...(o.payment
-                  ? [`${t.payment}: ${t.paymentLabel[o.payment]}`]
-                  : []),
+                ...paidBy(o, t),
               ],
             },
           ]),

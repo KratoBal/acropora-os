@@ -1399,3 +1399,40 @@ describe("the order's money lines: gift card, coupon, points", () => {
     ]);
   });
 });
+
+// Red when a status mail of an order a gift card paid in full names no way of paying.
+describe("a status mail names the gift card as the way of paying", () => {
+  const lines = (order: Record<string, unknown>) => {
+    const parsed = parseWebshopMailFacts("order-status-confirmed", {
+      order: {
+        id: "order_1",
+        display_id: 332,
+        email: "vevo@example.test",
+        items: [{ title: "Haleledel", quantity: 1, total: 8000 }],
+        shipping: [{ name: "GLS", amount: 3500 }],
+        total: 11500,
+        payment: null,
+        ...order,
+      },
+      customer_name: null,
+      order_created_at: null,
+    });
+    assert.ok(parsed.ok, parsed.ok ? "" : parsed.error);
+    return webshopMailContent(parsed.facts)
+      .blocks.rendeles_tetelek?.text.split("\n")
+      .map((line) => line.replace(/\s/g, " "));
+  };
+
+  it("when it paid all, and not otherwise", () => {
+    assert.ok(
+      lines({ gift_card: 11500, total: 0 })?.includes(
+        "- Fizetés: Ajándékkártya",
+      ),
+    );
+    assert.ok(
+      !lines({ gift_card: 500, total: 11000 })?.some((line) =>
+        line.startsWith("- Fizetés"),
+      ),
+    );
+  });
+});
