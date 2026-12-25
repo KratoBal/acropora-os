@@ -29,6 +29,7 @@ import {
   proformaDraftOf,
   proformaOf,
   orderLanguageOf,
+  cancelledOrderRefusal,
 } from "./webshop-order-invoice.rules.js";
 import { nothingToPayOf } from "./webshop-order-credits.rules.js";
 
@@ -1718,5 +1719,15 @@ describe("an order with more credit than it costs", () => {
       });
       assert.ok(result.ok, result.ok ? "" : result.message);
     }
+  });
+});
+
+// acrobot 81681. MI PIROSÍT: a soha ki nem fizetett rendelésen is visszatérítést állító mondat jön vissza
+describe("the sentence of a cancelled order", () => {
+  it("says what does not happen, and what to do only if money came", () => {
+    assert.equal(
+      cancelledOrderRefusal("canceled", "számla nem állítható ki"),
+      "A rendelés le van mondva a webshopban: számla nem állítható ki. Ha már érkezett rá pénz, azt kézzel kell visszautalni.",
+    );
   });
 });

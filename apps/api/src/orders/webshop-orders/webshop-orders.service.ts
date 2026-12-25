@@ -754,6 +754,16 @@ export class WebshopOrdersService {
     now = new Date(),
   ): Promise<WebshopOrderStatusChangeResult> {
     const client = await this.client();
+    // canceled in the shop (card cc4a8ccb): the last status mail would tell the buyer about a state that no longer holds
+    const { order, status } = await this.source(id);
+    // the unsuccessful close cancels the order itself, and its own status mail may still be sent again
+    if (
+      order.status === "canceled" &&
+      status?.status !== "closed_unsuccessfully"
+    )
+      throw new ConflictException(
+        cancelledOrderRefusal("canceled", "az értesítő nem küldhető"),
+      );
     let mail: WebshopStatusMailOutcome;
     try {
       mail = await client.resendStatusNotification(id);

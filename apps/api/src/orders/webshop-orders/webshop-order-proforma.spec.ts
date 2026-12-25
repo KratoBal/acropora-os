@@ -122,6 +122,8 @@ function setup(over: {
   emailStatus?: string | null;
   issueEnds?: string;
   orderStatus?: string | null;
+  /** Medusa's own order is canceled. */
+  canceled?: boolean;
   /** A levél-kapu mondata, ha zárva van (`gateRefusal`). */
   mailClosed?: string;
   /** The order's `storefront_locale` metadata, as the shop wrote it (d5c6befd, P4). */
@@ -154,6 +156,7 @@ function setup(over: {
             over.email === undefined ? "vevo@example.test" : over.email,
           ),
           customer_id: over.customerId ?? null,
+          ...(over.canceled ? { status: "canceled" } : {}),
           metadata:
             over.locale === undefined
               ? null
@@ -364,6 +367,33 @@ describe("sending the proforma from the order page", () => {
       assert.equal(
         calls.some((c) => c.startsWith("send")),
         expected === 200,
+      );
+    }
+  });
+
+  // kártya cc4a8ccb. MI PIROSÍT: a webshopban lemondott rendelésre díjbekérő készül vagy újra kimegy
+  it("a canceled order gets none, and an issued one is not sent again", async () => {
+    for (const proforma of [
+      undefined,
+      { id: "webshop-proforma-order_55", status: "ISSUED", number: "D-1" },
+    ]) {
+      const { service, calls } = setup({
+        canceled: true,
+        proforma: proforma as never,
+      });
+      await assert.rejects(
+        service.sendProforma(
+          "order_55",
+          USER,
+          NOW,
+          CONFIRMED,
+          undefined,
+          "4800",
+        ),
+        { status: 409, message: /le van mondva a webshopban/ },
+      );
+      assert.ok(
+        !calls.some((c) => c.startsWith("create") || c.startsWith("send")),
       );
     }
   });

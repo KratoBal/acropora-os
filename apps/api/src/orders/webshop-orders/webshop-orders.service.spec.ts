@@ -968,6 +968,17 @@ describe("WebshopOrdersService.changeStatus", () => {
     assert.deepEqual(missing.audited, []);
   });
 
+  // kártya cc4a8ccb. MI PIROSÍT: a lemondott rendelés vevője egy régi állapotról kap levelet
+  it("a canceled order's status mail is not sent again", async () => {
+    const { orders, sent, audited } = statusService({ cancelled: true });
+    await assert.rejects(orders.resendStatusMail("order_38", "user_1", NOW), {
+      status: 409,
+      message: /le van mondva a webshopban/,
+    });
+    assert.deepEqual(sent, []);
+    assert.deepEqual(audited, []);
+  });
+
   it("a step the table does not allow is 409 and never reaches the webshop", async () => {
     const { orders, sent, audited } = statusService();
     await assert.rejects(

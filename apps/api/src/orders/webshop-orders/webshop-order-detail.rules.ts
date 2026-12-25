@@ -27,6 +27,7 @@ import {
   pointEditOf,
 } from "./webshop-order-address.rules.js";
 import { cardPaymentOf } from "./webshop-order-card-payment.rules.js";
+import { cancelledOrderRefusal } from "./webshop-order-invoice.rules.js";
 import { lineEditRefusal } from "./webshop-order-lines.rules.js";
 import { shippingGateMissing } from "./webshop-order-shipping-gate.rules.js";
 import {
@@ -860,22 +861,26 @@ export function toDetail(input: {
       parcel: facts.parcel,
     }),
     lineEdit: (() => {
-      const reason = lineEditRefusal({
-        status: code,
-        invoice: facts.invoice,
-        parcel: facts.parcel,
-        cancelledInvoice: input.cancelledInvoice,
-      });
+      const reason = cancelled
+        ? cancelledOrderRefusal("canceled", "a tétel nem módosítható")
+        : lineEditRefusal({
+            status: code,
+            invoice: facts.invoice,
+            parcel: facts.parcel,
+            cancelledInvoice: input.cancelledInvoice,
+          });
       return { allowed: reason === null, reason };
     })(),
     // a bontás az eredeti tételeit csökkenti: a tételek határa az övé is
     splitEdit: (() => {
-      const reason = lineEditRefusal({
-        status: code,
-        invoice: facts.invoice,
-        parcel: facts.parcel,
-        cancelledInvoice: input.cancelledInvoice,
-      });
+      const reason = cancelled
+        ? cancelledOrderRefusal("canceled", "a rendelés nem bontható szét")
+        : lineEditRefusal({
+            status: code,
+            invoice: facts.invoice,
+            parcel: facts.parcel,
+            cancelledInvoice: input.cancelledInvoice,
+          });
       return { allowed: reason === null, reason };
     })(),
     transferSwitch: transferSwitchOf({

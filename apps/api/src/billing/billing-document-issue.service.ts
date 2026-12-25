@@ -114,6 +114,14 @@ export function httpsUrl(value: string | undefined): string | null {
   }
 }
 
+/** The documents that ask a webshop buyer for money or state a sale: a cancelled order gets none of them. */
+const WEBSHOP_REQUEST_NAMES: Partial<Record<string, string>> = {
+  INVOICE: "számla",
+  ADVANCE_INVOICE: "előlegszámla",
+  FINAL_INVOICE: "végszámla",
+  PROFORMA: "díjbekérő",
+};
+
 @Injectable()
 export class BillingDocumentIssueService {
   private readonly logger = new Logger(BillingDocumentIssueService.name);
@@ -489,16 +497,19 @@ export class BillingDocumentIssueService {
         )
       : null;
     if (webshopFinalProblem) throw new ConflictException(webshopFinalProblem);
-    // A LEMONDOTT RENDELÉS VÉGSZÁMLÁJA A SZERKESZTŐBŐL SEM (kártya ba6b8256, barracuda a #2992-n): a lemondás előtt kész vázlat sem megy ki
-    if (finalOrder) {
-      const cancelled = await this.cancellation.of(finalOrder);
+    // A LEMONDOTT RENDELÉS BIZONYLATA A SZERKESZTŐBŐL SEM (ba6b8256 a végszámlára, barracuda a #2992-n; cc4a8ccb a
+    // többire): a lemondás előtt kész vázlat sem megy ki. A sztornó és a helyesbítő nincs a listán, azoknak mennie kell.
+    const billed = WEBSHOP_REQUEST_NAMES[row.documentType];
+    const billedOrder = billed ? (finalOrder ?? webshopOrderOf(row)) : null;
+    if (billedOrder) {
+      const cancelled = await this.cancellation.of(billedOrder);
       if (cancelled === "unreadable")
         throw new ServiceUnavailableException(
-          "A webshop nem olvasható, ezért nem tudjuk, le van-e mondva a rendelés: a végszámla most nem megy ki. Próbáld újra, amikor a webshop elérhető.",
+          `A webshop nem olvasható, ezért nem tudjuk, le van-e mondva a rendelés: a ${billed} most nem megy ki. Próbáld újra, amikor a webshop elérhető.`,
         );
       if (cancelled)
         throw new ConflictException(
-          cancelledOrderRefusal(cancelled, "végszámla nem állítható ki"),
+          cancelledOrderRefusal(cancelled, `${billed} nem állítható ki`),
         );
     }
     // AZ ELŐLEG KULCSONKÉNT A VÉGSZÁMLÁN (barracuda N3b): egy előleg utáni rendelés-szerkesztés nem hagyhat negatív sort egy kulcson

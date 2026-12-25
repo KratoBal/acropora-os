@@ -801,6 +801,24 @@ describe("WebshopOrderInvoiceService", () => {
     });
   });
 
+  // kártya cc4a8ccb. MI PIROSÍT: lemondott rendelésre előlegszámla készül (a gomb eltűnt, a szerver nem nézte)
+  it("no advance invoice for a canceled order", async () => {
+    const { calls, service } = setup({
+      provider: TRANSFER,
+      orderStatus: "canceled",
+      receipt: {
+        amount: "18900.0000",
+        advance: true,
+        receivedOn: "2026-10-03",
+      },
+    });
+    await assert.rejects(service.issueAdvance("order_38", USER, NOW), {
+      status: 409,
+      message: /le van mondva a webshopban: előlegszámla nem állítható ki/,
+    });
+    assert.ok(!calls.some((c) => c.startsWith("issue")), calls.join(" | "));
+  });
+
   it("the advance is invoiced from its proforma, on its day, also before the order is confirmed", async () => {
     const { calls, service } = setup({
       provider: TRANSFER,

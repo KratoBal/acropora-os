@@ -1423,7 +1423,9 @@ function ProformaSection({
   const stuck =
     proforma?.status === "ISSUING" || proforma?.status === "ISSUE_FAILED";
   const sending = proforma?.emailStatus === "SENDING";
-  const closed = order.status.code === "closed_unsuccessfully";
+  // canceled in the shop (card cc4a8ccb): nothing is asked or recorded here, and money already in goes back by hand
+  const closed =
+    order.status.code === "closed_unsuccessfully" || !!order.cancelled;
   const today = BUDAPEST_DAY.format(new Date(now));
   const label = sentBefore ? "Díjbekérő újraküldése" : "Díjbekérő kiküldése";
   const runShop = async () => {
@@ -1724,8 +1726,14 @@ function ProformaSection({
           Hátralék beérkezett
         </PilotButton>
       ) : null}
+      {order.cancelled ? (
+        <p className="text-sm text-pilot-grey-700">
+          Ha már érkezett rá pénz, azt kézzel kell visszautalni.
+        </p>
+      ) : null}
       {canRecord &&
       receipt &&
+      !order.cancelled &&
       (order.payment?.state === "AWAITING" ||
         // the balance is in the OS, the shop still reads the advance only (its close failed): the same button repeats it
         (order.balanceReceipt &&
@@ -3886,7 +3894,7 @@ function OrderBody({
             {mailNotice}
           </p>
         ) : null}
-        {canManage && order.history.length ? (
+        {canManage && order.history.length && !order.cancelled ? (
           <ResendStatusMail onResend={onResendStatusMail} />
         ) : null}
       </Card>
