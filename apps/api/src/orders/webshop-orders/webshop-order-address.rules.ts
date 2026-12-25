@@ -5,7 +5,7 @@ import type {
 } from "@acropora/types";
 
 import type { MedusaOrderAddressRow } from "../../integrations/medusa/medusa-admin.client.js";
-import { cancelledOrderRefusal } from "./webshop-order-invoice.rules.js";
+import { cancelledOrderReason } from "./webshop-order-invoice.rules.js";
 
 /**
  * A CÍMEK SZERKESZTÉSE AZ ADATLAPRÓL (a Figma 494:386 ceruzái; acrobot 26502).
@@ -30,7 +30,7 @@ export function addressEditOf(input: {
   const closed = CLOSED.includes(input.status)
     ? "Lezárt rendelés címe nem szerkeszthető."
     : input.cancelled
-      ? cancelledOrderRefusal("canceled", "a cím nem szerkeszthető")
+      ? cancelledOrderReason("canceled", "a cím nem szerkeszthető")
       : null;
   const billing =
     closed ??
@@ -67,7 +67,7 @@ export function pointEditOf(input: {
   const reason = CLOSED.includes(input.status)
     ? "Lezárt rendelés csomagpontja nem cserélhető."
     : input.cancelled
-      ? cancelledOrderRefusal("canceled", "a csomagpont nem cserélhető")
+      ? cancelledOrderReason("canceled", "a csomagpont nem cserélhető")
       : !input.hasPoint
         ? "Ez a rendelés nem csomagpontra megy."
         : input.mpl
@@ -97,7 +97,7 @@ export function methodEditOf(input: {
   const reason = CLOSED.includes(input.status)
     ? "Lezárt rendelés szállítási módja nem cserélhető."
     : input.cancelled
-      ? cancelledOrderRefusal("canceled", "a szállítási mód nem cserélhető")
+      ? cancelledOrderReason("canceled", "a szállítási mód nem cserélhető")
       : input.storePickup
         ? "Bolti átvételnél nincs futáros szállítási mód."
         : input.status === "out_for_delivery"

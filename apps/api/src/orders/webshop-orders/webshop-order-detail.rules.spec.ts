@@ -830,8 +830,8 @@ describe("the processing bar", () => {
     }
     // card 30372fb9: the money sentence is the payment box's, not repeated under the cards
     const page = detail({ status: "canceled" });
-    for (const rule of [page.lineEdit, page.splitEdit, page.transferSwitch])
-      assert.doesNotMatch(rule.reason ?? "", /visszautalni/);
+    // the whole answer: the reasons under the cards and on the pencils alike
+    assert.doesNotMatch(JSON.stringify(page), /visszautalni/);
     assert.equal(detail().lineEdit.allowed, true);
     assert.equal(detail().splitEdit.allowed, true);
   });
