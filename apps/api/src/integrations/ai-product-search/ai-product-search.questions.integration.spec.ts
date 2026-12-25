@@ -236,6 +236,8 @@ describe(
         ["Mennyit adagoljak az AMIN 1000 ml-esből 200 literre?", 21],
         ["200 literes akváriumom van, mennyi AMIN-t adjak naponta?", 21],
         ["Az akváriumom 200 literes, mennyi az AMIN napi adagja?", 21],
+        ["Az akváriumomban 200 liter víz van, mennyi AMIN kell?", 21],
+        ["Kétszáz literes rendszerünk van, mennyi AMIN-t adjunk?", 21],
         ["Hány 22 kg-os Reef Salt kell 500 literhez?", 17],
         ["Hány zsák 22 kg-os Reef Salt-ra van szükségem 500 literhez?", 17],
       ] as const)
