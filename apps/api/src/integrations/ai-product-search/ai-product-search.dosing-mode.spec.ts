@@ -22,12 +22,10 @@ describe("modeAllowsDose", () => {
   it("nothing known of the mode, or FIXED: the dose may be said", () => {
     for (const [f, latest] of [
       [null, null],
-      [null, result("MISSING", null)],
       [null, result("VERIFIED", "FIXED")],
       [null, result("SUGGESTED", "FIXED")],
       [fact("VERIFIED", "FIXED", RULE), result("VERIFIED", "FIXED")],
-      // a later run that did not find it again disputes nothing
-      [fact("VERIFIED", "FIXED", RULE), result("MISSING", null)],
+      [fact("VERIFIED", "FIXED", RULE), null],
       [fact("SUGGESTED", "FIXED", PERSON), result("SUGGESTED", "FIXED")],
     ] as const)
       assert.equal(
@@ -111,7 +109,10 @@ describe("AiProductSearchRepository: the dose beside its mode", () => {
           findMany: async () =>
             ids.map((id) => ({
               id,
-              knowledgeFacts: products[id]!.fields.map((field) => ({ field })),
+              knowledgeFacts: products[id]!.fields.map((field) => ({
+                field,
+                acceptedByRule: PERSON,
+              })),
             })),
         },
         attributeDefinition: {
@@ -188,6 +189,23 @@ describe("AiProductSearchRepository: the dose beside its mode", () => {
       },
     });
     assert.deepEqual(fields, { settled: ["dosing"], nowDisputed: [] });
+  });
+
+  it("a run that found no mode disputes nothing, and ends no dispute", async () => {
+    const MISSING = result("MISSING", null);
+    const { fields } = await carried({
+      never: { fields: ["dosing"], results: [MISSING, MISSING] },
+      fixedBefore: {
+        fields: ["dosing"],
+        results: [MISSING, result("VERIFIED", "FIXED")],
+      },
+      disputedBefore: { fields: ["dosing"], results: [MISSING, CONFLICT] },
+    });
+    assert.deepEqual(fields, {
+      never: ["dosing"],
+      fixedBefore: ["dosing"],
+      disputedBefore: [],
+    });
   });
 
   it("asks for the product's own mode, and for finished runs only, the newest first", async () => {
