@@ -1300,7 +1300,9 @@ function TransferSwitchSection({
         ? "Az utánvét kezelési díja lekerül a rendelésről."
         : "A mostani fizetési mód megszűnik.";
   if (!order.transferSwitch.allowed)
-    return order.transferSwitch.reason ? (
+    // money that already came in by transfer (card 30372fb9): there is nothing to switch, and the refusal would tell the
+    // operator to send back by hand what the box above records as sent
+    return order.transferSwitch.reason && !order.transferRefund ? (
       <p
         className="mt-3 text-xs text-pilot-grey-500"
         data-testid="transfer-switch-reason"

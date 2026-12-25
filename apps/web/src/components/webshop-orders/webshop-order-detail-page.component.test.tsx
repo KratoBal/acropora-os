@@ -4068,6 +4068,22 @@ describe("a cancelled order", () => {
     expect(screen.queryByRole("button", { name: "Visszautaltuk" })).toBeNull();
   });
 
+  // RED when: under „Visszautaltuk” the refused switch still says the money has to be sent back by hand
+  it("says nothing about switching to transfer once a transfer came in", async () => {
+    const refused = {
+      ...cancelled,
+      transferSwitch: { allowed: false, reason: "A rendelés le van mondva." },
+    };
+    const view = await show(refused);
+    expect(screen.getByTestId("transfer-switch-reason")).toBeTruthy();
+    view.unmount();
+    await show({
+      ...refused,
+      transferRefund: { available: true as const, amount: 5000, sent: null },
+    });
+    expect(screen.queryByTestId("transfer-switch-reason")).toBeNull();
+  });
+
   // RED when: the box says the money was refunded (the shop's own booking on cancel) while nobody has sent it yet
   it("says nothing was refunded until the transfer is recorded as sent", async () => {
     const paid = {
