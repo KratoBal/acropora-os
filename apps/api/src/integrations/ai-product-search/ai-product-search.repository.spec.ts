@@ -126,6 +126,18 @@ describe("AiProductSearchRepository: the order of the steps", () => {
     });
   });
 
+  it("a device with the litres of its water is asked for by name first, and as any question when there is none", async () => {
+    const query = "Van hűtő 300 literhez?";
+    const { totals } = await asked(query, 1);
+    assert.equal(totals.length, 1);
+    assert.equal(totals[0]![0], "hűtő:*A | akváriumhűtő:*A");
+    assert.ok(totals[0]![1]!.includes("300"));
+    assert.deepEqual((await asked(query, 2)).totals, [
+      totals[0],
+      ["hűtő", "hűtő:*"],
+    ]);
+  });
+
   it("a name without a word that asks is asked for as always, to the letter, and in pieces when that finds nothing", async () => {
     for (const query of ["Mag-Float", "Tunze Aquawind", "20", "6045 garancia"])
       assert.deepEqual(

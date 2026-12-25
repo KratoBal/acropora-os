@@ -35,7 +35,7 @@ const ASKING_WORDS = wordSet(
   // of its dosing and use. "Adag" alone is not here: products have it in their names ("2 havi adag")
   "adagolás adagolása adagolását adagolásáról adagolni adagoljam adagoljuk adagoljak adagolható adagja adagját",
   "használat használata használatát használni használjam használjuk használjak használható hogyan mire jó",
-  "adj adjak adjam adjunk elég mekkora tegyek tegyem tegyünk mennyit gyakran naponta hetente bele hozzá terméket termékből termékről termék",
+  "adjak adjam adjunk elég mekkora erős tegyek tegyem tegyünk mennyit gyakran naponta hetente bele hozzá terméket termékből termékről termék",
   // of a recommendation; none of these stands in a product's name
   "tudsz tudnál vegyek vegyem veszek válassz válasszak mutass mutasd mutatni mutatnál keress mondj segíts segítesz légy szíves légyszi",
   "legjobb jobb legolcsóbb olcsóbb megfelelő ideális hasonló másik másikat más mást valami valamit valamilyen bármi kezdőknek",
@@ -62,7 +62,7 @@ const FOR_A_TANK =
 const SPOON = "(?:te[áa]s|ev[őo]|m[ée]r[őo])?kan[áa]l";
 const PACK = "zs[áa]k|v[öo]d[öo]r|doboz|tasak|zacsk[óo]|flakon";
 const ASKED_UNIT = new RegExp(
-  `(?<!\\p{L})(h[áa]ny|mennyi)\\s+(?:kil[óo]\\p{L}*|kg|deka\\p{L}*|dkg|gramm\\p{L}*|gr?|mg|(?:milli)?liter\\p{L}*|m?l|csepp(?:et|nyi)?|${SPOON}\\p{L}*|kupak\\p{L}*)(?:-\\p{L}+)?(?![\\p{L}\\p{N}/])(?:\\s+(?:akv[áa]rium|medenc[ée])(?:hoz|hez|ba|be|ra|re))?(?!\\p{L})`,
+  `(?<!\\p{L})(h[áa]ny|mennyi)\\s+(?:kil[óo]\\p{L}*|kg|deka\\p{L}*|dkg|gramm\\p{L}*|gr?|mg|(?:milli)?liter\\p{L}*|m?l|csepp(?:et|nyi)?|${SPOON}\\p{L}*|kupak\\p{L}*|watt\\p{L}*)(?:-\\p{L}+)?(?![\\p{L}\\p{N}/])(?:\\s+(?:akv[áa]rium|medenc[ée])(?:hoz|hez|ba|be|ra|re))?(?!\\p{L})`,
   "giu",
 );
 /** "Hány zsák Reef Salt": the pack is a unit only right before what it holds. In "Hány zsák kell a szűrőbe?" it is the product. */
@@ -77,15 +77,27 @@ const ASKS_AN_AMOUNT = new RegExp(
   `(?<!\\p{L})(?:mennyit|adagol\\p{L}*|adagj?a|adj(?:ak|am|unk|on)|(?:h[áa]ny|mennyi)(?:\\s+(?:kil[óo]|kg|deka|dkg|gramm|gr?|mg|(?:milli)?liter|m?l|csepp|${SPOON}|kupak)|(?=\\s)[^]*(?<!\\p{L})(?:${NEEDED})))(?!\\p{L})`,
   "iu",
 );
-/** "Milyen lehabzót adjak 200 literhez?": which one, what for, how big or for how much money, not how much of it. */
+/** "Mit adjak a halaknak 200 literbe?": which one, not how much of it. A price beside the amount is no such question ("Mennyi Reef Salt kell 200 literhez és mennyi az ára?"). */
 const ASKS_WHICH =
-  /(?<!\p{L})(?:milyen|melyik|mekkora|aj[áa]nl|javas[ol]|(?:mit|[áa]r(?:a|át|at|ban)|forint(?:ba)?|ft|p[ée]nz(?:be)?|ker[üu]l)(?!\p{L})|h[áa]ny\s+(?:l\/h|literes|wattos)\s+(?!akv[áa]rium|medenc|v[íi]z)\p{L})/iu;
+  /(?<!\p{L})(?:milyen|melyik|aj[áa]nl|javas[ol]|mit(?!\p{L})|h[áa]ny\s+(?:l\/h|literes)\s+(?!akv[áa]rium|medenc|v[íi]z)\p{L})/iu;
+/** "Adj AMIN-t!" and "adj egy lehabzót" ask; "Newa Wave ADJ" is a pump, in small letters too. */
+const GIVE_ME =
+  /(?<!\p{L})(?:Adj(?=\s)|[Aa]dj(?=\s+(?:egy|m[ée]g|m[áa]r|nek(?:em|[üu]nk)|valami\p{L}*|k[ée]rlek)(?!\p{L})))/gu;
 /**
- * A skimmer is chosen by the litres, however it is asked: "Mennyi egy lehabzó, ami 200 literhez kell?" and "Hány lehabzó kell 200 literhez?" gave all 77, upgrade kits first, for the
- * ones made for so many (barracuda on #3713). ONLY a skimmer: the texts of the lamps, heaters and filters do not say their litres, and with "200 literhez" a heater is three fish
- * ("Hány X kell 200 literhez?" for 14 kinds of device, 2026-12-24).
+ * A DEVICE AND THE LITRES OF ITS WATER. "Hány lehabzó kell 200 literhez?" gave all 77, upgrade kits first, for the ones made for so many (barracuda on #3713), and "Mekkora fűtő kell
+ * 200 literhez?" gave fish, because their texts say "fűtő" and "200" too. So the litres count only for what is a device by its NAME (`sizedDevice`); when none is made for so many,
+ * they are dropped and every device of the kind is found (2026-12-25). Only for the four kinds whose texts say the size of the tank: a pump's litres are what it moves in an hour
+ * ("300 literhez" gave one of 300 l/h), and a filter's are of its bottle. What is for a filter ("szűrőanyag") is no device: the ending ends the word.
  */
-const SKIMMER = /lehabz[óo](?:t|k|kat|nak)?(?!\p{L})/iu;
+const SIZED = "lehabz[óo]|h[űu]t[őo]|f[űu]t[őo]|[áa]ramoltat[óo]";
+const OTHER =
+  "l[áa]mp[áa]|vil[áa]g[íi]t[áa]s|sz[űu]r[őo]|pump[áa]|szivatty[úu]|f[űu]t[ée]s|ster(?:il|el)iz[áa]l[óo]";
+const ENDING =
+  "(?:[aeoöáé]?t|k|[ao]k|[aeoöáé]?kat|[aeoöáé]?ket|n[ae]k|h[oeö]z)?(?!\\p{L})";
+const SIZED_DEVICE = new RegExp(`(?:${SIZED})${ENDING}`, "iu");
+const DEVICE = new RegExp(`(?:${SIZED}|${OTHER})${ENDING}`, "iu");
+const LITRES =
+  /(?<![\p{L}\p{N}.,])(?:\d[ .]\d{3}|\d+)(?:[.,]\d+)?\s*(?:l|liter)-?(?:hoz|hez|ba|be|ra|re|ban|ben|nak|nek)(?!\p{L})/giu;
 const WATER = "(?:(?:tenger|csere|ozm[óo]zis)?v[íi]z|v[íi]zcser[ée])";
 const INTO = "(?:hoz|hez|ba|be|ra|re|ban|ben|nak|nek)";
 const FOR_THE_WATER = new RegExp(
@@ -154,9 +166,10 @@ const TYPED_ENDING =
 /**
  * THE SAME ENDINGS TYPED WITHOUT A HYPHEN: "Reef Saltból", "Lehabzóból". The index takes the accents off before it cuts the endings, so it knows no "-ból", "-ről", "-tól": of the 1090
  * foreign words in the names 3 were found with "-ból", 1045 with this; and "Salt" is "sal" there, "Saltot" is "salt" (2026-12-24). The word without the ending is asked for BESIDE the typed one, whole.
+ * Three words of the names only look inflected; "Van Amtra?" gave AMIN first (barracuda on #3714).
  */
 const BARE_ENDING =
-  /^(?:(\p{L}{2,}?)(?:[brt][oóő]l|n[aáé]l|[eé]rt)|(\p{L}{3,}?)(?:[aeoöáé]?t|n[ae]k|h[oeö]z|b[ae]n?|r[ae]))$/iu;
+  /^(?!(?:amtra|agent|kim[ée]rt)$)(?:(\p{L}{2,}?)(?:[brt][oóő]l|n[aáé]l|[eé]rt)|(\p{L}{3,}?)(?:[aeoöáé]?t|n[ae]k|h[oeö]z|b[ae]n?|r[ae]))$/iu;
 
 /**
  * THE SIZE, HOWEVER IT IS WRITTEN. The index holds "22kg" as one word and "22 kg" as two, and 861 of the shop's 1981 names write it together: asked with a space, 425 of
@@ -260,7 +273,13 @@ interface Question {
   product: boolean;
 }
 
-function readQuestion(query: string, sizes = true): Question {
+/**
+ * "first" keeps the sizes and drops the water; "last" takes a number and its unit apart; "sizedDevice" wants the device in the name, and has no litres either: they are a piece of their own.
+ */
+type Step = "sizedDevice" | "first" | "last";
+
+function readQuestion(query: string, step: Step = "first"): Question {
+  const sizes = step !== "last";
   let asked = false;
   let service = false;
   let product = false;
@@ -274,16 +293,20 @@ function readQuestion(query: string, sizes = true): Question {
         ? whole
         : many,
     )
+    .replace(GIVE_ME, " ")
     .replace(FOR_A_TANK, " ");
-  const withoutAmount = ASKS_AN_AMOUNT.test(query)
+  const amount = ASKS_AN_AMOUNT.test(query);
+  const withoutAmount = amount
     ? withoutUnit.replace(AMOUNT_WORDS, " ")
     : withoutUnit;
+  const device = DEVICE.test(query);
   // the last step, the one without sizes, comes when nothing was found with the litres
-  const keepsWater = sizes && (ASKS_WHICH.test(query) || SKIMMER.test(query));
-  const withoutTank =
-    ASKS_AN_AMOUNT.test(query) && !keepsWater
-      ? withoutAmount.replace(FOR_THE_WATER, " ")
-      : withoutAmount;
+  const keepsWater = sizes && !device && ASKS_WHICH.test(query);
+  let withoutTank = withoutAmount;
+  if (amount && !keepsWater)
+    withoutTank = withoutAmount.replace(FOR_THE_WATER, " ");
+  else if (device && !keepsWater)
+    withoutTank = withoutAmount.replace(LITRES, " ");
   if (withoutTank !== query) asked = true;
   const words = withoutTank.split(/[\s\p{Cc}]+|(?<=\p{L})[,;:!?](?=\p{L})/u);
   const pieces = words.flatMap((whole, index) => {
@@ -316,6 +339,22 @@ function readQuestion(query: string, sizes = true): Question {
       if (SERVICE_WORD.test(part)) service = true;
       else if (COUNT.test(part)) count = true;
       else if (!FILLER_WORDS.has(part)) product = true;
+    }
+    if (
+      step === "sizedDevice" &&
+      parts.length === 1 &&
+      SIZED_DEVICE.test(parts[0]!)
+    ) {
+      // A is the weight of the name; "akváriumhűtő" is one word there
+      const names = [parts[0]!, parts[0]!.replace(BARE_ENDING, "$1$2")];
+      return [
+        {
+          texts: [],
+          beginnings: [...new Set(names)]
+            .flatMap((name) => [`${name}:*A`, `akvárium${name}:*A`])
+            .join(" | "),
+        },
+      ];
     }
     const bare = (text: string) =>
       text.replace(/^[^\p{L}\p{N}/]+|[^\p{L}\p{N}]+$/gu, "");
@@ -355,8 +394,32 @@ function readQuestion(query: string, sizes = true): Question {
  * for a size the index holds in a way `sizePiece` does not know.
  */
 export function questionPieces(query: string): QuestionPiece[] {
-  const { pieces, product } = readQuestion(query, false);
+  const { pieces, product } = readQuestion(query, "last");
   return product ? pieces : [];
+}
+
+/**
+ * A device with the litres of its water ("hűtő 300 literhez"): the ones by name that say so many, "300 literig" and "(200-600liter)" too, where the number stands apart from its unit.
+ * That number, not one that begins like it: "50 literhez" is not "500 liter". Empty for any other question.
+ */
+export function sizedDevice(query: string): QuestionPiece[] {
+  const [litres] = query.match(LITRES) ?? [];
+  if (!litres || !SIZED_DEVICE.test(query)) return [];
+  const many = litres.replace(/[ .](?=\d{3})/gu, "").match(/^\d+/u)![0];
+  const unit = "(liter:* | l)";
+  return [
+    ...readQuestion(query, "sizedDevice").pieces,
+    {
+      texts: [],
+      beginnings: [
+        `${many}l:*`,
+        // in the name, "(200-600liter)" or "V4 300 literig", or right before the unit in the text
+        `(${many}:A | '-${many}':A) & ${unit}`,
+        `(${many} | '-${many}') <-> ${unit}`,
+        `(${many} | '-${many}') <2> ${unit}`,
+      ].join(" | "),
+    },
+  ];
 }
 
 /** The same, only when words that ask were left out or it holds a size: what is searched for first. Empty for any other bare name. */

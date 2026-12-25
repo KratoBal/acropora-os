@@ -69,6 +69,25 @@ const PRODUCTS = [
     description: "200 literes akváriumhoz ajánljuk.",
   },
   { name: "Nyos Quantum 300 lehabzó - 900 literig" },
+  { name: "Aqua Cooler V4 akváriumhűtő 300 literig" },
+  { name: "Cool Breeze hűtő ventilátor" },
+  {
+    name: "Pterapogon kauderni",
+    description: "Legalább 300 literhez, nyáron hűtő, télen fűtő kell mellé.",
+  },
+  {
+    name: "Grotech fűtő 150W",
+    description: "A kábele 350 cm, legalább 20 liter vízben használható.",
+  },
+  { name: "Schego fűtő 300W" },
+  {
+    name: "Akula lehabzó (250-450l)",
+    description: "A névben álló tartomány literben értendő.",
+  },
+  {
+    name: "Jump SK 800 lehabzó",
+    description: "A típusszám az ajánlott akvárium mérete, liter.",
+  },
 ] as const;
 
 describe(
@@ -234,8 +253,41 @@ describe(
         assert.deepEqual(await found(question), [small], question);
       assert.deepEqual(
         (await found("Hány lehabzó kell 700 literhez?")).sort(),
-        [big, small].sort(),
+        [big, small, PRODUCTS[32]!.name, PRODUCTS[33]!.name].sort(),
       );
+    });
+
+    it("a device by its name: never the fish whose text says it needs one", async () => {
+      const [cooler, fan, heater] = [27, 28, 30].map(
+        (index) => PRODUCTS[index]!.name,
+      );
+      for (const question of [
+        "Van hűtő 300 literhez?",
+        "Mekkora hűtőt adjak 300 literhez?",
+        "Hány wattos akváriumhűtő kell 300 literhez?",
+      ])
+        assert.deepEqual(await found(question), [cooler], question);
+      // none is made for so many: every one of the kind, the fan too
+      assert.ok((await found("Van hűtő 700 literhez?")).includes(fan!));
+      // the 350 there is of its cable
+      const heaters = await found("Mekkora fűtő kell 350 literhez?");
+      for (const name of [heater!, PRODUCTS[31]!.name])
+        assert.ok(heaters.includes(name), name);
+      // 45 is not the 450 of "(250-450l)": none is made for so many, so every skimmer comes
+      assert.deepEqual(
+        (await found("Milyen lehabzó kell 45 literhez?")).sort(),
+        [25, 26, 32, 33].map((index) => PRODUCTS[index]!.name).sort(),
+      );
+      // the number stands in the name alone
+      assert.deepEqual(await found("Milyen lehabzó kell 800 literhez?"), [
+        PRODUCTS[33]!.name,
+      ]);
+      for (const litres of [250, 450])
+        assert.deepEqual(
+          await found(`Milyen lehabzó kell ${litres} literhez?`),
+          [PRODUCTS[32]!.name],
+          String(litres),
+        );
     });
 
     it("a name with an ending typed without a hyphen", async () => {
