@@ -30,6 +30,7 @@ import {
   proformaOf,
   orderLanguageOf,
 } from "./webshop-order-invoice.rules.js";
+import { nothingToPayOf } from "./webshop-order-credits.rules.js";
 
 /*
   A WEBSHOP RENDELÉS SZÁMLÁJÁNAK SZABÁLYAI. MI PIROSÍT: a számla bruttója nem a
@@ -1550,6 +1551,107 @@ describe("invoiceDraftOf: the stock's products", () => {
         ["RSP-20", 1],
         ["CF-100", 2],
       ],
+    );
+  });
+});
+
+/*
+  A TELJESEN FEDEZETT RENDELÉS SZÁMLÁJA (kártya 50df4bfe; a teszt #332 alakja). MI PIROSÍT: a mód „Átutalás”, a határidő a
+  kiállítás utáni nyolcadik nap; a pont vagy a kupon fedezte rendelés utalást vár; a pultnál fizetősön módot kell választani; a
+  részben fedezett, a pénzt tartó, a lemondott vagy ismeretlen jóváírású rendelés is így megy ki.
+*/
+describe("the invoice of an order with nothing left to pay", () => {
+  const credit = (reference: string, amount: number) => ({
+    id: "cl_1",
+    amount,
+    reference,
+    reference_id: null,
+    metadata: null,
+  });
+  const collection = (over: Record<string, unknown> = {}) =>
+    [
+      {
+        status: "not_paid",
+        amount: 0,
+        authorized_amount: 0,
+        captured_amount: 0,
+        refunded_amount: 0,
+        payments: [],
+        ...over,
+      },
+    ] as unknown as MedusaOrderDetailRow["payment_collections"];
+  const covered = (over: Partial<MedusaOrderDetailRow> = {}) =>
+    order({
+      total: 0,
+      credit_lines: [credit("gift_card", 26840)],
+      payment_collections: [],
+      ...over,
+    });
+  const draftOf = (o: MedusaOrderDetailRow) => {
+    const result = invoiceDraftOf(o, { customerId: "c1", now: NOW });
+    assert.ok(result.ok, result.ok ? "" : result.message);
+    return result.draft;
+  };
+
+  it("names the gift card, is due on its issue day and comes to 0", () => {
+    const draft = draftOf(covered());
+    assert.equal(draft.paymentMethod, "Ajándékkártya");
+    assert.equal(draft.dueDate, "2026-10-05");
+    assert.equal(grossOf(draft.lines), 0);
+  });
+
+  it("covered by points or a coupon alone, it is cash on the same day", () => {
+    const points = draftOf(
+      covered({ credit_lines: [credit("loyalty_points", 26840)] }),
+    );
+    assert.deepEqual(
+      [points.paymentMethod, points.dueDate],
+      ["Készpénz", "2026-10-05"],
+    );
+    const coupon = draftOf(
+      covered({
+        credit_lines: [],
+        discount_total: 26840,
+        items: order().items.map((item) => ({ ...item, total: 0 })),
+        shipping_methods: [],
+      }),
+    );
+    assert.deepEqual(
+      [coupon.paymentMethod, coupon.dueDate],
+      ["Készpénz", "2026-10-05"],
+    );
+  });
+
+  it("offers no choice of payment at the till", () => {
+    const atStore = collection({
+      payments: [{ id: "p", provider_id: "pp_system_default", data: null }],
+    });
+    assert.equal(
+      invoicePaymentMethodChoices(covered({ payment_collections: atStore })),
+      null,
+    );
+    assert.ok(
+      invoicePaymentMethodChoices(order({ payment_collections: atStore })),
+    );
+  });
+
+  it("is not one when money is on it, it is cancelled, partly covered or carries an unknown credit", () => {
+    for (const over of [
+      { total: 500 },
+      { status: "canceled" },
+      { credit_lines: [credit("mystery", 26840)] },
+      { credit_lines: [] },
+      { payment_collections: collection({ captured_amount: 100 }) },
+      { payment_collections: collection({ authorized_amount: 100 }) },
+      { total: null as unknown as number },
+    ])
+      assert.equal(nothingToPayOf(covered(over)), null, JSON.stringify(over));
+    // an amount only asked for is no money
+    assert.deepEqual(
+      nothingToPayOf(
+        covered({ payment_collections: collection({ amount: 26840 }) }),
+      ),
+      { giftCard: true },
     );
   });
 });

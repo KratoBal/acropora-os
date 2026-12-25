@@ -422,6 +422,12 @@ export function buildIssueInput(row: BillingDocumentRow): IssueInput {
       language: row.language,
       note: row.note,
       reference: row.reference,
+      // a teljesen fedezett webshop-rendelés számlája 0 Ft: rendezett (lásd `nothingToPay`)
+      ...(row.documentType === "INVOICE" &&
+      webshopOrderOf(row) &&
+      Math.abs(Number(sentTotals.grossAmount)) < 1
+        ? { nothingToPay: true }
+        : {}),
       // a díjbekérőből készült bizonylat a díjbekérő számát viszi
       // (`dijbekeroSzamlaszam`; számlázási brief, 2. pont)
       proformaNumber: row.proformaInvoice?.invoiceNumber ?? null,

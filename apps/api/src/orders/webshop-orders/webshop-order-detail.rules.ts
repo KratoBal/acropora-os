@@ -32,6 +32,8 @@ import { shippingGateMissing } from "./webshop-order-shipping-gate.rules.js";
 import {
   creditCoverOf,
   creditsPaidOf,
+  moneyOnOrder,
+  nothingToPayOf,
   orderCreditsOf,
 } from "./webshop-order-credits.rules.js";
 import {
@@ -279,16 +281,11 @@ export function paymentWithCredits(
     total: number;
     credits: WebshopOrderDetail["totals"]["credits"];
     calledOff: boolean;
+    /** Lásd `moneyOnOrder`. */
+    moneyTaken: boolean;
   },
 ): WebshopOrderDetail["payment"] {
-  if (input.calledOff) return payment;
-  if (
-    payment &&
-    (payment.captured > 0 ||
-      payment.refunded > 0 ||
-      Math.round(payment.authorized ?? 0) > 0)
-  )
-    return payment;
+  if (input.calledOff || input.moneyTaken) return payment;
   const cover = creditCoverOf(input.total, creditsPaidOf(input.credits));
   if (!cover) return payment;
   return {
@@ -700,8 +697,11 @@ export function toDetail(input: {
       credits,
       calledOff:
         order.status === "canceled" || code === "closed_unsuccessfully",
+      moneyTaken: moneyOnOrder(order.payment_collections),
     },
   );
+  // a teljesen fedezett előre utalásos rendelés nem vár utalásra; egy rögzített beérkezés pénz, az az utalás szabályai szerint megy
+  const nothingDue = !!nothingToPayOf(order) && !input.transferReceipt;
   const sums = orderSumsOf(order, lines, feeTotal);
   const billing = addressOf(order.billing_address);
   const delivery = addressOf(order.shipping_address);
@@ -762,7 +762,8 @@ export function toDetail(input: {
     invoiceNumber: facts.invoiceNumber,
     invoice: facts.invoice,
     deliveryNote: input.deliveryNote ?? null,
-    bankTransfer,
+    // díjbekérő nélkül nincs mit mutatni róla: a fedezett rendelésen a díjbekérő küldése sem jelenik meg
+    bankTransfer: bankTransfer && !(nothingDue && !input.proforma),
     proforma: input.proforma ?? null,
     transferReceipt: input.transferReceipt ?? null,
     balanceReceipt: input.balanceReceipt ?? null,
@@ -842,6 +843,7 @@ export function toDetail(input: {
       payment?.method === "Stripe",
       // a prepaid order waits for its transfer until the whole of it is in; then its invoice is issued as any other (S1)
       bankTransfer &&
+        !nothingDue &&
         !(input.transferReceipt && !input.transferReceipt.advance),
     ),
     relatedOrder: related

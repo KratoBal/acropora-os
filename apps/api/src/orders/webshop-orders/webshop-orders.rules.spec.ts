@@ -739,3 +739,32 @@ describe("a row paid in full by credits (card 50df4bfe)", () => {
     );
   });
 });
+
+describe("a covered row that keeps its old reading (card 50df4bfe)", () => {
+  const covered = { id: "g", total: 0, gift_card_total: 10700 };
+
+  it("keeps the card hold and its warning", () => {
+    const { payment } = item({
+      ...covered,
+      payment: {
+        provider_id: "pp_stripe_stripe",
+        status: "authorized",
+        amount: 100,
+        captured_amount: 0,
+        refunded_amount: 0,
+        hold_expires_at: hoursAgo(-1),
+      },
+    });
+    assert.equal(payment.state, "AUTHORIZED");
+    assert.equal(payment.holdWarning, "soon");
+  });
+
+  it("an order cancelled in the shop is not paid by gift card", () => {
+    const { payment } = item({
+      ...covered,
+      payment: null,
+      status: "canceled",
+    });
+    assert.equal(payment.method, null);
+  });
+});

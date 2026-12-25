@@ -75,6 +75,7 @@ import {
   GIFT_CARD_CREDIT_REFERENCE,
   GIFT_CARD_INVOICE_SHAPE,
   loyaltyInvoiceShapeOf,
+  nothingToPayOf,
 } from "./webshop-order-credits.rules.js";
 import {
   BANK_TRANSFER_PROVIDER_ID,
@@ -247,6 +248,10 @@ export class WebshopOrderInvoiceService {
     )
       throw new ConflictException(
         "Díjbekérő csak előre utalásos rendeléshez küldhető.",
+      );
+    if (nothingToPayOf(order))
+      throw new ConflictException(
+        "A rendelésen nincs fizetendő összeg, ezért díjbekérő nem küldhető.",
       );
     const refusal = proformaRefusal(statusOf(status?.status));
     if (refusal) throw new ConflictException(refusal);
@@ -718,7 +723,12 @@ export class WebshopOrderInvoiceService {
     const paid =
       orderPaymentProviderId(
         primaryPaymentCollection(order.payment_collections),
-      ) === BANK_TRANSFER_PROVIDER_ID
+      ) === BANK_TRANSFER_PROVIDER_ID &&
+      // nothing left to pay: no transfer is waited for. A recorded transfer is money that came in, and keeps the transfer's rules
+      !(
+        nothingToPayOf(order) &&
+        !(await this.repository.transferReceipts([orderId])).has(orderId)
+      )
         ? await this.paidTransfer(orderId, "whole")
         : null;
     // a gift card is sold for a bank card only (Balázs, 2026-12-12 17:36 UTC): a transfer's invoice rules do not know its advance

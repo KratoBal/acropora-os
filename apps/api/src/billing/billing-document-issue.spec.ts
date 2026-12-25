@@ -1607,3 +1607,31 @@ describe("a webshop order's final invoice against the balance (S4)", () => {
     assert.equal(finalPaidByBalance(other, balance()), false);
   });
 });
+
+describe("a webshop invoice that comes to nothing", () => {
+  const free = [
+    line({
+      quantity: d("1"),
+      unitNet: d("0"),
+      netAmount: d("0"),
+      vatAmount: d("0"),
+      grossAmount: d("0"),
+    }),
+  ];
+  const webshop = { sourceType: "WEBSHOP_ORDER", sourceId: "order_38" };
+  const marked = (over: Parameters<typeof row>[0]) => {
+    const input = buildIssueInput(row(over));
+    assert.ok(input.ok);
+    return input.document.nothingToPay === true;
+  };
+
+  it("is marked settled, and only it", () => {
+    assert.equal(marked({ ...webshop, lines: free }), true);
+    assert.equal(marked(webshop), false);
+    assert.equal(marked({ lines: free }), false);
+    assert.equal(
+      marked({ ...webshop, lines: free, documentType: "PROFORMA" }),
+      false,
+    );
+  });
+});

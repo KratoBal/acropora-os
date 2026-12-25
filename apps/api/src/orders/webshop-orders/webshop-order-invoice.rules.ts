@@ -24,6 +24,7 @@ import {
   orderCreditsOf,
   type GiftCardInvoiceShape,
   type LoyaltyInvoiceShape,
+  nothingToPayOf,
 } from "./webshop-order-credits.rules.js";
 import type {
   MedusaOrderAddressRow,
@@ -349,6 +350,9 @@ export function newCustomerOf(order: MedusaOrderDetailRow):
 /** A bankkártyás (Stripe) rendelés fizetési módja a számlán: az `invoicePaymentMethodOf` ezt adja a Stripe szolgáltatóra. */
 const CARD_PAYMENT_METHOD = "Bankkártya";
 
+/** Az ajándékkártyával teljesen kifizetett rendelés fizetési módja a számlán (kártya 50df4bfe). */
+const GIFT_CARD_PAYMENT_METHOD = "Ajándékkártya";
+
 /**
  * AZ ÁTVÉTELKOR FIZETETT RENDELÉS SZÁMLÁJA (Balázs, 2026-12-17 08:12:52 UTC, Eldöntendő szál, msg 1583034232530403402): a fizetési
  * mód alapból „Készpénz”, kiállításkor „Bankkártya”-ra átírható. Eddig az ilyen rendelés a minden más ágra esett, és a számlán
@@ -361,6 +365,8 @@ export const PAY_AT_STORE_PAYMENT_METHODS = ["Készpénz", "Bankkártya"] as con
 export function invoicePaymentMethodChoices(
   order: MedusaOrderDetailRow,
 ): readonly string[] | null {
+  // nothing is left to pay: the till has nothing to choose a way of paying for
+  if (nothingToPayOf(order)) return null;
   return orderPaymentProviderId(
     primaryPaymentCollection(order.payment_collections),
   ) === PAY_AT_STORE_PROVIDER_ID
@@ -373,6 +379,13 @@ export function invoicePaymentMethodOf(
   order: MedusaOrderDetailRow,
   chosen?: string | null,
 ): string {
+  /*
+    A TELJESEN FEDEZETT RENDELÉS (kártya 50df4bfe, acrobot döntése): ajándékkártyával „Ajándékkártya”. Ha csak pont vagy kupon fedez
+    mindent, „Készpénz”: a meglévő nevek közül az, amelyikhez nem jár sem banki, sem kártyás tétel, és amelyik fizetettnek olvasódik.
+    Mind a kettőt a `outgoingMissingPayments` fizetettnek veszi (kártya, illetve készpénz a rendeléskor).
+  */
+  const nothing = nothingToPayOf(order);
+  if (nothing) return nothing.giftCard ? GIFT_CARD_PAYMENT_METHOD : "Készpénz";
   // az utánvétnek csak munkamenete van a leadáskor: a rekordra várva a
   // számlán „Átutalás” állt volna (mérve a stage-en, 2026-10-06)
   const provider = orderPaymentProviderId(
@@ -932,10 +945,11 @@ export function invoiceDraftOf(
       // szerint számít, mint a díjbekérőnél.
       // A paid transfer's invoice (S1) is due the day the money came in.
       // AZ ÁTVÉTELKOR FIZETETT RENDELÉS (acrobot 75865, Balázs A-döntésén belül, 2026-12-17): a pultnál fizetik, a teljesítéskor
-      // fizetve, tehát a határidő AZNAPI, készpénznél és bankkártyánál is.
+      // fizetve, tehát a határidő AZNAPI, készpénznél és bankkártyánál is. A teljesen fedezett rendelés is aznapi (50df4bfe).
       dueDate:
         paidOn ??
-        (paymentMethod === CARD_PAYMENT_METHOD ||
+        (nothingToPayOf(order) ||
+        paymentMethod === CARD_PAYMENT_METHOD ||
         invoicePaymentMethodChoices(order) !== null
           ? today
           : budapestDayKey(

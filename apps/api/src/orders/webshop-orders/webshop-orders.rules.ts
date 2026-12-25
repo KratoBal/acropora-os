@@ -315,7 +315,11 @@ export function stageOf(
   return null;
 }
 
-/** A fizetés a listán; a jóváírásokkal teljesen fedezett rendelés fizetett (`creditCoverOf`, az adatlappal egyezően). */
+/**
+ * A fizetés a listán; a jóváírásokkal teljesen fedezett rendelés fizetett (`creditCoverOf`). A lista kevesebbet lát, mint az
+ * adatlap: ismeretlen jóváírásról nem tud. Ha a rendelésen kártya-zárolás lejárata áll, a zárolás marad (a figyelmeztetés nem tűnhet
+ * el), és a lemondott vagy sikertelenül lezárt rendelés nem fizetett.
+ */
 function listPaymentOf(
   row: MedusaOrderOverviewRow,
   code: WebshopOrderStatus | null,
@@ -323,6 +327,8 @@ function listPaymentOf(
 ): WebshopOrderListItem["payment"] {
   const cover =
     code !== "closed_unsuccessfully" &&
+    row.status !== "canceled" &&
+    !row.payment?.hold_expires_at &&
     !(row.payment?.captured_amount || row.payment?.refunded_amount)
       ? creditCoverOf(Number(row.total), {
           giftCard: Number(row.gift_card_total ?? 0),
