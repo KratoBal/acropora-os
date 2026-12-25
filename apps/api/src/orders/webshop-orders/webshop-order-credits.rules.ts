@@ -24,10 +24,37 @@ const money = (value: unknown): number => {
   return Number(raw.numeric ?? raw.value ?? 0);
 };
 
+const cents = (value: number) => Math.round(value * 100) / 100;
+
+/**
+ * WHAT WAS WRITTEN BACK TO EACH GIFT CARD (card d305e78a): when the order costs less than the card paid on it (an item removed),
+ * the shop gives the surplus back to the card and records it as a NEGATIVE `gift_card` line naming the same card. Read as one
+ * with the card's own line, so the view, the "paid" sum and the invoice all carry what the card really paid.
+ */
+function writtenBackByCard(
+  lines: NonNullable<MedusaOrderDetailRow["credit_lines"]>,
+): Map<string, number> {
+  const returned = new Map<string, number>();
+  for (const line of lines) {
+    const amount = money(line.amount);
+    if (
+      line.reference === GIFT_CARD_CREDIT_REFERENCE &&
+      line.reference_id &&
+      amount < 0
+    )
+      returned.set(
+        line.reference_id,
+        cents((returned.get(line.reference_id) ?? 0) - amount),
+      );
+  }
+  return returned;
+}
+
 export function orderCreditsOf(
   order: Pick<MedusaOrderDetailRow, "credit_lines">,
 ): WebshopOrderCredit[] {
   const credits: WebshopOrderCredit[] = [];
+  const returned = writtenBackByCard(order.credit_lines ?? []);
   for (const line of order.credit_lines ?? []) {
     const amount = money(line.amount);
     if (!(amount > 0)) continue;
@@ -41,12 +68,18 @@ export function orderCreditsOf(
         points: Number.isInteger(points) && points > 0 ? points : null,
       });
     } else if (line.reference === GIFT_CARD_CREDIT_REFERENCE) {
+      const card = line.reference_id ?? "";
+      const back = Math.min(amount, returned.get(card) ?? 0);
+      if (back > 0) returned.set(card, cents(returned.get(card)! - back));
+      const paid = cents(amount - back);
+      if (!(paid > 0)) continue;
       credits.push({
         id: line.id,
         kind: "gift_card",
         label: "Ajándékkártya",
-        amount,
+        amount: paid,
         points: null,
+        ...(back > 0 ? { returned: back } : {}),
       });
     } else {
       credits.push({

@@ -419,6 +419,30 @@ describe("WebshopOrderDetailPage", () => {
     ).toBeNull();
   });
 
+  // card d305e78a: the surplus of a gift card went back to the card
+  it("says on the credit's row how much went back to the card", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      totals: {
+        ...detail.totals,
+        credits: [
+          {
+            id: "cl_1",
+            kind: "gift_card",
+            label: "Ajándékkártya",
+            amount: 11500,
+            points: null,
+            returned: 500,
+          },
+        ],
+      },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    expect(
+      (await screen.findByTestId("order-credit-label")).textContent,
+    ).toMatch(/^Ajándékkártya \(500\sFt visszaírva a kártyára\)$/);
+  });
+
   it("shows the order the way the design does", async () => {
     api.detail.mockResolvedValue(detail);
     render(createElement(WebshopOrderDetailPage, { id: "order_38" }));

@@ -1461,6 +1461,32 @@ describe("ajándékkártya beváltása (S5)", () => {
   AZ ÜRES PARTNER-MEZŐ HIÁNYZÓ ADAT (75969-75971). MI PIROSÍT: egy meglévő cím vagy adószám felülíródna; az üres cím vagy adószám nem
   töltődik; egy hiányzó rendelés-cím mellett is kitöltés készül.
 */
+/*
+  THE SURPLUS WRITTEN BACK TO THE CARD (card d305e78a): 27 340 on the card, 500 back, the order costs 26 840. MI PIROSÍT: the
+  negative line is ignored, so the lines do not add up to the total and no invoice is made.
+*/
+describe("an order whose card surplus went back", () => {
+  it("is invoiced with what the card really paid", () => {
+    const result = invoiceDraftOf(
+      order({
+        total: 0,
+        credit_lines: [27340, -500].map((amount, index) => ({
+          id: `cl_${index}`,
+          amount,
+          reference: "gift_card",
+          reference_id: "gcard_1",
+          metadata: null,
+        })),
+        payment_collections: [],
+      }),
+      { customerId: "c1", now: NOW },
+    );
+    assert.ok(result.ok, result.ok ? "" : result.message);
+    assert.equal(grossOf(result.draft.lines), 0);
+    assert.equal(result.draft.paymentMethod, "Ajándékkártya");
+  });
+});
+
 describe("missingBuyerFill", () => {
   const company = order({
     billing_address: {

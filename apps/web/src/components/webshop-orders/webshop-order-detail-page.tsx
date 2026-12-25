@@ -3504,7 +3504,9 @@ function OrderBody({
                     >
                       {credit.points
                         ? `${credit.label} (${credit.points} pont)`
-                        : credit.label}
+                        : credit.returned
+                          ? `${credit.label} (${money(credit.returned)} visszaírva a kártyára)`
+                          : credit.label}
                     </dt>
                     <dd
                       className="text-right"
