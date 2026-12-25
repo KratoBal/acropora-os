@@ -1411,6 +1411,13 @@ export interface MedusaAdminClient {
    * A kézi kártya-visszatérítés rendezése (commerce #904, kártya abf3f8f4): a rendelés markerére ki és mikor kerül. A `settled_by` az OS
    * bejelentkezett felhasználója, a hívó tölti, soha nem a böngésző.
    */
+  transferRefundState(
+    orderId: string,
+  ): Promise<MedusaTransferRefundState | null>;
+  recordTransferRefund(
+    orderId: string,
+    input: { by: string; refunded_on: string; amount: number },
+  ): Promise<void>;
   settleManualRefund(
     orderId: string,
     input: { settled_by: string; note?: string | null },
@@ -2221,6 +2228,17 @@ export const ORDER_DETAIL_FIELDS = [
   "payment_collections.payment_sessions.status",
 ].join(",");
 
+export interface MedusaTransferRefundState {
+  recordable: boolean;
+  amount: number;
+  record: {
+    amount: number;
+    refunded_on: string;
+    by: string;
+    at: string;
+  } | null;
+}
+
 export class MedusaAdminHttpError extends Error {
   constructor(
     readonly status: number,
@@ -2840,6 +2858,35 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
         { method: "POST", body: JSON.stringify(input) },
       );
     return { created: status === 201, adjustment: body };
+  }
+
+  /**
+   * The bank transfer of a canceled order, as the shop counts it (card 30372fb9): the amount, the record if there is one,
+   * and whether one can be made. `null`: the shop does not have the route yet.
+   */
+  async transferRefundState(
+    orderId: string,
+  ): Promise<MedusaTransferRefundState | null> {
+    try {
+      return await this.request<MedusaTransferRefundState>(
+        `/admin/order-manual-refund/${encodeURIComponent(orderId)}/transfer`,
+      );
+    } catch (error) {
+      if (error instanceof MedusaAdminHttpError && error.status === 404)
+        return null;
+      throw error;
+    }
+  }
+
+  /** Records that the bank transfer of a canceled order was sent back by hand (card 30372fb9); moves no money. */
+  async recordTransferRefund(
+    orderId: string,
+    input: { by: string; refunded_on: string; amount: number },
+  ): Promise<void> {
+    await this.request<unknown>(
+      `/admin/order-manual-refund/${encodeURIComponent(orderId)}/transfer`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
   }
 
   async settleManualRefund(

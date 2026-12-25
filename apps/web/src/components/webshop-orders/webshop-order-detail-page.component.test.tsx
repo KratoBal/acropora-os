@@ -58,6 +58,7 @@ const api = vi.hoisted(() => ({
   sendProforma: vi.fn(),
   proformaSummary: vi.fn(),
   recordTransferReceived: vi.fn(),
+  recordTransferRefund: vi.fn(),
   recordBalanceReceived: vi.fn(),
   syncTransferToShop: vi.fn(),
   createParcel: vi.fn(),
@@ -4007,6 +4008,54 @@ describe("a cancelled order", () => {
         .getByRole("link", { name: "Megnyitás a Számlázásban" })
         .getAttribute("href"),
     ).toBe("/penzugy/szamlazas/webshop-order_38");
+  });
+
+  // RED when: an invoiced canceled order still offers a delivery note the server refuses
+  it("offers no delivery note on an invoiced canceled order, only on an open one", async () => {
+    const issued = {
+      invoiceNumber: "E-1",
+      invoice: {
+        id: "webshop-order_38",
+        status: "ISSUED" as const,
+        number: "E-1",
+      },
+    };
+    const name = { name: "Szállítólevél kiállítása" };
+    const view = await show({ ...open, ...issued });
+    expect(screen.getByRole("button", name)).toBeTruthy();
+    view.unmount();
+    await show({ ...cancelled, ...issued });
+    expect(screen.queryByRole("button", name)).toBeNull();
+  });
+
+  it("records the sent back transfer: amount from the shop, day in the dialog", async () => {
+    api.recordTransferRefund.mockResolvedValue({
+      ...cancelled,
+      transferRefund: {
+        amount: 5000,
+        sent: { refundedOn: "2026-10-05", by: "Kiss Anna", at: "x" },
+        available: true,
+      },
+    });
+    await show({
+      ...cancelled,
+      transferRefund: { available: true, amount: 5000, sent: null },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Visszautaltuk" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    expect((await screen.findByText(/^Visszautaltuk: /)).textContent).toContain(
+      "Kiss Anna",
+    );
+    expect(api.recordTransferRefund.mock.calls[0]?.[2]).toMatchObject({
+      amount: 5000,
+    });
+    expect(screen.queryByRole("button", { name: "Visszautaltuk" })).toBeNull();
+  });
+
+  it("says so instead of the button while the shop does not know the record", async () => {
+    await show({ ...cancelled, transferRefund: { available: false } });
+    expect(screen.getByText(/a webshop még nem ismeri/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Visszautaltuk" })).toBeNull();
   });
 
   it("offers no parcel and does not ask for an invoice first", async () => {

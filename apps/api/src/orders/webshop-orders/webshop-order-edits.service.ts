@@ -11,6 +11,7 @@ import {
   type WebshopOrderAddressInput,
   type WebshopOrderDetail,
   type WebshopOrderManualRefundSettleInput,
+  type WebshopTransferRefundInput,
   type WebshopOrderNotesInput,
   type WebshopPickupPointSearch,
 } from "@acropora/types";
@@ -203,6 +204,47 @@ export class WebshopOrderEditsService {
    * nincs, PÓTOLJA: a sor a most próbálkozó felhasználóé (ő rögzíti utólag), a metaadat pedig kimondja, hogy KÉSEI pótlás, és hogy a
    * webshop jelzése KIT és MIKORRA ír (a két név eltérhet: nem az újrapróbálót tesszük meg rendezőnek). Ahol van sor, ott nem ír semmit.
    */
+  /**
+   * "VISSZAUTALTUK" (card 30372fb9): the bank transfer of a canceled order was sent back by hand. The shop keeps the record
+   * and refuses what is not its own amount or a canceled order; nothing moves money here. A second press shows the first.
+   */
+  async recordTransferRefund(
+    id: string,
+    input: WebshopTransferRefundInput,
+    user: AuthenticatedUser,
+    now = new Date(),
+  ): Promise<WebshopOrderDetail> {
+    const detail = await this.orders.detail(id, now);
+    const refund = detail.transferRefund;
+    if (!refund)
+      throw new ConflictException(
+        "Ennél a rendelésnél nincs visszautalandó átutalás.",
+      );
+    if (!refund.available)
+      throw new ConflictException(
+        "A webshop ezt a rögzítést még nem ismeri: a visszautalás most nem jelölhető.",
+      );
+    if (refund.sent) return detail;
+    const client = await this.orders.adminClient();
+    try {
+      await client.recordTransferRefund(id, {
+        by: user.displayName || user.email,
+        refunded_on: input.refundedOn,
+        amount: input.amount,
+      });
+    } catch (error) {
+      throw refusalOf(error, "A visszautalás rögzítése nem sikerült");
+    }
+    await this.repository.recordOrderEdit({
+      userId: user.id,
+      orderId: id,
+      action: "transfer-refund-sent",
+      before: refund,
+      extra: { refundedOn: input.refundedOn },
+    });
+    return this.orders.detail(id, now);
+  }
+
   async settleManualRefund(
     id: string,
     input: WebshopOrderManualRefundSettleInput,

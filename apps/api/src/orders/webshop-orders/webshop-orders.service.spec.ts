@@ -527,6 +527,8 @@ describe("WebshopOrdersService.detail", () => {
       status?: string;
       /** Medusa's own order is canceled. */
       canceled?: boolean;
+      /** Canceled and paid by transfer; what the shop's route answers (`null`: no such route). */
+      transferShop?: unknown;
     } = {},
   ) {
     const counted: string[] = [];
@@ -552,6 +554,27 @@ describe("WebshopOrdersService.detail", () => {
             : { acropora_pickup_order_id: "order_39" },
           options.guest ? null : "cus_1",
         );
+        if (options.transferShop !== undefined)
+          return {
+            ...found,
+            status: "canceled",
+            payment_collections: [
+              {
+                status: "canceled",
+                amount: 5000,
+                authorized_amount: 5000,
+                captured_amount: 5000,
+                refunded_amount: 5000,
+                payments: [
+                  {
+                    id: "pay_1",
+                    provider_id: "pp_acropora_transfer",
+                    data: null,
+                  },
+                ],
+              },
+            ],
+          };
         return options.canceled ? { ...found, status: "canceled" } : found;
       },
       orderBusinessStatus: async () =>
@@ -565,6 +588,10 @@ describe("WebshopOrdersService.detail", () => {
               history: [],
             }
           : null,
+      transferRefundState: async () => {
+        if (options.transferShop instanceof Error) throw options.transferShop;
+        return options.transferShop;
+      },
       orderPayment: async () => null,
       countCustomerOrders: async (customerId: string) => {
         counted.push(customerId);
@@ -644,6 +671,56 @@ describe("WebshopOrdersService.detail", () => {
     } finally {
       delete process.env["WEBSHOP_STOCK_SETTLE"];
       delete process.env["WEBSHOP_STOCK_SETTLE_SINCE"];
+    }
+  });
+
+  // RED when: an order closed as unsuccessful, which the shop canceled, gets no button although its transfer came in
+  it("asks for an order closed as unsuccessful too, the shop canceled it", async () => {
+    const detail = await detailService({
+      status: "closed_unsuccessfully",
+      transferShop: { recordable: true, amount: 4000, record: null },
+    }).orders.detail("order_38", NOW);
+    assert.deepEqual(detail.transferRefund, {
+      available: true,
+      amount: 4000,
+      sent: null,
+    });
+  });
+
+  // card 30372fb9. RED when: the page shows its own amount instead of the shop's, or a shop without the route (or one that
+  // cannot be asked) breaks the page or offers the button
+  it("shows the shop's amount and record, says when the shop has no route, and stands when it cannot be asked", async () => {
+    const record = {
+      amount: 4000,
+      refunded_on: "2026-10-05",
+      by: "Kiss Anna",
+      at: "2026-10-05T11:00:00.000Z",
+    };
+    for (const [transferShop, expected] of [
+      [
+        { recordable: true, amount: 4000, record: null },
+        { available: true, amount: 4000, sent: null },
+      ],
+      [
+        { recordable: false, amount: 4000, record },
+        {
+          available: true,
+          amount: 4000,
+          sent: {
+            refundedOn: "2026-10-05",
+            by: "Kiss Anna",
+            at: "2026-10-05T11:00:00.000Z",
+          },
+        },
+      ],
+      [null, { available: false }],
+      [new Error("down"), undefined],
+    ] as const) {
+      const detail = await detailService({
+        status: "confirmed",
+        transferShop,
+      }).orders.detail("order_38", NOW);
+      assert.deepEqual(detail.transferRefund, expected);
     }
   });
 

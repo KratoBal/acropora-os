@@ -1495,6 +1495,7 @@ export class WebshopOrdersRepository {
       | "notes-edited"
       | "loyalty-adjusted"
       | "manual-refund-settled"
+      | "transfer-refund-sent"
       | "split"
       | "shipping-method-changed";
     before: unknown;

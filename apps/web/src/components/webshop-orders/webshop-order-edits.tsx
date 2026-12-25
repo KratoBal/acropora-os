@@ -197,6 +197,48 @@ export function AddressDialog({
  * találta meg a pénzt. A jóváírás napja és a banki hivatkozás kell hozzá; az
  * összeg a díjbekérőé.
  */
+/** "Visszautaltuk" (card 30372fb9): the day the money was sent; the amount is the shop's and cannot be typed. */
+export function TransferRefundDialog({
+  today,
+  amount,
+  onClose,
+  onSave,
+}: {
+  today: string;
+  amount: string;
+  onClose: () => void;
+  onSave: (refundedOn: string) => Promise<void>;
+}) {
+  const [refundedOn, setRefundedOn] = useState(today);
+  const { busy, error, save } = useSave(onClose);
+  return (
+    <Shell
+      title="Visszautaltuk"
+      busy={busy}
+      error={error}
+      onClose={onClose}
+      saveDisabled={!refundedOn || refundedOn > today}
+      onSave={() => save(() => onSave(refundedOn))}
+    >
+      <label className="block text-xs text-pilot-grey-500">
+        Az utalás napja
+        <PilotInput
+          aria-label="Az utalás napja"
+          type="date"
+          value={refundedOn}
+          onChange={setRefundedOn}
+          className="mt-1"
+        />
+      </label>
+      <p className="text-xs text-pilot-grey-500">
+        Azt rögzíted, hogy {amount} visszament a vevő bankszámlájára. Pénzt ez
+        nem indít; a vevő a rendelésénél „Visszautaltuk” jelzést lát. A rögzítés
+        a felületről nem vonható vissza.
+      </p>
+    </Shell>
+  );
+}
+
 export function TransferReceivedDialog({
   today,
   amount,

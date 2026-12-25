@@ -418,3 +418,81 @@ describe("settling the hand refund", () => {
     assert.deepEqual([conflict.audited, invalid.audited], [[], []]);
   });
 });
+
+// card 30372fb9. RED when: the record reaches the shop without the signed-in user's name, or a second time, or for an order
+// with nothing to send back
+describe("recording the transfer sent back", () => {
+  function transferSetup(
+    transferRefund: WebshopOrderDetail["transferRefund"],
+    fail?: MedusaAdminHttpError,
+  ) {
+    const calls: unknown[] = [];
+    const audited: unknown[] = [];
+    const client = {
+      recordTransferRefund: async (id: string, input: unknown) => {
+        calls.push([id, input]);
+        if (fail) throw fail;
+      },
+    } as unknown as MedusaAdminClient;
+    const orders = {
+      detail: async (id: string) =>
+        ({ id, transferRefund }) as unknown as WebshopOrderDetail,
+      adminClient: async () => client,
+    } as unknown as WebshopOrdersService;
+    const repository = {
+      recordOrderEdit: async (input: unknown) => void audited.push(input),
+    } as unknown as WebshopOrdersRepository;
+    const service = new WebshopOrderEditsService(orders, repository);
+    const record = () =>
+      service.recordTransferRefund(
+        "order_1",
+        { refundedOn: "2026-12-25", amount: 5000 },
+        NAMED_USER,
+      );
+    return { calls, audited, record };
+  }
+  const DUE = { available: true as const, amount: 5000, sent: null };
+
+  it("sends the day, the amount and who, and writes the audit line", async () => {
+    const { calls, audited, record } = transferSetup(DUE);
+    await record();
+    assert.deepEqual(calls, [
+      ["order_1", { by: "Kiss Anna", refunded_on: "2026-12-25", amount: 5000 }],
+    ]);
+    assert.equal(audited.length, 1);
+  });
+
+  it("a recorded one is answered without a second write; nothing to send back is refused", async () => {
+    const sent = transferSetup({
+      available: true,
+      amount: 5000,
+      sent: { refundedOn: "2026-12-24", by: "x", at: "x" },
+    });
+    await sent.record();
+    assert.deepEqual([sent.calls, sent.audited], [[], []]);
+    const none = transferSetup(null);
+    await assert.rejects(none.record(), { status: 409 });
+    assert.deepEqual(none.calls, []);
+  });
+
+  it("a shop that does not know the record yet gets no write", async () => {
+    const old = transferSetup({ available: false });
+    await assert.rejects(old.record(), {
+      status: 409,
+      message: /még nem ismeri/,
+    });
+    assert.deepEqual(old.calls, []);
+  });
+
+  it("the shop's refusal is passed on and nothing is audited", async () => {
+    const refused = transferSetup(
+      DUE,
+      new MedusaAdminHttpError(409, JSON.stringify({ message: "Más összeg." })),
+    );
+    await assert.rejects(refused.record(), {
+      status: 409,
+      message: "Más összeg.",
+    });
+    assert.deepEqual(refused.audited, []);
+  });
+});

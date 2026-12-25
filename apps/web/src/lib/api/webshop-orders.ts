@@ -34,6 +34,7 @@ import type {
   WebshopOrderShortageView,
   WebshopPickupPointSearch,
   WebshopTransferReceiptInput,
+  WebshopTransferRefundInput,
   WebshopOrderTaxCheck,
   WebshopOrderTransferSwitchResult,
   WebshopMplDayCloseResult,
@@ -346,6 +347,17 @@ export const webshopOrdersApi = {
     );
   },
   /** A legutóbbi státuszlevél újraküldése. */
+  recordTransferRefund(
+    token: string,
+    id: string,
+    input: WebshopTransferRefundInput,
+  ) {
+    return apiRequest<WebshopOrderDetail>(
+      `/webshop-orders/${encodeURIComponent(id)}/transfer-refund`,
+      token,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
   resendStatusMail(token: string, id: string) {
     return apiRequest<WebshopOrderStatusChangeResult>(
       `/webshop-orders/${encodeURIComponent(id)}/status-mail/resend`,
