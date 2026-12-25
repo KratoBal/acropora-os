@@ -301,6 +301,8 @@ export interface WebshopOrderListItem {
    * („Visszautalandó”), utána `sent` („Visszautaltuk”). Minden más rendelésen, és egy régi webshopnál hiányzik.
    */
   transferRefund?: "due" | "sent";
+  /** With `transferRefund`: what is owed back, or what was sent (a canceled order's `total` reads 0). Missing with an older shop. */
+  transferRefundAmount?: number;
   /**
    * AKTÍV KÉSZLETHIÁNY a rendelésen (card ac167fc2): a nyitott (OPEN) és a megállapodott (AGREED) hiányok száma; `null`, ha nincs.
    * Az OS saját rekordja (`WebshopOrderShortage`), a rendelés a webshopban marad.

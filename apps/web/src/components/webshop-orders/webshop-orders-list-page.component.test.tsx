@@ -263,7 +263,12 @@ describe("WebshopOrdersListPage", () => {
     api.list.mockResolvedValue(
       response(
         [
-          order({ id: "due", transferRefund: "due", transferReceived: true }),
+          order({
+            id: "due",
+            transferRefund: "due",
+            transferRefundAmount: 11199,
+            transferReceived: true,
+          }),
           order({ id: "sent", transferRefund: "sent", transferReceived: true }),
         ],
         { transferRefundDue: 1 },
@@ -277,7 +282,10 @@ describe("WebshopOrdersListPage", () => {
       name: /Visszautalandó\s*1/,
     });
     const table = screen.getByRole("table");
-    expect(within(table).getByText("Visszautalandó")).toBeTruthy();
+    // the amount stands with the mark (the order's own total reads 0 once canceled); an older shop sends none
+    expect(
+      within(table).getByText(/^Visszautalandó: 11\s199\sFt$/),
+    ).toBeTruthy();
     expect(within(table).getByText("Visszautaltuk")).toBeTruthy();
     expect(within(table).queryByText("Kifizetve")).toBeNull();
     fireEvent.click(tile);
@@ -292,6 +300,37 @@ describe("WebshopOrdersListPage", () => {
     expect(active.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(active);
     expect(nav.replace).toHaveBeenLastCalledWith("/webshop/rendelesek");
+  });
+
+  it("below the table's width the cards say the same about the money as the rows (card 3aa69811)", async () => {
+    viewport(false);
+    api.list.mockResolvedValue(
+      response([
+        order({ id: "due", transferRefund: "due" }),
+        order({ id: "paid", transferReceived: true }),
+        order({ id: "late", proformaExpired: true }),
+      ]),
+    );
+    render(createElement(WebshopOrdersListPage));
+    const cards = (await screen.findAllByRole("listitem")).map(
+      (card) => card.textContent ?? "",
+    );
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(cards.some((text) => text.includes("Visszautalandó"))).toBe(true);
+    expect(cards.some((text) => text.includes("Kifizetve"))).toBe(true);
+    expect(cards.some((text) => text.includes("Lejárt díjbekérő"))).toBe(true);
+  });
+
+  it("the refund tile drops a stage filter, which no canceled order can match (card 3aa69811)", async () => {
+    nav.params = new URLSearchParams("stage=invoice&view=all");
+    api.list.mockResolvedValue(response([order()], { transferRefundDue: 1 }));
+    render(createElement(WebshopOrdersListPage));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Visszautalandó\s*1/ }),
+    );
+    expect(nav.replace).toHaveBeenLastCalledWith(
+      "/webshop/rendelesek?view=all&transferRefund=due",
+    );
   });
 
   it("an expired proforma is named in the payment column, and only there (bb3a6bd5)", async () => {

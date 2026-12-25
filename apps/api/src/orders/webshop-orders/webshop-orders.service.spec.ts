@@ -1695,7 +1695,12 @@ describe("the canceled orders still owing a transfer back, on the list (card 3aa
     ha a darabszám a nézettől vagy a szűrőtől függ; ha a már visszautalt vagy a sima rendelés is a szűrő eredményében van.
   */
   const rows = [
-    { ...order(1), status: "canceled", transfer_refund: "due" as const },
+    {
+      ...order(1),
+      status: "canceled",
+      transfer_refund: "due" as const,
+      transfer_refund_amount: 11199,
+    },
     { ...order(2), status: "canceled", transfer_refund: "sent" as const },
     order(3),
   ];
@@ -1716,6 +1721,7 @@ describe("the canceled orders still owing a transfer back, on the list (card 3aa
       [["order_1", "due"]],
     );
     assert.equal(filtered.total, 1);
+    assert.equal(filtered.items[0]!.transferRefundAmount, 11199);
     assert.equal(filtered.transferRefundDue, 1);
     const all = await service(rows).orders.list({ view: "all" }, NOW);
     assert.deepEqual(

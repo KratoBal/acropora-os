@@ -419,6 +419,9 @@ export function toListItem(
     proformaMissing: !cancelled && facts.proformaMissing,
     transferReceived: facts.transferReceived,
     ...(row.transfer_refund && { transferRefund: row.transfer_refund }),
+    ...(row.transfer_refund && row.transfer_refund_amount
+      ? { transferRefundAmount: row.transfer_refund_amount }
+      : {}),
     stockShortage: facts.stockShortage,
     status: cancelled
       ? { code, label: "Lemondva", changedAt: null, stale: false }

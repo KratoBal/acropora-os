@@ -156,6 +156,51 @@ function useWide(): boolean {
   );
 }
 
+/** What stands under the payment method, in the table's cell and on the phone card alike. */
+function PaymentMarks({ item }: { item: WebshopOrderListItem }) {
+  // a canceled order's total reads 0: the amount to send back stands with the mark
+  const refundAmount = item.transferRefundAmount
+    ? `: ${formatMoney(item.transferRefundAmount, item.currency)}`
+    : "";
+  return (
+    <>
+      {item.payment.holdWarning ? (
+        <span
+          className={`block text-xs font-medium ${item.payment.holdWarning === "expired" ? "text-pilot-red-700" : "text-pilot-amber-700"}`}
+        >
+          {item.payment.holdWarning === "expired"
+            ? "A zárolás lejárt"
+            : "A zárolás 2 napon belül lejár"}
+        </span>
+      ) : null}
+      {item.transferRefund === "due" ? (
+        <span className="block text-xs font-medium text-pilot-red-700">
+          Visszautalandó{refundAmount}
+        </span>
+      ) : item.transferRefund === "sent" ? (
+        <span className="block text-xs font-medium text-pilot-grey-700">
+          Visszautaltuk{refundAmount}
+        </span>
+      ) : item.transferReceived ? (
+        <span className="block text-xs font-medium text-pilot-green-700">
+          Kifizetve
+        </span>
+      ) : item.proformaExpired ? (
+        <span className="block text-xs font-medium text-pilot-red-700">
+          Lejárt díjbekérő
+        </span>
+      ) : item.proformaMissing ? (
+        <span
+          className="block text-xs font-medium text-pilot-amber-700"
+          data-testid="nincs-dijbekero"
+        >
+          Nincs díjbekérő
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 /** Egy rendelés kártyaként (tablet, Figma 493:232): ugyanazok az adatok, mint a sorban. */
 function OrderCard({
   item,
@@ -198,6 +243,7 @@ function OrderCard({
           </span>
           <span className="text-[13px] text-pilot-grey-700">
             {paymentText(item)}
+            <PaymentMarks item={item} />
           </span>
           <span className="text-xs">
             {item.invoiceNumber ? (
@@ -574,39 +620,7 @@ export function WebshopOrdersListPage() {
       cell: (item) => (
         <span className="text-[13px] text-pilot-grey-700">
           {paymentText(item)}
-          {item.payment.holdWarning ? (
-            <span
-              className={`block text-xs font-medium ${item.payment.holdWarning === "expired" ? "text-pilot-red-700" : "text-pilot-amber-700"}`}
-            >
-              {item.payment.holdWarning === "expired"
-                ? "A zárolás lejárt"
-                : "A zárolás 2 napon belül lejár"}
-            </span>
-          ) : null}
-          {item.transferRefund === "due" ? (
-            <span className="block text-xs font-medium text-pilot-red-700">
-              Visszautalandó
-            </span>
-          ) : item.transferRefund === "sent" ? (
-            <span className="block text-xs font-medium text-pilot-grey-700">
-              Visszautaltuk
-            </span>
-          ) : item.transferReceived ? (
-            <span className="block text-xs font-medium text-pilot-green-700">
-              Kifizetve
-            </span>
-          ) : item.proformaExpired ? (
-            <span className="block text-xs font-medium text-pilot-red-700">
-              Lejárt díjbekérő
-            </span>
-          ) : item.proformaMissing ? (
-            <span
-              className="block text-xs font-medium text-pilot-amber-700"
-              data-testid="nincs-dijbekero"
-            >
-              Nincs díjbekérő
-            </span>
-          ) : null}
+          <PaymentMarks item={item} />
         </span>
       ),
     },
@@ -737,7 +751,14 @@ export function WebshopOrdersListPage() {
         <button
           type="button"
           aria-pressed={refundFilter}
-          onClick={() => setParam("transferRefund", refundFilter ? "" : "due")}
+          onClick={() =>
+            // a canceled order has no stage: a stage filter left on would show an empty list beside the count
+            replace((next) => {
+              if (refundFilter) return next.delete("transferRefund");
+              next.set("transferRefund", "due");
+              next.delete("stage");
+            })
+          }
           className={`flex items-baseline justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-left transition-colors hover:border-pilot-accent-warm ${refundFilter ? "border-pilot-accent-warm" : "border-pilot-grey-200"}`}
         >
           <span className="text-xs font-semibold text-pilot-red-700">
