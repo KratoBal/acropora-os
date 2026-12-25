@@ -346,7 +346,6 @@ export const webshopOrdersApi = {
       { method: "PUT", body: JSON.stringify({ thresholds }) },
     );
   },
-  /** A legutóbbi státuszlevél újraküldése. */
   recordTransferRefund(
     token: string,
     id: string,
@@ -358,6 +357,7 @@ export const webshopOrdersApi = {
       { method: "POST", body: JSON.stringify(input) },
     );
   },
+  /** A legutóbbi státuszlevél újraküldése. */
   resendStatusMail(token: string, id: string) {
     return apiRequest<WebshopOrderStatusChangeResult>(
       `/webshop-orders/${encodeURIComponent(id)}/status-mail/resend`,

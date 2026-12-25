@@ -192,11 +192,6 @@ export function AddressDialog({
   );
 }
 
-/**
- * „UTALÁS BEÉRKEZETT” (bb3a6bd5): a kézi tartalék, ha a banki párosítás nem
- * találta meg a pénzt. A jóváírás napja és a banki hivatkozás kell hozzá; az
- * összeg a díjbekérőé.
- */
 /** "Visszautaltuk" (card 30372fb9): the day the money was sent; the amount is the shop's and cannot be typed. */
 export function TransferRefundDialog({
   today,
@@ -239,6 +234,11 @@ export function TransferRefundDialog({
   );
 }
 
+/**
+ * „UTALÁS BEÉRKEZETT” (bb3a6bd5): a kézi tartalék, ha a banki párosítás nem
+ * találta meg a pénzt. A jóváírás napja és a banki hivatkozás kell hozzá; az
+ * összeg a díjbekérőé.
+ */
 export function TransferReceivedDialog({
   today,
   amount,

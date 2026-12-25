@@ -4067,6 +4067,33 @@ describe("a cancelled order", () => {
     expect(screen.queryByRole("button", { name: "Visszautaltuk" })).toBeNull();
   });
 
+  // RED when: the box says the money was refunded (the shop's own booking on cancel) while nobody has sent it yet
+  it("says nothing was refunded until the transfer is recorded as sent", async () => {
+    const paid = {
+      ...cancelled,
+      payment: {
+        ...cancelled.payment!,
+        state: "REFUNDED" as const,
+        refunded: 5000,
+      },
+    };
+    const sent = { refundedOn: "2026-10-05", by: "Kiss Anna", at: "x" };
+    for (const transferRefund of [
+      { available: true as const, amount: 5000, sent: null },
+      { available: false as const },
+    ]) {
+      const view = await show({ ...paid, transferRefund });
+      expect(screen.queryByText("Visszatérítve")).toBeNull();
+      view.unmount();
+    }
+    await show({
+      ...paid,
+      transferRefund: { available: true as const, amount: 5000, sent },
+    });
+    // the badge and the field
+    expect(screen.getAllByText("Visszatérítve")).toHaveLength(2);
+  });
+
   it("offers no parcel and does not ask for an invoice first", async () => {
     const view = await show({ ...open, parcel: null, invoiceNumber: null });
     expect(

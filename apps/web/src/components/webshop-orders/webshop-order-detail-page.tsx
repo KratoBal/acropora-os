@@ -2225,11 +2225,6 @@ function ResendStatusMail({ onResend }: { onResend: () => Promise<void> }) {
   );
 }
 
-/**
- * A KÉZI KÁRTYA-VISSZATÉRÍTÉS JELZÉSE ÉS RENDEZÉSE (kártyák 527ba41e, abf3f8f4). A jelzés eltűnik, ha a visszatérítés a webshopon át
- * megtörtént; a Stripe irányítópultján indítottat a webshop nem látja, ezért a „Visszatérítve” gombbal rögzíti valaki, hogy elvégezte
- * (a webshop a nevét és az időt a rendelés nyomára írja). Rendezve: ki és mikor áll a jelzés helyén, a nyom megmarad.
- */
 /** The bank transfer of a canceled order (card 30372fb9): still to be sent back, or recorded as sent. */
 function TransferRefundNotice({
   refund,
@@ -2287,6 +2282,11 @@ function TransferRefundNotice({
   );
 }
 
+/**
+ * A KÉZI KÁRTYA-VISSZATÉRÍTÉS JELZÉSE ÉS RENDEZÉSE (kártyák 527ba41e, abf3f8f4). A jelzés eltűnik, ha a visszatérítés a webshopon át
+ * megtörtént; a Stripe irányítópultján indítottat a webshop nem látja, ezért a „Visszatérítve” gombbal rögzíti valaki, hogy elvégezte
+ * (a webshop a nevét és az időt a rendelés nyomára írja). Rendezve: ki és mikor áll a jelzés helyén, a nyom megmarad.
+ */
 function ManualRefundNotice({
   refund,
   money,
@@ -3157,6 +3157,11 @@ function OrderBody({
   // nothing is captured on an order that was called off (card cc4a8ccb)
   const calledOff =
     !!order.cancelled || order.status.code === "closed_unsuccessfully";
+  // the shop books a refund on cancel for a bank transfer too, though no money moved (card 30372fb9): until a person has
+  // recorded it sent, the payment box does not say it was refunded
+  const transferUnsent =
+    !!order.transferRefund &&
+    !(order.transferRefund.available && order.transferRefund.sent);
   // a webshopban lemondott rendelés is végállapot, akármit mond a tárolt státusza
   const terminal =
     !!order.cancelled ||
@@ -3655,7 +3660,12 @@ function OrderBody({
             {payment ? (
               <div className="space-y-4">
                 <Field label="Mód">{payment.method ?? "—"}</Field>
-                {payment.state ? (
+                {payment.state &&
+                !(
+                  transferUnsent &&
+                  (payment.state === "REFUNDED" ||
+                    payment.state === "PARTIALLY_REFUNDED")
+                ) ? (
                   <span className="inline-block rounded-full bg-pilot-blue-50 px-3 py-1 text-xs font-medium text-pilot-blue-700">
                     {WEBSHOP_ORDER_PAYMENT_STATE_LABELS[payment.state]}
                   </span>
@@ -3680,7 +3690,7 @@ function OrderBody({
                     {payment.captured ? (
                       <Field label="Levonva">{money(payment.captured)}</Field>
                     ) : null}
-                    {payment.refunded ? (
+                    {payment.refunded && !transferUnsent ? (
                       <Field label="Visszatérítve">
                         {money(payment.refunded)}
                       </Field>

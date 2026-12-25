@@ -571,7 +571,6 @@ export class WebshopOrdersService {
     return client.sendShippingNotice(id, notice);
   }
 
-  /** A rendelés és az üzleti státusza a webshopból, nyersen (a számla ebből készül). */
   /**
    * „Visszautaltuk” (card 30372fb9): the shop's own numbers, asked only for a canceled order whose bank transfer came in.
    * A shop without the route is said so; a shop that cannot be asked leaves the block out and the page stands.
@@ -614,6 +613,7 @@ export class WebshopOrdersService {
     }
   }
 
+  /** A rendelés és az üzleti státusza a webshopból, nyersen (a számla ebből készül). */
   async source(id: string): Promise<{
     order: MedusaOrderDetailRow;
     status: MedusaOrderBusinessStatus | null;

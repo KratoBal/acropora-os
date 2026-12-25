@@ -1411,17 +1411,17 @@ export interface MedusaAdminClient {
    * A kézi kártya-visszatérítés rendezése (commerce #904, kártya abf3f8f4): a rendelés markerére ki és mikor kerül. A `settled_by` az OS
    * bejelentkezett felhasználója, a hívó tölti, soha nem a böngésző.
    */
+  settleManualRefund(
+    orderId: string,
+    input: { settled_by: string; note?: string | null },
+  ): Promise<MedusaManualRefundSettled>;
   transferRefundState(
     orderId: string,
   ): Promise<MedusaTransferRefundState | null>;
   recordTransferRefund(
     orderId: string,
     input: { by: string; refunded_on: string; amount: number },
-  ): Promise<void>;
-  settleManualRefund(
-    orderId: string,
-    input: { settled_by: string; note?: string | null },
-  ): Promise<MedusaManualRefundSettled>;
+  ): Promise<{ already: boolean }>;
   /** A vevő és a szállító megjegyzése (commerce #493); a hiányzó kulcs nem változik. */
   updateOrderNotes(
     orderId: string,
@@ -2882,11 +2882,12 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
   async recordTransferRefund(
     orderId: string,
     input: { by: string; refunded_on: string; amount: number },
-  ): Promise<void> {
-    await this.request<unknown>(
+  ): Promise<{ already: boolean }> {
+    const body = await this.request<{ already?: boolean }>(
       `/admin/order-manual-refund/${encodeURIComponent(orderId)}/transfer`,
       { method: "POST", body: JSON.stringify(input) },
     );
+    return { already: body.already === true };
   }
 
   async settleManualRefund(

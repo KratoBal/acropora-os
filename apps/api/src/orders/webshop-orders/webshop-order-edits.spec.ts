@@ -425,6 +425,7 @@ describe("recording the transfer sent back", () => {
   function transferSetup(
     transferRefund: WebshopOrderDetail["transferRefund"],
     fail?: MedusaAdminHttpError,
+    shop: { already?: boolean; audited?: boolean } = {},
   ) {
     const calls: unknown[] = [];
     const audited: unknown[] = [];
@@ -432,6 +433,7 @@ describe("recording the transfer sent back", () => {
       recordTransferRefund: async (id: string, input: unknown) => {
         calls.push([id, input]);
         if (fail) throw fail;
+        return { already: shop.already ?? false };
       },
     } as unknown as MedusaAdminClient;
     const orders = {
@@ -441,6 +443,7 @@ describe("recording the transfer sent back", () => {
     } as unknown as WebshopOrdersService;
     const repository = {
       recordOrderEdit: async (input: unknown) => void audited.push(input),
+      hasOrderEdit: async () => shop.audited ?? true,
     } as unknown as WebshopOrdersRepository;
     const service = new WebshopOrderEditsService(orders, repository);
     const record = () =>
@@ -473,6 +476,35 @@ describe("recording the transfer sent back", () => {
     const none = transferSetup(null);
     await assert.rejects(none.record(), { status: 409 });
     assert.deepEqual(none.calls, []);
+  });
+
+  // RED when: the second of two presses is logged as the one who recorded it, or a record whose audit row failed stays
+  // without any
+  it("a press the shop answers as already recorded writes no audit line", async () => {
+    const late = transferSetup(DUE, undefined, { already: true });
+    await late.record();
+    assert.equal(late.calls.length, 1);
+    assert.deepEqual(late.audited, []);
+  });
+
+  it("a recorded one without an audit line gets a late one, naming whose record it is", async () => {
+    const lost = transferSetup(
+      {
+        available: true,
+        amount: 5000,
+        sent: { refundedOn: "2026-12-24", by: "Nagy Éva", at: "x" },
+      },
+      undefined,
+      { audited: false },
+    );
+    await lost.record();
+    assert.deepEqual(lost.calls, []);
+    assert.deepEqual((lost.audited[0] as { extra: unknown }).extra, {
+      lateRecord: true,
+      markerBy: "Nagy Éva",
+      markerAt: "x",
+      refundedOn: "2026-12-24",
+    });
   });
 
   it("a shop that does not know the record yet gets no write", async () => {
