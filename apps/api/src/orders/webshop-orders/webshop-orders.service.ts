@@ -482,6 +482,18 @@ export class WebshopOrdersService {
     return {
       ...detail,
       ...(transferRefund && { transferRefund }),
+      // the record is a history row too: it is not a status change, so the business history does not carry it
+      ...(transferRefund?.available &&
+        transferRefund.sent && {
+          history: [
+            ...detail.history,
+            {
+              at: transferRefund.sent.at,
+              text: `Visszautalás rögzítve · ${transferRefund.sent.by}`,
+              mail: null,
+            },
+          ].sort((a, b) => a.at.localeCompare(b.at)),
+        }),
       // a canceled order ships nothing, so no line warns about stock (card cc4a8ccb)
       lines: withStockFlags(
         detail.lines,
