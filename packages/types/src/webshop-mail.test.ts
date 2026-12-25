@@ -1423,6 +1423,14 @@ describe("a status mail names the gift card as the way of paying", () => {
       .map((line) => line.replace(/\s/g, " "));
   };
 
+  it("a total a hair off zero is paid all too (the measured #332)", () => {
+    assert.ok(
+      lines({ gift_card: 10700, total: -6.1e-21 })?.includes(
+        "- Fizetés: Ajándékkártya",
+      ),
+    );
+  });
+
   it("when it paid all, and not otherwise", () => {
     assert.ok(
       lines({ gift_card: 11500, total: 0 })?.includes(

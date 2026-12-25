@@ -1013,7 +1013,8 @@ export const webshopMailText = (
 /** The line naming the way of paying. A gift card that paid everything leaves no payment method: it is the way. */
 const paidBy = (order: WebshopMailOrder, t: WebshopMailText): string[] => {
   if (order.payment) return [`${t.payment}: ${t.paymentLabel[order.payment]}`];
-  return order.gift_card && order.total === 0
+  // whole forints, as the total is printed: the shop's summed total can be a hair off zero (-6.1e-21, test shop #332)
+  return order.gift_card && Math.round(order.total) === 0
     ? [`${t.payment}: ${t.giftCard}`]
     : [];
 };
