@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Inject,
+  Logger,
   Optional,
   Post,
   Put,
@@ -35,6 +36,10 @@ import { CurrentUser } from "./decorators/current-user.decorator.js";
 import { Public } from "./decorators/public.decorator.js";
 import { callerAddress } from "../common/ip-rate-limit.js";
 import {
+  callerAddressKind,
+  ownServerAddresses,
+} from "./caller-address-kind.js";
+import {
   accountKey,
   LoginThrottle,
   loginTooManyRequests,
@@ -46,6 +51,9 @@ type HeaderResponse = { setHeader?: (name: string, value: string) => void };
 
 @Controller("auth")
 export class AuthController {
+  private readonly logger = new Logger(AuthController.name);
+  private ownServer?: { until: number; addresses: Promise<string[] | null> };
+
   constructor(
     private readonly authService: AuthService,
     /** Only for the menu's server switches (`navigationFeatures`). */
@@ -92,14 +100,35 @@ export class AuthController {
       this.loginThrottle.recordSuccess(account);
       return session;
     } catch (error) {
-      if (error instanceof UnauthorizedException)
+      if (error instanceof UnauthorizedException) {
         this.loginThrottle.recordFailure(address, account);
+        // not awaited: the answer does not wait for a name lookup
+        void this.logFailedLogin(address, client);
+      }
       throw error;
     } finally {
       // after the failure is counted, so no moment exists where neither the
       // failure nor the reservation holds the place
       this.loginThrottle.release(address, account);
     }
+  }
+
+  /** The KIND of the caller's address, never the address or the e-mail (`caller-address-kind.ts`). */
+  private async logFailedLogin(
+    address: string,
+    client: "mobile" | undefined,
+  ): Promise<void> {
+    // one lookup per ten minutes: a slow name server must not fill the thread
+    // pool the password check also runs on
+    if (!this.ownServer || this.ownServer.until < Date.now())
+      this.ownServer = {
+        until: Date.now() + 10 * 60_000,
+        addresses: ownServerAddresses(this.environment.WEB_URL),
+      };
+    const own = await this.ownServer.addresses;
+    this.logger.warn(
+      `Failed login: client=${client ?? "web"} address=${callerAddressKind(address, own)}`,
+    );
   }
 
   /**
