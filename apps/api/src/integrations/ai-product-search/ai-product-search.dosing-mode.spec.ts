@@ -97,6 +97,7 @@ describe("AiProductSearchRepository: the dose beside its mode", () => {
     const ids = Object.keys(products);
     let ranked = false;
     let asked = 0;
+    const queries: unknown[] = [];
     const repository = new AiProductSearchRepository();
     Object.defineProperty(repository, "database", {
       value: {
@@ -121,6 +122,7 @@ describe("AiProductSearchRepository: the dose beside its mode", () => {
             where: { productId: { in: string[] } };
           }) => {
             asked += 1;
+            queries.push(args);
             return args.where.productId.in.flatMap((productId) => {
               const mode = products[productId]!.fact;
               return mode ? [{ productId, ...mode }] : [];
@@ -130,19 +132,22 @@ describe("AiProductSearchRepository: the dose beside its mode", () => {
         productEnrichmentFieldResult: {
           findMany: async (args: {
             where: { check: { productId: { in: string[] } } };
-          }) =>
-            args.where.check.productId.in.flatMap((productId) =>
+          }) => {
+            queries.push(args);
+            return args.where.check.productId.in.flatMap((productId) =>
               (products[productId]!.results ?? []).map((row) => ({
                 ...row,
                 check: { productId },
               })),
-            ),
+            );
+          },
         },
       },
     });
     const { rows } = await repository.search("x", 10);
     return {
       asked,
+      queries,
       fields: Object.fromEntries(
         rows.map((row) => [row.id, row.knowledgeFacts!.map((f) => f.field)]),
       ),
@@ -183,6 +188,31 @@ describe("AiProductSearchRepository: the dose beside its mode", () => {
       },
     });
     assert.deepEqual(fields, { settled: ["dosing"], nowDisputed: [] });
+  });
+
+  it("asks for the product's own mode, and for finished runs only, the newest first", async () => {
+    const { queries } = await carried({ a: { fields: ["dosing"] } });
+    const [facts, results] = queries as {
+      where: Record<string, unknown>;
+      orderBy?: unknown;
+    }[];
+    assert.deepEqual(facts!.where, {
+      productId: { in: ["a"] },
+      // a variant's mode is not the product's
+      scopeKey: "",
+      field: "dosingMode",
+    });
+    assert.deepEqual(results!.where, {
+      field: "dosingMode",
+      check: {
+        productId: { in: ["a"] },
+        run: { status: { in: ["COMPLETED", "LIMIT_REACHED"] } },
+      },
+    });
+    assert.deepEqual(results!.orderBy, [
+      { check: { checkedAt: "desc" } },
+      { id: "desc" },
+    ]);
   });
 
   it("with no dose to say, the modes are not asked for", async () => {
