@@ -15,4 +15,13 @@ export class WebshopWalletRepository {
     });
     return row?.customerId ?? null;
   }
+
+  /** The customer has a card: not archived (merged away) and has the number the card carries. */
+  async hasCard(osCustomerId: string): Promise<boolean> {
+    const row = await this.database.customer.findFirst({
+      where: { id: osCustomerId, archivedAt: null },
+      select: { customerNumber: true },
+    });
+    return !!row?.customerNumber;
+  }
 }

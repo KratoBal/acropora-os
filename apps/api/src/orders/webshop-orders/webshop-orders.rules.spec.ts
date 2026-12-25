@@ -709,3 +709,33 @@ describe("the counts of the active stock shortages by order (card ac167fc2)", ()
     assert.deepEqual([...counts.keys()], ["c"]);
   });
 });
+
+describe("a row paid in full by credits (card 50df4bfe)", () => {
+  const paidBy = (over: Partial<MedusaOrderOverviewRow>) =>
+    item({ id: "g", total: 0, payment: null, ...over }).payment;
+
+  it("shows the gift card as paid, only when nothing is left to pay", () => {
+    assert.deepEqual(
+      [
+        paidBy({ gift_card_total: 10700 }).method,
+        paidBy({ gift_card_total: 10700 }).state,
+      ],
+      ["Ajándékkártya", "CAPTURED"],
+    );
+    assert.equal(paidBy({ loyalty_total: 500 }).method, "Hűségpont");
+    // an older webshop sends neither field, and a partly covered order is not paid by it
+    assert.equal(paidBy({}).state, null);
+    assert.equal(paidBy({ total: 500, gift_card_total: 10700 }).state, null);
+    assert.equal(
+      paidBy({
+        gift_card_total: 10700,
+        business_status: {
+          code: "closed_unsuccessfully",
+          label: "Sikertelen",
+          changed_at: hoursAgo(1),
+        },
+      }).state,
+      null,
+    );
+  });
+});

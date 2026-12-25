@@ -28,9 +28,10 @@ const MEDUSA_CUSTOMER_ID = /^[A-Za-z0-9_-]{1,64}$/;
  * card for the phone). The webshop's backend sends the SIGNED-IN customer's own id (never one a request carried), the OS finds the OS
  * customer linked to it (`CustomerExternalAccount`) and answers with the links the card mail would carry (`LoyaltyWalletLinks.forCustomer`).
  *
- * `{ card: false }` is the one answer for everything that is no card: the card or the wallet is switched off, the webshop customer is
- * linked to no OS customer, the customer is archived or has no number, no platform is set up. The webshop shows a sentence for it, not
- * an error, and cannot tell the cases apart (nor should it: a not linked customer is not a failure). The links are the ones a card
+ * `{ card: false }` is the one answer for everything that is no card: the card is switched off, the webshop customer is linked to no
+ * OS customer, the customer is archived or has no number. The webshop shows a sentence for it, not an error, and cannot tell the cases
+ * apart (nor should it: a not linked customer is not a failure). A customer with a card for whom no link can be built (the wallet or
+ * both platforms off) gets `card: true` with both links `null` (card 50df4bfe). The links are the ones a card
  * mail carries (signed, 180 days, bound to the customer and the platform), so this adds no new way to a card, only a new place to get its link.
  *
  * Read-only: it builds links, stores nothing, and logs no customer data.
@@ -65,8 +66,10 @@ export class WebshopWalletController {
       await this.customers.osCustomerOfMedusa(medusaCustomerId);
     if (!osCustomerId) return { card: false };
     const links = await this.wallet.forCustomer(osCustomerId);
-    return links
-      ? { card: true, apple: links.apple, google: links.google }
+    if (links) return { card: true, apple: links.apple, google: links.google };
+    // no link can be built (the wallet or both platforms are off): the customer's card is still a card, so the webshop must not say there is none
+    return (await this.customers.hasCard(osCustomerId))
+      ? { card: true, apple: null, google: null }
       : { card: false };
   }
 }

@@ -29,7 +29,11 @@ import {
 import { cardPaymentOf } from "./webshop-order-card-payment.rules.js";
 import { lineEditRefusal } from "./webshop-order-lines.rules.js";
 import { shippingGateMissing } from "./webshop-order-shipping-gate.rules.js";
-import { orderCreditsOf } from "./webshop-order-credits.rules.js";
+import {
+  creditCoverOf,
+  creditsPaidOf,
+  orderCreditsOf,
+} from "./webshop-order-credits.rules.js";
 import {
   isStorePickupMethod,
   storePickupOptionIdFrom,
@@ -227,6 +231,75 @@ export function paymentOf(
       intent.startsWith("pi_")
         ? intent
         : null,
+  };
+}
+
+const whole = (value: number) => Math.round(value * 100) / 100;
+
+/**
+ * AZ ÖSSZESÍTŐ SOROK A KEDVEZMÉNY ELŐTTI RÉSZÖSSZEGTŐL ADJÁK KI A VÉGÖSSZEGET (kártya 50df4bfe; mérve a teszten a #330-on: 8 000 Ft,
+ * 10% kupon: „7 200 / 800 / 7 200” állt): a részösszeg a tételek bruttója a kedvezmény ELŐTT (a díjsor nélkül), a szállítás is
+ * kedvezmény előtti, és a kettő kedvezménye együtt a `discount_total`. Ha a webshop válasza a kedvezmény előtti összegeket nem hozza,
+ * a sorok maradnak a kedvezmény utániak.
+ */
+export function orderSumsOf(
+  order: Pick<
+    MedusaOrderDetailRow,
+    | "original_item_total"
+    | "original_shipping_total"
+    | "discount_total"
+    | "shipping_total"
+  >,
+  lines: readonly WebshopOrderLine[],
+  feeTotal: number,
+): { subtotal: number; discount: number; shipping: number } {
+  const discount = whole(Number(order.discount_total ?? 0));
+  const items = order.original_item_total;
+  const shipping = order.original_shipping_total;
+  if (items == null || shipping == null)
+    return {
+      subtotal: lines.reduce((sum, line) => sum + line.total, 0),
+      discount,
+      shipping: Number(order.shipping_total ?? 0),
+    };
+  return {
+    subtotal: whole(Number(items) - feeTotal),
+    discount,
+    shipping: whole(Number(shipping)),
+  };
+}
+
+/**
+ * A FIZETÉS A JÓVÁÍRÁSOKKAL (lásd `creditCoverOf`): a teljesen fedezett rendelés fizetett, a mód a jóváírásé. A lemondott vagy
+ * sikertelenül lezárt rendelés marad, ahogy a webshop mondja (a jóváírás visszament), és az is, amelyiken pénz vagy zárolás áll.
+ */
+export function paymentWithCredits(
+  payment: WebshopOrderDetail["payment"],
+  input: {
+    total: number;
+    credits: WebshopOrderDetail["totals"]["credits"];
+    calledOff: boolean;
+  },
+): WebshopOrderDetail["payment"] {
+  if (input.calledOff) return payment;
+  if (
+    payment &&
+    (payment.captured > 0 ||
+      payment.refunded > 0 ||
+      Math.round(payment.authorized ?? 0) > 0)
+  )
+    return payment;
+  const cover = creditCoverOf(input.total, creditsPaidOf(input.credits));
+  if (!cover) return payment;
+  return {
+    method: cover.method,
+    state: "CAPTURED",
+    authorized: null,
+    toCapture: 0,
+    captured: 0,
+    refunded: 0,
+    stripePaymentIntentId: null,
+    paidByCredits: cover.amount,
   };
 }
 
@@ -619,7 +692,17 @@ export function toDetail(input: {
   const total = Number(order.total);
   const { lines, feeTotal } = linesOf(order.items ?? []);
   const shipping = shippingOf(order.shipping_methods ?? []);
-  const payment = paymentOf(order.payment_collections ?? [], total);
+  const credits = orderCreditsOf(order);
+  const payment = paymentWithCredits(
+    paymentOf(order.payment_collections ?? [], total),
+    {
+      total,
+      credits,
+      calledOff:
+        order.status === "canceled" || code === "closed_unsuccessfully",
+    },
+  );
+  const sums = orderSumsOf(order, lines, feeTotal);
   const billing = addressOf(order.billing_address);
   const delivery = addressOf(order.shipping_address);
   const related = relatedOf(order.metadata);
@@ -668,11 +751,11 @@ export function toDetail(input: {
     shipping,
     lines,
     totals: {
-      subtotal: lines.reduce((sum, line) => sum + line.total, 0),
-      discount: Number(order.discount_total ?? 0),
-      shipping: Number(order.shipping_total ?? 0),
+      subtotal: sums.subtotal,
+      discount: sums.discount,
+      shipping: sums.shipping,
       codFee: feeTotal,
-      credits: orderCreditsOf(order),
+      credits,
       total,
     },
     payment,

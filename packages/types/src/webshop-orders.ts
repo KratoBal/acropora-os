@@ -531,6 +531,8 @@ export interface WebshopOrderDetail {
     refunded: number;
     /** A Stripe PaymentIntent azonosítója (`pi_…`); más szolgáltatónál `null`. */
     stripePaymentIntentId: string | null;
+    /** Jóváírásokkal (ajándékkártya, pont) teljesen kifizetett rendelésen a fedezett összeg; egyébként hiányzik. */
+    paidByCredits?: number;
   } | null;
   invoiceNumber: string | null;
   /**

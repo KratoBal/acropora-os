@@ -135,10 +135,11 @@ export function parcelInputOf(order: MedusaOrderDetailRow): ParcelInput {
 
   // az utánvétnek csak munkamenete van: rekordra várva a csomag utánvét nélkül
   // ment volna fel, és a futár nem szedte volna be a pénzt (stage, 2026-10-06)
+  // a teljesen kifizetett (ajándékkártya) rendelésen nincs mit beszedni: a megmaradt utánvét-munkamenet nem tesz rá 0 Ft-os utánvétet
   const cod =
     orderPaymentProviderId(
       primaryPaymentCollection(order.payment_collections),
-    ) === COD_PROVIDER_ID;
+    ) === COD_PROVIDER_ID && Math.round(Number(order.total)) > 0;
   // MPL with cash on delivery: the shop offers none, and its code is not measured (card 0588e52b); said here, not by the Posta
   if (cod && shipping.carrier === "MPL")
     return {

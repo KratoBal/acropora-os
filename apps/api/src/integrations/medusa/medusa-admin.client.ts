@@ -642,6 +642,9 @@ export interface MedusaOrderOverviewRow {
     hold_expires_at?: string | null;
   } | null;
   related_order: { id: string; role: "pickup" | "parent" } | null;
+  /** Az ajándékkártyával és a ponttal fizetett rész (kártya 50df4bfe); régi webshopnál hiányzik. */
+  gift_card_total?: number | null;
+  loyalty_total?: number | null;
   customer_signals: {
     is_new_customer: boolean;
     unsuccessful_closed_order_count: number;
@@ -882,6 +885,9 @@ export interface MedusaOrderDetailRow {
   subtotal: number;
   discount_total: number;
   shipping_total: number;
+  /** A tételek és a szállítás bruttója a kedvezmény ELŐTT (`orderSumsOf`); régi válaszból hiányozhat. */
+  original_item_total?: number | null;
+  original_shipping_total?: number | null;
   /**
    * A JÓVÁÍRÁSOK (kártya e62a1a64): a beváltott hűségpont (`loyalty_points`) és az ajándékkártya (`gift_card`) a rendelés
    * credit line-ja; a `total` ezek UTÁN számolt összeg. Régi válaszból hiányozhat.
@@ -2168,6 +2174,8 @@ export const ORDER_DETAIL_FIELDS = [
   "subtotal",
   "discount_total",
   "shipping_total",
+  "original_item_total",
+  "original_shipping_total",
   "credit_lines.id",
   "credit_lines.amount",
   "credit_lines.reference",

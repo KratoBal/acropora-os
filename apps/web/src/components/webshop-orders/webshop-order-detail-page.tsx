@@ -3469,7 +3469,11 @@ function OrderBody({
                 <dt className="text-pilot-grey-500">Részösszeg</dt>
                 <dd className="text-right">{money(order.totals.subtotal)}</dd>
                 <dt className="text-pilot-grey-500">Kedvezmény</dt>
-                <dd className="text-right">{money(order.totals.discount)}</dd>
+                <dd className="text-right">
+                  {order.totals.discount > 0
+                    ? `−${money(order.totals.discount)}`
+                    : money(order.totals.discount)}
+                </dd>
                 <dt className="text-pilot-grey-500">Szállítási díj</dt>
                 <dd className="text-right">{money(order.totals.shipping)}</dd>
                 <dt className="text-pilot-grey-500">Utánvét kezelési díj</dt>
@@ -3520,22 +3524,29 @@ function OrderBody({
                     {WEBSHOP_ORDER_PAYMENT_STATE_LABELS[payment.state]}
                   </span>
                 ) : null}
-                <div className="grid grid-cols-2 gap-4">
-                  <Field label="Zárolt összeg">
-                    {payment.authorized != null
-                      ? money(payment.authorized)
-                      : "—"}
+                {payment.paidByCredits != null ? (
+                  // fedezet a jóváírásokból: itt nincs zárolás és nincs levonandó
+                  <Field label="Jóváírásból fizetve">
+                    {money(payment.paidByCredits)}
                   </Field>
-                  <Field label="Levonandó">{money(payment.toCapture)}</Field>
-                  {payment.captured ? (
-                    <Field label="Levonva">{money(payment.captured)}</Field>
-                  ) : null}
-                  {payment.refunded ? (
-                    <Field label="Visszatérítve">
-                      {money(payment.refunded)}
+                ) : (
+                  <div className="grid grid-cols-2 gap-4">
+                    <Field label="Zárolt összeg">
+                      {payment.authorized != null
+                        ? money(payment.authorized)
+                        : "—"}
                     </Field>
-                  ) : null}
-                </div>
+                    <Field label="Levonandó">{money(payment.toCapture)}</Field>
+                    {payment.captured ? (
+                      <Field label="Levonva">{money(payment.captured)}</Field>
+                    ) : null}
+                    {payment.refunded ? (
+                      <Field label="Visszatérítve">
+                        {money(payment.refunded)}
+                      </Field>
+                    ) : null}
+                  </div>
+                )}
                 {payment.stripePaymentIntentId ? (
                   <Field
                     label="Stripe ID"

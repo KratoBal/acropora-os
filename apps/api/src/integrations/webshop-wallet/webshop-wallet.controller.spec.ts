@@ -12,6 +12,8 @@ function build(options: {
   linked?: Record<string, string>;
   links?: { apple: string | null; google: string | null } | null;
   environment?: NodeJS.ProcessEnv;
+  /** The OS customers that have a card (not archived, with a number). */
+  cards?: string[];
 }) {
   const asked: string[] = [];
   const lookups: string[] = [];
@@ -20,6 +22,7 @@ function build(options: {
       lookups.push(id),
       options.linked?.[id] ?? null
     ),
+    hasCard: async (id: string) => !!options.cards?.includes(id),
   } as unknown as WebshopWalletRepository;
   const wallet = {
     forCustomer: async (id: string) => (
@@ -73,8 +76,25 @@ describe("WebshopWalletController", () => {
     assert.deepEqual(asked, []);
   });
 
-  it("answers card:false when the Wallet builds none (switched off, archived, no platform set up)", async () => {
-    const { controller } = build({ linked: { cus_1: "os_1" }, links: null });
+  it("says there is a card, with no link, when the Wallet builds none for a customer who has one (card 50df4bfe)", async () => {
+    const { controller } = build({
+      linked: { cus_1: "os_1" },
+      links: null,
+      cards: ["os_1"],
+    });
+    assert.deepEqual(await controller.links("cus_1"), {
+      card: true,
+      apple: null,
+      google: null,
+    });
+  });
+
+  it("answers card:false for an archived customer or one with no number", async () => {
+    const { controller } = build({
+      linked: { cus_1: "os_1" },
+      links: null,
+      cards: [],
+    });
     assert.deepEqual(await controller.links("cus_1"), { card: false });
   });
 
