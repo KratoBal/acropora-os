@@ -126,6 +126,7 @@ async function withDisputedDose(
       select: {
         status: true,
         value: true,
+        evidence: true,
         check: {
           select: {
             productId: true,
@@ -139,10 +140,15 @@ async function withDisputedDose(
     }),
   ]);
   const byProduct = new Map<string, DoseResult[]>();
-  for (const { status, value, check } of results)
+  for (const { status, value, evidence, check } of results)
     byProduct.set(check.productId, [
       ...(byProduct.get(check.productId) ?? []),
-      { status, value, read: check.fetches.map((f) => f.url) },
+      {
+        status,
+        value,
+        pages: acceptedPages(evidence),
+        read: check.fetches.map((f) => f.url),
+      },
     ]);
   return facts
     .filter(

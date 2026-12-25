@@ -12,7 +12,12 @@ const result = (
   status: string,
   value: string | null = null,
   read: string[] = [PAGE],
-): DoseResult => ({ status, value, read });
+): DoseResult => ({
+  status,
+  value,
+  pages: status === "VERIFIED" ? read : [],
+  read,
+});
 const ACCEPTED = result("VERIFIED", DOSE);
 const CONFLICT = result("CONFLICTING_SOURCES");
 /** The run did not reach the page; it says nothing of the dose. */
@@ -67,6 +72,30 @@ describe("doseStands", () => {
       doseStands(byRule, [NOT_READ, NOT_READ, READ_WITHOUT, ACCEPTED]),
       false,
     );
+  });
+
+  it("the page moved: the address the newest VERIFIED result stands on is the dose's too", () => {
+    const MOVED = "https://gyarto.example.invalid/uj/amino";
+    const thereToo = result("VERIFIED", DOSE, [MOVED]);
+    const goneThere = result("MISSING", null, [MOVED]);
+    assert.equal(doseStands(byRule, [thereToo, ACCEPTED]), true);
+    assert.equal(doseStands(byRule, [goneThere, thereToo, ACCEPTED]), false);
+    // the page it was accepted from counts on, too
+    assert.equal(doseStands(byRule, [READ_WITHOUT, thereToo, ACCEPTED]), false);
+    // nobody has ever found the dose there: the page says nothing of it
+    assert.equal(doseStands(byRule, [goneThere, ACCEPTED]), true);
+  });
+
+  it("one page is one page, with a slash, a query or another case", () => {
+    for (const same of [`${PAGE}/`, `${PAGE}?variant=2`, `${PAGE}#adag`])
+      assert.equal(
+        doseStands(byRule, [result("MISSING", null, [same]), ACCEPTED]),
+        false,
+        same,
+      );
+    const accepted = { ...byRule, pages: [`${PAGE}/`] };
+    const elsewhere = result("VERIFIED", DOSE, [OTHER_PAGE]);
+    assert.equal(doseStands(accepted, [READ_WITHOUT, elsewhere]), false);
   });
 
   it("with no result that says anything, it does not", () => {

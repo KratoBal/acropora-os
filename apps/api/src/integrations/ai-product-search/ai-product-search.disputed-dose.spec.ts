@@ -7,13 +7,19 @@ import { AiProductSearchRepository } from "./ai-product-search.repository.js";
 const DOSE = "1 ml/100 L/day";
 const PAGE = "https://gyarto.example.invalid/amino";
 const OTHER_PAGE = "https://gyarto.example.invalid/impresszum";
+const MOVED = "https://gyarto.example.invalid/uj/amino";
 const RULE = "AUTO_V1";
 
 const result = (
   status: string,
   value: string | null = null,
   read: string[] = [PAGE],
-): DoseResult => ({ status, value, read });
+): DoseResult => ({
+  status,
+  value,
+  pages: status === "VERIFIED" ? read : [],
+  read,
+});
 const ACCEPTED = result("VERIFIED", DOSE);
 const CONFLICT = result("CONFLICTING_SOURCES");
 /** The run did not reach the page; it says nothing of the dose. */
@@ -81,11 +87,17 @@ describe("AiProductSearchRepository: a dose the rule accepted", () => {
             if (args.where.field !== "dosing") return [];
             queries.push(args);
             return args.where.check.productId.in.flatMap((productId) =>
-              products[productId]!.results.map(({ status, value, read }) => ({
-                status,
-                value,
-                check: { productId, fetches: read.map((url) => ({ url })) },
-              })),
+              products[productId]!.results.map(
+                ({ status, value, pages, read }) => ({
+                  status,
+                  value,
+                  evidence: pages.map((sourceRef) => ({
+                    sourceRef,
+                    accepted: true,
+                  })),
+                  check: { productId, fetches: read.map((url) => ({ url })) },
+                }),
+              ),
             );
           },
         },
@@ -111,6 +123,20 @@ describe("AiProductSearchRepository: a dose the rule accepted", () => {
         rule: RULE,
         results: [result("MISSING", null, [OTHER_PAGE]), ACCEPTED],
       },
+      // the maker moved the page, and the dose is gone from the new one
+      moved: {
+        rule: RULE,
+        results: [
+          result("MISSING", null, [`${MOVED}/`]),
+          result("VERIFIED", DOSE, [MOVED]),
+          ACCEPTED,
+        ],
+      },
+      // ...or from the one it was accepted from
+      oldPage: {
+        rule: RULE,
+        results: [READ_WITHOUT, result("VERIFIED", DOSE, [MOVED]), ACCEPTED],
+      },
       person: { rule: null, results: [CONFLICT, ACCEPTED] },
     });
     assert.deepEqual(fields, {
@@ -119,6 +145,8 @@ describe("AiProductSearchRepository: a dose the rule accepted", () => {
       gone: ["dosingTests"],
       notRead: ["dosing", "dosingTests"],
       imprint: ["dosing", "dosingTests"],
+      moved: ["dosingTests"],
+      oldPage: ["dosingTests"],
       person: ["dosing", "dosingTests"],
     });
   });
