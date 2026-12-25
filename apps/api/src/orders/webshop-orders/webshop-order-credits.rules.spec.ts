@@ -66,6 +66,14 @@ describe("orderCreditsOf", () => {
     assert.match(credit!.label, /valami/);
   });
 
+  // card 75f31f5b. MI PIROSÍT: a Medusa belső hivatkozás-neve áll a lapon a jóváírás neveként
+  it("a visszatérítés könyvelt jóváírása magyar nevet kap", () => {
+    const [credit] = orderCreditsOf({
+      credit_lines: [line({ reference: "payment_collection" })],
+    });
+    assert.equal(credit!.label, "Befizetés jóváírása");
+  });
+
   it("a nulla és a negatív összegű sor nem jóváírás; a hiányzó lista üres", () => {
     assert.deepEqual(
       orderCreditsOf({

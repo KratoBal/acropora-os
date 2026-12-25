@@ -85,7 +85,7 @@ export function orderCreditsOf(
       credits.push({
         id: line.id,
         kind: "other",
-        label: line.reference ? `Jóváírás (${line.reference})` : "Jóváírás",
+        label: creditLabelOf(line.reference),
         amount,
         points: null,
       });
@@ -93,6 +93,15 @@ export function orderCreditsOf(
   }
   return credits;
 }
+
+/**
+ * `payment_collection` is Medusa's own reference on the credit line it books for a refund (a cancel, or a refund without a
+ * reason): the paid money credited against the total. It does not say the money went back, so neither does the name.
+ */
+const creditLabelOf = (reference: string | null | undefined): string => {
+  if (reference === "payment_collection") return "Befizetés jóváírása";
+  return reference ? `Jóváírás (${reference})` : "Jóváírás";
+};
 
 export const creditTotalOf = (credits: readonly WebshopOrderCredit[]): number =>
   Math.round(credits.reduce((sum, credit) => sum + credit.amount, 0) * 100) /

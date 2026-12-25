@@ -281,6 +281,30 @@ describe("the detail", () => {
       ],
     } as unknown as Partial<MedusaOrderDetailRow>);
     assert.equal(released.payment?.method, "Stripe");
+    // card 75f31f5b: canceled after the switch, every collection canceled: the one money came in on is the order's
+    const paidThenCanceled = detail({
+      status: "canceled",
+      payment_collections: [
+        {
+          status: "canceled",
+          captured_amount: 0,
+          payments: [],
+          payment_sessions: [
+            { provider_id: "pp_acropora_cod", status: "canceled" },
+          ],
+        },
+        {
+          status: "canceled",
+          amount: 16500,
+          captured_amount: 16500,
+          refunded_amount: 16500,
+          payments: [{ provider_id: "pp_acropora_transfer" }],
+          payment_sessions: [],
+        },
+      ],
+    } as unknown as Partial<MedusaOrderDetailRow>);
+    assert.equal(paidThenCanceled.payment?.method, "Előre utalás");
+    assert.equal(paidThenCanceled.payment?.captured, 16500);
   });
 
   /*
