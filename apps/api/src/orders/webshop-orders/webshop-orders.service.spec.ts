@@ -721,6 +721,13 @@ describe("WebshopOrdersService.detail", () => {
         transferShop,
       }).orders.detail("order_38", NOW);
       assert.deepEqual(detail.transferRefund, expected);
+      // a recorded one is a history row, nothing else is
+      assert.equal(
+        detail.history.filter(
+          (row) => row.text === "Visszautalás rögzítve · Kiss Anna",
+        ).length,
+        expected && "sent" in expected && expected.sent ? 1 : 0,
+      );
     }
   });
 

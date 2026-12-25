@@ -179,12 +179,22 @@ export function cancelledOrderOf(
   return null;
 }
 
-/** The sentence for a cancelled order: what does not happen, and what to do. */
+/**
+ * What does not happen on a cancelled order. The order page shows this under its cards: what to do about money it says once,
+ * in the payment box, which also knows whether it was already sent back (card 30372fb9).
+ */
+export const cancelledOrderReason = (
+  cancelled: "canceled" | "closed_unsuccessfully",
+  what: string,
+) =>
+  `A rendelés ${cancelled === "canceled" ? "le van mondva a webshopban" : "sikertelenül lezárt"}: ${what}.`;
+
+/** The sentence a refused write answers: what does not happen, and what to do. */
 export const cancelledOrderRefusal = (
   cancelled: "canceled" | "closed_unsuccessfully",
   what: string,
 ) =>
-  `A rendelés ${cancelled === "canceled" ? "le van mondva a webshopban" : "sikertelenül lezárt"}: ${what}. Ha már érkezett rá pénz, azt kézzel kell visszautalni.`;
+  `${cancelledOrderReason(cancelled, what)} Ha már érkezett rá pénz, azt kézzel kell visszautalni.`;
 
 /** Ezekben az állapotokban még (vagy már) nem állítunk ki számlát. */
 const NOT_INVOICEABLE: readonly WebshopOrderStatus[] = [

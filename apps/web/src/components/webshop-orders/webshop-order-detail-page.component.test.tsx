@@ -4052,9 +4052,10 @@ describe("a cancelled order", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Visszautaltuk" }));
     fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
-    expect((await screen.findByText(/^Visszautaltuk: /)).textContent).toContain(
-      "Kiss Anna",
-    );
+    const done = (await screen.findByText(/^Visszautaltuk: /)).textContent!;
+    // the day as given, with no clock time it never had
+    expect(done).toContain("2026. 10. 05. · Kiss Anna");
+    expect(done).not.toMatch(/\d{1,2}:\d{2}/);
     expect(api.recordTransferRefund.mock.calls[0]?.[2]).toMatchObject({
       amount: 5000,
     });
@@ -4065,6 +4066,22 @@ describe("a cancelled order", () => {
     await show({ ...cancelled, transferRefund: { available: false } });
     expect(screen.getByText(/a webshop még nem ismeri/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Visszautaltuk" })).toBeNull();
+  });
+
+  // RED when: under „Visszautaltuk” the refused switch still says the money has to be sent back by hand
+  it("says nothing about switching to transfer once a transfer came in", async () => {
+    const refused = {
+      ...cancelled,
+      transferSwitch: { allowed: false, reason: "A rendelés le van mondva." },
+    };
+    const view = await show(refused);
+    expect(screen.getByTestId("transfer-switch-reason")).toBeTruthy();
+    view.unmount();
+    await show({
+      ...refused,
+      transferRefund: { available: true as const, amount: 5000, sent: null },
+    });
+    expect(screen.queryByTestId("transfer-switch-reason")).toBeNull();
   });
 
   // RED when: the box says the money was refunded (the shop's own booking on cancel) while nobody has sent it yet
