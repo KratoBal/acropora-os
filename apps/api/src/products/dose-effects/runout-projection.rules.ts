@@ -13,6 +13,8 @@ import { runOutDays } from "@acropora/jev/product-enrichment";
  *   - its `dosingMode`, when there is one, is FIXED (a test-dependent dose has no fixed ratio to count with),
  *   - neither its dose nor its mode is disputed (`productsWithDisputedDose`, the AI product search's rule; card 654757f2): a
  *     disputed mode is no fact or has no value, and looked like a missing one, so a day was counted from a dose in doubt,
+ *   - its pack size, when only the rule accepted it, is not disputed by a later run (`productsWithDisputedPackSize`; card
+ *     5913d106): the rule leaves the old fact as it is, and a wrong pack moves the day like a wrong dose,
  *   - and `runOutDays` accepts the pair (a millilitre dose against a pack of one number and one volume unit). It is asked for a
  *     100-litre aquarium only to check the pair: the member's own litres are counted at the reminder, not here.
  *
@@ -48,7 +50,7 @@ export interface RunOutProductRow {
 
 export function toRunOutProducts(
   facts: readonly RunOutFact[],
-  /** The products whose dose or mode is disputed; no default, so that no caller leaves it out. */
+  /** The products whose dose, mode or pack size is disputed; no default, so that no caller leaves it out. */
   disputed: ReadonlySet<string>,
 ): RunOutProductRow[] {
   const byProduct = new Map<

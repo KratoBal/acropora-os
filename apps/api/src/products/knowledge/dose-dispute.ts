@@ -1,6 +1,11 @@
 import type { Prisma } from "@acropora/database";
 
-import { acceptedPages, doseStands, type DoseResult } from "./disputed-dose.js";
+import {
+  acceptedPages,
+  doseStands,
+  packSizeStands,
+  type FieldRunResult,
+} from "./disputed-dose.js";
 import {
   modeAllowsDose,
   type LatestModeResult,
@@ -39,12 +44,29 @@ export async function productsWithDisputedDose(
       db,
       doses.map((d) => d.productId),
     ),
-    withDisputedDose(
+    withDisputedValue(
       db,
+      "dosing",
+      doseStands,
       doses.filter((d) => d.byRule).map((d) => d.productId),
     ),
   ]);
   return new Set([...mode, ...dose]);
+}
+
+/**
+ * OF THE PRODUCTS WHOSE `packSize` ONLY THE RULE ACCEPTED, THE ONES A LATER RUN
+ * DISPUTES (`packSizeStands`; card 5913d106). Apart from the dose on purpose:
+ * the search says the dose and never the pack, so only a reader that counts
+ * from the pack asks.
+ */
+export async function productsWithDisputedPackSize(
+  db: DoseDisputeDatabase,
+  acceptedByRule: readonly string[],
+): Promise<ReadonlySet<string>> {
+  return new Set(
+    await withDisputedValue(db, "packSize", packSizeStands, acceptedByRule),
+  );
 }
 
 /** The finished checks' results of a field, as the knowledge service reads them. */
@@ -100,8 +122,10 @@ async function withDisputedMode(
   );
 }
 
-async function withDisputedDose(
+async function withDisputedValue(
   db: DoseDisputeDatabase,
+  field: "dosing" | "packSize",
+  stands: typeof doseStands,
   productIds: readonly string[],
 ): Promise<string[]> {
   if (productIds.length === 0) return [];
@@ -110,7 +134,7 @@ async function withDisputedDose(
       where: {
         productId: { in: [...productIds] },
         scopeKey: "",
-        field: "dosing",
+        field,
       },
       select: {
         productId: true,
@@ -121,7 +145,7 @@ async function withDisputedDose(
       },
     }),
     db.productEnrichmentFieldResult.findMany({
-      where: finishedResultsOf("dosing", productIds),
+      where: finishedResultsOf(field, productIds),
       orderBy: NEWEST_FIRST,
       select: {
         status: true,
@@ -139,7 +163,7 @@ async function withDisputedDose(
       },
     }),
   ]);
-  const byProduct = new Map<string, DoseResult[]>();
+  const byProduct = new Map<string, FieldRunResult[]>();
   for (const { status, value, evidence, check } of results)
     byProduct.set(check.productId, [
       ...(byProduct.get(check.productId) ?? []),
@@ -153,7 +177,7 @@ async function withDisputedDose(
   return facts
     .filter(
       (fact) =>
-        !doseStands(
+        !stands(
           {
             value: fact.value,
             acceptedByRule: fact.acceptedByRule,

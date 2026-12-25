@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { doseStands, type DoseResult } from "./disputed-dose.js";
+import {
+  doseStands,
+  packSizeStands,
+  type FieldRunResult,
+} from "./disputed-dose.js";
 
 const DOSE = "1 ml/100 L/day";
 const PAGE = "https://gyarto.example.invalid/amino";
@@ -12,7 +16,7 @@ const result = (
   status: string,
   value: string | null = null,
   read: string[] = [PAGE],
-): DoseResult => ({
+): FieldRunResult => ({
   status,
   value,
   pages: status === "VERIFIED" ? read : [],
@@ -46,6 +50,8 @@ describe("doseStands", () => {
       result("CONFLICTING_SOURCES", null, [OTHER_PAGE]),
       result("VERIFIED", "2 ml/100 L/day"),
       result("UNVERIFIED"),
+      // a dose has no value of our own: UNVERIFIED is a page's, whatever was read
+      result("UNVERIFIED", null, []),
       result("POSSIBLE_WRONG_VALUE"),
       result("SUGGESTED", DOSE),
     ])
@@ -106,5 +112,59 @@ describe("doseStands", () => {
   it("a person's dose stands, whatever a later run found", () => {
     for (const results of [[], [CONFLICT, ACCEPTED], [READ_WITHOUT]])
       assert.equal(doseStands(byPerson, results), true);
+  });
+});
+
+/*
+  THE PACK SIZE (card 5913d106). WHAT TURNS IT RED, beside the above: a run that reached no page takes the pack away (it writes
+  UNVERIFIED, for our own name states a size), or two spellings of one size count as a dispute.
+*/
+describe("packSizeStands", () => {
+  const pack = { value: "500 ml", acceptedByRule: RULE, pages: [PAGE] };
+  const FOUND = result("VERIFIED", "500 ml");
+  /** Only our own name's size: no page was read, or it was and does not say it. */
+  const NAME_ONLY_UNREAD = result("UNVERIFIED", null, []);
+  const NAME_ONLY_READ = result("UNVERIFIED");
+
+  it("a later conflict, another size or a page that no longer says it holds the pack back", () => {
+    for (const later of [
+      CONFLICT,
+      result("CONFLICTING_SOURCES", null, [OTHER_PAGE]),
+      result("VERIFIED", "250 ml"),
+      result("VERIFIED", "500 g"),
+      result("POSSIBLE_WRONG_VALUE"),
+      NAME_ONLY_READ,
+      READ_WITHOUT,
+    ])
+      assert.equal(
+        packSizeStands(pack, [later, FOUND]),
+        false,
+        JSON.stringify(later),
+      );
+  });
+
+  it("a run that reached none of its pages learned nothing", () => {
+    assert.equal(packSizeStands(pack, [NAME_ONLY_UNREAD, FOUND]), true);
+    assert.equal(packSizeStands(pack, [NOT_READ, FOUND]), true);
+    assert.equal(
+      packSizeStands(pack, [NAME_ONLY_UNREAD, CONFLICT, FOUND]),
+      false,
+    );
+  });
+
+  it("one size in two spellings is one size", () => {
+    for (const same of ["500ml", "0.5 l"])
+      assert.equal(
+        packSizeStands(pack, [result("VERIFIED", same)]),
+        true,
+        same,
+      );
+  });
+
+  it("a person's pack size stands", () => {
+    assert.equal(
+      packSizeStands({ ...pack, acceptedByRule: null }, [CONFLICT]),
+      true,
+    );
   });
 });
