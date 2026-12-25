@@ -35,7 +35,7 @@ const ASKING_WORDS = wordSet(
   // of its dosing and use. "Adag" alone is not here: products have it in their names ("2 havi adag")
   "adagolás adagolása adagolását adagolásáról adagolni adagoljam adagoljuk adagoljak adagolható adagja adagját",
   "használat használata használatát használni használjam használjuk használjak használható hogyan mire jó",
-  "adjak adjam adjunk elég mekkora erős tegyek tegyem tegyünk mennyit gyakran naponta hetente bele hozzá terméket termékből termékről termék",
+  "adjak adjam adjunk elég mekkora erős tegyek tegyem tegyünk mennyit gyakran hányszor naponta hetente napi heti bele hozzá terméket termékből termékről termék",
   // of a recommendation; none of these stands in a product's name
   "tudsz tudnál vegyek vegyem veszek válassz válasszak mutass mutasd mutatni mutatnál keress mondj segíts segítesz légy szíves légyszi",
   "legjobb jobb legolcsóbb olcsóbb megfelelő ideális hasonló másik másikat más mást valami valamit valamilyen bármi kezdőknek",
@@ -74,8 +74,23 @@ const NEEDED =
   "kell|megy|menjen|sz[üu]ks[ée]g(?:es|em|[üu]nk)?|tegy(?:ek|[üu]nk)|[öo]nts(?:ek|[üu]nk)|rakj(?:ak|unk)|vegy(?:ek|[üu]nk)|csepegtess(?:ek|[üu]nk)|haszn[áa]lj(?:ak|unk)|oldj(?:ak|unk)|keverj(?:ek|[üu]nk)|rendelj(?:ek|[üu]nk)|el[ée]g";
 /** "Hány" and "mennyi" alone ask the price too ("Mennyi egy lehabzó 200 literhez?"): only with a unit after them, or with something needed or given later (barracuda on #3713). */
 const ASKS_AN_AMOUNT = new RegExp(
-  `(?<!\\p{L})(?:mennyit|adagol\\p{L}*|adagj?a|adj(?:ak|am|unk|on)|(?:h[áa]ny|mennyi)(?:\\s+(?:kil[óo]|kg|deka|dkg|gramm|gr?|mg|(?:milli)?liter|m?l|csepp|${SPOON}|kupak)|(?=\\s)[^]*(?<!\\p{L})(?:${NEEDED})))(?!\\p{L})`,
+  `(?<!\\p{L})(?:mennyit|adagol\\p{L}*|adagj?a|(?:napi|heti)\\s+adag|adj(?:ak|am|unk|on)|(?:h[áa]ny|mennyi)(?:\\s+(?:kil[óo]|kg|deka|dkg|gramm|gr?|mg|(?:milli)?liter|m?l|csepp|${SPOON}|kupak)|(?=\\s)[^]*(?<!\\p{L})(?:${NEEDED})))(?!\\p{L})`,
   "iu",
+);
+/** "Az AMIN-ból mennyi a napi adag 200 literre?" gave one product, whose text says "adag". Only beside the time: products have the word in their names ("2 havi adag"). */
+const DOSE_A_DAY =
+  /(?<!\p{L})(?:napi|heti)\s+adag(?:ot|ja|j[áa]t|om|omat)?(?!\p{L})/giu;
+/**
+ * THE CUSTOMER'S OWN TANK, TOLD FIRST: "200 literes akváriumom van, mennyi AMIN-t adjak?" required "200" and "akváriumom", and 14 of the shop's 1982 products were found by their own full
+ * names (2026-12-25). It names no product. For a device it is the litres it has to be made for, so there it reads as "200 literhez" (`sizedDevice`).
+ */
+const MY_TANK =
+  "(?:akv[áa]rium|medenc[ée]|rendszer)(?:[aeo]?m|[ue]?nk)(?!\\p{L})(?:\\s+van(?!\\p{L}))?";
+const HOW_MANY =
+  "(?<![\\p{L}\\p{N}.,])((?:\\d[ .]\\d{3}|\\d+)(?:[.,]\\d+)?)\\s*(?:l|liter|literes)(?:-?es)?(?!\\p{L})";
+const OWN_TANK = new RegExp(
+  `${HOW_MANY}\\s+(?:(?:az?|tengeri|korallos)\\s+)?${MY_TANK}|(?<!\\p{L})${MY_TANK}\\s+(?:(?:kb\\.?|k[öo]r[üu]lbel[üu]l|nett[óo]|brutt[óo])\\s+)?${HOW_MANY}`,
+  "giu",
 );
 /** "Mit adjak a halaknak 200 literbe?": which one, not how much of it. A price beside the amount is no such question ("Mennyi Reef Salt kell 200 literhez és mennyi az ára?"). */
 const ASKS_WHICH =
@@ -159,9 +174,9 @@ export interface QuestionPiece {
   beginnings: string;
 }
 
-/** A Hungarian ending typed after a hyphen, in small letters: "AMIN-t", "250ml-es", "Radion-hoz". The "S" of "Bio-S" is a name. */
+/** A Hungarian ending typed after a hyphen, in small letters: "AMIN-t", "250ml-es", "500 ml-esből", "Radion-hoz". The "S" of "Bio-S" is a name. */
 const TYPED_ENDING =
-  /(?<=[\p{L}\p{N})"])-(?:[aeoöáé]?t|[aeoö]?s|[aeoö]?k|b[ae]n?|b[óő]l|r[óő]l|t[óő]l|h[oeö]z|n[ae]k|n[áé]l|v[ae]l|r[ae]|ért|ig)(?=[^\p{L}\p{N}]*$)/u;
+  /(?<=[\p{L}\p{N})"])-(?:[aeoöáé]?t|[aeoö]?s(?:[aeoö]?t|[br][oóöő]l|h[oeö]z|n[ae]k|n[aeáé]l|r[ae]|b[ae]n?)?|[aeoö]?k|b[ae]n?|[brt][oóöő]l|h[oeö]z|n[ae]k|n[aeáé]l|v[ae]l|r[ae]|ért|ig)(?=[^\p{L}\p{N}]*$)/u;
 
 /**
  * THE SAME ENDINGS TYPED WITHOUT A HYPHEN: "Reef Saltból", "Lehabzóból". The index takes the accents off before it cuts the endings, so it knows no "-ból", "-ről", "-tól": of the 1090
@@ -261,6 +276,9 @@ function sizePiece(
   return { texts: [], beginnings: ways.map((way) => `(${way})`).join(" | ") };
 }
 
+const readOwnTank = (query: string) =>
+  query.replace(OWN_TANK, DEVICE.test(query) ? "$1$2 literhez" : " ");
+
 interface Question {
   /** Words that ask stood in it, and were left out. */
   asks: boolean;
@@ -286,7 +304,7 @@ function readQuestion(query: string, step: Step = "first"): Question {
   let count = false;
   let sized = false;
   // a control character ends a word (Postgres refuses a NUL), and so does a mark typed without a space: "Szia,Tunze"
-  const withoutUnit = query
+  const withoutUnit = readOwnTank(query)
     .replace(ASKED_UNIT, "$1")
     .replace(ASKED_PACK, (whole, many: string, next: string) =>
       ASKING_WORDS.has(plain(next)) || FILLER_WORDS.has(plain(next))
@@ -294,7 +312,8 @@ function readQuestion(query: string, step: Step = "first"): Question {
         : many,
     )
     .replace(GIVE_ME, " ")
-    .replace(FOR_A_TANK, " ");
+    .replace(FOR_A_TANK, " ")
+    .replace(DOSE_A_DAY, " ");
   const amount = ASKS_AN_AMOUNT.test(query);
   const withoutAmount = amount
     ? withoutUnit.replace(AMOUNT_WORDS, " ")
@@ -403,7 +422,7 @@ export function questionPieces(query: string): QuestionPiece[] {
  * That number, not one that begins like it: "50 literhez" is not "500 liter". Empty for any other question.
  */
 export function sizedDevice(query: string): QuestionPiece[] {
-  const [litres] = query.match(LITRES) ?? [];
+  const [litres] = readOwnTank(query).match(LITRES) ?? [];
   if (!litres || !SIZED_DEVICE.test(query)) return [];
   const many = litres.replace(/[ .](?=\d{3})/gu, "").match(/^\d+/u)![0];
   const unit = "(liter:* | l)";

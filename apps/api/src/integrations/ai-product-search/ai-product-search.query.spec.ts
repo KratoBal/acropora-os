@@ -496,6 +496,70 @@ describe("a size is one piece", () => {
       assert.ok(joined(piecesFirst(query)).includes("200"), query);
   });
 
+  it("the customer's own tank and the daily dose are not the product's", () => {
+    const words = (query: string) =>
+      piecesFirst(query).map(({ beginnings }) => beginnings);
+    for (const query of [
+      "200 literes akváriumom van, mennyi Reef Salt-ot adjak naponta?",
+      "Van egy 200 literes akváriumom, mennyi Reef Salt kell?",
+      "Van egy 1 200 l-es akvariumom. Mennyi Reef Salt kell bele?",
+      "240 literes tengeri medencénk van, mennyi Reef Salt-ot adjunk?",
+      "200 literes az akváriumom, jó hozzá a Reef Salt?",
+      "Az akváriumom 200 literes, mennyi Reef Salt-ot adjak?",
+      "A rendszerem kb. 200 l, a Reef Salt-ból mennyi kell?",
+      "Mennyi a Reef Salt napi adagja?",
+      "A Reef Salt-ból mennyi a heti adag 200 literre?",
+      "Hányszor adjak Reef Salt-ot hetente?",
+    ])
+      assert.deepEqual(words(query), ["Reef:*", "Salt:*"], query);
+    // a tank that is not said to be theirs is a product, and so is a number of the name
+    assert.ok(words("Juwel 200 literes akvárium").join().includes("200"));
+    assert.deepEqual(words("Jó a Hydra 32 200 literes akváriumomba?"), [
+      "Hydra:*",
+      "32:*",
+    ]);
+    assert.ok(words("Mennyi a 2 havi adag Trident?").includes("adag:*"));
+    // a device has to be made for it
+    for (const query of [
+      "Van egy 200 literes akváriumom, milyen lehabzót ajánlasz?",
+      "Az akváriumom 200 literes, milyen lehabzót ajánlasz?",
+    ]) {
+      assert.deepEqual(
+        sizedDevice(query),
+        sizedDevice("Milyen lehabzót ajánlasz 200 literhez?"),
+        query,
+      );
+      assert.deepEqual(words(query), ["lehabzót:*"], query);
+    }
+  });
+
+  it("a size with two endings is the size", () => {
+    for (const size of [
+      "500 ml-esből",
+      "500 ml-esbol",
+      "500ml-esből",
+      "500 ml-est",
+      "500 ml-eshez",
+      "500 ml-esnek",
+    ])
+      assert.deepEqual(
+        piecesFirst(`Mennyit adagoljak az AMIN ${size} 200 literre?`),
+        piecesFirst("AMIN 500 ml"),
+        size,
+      );
+    for (const typed of ["AMIN-ból", "AMIN-bol", "AMIN-rol", "AMIN-nel"])
+      assert.deepEqual(
+        questionPieces(typed).map(({ beginnings }) => beginnings),
+        ["AMIN:*"],
+        typed,
+      );
+    // the capital "S" of a name is no ending
+    assert.deepEqual(
+      questionPieces("Bio-Sból").map(({ beginnings }) => beginnings),
+      ["Bio:* & Sból:*"],
+    );
+  });
+
   it("the price beside the amount does not bring the litres back", () => {
     for (const query of [
       "Mennyi Reef Salt kell 200 literhez és mennyi az ára?",
