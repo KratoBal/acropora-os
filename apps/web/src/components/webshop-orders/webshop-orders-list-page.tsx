@@ -158,6 +158,10 @@ function useWide(): boolean {
 
 /** What stands under the payment method, in the table's cell and on the phone card alike. */
 function PaymentMarks({ item }: { item: WebshopOrderListItem }) {
+  // a canceled order's total reads 0: the amount to send back stands with the mark
+  const refundAmount = item.transferRefundAmount
+    ? `: ${formatMoney(item.transferRefundAmount, item.currency)}`
+    : "";
   return (
     <>
       {item.payment.holdWarning ? (
@@ -171,11 +175,11 @@ function PaymentMarks({ item }: { item: WebshopOrderListItem }) {
       ) : null}
       {item.transferRefund === "due" ? (
         <span className="block text-xs font-medium text-pilot-red-700">
-          Visszautalandó
+          Visszautalandó{refundAmount}
         </span>
       ) : item.transferRefund === "sent" ? (
         <span className="block text-xs font-medium text-pilot-grey-700">
-          Visszautaltuk
+          Visszautaltuk{refundAmount}
         </span>
       ) : item.transferReceived ? (
         <span className="block text-xs font-medium text-pilot-green-700">

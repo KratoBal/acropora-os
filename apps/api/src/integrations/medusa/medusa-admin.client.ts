@@ -646,6 +646,7 @@ export interface MedusaOrderOverviewRow {
   status?: string | null;
   /** Lemondott rendelés beérkezett átutalása: visszautalandó vagy visszautalva (card 3aa69811); régi webshopnál hiányzik. */
   transfer_refund?: "due" | "sent" | null;
+  transfer_refund_amount?: number | null;
   /** Az ajándékkártyával és a ponttal fizetett rész (kártya 50df4bfe); régi webshopnál hiányzik. */
   gift_card_total?: number | null;
   loyalty_total?: number | null;

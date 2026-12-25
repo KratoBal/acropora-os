@@ -263,7 +263,12 @@ describe("WebshopOrdersListPage", () => {
     api.list.mockResolvedValue(
       response(
         [
-          order({ id: "due", transferRefund: "due", transferReceived: true }),
+          order({
+            id: "due",
+            transferRefund: "due",
+            transferRefundAmount: 11199,
+            transferReceived: true,
+          }),
           order({ id: "sent", transferRefund: "sent", transferReceived: true }),
         ],
         { transferRefundDue: 1 },
@@ -277,7 +282,10 @@ describe("WebshopOrdersListPage", () => {
       name: /Visszautalandó\s*1/,
     });
     const table = screen.getByRole("table");
-    expect(within(table).getByText("Visszautalandó")).toBeTruthy();
+    // the amount stands with the mark (the order's own total reads 0 once canceled); an older shop sends none
+    expect(
+      within(table).getByText(/^Visszautalandó: 11\s199\sFt$/),
+    ).toBeTruthy();
     expect(within(table).getByText("Visszautaltuk")).toBeTruthy();
     expect(within(table).queryByText("Kifizetve")).toBeNull();
     fireEvent.click(tile);
