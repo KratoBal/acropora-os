@@ -184,6 +184,24 @@ export interface WebshopRefundFacts {
   readonly last4: string | null;
 }
 
+/**
+ * One part of what the customer of a called-off order gets back (commerce `order-refunds.ts`, card 3d48e648): a means of payment,
+ * its amount, and whether it really went back. `card_hold` is an amount held and never charged.
+ */
+export const WEBSHOP_REFUND_KINDS = [
+  "gift_card",
+  "card",
+  "card_hold",
+  "transfer",
+  "other",
+] as const;
+export type WebshopRefundKind = (typeof WEBSHOP_REFUND_KINDS)[number];
+export interface WebshopRefundPart {
+  readonly kind: WebshopRefundKind;
+  readonly amount: number;
+  readonly done: boolean;
+}
+
 export const WEBSHOP_STATUS_TEMPLATES = [
   "order-status-confirmed",
   "order-status-out_for_delivery",
@@ -263,6 +281,12 @@ type WebshopTemplateFacts =
   | {
       readonly template: (typeof WEBSHOP_STATUS_TEMPLATES)[number];
       readonly order: WebshopMailOrder;
+      /**
+       * Only with `order-status-closed_unsuccessfully`: what goes back to the customer. EMPTY: no money came, the mail says
+       * nothing about money. Null or absent (the shop could not read it, or does not send it yet): a sentence that claims
+       * nothing about how it goes back. OPTIONAL and tolerant (`facts_version` stays 1).
+       */
+      readonly refunds?: readonly WebshopRefundPart[] | null;
     }
   | {
       readonly template: "order-shipped";
@@ -736,6 +760,38 @@ function usageGuideBlock(
   };
 }
 
+/** What goes back, a line for each part; nothing at all when no money came. The bank's own delay only after a card refund that went out. */
+function refundBlock(
+  parts: readonly WebshopRefundPart[] | null | undefined,
+  t: WebshopMailText,
+): MailBlock | null {
+  if (parts?.length === 0) return null;
+  const lines = parts
+    ? parts.map((p) => ({
+        label: `${t.refundPart[p.kind][p.done ? "done" : "pending"]}:`,
+        amount: mailForint(p.amount),
+      }))
+    : [];
+  const after = !parts
+    ? t.refundUnknown
+    : parts.some((p) => p.kind === "card" && p.done)
+      ? t.refundBankNote
+      : null;
+  return {
+    html:
+      lines
+        .map(
+          (l) =>
+            `<p>${escapeHtml(l.label)} <strong>${escapeHtml(l.amount)}</strong></p>`,
+        )
+        .join("") + (after ? `<p>${escapeHtml(after)}</p>` : ""),
+    text: [
+      ...lines.map((l) => `${l.label} ${l.amount}`),
+      ...(after ? [after] : []),
+    ].join("\n"),
+  };
+}
+
 /** The orange box: "ÁTVÉTELKOR FIZETENDŐ / 14 000 Ft". */
 function amountBox(label: string, amount: number): MailBlock {
   return {
@@ -778,6 +834,13 @@ export interface WebshopMailText {
     readonly ONLINE_CARD: (heldTotal: string) => string;
   };
   readonly splitPayment: Record<WebshopSplitPayment, string>;
+  /** What goes back to the customer of a called-off order: the storefront's own words (`guestOrder.refunds`), so the page and the mail agree. */
+  readonly refundPart: Record<
+    WebshopRefundKind,
+    { readonly done: string; readonly pending: string }
+  >;
+  readonly refundBankNote: string;
+  readonly refundUnknown: string;
   readonly dueAtPickupBox: string;
   readonly dueOnDeliveryBox: string;
   readonly dueBox: string;
@@ -856,6 +919,28 @@ const HU_TEXT: WebshopMailText = {
     transfer:
       "Mindkét részt előre, banki átutalással fizeted, mindegyiket a saját összegével. A második részhez külön díjbekérőt küldünk.",
   },
+  refundPart: {
+    gift_card: {
+      done: "Visszaírtuk az ajándékkártyádra",
+      pending: "Visszaírjuk az ajándékkártyádra",
+    },
+    card: {
+      done: "Visszatérítettük a bankkártyádra",
+      pending: "Visszatérítjük a bankkártyádra",
+    },
+    card_hold: {
+      done: "Feloldottuk a zárolást a bankkártyádon",
+      pending: "Feloldódik a zárolás a bankkártyádon",
+    },
+    transfer: {
+      done: "Visszautaltuk a bankszámládra",
+      pending: "Visszautaljuk a bankszámládra",
+    },
+    other: { done: "Visszatérítettük", pending: "Visszatérítjük" },
+  },
+  refundBankNote:
+    "Hogy a bankod mikor írja jóvá a számládon, az a banktól függ.",
+  refundUnknown: "Ha a rendelésre már fizettél, a pénzedet visszakapod.",
   dueAtPickupBox: "ÁTVÉTELKOR FIZETENDŐ",
   dueOnDeliveryBox: "ÁTVÉTELKOR FIZETENDŐ",
   dueBox: "FIZETENDŐ",
@@ -945,6 +1030,29 @@ const EN_TEXT: WebshopMailText = {
     transfer:
       "You pay both parts in advance by bank transfer, each for its own amount. For the second part we will send a separate proforma invoice.",
   },
+  refundPart: {
+    gift_card: {
+      done: "Put back on your gift card",
+      pending: "To be put back on your gift card",
+    },
+    card: {
+      done: "Refunded to your bank card",
+      pending: "To be refunded to your bank card",
+    },
+    card_hold: {
+      done: "Hold on your bank card released",
+      pending: "Hold on your bank card to be released",
+    },
+    transfer: {
+      done: "Transferred back to your bank account",
+      pending: "To be transferred back to your bank account",
+    },
+    other: { done: "Refunded", pending: "To be refunded" },
+  },
+  refundBankNote:
+    "When your bank credits it to your account depends on your bank.",
+  refundUnknown:
+    "If you have already paid for the order, you will get your money back.",
   dueAtPickupBox: "TO PAY AT PICKUP",
   dueOnDeliveryBox: "TO PAY ON DELIVERY",
   dueBox: "TO PAY",
@@ -1287,6 +1395,9 @@ function templateContent(
                   dueAtPickup ? t.dueAtPickupBox : t.dueOnDeliveryBox,
                   due,
                 ),
+          ...(facts.template === "order-status-closed_unsuccessfully"
+            ? { visszajaro_osszegek: refundBlock(facts.refunds, t) }
+            : {}),
           rendeles_tetelek: listBlock([
             {
               title: t.yourOrder,
@@ -1757,6 +1868,7 @@ export const WEBSHOP_MAIL_SAMPLE_FACTS: Readonly<
     ...SAMPLE_COMMON,
     template: "order-status-closed_unsuccessfully",
     order: SAMPLE_ORDER,
+    refunds: [{ kind: "card", amount: SAMPLE_ORDER.total, done: true }],
   },
   "order-shipped": {
     ...SAMPLE_COMMON,
@@ -2181,6 +2293,29 @@ export function safeBuyerCompany(v: unknown): WebshopBuyerCompany | null {
   return { name: n, tax_number: t && t.length <= 40 ? t : null };
 }
 
+/**
+ * What goes back, tolerant: a list whose every part has a positive amount and a yes-or-no state. Anything else is null, the
+ * sentence without amounts, because a list with a part missing would tell the customer less money than they get. A kind this OS
+ * does not know yet is "other", the words that name no means of payment.
+ */
+export function safeRefunds(v: unknown): readonly WebshopRefundPart[] | null {
+  if (!Array.isArray(v) || v.length > 20) return null;
+  const parts: WebshopRefundPart[] = [];
+  for (const row of v as unknown[]) {
+    if (typeof row !== "object" || row === null) return null;
+    const { kind, amount, done } = row as Record<string, unknown>;
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0)
+      return null;
+    if (typeof done !== "boolean") return null;
+    parts.push({
+      kind: WEBSHOP_REFUND_KINDS.find((k) => k === kind) ?? "other",
+      amount,
+      done,
+    });
+  }
+  return parts;
+}
+
 /** `hu` or `en`; missing is `hu`, anything else is refused (400): a wrong language must not become Hungarian silently. */
 function parseLocale(v: unknown): WebshopMailLocale {
   if (v === undefined || v === null) return "hu";
@@ -2278,8 +2413,13 @@ function parseTemplateFacts(
     case "order-status-ready_for_pickup":
     case "order-status-closed":
     case "order-status-stocking":
-    case "order-status-closed_unsuccessfully":
       return { template, order: order(f.order, "facts.order") };
+    case "order-status-closed_unsuccessfully":
+      return {
+        template,
+        order: order(f.order, "facts.order"),
+        refunds: safeRefunds(f.refunds),
+      };
     case "order-shipped": {
       const s = obj(f.shipped, "facts.shipped");
       const carrier = s.carrier;
