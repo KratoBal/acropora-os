@@ -1,3 +1,5 @@
+import { parseQuantity } from "@acropora/jev/product-enrichment";
+
 import { pageKey } from "../enrichment/enrichment-sources.js";
 
 /**
@@ -24,7 +26,7 @@ import { pageKey } from "../enrichment/enrichment-sources.js";
  * until it is accepted again (barracuda, #3726). They are compared by the run's
  * own `pageKey`, so a trailing slash or a `?variant=` is not another page.
  */
-export interface AcceptedDose {
+export interface AcceptedValue {
   value: string | null;
   /** The rule that accepted it, or `null`: a person did. */
   acceptedByRule: string | null;
@@ -32,8 +34,8 @@ export interface AcceptedDose {
   pages: readonly string[];
 }
 
-/** One finished check's `dosing` result, with the pages that check read. */
-export interface DoseResult {
+/** One finished check's result of the field, with the pages that check read. */
+export interface FieldRunResult {
   status: string;
   value: string | null;
   /** The pages its accepted evidence names. */
@@ -44,20 +46,65 @@ export interface DoseResult {
 
 /** `results`: newest first. */
 export function doseStands(
-  dose: AcceptedDose,
-  results: readonly DoseResult[],
+  dose: AcceptedValue,
+  results: readonly FieldRunResult[],
 ): boolean {
-  if (dose.acceptedByRule === null) return true;
+  return stands(dose, results, {
+    nothingFound: ["MISSING"],
+    same: (a, b) => a === b,
+  });
+}
+
+/**
+ * THE SAME FOR A PACK SIZE (card 5913d106), with two differences:
+ *
+ *   - UNVERIFIED IS "NOTHING FOUND" TOO. The size our product's name states is
+ *     a candidate of every run, so a run that reached no page writes UNVERIFIED,
+ *     not MISSING (`productFactsFrom`, the reconciler's step 6).
+ *   - "500ml" AND "500 ml" ARE ONE SIZE. The field is plain text, so two pages
+ *     may give two spellings; a dose is stored in one form.
+ */
+export function packSizeStands(
+  pack: AcceptedValue,
+  results: readonly FieldRunResult[],
+): boolean {
+  return stands(pack, results, {
+    nothingFound: ["MISSING", "UNVERIFIED"],
+    same: samePack,
+  });
+}
+
+function samePack(a: string, b: string): boolean {
+  if (a === b) return true;
+  const [one, other] = [a, b].map((text) => parseQuantity(text, "volume"));
+  return one!.ok && other!.ok && one!.canonical === other!.canonical;
+}
+
+function stands(
+  accepted: AcceptedValue,
+  results: readonly FieldRunResult[],
+  field: {
+    /** The statuses of a run that found no value on any page. */
+    nothingFound: readonly string[];
+    same: (a: string, b: string) => boolean;
+  },
+): boolean {
+  if (accepted.acceptedByRule === null) return true;
   const verified = results.find((result) => result.status === "VERIFIED");
   const itsPages = new Set(
-    [...dose.pages, ...(verified?.pages ?? [])].map(pageKey),
+    [...accepted.pages, ...(verified?.pages ?? [])].map(pageKey),
   );
   const latest = results.find(
     (result) =>
-      result.status !== "MISSING" ||
+      !field.nothingFound.includes(result.status) ||
       result.read.some((url) => itsPages.has(pageKey(url))),
   );
-  return latest?.status === "VERIFIED" && latest.value === dose.value;
+  return (
+    latest?.status === "VERIFIED" &&
+    latest.value !== null &&
+    accepted.value !== null &&
+    field.same(latest.value, accepted.value)
+  );
 }
 
 /** The pages of a stored result's accepted evidence (`StoredEvidence`). */

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { DoseResult } from "../../products/knowledge/disputed-dose.js";
+import type { FieldRunResult } from "../../products/knowledge/disputed-dose.js";
 import { AiProductSearchRepository } from "./ai-product-search.repository.js";
 
 const DOSE = "1 ml/100 L/day";
@@ -14,7 +14,7 @@ const result = (
   status: string,
   value: string | null = null,
   read: string[] = [PAGE],
-): DoseResult => ({
+): FieldRunResult => ({
   status,
   value,
   pages: status === "VERIFIED" ? read : [],
@@ -34,7 +34,10 @@ describe("AiProductSearchRepository: a dose the rule accepted", () => {
   ];
 
   async function searched(
-    products: Record<string, { rule: string | null; results: DoseResult[] }>,
+    products: Record<
+      string,
+      { rule: string | null; results: FieldRunResult[] }
+    >,
   ) {
     const queries: {
       where: Record<string, unknown>;

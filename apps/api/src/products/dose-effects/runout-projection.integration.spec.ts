@@ -231,6 +231,65 @@ describe(
       assert.equal(await listed(byDose), 1, "a person settled the dose");
     });
 
+    // card 5913d106: the rule leaves the old pack size as it is when a later run disputes it
+    it("vitatott, csak a szabály által elfogadott kiszerelés mellett nincs sor; emberi döntés után van", async () => {
+      const actor = { id: userId };
+      const page = "https://gyarto.example.invalid/kiszereles";
+      const say = (id: string, value: string, url: string) =>
+        knowledge.addEvidence(
+          id,
+          {
+            field: "packSize",
+            raw: value,
+            value,
+            url,
+            sourceType: "MANUFACTURER_PAGE",
+          },
+          actor,
+        );
+      const listed = async (ids: string[]) => {
+        const outcome = await projection.rebuild("EDIT");
+        assert.equal(outcome.ok, true, outcome.errorMessage ?? "");
+        const rows = await prisma.reefClubRunOutProduct.findMany({
+          where: { productId: { in: ids } },
+          select: { productId: true, packageText: true },
+        });
+        return ids.map(
+          (id) => rows.find((row) => row.productId === id)?.packageText ?? null,
+        );
+      };
+
+      const ids: string[] = [];
+      for (const [who, rule] of [
+        ["szabály", "AUTO_V1"],
+        ["ember", undefined],
+      ] as const) {
+        const { id } = await prisma.product.create({
+          data: { name: `${PREFIX}Vitatott kiszerelés, ${who} ${suffix}` },
+        });
+        await accepted(id, "dosing", "5 ml/100 L/day");
+        const pack = await say(id, "500 ml", page);
+        await knowledge.accept(id, pack.fieldResultId, actor, undefined, rule);
+        ids.push(id);
+      }
+      const [byRule] = ids as [string, string];
+      assert.deepEqual(await listed(ids), ["500 ml", "500 ml"]);
+
+      let conflictId = "";
+      for (const id of ids) {
+        const conflict = await say(id, "250 ml", `${page}-2`);
+        assert.equal(conflict.status, "CONFLICTING_SOURCES");
+        if (id === byRule) conflictId = conflict.fieldResultId;
+      }
+      assert.deepEqual(
+        await listed(ids),
+        [null, "500 ml"],
+        "the rule's pack is disputed, the person's stands",
+      );
+      await knowledge.resolve(byRule, conflictId, "250 ml", actor);
+      assert.deepEqual(await listed(ids), ["250 ml", "500 ml"]);
+    });
+
     it("ami a forrásból eltűnt (a tény törölve), a következő építéssel a listából is eltűnik", async () => {
       await prisma.productKnowledgeFact.deleteMany({
         where: { productId: counted, field: "packSize" },
