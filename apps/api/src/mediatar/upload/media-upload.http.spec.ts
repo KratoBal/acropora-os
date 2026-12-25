@@ -39,9 +39,8 @@ import { MEDIA_UPLOADER, MediaUploadService } from "./media-upload.service.js";
  */
 const ownTmp = await mkdtemp(join(tmpdir(), "media-upload-spec-"));
 Object.assign(process.env, { TMPDIR: ownTmp });
-const { MEDIA_UPLOAD_TEMP_DIR, MediaUploadController } = await import(
-  "./media-upload.controller.js"
-);
+const { MEDIA_UPLOAD_TEMP_DIR, MediaUploadController } =
+  await import("./media-upload.controller.js");
 after(async () => rm(ownTmp, { recursive: true, force: true }));
 
 const ASSET = "be76a17b-2fad-4f4f-be7e-838b04b7f560";
