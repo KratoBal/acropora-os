@@ -135,7 +135,8 @@ export interface AiProductSearchHit {
    * product-level, VERIFIED facts whose definition is `aiVisible`, e.g. the
    * three dosing states (`dosingMode`, `dosing`, `dosingGuidance`,
    * `dosingTests`). A rule's fact travels too, marked (acrobot 34936: the rule
-   * exists for the AI; the shop gets only a person's).
+   * exists for the AI; the shop gets only a person's). `dosing` is left out
+   * while the product's `dosingMode` is disputed (`modeAllowsDose`).
    *
    * NO URL: `source` is the kind of source (`MANUFACTURER_PAGE`, ...), never
    * its address, and the values are cleaned of any address written in them.
