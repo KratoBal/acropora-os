@@ -306,16 +306,28 @@ export const TRANSFER_INVOICE_STEP = "Kiállítható az utalás beérkezése ut�
 export const TRANSFER_PARCEL_WAIT = "A számla az utalás beérkezése után jön";
 
 const AFTER = (
-  code: WebshopOrderStatus | null,
+  reached: readonly (string | null)[],
   ...codes: WebshopOrderStatus[]
-) => code !== null && codes.includes(code);
+) =>
+  reached.some((code) => (codes as readonly (string | null)[]).includes(code));
+
+/** What the bar needs to know to tell an order that is over. */
+export interface WebshopOrderStepsEnd {
+  /** Medusa's own order is canceled, whatever the business status says. */
+  cancelled: boolean;
+  /** The business statuses the order has been through (the status history). */
+  passed: readonly string[];
+}
 
 /**
  * A FELDOLGOZÁSI SÁV (a prompt 5. pontja). Kiszállításnál öt lépés, bolti
  * átvételnél négy. Az első nem kész lépés a jelenlegi; egy későbbi lépés,
  * aminek konkrét akadálya van, „blocked” a mondatával (a csomag a számla
- * előtt: „Előbb állítsd ki a számlát”). Sikertelenül lezárt rendelésnél nincs
- * jelenlegi lépés.
+ * előtt: „Előbb állítsd ki a számlát”).
+ *
+ * VÉGÁLLAPOTBAN (lezárt, sikertelenül lezárt vagy lemondott rendelés) nincs
+ * függő lépés: a sáv a ténylegesen megtett lépéseket és magát a végállapotot
+ * mutatja.
  */
 export function stepsOf(
   code: WebshopOrderStatus | null,
@@ -324,9 +336,14 @@ export function stepsOf(
   cardPayment: boolean,
   /** A prepaid order whose whole transfer is not in yet (d31a66a3, S1): the invoice waits for it. */
   bankTransfer: boolean,
+  end: WebshopOrderStepsEnd,
 ): WebshopOrderStep[] {
+  const over =
+    code === "closed" || code === "closed_unsuccessfully" || end.cancelled;
+  // the history counts only once the order is over: an open one is where its status says
+  const reached = over ? [...end.passed, code] : [code];
   const confirmed = AFTER(
-    code,
+    reached,
     "confirmed",
     "stocking",
     "out_for_delivery",
@@ -363,7 +380,7 @@ export function stepsOf(
       label: "Átvehető",
       detail: "Értesítés a vevőnek",
     });
-    if (AFTER(code, "ready_for_pickup", "closed")) done.add("pickup");
+    if (AFTER(reached, "ready_for_pickup", "closed")) done.add("pickup");
     draft.push({
       key: "closed",
       label: "Átvéve a boltban",
@@ -386,16 +403,28 @@ export function stepsOf(
       label: "Kiszállítás",
       detail: cardPayment ? "Levonás a kártyáról" : "Átadás a futárnak",
     });
-    if (AFTER(code, "out_for_delivery", "closed")) done.add("delivery");
+    if (AFTER(reached, "out_for_delivery", "closed")) done.add("delivery");
     draft.push({
       key: "closed",
       label: "Átvéve / Lezárva",
       detail: "Végállapot",
     });
   }
-  if (code === "closed") done.add("closed");
+  if (over) {
+    const last = draft.at(-1)!;
+    const label =
+      code === "closed"
+        ? last.label
+        : code === "closed_unsuccessfully"
+          ? "Sikertelenül lezárva"
+          : "Lemondva";
+    return [
+      ...draft.slice(0, -1).filter((step) => done.has(step.key)),
+      { ...last, label },
+    ].map((step) => ({ ...step, state: "done" as const }));
+  }
 
-  let currentGiven = code === "closed_unsuccessfully";
+  let currentGiven = false;
   return draft.map((step) => {
     if (done.has(step.key)) return { ...step, state: "done" as const };
     const reason = blocked.get(step.key);
@@ -845,6 +874,10 @@ export function toDetail(input: {
       bankTransfer &&
         !nothingDue &&
         !(input.transferReceipt && !input.transferReceipt.advance),
+      {
+        cancelled: order.status === "canceled",
+        passed: (status?.history ?? []).map((entry) => entry.to_status),
+      },
     ),
     relatedOrder: related
       ? { ...related, displayId: input.relatedDisplayId }
