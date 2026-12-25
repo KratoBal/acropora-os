@@ -2011,8 +2011,14 @@ describe("a 0 Ft invoice read back from the feed", () => {
       paymentState: "PAID",
       paidAmount: "0",
       lastPaymentDate: null,
-      paymentSource: "CARD_AT_ORDER",
+      // not "CARD_AT_ORDER": read as a bank card it would mislead the bank reconciliation
+      paymentSource: "GIFT_CARD_AT_ORDER",
     });
     assert.equal(stateOf("Készpénz", "készpénz").paymentState, "PAID");
+    // the control: a bank card stays a bank card
+    assert.equal(
+      stateOf("Bankkártya", "bankkártya").paymentSource,
+      "CARD_AT_ORDER",
+    );
   });
 });

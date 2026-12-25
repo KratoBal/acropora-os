@@ -289,6 +289,8 @@ export type BillingPaymentSource =
   | "EBIZ"
   | "CARD_AT_ORDER"
   | "CASH_AT_ORDER"
+  /** ajándékkártyával fizetve a rendeléskor: nem bankkártya, banki tétel nem tartozik hozzá (kártya 50df4bfe) */
+  | "GIFT_CARD_AT_ORDER"
   | "SIMPLEPAY"
   | "SIMPLEPAY_REFUNDED"
   // a saját, a Számlázz.hu-ba beírt jelölésünk (OutgoingPaymentMark), amíg a

@@ -66,6 +66,7 @@ export const OWN_MARK_SOURCE_LABELS: Record<
 const AT_ORDER: Record<string, string> = {
   CARD_AT_ORDER: "kártya, a rendeléskor",
   CASH_AT_ORDER: "készpénz, a rendeléskor",
+  GIFT_CARD_AT_ORDER: "ajándékkártya, a rendeléskor",
   // a SimplePay elszámolás-sorából (acrobot 25964, 25979)
   SIMPLEPAY: "SimplePay",
   SIMPLEPAY_REFUNDED: "SimplePay, visszatérítve",
