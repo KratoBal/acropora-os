@@ -418,6 +418,7 @@ export function toListItem(
     proformaExpired: !cancelled && facts.proformaExpired,
     proformaMissing: !cancelled && facts.proformaMissing,
     transferReceived: facts.transferReceived,
+    ...(row.transfer_refund && { transferRefund: row.transfer_refund }),
     stockShortage: facts.stockShortage,
     status: cancelled
       ? { code, label: "Lemondva", changedAt: null, stale: false }
@@ -523,6 +524,8 @@ export function applyFilters(
     if (query.invoice === "issued" && !item.invoiceNumber) return false;
     if (query.invoice === "missing" && item.invoiceNumber) return false;
     if (query.shortage === "active" && !item.stockShortage) return false;
+    if (query.transferRefund === "due" && item.transferRefund !== "due")
+      return false;
     if (query.customerType === "guest" && !item.customer.guest) return false;
     if (query.customerType === "registered" && item.customer.guest)
       return false;

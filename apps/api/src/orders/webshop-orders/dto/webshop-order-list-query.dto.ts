@@ -52,6 +52,7 @@ export class WebshopOrderListQueryDto implements WebshopOrderListQuery {
   @IsOptional() @IsIn(PAYMENT_STATES) paymentState?: WebshopOrderPaymentState;
   @IsOptional() @IsIn(["issued", "missing"]) invoice?: "issued" | "missing";
   @IsOptional() @IsIn(["active"]) shortage?: "active";
+  @IsOptional() @IsIn(["due"]) transferRefund?: "due";
   @IsOptional()
   @IsIn(["registered", "guest"])
   customerType?: "registered" | "guest";

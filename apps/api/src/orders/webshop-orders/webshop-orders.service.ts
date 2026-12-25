@@ -898,7 +898,8 @@ export class WebshopOrdersService {
     );
     const viewed = inView(items, query.view);
     const filtered = sortItems(
-      applyFilters(viewed, query),
+      // a canceled order is not in the open view: the ones still owing a transfer back are searched among all (card 3aa69811)
+      applyFilters(query.transferRefund ? items : viewed, query),
       query.sort,
       query.direction,
     );
@@ -911,6 +912,8 @@ export class WebshopOrdersService {
       pageSize,
       counters: countersOf(viewed),
       shortageOrders: viewed.filter((item) => item.stockShortage).length,
+      transferRefundDue: items.filter((item) => item.transferRefund === "due")
+        .length,
       shippingMethods: distinctSorted(
         items.map((item) => item.shipping.method),
       ),

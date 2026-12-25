@@ -644,6 +644,8 @@ export interface MedusaOrderOverviewRow {
   related_order: { id: string; role: "pickup" | "parent" } | null;
   /** A Medusa saját rendelés-állapota (`canceled`); régi webshopnál hiányzik. */
   status?: string | null;
+  /** Lemondott rendelés beérkezett átutalása: visszautalandó vagy visszautalva (card 3aa69811); régi webshopnál hiányzik. */
+  transfer_refund?: "due" | "sent" | null;
   /** Az ajándékkártyával és a ponttal fizetett rész (kártya 50df4bfe); régi webshopnál hiányzik. */
   gift_card_total?: number | null;
   loyalty_total?: number | null;
