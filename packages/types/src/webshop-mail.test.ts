@@ -12,6 +12,7 @@ import {
   hungarianDay,
   mailDay,
   safeBuyerCompany,
+  safeRefunds,
   safeLegalUrls,
   safeOrderViewUrl,
   mailForint,
@@ -1222,6 +1223,98 @@ describe("the company of a company purchase in the order confirmation", () => {
       ),
       undefined,
     );
+  });
+});
+
+/*
+  WHAT GOES BACK TO THE CUSTOMER OF A CALLED-OFF ORDER (card 3d48e648). WHAT TURNS THIS RED: a charged card told that its hold is released;
+  a word about money where none came; a list with a bad part shown without it (less than the customer gets); a mail refused for the list.
+*/
+describe("what goes back, in the mail of an unsuccessful close", () => {
+  const block = (refunds: unknown, locale = "hu") =>
+    webshopMailContent({
+      ...WEBSHOP_MAIL_SAMPLE_FACTS["order-status-closed_unsuccessfully"],
+      locale,
+      refunds,
+    } as unknown as WebshopMailFacts).blocks.visszajaro_osszegek;
+
+  it("is offered on that mail and its English twin only", () => {
+    assert.deepEqual(
+      MAIL_TEMPLATE_EVENTS.filter((e) =>
+        (e.variables as readonly string[]).includes("visszajaro_osszegek"),
+      ).map((e) => e.id),
+      [
+        "WEBSHOP_ORDER_CLOSED_UNSUCCESSFULLY",
+        "WEBSHOP_ORDER_CLOSED_UNSUCCESSFULLY_EN",
+      ],
+    );
+  });
+
+  it("every part has its own line with its amount and its real state; the hold is named only for a held card", () => {
+    const text = block([
+      { kind: "gift_card", amount: 3000, done: false },
+      { kind: "card", amount: 11000, done: true },
+    ])?.text;
+    assert.equal(
+      text,
+      "Visszaírjuk az ajándékkártyádra: 3\u00a0000 Ft\nVisszatérítettük a bankkártyádra: 11\u00a0000 Ft\nHogy a bankod mikor írja jóvá a számládon, az a banktól függ.",
+    );
+    assert.equal(
+      block([{ kind: "card_hold", amount: 14000, done: true }])?.text,
+      "Feloldottuk a zárolást a bankkártyádon: 14\u00a0000 Ft",
+    );
+    assert.equal(
+      block([{ kind: "transfer", amount: 14000, done: false }], "en")?.text,
+      "To be transferred back to your bank account: 14\u00a0000 Ft",
+    );
+    assert.match(
+      block([{ kind: "card", amount: 11000, done: false }])?.html ?? "",
+      /^<p>Visszatérítjük a bankkártyádra: <strong>11\u00a0000 Ft<\/strong><\/p>$/,
+    );
+  });
+
+  it("no money came: no block; not known: a sentence that says nothing about how", () => {
+    assert.equal(block([]), null);
+    for (const unknown of [null, undefined])
+      assert.equal(
+        block(unknown)?.text,
+        "Ha a rendelésre már fizettél, a pénzedet visszakapod.",
+      );
+  });
+
+  it("the parser keeps a good list, and makes one with a bad part null, never a shorter list and never a refused mail", () => {
+    const good = { kind: "card", amount: 5000, done: true };
+    assert.deepEqual(safeRefunds([]), []);
+    assert.deepEqual(safeRefunds([{ ...good, kind: "crypto", extra: 1 }]), [
+      { kind: "other", amount: 5000, done: true },
+    ]);
+    const sample = JSON.parse(
+      JSON.stringify(
+        WEBSHOP_MAIL_SAMPLE_FACTS["order-status-closed_unsuccessfully"],
+      ),
+    ) as Record<string, unknown>;
+    for (const bad of [
+      undefined,
+      null,
+      "x",
+      {},
+      [good, null],
+      [good, { ...good, amount: "5000" }],
+      [good, { ...good, amount: 0 }],
+      [good, { ...good, done: "yes" }],
+      Array.from({ length: 21 }, () => good),
+    ]) {
+      const parsed = parseWebshopMailFacts(
+        "order-status-closed_unsuccessfully",
+        { ...sample, refunds: bad },
+      );
+      assert.equal(parsed.ok, true);
+      assert.equal(
+        (parsed as { facts: { refunds?: unknown } }).facts.refunds,
+        null,
+        JSON.stringify(bad)?.slice(0, 80),
+      );
+    }
   });
 });
 

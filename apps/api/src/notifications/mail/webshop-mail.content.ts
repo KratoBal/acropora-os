@@ -67,12 +67,14 @@ const status = (
   lead: readonly string[],
   due: boolean,
   copy: Copy = HU,
+  refunds = false,
 ) => ({
   subject,
   bodyHtml: [
     top(eyebrow, title, `#${v("rendeles_szam")}`, copy),
     ...lead.map((line) => `<p>${line}</p>`),
     ...(due ? [own("fizetendo_doboz")] : []),
+    ...(refunds ? [own("visszajaro_osszegek")] : []),
     own("rendeles_tetelek"),
     copy.contact,
   ].join(""),
@@ -177,9 +179,10 @@ const RAW: Readonly<
     [
       // ours, a proposal (Balázs's status text does not fit a closed order: "one step closer" would be untrue); he approves it
       "A rendelésedet sajnos nem tudtuk teljesíteni, ezért lezártuk.",
-      "Kártyás fizetésnél a zárolt összeget nem vonjuk le, a zárolás feloldódik a kártyádon.",
     ],
     false,
+    HU,
+    true,
   ),
   WEBSHOP_ORDER_SHIPPED: {
     subject: "Feladtuk a csomagodat (#{{rendeles_szam}})",
@@ -488,12 +491,10 @@ const RAW_EN: typeof RAW = {
     "ORDER CLOSED",
     "We could not fulfil your order",
     "We could not fulfil your order (#{{rendeles_szam}})",
-    [
-      "Unfortunately we could not fulfil your order, so we have closed it.",
-      "For a card payment the amount held is not charged: the hold on your card is released.",
-    ],
+    ["Unfortunately we could not fulfil your order, so we have closed it."],
     false,
     EN,
+    true,
   ),
   WEBSHOP_ORDER_SHIPPED: {
     subject: "We have shipped your parcel (#{{rendeles_szam}})",

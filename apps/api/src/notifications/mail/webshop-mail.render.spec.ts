@@ -493,6 +493,7 @@ describe("renderWebshopMail", () => {
         ...base,
         template: "order-status-closed_unsuccessfully",
         order,
+        refunds: [{ kind: "card", amount: 30890, done: true }],
       } as WebshopMailFacts,
     );
     assert.equal(closed.ok, true);
@@ -502,7 +503,12 @@ describe("renderWebshopMail", () => {
       "A rendelésedet nem tudtuk teljesíteni (#211)",
     );
     assert.match(closed.text, /nem tudtuk teljesíteni, ezért lezártuk/);
-    assert.match(closed.text, /a zárolás feloldódik a kártyádon/);
+    // a charged card (card 3d48e648): what goes back, never that a hold is released
+    assert.match(
+      closed.text,
+      /Visszatérítettük a bankkártyádra: 30\s?890 Ft[\s\S]*Hogy a bankod[\s\S]*A rendelésed/,
+    );
+    assert.doesNotMatch(closed.text, /zárol/);
     assert.doesNotMatch(closed.text, /közelebb/);
     assert.match(closed.text, /Aquaforest Reef Salt 22 kg/);
     for (const html of [stocking.html, closed.html])
@@ -527,12 +533,27 @@ describe("renderWebshopMail", () => {
         locale: "en",
         template: "order-status-closed_unsuccessfully",
         order,
+        refunds: [{ kind: "card_hold", amount: 30890, done: true }],
       } as WebshopMailFacts,
     );
     assert.equal(enClosed.ok, true);
     if (!enClosed.ok) return;
     assert.equal(enClosed.subject, "We could not fulfil your order (#211)");
-    assert.match(enClosed.text, /the hold on your card is released/);
+    assert.match(enClosed.text, /Hold on your bank card released: 30\s?890 Ft/);
+    // cash on delivery that was never taken over: no money came, so no word about money
+    const unpaid = renderWebshopMail(
+      template("WEBSHOP_ORDER_CLOSED_UNSUCCESSFULLY"),
+      {
+        ...base,
+        template: "order-status-closed_unsuccessfully",
+        order: { ...order, payment: "COD" },
+        refunds: [],
+      } as WebshopMailFacts,
+    );
+    assert.equal(unpaid.ok, true);
+    if (!unpaid.ok) return;
+    assert.doesNotMatch(unpaid.text, /kártyá|vissza|zárol|fizettél/i);
+    assert.doesNotMatch(unpaid.html, /ACROPORABLOCK|\{\{/);
   });
 
   /*

@@ -538,6 +538,12 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
     kind: "block",
   },
   {
+    name: "visszajaro_osszegek",
+    description:
+      "Blokk: mi jár vissza a vevőnek, fizetési módonként az összeggel, és hogy már visszament-e (ajándékkártya, bankkártya, zárolás, átutalás). A webshop méri, ugyanaz áll a rendelés lapján is. Ha a rendelésre nem érkezett pénz, nem jelenik meg.",
+    kind: "block",
+  },
+  {
     name: "szallitas_doboz",
     description:
       "Blokk: a szállító, a cím vagy a pont, a követési szám és a követés gombja.",
@@ -1266,6 +1272,7 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "szallitasi_mod",
       "osszesen",
       "fizetendo_doboz",
+      "visszajaro_osszegek",
       "rendeles_tetelek",
     ],
   },
