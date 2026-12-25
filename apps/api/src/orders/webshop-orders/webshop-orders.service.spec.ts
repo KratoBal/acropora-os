@@ -1688,3 +1688,44 @@ describe("the active stock shortage on the list (card ac167fc2, third slice)", (
     }
   });
 });
+
+describe("the canceled orders still owing a transfer back, on the list (card 3aa69811)", () => {
+  /*
+    MI PIROSÍT: ha a lemondott, visszautalandó rendelés a „Nyitott” nézetben nem található a szűrővel (ott a lemondottak nincsenek benne);
+    ha a darabszám a nézettől vagy a szűrőtől függ; ha a már visszautalt vagy a sima rendelés is a szűrő eredményében van.
+  */
+  const rows = [
+    { ...order(1), status: "canceled", transfer_refund: "due" as const },
+    { ...order(2), status: "canceled", transfer_refund: "sent" as const },
+    order(3),
+  ];
+
+  it("finds the due ones in the open view too, and counts them whatever the view and filter", async () => {
+    const open = await service(rows).orders.list({ view: "open" }, NOW);
+    assert.deepEqual(
+      open.items.map((item) => item.id),
+      ["order_3"],
+    );
+    assert.equal(open.transferRefundDue, 1);
+    const filtered = await service(rows).orders.list(
+      { view: "open", transferRefund: "due" },
+      NOW,
+    );
+    assert.deepEqual(
+      filtered.items.map((item) => [item.id, item.transferRefund]),
+      [["order_1", "due"]],
+    );
+    assert.equal(filtered.total, 1);
+    assert.equal(filtered.transferRefundDue, 1);
+    const all = await service(rows).orders.list({ view: "all" }, NOW);
+    assert.deepEqual(
+      all.items.map((item) => [item.id, item.transferRefund]).sort(),
+      [
+        ["order_1", "due"],
+        ["order_2", "sent"],
+        ["order_3", undefined],
+      ],
+    );
+    assert.equal(all.transferRefundDue, 1);
+  });
+});

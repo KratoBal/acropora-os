@@ -306,6 +306,7 @@ const FILTER_KEYS = [
   "customerType",
   "newCustomer",
   "shortage",
+  "transferRefund",
 ] as const;
 const MORE_FILTER_KEYS = [
   "paymentMethod",
@@ -582,7 +583,15 @@ export function WebshopOrdersListPage() {
                 : "A zárolás 2 napon belül lejár"}
             </span>
           ) : null}
-          {item.transferReceived ? (
+          {item.transferRefund === "due" ? (
+            <span className="block text-xs font-medium text-pilot-red-700">
+              Visszautalandó
+            </span>
+          ) : item.transferRefund === "sent" ? (
+            <span className="block text-xs font-medium text-pilot-grey-700">
+              Visszautaltuk
+            </span>
+          ) : item.transferReceived ? (
             <span className="block text-xs font-medium text-pilot-green-700">
               Kifizetve
             </span>
@@ -637,6 +646,7 @@ export function WebshopOrdersListPage() {
 
   const stage = params.get("stage") ?? "";
   const shortageFilter = params.get("shortage") === "active";
+  const refundFilter = params.get("transferRefund") === "due";
   const totalPages = data
     ? Math.max(1, Math.ceil(data.total / data.pageSize))
     : 1;
@@ -688,7 +698,7 @@ export function WebshopOrdersListPage() {
       <div
         role="group"
         aria-label="Feldolgozási számlálók"
-        className="grid grid-cols-2 gap-2 md:grid-cols-6"
+        className="grid grid-cols-2 gap-2 md:grid-cols-7"
       >
         {WEBSHOP_ORDER_STAGES.map((key) => {
           const active = stage === key;
@@ -722,6 +732,19 @@ export function WebshopOrdersListPage() {
           </span>
           <span className="text-lg font-semibold leading-6 text-pilot-grey-900">
             {data ? data.shortageOrders : "–"}
+          </span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={refundFilter}
+          onClick={() => setParam("transferRefund", refundFilter ? "" : "due")}
+          className={`flex items-baseline justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-left transition-colors hover:border-pilot-accent-warm ${refundFilter ? "border-pilot-accent-warm" : "border-pilot-grey-200"}`}
+        >
+          <span className="text-xs font-semibold text-pilot-red-700">
+            Visszautalandó
+          </span>
+          <span className="text-lg font-semibold leading-6 text-pilot-grey-900">
+            {data ? data.transferRefundDue : "–"}
           </span>
         </button>
       </div>

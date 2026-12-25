@@ -297,6 +297,11 @@ export interface WebshopOrderListItem {
   /** Az előre utalás pénze megjött (bb3a6bd5): a listán „Kifizetve”. */
   transferReceived: boolean;
   /**
+   * LEMONDOTT RENDELÉS, AMINEK AZ ÁTUTALÁSA BEÉRKEZETT (card 3aa69811): `due`, amíg valaki nem rögzíti, hogy visszautalta
+   * („Visszautalandó”), utána `sent` („Visszautaltuk”). Minden más rendelésen, és egy régi webshopnál hiányzik.
+   */
+  transferRefund?: "due" | "sent";
+  /**
    * AKTÍV KÉSZLETHIÁNY a rendelésen (card ac167fc2): a nyitott (OPEN) és a megállapodott (AGREED) hiányok száma; `null`, ha nincs.
    * Az OS saját rekordja (`WebshopOrderShortage`), a rendelés a webshopban marad.
    */
@@ -319,6 +324,8 @@ export type WebshopOrderSortField =
   "displayId" | "createdAt" | "customer" | "total" | "status";
 
 export interface WebshopOrderListQuery {
+  /** `due`: the canceled orders whose transfer still has to be sent back; they are found in either view (card 3aa69811). */
+  transferRefund?: "due";
   view?: WebshopOrderView;
   stage?: WebshopOrderStage;
   q?: string;
@@ -351,6 +358,8 @@ export interface WebshopOrderListResponse {
   counters: Record<WebshopOrderStage, number>;
   /** A nyitott (OPEN vagy AGREED) készlethiányos rendelések száma a nézetben, a többi szűrőtől függetlenül (card ac167fc2). */
   shortageOrders: number;
+  /** A visszautalásra váró lemondott rendelések száma, a nézettől és a többi szűrőtől függetlenül (card 3aa69811). */
+  transferRefundDue: number;
   /** A szűrők választéka: a ténylegesen előforduló módok. */
   shippingMethods: string[];
   paymentMethods: string[];

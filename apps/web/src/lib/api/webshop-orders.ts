@@ -58,6 +58,7 @@ export const WEBSHOP_ORDER_QUERY_KEYS = [
   "customerType",
   "newCustomer",
   "shortage",
+  "transferRefund",
   "sort",
   "direction",
   "page",

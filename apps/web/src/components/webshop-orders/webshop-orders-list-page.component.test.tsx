@@ -112,6 +112,7 @@ const response = (
   pageSize: 50,
   counters: { processing: 3, invoice: 5, dispatch: 4, pickup: 2, stale: 1 },
   shortageOrders: 0,
+  transferRefundDue: 0,
   shippingMethods: ["Foxpost csomagpont"],
   paymentMethods: ["Stripe"],
   truncated: false,
@@ -173,7 +174,8 @@ describe("WebshopOrdersListPage", () => {
       name: "Feldolgozási számlálók",
     });
     const chips = within(counters).getAllByRole("button");
-    expect(chips).toHaveLength(6);
+    // five stages, the stock shortage and the refunds still due
+    expect(chips).toHaveLength(7);
     for (const chip of chips) {
       expect(chip.className).toContain("items-baseline");
       expect(chip.className).not.toContain("py-3");
@@ -254,6 +256,42 @@ describe("WebshopOrdersListPage", () => {
     render(createElement(WebshopOrdersListPage));
     expect(await screen.findByText("Kifizetve")).toBeTruthy();
     expect(screen.queryByText("Lejárt díjbekérő")).toBeNull();
+  });
+
+  // card 3aa69811: which canceled order still owes a transfer back, and a filter so none is forgotten
+  it("says Visszautalandó or Visszautaltuk on a canceled transfer row instead of Kifizetve, and the tile filters the due ones", async () => {
+    api.list.mockResolvedValue(
+      response(
+        [
+          order({ id: "due", transferRefund: "due", transferReceived: true }),
+          order({ id: "sent", transferRefund: "sent", transferReceived: true }),
+        ],
+        { transferRefundDue: 1 },
+      ),
+    );
+    const { rerender } = render(createElement(WebshopOrdersListPage));
+    const counters = await screen.findByRole("group", {
+      name: "Feldolgozási számlálók",
+    });
+    const tile = await within(counters).findByRole("button", {
+      name: /Visszautalandó\s*1/,
+    });
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("Visszautalandó")).toBeTruthy();
+    expect(within(table).getByText("Visszautaltuk")).toBeTruthy();
+    expect(within(table).queryByText("Kifizetve")).toBeNull();
+    fireEvent.click(tile);
+    expect(nav.replace).toHaveBeenLastCalledWith(
+      "/webshop/rendelesek?transferRefund=due",
+    );
+    nav.params = new URLSearchParams("transferRefund=due");
+    rerender(createElement(WebshopOrdersListPage));
+    const active = await screen.findByRole("button", {
+      name: /Visszautalandó\s*1/,
+    });
+    expect(active.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(active);
+    expect(nav.replace).toHaveBeenLastCalledWith("/webshop/rendelesek");
   });
 
   it("an expired proforma is named in the payment column, and only there (bb3a6bd5)", async () => {
