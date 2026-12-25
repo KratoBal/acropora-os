@@ -860,6 +860,7 @@ describe("BillingDocumentIssueService", () => {
       ["INVOICE", "számla"],
       ["ADVANCE_INVOICE", "előlegszámla"],
       ["PROFORMA", "díjbekérő"],
+      ["DELIVERY_NOTE", "szállítólevél"],
     ] as const) {
       const s = setup({
         over: { ...webshopRow, documentType },
@@ -889,6 +890,17 @@ describe("BillingDocumentIssueService", () => {
       await issue(s.service).catch(() => undefined);
       assert.deepEqual(asked, [], documentType);
     }
+  });
+
+  it("WEBSHOP-CANCELLED-UNREADABLE: the refusal says „az előlegszámla”", async () => {
+    const s = setup({
+      over: { ...webshopRow, documentType: "ADVANCE_INVOICE" },
+      cancellation: { of: async () => "unreadable" },
+    });
+    await assert.rejects(issue(s.service), {
+      status: 503,
+      message: /a rendelés: az előlegszámla most nem megy ki/,
+    });
   });
 
   it("WEBSHOP-FINAL-RELABELLED (barracuda on #2980): a final invoice written to MANUAL still meets the balance and claims nothing", async () => {
