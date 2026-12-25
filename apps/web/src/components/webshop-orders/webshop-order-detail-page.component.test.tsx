@@ -403,6 +403,22 @@ describe("WebshopOrderDetailPage", () => {
     ).toBeTruthy();
   });
 
+  // card d305e78a: more gift card than the order costs (the test shop's #333)
+  it("says why there is no invoice button on a total below zero", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      totals: { ...detail.totals, total: -500 },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Számla" });
+    expect(
+      within(card).getByTestId("webshop-negative-total").textContent,
+    ).toContain("A rendelés végösszege negatív (-500 Ft)");
+    expect(
+      within(card).queryByRole("button", { name: "Számla kiállítása" }),
+    ).toBeNull();
+  });
+
   it("shows the order the way the design does", async () => {
     api.detail.mockResolvedValue(detail);
     render(createElement(WebshopOrderDetailPage, { id: "order_38" }));

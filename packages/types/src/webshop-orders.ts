@@ -118,6 +118,20 @@ export const WEBSHOP_PROFORMA_DUE_DAYS = 8;
 export const WEBSHOP_INVOICE_DUE_DAYS = 8;
 
 /**
+ * NO NEGATIVE DOCUMENT FOR A WEBSHOP ORDER (card d305e78a): when more credit (gift card, points) is taken off an order than it
+ * costs (an item removed after the card was charged; the test shop's #333: 11 500 Ft, 12 000 Ft off the card), the total goes
+ * below zero. The sentence that stops the document and that the order page shows; `null`: nothing stands in the way. Whole
+ * forints, as everywhere: 0 and Medusa's -6.1e-21 are a fully covered order, which is invoiced.
+ */
+export function webshopNegativeTotalRefusal(
+  total: number,
+  currency: string,
+): string | null {
+  if (!Number.isFinite(total) || !(Math.round(total) < 0)) return null;
+  return `A rendelés végösszege negatív (${Math.round(total)} ${currency === "HUF" ? "Ft" : currency}): a levont jóváírás több, mint a rendelés. Negatív összegű bizonylat nem állítható ki, előbb a különbözetet kell rendezni.`;
+}
+
+/**
  * „Nincs díjbekérő” jelzés: ennyi nap után áll be egy előre utalásos rendelésnél,
  * amelyhez díjbekérőt nem állítottak ki (acrobot, 2026-10-27 17:01, barracuda
  * kérdésére). NEM a 8 nap: ha senki nem állított ki díjbekérőt, a 8 napos

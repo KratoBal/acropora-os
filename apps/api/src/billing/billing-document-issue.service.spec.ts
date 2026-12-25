@@ -1430,6 +1430,46 @@ describe("BillingDocumentIssueService", () => {
  * due date before it reaches Számlázz.hu; the confirmed dates do not reach the invoice (XML) or the stored document;
  * a card payment keeps a due date apart from the issue date; an internal caller without a window gets a changed request.
  */
+/*
+  NO NEGATIVE DOCUMENT FOR A WEBSHOP ORDER (card d305e78a). MI PIROSÍT: a saved webshop draft below zero reaches the claim or
+  Számlázz.hu; the guard touches a draft that is not a webshop order's.
+*/
+describe("a webshop order's draft below zero", () => {
+  const below = (over: Record<string, unknown>) => ({
+    ...over,
+    lines: [
+      {
+        ...(row().lines[0] as unknown as Record<string, unknown>),
+        unitNet: d("-500"),
+        netAmount: d("-500"),
+        vatAmount: d("-135"),
+        grossAmount: d("-635"),
+      },
+    ],
+  });
+
+  it("is refused before the claim, Számlázz.hu is not called", async () => {
+    for (const documentType of ["INVOICE", "PROFORMA"]) {
+      const { service, calls } = setup({
+        over: below({ ...webshopRow, documentType }),
+      });
+      await assert.rejects(
+        issue(service),
+        (error: unknown) =>
+          error instanceof ConflictException &&
+          /végösszege negatív/.test(error.message),
+      );
+      assert.deepEqual([calls.claim, calls.generate], [0, 0]);
+    }
+  });
+
+  it("leaves a document of no webshop order alone", async () => {
+    const { service, calls } = setup({ over: below({}) });
+    await issue(service);
+    assert.equal(calls.generate, 1);
+  });
+});
+
 describe("the invoice confirmation (card 7ba97e0d)", () => {
   const NOW = new Date("2026-11-11T09:00:00Z");
   const tag = (xml: string, name: string) =>
