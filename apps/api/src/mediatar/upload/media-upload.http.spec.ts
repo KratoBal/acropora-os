@@ -1,8 +1,10 @@
 import "reflect-metadata";
 
 import assert from "node:assert/strict";
-import { readdir } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import {
@@ -21,10 +23,6 @@ import {
   ImmichUploader,
   type ImmichUploadFile,
 } from "./immich-upload.client.js";
-import {
-  MEDIA_UPLOAD_TEMP_DIR,
-  MediaUploadController,
-} from "./media-upload.controller.js";
 import { MediaUploadGate } from "./media-upload.gate.js";
 import { MediaUploadRepository } from "./media-upload.repository.js";
 import { MEDIA_UPLOADER, MediaUploadService } from "./media-upload.service.js";
@@ -34,6 +32,17 @@ import { MEDIA_UPLOADER, MediaUploadService } from "./media-upload.service.js";
  * 50 MB, and a request refused at the gate (a partner, the upload off) writes nothing to the disk. The person comes from a test guard
  * standing where the auth guard stands; the library is a fake that counts what reached it.
  */
+/*
+ * THIS RUN HAS ITS OWN TEMP DISK (card c8cc3bac). The controller fixes its folder under `tmpdir()` when it is loaded, and on a
+ * machine with several users the first one to run owns that folder: everybody else's upload failed with a 500. So TMPDIR is
+ * set first and the controller is imported afterwards (a static import would be evaluated before this line).
+ */
+const ownTmp = await mkdtemp(join(tmpdir(), "media-upload-spec-"));
+Object.assign(process.env, { TMPDIR: ownTmp });
+const { MEDIA_UPLOAD_TEMP_DIR, MediaUploadController } =
+  await import("./media-upload.controller.js");
+after(async () => rm(ownTmp, { recursive: true, force: true }));
+
 const ASSET = "be76a17b-2fad-4f4f-be7e-838b04b7f560";
 const ALBUM = "1a2b3c4d-0000-4000-8000-00000000000a";
 
@@ -123,6 +132,13 @@ describe("POST /mediatar/upload, a real application", () => {
   const uploader = new CountingUploader();
   before(async () => ({ app, url } = await start(uploader)));
   after(async () => app.close());
+
+  it("uses this run's own temp folder, not the one every user of the machine shares", () => {
+    assert.equal(
+      MEDIA_UPLOAD_TEMP_DIR,
+      join(ownTmp, "acropora-mediatar-upload"),
+    );
+  });
 
   it("one picture: 201, and its temporary file is gone", async () => {
     const before = await leftovers();
