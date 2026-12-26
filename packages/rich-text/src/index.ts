@@ -30,6 +30,11 @@ export {
   type SanitizeRichHtmlReport,
 } from "./sanitize.js";
 export { richHtmlToText } from "./to-text.js";
+export {
+  buildProductDescription,
+  descriptionTextContent,
+  type ProductDescriptions,
+} from "./product-description.js";
 export { EMAIL_CTA_STYLE, richHtmlForEmail } from "./email.js";
 export {
   escapeHtml,
