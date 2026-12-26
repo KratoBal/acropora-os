@@ -37,11 +37,13 @@ function fakeTx(counts = { deleted: 2, ended: 1 }) {
 }
 
 describe("revokeUserSessions", () => {
-  it("deletes the web and mobile sessions of THAT user only", async () => {
+  it("deletes every session of THAT user but the assistant's (web, mobile, OnDemand)", async () => {
     const { tx, calls } = fakeTx();
     await revokeUserSessions(tx, "user-7", new Date("2026-12-06T12:00:00Z"));
     const del = calls.find((c) => c.op === "deleteMany");
-    assert.deepEqual(del?.args, { where: { userId: "user-7", kind: "USER" } });
+    assert.deepEqual(del?.args, {
+      where: { userId: "user-7", kind: { not: "ASSISTANT_READONLY" } },
+    });
   });
 
   it("spares exactly the session whose token hash is given, and never an assistant session", async () => {
@@ -56,7 +58,7 @@ describe("revokeUserSessions", () => {
     assert.deepEqual(del?.args, {
       where: {
         userId: "user-7",
-        kind: "USER",
+        kind: { not: "ASSISTANT_READONLY" },
         NOT: { tokenHash: "hash-of-the-requesters-token" },
       },
     });

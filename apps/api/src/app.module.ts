@@ -16,6 +16,7 @@ import { APP_GUARD } from "@nestjs/core";
 import { AssistantModule } from "./assistant/assistant.module.js";
 import { AppController } from "./app.controller.js";
 import { AssistantReadonlyGuard } from "./auth/guards/assistant-readonly.guard.js";
+import { OndemandSessionGuard } from "./auth/guards/ondemand-session.guard.js";
 import { AssistantAuditMiddleware } from "./auth/assistant-audit.middleware.js";
 import { AppService } from "./app.service.js";
 import { AquariumsModule } from "./aquariums/aquariums.module.js";
@@ -213,6 +214,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
     AppService,
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: AssistantReadonlyGuard },
+    { provide: APP_GUARD, useClass: OndemandSessionGuard },
     { provide: APP_GUARD, useClass: PermissionGuard },
   ],
 })

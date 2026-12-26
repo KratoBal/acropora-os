@@ -61,20 +61,33 @@ export const MOBILE_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
  */
 export const MOBILE_TOKEN_PREFIX = "mobile_";
 
-export type LoginClient = "web" | "mobile";
+/** As with the phone's: the prefix chooses the length that slides. What the session may do is the stored `kind`, never the prefix. */
+export const ONDEMAND_TOKEN_PREFIX = "ondemand_";
 
-function sessionConfigForClient(client: LoginClient): {
-  ttlMs: number;
-  tokenPrefix: string;
-} {
-  return client === "mobile"
-    ? { ttlMs: MOBILE_SESSION_TTL_MS, tokenPrefix: MOBILE_TOKEN_PREFIX }
-    : { ttlMs: SESSION_TTL_MS, tokenPrefix: "" };
-}
+export type LoginClient = "web" | "mobile" | "ondemand";
+
+const SESSION_CONFIG: Record<
+  LoginClient,
+  { ttlMs: number; tokenPrefix: string; kind: "USER" | "ONDEMAND" }
+> = {
+  web: { ttlMs: SESSION_TTL_MS, tokenPrefix: "", kind: "USER" },
+  mobile: {
+    ttlMs: MOBILE_SESSION_TTL_MS,
+    tokenPrefix: MOBILE_TOKEN_PREFIX,
+    kind: "USER",
+  },
+  // as long as the phone's: OnDemand asked for a mobile session before this kind existed
+  ondemand: {
+    ttlMs: MOBILE_SESSION_TTL_MS,
+    tokenPrefix: ONDEMAND_TOKEN_PREFIX,
+    kind: "ONDEMAND",
+  },
+};
 
 /** Melyik hossz csuszik egy MAR KIADOTT, nyers tokenre -- lasd MOBILE_TOKEN_PREFIX. */
 export function ttlMsForToken(token: string): number {
-  return token.startsWith(MOBILE_TOKEN_PREFIX)
+  return token.startsWith(MOBILE_TOKEN_PREFIX) ||
+    token.startsWith(ONDEMAND_TOKEN_PREFIX)
     ? MOBILE_SESSION_TTL_MS
     : SESSION_TTL_MS;
 }
@@ -144,9 +157,9 @@ export class AuthService {
    * that already knows which endpoint it is (web vs mobile) — duplicating
    * that knowledge here would just move the same decision one layer down
    * for no benefit. See `AuthController.loginMobileWithPassword`, which
-   * passes `"mobile"` explicitly. `sessionConfigForClient` ties the ttl and
-   * the token prefix together on purpose — they must always agree, so a
-   * caller cannot pass one without the other.
+   * passes `"mobile"` explicitly. `SESSION_CONFIG` ties the ttl, the token
+   * prefix and the session's kind together on purpose — they must always
+   * agree, so a caller cannot pass one without the other.
    */
   async loginWithPassword(
     email: string,
@@ -157,8 +170,8 @@ export class AuthService {
       email,
       password,
     );
-    const { ttlMs, tokenPrefix } = sessionConfigForClient(client);
-    return this.issueSession(internalUser, tokenPrefix, ttlMs);
+    const { ttlMs, tokenPrefix, kind } = SESSION_CONFIG[client];
+    return this.issueSession(internalUser, tokenPrefix, ttlMs, kind);
   }
 
   /**
@@ -243,6 +256,7 @@ export class AuthService {
     user: AuthenticatedUser,
     tokenPrefix = "",
     ttlMs: number = SESSION_TTL_MS,
+    kind: "USER" | "ONDEMAND" = "USER",
   ): Promise<Session> {
     if (isMachineRole(user.role)) {
       this.logger.warn(
@@ -251,7 +265,7 @@ export class AuthService {
       throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
     }
     const token = generateSessionToken(tokenPrefix);
-    const stored = await this.sessions.create(user.id, token, ttlMs);
+    const stored = await this.sessions.create(user.id, token, ttlMs, kind);
     return {
       id: stored.id,
       user,

@@ -74,7 +74,7 @@ export class AuthController {
     body: ProductionLoginDto,
     request: LoginRequest | undefined,
     response: HeaderResponse | undefined,
-    client?: "mobile",
+    client?: "mobile" | "ondemand",
   ): Promise<Session> {
     const address = request ? callerAddress(request) : "unknown";
     const account = accountKey(body.email);
@@ -225,12 +225,33 @@ export class AuthController {
      * lehetove, hogy `resolveToken` MINDEN kesobbi keresnel felismerje,
      * melyik hossz csuszik, uj oszlop nelkul.
      */
-    const session = await this.throttledLogin(
-      body,
-      request,
-      response,
-      "mobile",
+    return this.bearerAnswer(
+      await this.throttledLogin(body, request, response, "mobile"),
     );
+  }
+
+  /**
+   * THE SIGN-IN OF ACROPORA ONDEMAND (card 3ed19766): the mobile login's check, brake, length and answer, but the session only opens the
+   * video projects (`ondemand-session.policy.ts`). Whether the person may use OnDemand is asked on every call, as with any session.
+   */
+  @Public()
+  @Post("ondemand/login/password")
+  async loginOndemandWithPassword(
+    @Body() body: ProductionLoginDto,
+    @Req() request?: LoginRequest,
+    @Res({ passthrough: true }) response?: HeaderResponse,
+  ): Promise<{ token: string; expiresAt: string; user: CurrentUserResponse }> {
+    return this.bearerAnswer(
+      await this.throttledLogin(body, request, response, "ondemand"),
+    );
+  }
+
+  /** The token in the body, for a client without the browser's cookies. */
+  private bearerAnswer(session: Session): {
+    token: string;
+    expiresAt: string;
+    user: CurrentUserResponse;
+  } {
     return {
       token: session.token ?? "",
       expiresAt: session.expiresAt,
