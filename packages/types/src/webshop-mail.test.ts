@@ -1282,6 +1282,40 @@ describe("what goes back, in the mail of an unsuccessful close", () => {
       );
   });
 
+  // card c550937d
+  it("a pickup order that was never made is said before the money, and alone when no money came", () => {
+    const said = (refunds: unknown, pickup_dropped: unknown, locale = "hu") => {
+      const parsed = parseWebshopMailFacts(
+        "order-status-closed_unsuccessfully",
+        {
+          ...JSON.parse(
+            JSON.stringify(
+              WEBSHOP_MAIL_SAMPLE_FACTS["order-status-closed_unsuccessfully"],
+            ),
+          ),
+          locale,
+          refunds,
+          pickup_dropped,
+        },
+      );
+      assert.equal(parsed.ok, true);
+      return webshopMailContent((parsed as { facts: WebshopMailFacts }).facts)
+        .blocks.visszajaro_osszegek;
+    };
+    const HU =
+      "A bolti átvételes rész rendelése nem jött létre, ezért az is elmarad.";
+    assert.equal(
+      said([{ kind: "card_hold", amount: 15700, done: true }], true)?.text,
+      `${HU}\nFeloldottuk a zárolást a bankkártyádon: 15\u00a0700 Ft`,
+    );
+    assert.equal(said([], true)?.text, HU);
+    assert.equal(said([], true)?.html, `<p>${HU}</p>`);
+    assert.match(said([], true, "en")?.text ?? "", /was not created/);
+    // only the shop's `true` says it: an older shop sends nothing
+    for (const other of [undefined, false, "true"])
+      assert.equal(said([], other), null);
+  });
+
   it("the parser keeps a good list, and makes one with a bad part null, never a shorter list and never a refused mail", () => {
     const good = { kind: "card", amount: 5000, done: true };
     assert.deepEqual(safeRefunds([]), []);

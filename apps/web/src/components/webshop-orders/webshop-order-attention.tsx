@@ -24,12 +24,18 @@ import { webshopOrdersApi } from "@/lib/api/webshop-orders";
  */
 const KIND_TEXT: Record<WebshopOrderAttentionItem["kind"], string> = {
   pickup_missing: "hiányzik a bolti (élő állatos) rendelés",
+  closed_pickup_live:
+    "a szállított rendelés sikertelenül lezárult, a bolti átvételes párja viszont él",
   invoice_stock_missing:
     "a számla kész, a készlet könyvelése vagy a bolti elszámolás elmaradt",
   storno_stock_missing: "a sztornó kész, a készlet visszaállítása elmaradt",
   invoice_stock_unplaced:
     "a számla egyes tételei nincsenek meg a rendelésen, a webshop foglalása megmaradt",
 };
+
+/** A kind a newer webshop sends and this OS does not know yet: the row still says what to do. */
+const UNKNOWN_KIND_TEXT =
+  "a webshop figyelmet kér ehhez a rendeléshez, nyisd meg és nézd át";
 
 /** A várakozás emberi alakja: a webshop percben adja. */
 export function waitingText(item: WebshopOrderAttentionItem): string {
@@ -125,8 +131,32 @@ export function WebshopOrderAttention({ token }: { token: string }) {
                 {item.displayId !== null ? `#${item.displayId}` : "Rendelés"}
               </span>
             )}
-            : {KIND_TEXT[item.kind]}, {waitingText(item)}
-            {item.retryStopped ? (
+            : {KIND_TEXT[item.kind] ?? UNKNOWN_KIND_TEXT}, {waitingText(item)}
+            {item.pickupOrder ? (
+              <span data-testid="figyelem-bolti-parja">
+                . A bolti rendelés:{" "}
+                <Link
+                  href={`/webshop/rendelesek/${encodeURIComponent(item.pickupOrder.orderId)}`}
+                  className="font-semibold underline"
+                >
+                  {item.pickupOrder.displayId !== null
+                    ? `#${item.pickupOrder.displayId}`
+                    : "Rendelés"}
+                </Link>
+                {item.cardUnpaid
+                  ? ". A kártyáról nem vontunk le semmit, átadás előtt a pénztárnál kell fizetni."
+                  : ". A lezárás után jött létre: kérdezd meg a vevőt, kéri-e még."}
+              </span>
+            ) : null}
+            {/* the webshop marks the live pair called off too: the sentence is true only where the pickup order is missing */}
+            {item.calledOff && item.kind === "pickup_missing" ? (
+              <span data-testid="figyelem-lezarva">
+                {" "}
+                A szállított rendelés már le van zárva, bolti rendelés nem
+                készül. A rajta maradt pénz (zárolás vagy befizetés) rendezése
+                kézi teendő.
+              </span>
+            ) : item.retryStopped ? (
               <span data-testid="figyelem-leallitva">
                 {" "}
                 Az ismételt próbálkozás leállítva

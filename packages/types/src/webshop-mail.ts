@@ -287,6 +287,11 @@ type WebshopTemplateFacts =
        * nothing about how it goes back. OPTIONAL and tolerant (`facts_version` stays 1).
        */
       readonly refunds?: readonly WebshopRefundPart[] | null;
+      /**
+       * Only with `order-status-closed_unsuccessfully`: the pickup order of this mixed cart was never made and is not coming
+       * (card c550937d). Sent only when true (`facts_version` stays 1).
+       */
+      readonly pickup_dropped?: boolean;
     }
   | {
       readonly template: "order-shipped";
@@ -764,8 +769,10 @@ function usageGuideBlock(
 function refundBlock(
   parts: readonly WebshopRefundPart[] | null | undefined,
   t: WebshopMailText,
+  pickupDropped = false,
 ): MailBlock | null {
-  if (parts?.length === 0) return null;
+  if (parts?.length === 0 && !pickupDropped) return null;
+  const before = pickupDropped ? t.pickupDropped : null;
   const lines = parts
     ? parts.map((p) => ({
         label: `${t.refundPart[p.kind][p.done ? "done" : "pending"]}:`,
@@ -779,13 +786,16 @@ function refundBlock(
       : null;
   return {
     html:
+      (before ? `<p>${escapeHtml(before)}</p>` : "") +
       lines
         .map(
           (l) =>
             `<p>${escapeHtml(l.label)} <strong>${escapeHtml(l.amount)}</strong></p>`,
         )
-        .join("") + (after ? `<p>${escapeHtml(after)}</p>` : ""),
+        .join("") +
+      (after ? `<p>${escapeHtml(after)}</p>` : ""),
     text: [
+      ...(before ? [before] : []),
       ...lines.map((l) => `${l.label} ${l.amount}`),
       ...(after ? [after] : []),
     ].join("\n"),
@@ -841,6 +851,7 @@ export interface WebshopMailText {
   >;
   readonly refundBankNote: string;
   readonly refundUnknown: string;
+  readonly pickupDropped: string;
   readonly dueAtPickupBox: string;
   readonly dueOnDeliveryBox: string;
   readonly dueBox: string;
@@ -941,6 +952,9 @@ const HU_TEXT: WebshopMailText = {
   refundBankNote:
     "Hogy a bankod mikor írja jóvá a számládon, az a banktól függ.",
   refundUnknown: "Ha a rendelésre már fizettél, a pénzedet visszakapod.",
+  // ours, a proposal (Balázs approves): the same words as the shop's own builder
+  pickupDropped:
+    "A bolti átvételes rész rendelése nem jött létre, ezért az is elmarad.",
   dueAtPickupBox: "ÁTVÉTELKOR FIZETENDŐ",
   dueOnDeliveryBox: "ÁTVÉTELKOR FIZETENDŐ",
   dueBox: "FIZETENDŐ",
@@ -1053,6 +1067,8 @@ const EN_TEXT: WebshopMailText = {
     "When your bank credits it to your account depends on your bank.",
   refundUnknown:
     "If you have already paid for the order, you will get your money back.",
+  pickupDropped:
+    "The order for the pickup-only part was not created, so it is dropped too.",
   dueAtPickupBox: "TO PAY AT PICKUP",
   dueOnDeliveryBox: "TO PAY ON DELIVERY",
   dueBox: "TO PAY",
@@ -1396,7 +1412,13 @@ function templateContent(
                   due,
                 ),
           ...(facts.template === "order-status-closed_unsuccessfully"
-            ? { visszajaro_osszegek: refundBlock(facts.refunds, t) }
+            ? {
+                visszajaro_osszegek: refundBlock(
+                  facts.refunds,
+                  t,
+                  facts.pickup_dropped === true,
+                ),
+              }
             : {}),
           rendeles_tetelek: listBlock([
             {
@@ -2419,6 +2441,7 @@ function parseTemplateFacts(
         template,
         order: order(f.order, "facts.order"),
         refunds: safeRefunds(f.refunds),
+        ...(f.pickup_dropped === true ? { pickup_dropped: true } : {}),
       };
     case "order-shipped": {
       const s = obj(f.shipped, "facts.shipped");
