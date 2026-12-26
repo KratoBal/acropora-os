@@ -37,6 +37,7 @@ const product = {
   mirrorState: "ACTIVE",
   catalogAuthority: "UNAS",
   description: null,
+  descriptionLong: null,
   brand: null,
   categories: [],
   variants: [

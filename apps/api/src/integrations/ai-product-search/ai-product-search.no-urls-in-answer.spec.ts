@@ -56,6 +56,7 @@ const row = (overrides: Partial<ProductSearchRow> = {}): ProductSearchRow => ({
   name: "Fauna Marin Balling Light",
   catalogAuthority: "UNAS",
   description: null,
+  descriptionLong: null,
   mirrorState: "ACTIVE",
   missingSince: null,
   lastSyncedAt: new Date("2026-08-27T06:00:00.000Z"),
