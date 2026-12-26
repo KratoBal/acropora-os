@@ -170,6 +170,55 @@ describe("the derived content", () => {
     }
   });
 
+  /*
+    Card 9bd4da02: the pickup order could not be made at placement. WHAT TURNS THIS RED: the shipped letter saying only
+    its own part is held, or nothing of the animal; the later letter naming a new hold; the parser dropping the facts.
+  */
+  for (const [locale, line, hold] of [
+    [
+      "hu",
+      "A bolti átvételes (élő állatos) rész rendelése még készül, arról külön visszaigazolást küldünk.",
+      /a teljes összeget: 45\u00a0890 Ft, ebből a kiszállítandó rész 30\u00a0890 Ft, a bolti átvételes rész 15\u00a0000 Ft\./,
+    ],
+    [
+      "en",
+      "Your in-store pickup (live animal) order is still being created; we will send you a separate confirmation for it.",
+      /full amount: 45\u00a0890 Ft \(30\u00a0890 Ft for the part we ship, 15\u00a0000 Ft for the in-store pickup part\)\./,
+    ],
+  ] as const) {
+    it(`${locale}: the pickup order still to come, with the whole shared hold`, () => {
+      const parsed = parseWebshopMailFacts("order-placed", {
+        orders: [{ ...ORDER, pickup: false }],
+        customer_name: "Nagy Emese",
+        order_created_at: "2026-10-05T10:00:00.000Z",
+        locale,
+        pickup_pending: { held_total: 45890 },
+      });
+      assert.ok(parsed.ok);
+      const content = webshopMailContent(parsed.facts);
+      assert.equal(content.values.vegyes_kosar_mondat, line);
+      assert.match(content.blocks.rendeles_tetelek?.text ?? "", hold);
+    });
+  }
+
+  it("the pickup order's own later confirmation says it is paid from the held amount", () => {
+    const content = webshopMailContent({
+      template: "order-placed",
+      orders: [{ ...ORDER, total: 15000, pickup: true }],
+      customer_name: "Nagy Emese",
+      order_created_at: "2026-10-05T10:00:00.000Z",
+      locale: "hu",
+      pickup_followup: { shared_card: true },
+    });
+    assert.equal(
+      content.values.vegyes_kosar_mondat,
+      "Elkészült a bolti átvételes (élő állatos) rész rendelése is.",
+    );
+    const text = content.blocks.rendeles_tetelek?.text ?? "";
+    assert.match(text, /a korábban zárolt összegből történik/);
+    assert.doesNotMatch(text, /most zároltuk/);
+  });
+
   it("a mixed cart: both orders, the shared sentence, the total", () => {
     const content = webshopMailContent({
       template: "order-placed",
