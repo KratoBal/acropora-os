@@ -176,6 +176,7 @@ export function toProductDetail(
   return {
     ...toProductListItem(product, now),
     description: product.description,
+    descriptionLong: product.descriptionLong,
     webshopSellable: product.webshopSellable,
     stockTracked: product.stockTracked,
     webshopExcluded: product.webshopExcluded,

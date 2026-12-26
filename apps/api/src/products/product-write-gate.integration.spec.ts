@@ -35,6 +35,7 @@ async function makeProduct(
     data: {
       name: `${PREFIX} eredeti név`,
       description: "eredeti leírás",
+      descriptionLong: "eredeti hosszú leírás",
       type: "PHYSICAL",
       origin: "UNAS",
       catalogAuthority: authority,
@@ -126,15 +127,16 @@ describe(
     /**
      * Az első állítás: a tiltás a szerveren áll. A hiba önmagában kevés lenne -
      * egy olyan szolgáltatás, ami hibát dob ÉS közben ír, ugyanezt a hibát
-     * adná -, ezért az adatbázisból is visszaolvassuk mind a három mezőt.
+     * adná -, ezért az adatbázisból is visszaolvassuk mindegyik mezőt.
      */
-    it("refuses all three fields on a webshop-owned product, and writes nothing", async () => {
+    it("refuses every field on a webshop-owned product, and writes nothing", async () => {
       const product = await makeProduct("UNAS", firstCategoryId);
 
       await assert.rejects(
         service.updateProduct(product.id, {
           name: `${PREFIX} tiltott név`,
           description: "tiltott leírás",
+          descriptionLong: "tiltott hosszú leírás",
           primaryCategoryId: secondCategoryId,
         }),
         (error: unknown) =>
@@ -144,10 +146,16 @@ describe(
 
       const after = await prisma.product.findUniqueOrThrow({
         where: { id: product.id },
-        select: { name: true, description: true, categoryId: true },
+        select: {
+          name: true,
+          description: true,
+          descriptionLong: true,
+          categoryId: true,
+        },
       });
       assert.equal(after.name, `${PREFIX} eredeti név`);
       assert.equal(after.description, "eredeti leírás");
+      assert.equal(after.descriptionLong, "eredeti hosszú leírás");
       assert.equal(after.categoryId, firstCategoryId);
 
       const links = await prisma.productCategory.findMany({
@@ -163,21 +171,28 @@ describe(
      * A másik fele, és e nélkül a teszt egy olyan szolgáltatással is átmenne,
      * ami MINDENKINEK mindent tilt.
      */
-    it("writes all three fields on a product we own", async () => {
+    it("writes every field on a product we own", async () => {
       const product = await makeProduct("ACROPORA", firstCategoryId);
 
       await service.updateProduct(product.id, {
         name: `${PREFIX} új név`,
         description: "új leírás",
+        descriptionLong: "új hosszú leírás",
         primaryCategoryId: secondCategoryId,
       });
 
       const after = await prisma.product.findUniqueOrThrow({
         where: { id: product.id },
-        select: { name: true, description: true, categoryId: true },
+        select: {
+          name: true,
+          description: true,
+          descriptionLong: true,
+          categoryId: true,
+        },
       });
       assert.equal(after.name, `${PREFIX} új név`);
       assert.equal(after.description, "új leírás");
+      assert.equal(after.descriptionLong, "új hosszú leírás");
       assert.equal(after.categoryId, secondCategoryId);
     });
 

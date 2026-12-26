@@ -32,6 +32,7 @@ export interface ProductSearchRow {
   /** A forrásválasztás két bemenete - lásd `chooseDescription`. */
   catalogAuthority: string | null;
   description: string | null;
+  descriptionLong: string | null;
   mirrorState: string | null;
   missingSince: Date | null;
   lastSyncedAt: Date | null;
@@ -140,6 +141,7 @@ export class AiProductSearchRepository extends Repository {
        */
       catalogAuthority: true,
       description: true,
+      descriptionLong: true,
       mirrorState: true,
       missingSince: true,
       lastSyncedAt: true,

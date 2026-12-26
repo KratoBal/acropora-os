@@ -1,3 +1,5 @@
+import { buildProductDescription } from "@acropora/rich-text";
+
 import {
   plainText,
   AI_PRODUCT_SEARCH_TEXT_VERSION,
@@ -6,22 +8,28 @@ import {
 /**
  * WHICH DESCRIPTION COUNTS, AND WHO SAYS SO.
  *
- * A product can carry two descriptions: our own, on `Product.description`, and
- * the mirrored one in the UNAS snapshot. The rule is ownership, not recency:
+ * A product can carry two sets of descriptions: our own, on the product
+ * (`description`, the short one, and `descriptionLong`), and the mirrored ones
+ * in the UNAS snapshot. The rule is ownership and nothing else:
  *
- *     catalogAuthority = ACROPORA and our description is not empty -> "acropora"
- *     otherwise                                                    -> "unas"
+ *     catalogAuthority = ACROPORA -> "acropora"
+ *     otherwise                   -> "unas"
+ *
+ * THE FROZEN MIRROR NEVER COMES BACK FOR A PRODUCT WE OWN, not even when our
+ * text is empty (acrobot 82944, 2026-12-26). Until then an empty short text of
+ * ours brought the old shop's texts back, so a text somebody deleted here would
+ * have gone on speaking to the customer.
  *
  * The answer SAYS which one it used. Without that a stored judgement about an
  * answer cannot be read back - "the description was wrong" means one thing if
- * it came from the shop and another if somebody edited it here - and a local
- * edit would have no visible effect at all.
+ * it came from the shop and another if somebody edited it here.
  */
 export type AiDescriptionSource = "acropora" | "unas";
 
 export interface DescribableProduct {
   catalogAuthority: string | null;
   description: string | null;
+  descriptionLong: string | null;
   unasSnapshot: {
     descriptionShort: string | null;
     descriptionLong: string | null;
@@ -34,20 +42,32 @@ export interface ChosenDescription {
   long: string | null;
 }
 
+/**
+ * Our two texts as the shop's page shows them: joined by the projection's own
+ * rule (`buildProductDescription`), so what the other text repeats is said once.
+ * Each stays in its own band, because the index weighs the short one higher; a
+ * text the other holds whole is null.
+ */
+function ownTexts(
+  short: string | null,
+  long: string | null,
+): { short: string | null; long: string | null } {
+  const page = buildProductDescription(short, long).description;
+  if (page === short || page === null)
+    return { short: plainText(page), long: null };
+  // what stands before the long text is the short one without the paragraphs the long one repeats
+  const before = long !== null ? page.slice(0, page.length - long.length) : "";
+  return { short: plainText(before), long: plainText(long) };
+}
+
 export function chooseDescription(
   product: DescribableProduct,
 ): ChosenDescription {
-  const own = product.description?.trim();
-
-  if (product.catalogAuthority === "ACROPORA" && own) {
-    /**
-     * Our own description is one text, not two. It goes into the SHORT slot
-     * because that is the one every surface reads first, and leaving the long
-     * one empty is a truthful answer to "is there a long description" - a copy
-     * would claim two independent texts where one exists.
-     */
-    return { source: "acropora", short: plainText(own), long: null };
-  }
+  if (product.catalogAuthority === "ACROPORA")
+    return {
+      source: "acropora",
+      ...ownTexts(product.description, product.descriptionLong),
+    };
 
   return {
     source: "unas",
@@ -158,7 +178,7 @@ export function chooseParameters(
  * visible rather than guessed at: rows carrying the old number have not been
  * rebuilt yet. Change this when the bands below change, and not otherwise.
  */
-export const AI_PRODUCT_SEARCH_DOCUMENT_VERSION = 3;
+export const AI_PRODUCT_SEARCH_DOCUMENT_VERSION = 4;
 
 export interface DocumentSourceProduct extends DescribableProduct {
   id: string;

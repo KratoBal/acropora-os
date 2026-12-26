@@ -149,10 +149,10 @@ felhalmozódás, amivel a szerkesztő felületnek kezdenie kell valamit.
 
 ### A helyi mezőszerkesztő
 
-Egy átvett termék neve, leírása és kategóriája **védett a felülírástól**, és a
-`PATCH /products/:id` végponton **szerkeszthető is**. A termékoldalon egyetlen
-űrlap kezeli mind a hármat (`ProductBasicsEditor`), és három feltétel kell
-hozzá:
+Egy átvett termék neve, rövid és hosszú leírása és kategóriája **védett a
+felülírástól**, és a `PATCH /products/:id` végponton **szerkeszthető is**. A
+termékoldalon egyetlen űrlap kezeli őket (`ProductBasicsEditor`), és három
+feltétel kell hozzá:
 
 - a termék törzsadat-gazdája `ACROPORA` (ezért a szerkesztő UNAS-gazdájú
   terméken meg sem jelenik);
