@@ -127,7 +127,18 @@ export function ProductBasicsEditor({
        * abból a tranzakcióból származik, ami írt. Amit itt látunk, az az, amit
        * a szerver bárki másnak is kiadna.
        */
-      onSaved(await productApi.detail(token, product.id));
+      const fresh = await productApi.detail(token, product.id);
+      /*
+        THE EDITORS TOO: a picture the save dropped would otherwise stay in the
+        editor after "Mentve". What was typed while the save ran is kept.
+      */
+      setDescription((now) =>
+        now === description ? (fresh.description ?? "") : now,
+      );
+      setDescriptionLong((now) =>
+        now === descriptionLong ? (fresh.descriptionLong ?? "") : now,
+      );
+      onSaved(fresh);
       setNotice(
         "A név, a két leírás, a kategória és a vásárolhatóság a szerverről visszaolvasva látszik.",
       );

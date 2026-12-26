@@ -391,7 +391,7 @@ export function ProductDescriptionEditor({
           onChange={onLongChange}
         />
       </div>
-      <div className="xl:sticky xl:top-4 xl:self-start">
+      <div className="xl:sticky xl:top-16 xl:max-h-[calc(100vh-5rem)] xl:self-start xl:overflow-y-auto">
         <ProductPagePreview
           name={product.name}
           priceLabel={arCimke(product)}

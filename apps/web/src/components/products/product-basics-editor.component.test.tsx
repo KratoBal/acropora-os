@@ -301,7 +301,10 @@ describe("ProductBasicsEditor", () => {
   */
   it("sends only the text that was edited, and null for a cleared one", async () => {
     api.update.mockResolvedValue(product());
-    api.detail.mockResolvedValue(product());
+    // the server gives back what the first save stored
+    api.detail
+      .mockResolvedValueOnce(product({ descriptionLong: "<p>Új hosszú</p>" }))
+      .mockResolvedValue(product());
     render(
       <ProductBasicsEditor
         token="token-1"
@@ -330,6 +333,35 @@ describe("ProductBasicsEditor", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Mentés" }));
     await waitFor(() => expect(api.update).toHaveBeenCalledTimes(3));
     expect(api.update.mock.calls[2]?.[2]).not.toHaveProperty("descriptionLong");
+  });
+
+  /*
+    WHAT THE SAVE DROPPED LEAVES THE EDITOR TOO. What turns this red: the old
+    picture still standing in the editor after "Mentve", though the server no
+    longer has it.
+  */
+  it("shows the stored text in the editor after a save", async () => {
+    api.update.mockResolvedValue(product());
+    api.detail.mockResolvedValue(
+      product({ descriptionLong: "<p>Tárolt szöveg</p>" }),
+    );
+    render(
+      <ProductBasicsEditor
+        token="token-1"
+        product={product()}
+        canManage
+        onSaved={() => {}}
+      />,
+    );
+    await type(
+      "Hosszú leírás",
+      '<p>Tárolt szöveg</p><p><img src="https://cdn.unas.hu/regi.jpg"></p>',
+    );
+    const editor = screen.getByLabelText("Hosszú leírás");
+    expect(editor.querySelector("img[src]")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(editor.querySelector("img[src]")).toBeNull());
+    expect(editor).toHaveTextContent("Tárolt szöveg");
   });
 
   /*
