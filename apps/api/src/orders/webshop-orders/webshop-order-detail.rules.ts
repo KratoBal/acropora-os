@@ -550,6 +550,20 @@ export function unfinishedSplitOf(
 }
 
 /**
+ * AZ ÁTUTALÁST NEM KÉRI KÉTSZER (kártya 33b57a00). A sikertelen lezárás nyomán rögzített összeg minden fizetését tartalmazza, az
+ * átutalást is; azt viszont a „Visszautalandó” blokk kéri és rögzíti, és a rögzítés a webshop fizetésén nem látszik. A nyitott kézi
+ * jelzés ezért az átutalás összegével kevesebb, és ha nem marad semmi, eltűnik. A már rendezett sor történet, változatlan.
+ */
+export function manualRefundBesideTransfer(
+  manual: WebshopOrderDetail["manualRefund"],
+  transfer: WebshopOrderDetail["transferRefund"],
+): WebshopOrderDetail["manualRefund"] {
+  if (!manual || manual.settled || !transfer?.available) return manual;
+  const amount = manual.amount - transfer.amount;
+  return amount > 0 ? { ...manual, amount } : null;
+}
+
+/**
  * A KÉZI KÁRTYA-VISSZATÉRÍTÉS JELZÉSE (kártya 527ba41e). A webshop a sikertelen lezáráskor, ha a rendelést nem tudja lemondani (feladott
  * csomag: nyitott fulfillment), a pontot és az ajándékkártyát közvetlenül adja vissza, és a rendelés metaadatán nyomot hagy
  * (`unsuccessful_close_credits_given_back`: `credit_lines`, `captured_unrefunded`, `at`). A kártyán rögzített összeget ilyenkor senki nem

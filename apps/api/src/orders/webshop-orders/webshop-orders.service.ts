@@ -21,6 +21,7 @@ import {
 } from "@nestjs/common";
 import { parcelInputOf } from "./webshop-order-parcel.rules.js";
 import {
+  manualRefundBesideTransfer,
   shippingOf,
   splitIdsOf,
   unfinishedSplitOf,
@@ -478,9 +479,17 @@ export class WebshopOrdersService {
       [invoices.get(id), finalInvoices.get(id)],
       cancelled,
     );
-    const transferRefund = await this.transferRefundOf(client, order);
+    const transferRefund = await this.transferRefundOf(
+      client,
+      order,
+      detail.status.code,
+    );
     return {
       ...detail,
+      manualRefund: manualRefundBesideTransfer(
+        detail.manualRefund,
+        transferRefund,
+      ),
       ...(transferRefund && { transferRefund }),
       // the record is a history row too: it is not a status change, so the business history does not carry it
       ...(transferRefund?.available &&
@@ -584,12 +593,14 @@ export class WebshopOrdersService {
   }
 
   /**
-   * „Visszautaltuk” (card 30372fb9): the shop's own numbers, asked only for a canceled order whose bank transfer came in.
+   * „Visszautaltuk” (card 30372fb9): the shop's own numbers, asked only for a called-off order whose bank transfer came in:
+   * canceled, or closed as unsuccessful, which the shop cannot cancel once the parcel has left (card 33b57a00).
    * A shop without the route is said so; a shop that cannot be asked leaves the block out and the page stands.
    */
   private async transferRefundOf(
     client: MedusaAdminClient,
     order: MedusaOrderDetailRow,
+    statusCode: string | null,
   ): Promise<WebshopOrderDetail["transferRefund"]> {
     const transferCameIn = order.payment_collections?.some(
       (collection) =>
@@ -598,8 +609,10 @@ export class WebshopOrdersService {
           (payment) => payment.provider_id === BANK_TRANSFER_PROVIDER_ID,
         ),
     );
-    // the shop's cancel, not the page's „Lemondva”: an unsuccessful close of an unshipped order cancels it too
-    if (!transferCameIn || order.status !== "canceled") return null;
+    // the shop's own cancel, or the unsuccessful close that could not cancel
+    const calledOff =
+      order.status === "canceled" || statusCode === "closed_unsuccessfully";
+    if (!transferCameIn || !calledOff) return null;
     try {
       const state = await client.transferRefundState(order.id);
       if (!state) return { available: false };
