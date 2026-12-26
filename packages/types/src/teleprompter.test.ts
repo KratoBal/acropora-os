@@ -43,6 +43,40 @@ const wordAt = (text: string) =>
   script.words.findIndex((w) => w.norm === normalizePrompterWord(text));
 
 describe("parsePrompterScript", () => {
+  it("reads headings as the pattern did, and answers a long line of = at once", () => {
+    const was = /^={2,}\s*(.+?)\s*={2,}$/;
+    for (const line of [
+      "=== NYITÁS ===",
+      "== a = b ==",
+      "==x==",
+      "=x==",
+      "==x=",
+      "====",
+      "=====",
+      "======",
+      "===a==",
+      "== ==x",
+      "===",
+      "a ==",
+      "== Cím",
+      "=== ÉGŐ  fény ===",
+    ]) {
+      const parsed = parsePrompterScript(line).lines[0]!;
+      assert.equal(
+        parsed.kind === "heading" ? parsed.text : null,
+        was.exec(line)?.[1] ?? null,
+        line,
+      );
+    }
+    const started = performance.now();
+    parsePrompterScript(`${"=".repeat(100_000)}x`);
+    parsePrompterScript(`==${" ".repeat(100_000)}x`);
+    assert.ok(
+      performance.now() - started < 1000,
+      `${Math.round(performance.now() - started)} ms`,
+    );
+  });
+
   it("tells the preamble, the headings, the pauses and the notes from the text", () => {
     assert.deepEqual(
       script.lines.map((l) => l.kind),
