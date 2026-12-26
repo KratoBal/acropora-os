@@ -178,12 +178,12 @@ describe("the derived content", () => {
     [
       "hu",
       "A bolti átvételes (élő állatos) rész rendelése még készül, arról külön visszaigazolást küldünk.",
-      /a teljes összeget: 45\u00a0890 Ft, ebből a kiszállítandó rész 30\u00a0890 Ft, a bolti átvételes rész 15\u00a0000 Ft\./,
+      /a teljes összeget: 45\u00a0890 Ft, ebből a kiszállítandó rész 29\u00a0890 Ft, a bolti átvételes rész 16\u00a0000 Ft\./,
     ],
     [
       "en",
       "Your in-store pickup (live animal) order is still being created; we will send you a separate confirmation for it.",
-      /full amount: 45\u00a0890 Ft \(30\u00a0890 Ft for the part we ship, 15\u00a0000 Ft for the in-store pickup part\)\./,
+      /full amount: 45\u00a0890 Ft \(29\u00a0890 Ft for the part we ship, 16\u00a0000 Ft for the in-store pickup part\)\./,
     ],
   ] as const) {
     it(`${locale}: the pickup order still to come, with the whole shared hold`, () => {
@@ -192,7 +192,8 @@ describe("the derived content", () => {
         customer_name: "Nagy Emese",
         order_created_at: "2026-10-05T10:00:00.000Z",
         locale,
-        pickup_pending: { held_total: 45890 },
+        // the payment's shipped part, not the order's (edited) total of 30 890
+        pickup_pending: { held_total: 45890, shipped_part: 29890 },
       });
       assert.ok(parsed.ok);
       const content = webshopMailContent(parsed.facts);
@@ -200,6 +201,23 @@ describe("the derived content", () => {
       assert.match(content.blocks.rendeles_tetelek?.text ?? "", hold);
     });
   }
+
+  it("without the amounts the card sentence names none, not the shipped order's total as the hold", () => {
+    const content = webshopMailContent({
+      template: "order-placed",
+      orders: [{ ...ORDER, pickup: false }],
+      customer_name: "Nagy Emese",
+      order_created_at: "2026-10-05T10:00:00.000Z",
+      locale: "hu",
+      pickup_pending: { held_total: null, shipped_part: null },
+    });
+    const text = content.blocks.rendeles_tetelek?.text ?? "";
+    assert.match(
+      text,
+      /most zároltuk a teljes összeget\. Ez még nem terhelés\./,
+    );
+    assert.doesNotMatch(text, /zároltuk[^.]*Ft/);
+  });
 
   it("the pickup order's own later confirmation says it is paid from the held amount", () => {
     const content = webshopMailContent({

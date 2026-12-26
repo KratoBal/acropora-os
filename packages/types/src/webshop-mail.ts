@@ -279,10 +279,14 @@ type WebshopTemplateFacts =
       readonly buyer_company?: WebshopBuyerCompany | null;
       /**
        * A mixed cart whose pickup (live animal) order could not be made at placement (commerce, card 9bd4da02): the
-       * shipped order's confirmation says so, with the whole shared card hold when the card was shared. OPTIONAL and
-       * tolerant: absent or malformed means the usual mail.
+       * shipped order's confirmation says so, with the whole shared card hold and the shipped part of it (both from the
+       * payment, not the order's total) when the card was shared; without amounts if the shop could not read them.
+       * OPTIONAL and tolerant: absent or malformed means the usual mail.
        */
-      readonly pickup_pending?: { readonly held_total: number | null } | null;
+      readonly pickup_pending?: {
+        readonly held_total: number | null;
+        readonly shipped_part: number | null;
+      } | null;
       /** The same pickup order's own, later confirmation: paid from the amount already held when the card was shared. */
       readonly pickup_followup?: { readonly shared_card: boolean } | null;
     }
@@ -867,6 +871,8 @@ export interface WebshopMailText {
     shipped: string,
     pickup: string,
   ) => string;
+  /** The same, when the shop could not say the amounts. */
+  readonly pickupPendingHoldUnknown: string;
   readonly pickupFollowupLine: string;
   readonly pickupFollowupPayment: string;
   readonly dueAtPickupBox: string;
@@ -976,6 +982,8 @@ const HU_TEXT: WebshopMailText = {
     "A bolti átvételes (élő állatos) rész rendelése még készül, arról külön visszaigazolást küldünk.",
   pickupPendingHold: (total, shipped, pickup) =>
     `A kártyádon most zároltuk a teljes összeget: ${total}, ebből a kiszállítandó rész ${shipped}, a bolti átvételes rész ${pickup}. Ez még nem terhelés. A tényleges összeget a rendelés összekészítése után vonjuk le; ha valami nincs készleten, csak a ténylegesen szállított termékek árát terheljük, a különbözet pedig felszabadul a kártyádon.`,
+  pickupPendingHoldUnknown:
+    "A kártyádon most zároltuk a teljes összeget. Ez még nem terhelés. A tényleges összeget a rendelés összekészítése után vonjuk le; ha valami nincs készleten, csak a ténylegesen szállított termékek árát terheljük, a különbözet pedig felszabadul a kártyádon.",
   pickupFollowupLine:
     "Elkészült a bolti átvételes (élő állatos) rész rendelése is.",
   pickupFollowupPayment:
@@ -1098,6 +1106,8 @@ const EN_TEXT: WebshopMailText = {
     "Your in-store pickup (live animal) order is still being created; we will send you a separate confirmation for it.",
   pickupPendingHold: (total, shipped, pickup) =>
     `We have placed a hold on your card for the full amount: ${total} (${shipped} for the part we ship, ${pickup} for the in-store pickup part). This is not a charge yet. We charge the actual amount after your order has been made up; if something is out of stock, we charge only the products we actually ship, and the difference is released on your card.`,
+  pickupPendingHoldUnknown:
+    "We have placed a hold on your card for the full amount. This is not a charge yet. We charge the actual amount after your order has been made up; if something is out of stock, we charge only the products we actually ship, and the difference is released on your card.",
   pickupFollowupLine:
     "Your in-store pickup (live animal) order has been created too.",
   pickupFollowupPayment:
@@ -1368,15 +1378,9 @@ function templateContent(
             ? null
             : o.payment === "ONLINE_CARD" && followup?.shared_card
               ? t.pickupFollowupPayment
-              : o.payment === "ONLINE_CARD" &&
-                  pending?.held_total != null &&
-                  pending.held_total > heldTotal
-                ? // the card holds more than the orders this mail names: the pickup part is in it
-                  t.pickupPendingHold(
-                    mailForint(pending.held_total),
-                    mailForint(heldTotal),
-                    mailForint(pending.held_total - heldTotal),
-                  )
+              : o.payment === "ONLINE_CARD" && pending
+                ? // the card holds more than this mail names: the pickup part is in it
+                  pendingHoldSentence(pending, t)
                 : paymentSentence(o.payment, t, heldTotal),
       }));
       const items = listBlock(sections, false);
@@ -2358,15 +2362,32 @@ export function safeLegalUrls(v: unknown): WebshopLegalUrls | null {
  * courtesy, never a reason to refuse the confirmation.
  */
 /** `pickup_pending`, tolerant: anything but an object means no pickup part to come; a bad amount, no amount. */
-function safePickupPending(v: unknown): { held_total: number | null } | null {
+function safePickupPending(
+  v: unknown,
+): { held_total: number | null; shipped_part: number | null } | null {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
-  const total = (v as Record<string, unknown>).held_total;
+  const amount = (n: unknown) =>
+    typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null;
+  const { held_total, shipped_part } = v as Record<string, unknown>;
   return {
-    held_total:
-      typeof total === "number" && Number.isFinite(total) && total > 0
-        ? total
-        : null,
+    held_total: amount(held_total),
+    shipped_part: amount(shipped_part),
   };
+}
+
+/** The shared hold of a mail whose pickup order is still to come: both parts, or no amount at all. */
+function pendingHoldSentence(
+  pending: { held_total: number | null; shipped_part: number | null },
+  t: WebshopMailText,
+): string {
+  const { held_total: total, shipped_part: shipped } = pending;
+  return total !== null && shipped !== null && total > shipped
+    ? t.pickupPendingHold(
+        mailForint(total),
+        mailForint(shipped),
+        mailForint(total - shipped),
+      )
+    : t.pickupPendingHoldUnknown;
 }
 
 /** `pickup_followup`, tolerant: anything but an object means an ordinary confirmation. */
