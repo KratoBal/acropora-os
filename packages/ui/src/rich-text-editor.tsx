@@ -752,7 +752,10 @@ function bovitmenyek(
         linkOnPaste: false,
         HTMLAttributes: { target: null, rel: null },
         isAllowedUri: (href) =>
-          isAllowedRichHref(href, { hrefPlaceholders: linkValtozok }),
+          isAllowedRichHref(href, {
+            hrefPlaceholders: linkValtozok,
+            profile: profil,
+          }),
       },
     }),
     ...(variables.length
@@ -872,7 +875,9 @@ function LinkSzerkeszto(props: {
         <p className="w-full text-xs text-rose-600">
           {props.profile === "short"
             ? "Csak bolti útvonal (/store), http(s) vagy mailto lehet a cél."
-            : "Csak http(s), mailto vagy link-változó lehet a cél."}
+            : props.profile === "full"
+              ? "Csak bolti útvonal (/hu/termek/…), http(s) vagy mailto lehet a cél."
+              : "Csak http(s), mailto vagy link-változó lehet a cél."}
         </p>
       ) : null}
     </div>
@@ -956,6 +961,7 @@ function ctaBekezdes(editor: Editor): { felirat: string; cel: string } | null {
 function CtaPanel(props: {
   editor: Editor;
   linkValtozok: readonly RichTextVariable[];
+  profile: RichTextProfile;
   onClose: () => void;
 }) {
   const { editor, linkValtozok, onClose } = props;
@@ -968,6 +974,7 @@ function CtaPanel(props: {
     felirat.trim() !== "" &&
     isAllowedRichHref(cel, {
       hrefPlaceholders: linkValtozok.map((v) => v.name),
+      profile: props.profile,
     });
   const alkalmaz = () => {
     if (!ervenyes) return;
@@ -1579,6 +1586,7 @@ export function RichTextEditor({
         <CtaPanel
           editor={editor}
           linkValtozok={linkValtozok}
+          profile={teljes ? "full" : "email"}
           onClose={() => setPanel(null)}
         />
       ) : null}

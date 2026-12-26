@@ -126,8 +126,8 @@ function engedettHref(
   const cim = ertek.trim();
   const helyorzo = HELYORZO_HREF.exec(cim);
   if (helyorzo) return helyorzok.has(helyorzo[1] as string) ? cim : null;
-  // a rovid profilban a bolt sajat utvonala is cel lehet (`/store`)
-  if (profil === "short" && RICH_TEXT_SHOP_PATH.test(cim)) return cim;
+  // a weboldalra meno profilokban a bolt sajat utvonala is cel lehet (`/hu/termek/x`)
+  if (profil !== "email" && RICH_TEXT_SHOP_PATH.test(cim)) return cim;
   /*
     A SEMAT A VEZERLOKARAKTEREK ELTAVOLITASA UTAN NEZZUK. A bongeszo a
     `java\tscript:` alakot `javascript:`-kent olvassa; ha itt a nyers szovegen
