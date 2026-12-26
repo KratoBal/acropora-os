@@ -366,6 +366,70 @@ beforeEach(() => {
 });
 
 describe("WebshopOrderDetailPage", () => {
+  // card c550937d: what the close would end with the shipped order, said before it is confirmed
+  it.each([
+    [
+      "the hold released",
+      { cardHeld: true, closeCancels: true },
+      /zárolás is feloldódik/,
+    ],
+    [
+      "the hold staying",
+      { cardHeld: true, closeCancels: false },
+      /zárolás viszont megmarad/,
+    ],
+    [
+      "no card",
+      { cardHeld: false, closeCancels: true },
+      /bolti rendelés nem lesz\.$/,
+    ],
+  ])(
+    "warns before the unsuccessful close while the pickup order is missing: %s",
+    async (_name, pickupMissing, words) => {
+      api.detail.mockResolvedValue({
+        ...detail,
+        pickupMissing,
+        nextStatuses: [
+          { status: "stocking", label: "Készletezés alatt" },
+          {
+            status: "closed_unsuccessfully",
+            label: "Sikertelenül lezárt rendelés",
+          },
+        ],
+      });
+      render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Státusz módosítása" }),
+      );
+      const dialog = screen.getByRole("dialog", { name: "Státusz módosítása" });
+      expect(within(dialog).queryByTestId("lezaras-bolti-hianyzik")).toBeNull();
+      fireEvent.change(within(dialog).getByLabelText("Következő státusz"), {
+        target: { value: "closed_unsuccessfully" },
+      });
+      expect(
+        within(dialog).getByTestId("lezaras-bolti-hianyzik").textContent,
+      ).toMatch(words);
+    },
+  );
+
+  it("says nothing before the close when the webshop names no missing pickup order", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      nextStatuses: [
+        {
+          status: "closed_unsuccessfully",
+          label: "Sikertelenül lezárt rendelés",
+        },
+      ],
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Státusz módosítása" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Státusz módosítása" });
+    expect(within(dialog).queryByTestId("lezaras-bolti-hianyzik")).toBeNull();
+  });
+
   // card 24a40d20: what the invoice does not take from stock is said on the invoice card
   it("lists the stock warnings on the invoice card, and none without them", async () => {
     api.detail.mockResolvedValue({

@@ -277,6 +277,18 @@ type WebshopTemplateFacts =
        * that is not a company name (text) means no sentence, never a refused mail (`facts_version` stays 1).
        */
       readonly buyer_company?: WebshopBuyerCompany | null;
+      /**
+       * A mixed cart whose pickup (live animal) order could not be made at placement (commerce, card 9bd4da02): the
+       * shipped order's confirmation says so, with the whole shared card hold and the shipped part of it (both from the
+       * payment, not the order's total) when the card was shared; without amounts if the shop could not read them.
+       * OPTIONAL and tolerant: absent or malformed means the usual mail.
+       */
+      readonly pickup_pending?: {
+        readonly held_total: number | null;
+        readonly shipped_part: number | null;
+      } | null;
+      /** The same pickup order's own, later confirmation: paid from the amount already held when the card was shared. */
+      readonly pickup_followup?: { readonly shared_card: boolean } | null;
     }
   | {
       readonly template: (typeof WEBSHOP_STATUS_TEMPLATES)[number];
@@ -287,6 +299,11 @@ type WebshopTemplateFacts =
        * nothing about how it goes back. OPTIONAL and tolerant (`facts_version` stays 1).
        */
       readonly refunds?: readonly WebshopRefundPart[] | null;
+      /**
+       * Only with `order-status-closed_unsuccessfully`: the pickup order of this mixed cart was never made and is not coming
+       * (card c550937d). Sent only when true (`facts_version` stays 1).
+       */
+      readonly pickup_dropped?: boolean;
     }
   | {
       readonly template: "order-shipped";
@@ -764,8 +781,10 @@ function usageGuideBlock(
 function refundBlock(
   parts: readonly WebshopRefundPart[] | null | undefined,
   t: WebshopMailText,
+  pickupDropped = false,
 ): MailBlock | null {
-  if (parts?.length === 0) return null;
+  if (parts?.length === 0 && !pickupDropped) return null;
+  const before = pickupDropped ? t.pickupDropped : null;
   const lines = parts
     ? parts.map((p) => ({
         label: `${t.refundPart[p.kind][p.done ? "done" : "pending"]}:`,
@@ -779,13 +798,16 @@ function refundBlock(
       : null;
   return {
     html:
+      (before ? `<p>${escapeHtml(before)}</p>` : "") +
       lines
         .map(
           (l) =>
             `<p>${escapeHtml(l.label)} <strong>${escapeHtml(l.amount)}</strong></p>`,
         )
-        .join("") + (after ? `<p>${escapeHtml(after)}</p>` : ""),
+        .join("") +
+      (after ? `<p>${escapeHtml(after)}</p>` : ""),
     text: [
+      ...(before ? [before] : []),
       ...lines.map((l) => `${l.label} ${l.amount}`),
       ...(after ? [after] : []),
     ].join("\n"),
@@ -841,6 +863,18 @@ export interface WebshopMailText {
   >;
   readonly refundBankNote: string;
   readonly refundUnknown: string;
+  readonly pickupDropped: string;
+  /** The confirmation when the pickup order is still to be made, and its own later confirmation (card 9bd4da02). */
+  readonly pickupPendingLine: string;
+  readonly pickupPendingHold: (
+    total: string,
+    shipped: string,
+    pickup: string,
+  ) => string;
+  /** The same, when the shop could not say the amounts. */
+  readonly pickupPendingHoldUnknown: string;
+  readonly pickupFollowupLine: string;
+  readonly pickupFollowupPayment: string;
   readonly dueAtPickupBox: string;
   readonly dueOnDeliveryBox: string;
   readonly dueBox: string;
@@ -941,6 +975,19 @@ const HU_TEXT: WebshopMailText = {
   refundBankNote:
     "Hogy a bankod mikor írja jóvá a számládon, az a banktól függ.",
   refundUnknown: "Ha a rendelésre már fizettél, a pénzedet visszakapod.",
+  // ours, a proposal (Balázs approves): the same words as the shop's own builder
+  pickupDropped:
+    "A bolti átvételes rész rendelése nem jött létre, ezért az is elmarad.",
+  pickupPendingLine:
+    "A bolti átvételes (élő állatos) rész rendelése még készül, arról külön visszaigazolást küldünk.",
+  pickupPendingHold: (total, shipped, pickup) =>
+    `A kártyádon most zároltuk a teljes összeget: ${total}, ebből a kiszállítandó rész ${shipped}, a bolti átvételes rész ${pickup}. Ez még nem terhelés. A tényleges összeget a rendelés összekészítése után vonjuk le; ha valami nincs készleten, csak a ténylegesen szállított termékek árát terheljük, a különbözet pedig felszabadul a kártyádon.`,
+  pickupPendingHoldUnknown:
+    "A kártyádon most zároltuk a teljes összeget. Ez még nem terhelés. A tényleges összeget a rendelés összekészítése után vonjuk le; ha valami nincs készleten, csak a ténylegesen szállított termékek árát terheljük, a különbözet pedig felszabadul a kártyádon.",
+  pickupFollowupLine:
+    "Elkészült a bolti átvételes (élő állatos) rész rendelése is.",
+  pickupFollowupPayment:
+    "A fizetése a korábban zárolt összegből történik, új zárolás nincs.",
   dueAtPickupBox: "ÁTVÉTELKOR FIZETENDŐ",
   dueOnDeliveryBox: "ÁTVÉTELKOR FIZETENDŐ",
   dueBox: "FIZETENDŐ",
@@ -1053,6 +1100,18 @@ const EN_TEXT: WebshopMailText = {
     "When your bank credits it to your account depends on your bank.",
   refundUnknown:
     "If you have already paid for the order, you will get your money back.",
+  pickupDropped:
+    "The order for the pickup-only part was not created, so it is dropped too.",
+  pickupPendingLine:
+    "Your in-store pickup (live animal) order is still being created; we will send you a separate confirmation for it.",
+  pickupPendingHold: (total, shipped, pickup) =>
+    `We have placed a hold on your card for the full amount: ${total} (${shipped} for the part we ship, ${pickup} for the in-store pickup part). This is not a charge yet. We charge the actual amount after your order has been made up; if something is out of stock, we charge only the products we actually ship, and the difference is released on your card.`,
+  pickupPendingHoldUnknown:
+    "We have placed a hold on your card for the full amount. This is not a charge yet. We charge the actual amount after your order has been made up; if something is out of stock, we charge only the products we actually ship, and the difference is released on your card.",
+  pickupFollowupLine:
+    "Your in-store pickup (live animal) order has been created too.",
+  pickupFollowupPayment:
+    "It is paid from the amount already held on your card; there is no new hold.",
   dueAtPickupBox: "TO PAY AT PICKUP",
   dueOnDeliveryBox: "TO PAY ON DELIVERY",
   dueBox: "TO PAY",
@@ -1287,14 +1346,21 @@ function templateContent(
       if (!first)
         throw new Error("An order confirmation needs at least one order");
       const mixed = orders.length > 1;
-      const mixedLine = mixed
-        ? [
-            t.mixedOrders,
-            ...(orders.every((o) => o.payment === "ONLINE_CARD")
-              ? [t.mixedOneCardPayment]
-              : []),
-          ].join(" ")
-        : "";
+      const pending = facts.pickup_pending ?? null;
+      const followup = facts.pickup_followup ?? null;
+      // the pickup order still to come, or confirmed on its own later, takes the place of the mixed cart's sentence
+      const mixedLine = followup
+        ? t.pickupFollowupLine
+        : pending
+          ? t.pickupPendingLine
+          : mixed
+            ? [
+                t.mixedOrders,
+                ...(orders.every((o) => o.payment === "ONLINE_CARD")
+                  ? [t.mixedOneCardPayment]
+                  : []),
+              ].join(" ")
+            : "";
       // ONE card hold covers every card order of the mail (a mixed cart has one card payment): its sentence stands under the FIRST card order only
       const heldTotal = orders
         .filter((o) => o.payment === "ONLINE_CARD")
@@ -1310,7 +1376,12 @@ function templateContent(
         after:
           o.payment === "ONLINE_CARD" && index !== firstCard
             ? null
-            : paymentSentence(o.payment, t, heldTotal),
+            : o.payment === "ONLINE_CARD" && followup?.shared_card
+              ? t.pickupFollowupPayment
+              : o.payment === "ONLINE_CARD" && pending
+                ? // the card holds more than this mail names: the pickup part is in it
+                  pendingHoldSentence(pending, t)
+                : paymentSentence(o.payment, t, heldTotal),
       }));
       const items = listBlock(sections, false);
       const total = orders.reduce((sum, o) => sum + o.total, 0);
@@ -1396,7 +1467,13 @@ function templateContent(
                   due,
                 ),
           ...(facts.template === "order-status-closed_unsuccessfully"
-            ? { visszajaro_osszegek: refundBlock(facts.refunds, t) }
+            ? {
+                visszajaro_osszegek: refundBlock(
+                  facts.refunds,
+                  t,
+                  facts.pickup_dropped === true,
+                ),
+              }
             : {}),
           rendeles_tetelek: listBlock([
             {
@@ -2279,6 +2356,52 @@ export function safeLegalUrls(v: unknown): WebshopLegalUrls | null {
   return a && b ? { aszf: a, adatkezeles: b } : null;
 }
 
+/** `pickup_pending`, tolerant: anything but an object means no pickup part to come; a bad amount, no amount. */
+function safePickupPending(
+  v: unknown,
+): { held_total: number | null; shipped_part: number | null } | null {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
+  const amount = (n: unknown) =>
+    typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null;
+  const { held_total, shipped_part } = v as Record<string, unknown>;
+  return {
+    held_total: amount(held_total),
+    shipped_part: amount(shipped_part),
+  };
+}
+
+/** The shared hold of a mail whose pickup order is still to come: both parts, or no amount at all. */
+function pendingHoldSentence(
+  pending: { held_total: number | null; shipped_part: number | null },
+  t: WebshopMailText,
+): string {
+  const { held_total: total, shipped_part: shipped } = pending;
+  return total !== null && shipped !== null && total > shipped
+    ? t.pickupPendingHold(
+        mailForint(total),
+        mailForint(shipped),
+        mailForint(total - shipped),
+      )
+    : t.pickupPendingHoldUnknown;
+}
+
+/** `pickup_followup`, tolerant: anything but an object means an ordinary confirmation. */
+function safePickupFollowup(v: unknown): { shared_card: boolean } | null {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
+  return {
+    shared_card: (v as Record<string, unknown>).shared_card === true,
+  };
+}
+
+function pickupFacts(f: Record<string, unknown>) {
+  const pending = safePickupPending(f.pickup_pending);
+  const followup = safePickupFollowup(f.pickup_followup);
+  return {
+    ...(pending ? { pickup_pending: pending } : {}),
+    ...(followup ? { pickup_followup: followup } : {}),
+  };
+}
+
 /**
  * THE COMPANY OF A COMPANY PURCHASE, if the shop sent one a mail may carry: a name that is text (trimmed, not empty, at most 200
  * characters) and a tax number that is text (trimmed, at most 40) or nothing. Anything else is null: the billing sentence is a
@@ -2406,6 +2529,8 @@ function parseTemplateFacts(
         legal_version: strOrNull(f.legal_version, "facts.legal_version"),
         legal_urls: safeLegalUrls(f.legal_urls),
         buyer_company: safeBuyerCompany(f.buyer_company),
+        // only when sent: a webshop without them leaves the facts as before
+        ...pickupFacts(f),
       };
     }
     case "order-status-confirmed":
@@ -2419,6 +2544,7 @@ function parseTemplateFacts(
         template,
         order: order(f.order, "facts.order"),
         refunds: safeRefunds(f.refunds),
+        ...(f.pickup_dropped === true ? { pickup_dropped: true } : {}),
       };
     case "order-shipped": {
       const s = obj(f.shipped, "facts.shipped");
