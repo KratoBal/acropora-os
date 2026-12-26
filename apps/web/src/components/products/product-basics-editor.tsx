@@ -19,7 +19,7 @@ import { productApi } from "@/lib/api/products";
  * A termék üzleti mezőinek szerkesztője: név, rövid és hosszú leírás,
  * kategória, márka és vásárolhatóság.
  *
- * Ezek egy űrlapon van, és ez döntés volt: a tulajdonjoguk EGYSZERRE került
+ * Ezek egy űrlapon vannak, és ez döntés volt: a tulajdonjoguk EGYSZERRE került
  * át a webshoptól, tehát ugyanaz a szabály vonatkozik rájuk. Külön szerkesztők
  * azt sugallnák, hogy külön kérdések, és a következő mezőnél megint el kellene
  * dönteni, hova tartozik.
@@ -193,8 +193,8 @@ export function ProductBasicsEditor({
               A webshop termékoldalán a két leírás egymás után látszik, elöl a
               rövid; a táblázatok a Műszaki adatok fülre kerülnek. Ha az egyik
               szöveg teljes egészében benne van a másikban, csak a bővebb
-              látszik. Az előnézet a kettőt együtt mutatja, a mentés utáni
-              alakjában.{" "}
+              látszik. Az előnézet a kettőt együtt mutatja; ami módosításkor
+              eltűnne, az ott sem látszik.{" "}
               {product.origin === "LOCAL"
                 ? "A törölt szöveget és formázást nem lehet visszahozni: ez a termék csak az OS-ben él, nincs szinkron, ami visszaírná."
                 : "A törölt szöveget és formázást a szinkron nem hozza vissza: ezt a terméket már mi gondozzuk."}
