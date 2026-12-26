@@ -177,6 +177,19 @@ describe("WebshopOrderAttention", () => {
     expect(within(rows[1]!).queryByTestId("figyelem-lezarva")).toBeNull();
   });
 
+  it("a kind this OS does not know yet still says to open the order and look", async () => {
+    api.attention.mockResolvedValue({
+      available: true,
+      count: 1,
+      items: [{ ...RESPONSE.items[0]!, kind: "something_new" }],
+    });
+    render(<WebshopOrderAttention token="t" />);
+    const row = await screen.findByTestId("figyelem-sor");
+    expect(row.textContent).toContain(
+      "a webshop figyelmet kér ehhez a rendeléshez, nyisd meg és nézd át",
+    );
+  });
+
   // card 04d5ffc8
   it.each([
     ["nothing was taken", true],
@@ -191,6 +204,8 @@ describe("WebshopOrderAttention", () => {
           {
             ...RESPONSE.items[0]!,
             kind: "closed_pickup_live",
+            // as the webshop sends it: the pair's row is marked called off too
+            calledOff: true,
             pickupOrder: { orderId: "order_p", displayId: 61 },
             ...(cardUnpaid ? { cardUnpaid } : {}),
           },
@@ -206,6 +221,11 @@ describe("WebshopOrderAttention", () => {
       expect(pair.textContent?.includes("a pénztárnál kell fizetni")).toBe(
         !!cardUnpaid,
       );
+      expect(pair.textContent?.includes("kérdezd meg a vevőt")).toBe(
+        !cardUnpaid,
+      );
+      // no "no pickup order will be made" beside a live one
+      expect(within(row).queryByTestId("figyelem-lezarva")).toBeNull();
     },
   );
 
