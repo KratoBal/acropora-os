@@ -669,6 +669,8 @@ export interface MedusaOrderAttentionItem {
   minutes: number;
   /** Valaki leállította az ismételt megpróbálást (commerce #607); régi webshop: hiányzik. */
   retry_stopped?: { at: string; reason: string; by: string | null } | null;
+  /** A szállított rendelés lemondott vagy sikertelenül lezárt; régi webshop: hiányzik. */
+  parent_canceled?: boolean;
 }
 
 export interface MedusaStockSettlementRequest {
@@ -990,6 +992,8 @@ export interface MedusaOrderBusinessStatus {
   label: string;
   changed_at: string;
   next_statuses: { status: string; label: string }[];
+  /** A vegyes kosár hiányzó bolti rendelése (commerce, kártya c550937d); régi webshop: hiányzik. */
+  pickup_missing?: { card_held: boolean; close_cancels: boolean } | null;
   history: {
     from_status: string | null;
     from_label: string | null;
