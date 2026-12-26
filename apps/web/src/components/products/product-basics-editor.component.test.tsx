@@ -365,6 +365,71 @@ describe("ProductBasicsEditor", () => {
   });
 
   /*
+    TYPED WHILE THE SAVE RUNS (barracuda, #3750). What turns this red: the
+    answer taking the mark off the new text, so the next save leaves it out and
+    the reading back puts the old one in its place, without a word.
+  */
+  it("keeps and sends what was typed while a save was running", async () => {
+    let answer: (value: ProductDetail) => void = () => {};
+    api.update.mockReturnValueOnce(
+      new Promise<ProductDetail>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    api.update.mockResolvedValue(product());
+    api.detail
+      .mockResolvedValueOnce(product({ descriptionLong: "<p>Első</p>" }))
+      .mockResolvedValue(product({ descriptionLong: "<p>Második</p>" }));
+    render(
+      <ProductBasicsEditor
+        token="token-1"
+        product={product()}
+        canManage
+        onSaved={() => {}}
+      />,
+    );
+    await type("Hosszú leírás", "<p>Első</p>");
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    await type("Hosszú leírás", "<p>Második</p>");
+    act(() => answer(product()));
+    await screen.findByText("Mentve");
+    expect(screen.getByLabelText("Hosszú leírás")).toHaveTextContent("Második");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(2));
+    expect(api.update.mock.calls[1]?.[2]).toMatchObject({
+      descriptionLong: "<p>Második</p>",
+    });
+    expect(api.update.mock.calls[1]?.[2]).not.toHaveProperty("description");
+  });
+
+  // What turns this red: a refused save forgetting that the text still waits to be sent.
+  it("sends the text again after a failed save", async () => {
+    api.update.mockRejectedValueOnce(new Error("Nincs kapcsolat"));
+    api.update.mockResolvedValue(product());
+    api.detail.mockResolvedValue(product());
+    render(
+      <ProductBasicsEditor
+        token="token-1"
+        product={product()}
+        canManage
+        onSaved={() => {}}
+      />,
+    );
+    await type("Rövid leírás", "<p>Új rövid</p>");
+    await type("Hosszú leírás", "<p>Új hosszú</p>");
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    await screen.findByText("Nincs kapcsolat");
+    fireEvent.click(await screen.findByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(2));
+    expect(api.update.mock.calls[1]?.[2]).toMatchObject({
+      description: "<p>Új rövid</p>",
+      descriptionLong: "<p>Új hosszú</p>",
+    });
+  });
+
+  /*
     ONE PREVIEW, WITH BOTH TEXTS, BY THE SHOP'S RULE. What turns this red: the
     order turned round, one of them missing, or a text that the other holds
     word for word shown twice (the shop shows it once).

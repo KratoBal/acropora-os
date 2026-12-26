@@ -98,9 +98,17 @@ export function ProductBasicsEditor({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
+    let saved = false;
     setBusy(true);
     setError(null);
     setNotice(null);
+    /*
+      THE MARKS COME OFF BEFORE THE REQUEST, NOT AFTER THE ANSWER (barracuda, #3750): the two editors stay open while
+      the save runs, and what is typed then marks itself again, so the next save sends it. A failed save puts back the
+      marks of what it had sent.
+    */
+    setDescriptionEdited(false);
+    setDescriptionLongEdited(false);
     try {
       await productApi.update(token, product.id, {
         name,
@@ -118,8 +126,7 @@ export function ProductBasicsEditor({
         ...(brandId !== currentBrandId ? { brandId: brandId || null } : {}),
         webshopSellable,
       });
-      setDescriptionEdited(false);
-      setDescriptionLongEdited(false);
+      saved = true;
 
       /**
        * A mentés után VISSZAOLVASSUK a terméket, és azt tesszük ki a
@@ -143,6 +150,11 @@ export function ProductBasicsEditor({
         "A név, a két leírás, a kategória és a vásárolhatóság a szerverről visszaolvasva látszik.",
       );
     } catch (cause) {
+      // after a stored save only the reading back failed: nothing is left to send
+      if (!saved) {
+        if (descriptionEdited) setDescriptionEdited(true);
+        if (descriptionLongEdited) setDescriptionLongEdited(true);
+      }
       setError(
         cause instanceof Error ? cause.message : "A mentés nem sikerült.",
       );
