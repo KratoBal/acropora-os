@@ -181,6 +181,32 @@ const detail = (over: Partial<MedusaOrderDetailRow> = {}, code = "confirmed") =>
   });
 
 describe("the detail", () => {
+  // card c550937d: said only when the webshop says it
+  it("carries a mixed cart's missing pickup order, and claims none without it", () => {
+    const of = (pickup_missing: unknown, over = {}) =>
+      toDetail({
+        order: order(over),
+        status: status("confirmed", {
+          pickup_missing,
+        } as Partial<MedusaOrderBusinessStatus>),
+        facts: NO_FACTS,
+        customerOrderCount: 1,
+        relatedDisplayId: null,
+        now: NOW,
+      }).pickupMissing;
+    assert.deepEqual(of({ card_held: true, close_cancels: false }), {
+      cardHeld: true,
+      closeCancels: false,
+    });
+    assert.equal(of(null), undefined);
+    assert.equal(detail().pickupMissing, undefined);
+    // a canceled order has nothing left to close
+    assert.equal(
+      of({ card_held: true, close_cancels: true }, { status: "canceled" }),
+      undefined,
+    );
+  });
+
   // a jelző a sávig is eljut: egy előre utalásos rendelés lépése a kifizetést nevezi meg
   it("a prepaid order's processing bar comes from the order's own payment", () => {
     const result = detail({

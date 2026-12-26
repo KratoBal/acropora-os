@@ -157,6 +157,7 @@ export class WebshopOrdersService {
           since: item.since,
           waiting: item.minutes,
           retryStopped: item.retry_stopped ?? null,
+          ...(item.parent_canceled ? { calledOff: true as const } : {}),
         }),
       );
       return {
