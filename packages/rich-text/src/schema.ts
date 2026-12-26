@@ -140,8 +140,18 @@ export function richTextAllowedTags(
       : RICH_TEXT_ALLOWED_TAGS;
 }
 
-/** A bolt sajat utvonala: egy perjel, utana se perjel, se backslash, szokoz sehol. */
-export const RICH_TEXT_SHOP_PATH = /^\/(?![/\\])[^\s\\]*$/;
+/**
+ * A bolt sajat utvonala: egy perjel, utana se perjel, se backslash, szokoz sehol.
+ *
+ * A PERJEL UTAN `&` SEM ALLHAT: a tisztito a cimet a NYERS alakjaban latja, a
+ * bongeszo viszont feloldja a karakter-hivatkozasokat, tehat a `/&#47;x.hu`
+ * (vagy `/&Tab;/x.hu`) nala `//x.hu`, vagyis idegen hoszt. A cim tovabbi
+ * reszeben (lekerdezes) az `&` rendes jel.
+ *
+ * A rovid es a teljes profil fogadja el; a level profilja nem, mert egy
+ * levelben a relativ link nem visz sehova.
+ */
+export const RICH_TEXT_SHOP_PATH = /^\/(?![/\\&])[^\s\\]*$/;
 
 /** A teljes profil kepenek legnagyobb szelessege, pixelben. */
 export const RICH_TEXT_FULL_IMAGE_MAX_WIDTH = 1600;
