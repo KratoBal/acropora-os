@@ -236,6 +236,17 @@ describe("line steps (the pedal)", () => {
     assert.equal(prompterPreviousLineStart(script, 3), 0);
     assert.equal(prompterNextLineStart(script, 11), script.words.length);
   });
+
+  it("goes back over a line that has no word in it, and forward too", () => {
+    const quiet = parsePrompterScript(
+      "=== A ===\nElső mondat.\n…\n?!\nMásodik mondat.\nHarmadik mondat.\n…",
+    );
+    const at = (position: number) => prompterLineOf(quiet, position);
+    const back = (line: number) => at(prompterPreviousLineStart(quiet, line));
+    const forward = (line: number) => at(prompterNextLineStart(quiet, line));
+    assert.deepEqual([back(5), back(4), back(1)], [4, 1, 1]);
+    assert.deepEqual([forward(1), forward(4), forward(5)], [4, 5, 5]);
+  });
 });
 
 describe("voiceGateStep (the level fallback, acrobot 68660)", () => {

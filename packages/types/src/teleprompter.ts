@@ -273,14 +273,18 @@ export function prompterNextLineStart(
     : (script.lines[next] as PrompterLine).firstWord;
 }
 
-/** The first word of the text line before `line`, or 0. */
+/**
+ * The first word of the text line before `line`, or 0. A line of punctuation alone ("…") has no word of its own, its `firstWord` is the
+ * next line's: going back there would stand still.
+ */
 export function prompterPreviousLineStart(
   script: PrompterScript,
   line: number,
 ): number {
-  for (let i = line - 1; i >= 0; i--)
-    if (script.lines[i]?.kind === "text")
-      return (script.lines[i] as PrompterLine).firstWord;
+  for (let i = line - 1; i >= 0; i--) {
+    const before = script.lines[i] as PrompterLine;
+    if (before.kind === "text" && before.wordCount > 0) return before.firstWord;
+  }
   return 0;
 }
 

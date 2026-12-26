@@ -297,8 +297,9 @@ export interface WebshopOrderListItem {
   /** Az előre utalás pénze megjött (bb3a6bd5): a listán „Kifizetve”. */
   transferReceived: boolean;
   /**
-   * LEMONDOTT RENDELÉS, AMINEK AZ ÁTUTALÁSA BEÉRKEZETT (card 3aa69811): `due`, amíg valaki nem rögzíti, hogy visszautalta
-   * („Visszautalandó”), utána `sent` („Visszautaltuk”). Minden más rendelésen, és egy régi webshopnál hiányzik.
+   * LEMONDOTT VAGY SIKERTELENÜL LEZÁRT RENDELÉS, AMINEK AZ ÁTUTALÁSA BEÉRKEZETT (cards 3aa69811, 33b57a00): `due`, amíg valaki
+   * nem rögzíti, hogy visszautalta („Visszautalandó”), utána `sent` („Visszautaltuk”). Minden más rendelésen, és egy régi
+   * webshopnál hiányzik.
    */
   transferRefund?: "due" | "sent";
   /** With `transferRefund`: what is owed back, or what was sent (a canceled order's `total` reads 0). Missing with an older shop. */
@@ -671,7 +672,7 @@ export interface WebshopOrderDetail {
   /** A kártyás fizetés útja (zárolás, feloldás, fizetési link); más fizetésnél `null`. */
   cardPayment: WebshopOrderCardPayment | null;
   /**
-   * THE BANK TRANSFER OF A CANCELED ORDER (card 30372fb9), as the shop counts it: `amount` came in by transfer and goes back
+   * THE BANK TRANSFER OF A CALLED-OFF ORDER (canceled, or closed as unsuccessful; cards 30372fb9, 33b57a00), as the shop counts it: `amount` came in by transfer and goes back
    * by hand, `sent` is a person's record that it was sent. `available: false`: the shop cannot take that record yet. `null`
    * or absent: nothing of the kind.
    */

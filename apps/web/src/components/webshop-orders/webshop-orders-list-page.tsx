@@ -721,7 +721,14 @@ export function WebshopOrdersListPage() {
               key={key}
               type="button"
               aria-pressed={active}
-              onClick={() => setParam("stage", active ? "" : key)}
+              onClick={() =>
+                // the refund filter is for called-off orders, which no stage holds: left on, the list would be empty
+                replace((next) => {
+                  if (active) return next.delete("stage");
+                  next.set("stage", key);
+                  next.delete("transferRefund");
+                })
+              }
               className={`flex items-baseline justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-left transition-colors hover:border-pilot-accent-warm ${active ? "border-pilot-accent-warm" : "border-pilot-grey-200"}`}
             >
               <span
