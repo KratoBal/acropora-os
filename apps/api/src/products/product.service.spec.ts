@@ -200,6 +200,8 @@ describe("ProductService", () => {
       catalogAuthority: "ACROPORA",
       // the same list the save cleans with; a malformed entry is dropped
       descriptionImageHosts: ["static.acropora.hu"],
+      // the projection of the approved text is off: nobody asked the database
+      shopShowsApprovedCopy: false,
     });
   });
 
@@ -242,11 +244,18 @@ describe("ProductService", () => {
     });
     await service.updateProduct("product-1", { description: null });
     await service.updateProduct("product-1", { name: "Only the name" });
+    // the long text by the same rules, and one text alone never brings the other along
+    await service.updateProduct("product-1", {
+      descriptionLong: `${clean}<script>alert(1)</script><p onclick="x()">c</p>`,
+    });
+    await service.updateProduct("product-1", { descriptionLong: null });
 
     assert.deepEqual(inputs, [
       { description: `${clean}<p>b</p>` },
       { description: null },
       { name: "Only the name" },
+      { descriptionLong: `${clean}<p>c</p>` },
+      { descriptionLong: null },
     ]);
   });
 
