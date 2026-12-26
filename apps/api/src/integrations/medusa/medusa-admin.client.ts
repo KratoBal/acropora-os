@@ -660,7 +660,7 @@ export interface MedusaOrderOverviewRow {
 
 /** Egy figyelmet kérő rendelés (`GET /admin/order-attention`, commerce-audit-p1). */
 export interface MedusaOrderAttentionItem {
-  kind: "pickup_missing";
+  kind: "pickup_missing" | "closed_pickup_live";
   order_id: string | null;
   display_id: number | null;
   parent_cart_id: string;
@@ -671,6 +671,10 @@ export interface MedusaOrderAttentionItem {
   retry_stopped?: { at: string; reason: string; by: string | null } | null;
   /** A szállított rendelés lemondott vagy sikertelenül lezárt; régi webshop: hiányzik. */
   parent_canceled?: boolean;
+  /** `closed_pickup_live`: az élő bolti rendelés. */
+  pickup_order?: { order_id: string; display_id: number | null };
+  /** `closed_pickup_live`: a bolti rendelés közös kártyás, és róla nem vontak le semmit. */
+  card_unpaid?: boolean;
 }
 
 export interface MedusaStockSettlementRequest {

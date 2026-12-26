@@ -24,6 +24,8 @@ import { webshopOrdersApi } from "@/lib/api/webshop-orders";
  */
 const KIND_TEXT: Record<WebshopOrderAttentionItem["kind"], string> = {
   pickup_missing: "hiányzik a bolti (élő állatos) rendelés",
+  closed_pickup_live:
+    "a szállított rendelés sikertelenül lezárult, a bolti átvételes párja viszont él",
   invoice_stock_missing:
     "a számla kész, a készlet könyvelése vagy a bolti elszámolás elmaradt",
   storno_stock_missing: "a sztornó kész, a készlet visszaállítása elmaradt",
@@ -126,6 +128,22 @@ export function WebshopOrderAttention({ token }: { token: string }) {
               </span>
             )}
             : {KIND_TEXT[item.kind]}, {waitingText(item)}
+            {item.pickupOrder ? (
+              <span data-testid="figyelem-bolti-parja">
+                . A bolti rendelés:{" "}
+                <Link
+                  href={`/webshop/rendelesek/${encodeURIComponent(item.pickupOrder.orderId)}`}
+                  className="font-semibold underline"
+                >
+                  {item.pickupOrder.displayId !== null
+                    ? `#${item.pickupOrder.displayId}`
+                    : "Rendelés"}
+                </Link>
+                {item.cardUnpaid
+                  ? ". A kártyáról nem vontunk le semmit, átadás előtt a pénztárnál kell fizetni."
+                  : ""}
+              </span>
+            ) : null}
             {item.calledOff ? (
               <span data-testid="figyelem-lezarva">
                 {" "}

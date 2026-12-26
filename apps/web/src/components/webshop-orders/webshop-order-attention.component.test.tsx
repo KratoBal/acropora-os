@@ -177,6 +177,38 @@ describe("WebshopOrderAttention", () => {
     expect(within(rows[1]!).queryByTestId("figyelem-lezarva")).toBeNull();
   });
 
+  // card 04d5ffc8
+  it.each([
+    ["nothing was taken", true],
+    ["the money is in", undefined],
+  ])(
+    "names both orders of a closed shipped order with a live pickup order: %s",
+    async (_name, cardUnpaid) => {
+      api.attention.mockResolvedValue({
+        available: true,
+        count: 1,
+        items: [
+          {
+            ...RESPONSE.items[0]!,
+            kind: "closed_pickup_live",
+            pickupOrder: { orderId: "order_p", displayId: 61 },
+            ...(cardUnpaid ? { cardUnpaid } : {}),
+          },
+        ],
+      });
+      render(<WebshopOrderAttention token="t" />);
+      const row = await screen.findByTestId("figyelem-sor");
+      expect(row.textContent).toContain("sikertelenül lezárult");
+      const pair = within(row).getByTestId("figyelem-bolti-parja");
+      expect(
+        within(pair).getByRole("link", { name: "#61" }).getAttribute("href"),
+      ).toBe("/webshop/rendelesek/order_p");
+      expect(pair.textContent?.includes("a pénztárnál kell fizetni")).toBe(
+        !!cardUnpaid,
+      );
+    },
+  );
+
   it("a stopped order with no readable date or no reason still says it was stopped", async () => {
     api.attention.mockResolvedValue({
       available: true,

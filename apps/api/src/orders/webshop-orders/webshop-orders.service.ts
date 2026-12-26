@@ -158,6 +158,15 @@ export class WebshopOrdersService {
           waiting: item.minutes,
           retryStopped: item.retry_stopped ?? null,
           ...(item.parent_canceled ? { calledOff: true as const } : {}),
+          ...(item.pickup_order
+            ? {
+                pickupOrder: {
+                  orderId: item.pickup_order.order_id,
+                  displayId: item.pickup_order.display_id,
+                },
+              }
+            : {}),
+          ...(item.card_unpaid ? { cardUnpaid: true as const } : {}),
         }),
       );
       return {
