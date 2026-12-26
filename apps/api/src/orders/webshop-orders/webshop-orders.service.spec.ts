@@ -529,6 +529,10 @@ describe("WebshopOrdersService.detail", () => {
       canceled?: boolean;
       /** Canceled and paid by transfer; what the shop's route answers (`null`: no such route). */
       transferShop?: unknown;
+      /** With `transferShop`: paid by transfer, but Medusa never canceled it (the parcel had left). */
+      notCanceled?: boolean;
+      /** Put on the order's metadata beside the fixture's own. */
+      metadata?: Record<string, unknown>;
     } = {},
   ) {
     const counted: string[] = [];
@@ -551,20 +555,21 @@ describe("WebshopOrdersService.detail", () => {
                 acropora_split_from_order_id: "order_40",
                 acropora_split_order_ids: ["order_41"],
               }
-            : { acropora_pickup_order_id: "order_39" },
+            : { acropora_pickup_order_id: "order_39", ...options.metadata },
           options.guest ? null : "cus_1",
         );
         if (options.transferShop !== undefined)
           return {
             ...found,
-            status: "canceled",
+            status: options.notCanceled ? "pending" : "canceled",
             payment_collections: [
               {
-                status: "canceled",
+                status: options.notCanceled ? "completed" : "canceled",
                 amount: 5000,
                 authorized_amount: 5000,
                 captured_amount: 5000,
-                refunded_amount: 5000,
+                // only a cancellation books a refund on a transfer
+                refunded_amount: options.notCanceled ? 0 : 5000,
                 payments: [
                   {
                     id: "pay_1",
@@ -685,6 +690,49 @@ describe("WebshopOrdersService.detail", () => {
       amount: 4000,
       sent: null,
     });
+  });
+
+  // card 33b57a00. RED when: a returned parcel's order, which Medusa cannot cancel, gets no button, or an order still on its way does
+  it("asks for an order closed as unsuccessful without a cancellation, and for no other open one", async () => {
+    const transferShop = { recordable: true, amount: 4000, record: null };
+    const failed = await detailService({
+      status: "closed_unsuccessfully",
+      notCanceled: true,
+      transferShop,
+    }).orders.detail("order_38", NOW);
+    assert.deepEqual(failed.transferRefund, {
+      available: true,
+      amount: 4000,
+      sent: null,
+    });
+    const onItsWay = await detailService({
+      status: "out_for_delivery",
+      notCanceled: true,
+      transferShop,
+    }).orders.detail("order_38", NOW);
+    assert.equal(onItsWay.transferRefund, undefined);
+  });
+
+  // RED when: the same money is asked back twice, by the transfer block and by the hand refund notice of the close
+  it("leaves the transfer's part out of the hand refund notice of the close", async () => {
+    const mark = (captured_unrefunded: number) => ({
+      unsuccessful_close_credits_given_back: {
+        credit_lines: 1,
+        captured_unrefunded,
+        at: "2026-10-05T10:00:00.000Z",
+      },
+    });
+    const noticeOf = async (marked: number) =>
+      (
+        await detailService({
+          status: "closed_unsuccessfully",
+          notCanceled: true,
+          metadata: mark(marked),
+          transferShop: { recordable: true, amount: 4000, record: null },
+        }).orders.detail("order_38", NOW)
+      ).manualRefund;
+    assert.equal((await noticeOf(4500))?.amount, 500);
+    assert.equal(await noticeOf(4000), null);
   });
 
   // card 30372fb9. RED when: the page shows its own amount instead of the shop's, or a shop without the route (or one that

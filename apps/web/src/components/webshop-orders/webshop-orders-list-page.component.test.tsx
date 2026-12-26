@@ -333,6 +333,19 @@ describe("WebshopOrdersListPage", () => {
     );
   });
 
+  it("a stage tile drops the refund filter, which its orders cannot match (card 33b57a00)", async () => {
+    nav.params = new URLSearchParams("transferRefund=due&view=all");
+    api.list.mockResolvedValue(response([order()], { transferRefundDue: 1 }));
+    render(createElement(WebshopOrdersListPage));
+    const tiles = await screen.findByRole("group", {
+      name: "Feldolgozási számlálók",
+    });
+    fireEvent.click(within(tiles).getAllByRole("button")[0]!);
+    expect(nav.replace).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^\/webshop\/rendelesek\?view=all&stage=[a-z_]+$/),
+    );
+  });
+
   it("an expired proforma is named in the payment column, and only there (bb3a6bd5)", async () => {
     api.list.mockResolvedValue(
       response([
