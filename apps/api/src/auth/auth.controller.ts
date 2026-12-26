@@ -116,7 +116,7 @@ export class AuthController {
   /** The KIND of the caller's address, never the address or the e-mail (`caller-address-kind.ts`). */
   private async logFailedLogin(
     address: string,
-    client: "mobile" | undefined,
+    client: "mobile" | "ondemand" | undefined,
   ): Promise<void> {
     // one lookup per ten minutes: a slow name server must not fill the thread
     // pool the password check also runs on

@@ -72,7 +72,11 @@ describe("ownServerAddresses", () => {
 });
 
 describe("AuthController: the log line of a failed login", () => {
-  const login = async (error: Error | null, mobile = false) => {
+  const login = async (
+    error: Error | null,
+    client: "web" | "mobile" | "ondemand" = "web",
+    forwarded = "203.0.113.9",
+  ) => {
     const lines: string[] = [];
     const warn = mock.method(Logger.prototype, "warn", (line: string) => {
       lines.push(line);
@@ -91,7 +95,7 @@ describe("AuthController: the log line of a failed login", () => {
       );
       const body = { email: "valaki@web.example", password: "x" };
       const request = {
-        headers: { "x-forwarded-for": "203.0.113.9" },
+        headers: { "x-forwarded-for": forwarded },
         ip: "10.0.0.1",
       } as never;
       const response = {
@@ -99,9 +103,12 @@ describe("AuthController: the log line of a failed login", () => {
         clearCookie() {},
         setHeader() {},
       };
-      const answer = mobile
-        ? controller.loginMobileWithPassword(body, request, response)
-        : controller.loginWithPassword(body, response, request);
+      const answer =
+        client === "mobile"
+          ? controller.loginMobileWithPassword(body, request, response)
+          : client === "ondemand"
+            ? controller.loginOndemandWithPassword(body, request, response)
+            : controller.loginWithPassword(body, response, request);
       await answer.catch(() => undefined);
       await new Promise((resolve) => setTimeout(resolve, 50));
     } finally {
@@ -115,8 +122,18 @@ describe("AuthController: the log line of a failed login", () => {
     assert.deepEqual(await login(wrong), [
       "Failed login: client=web address=own-server",
     ]);
-    assert.deepEqual(await login(wrong, true), [
+    assert.deepEqual(await login(wrong, "mobile"), [
       "Failed login: client=mobile address=own-server",
+    ]);
+  });
+
+  it("tells for the OnDemand whether its user's address arrived", async () => {
+    const wrong = new UnauthorizedException("rossz");
+    assert.deepEqual(await login(wrong, "ondemand"), [
+      "Failed login: client=ondemand address=own-server",
+    ]);
+    assert.deepEqual(await login(wrong, "ondemand", "198.51.100.7"), [
+      "Failed login: client=ondemand address=public",
     ]);
   });
 

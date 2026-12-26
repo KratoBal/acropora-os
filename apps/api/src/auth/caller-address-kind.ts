@@ -18,6 +18,11 @@ import { BlockList, isIP } from "node:net";
  *  - `public?`     public, but the web's name did not resolve, so it may be the
  *                  server's own
  *  - `unknown`     not an address
+ *
+ * For `client=ondemand` the caller is the OnDemand's own server, which passes on
+ * its user's address in `X-Forwarded-For`. `public` says that it arrived;
+ * `own-server` or `private` says that the proxy dropped it, and all of the
+ * OnDemand's users share one address in the brake.
  */
 export type CallerAddressKind =
   "own-server" | "private" | "public" | "public?" | "unknown";
