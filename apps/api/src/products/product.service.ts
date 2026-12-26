@@ -707,6 +707,7 @@ export class ProductService {
       descriptionImageHosts: richTextImageHosts(this.environment),
       shopShowsApprovedCopy:
         product.catalogAuthority === "ACROPORA" &&
+        !product.webshopExcluded &&
         projectKnowledgeEnabled(this.environment) &&
         (await this.products.hasApprovedCopyFor(id, product.catalogAuthority)),
     };

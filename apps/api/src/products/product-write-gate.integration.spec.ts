@@ -135,7 +135,8 @@ describe(
       WHAT THE SHOP SHOWS IN PLACE OF OUR TWO TEXTS, from real rows. What turns
       this red: the form staying silent while an approved text stands on the
       shop's page, or speaking when that text is a draft, only a meta
-      description, switched off, or the product is still the old shop's.
+      description, switched off, or the product is still the old shop's or kept
+      off the shop.
     */
     it("says when an approved text replaces ours on the shop", async () => {
       const product = await makeProduct("ACROPORA", firstCategoryId);
@@ -170,6 +171,18 @@ describe(
       const lead = await copy("lead");
       assert.equal(await says(), true);
       assert.equal(await says("false"), false);
+
+      // not on the shop at all: no text of it stands there
+      await prisma.product.update({
+        where: { id: product.id },
+        data: { webshopExcluded: true },
+      });
+      assert.equal(await says(), false);
+      await prisma.product.update({
+        where: { id: product.id },
+        data: { webshopExcluded: false },
+      });
+      assert.equal(await says(), true);
 
       await prisma.product.update({
         where: { id: product.id },
