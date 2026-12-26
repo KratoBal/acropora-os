@@ -11,7 +11,7 @@ import type { Prisma } from "@acropora/database";
  *
  * Both clients live in the one `Session` table (the mobile token only has a
  * `mobile_` prefix, no column of its own), so one delete covers the web
- * cookie session and the mobile bearer session. The read-only assistant
+ * cookie session, the mobile bearer session and OnDemand's. The read-only assistant
  * sessions are the exception in HOW they end: their rows are kept
  * identifiable for audit (`SessionRepository.findActive` never deletes them),
  * so they are ended by setting their expiry to now, not by deleting.
@@ -42,7 +42,8 @@ export async function revokeUserSessions(
   const user = await tx.session.deleteMany({
     where: {
       userId,
-      kind: "USER",
+      // every kind but the assistant's: a new one ends here by itself
+      kind: { not: "ASSISTANT_READONLY" },
       // the session that asked for the change stays (a self-service change)
       ...(keepTokenHash && { NOT: { tokenHash: keepTokenHash } }),
     },

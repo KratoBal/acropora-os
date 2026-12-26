@@ -1281,6 +1281,8 @@ enum DevicePlatform {
 enum SessionKind {
   USER
   ASSISTANT_READONLY
+  /// Az Acropora OnDemand belepese: csak a videoprojektek utvonalait nyitja (`auth/ondemand-session.policy.ts`).
+  ONDEMAND
 }
 
 /// A session token maga sosem kerül adatbázisba - kizárólag a SHA-256

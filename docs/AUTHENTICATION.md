@@ -109,6 +109,8 @@ kérésen kötelező az egyező CSRF fejléc, különben `403`.
   jelszó-ellenőrzött bejelentkezés (web)
 - `POST /auth/mobile/login/password`: publikus, ugyanaz a
   jelszó-ellenőrzés mint a webes production loginé, lásd lent
+- `POST /auth/ondemand/login/password`: publikus, az Acropora OnDemand
+  szerverének belépése, szűk jogú munkamenetet ad, lásd lent
 - `GET /auth/me`: védett (mindkét auth-mód elfogadott)
 - `POST /auth/logout`: védett; cookie-alapú sessionnél törli mindkét sütit is
 
@@ -206,10 +208,36 @@ session-, sem CSRF-sütit — a CSRF double-submit védelem kizárólag a
 cookie-alapú auth-útvonalra vonatkozik, a Bearer-útvonalra sosem (lásd
 `AuthGuard`).
 
+### OnDemand-munkamenet
+
+Az Acropora OnDemand szervere a belépettek OS-tokenjét őrzi. Hogy ez ne az
+illető teljes OS-joga legyen, a `POST /auth/ondemand/login/password` külön
+fajtájú munkamenetet ad (`SessionKind.ONDEMAND`). A törzs, a válasz, a fék és
+a 30 napos csúszó lejárat ugyanaz, mint a mobil belépésnél.
+
+- **Amit enged** (`auth/ondemand-session.policy.ts`): `GET /auth/me`,
+  `POST /auth/logout`, `GET` és `POST /mediatar/projects`, `GET` és
+  `PATCH /mediatar/projects/:id`. Minden más létező útvonalon `403`, a
+  publikusakon is (`OndemandSessionGuard`). Új OS-útvonal magától zárva van.
+- **Az illető saját joga is kell:** a `PermissionGuard` utána ugyanúgy lefut.
+- A fajtát a `Session.kind` adja, nem a token `ondemand_` előtagja: az előtag
+  csak a lejárat hosszát választja.
+- Jelszócsere és deaktiválás ezt is megszünteti, a `revokedSessions` számában.
+
+**Kiadás sorrendje:** előbb az OS, utána az az OnDemand, amelyik ezt kéri.
+
+**Visszalépés az OS előző képére:** az a kép az `ONDEMAND` értéket nem ismeri,
+és ahol ilyen sort olvas, `500`-at ad (csak az OnDemand hívásainál, más
+munkamenetet nem érint). Indítása előtt futtasd:
+`DELETE FROM "Session" WHERE "kind" = 'ONDEMAND';`. Így az OnDemand `401`-et
+kap, és újra belépést kér. A régi OS-en ez a belépő útvonal nincs meg, ezért
+az OnDemandot is az előző képére kell visszatenni.
+
 ### Belépési zárolás (B31 előfeltétel)
 
-A két jelszavas belépés (`POST /auth/login/password` és
-`POST /auth/mobile/login/password`, a partner portál is az elsőt hívja) a
+A három jelszavas belépés (`POST /auth/login/password`,
+`POST /auth/mobile/login/password` és `POST /auth/ondemand/login/password`,
+a partner portál is az elsőt hívja) a
 jelszó ellenőrzése ELŐTT egy közös fékre kérdez (`auth/login-throttle.ts`):
 
 - Csak a SIKERTELEN próbálkozás számít. Fiókonként (a beírt e-mail cím,
@@ -268,7 +296,7 @@ production login mindig a fent leírt generikus `401`-et adja.
 
 A jelszó beállítása (`POST /users/:id/password`) ugyanabban a tranzakcióban
 MEGSZÜNTETI a fiók összes élő munkamenetét: a webes sütis és a mobil bearer
-munkamenetet is (egy `Session` táblában élnek), az írásvédett assistant
+munkamenetet és az OnDemandét is (egy `Session` táblában élnek), az írásvédett assistant
 munkameneteket pedig a lejáratuk "most"-ra állításával (a soruk az auditért
 megmarad). Az auditnapló sora megadja, hányat zárt le (`revokedSessions`,
 `revokedAssistantSessions`). Ez a beállító admin saját munkamenetére is áll, ha

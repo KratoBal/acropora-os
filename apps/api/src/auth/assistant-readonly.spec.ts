@@ -539,7 +539,7 @@ it("audit start failure prevents the request, and abort/finish completes at most
     expiresAt: new Date(Date.now() + 60_000),
   };
   const repo = {
-    findAssistant: async () => stored,
+    findRestricted: async () => stored,
   } as unknown as SessionRepository;
   const callbacks: Record<string, () => void> = {};
   const response = {
