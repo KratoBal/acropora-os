@@ -284,7 +284,7 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
   {
     name: "vegyes_kosar_mondat",
     description:
-      "Vegyes kosárnál a mondat arról, hogy az élő állat miatt két rendelés lett. Egyébként üres.",
+      "Vegyes kosárnál a mondat arról, hogy az élő állat miatt két rendelés lett. Ide kerül az is, hogy a bolti átvételes rész még készül, illetve a később küldött levélben, hogy elkészült, ezért ne töröld ki a sablonból. Más rendelésnél üres.",
   },
   {
     name: "osszesen",
@@ -540,7 +540,7 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
   {
     name: "visszajaro_osszegek",
     description:
-      "Blokk: mi jár vissza a vevőnek, fizetési módonként az összeggel, és hogy már visszament-e (ajándékkártya, bankkártya, zárolás, átutalás). A webshop méri, ugyanaz áll a rendelés lapján is. Ha a rendelésre nem érkezett pénz, nem jelenik meg.",
+      "Blokk: mi jár vissza a vevőnek, fizetési módonként az összeggel, és hogy már visszament-e (ajándékkártya, bankkártya, zárolás, átutalás). A webshop méri, ugyanaz áll a rendelés lapján is. Ha a rendelésre nem érkezett pénz, nem jelenik meg, kivéve ha az el nem készült bolti átvételes rész is elmarad: azt pénz nélkül is kimondja.",
     kind: "block",
   },
   {

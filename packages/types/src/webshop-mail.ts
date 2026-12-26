@@ -2356,11 +2356,6 @@ export function safeLegalUrls(v: unknown): WebshopLegalUrls | null {
   return a && b ? { aszf: a, adatkezeles: b } : null;
 }
 
-/**
- * THE COMPANY OF A COMPANY PURCHASE, if the shop sent one a mail may carry: a name that is text (trimmed, not empty, at most 200
- * characters) and a tax number that is text (trimmed, at most 40) or nothing. Anything else is null: the billing sentence is a
- * courtesy, never a reason to refuse the confirmation.
- */
 /** `pickup_pending`, tolerant: anything but an object means no pickup part to come; a bad amount, no amount. */
 function safePickupPending(
   v: unknown,
@@ -2407,6 +2402,11 @@ function pickupFacts(f: Record<string, unknown>) {
   };
 }
 
+/**
+ * THE COMPANY OF A COMPANY PURCHASE, if the shop sent one a mail may carry: a name that is text (trimmed, not empty, at most 200
+ * characters) and a tax number that is text (trimmed, at most 40) or nothing. Anything else is null: the billing sentence is a
+ * courtesy, never a reason to refuse the confirmation.
+ */
 export function safeBuyerCompany(v: unknown): WebshopBuyerCompany | null {
   if (typeof v !== "object" || v === null) return null;
   const { name, tax_number: tax } = v as Record<string, unknown>;
