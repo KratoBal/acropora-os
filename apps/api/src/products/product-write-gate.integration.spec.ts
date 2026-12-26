@@ -67,6 +67,7 @@ async function cleanup() {
     await prisma.product.deleteMany({ where: { id: { in: ids } } });
   }
   await prisma.category.deleteMany({ where: { name: { startsWith: PREFIX } } });
+  await prisma.user.deleteMany({ where: { email: { startsWith: PREFIX } } });
 }
 
 describe(
@@ -109,6 +110,12 @@ describe(
        */
       nincsMaradek([
         {
+          nev: "a suite felhasznaloja bent maradt a takaritas utan",
+          darab: await prisma.user.count({
+            where: { email: { startsWith: PREFIX } },
+          }),
+        },
+        {
           nev: "a suite termekei bent maradtak a takaritas utan",
           darab: await prisma.product.count({
             where: { name: { startsWith: PREFIX } },
@@ -122,6 +129,62 @@ describe(
         },
       ]);
       await prisma.$disconnect();
+    });
+
+    /*
+      WHAT THE SHOP SHOWS IN PLACE OF OUR TWO TEXTS, from real rows. What turns
+      this red: the form staying silent while an approved text stands on the
+      shop's page, or speaking when that text is a draft, only a meta
+      description, switched off, or the product is still the old shop's.
+    */
+    it("says when an approved text replaces ours on the shop", async () => {
+      const product = await makeProduct("ACROPORA", firstCategoryId);
+      const user = await prisma.user.create({
+        data: {
+          email: `${PREFIX}@example.invalid`,
+          displayName: "Teszt",
+          role: "VIEWER",
+        },
+      });
+      const says = async (projection = "true") =>
+        (
+          await new ProductService(new ProductRepository(), {
+            MEDUSA_PROJECT_KNOWLEDGE: projection,
+          }).getProduct(product.id)
+        ).shopShowsApprovedCopy;
+      const copy = (block: "lead" | "metaDescription") =>
+        prisma.productCopy.create({
+          data: {
+            productId: product.id,
+            block,
+            body: "Jóváhagyott szöveg.",
+            status: "APPROVED",
+            revision: 1,
+            basedOn: {},
+            editedById: user.id,
+          },
+        });
+      assert.equal(await says(), false);
+      await copy("metaDescription");
+      assert.equal(await says(), false);
+      const lead = await copy("lead");
+      assert.equal(await says(), true);
+      assert.equal(await says("false"), false);
+
+      await prisma.product.update({
+        where: { id: product.id },
+        data: { catalogAuthority: "UNAS" },
+      });
+      assert.equal(await says(), false);
+      await prisma.product.update({
+        where: { id: product.id },
+        data: { catalogAuthority: "ACROPORA" },
+      });
+      await prisma.productCopy.update({
+        where: { id: lead.id },
+        data: { status: "DRAFT" },
+      });
+      assert.equal(await says(), false);
     });
 
     /**

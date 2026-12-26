@@ -429,6 +429,23 @@ describe("ProductBasicsEditor", () => {
     });
   });
 
+  // What turns this red: someone editing two texts the shop does not show, and the form saying nothing.
+  it("says when the shop shows an approved text in place of these two", () => {
+    const form = (shopShowsApprovedCopy: boolean) => (
+      <ProductBasicsEditor
+        token="token-1"
+        product={product({ shopShowsApprovedCopy })}
+        canManage
+        onSaved={() => {}}
+      />
+    );
+    const { rerender } = render(form(false));
+    const sentence = "A webshop most nem ezt a két leírást mutatja";
+    expect(screen.queryByText(sentence)).not.toBeInTheDocument();
+    rerender(form(true));
+    expect(screen.getByText(sentence)).toBeInTheDocument();
+  });
+
   /*
     ONE PREVIEW, WITH BOTH TEXTS, BY THE SHOP'S RULE. What turns this red: the
     order turned round, one of them missing, or a text that the other holds

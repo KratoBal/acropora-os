@@ -374,6 +374,13 @@ export function ProductDescriptionEditor({
   return (
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
       <div className="space-y-6">
+        {product.shopShowsApprovedCopy ? (
+          <Alert
+            variant="info"
+            title="A webshop most nem ezt a két leírást mutatja"
+            description="Ennek a terméknek van jóváhagyott termékismeret-szövege, a termékoldalon az áll a két leírás helyén."
+          />
+        ) : null}
         <DescriptionField
           {...kozos}
           label="Rövid leírás"

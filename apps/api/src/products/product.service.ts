@@ -34,6 +34,7 @@ import {
   detectImageContentType,
   imageFileNameFor,
 } from "../integrations/medusa/image-content-type.js";
+import { projectKnowledgeEnabled } from "../integrations/medusa/medusa-product-knowledge.service.js";
 import { productImageDocumentId } from "../integrations/medusa/product-image-storage-key.js";
 import {
   assertStorageKeyMatches,
@@ -695,12 +696,19 @@ export class ProductService {
     return updated;
   }
 
-  /** The detail, with the image hosts its description editor may use. */
+  /**
+   * The detail, with what its description editor has to know: the image hosts
+   * it may use, and whether the shop shows an approved text in place of ours.
+   */
   async getProduct(id: string) {
     const product = await this.requireProduct(id);
     return {
       ...product,
       descriptionImageHosts: richTextImageHosts(this.environment),
+      shopShowsApprovedCopy:
+        product.catalogAuthority === "ACROPORA" &&
+        projectKnowledgeEnabled(this.environment) &&
+        (await this.products.hasApprovedCopyFor(id, product.catalogAuthority)),
     };
   }
 

@@ -49,7 +49,9 @@ import {
   husbandryListState,
   type HusbandryListRow,
 } from "./product-husbandry-list.js";
+import { knowledgeRowsFor } from "../integrations/medusa/medusa-product-knowledge.service.js";
 import { unasShippingProfile } from "../integrations/medusa/medusa-unas-shipping.policy.js";
+import { projectedCopy } from "./knowledge/knowledge.policy.js";
 import {
   manualFlagsDifferingFromUnas,
   pinUnasShippingFlags,
@@ -702,6 +704,20 @@ export class ProductRepository extends Repository {
       },
       { isolationLevel: "Serializable" },
     );
+  }
+
+  /**
+   * Whether the approved product-knowledge text would replace this product's
+   * two texts on the shop's page: the projection's own rows and rule, so the
+   * form and the shop cannot disagree. The caller asks only when the
+   * projection of that text is on.
+   */
+  async hasApprovedCopyFor(
+    id: string,
+    catalogAuthority: string | null,
+  ): Promise<boolean> {
+    const { copy, facts } = await knowledgeRowsFor(this.productDatabase, id);
+    return Boolean(projectedCopy(copy, facts, catalogAuthority)?.description);
   }
 
   async findById(id: string): Promise<ProductDetail | null> {
