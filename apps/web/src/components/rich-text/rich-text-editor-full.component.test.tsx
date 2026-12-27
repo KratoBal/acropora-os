@@ -217,3 +217,36 @@ describe("a teljes profil kezelője és eszköztára", () => {
     expect(editor().getHTML().match(/<tr>/g)).toHaveLength(4);
   });
 });
+
+describe("a bolt saját útvonala a teljes profilban", () => {
+  const LINKES =
+    '<p><a href="/hu/termek/x">hal</a> és <a href="https://x.hu/a">kint</a></p>';
+
+  it("a betöltött relatív link a szerkesztőben és a tisztító után is megmarad", () => {
+    const { editor } = megjelenit({ value: LINKES });
+    expect(editor().getHTML()).toBe(LINKES);
+    expect(teljesTisztito(editor().getHTML())).toBe(LINKES);
+  });
+
+  it("a gomb célja is lehet bolti útvonal, idegen hosztra feloldódó alak nem", () => {
+    const { editor } = megjelenit();
+    fireEvent.click(screen.getByRole("button", { name: "Gomb (CTA)" }));
+    fireEvent.change(screen.getByLabelText("Gomb felirata"), {
+      target: { value: "Tovább" },
+    });
+    const beszur = () =>
+      screen.getByRole("button", {
+        name: "Gomb beszúrása",
+      }) as HTMLButtonElement;
+    fireEvent.change(screen.getByLabelText("Gomb célja"), {
+      target: { value: "//evil.example" },
+    });
+    expect(beszur().disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Gomb célja"), {
+      target: { value: "/hu/tudastar" },
+    });
+    expect(beszur().disabled).toBe(false);
+    fireEvent.click(beszur());
+    expect(editor().getHTML()).toContain('href="/hu/tudastar"');
+  });
+});

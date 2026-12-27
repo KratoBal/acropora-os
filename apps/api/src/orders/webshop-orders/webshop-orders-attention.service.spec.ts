@@ -126,6 +126,23 @@ describe("WebshopOrdersService.attention", () => {
     assert.equal(older.items[0]!.retryStopped, null);
   });
 
+  it("marks an entry whose shipped order is called off, and none for an older webshop", async () => {
+    const result = await service({
+      body: {
+        generated_at: "x",
+        count: 2,
+        items: [
+          { ...ATTENTION.items[0]!, parent_canceled: true },
+          { ...ATTENTION.items[1]!, parent_canceled: false },
+        ],
+      },
+    }).attention();
+    assert.equal(result.items[0]!.calledOff, true);
+    assert.equal(result.items[1]!.calledOff, undefined);
+    const older = await service({}).attention();
+    assert.equal(older.items[0]!.calledOff, undefined);
+  });
+
   it("an empty list from the webshop is available and empty: nothing needs attention", async () => {
     const result = await service({
       body: { generated_at: "x", count: 0, items: [] },

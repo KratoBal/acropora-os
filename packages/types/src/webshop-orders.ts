@@ -493,6 +493,13 @@ export interface WebshopOrderDetail {
   cancelled?: true;
   /** A webshop átmenet-táblájából: ide léptetheti a kezelő most. */
   nextStatuses: { status: WebshopOrderStatus; label: string }[];
+  /**
+   * Egy vegyes kosár szállított rendelése, amelynek a bolti (élő állatos) rendelése még nem jött létre: a „Sikertelenül
+   * lezárt” lépés előtt ezt ki kell mondani. `cardHeld`: a kártyán mind a két rész összege zárolva van; `closeCancels`: a
+   * lezárás lemondja a rendelést a webshopban, tehát a zárolás is feloldódik (kiszállítás alatt álló rendelésnél nem).
+   * Hiányzik, ha nincs ilyen, vagy a webshop még nem küldi.
+   */
+  pickupMissing?: { cardHeld: boolean; closeCancels: boolean };
   customer: {
     name: string | null;
     email: string;
@@ -1125,6 +1132,11 @@ export interface WebshopOrderAttentionItem {
    * döntés. `by` a webshop admin-azonosítója. `null`: a próbálkozás fut.
    */
   retryStopped: { at: string; reason: string; by: string | null } | null;
+  /**
+   * A szállított rendelést lemondták vagy sikertelenül lezárták: bolti rendelés már nem készül, a tétel csak azért áll itt,
+   * mert pénz maradt rajta.
+   */
+  calledOff?: true;
 }
 
 export interface WebshopOrderAttentionResponse {

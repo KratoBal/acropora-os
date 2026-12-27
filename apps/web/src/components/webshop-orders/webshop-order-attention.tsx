@@ -126,7 +126,14 @@ export function WebshopOrderAttention({ token }: { token: string }) {
               </span>
             )}
             : {KIND_TEXT[item.kind]}, {waitingText(item)}
-            {item.retryStopped ? (
+            {item.calledOff ? (
+              <span data-testid="figyelem-lezarva">
+                {" "}
+                A szállított rendelés már le van zárva, bolti rendelés nem
+                készül. A rajta maradt pénz (zárolás vagy befizetés) rendezése
+                kézi teendő.
+              </span>
+            ) : item.retryStopped ? (
               <span data-testid="figyelem-leallitva">
                 {" "}
                 Az ismételt próbálkozás leállítva
