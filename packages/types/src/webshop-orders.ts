@@ -1112,6 +1112,7 @@ export interface WebshopOrderNotesInput {
 /** `pickup_missing` comes from the webshop; the stock ones from the OS itself (card 24a40d20). */
 export type WebshopOrderAttentionKind =
   | "pickup_missing"
+  | "closed_pickup_live"
   | "invoice_stock_missing"
   | "storno_stock_missing"
   | "invoice_stock_unplaced";
@@ -1137,6 +1138,10 @@ export interface WebshopOrderAttentionItem {
    * mert pénz maradt rajta.
    */
   calledOff?: true;
+  /** `closed_pickup_live`: a sikertelenül lezárt szállított rendelés élő bolti átvételes párja. */
+  pickupOrder?: { orderId: string; displayId: number | null };
+  /** `closed_pickup_live`: a bolti rendelést közös kártyával fizették, és róla nem vontak le semmit. */
+  cardUnpaid?: true;
 }
 
 export interface WebshopOrderAttentionResponse {
