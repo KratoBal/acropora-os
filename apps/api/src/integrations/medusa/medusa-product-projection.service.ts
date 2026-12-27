@@ -3,6 +3,7 @@ import {
   type VariantMeasureInput,
   type WrittenMeasures,
 } from "./medusa-variant-measures.js";
+import { buildProductDescription } from "@acropora/rich-text";
 import { Injectable } from "@nestjs/common";
 
 import {
@@ -61,7 +62,6 @@ import {
   imageTextsMetadataPatch,
   type ProjectedImageText,
 } from "./medusa-image-texts.js";
-import { buildProductDescription } from "./product-description.js";
 import type { ShippingOnCreate } from "./medusa-shipping-on-create.js";
 import {
   projectVariantOptions,

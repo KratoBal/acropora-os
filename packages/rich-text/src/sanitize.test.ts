@@ -443,21 +443,60 @@ describe("a tisztito: a rovid profil", () => {
     );
   });
 
-  it("a bolti utvonal csak a rovid profilban, es csak a biztonsagos alakban megy at", () => {
-    for (const rossz of [
-      "//evil.example",
-      "/\\evil.example",
-      "/a b",
-      "javascript:alert(1)",
-    ])
-      assert.equal(rovid(`<a href="${rossz}">x</a>`), "<a>x</a>", rossz);
+  it("a bolti utvonal a rovid es a teljes profilban megy at, a levelben nem", () => {
+    for (const profile of ["short", "full"] as const) {
+      for (const jo of [
+        "/store",
+        "/hu/termek/x",
+        "/hu/tudastar",
+        "/hu/termek/x?a=1&amp;b=2#leiras",
+      ])
+        assert.equal(
+          sanitizeRichHtml(`<a href="${jo}">x</a>`, { profile }),
+          `<a href="${jo}">x</a>`,
+          `${profile} ${jo}`,
+        );
+      assert.equal(isAllowedRichHref("/hu/termek/x", { profile }), true);
+    }
     assert.equal(sanitizeRichHtml('<a href="/store">x</a>'), "<a>x</a>");
     assert.equal(
-      sanitizeRichHtml('<a href="/store">x</a>', { profile: "full" }),
+      sanitizeRichHtml('<a href="/store">x</a>', { profile: "email" }),
       "<a>x</a>",
     );
-    assert.equal(isAllowedRichHref("/store", { profile: "short" }), true);
     assert.equal(isAllowedRichHref("/store"), false);
+  });
+
+  it("ami a bongeszoben idegen hosztta valna, az egyik profilban sem utvonal", () => {
+    for (const profile of ["short", "full"] as const)
+      for (const rossz of [
+        "//evil.example",
+        "/\\evil.example",
+        "/\t/evil.example",
+        "/ /evil.example",
+        "/\n/evil.example",
+        "/&#47;evil.example",
+        "/&#x2F;evil.example",
+        "/&sol;evil.example",
+        "/&bsol;evil.example",
+        "/&#9;/evil.example",
+        "/&Tab;/evil.example",
+        "/a b",
+        "javascript:alert(1)",
+        "java\tscript:alert(1)",
+        "relativ/ut",
+        "./ut",
+      ]) {
+        assert.equal(
+          sanitizeRichHtml(`<a href="${rossz}">x</a>`, { profile }),
+          "<a>x</a>",
+          `${profile} ${JSON.stringify(rossz)}`,
+        );
+        assert.equal(
+          isAllowedRichHref(rossz, { profile }),
+          false,
+          `${profile} ${JSON.stringify(rossz)}`,
+        );
+      }
   });
 
   it("idempotens", () => {

@@ -1021,6 +1021,7 @@ export class ProductRepository extends Repository {
             data: {
               name: input.name,
               description: input.description,
+              descriptionLong: input.descriptionLong,
               type: input.productType,
               brandId: input.brandId,
               webshopSellable: input.webshopSellable,

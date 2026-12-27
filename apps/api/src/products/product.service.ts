@@ -100,18 +100,20 @@ export const PRODUCT_ENVIRONMENT = Symbol("PRODUCT_ENVIRONMENT");
  * cikkben (barracuda, #1875/#1877): egy idegen hoszt kepe a boltban harmadik
  * feles betoltes. Az ures lista egy kepet sem enged at.
  */
-function withSanitizedDescription<T extends { description?: string | null }>(
-  input: T,
-  imageHosts: readonly string[],
-): T {
-  if (typeof input.description !== "string") return input;
-  return {
-    ...input,
-    description: sanitizeRichHtml(input.description, {
-      profile: "full",
-      allowedImageHosts: imageHosts,
-    }),
-  };
+function withSanitizedDescriptions<
+  T extends { description?: string | null; descriptionLong?: string | null },
+>(input: T, imageHosts: readonly string[]): T {
+  const out = { ...input };
+  // both texts, by the same cleaner: the short and the long one stand on the same shop page
+  for (const field of ["description", "descriptionLong"] as const) {
+    const html = input[field];
+    if (typeof html === "string")
+      out[field] = sanitizeRichHtml(html, {
+        profile: "full",
+        allowedImageHosts: imageHosts,
+      });
+  }
+  return out;
 }
 
 /** A QR-lapra egyszerre kérhető termékek felső határa: 4 oldal (oldalanként 10). */
@@ -141,7 +143,7 @@ export class ProductService {
    */
   async createProduct(input: CreateProductDto, actorUserId?: string) {
     const product = await this.products.create(
-      withSanitizedDescription(input, richTextImageHosts(this.environment)),
+      withSanitizedDescriptions(input, richTextImageHosts(this.environment)),
       actorUserId,
     );
     let slug: string | null = null;
@@ -217,7 +219,7 @@ export class ProductService {
     return this.products
       .update(
         id,
-        withSanitizedDescription(input, richTextImageHosts(this.environment)),
+        withSanitizedDescriptions(input, richTextImageHosts(this.environment)),
       )
       .catch(webshopRuleToHttp);
   }

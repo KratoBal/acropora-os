@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { ProductDetail } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -46,6 +47,7 @@ const product = (overrides: Partial<ProductDetail> = {}): ProductDetail =>
     id: "product-1",
     name: "Régi név",
     description: "Régi leírás",
+    descriptionLong: null,
     catalogAuthority: "ACROPORA",
     origin: "UNAS",
     primaryCategory: { id: "cat-1", name: "Szivattyúk" },
@@ -55,6 +57,18 @@ const product = (overrides: Partial<ProductDetail> = {}): ProductDetail =>
     images: [],
     ...overrides,
   }) as unknown as ProductDetail;
+
+/** Typing into one of the two editors, by its label, through TipTap's own API. */
+async function type(label: string, html: string) {
+  const field = await screen.findByLabelText(label);
+  act(() => {
+    (
+      field as HTMLElement & {
+        editor: { commands: { setContent(html: string): boolean } };
+      }
+    ).editor.commands.setContent(html);
+  });
+}
 
 beforeEach(() => {
   api.update.mockReset();
@@ -75,7 +89,7 @@ describe("ProductBasicsEditor", () => {
    * A három mező egy űrlapon megy be, egy mentéssel. Külön-külön ellenőrizve a
    * teszt egy olyan szerkesztővel is átmenne, ami hármat kér és egyet küld.
    */
-  it("sends all four fields in one save", async () => {
+  it("sends every field in one save", async () => {
     api.update.mockResolvedValue(product());
     api.detail.mockResolvedValue(
       product({ name: "Új név", description: "Új leírás" }),
@@ -98,14 +112,11 @@ describe("ProductBasicsEditor", () => {
       A leiras a kozos szerkesztoben all (contenteditable), a parancs a TipTap
       API-jan megy: a billentyu-szimulacio a happy-dom alatt nem hu.
     */
-    const leiras = await screen.findByLabelText("Leírás");
-    act(() => {
-      (
-        leiras as HTMLElement & {
-          editor: { commands: { setContent(html: string): boolean } };
-        }
-      ).editor.commands.setContent("<p>Új <strong>leírás</strong></p>");
-    });
+    await type("Rövid leírás", "<p>Új <strong>leírás</strong></p>");
+    await type(
+      "Hosszú leírás",
+      "<table><tbody><tr><td><p>PAR</p></td></tr></tbody></table>",
+    );
     /**
      * AZ OPCIÓRA VÁRUNK, NEM A MEZŐRE, és ez a különbség tette billegővé ezt a
      * tesztet 2026-09-01-ig.
@@ -131,6 +142,8 @@ describe("ProductBasicsEditor", () => {
       expect(api.update).toHaveBeenCalledWith("token-1", "product-1", {
         name: "Új név",
         description: "<p>Új <strong>leírás</strong></p>",
+        descriptionLong:
+          "<table><tbody><tr><td><p>PAR</p></td></tr></tbody></table>",
         primaryCategoryId: "cat-2",
         webshopSellable: false,
       }),
@@ -263,6 +276,7 @@ describe("ProductBasicsEditor", () => {
         token="token-1"
         product={product({
           description: '<div style="color:red">UNAS leírás</div>',
+          descriptionLong: '<div style="color:red">UNAS hosszú</div>',
         })}
         canManage
         onSaved={() => {}}
@@ -276,6 +290,172 @@ describe("ProductBasicsEditor", () => {
 
     await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
     expect(api.update.mock.calls[0]?.[2]).not.toHaveProperty("description");
+    expect(api.update.mock.calls[0]?.[2]).not.toHaveProperty("descriptionLong");
+  });
+
+  /*
+    THE TWO TEXTS ARE SEPARATE IN THE SAVE (card 33dcdc59). What turns this red:
+    a fix of one text sending the other along (the server would clean it
+    unasked), the long text landing in the short field, or a cleared long text
+    going out as an empty paragraph instead of null.
+  */
+  it("sends only the text that was edited, and null for a cleared one", async () => {
+    api.update.mockResolvedValue(product());
+    // the server gives back what the first save stored
+    api.detail
+      .mockResolvedValueOnce(product({ descriptionLong: "<p>Új hosszú</p>" }))
+      .mockResolvedValue(product());
+    render(
+      <ProductBasicsEditor
+        token="token-1"
+        product={product({ descriptionLong: "<p>Régi hosszú</p>" })}
+        canManage
+        onSaved={() => {}}
+      />,
+    );
+    await type("Hosszú leírás", "<p>Új hosszú</p>");
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    expect(api.update.mock.calls[0]?.[2]).toMatchObject({
+      descriptionLong: "<p>Új hosszú</p>",
+    });
+    expect(api.update.mock.calls[0]?.[2]).not.toHaveProperty("description");
+
+    await screen.findByRole("button", { name: "Mentés" });
+    await type("Hosszú leírás", "");
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(2));
+    expect(api.update.mock.calls[1]?.[2]).toMatchObject({
+      descriptionLong: null,
+    });
+
+    // a third save touches neither: the marks are cleared by the save
+    fireEvent.click(await screen.findByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(3));
+    expect(api.update.mock.calls[2]?.[2]).not.toHaveProperty("descriptionLong");
+  });
+
+  /*
+    WHAT THE SAVE DROPPED LEAVES THE EDITOR TOO. What turns this red: the old
+    picture still standing in the editor after "Mentve", though the server no
+    longer has it.
+  */
+  it("shows the stored text in the editor after a save", async () => {
+    api.update.mockResolvedValue(product());
+    api.detail.mockResolvedValue(
+      product({ descriptionLong: "<p>Tárolt szöveg</p>" }),
+    );
+    render(
+      <ProductBasicsEditor
+        token="token-1"
+        product={product()}
+        canManage
+        onSaved={() => {}}
+      />,
+    );
+    await type(
+      "Hosszú leírás",
+      '<p>Tárolt szöveg</p><p><img src="https://cdn.unas.hu/regi.jpg"></p>',
+    );
+    const editor = screen.getByLabelText("Hosszú leírás");
+    expect(editor.querySelector("img[src]")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(editor.querySelector("img[src]")).toBeNull());
+    expect(editor).toHaveTextContent("Tárolt szöveg");
+  });
+
+  /*
+    TYPED WHILE THE SAVE RUNS (barracuda, #3750). What turns this red: the
+    answer taking the mark off the new text, so the next save leaves it out and
+    the reading back puts the old one in its place, without a word.
+  */
+  it("keeps and sends what was typed while a save was running", async () => {
+    let answer: (value: ProductDetail) => void = () => {};
+    api.update.mockReturnValueOnce(
+      new Promise<ProductDetail>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    api.update.mockResolvedValue(product());
+    api.detail
+      .mockResolvedValueOnce(product({ descriptionLong: "<p>Első</p>" }))
+      .mockResolvedValue(product({ descriptionLong: "<p>Második</p>" }));
+    render(
+      <ProductBasicsEditor
+        token="token-1"
+        product={product()}
+        canManage
+        onSaved={() => {}}
+      />,
+    );
+    await type("Hosszú leírás", "<p>Első</p>");
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    await type("Hosszú leírás", "<p>Második</p>");
+    act(() => answer(product()));
+    await screen.findByText("Mentve");
+    expect(screen.getByLabelText("Hosszú leírás")).toHaveTextContent("Második");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(2));
+    expect(api.update.mock.calls[1]?.[2]).toMatchObject({
+      descriptionLong: "<p>Második</p>",
+    });
+    expect(api.update.mock.calls[1]?.[2]).not.toHaveProperty("description");
+  });
+
+  // What turns this red: a refused save forgetting that the text still waits to be sent.
+  it("sends the text again after a failed save", async () => {
+    api.update.mockRejectedValueOnce(new Error("Nincs kapcsolat"));
+    api.update.mockResolvedValue(product());
+    api.detail.mockResolvedValue(product());
+    render(
+      <ProductBasicsEditor
+        token="token-1"
+        product={product()}
+        canManage
+        onSaved={() => {}}
+      />,
+    );
+    await type("Rövid leírás", "<p>Új rövid</p>");
+    await type("Hosszú leírás", "<p>Új hosszú</p>");
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    await screen.findByText("Nincs kapcsolat");
+    fireEvent.click(await screen.findByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(2));
+    expect(api.update.mock.calls[1]?.[2]).toMatchObject({
+      description: "<p>Új rövid</p>",
+      descriptionLong: "<p>Új hosszú</p>",
+    });
+  });
+
+  /*
+    ONE PREVIEW, WITH BOTH TEXTS, BY THE SHOP'S RULE. What turns this red: the
+    order turned round, one of them missing, or a text that the other holds
+    word for word shown twice (the shop shows it once).
+  */
+  it("previews the two texts together, the short one first, a repetition once", async () => {
+    render(
+      <ProductBasicsEditor
+        token="token-1"
+        product={product({
+          description: "<p>Rövid szöveg.</p>",
+          descriptionLong: "<p>Hosszú szöveg.</p>",
+        })}
+        canManage
+        onSaved={() => {}}
+      />,
+    );
+    const preview = () => screen.getByTestId("web-content-preview-body");
+    expect(preview().textContent?.replace(/\s+/g, "")).toBe(
+      "Rövidszöveg.Hosszúszöveg.",
+    );
+    await type("Hosszú leírás", "<p>Rövid szöveg.</p><p>És a folytatása.</p>");
+    await waitFor(() =>
+      expect(preview().textContent?.replace(/\s+/g, "")).toBe(
+        "Rövidszöveg.Ésafolytatása.",
+      ),
+    );
   });
 
   it("names what the editor cannot keep, and shows the live preview", () => {
@@ -284,17 +464,31 @@ describe("ProductBasicsEditor", () => {
         token="token-1"
         product={product({
           description:
-            '<div style="color:red"><p>UNAS <span class="x">leírás</span></p></div><table><tbody><tr><td>Méret</td><td>20 cm</td></tr></tbody></table>',
+            '<meta charset="utf-8"><div style="color:red"><p>UNAS <span class="x">leírás</span></p></div><table><tbody><tr><td>Méret</td><td>20 cm</td></tr></tbody></table>',
+          descriptionLong:
+            '<meta charset="utf-8"><p class="x">Csak láthatatlan jelölés</p>',
         })}
         canManage
         onSaved={() => {}}
       />,
     );
 
+    // the warning stands at the short text only: nothing a customer sees goes from the long one
+    const shortField = screen.getByRole("group", {
+      name: "Rövid leírás szerkesztője",
+    });
     expect(
-      screen.getByText("A mostani leírás egy része nem marad meg"),
+      screen.getByText("Módosításkor nem minden marad meg ebből a szövegből"),
+    ).toBe(
+      within(shortField).getByText(
+        "Módosításkor nem minden marad meg ebből a szövegből",
+      ),
+    );
+    expect(
+      within(shortField).getByText(
+        /eltűnik belőle: betűszín vagy betűméret\. /,
+      ),
     ).toBeInTheDocument();
-    expect(screen.getByText(/\(div style, span class\)/)).toBeInTheDocument();
     const elonezet = screen.getByTestId("web-content-preview");
     expect(elonezet).toHaveTextContent("Régi név");
     expect(
@@ -341,11 +535,14 @@ describe("ProductBasicsEditor", () => {
       />,
     );
 
-    expect(screen.getByText(/img src/)).toBeInTheDocument();
+    expect(screen.getByText(/eltűnik belőle: 1 kép/)).toBeInTheDocument();
     expect(
       screen.getByTestId("web-content-preview-body").querySelector("img"),
     ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Kép beszúrása" }));
+    const shortField = within(
+      screen.getByRole("group", { name: "Rövid leírás szerkesztője" }),
+    );
+    fireEvent.click(shortField.getByRole("button", { name: "Kép beszúrása" }));
     const valaszto = screen.getByRole("group", { name: "Kép választása" });
     expect(valaszto.querySelector('[aria-label="saját"]')).not.toBeNull();
     expect(valaszto.querySelector('[aria-label="idegen"]')).toBeNull();
