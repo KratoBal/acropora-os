@@ -19,6 +19,7 @@ function sourceProduct(
     mirrorState: "ACTIVE",
     catalogAuthority: "UNAS",
     description: null,
+    descriptionLong: null,
     brand: { name: "Aqua Medic" },
     categories: [{ category: { name: "Tengeri akvarisztika" } }],
     variants: [
@@ -39,45 +40,90 @@ function sourceProduct(
 }
 
 describe("which description the document carries", () => {
-  it("uses our own text only when the catalogue is ours AND the text exists", () => {
-    /**
-     * A TULAJDONJOG DÖNT, NEM A FRISSESSÉG. A két bemenet külön-külön nem
-     * elég: az átvett gazdaság üres leírással a tükrözött szöveget hagyja a
-     * helyén, különben egy átvétel önmagában KIÜRÍTENÉ a keresést arra a
-     * termékre.
-     */
-    assert.equal(
+  /*
+    OWNERSHIP DECIDES, NOTHING ELSE (acrobot 82944). What turns this red: the
+    frozen mirror speaking for a product we own, also when a text of ours is
+    empty (somebody may have deleted it here), or a shop-owned product reading
+    our fields.
+  */
+  it("reads our texts for a product we own, the mirror's for the shop's", () => {
+    const chosen = (
+      catalogAuthority: string | null,
+      description: string | null,
+      descriptionLong: string | null,
+    ) =>
       chooseDescription({
-        catalogAuthority: "ACROPORA",
-        description: "Saját leírás",
+        catalogAuthority,
+        description,
+        descriptionLong,
         unasSnapshot: {
-          descriptionShort: "Bolti leírás",
-          descriptionLong: null,
+          descriptionShort: "Bolti rövid",
+          descriptionLong: "Bolti hosszú",
         },
-      }).source,
-      "acropora",
+      });
+    const ours = (short: string | null, long: string | null) => ({
+      source: "acropora",
+      short,
+      long,
+    });
+    const shops = {
+      source: "unas",
+      short: "Bolti rövid",
+      long: "Bolti hosszú",
+    };
+    assert.deepEqual(
+      chosen("ACROPORA", "<p>Rövid</p>", "<p>Hosszú</p>"),
+      ours("Rövid", "Hosszú"),
     );
-    assert.equal(
-      chooseDescription({
-        catalogAuthority: "ACROPORA",
-        description: "   ",
-        unasSnapshot: {
-          descriptionShort: "Bolti leírás",
-          descriptionLong: null,
-        },
-      }).source,
-      "unas",
+    assert.deepEqual(
+      chosen("ACROPORA", null, "<p>Hosszú</p>"),
+      ours(null, "Hosszú"),
     );
-    assert.equal(
-      chooseDescription({
-        catalogAuthority: "UNAS",
-        description: "Saját leírás",
-        unasSnapshot: {
-          descriptionShort: "Bolti leírás",
-          descriptionLong: null,
-        },
-      }).source,
-      "unas",
+    assert.deepEqual(chosen("ACROPORA", "Rövid", null), ours("Rövid", null));
+    assert.deepEqual(
+      chosen("ACROPORA", "<p></p>", "<p>&nbsp;</p>"),
+      ours(null, null),
+    );
+    assert.deepEqual(chosen("ACROPORA", null, null), ours(null, null));
+    assert.deepEqual(chosen("UNAS", "Rövid", "Hosszú"), shops);
+    assert.deepEqual(chosen(null, "Rövid", "Hosszú"), shops);
+  });
+
+  /*
+    THE SAME TEXT AS ON THE SHOP'S PAGE (`buildProductDescription`). What turns
+    this red: a repeated text given to the model twice, a word of either text
+    lost by the join, or the short text leaving its own band.
+  */
+  it("says a repeated text once, as the shop's page does", () => {
+    const own = (description: string, descriptionLong: string) => {
+      const { short, long } = chooseDescription({
+        catalogAuthority: "ACROPORA",
+        description,
+        descriptionLong,
+        unasSnapshot: null,
+      });
+      return [short, long];
+    };
+    assert.deepEqual(own("<p>Ugyanaz</p>", "<p>Ugyanaz</p>"), [
+      "Ugyanaz",
+      null,
+    ]);
+    assert.deepEqual(own("<p>Só</p>", "<p>Só</p><p>20 kg</p>"), [
+      null,
+      "Só\n20 kg",
+    ]);
+    assert.deepEqual(own("<p>Só</p><p>20 kg</p>", "<p>Só</p>"), [
+      "Só\n20 kg",
+      null,
+    ]);
+    const shared =
+      "<p>Ez a bekezdés mind a két szövegben szóról szóra ott áll.</p>";
+    assert.deepEqual(
+      own(`<p>Csak a rövidben.</p>${shared}`, `${shared}<p>Csak itt.</p>`),
+      [
+        "Csak a rövidben.",
+        "Ez a bekezdés mind a két szövegben szóról szóra ott áll.\nCsak itt.",
+      ],
     );
   });
 
@@ -88,6 +134,7 @@ describe("which description the document carries", () => {
     const chosen = chooseDescription({
       catalogAuthority: "ACROPORA",
       description: "Saját leírás",
+      descriptionLong: null,
       unasSnapshot: {
         descriptionShort: "Bolti rövid",
         descriptionLong: "Bolti hosszú",

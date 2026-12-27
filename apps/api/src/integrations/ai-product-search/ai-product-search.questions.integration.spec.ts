@@ -5,6 +5,7 @@ import { prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../../common/integration-database.js";
 import { nincsMaradek } from "../../common/takaritas-leltar.js";
+import { chooseDescription } from "./ai-product-search.document.js";
 import { AiProductSearchRepository } from "./ai-product-search.repository.js";
 import { writeSearchDocument } from "./ai-product-search.writer.js";
 
@@ -138,6 +139,43 @@ describe(
         .filter((row) => row.id.startsWith(PREFIX))
         .map((row) => row.name);
     }
+
+    /*
+      THE LONG TEXT OF A PRODUCT WE OWN (card 33dcdc59), through both real
+      selects: a field left out of either comes back as an empty text, with no
+      error. The snapshot's old text must not be found.
+    */
+    it("our own long text, in the index and in the answer", async () => {
+      const id = `${PREFIX}long`;
+      await prisma.product.create({
+        data: {
+          id,
+          name: "Próba mészreaktor",
+          catalogAuthority: "ACROPORA",
+          description: "<p>Rövid bemutató.</p>",
+          descriptionLong: "<p>Kvarcbetétes keringetővel.</p>",
+          unasSnapshot: {
+            create: {
+              rawPayload: {},
+              descriptionLong: "<p>Porcelánbetétes keringetővel.</p>",
+            },
+          },
+        },
+      });
+      assert.ok(await writeSearchDocument(prisma, id));
+      const { rows } = await new AiProductSearchRepository().search(
+        "kvarcbetétes",
+        10,
+      );
+      const row = rows.find((entry) => entry.id === id);
+      assert.ok(row, "not found by a word of its long text");
+      assert.deepEqual(chooseDescription(row), {
+        source: "acropora",
+        short: "Rövid bemutató.",
+        long: "Kvarcbetétes keringetővel.",
+      });
+      assert.deepEqual(await found("porcelánbetétes"), []);
+    });
 
     it("every product by its own full name, with the hyphens, dots and slashes in it", async () => {
       for (const { name } of PRODUCTS)
