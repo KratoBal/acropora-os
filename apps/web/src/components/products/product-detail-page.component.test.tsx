@@ -146,6 +146,7 @@ const detail: ProductDetail = {
   saleGrossPrice: null,
   stockOnHand: null,
   description: "Tengeri só",
+  descriptionLong: null,
   categories: [],
   images: [],
   channelListings: [],
@@ -693,7 +694,7 @@ describe("ProductDetailPage mirror ownership", () => {
     expect(screen.queryByText("Alapadatok szerkesztése")).toBeNull();
   });
 
-  it("az átvett terméken megjeleníti a három mező szerkesztőjét", async () => {
+  it("az átvett terméken megjeleníti az alapadatok szerkesztőjét", async () => {
     api.detail.mockResolvedValue(localDetail);
 
     render(<ProductDetailPage productId="product-1" />);
@@ -706,7 +707,8 @@ describe("ProductDetailPage mirror ownership", () => {
       A LEIRAS A KOZOS SZERKESZTO: a TipTap egy effektben jon letre
       (`immediatelyRender: false`), tehat a neve egy korrel kesobb all ott.
     */
-    expect(await screen.findByLabelText("Leírás")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Rövid leírás")).toBeInTheDocument();
+    expect(screen.getByLabelText("Hosszú leírás")).toBeInTheDocument();
     expect(screen.getByLabelText("Elsődleges kategória")).toBeInTheDocument();
   });
 
@@ -788,7 +790,7 @@ describe("ProductDetailPage mirror ownership", () => {
       await screen.findByText(/Nincs végleg megszűntnek jelölve/),
     ).toBeInTheDocument();
     expect(screen.queryByText(/a UNAS-állapotból jelzi/)).toBeNull();
-    expect(await screen.findByLabelText("Leírás")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Rövid leírás")).toBeInTheDocument();
     expect(screen.queryByText(/a szinkron nem hozza vissza/)).toBeNull();
     expect(screen.getByText(/nem lehet visszahozni/)).toBeInTheDocument();
     unmount();
@@ -1042,6 +1044,24 @@ describe("ProductDetailPage mirror ownership", () => {
     const field = findMirrorField("Utolsó beszerár");
     expect(field.getByText("—")).toBeInTheDocument();
     expect(field.queryByText(/EUR|HUF|USD/)).not.toBeInTheDocument();
+  });
+
+  /*
+    BOTH TEXTS, AS THE SHOP SHOWS THEM (card 33dcdc59). What turns this red: the
+    long text missing from the page (it was, until the editor could write it),
+    or the order turned round.
+  */
+  it("a termékleírás a rövid és utána a hosszú szöveget mutatja", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      description: "<p>Rövid szöveg.</p>",
+      descriptionLong: "<p>Hosszú szöveg.</p>",
+    });
+    render(<ProductDetailPage productId="product-1" />);
+    const description = await screen.findByTestId("product-description");
+    expect(description.textContent?.replace(/\s+/g, "")).toBe(
+      "Rövidszöveg.Hosszúszöveg.",
+    );
   });
 
   it("a termékleírásban megtartja az engedélyezett HTML-formázást", async () => {

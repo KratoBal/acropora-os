@@ -256,14 +256,17 @@ export type ElhelyezesiIgeny =
 /**
  * A termék üzleti mezői, amiket az Acropora OS felől szerkeszteni lehet.
  *
- * Csak az a három mező szerepel benne, aminek a tulajdonjoga átkerült:
- * `name`, `description`, `primaryCategoryId`. A tükör-könyvelési mezők
+ * Csak az a mező szerepel benne, aminek a tulajdonjoga átkerült (`name`,
+ * `description`, `descriptionLong`, `primaryCategoryId`, ...). A tükör-könyvelési mezők
  * szándékosan hiányoznak, mert azok a szinkron tulajdonában maradnak, és a
  * szerver ezen az úton nem is írná őket.
  */
 export interface ProductUpdateInput {
   name?: string;
+  /** The short text; it stands first on the shop's product page. */
   description?: string | null;
+  /** The long text; it follows the short one on the shop's product page. */
+  descriptionLong?: string | null;
   primaryCategoryId?: string | null;
   /** A márka (kártya 94f8e5d0, S2): `null` törli; ismeretlen azonosítóra a szerver 400-at ad. */
   brandId?: string | null;
@@ -322,7 +325,13 @@ export interface ProductListResponse {
 export type ProductLivestockKind = "FISH" | "INVERTEBRATE" | "CORAL";
 
 export interface ProductDetail extends ProductListItem {
+  /** The short text; it stands first on the shop's product page. */
   description: string | null;
+  /**
+   * The long text; it follows the short one on the shop's product page
+   * (`buildProductDescription` in `@acropora/rich-text` joins the two).
+   */
+  descriptionLong: string | null;
   /**
    * A SAJÁT webshopunkban megvásárolható-e; a felületen "Vásárolható".
    *

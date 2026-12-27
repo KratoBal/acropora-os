@@ -10,6 +10,14 @@ import {
 
 import { PRODUCT_TYPES, type ProductTypeValue } from "./create-product.dto.js";
 
+/**
+ * The longest description the save takes, for both texts. Measured 2026-12-26
+ * on the live texts of 245 products, in the editor's own output: the longest is
+ * 7114 characters, and nine are over 5000, the limit until then, so those could
+ * not have been saved at all.
+ */
+export const PRODUCT_DESCRIPTION_MAX_LENGTH = 20_000;
+
 export class UpdateProductDto {
   @IsOptional()
   @IsString()
@@ -19,8 +27,18 @@ export class UpdateProductDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(5000)
+  @MaxLength(PRODUCT_DESCRIPTION_MAX_LENGTH, {
+    message: "A rövid leírás túl hosszú (legfeljebb 20 000 karakter lehet).",
+  })
   description?: string | null;
+
+  /** The long text; the same rules as the short one (`description`). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(PRODUCT_DESCRIPTION_MAX_LENGTH, {
+    message: "A hosszú leírás túl hosszú (legfeljebb 20 000 karakter lehet).",
+  })
+  descriptionLong?: string | null;
 
   @IsOptional()
   @IsIn(PRODUCT_TYPES)

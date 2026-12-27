@@ -1,6 +1,7 @@
 "use client";
 
 import { PilotBackLink } from "@/components/pilot/pilot-back-link";
+import { buildProductDescription } from "@acropora/rich-text";
 import {
   Alert,
   PilotDataGrid,
@@ -732,8 +733,15 @@ export function ProductDetailPage({ productId }: { productId: string }) {
   }, [canView, productId, requestVersion, token]);
 
   const descriptionHtml = useMemo(
-    () => sanitizeDescriptionHtml(product?.description ?? ""),
-    [product?.description],
+    () =>
+      sanitizeDescriptionHtml(
+        // both texts, joined as the shop's product page shows them (card 33dcdc59)
+        buildProductDescription(
+          product?.description ?? null,
+          product?.descriptionLong ?? null,
+        ).description ?? "",
+      ),
+    [product?.description, product?.descriptionLong],
   );
 
   if (!canView) {
@@ -1234,7 +1242,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
 
   const description = (
     <PilotSection title="Termékleírás">
-      {product.description ? (
+      {descriptionHtml ? (
         <div
           data-testid="product-description"
           className={DESCRIPTION_HTML_CLASS}
