@@ -245,6 +245,19 @@ const TERMINAL: readonly WebshopOrderStatus[] = [
   "closed_unsuccessfully",
 ];
 
+/** Amit a „Sikertelenül lezárt” a még el nem készült bolti rendeléssel tesz (kártya c550937d). */
+function pickupMissingText({
+  cardHeld,
+  closeCancels,
+}: NonNullable<WebshopOrderDetail["pickupMissing"]>): string {
+  const first =
+    "A vásárlás bolti (élő állatos) rendelése még nem készült el. A lezárás azt is megszünteti: bolti rendelés nem lesz.";
+  if (!cardHeld) return first;
+  return closeCancels
+    ? `${first} A teljes kártyás zárolás is feloldódik, a bolti rész összege is.`
+    : `${first} A kártyás zárolás viszont megmarad: a feloldása kézi teendő.`;
+}
+
 /**
  * STÁTUSZ MÓDOSÍTÁSA (a prompt 9. pontja): csak a webshop átmenet-táblája
  * szerinti következő státuszok. A hiba (például a Kiszállításkori levonás
@@ -363,6 +376,15 @@ function StatusDialog({
           />
           Vevő értesítése
         </label>
+        {next === "closed_unsuccessfully" && order.pickupMissing ? (
+          <p
+            role="alert"
+            data-testid="lezaras-bolti-hianyzik"
+            className="rounded-lg border border-pilot-amber-100 bg-pilot-amber-50 p-3 text-sm text-pilot-grey-800"
+          >
+            {pickupMissingText(order.pickupMissing)}
+          </p>
+        ) : null}
         {personalOffered ? (
           <div className="space-y-1 rounded-lg border border-pilot-grey-200 p-3">
             <label className="flex items-center gap-2 text-sm text-pilot-grey-800">
