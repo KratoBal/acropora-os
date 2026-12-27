@@ -200,6 +200,8 @@ describe("ProductService", () => {
       catalogAuthority: "ACROPORA",
       // the same list the save cleans with; a malformed entry is dropped
       descriptionImageHosts: ["static.acropora.hu"],
+      // the projection of the approved text is off: nobody asked the database
+      shopShowsApprovedCopy: false,
     });
   });
 

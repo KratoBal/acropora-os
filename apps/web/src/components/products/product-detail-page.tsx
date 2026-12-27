@@ -1320,12 +1320,18 @@ export function ProductDetailPage({ productId }: { productId: string }) {
           {
             id: "authority",
             main: (
+              /*
+                These three read the product again instead of taking the answer
+                of their save: only the detail endpoint says what the
+                description editor below has to know (the image hosts, and
+                whether the shop shows an approved text).
+              */
               <div className="space-y-4">
                 <ProductAuthorityCard
                   token={token}
                   product={product}
                   canTransfer={canTransferAuthority}
-                  onTransferred={setProduct}
+                  onTransferred={() => setRequestVersion((n) => n + 1)}
                 />
                 {/*
                   A KÉSZLETKEZELÉS (kártya 94f8e5d0, acrobot 71040): csak az OS-ben felvett terméken; a UNAS- és az átvett termékre nem nyitjuk.
@@ -1336,7 +1342,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                     token={token}
                     product={product}
                     canManage={canManage}
-                    onChanged={setProduct}
+                    onChanged={() => setRequestVersion((n) => n + 1)}
                   />
                 ) : null}
                 {product.catalogAuthority === "ACROPORA" &&
@@ -1345,7 +1351,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                     token={token}
                     product={product}
                     canManage={canManage}
-                    onChanged={setProduct}
+                    onChanged={() => setRequestVersion((n) => n + 1)}
                   />
                 ) : null}
                 {product.catalogAuthority === "ACROPORA" &&

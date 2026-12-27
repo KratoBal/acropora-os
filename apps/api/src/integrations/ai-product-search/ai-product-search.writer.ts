@@ -26,6 +26,7 @@ export const AI_SEARCH_DOCUMENT_SELECT = {
   mirrorState: true,
   catalogAuthority: true,
   description: true,
+  descriptionLong: true,
   brand: { select: { name: true } },
   categories: { select: { category: { select: { name: true } } } },
   variants: {

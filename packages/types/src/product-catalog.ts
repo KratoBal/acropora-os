@@ -384,6 +384,12 @@ export interface ProductDetail extends ProductListItem {
    * passes no image: the safe direction.
    */
   descriptionImageHosts?: string[];
+  /**
+   * The shop shows the approved product-knowledge text in place of
+   * `description` and `descriptionLong` (the projection's own rule, and its
+   * switch is on). Only the detail endpoint sets it.
+   */
+  shopShowsApprovedCopy?: boolean;
 }
 
 export interface CatalogOption {

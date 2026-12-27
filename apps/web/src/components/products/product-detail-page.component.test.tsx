@@ -14,6 +14,9 @@ import { ProductDetailPage } from "./product-detail-page";
 const api = vi.hoisted(() => ({
   detail: vi.fn(),
   updateExtension: vi.fn(),
+  takeCatalogAuthority: vi.fn(),
+  setStockTracked: vi.fn(),
+  setWebshopExcluded: vi.fn(),
   update: vi.fn(),
   categoryOptions: vi.fn(),
   brandOptions: vi.fn(),
@@ -1045,6 +1048,51 @@ describe("ProductDetailPage mirror ownership", () => {
     expect(field.getByText("—")).toBeInTheDocument();
     expect(field.queryByText(/EUR|HUF|USD/)).not.toBeInTheDocument();
   });
+
+  /*
+    WHAT ONLY THE DETAIL SAYS SURVIVES THE THREE SAVES ABOVE THE EDITOR
+    (barracuda, #3754). The answer of these saves has neither the sentence's
+    flag nor the image hosts. What turns this red: the page showing that answer
+    instead of reading the product again, so the sentence is missing until a
+    reload (the takeover) or disappears (the two switches).
+  */
+  it.each([
+    {
+      save: "a törzsadat átvétele",
+      before: detail,
+      call: api.takeCatalogAuthority,
+      buttons: ["Törzsadat átvétele", "Átvesszük a törzsadatot"],
+    },
+    {
+      save: "a készletkezelés kapcsolója",
+      before: { ...localDetail, stockTracked: true },
+      call: api.setStockTracked,
+      buttons: ["Készlet nélkülivé teszem"],
+    },
+    {
+      save: "a webshop kapcsolója",
+      before: { ...localDetail, webshopExcluded: true },
+      call: api.setWebshopExcluded,
+      buttons: ["Webshopra is felveszem"],
+    },
+  ])(
+    "$save után újratöltés nélkül ott a mondat a leírások fölött",
+    async ({ before, call, buttons }) => {
+      const sentence = "A webshop most nem ezt a két leírást mutatja";
+      const after = { ...before, catalogAuthority: "ACROPORA" as const };
+      api.detail.mockResolvedValueOnce(before);
+      call.mockImplementation(async () => {
+        // from here on the server's detail carries the flag; the answer does not
+        api.detail.mockResolvedValue({ ...after, shopShowsApprovedCopy: true });
+        return after;
+      });
+      render(<ProductDetailPage productId="product-1" />);
+      for (const name of buttons)
+        fireEvent.click(await screen.findByRole("button", { name }));
+      expect(await screen.findByText(sentence)).toBeInTheDocument();
+      expect(call).toHaveBeenCalledTimes(1);
+    },
+  );
 
   /*
     BOTH TEXTS, AS THE SHOP SHOWS THEM (card 33dcdc59). What turns this red: the
