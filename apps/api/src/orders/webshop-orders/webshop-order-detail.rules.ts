@@ -49,6 +49,7 @@ import {
   type WebshopOrderFacts,
   primaryPaymentCollection,
 } from "./webshop-orders.rules.js";
+import { variantNameOf } from "./webshop-line-variant.js";
 
 /**
  * A WEBSHOP RENDELÉS ADATLAPJÁNAK SZABÁLYAI, hálózat nélkül: a Medusa
@@ -126,12 +127,7 @@ export function linesOf(items: MedusaOrderDetailRow["items"]): {
     .map((item) => ({
       id: item.id,
       title: item.product_title || item.title,
-      variantTitle:
-        item.variant_title &&
-        item.variant_title !== item.product_title &&
-        !/^default/i.test(item.variant_title)
-          ? item.variant_title
-          : null,
+      variantTitle: variantNameOf(item),
       sku: item.variant_sku,
       quantity: Number(item.quantity),
       unitPrice: Number(item.unit_price),
