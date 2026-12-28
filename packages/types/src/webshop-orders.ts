@@ -811,6 +811,8 @@ export interface WebshopMplDayCloseResult {
   manifests: string[];
   /** A lezárt csomagok a Posta tájékoztató árával (a végleges ár a feladáskor dől el). */
   parcels: { trackingNumber: string; price: number | null }[];
+  /** Csak részleges zárásnál: ennyi hibát nevezett meg a Posta a lezártak mellett. */
+  refused?: number;
   closedAt: string;
 }
 
