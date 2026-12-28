@@ -423,7 +423,7 @@ export class GlsSettlementRepository {
       invoiceNumber: string;
       grossAmount: Prisma.Decimal | null;
       currency: string;
-      /** `true`: egy kiállított számla, amit nem sztornóztak (vagy sztornózás alatt áll): csak ilyen jelölhető kifizetettnek */
+      /** `true`: egy kiállított számla, amit nem sztornóztak (vagy sztornózás alatt áll), és a Számlázz.hu szerint sem érvénytelen: csak ilyen jelölhető kifizetettnek */
       live: boolean;
     }[];
   } | null> {
@@ -454,6 +454,7 @@ export class GlsSettlementRepository {
         },
       },
     });
+    const cancelled = await cancelledOutside(invoiceNumbers);
     return {
       lineAmount: line.amount,
       invoices: invoices.map((invoice) => ({
@@ -465,7 +466,8 @@ export class GlsSettlementRepository {
           (LIVE_DOCUMENT_TYPES as readonly string[]).includes(
             invoice.documentType,
           ) &&
-          invoice.correctionInvoices.length === 0,
+          invoice.correctionInvoices.length === 0 &&
+          !cancelled.has(invoice.invoiceNumber!),
       })),
     };
   }

@@ -192,6 +192,36 @@ describe("FoxpostSettlementService", () => {
       assert.equal(savedReport, true);
     });
 
+  it("refuses a manual approval by an invoice cancelled at Számlázz.hu, and changes nothing", async () => {
+    const service = new FoxpostSettlementService(
+      {} as FoxpostGmailClient,
+      {} as FoxpostSettlementParser,
+      {
+        cancelledInvoiceNumbers: async (numbers: readonly string[]) =>
+          new Set(numbers),
+        approveLine: async () => assert.fail("the line was approved"),
+      } as unknown as FoxpostSettlementRepository,
+      {} as FoxpostMonthlyReportXlsx,
+      {} as UnasAuthService,
+      {} as UnasApiClient,
+    );
+    await assert.rejects(
+      service.approveLine(
+        "settlement-1",
+        "line-1",
+        {
+          invoiceNumber: " ACRW-2026/00483 ",
+          expectedUpdatedAt: "2026-08-15T08:00:00.000Z",
+        },
+        "user-1",
+      ),
+      {
+        status: 400,
+        message: /ACRW-2026\/00483 számla érvénytelenítve van/,
+      },
+    );
+  });
+
   it("stores a manual invoice approval and regenerates the affected monthly report", async () => {
     let approvalInput: Record<string, unknown> | undefined;
     let savedReportCount = 0;
@@ -210,6 +240,7 @@ describe("FoxpostSettlementService", () => {
     };
     const repository = {
       outboundInvoicesByNumber: async () => [],
+      cancelledInvoiceNumbers: async () => new Set<string>(),
       approveLine: async (input: Record<string, unknown>) => {
         approvalInput = input;
         return { year: 2026, month: 8 };

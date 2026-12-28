@@ -542,7 +542,7 @@ describe("FoxpostSettlementsPage", () => {
       screen.getByRole("textbox", { name: "Számlaszám – 2026/00033" }),
     ).toHaveValue("2026/00033");
     expect(
-      screen.getAllByText(/Ilyen kimenő számla nálunk nincs/),
+      screen.getAllByText(/Nincs ilyen érvényes kimenő számla/),
     ).toHaveLength(1);
   });
   const listQueries = () =>
