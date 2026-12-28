@@ -173,6 +173,32 @@ describe("WebshopOrderDetailPage - Számla kártya", () => {
     ).not.toBeInTheDocument();
   });
 
+  // RED WHEN: a cancelled invoice looks like a valid one, or a valid one is called cancelled.
+  it("csak az érvénytelenített számlán áll ott, hogy érvénytelen", async () => {
+    const invoice = {
+      externalUrl: "https://www.cmfx.hu/FxPrint/?x",
+      syncStatus: "RECEIVED" as const,
+      createdAt: "2026-07-21T09:00:00.000Z",
+    };
+    api.getOne.mockResolvedValue(
+      baseDetail({
+        unasInvoiceStatus: "BILLABLE",
+        invoices: [
+          { ...invoice, id: "invoice-1", invoiceNumber: "ACRW-2026/00558" },
+          {
+            ...invoice,
+            id: "invoice-2",
+            invoiceNumber: "ACRW-2026/00570",
+            cancelled: true,
+          },
+        ],
+      }),
+    );
+    render(createElement(WebshopOrderDetailPage, { orderId: "order-1" }));
+    const mark = await screen.findByText("Érvénytelenítve");
+    expect(mark.closest("li")?.textContent).toContain("ACRW-2026/00570");
+  });
+
   // RED WHEN: the page still sends the person to the outside link although we keep the PDF; the button asks for another invoice's
   // PDF; a failed download stays silent.
   it("a nálunk tárolt PDF-et nyitja, nem a külső linket, és a hibát kiírja", async () => {
