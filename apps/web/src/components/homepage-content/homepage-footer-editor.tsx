@@ -28,7 +28,7 @@ export const startFooter = (): HomepageFooter => ({
     {
       title: "Oldaltérkép",
       links: [
-        { label: "Nyitóoldal", href: "/" },
+        { label: "Főoldal", href: "/" },
         { label: "Termékek", href: "/store" },
         { label: "Forgalmazott márkák", href: "/marka" },
       ],

@@ -613,7 +613,7 @@ describe("HomepageContentEditorPage", () => {
       "Információk",
     ]);
     expect(footer.columns[0].links).toEqual([
-      { label: "Nyitóoldal", href: "/" },
+      { label: "Főoldal", href: "/" },
       { label: "Minden termék", href: "/store" },
       { label: "Forgalmazott márkák", href: "/marka" },
     ]);
