@@ -13,7 +13,7 @@ import { UnasOrderInvoicePdfService } from "./unas-order-invoice-pdf.js";
 /*
   THE STORED INVOICE PDF OF AN OLD WEBSHOP ORDER, ON THE REAL DATABASE (16e1caf1). WHAT TURNS IT RED: a PDF on the mirror row, or on
   the external row of the same (differently written) number, not offered; an invoice without a PDF offered; the mirror row's own PDF
-  not winning; another order's invoice opened through this order; a row whose file is gone answered with anything but 404.
+  not winning; a cancelled invoice shown like a valid one, or a valid one as cancelled; another order's invoice opened through this order; a row whose file is gone answered with anything but 404.
 */
 const gate = integrationDatabaseGate(process.env);
 
@@ -64,13 +64,18 @@ describe(
           ),
         },
       });
-    const external = async (number: string, text: string | null) => {
+    const external = async (
+      number: string,
+      text: string | null,
+      cancelled = false,
+    ) => {
       const row = await prisma.externalBillingDocument.create({
         data: {
           externalId: `UIP${suffix}-${externals.length}`,
           feedMessageId: `UIP${suffix}-${externals.length}`,
           feedReceivedAt: new Date("2026-08-15T10:00:00Z"),
           kindCode: "SZ",
+          cancelled,
           documentNumber: number,
           electronic: true,
           issueDate: new Date("2026-08-15T00:00:00Z"),
@@ -115,8 +120,8 @@ describe(
       await own(id.foreign!, "foreign");
       // the feed writes the number its own way
       await external(` uip-${suffix}/ twin`, "twin");
-      await external(`UIP-${suffix}/BOTH`, "both-external");
-      await external(`UIP-${suffix}/TWINLESS`, null);
+      await external(`UIP-${suffix}/BOTH`, "both-external", true);
+      await external(`uip-${suffix}/ TWINLESS`, null, true);
       await prisma.invoice.update({
         where: { id: id.gone },
         data: {
@@ -141,7 +146,7 @@ describe(
       });
     });
 
-    it("marks exactly the invoices whose PDF we keep, and changes nothing else", async () => {
+    it("marks exactly the invoices whose PDF we keep and the cancelled ones, and changes nothing else", async () => {
       const invoices = ["own", "twin", "both", "none", "twinless"].map(
         (name) => ({
           id: id[name]!,
@@ -154,9 +159,12 @@ describe(
       const marked = await service.mark({ id: id.order!, invoices });
       assert.deepEqual(marked, {
         id: id.order,
-        invoices: invoices.map((invoice, i) =>
-          i < 3 ? { ...invoice, pdfAvailable: true } : invoice,
-        ),
+        invoices: invoices.map((invoice, i) => ({
+          ...invoice,
+          ...(i < 3 ? { pdfAvailable: true } : {}),
+          // both: with a PDF; twinless: without one
+          ...(i === 2 || i === 4 ? { cancelled: true } : {}),
+        })),
       });
     });
 

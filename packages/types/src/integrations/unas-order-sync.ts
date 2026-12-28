@@ -102,6 +102,8 @@ export interface UnasOrderInvoiceSummary {
   createdAt: string;
   /** Set only when WE keep the invoice's PDF: then `GET .../orders/:id/invoices/:invoiceId/pdf` gives it, without the external link. */
   pdfAvailable?: true;
+  /** Set only when the invoice is known to be cancelled (its external row says so): UNAS keeps such a number and link on the order. */
+  cancelled?: true;
 }
 
 export interface UnasOrderDetail {

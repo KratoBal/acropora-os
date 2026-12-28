@@ -420,6 +420,9 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
                       >
                         {INVOICE_SYNC_STATUS_LABEL[invoice.syncStatus]}
                       </Badge>
+                      {invoice.cancelled ? (
+                        <Badge variant="danger">Érvénytelenítve</Badge>
+                      ) : null}
                       {invoice.pdfAvailable ? (
                         // our own copy: it opens after the cmfx link is gone too (16e1caf1)
                         <Button
