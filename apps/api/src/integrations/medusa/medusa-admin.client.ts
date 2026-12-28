@@ -1475,6 +1475,8 @@ export interface MedusaAdminClient {
     id: string,
     notice: MedusaShippingNotice,
   ): Promise<MedusaShippingNoticeResult>;
+  /** The shop takes this parcel's number off the order, a called-off one too (card 16852913); another number stays. False: a shop without the route. */
+  clearShippingTracking(id: string, trackingNumber: string): Promise<boolean>;
   /** The parcel's number, carrier and link off the order (`ORDER_TRACKING_KEYS`): Medusa merges metadata, and an empty text removes a key. */
   clearOrderTracking(id: string): Promise<void>;
   /**
@@ -2969,6 +2971,26 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
         body: JSON.stringify(notice),
       },
     );
+  }
+
+  async clearShippingTracking(
+    id: string,
+    trackingNumber: string,
+  ): Promise<boolean> {
+    try {
+      await this.request<unknown>(
+        `/admin/order-shipping-notice/${encodeURIComponent(id)}/clear`,
+        {
+          method: "POST",
+          body: JSON.stringify({ tracking_number: trackingNumber }),
+        },
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof MedusaAdminHttpError && error.status === 404)
+        return false;
+      throw error;
+    }
   }
 
   async clearOrderTracking(id: string): Promise<void> {
