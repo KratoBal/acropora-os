@@ -974,6 +974,17 @@ export interface MedusaOrderDetailRow {
   }[];
 }
 
+/**
+ * What the shipping notice leaves on the order's metadata (commerce `order-tracking.ts`): the customer's order page shows it, and the
+ * shop reads from it that the goods have left. Only a new notice overwrites it, so a cancelled parcel's number is ours to take off.
+ */
+export const ORDER_TRACKING_NUMBER = "acropora_tracking_number";
+const ORDER_TRACKING_KEYS = [
+  "acropora_tracking_carrier",
+  ORDER_TRACKING_NUMBER,
+  "acropora_tracking_url",
+] as const;
+
 /** A csomag-értesítő törzse (commerce `AdminOrderShippingNotice`, szigorú: más mező 400). */
 export interface MedusaShippingNotice {
   // MPL since commerce #980 (card 0588e52b): the webshop must be deployed with it first, or the notice answers 400
@@ -1464,6 +1475,8 @@ export interface MedusaAdminClient {
     id: string,
     notice: MedusaShippingNotice,
   ): Promise<MedusaShippingNoticeResult>;
+  /** The parcel's number, carrier and link off the order (`ORDER_TRACKING_KEYS`): Medusa merges metadata, and an empty text removes a key. */
+  clearOrderTracking(id: string): Promise<void>;
   /**
    * THE WEBSHOP'S STUCK MAILS (`GET /admin/webshop-mail/outbox?stuck=true`,
    * commerce W2): mails the webshop could not send, newest first.
@@ -2956,6 +2969,17 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
         body: JSON.stringify(notice),
       },
     );
+  }
+
+  async clearOrderTracking(id: string): Promise<void> {
+    await this.request<unknown>(`/admin/orders/${encodeURIComponent(id)}`, {
+      method: "POST",
+      body: JSON.stringify({
+        metadata: Object.fromEntries(
+          ORDER_TRACKING_KEYS.map((key) => [key, ""]),
+        ),
+      }),
+    });
   }
 
   async stuckMails(page: {

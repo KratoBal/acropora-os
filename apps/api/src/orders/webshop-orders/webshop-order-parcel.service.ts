@@ -11,6 +11,7 @@ import {
   WEBSHOP_ORDER_STATUSES,
   type AuthenticatedUser,
   type WebshopOrderDetail,
+  type WebshopOrderParcelCancelResult,
   type WebshopOrderParcelResult,
   type WebshopOrderStatus,
   type WebshopOrderParcelCreate,
@@ -313,7 +314,7 @@ export class WebshopOrderParcelService {
     orderId: string,
     user: AuthenticatedUser,
     now = new Date(),
-  ): Promise<WebshopOrderDetail> {
+  ): Promise<WebshopOrderParcelCancelResult> {
     const parcel = (await this.parcels.activeParcelsFor([orderId]))[orderId];
     if (parcel && parcel.carrier !== "mpl")
       throw new ConflictException(
@@ -325,20 +326,39 @@ export class WebshopOrderParcelService {
       );
       if (closedAt) throw new ConflictException(MPL_CLOSED);
     }
+    const refused =
+      "A Posta nem törölte a csomagot: vagy már lezárták a napját, vagy a Postánál már törölve van. Nézd meg a Posta felületén.";
     await this.carrier(() => this.parcels.cancelParcel(orderId), undefined, {
-      REJECTED:
-        "A Posta nem törölte a csomagot: vagy már lezárták a napját, vagy a Postánál már törölve van. Nézd meg a Posta felületén.",
+      REJECTED: refused,
+      // our parcel is there, so this is the Posta's own „not found”, not an order without a parcel
+      ...(parcel?.parcelNumber ? { NO_PARCEL: refused } : {}),
+      SERVICE_UNAVAILABLE:
+        "A Posta rendszere hibát jelzett, vagy megszakadt a kapcsolat. A csomag nála már törölve lehet: nézd meg a Posta felületén, mielőtt újra próbálod.",
       UNEXPECTED_RESPONSE:
         "A Posta válasza nem értelmezhető, a csomag nála már törölve lehet. Nézd meg a Posta felületén, mielőtt újra próbálod.",
       TIMEOUT:
         "A Posta nem válaszolt időben, a csomag nála már törölve lehet. Nézd meg a Posta felületén, mielőtt újra próbálod.",
     });
+    const parcelNumber = parcel!.parcelNumber!;
     await this.repository.recordParcelCancelled({
       userId: user.id,
       orderId,
-      parcelNumber: parcel!.parcelNumber!,
+      parcelNumber,
     });
-    return this.orders.detail(orderId, now);
+    // the parcel is gone at the Posta whatever the shop answers: a failure here is said beside the result, not as a failed cancel
+    const trackingLeft = await this.orders
+      .forgetParcelNumber(orderId, parcelNumber)
+      .then(() => false)
+      .catch((error: unknown) => {
+        this.logger.warn(
+          `the cancelled parcel's number stays on ${orderId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return true;
+      });
+    return {
+      order: await this.orders.detail(orderId, now),
+      ...(trackingLeft ? { trackingLeft } : {}),
+    };
   }
 
   /**
@@ -379,6 +399,8 @@ export class WebshopOrderParcelService {
       {
         REJECTED:
           "A Posta nem zárta le a napot. Nézd meg a Posta felületén, mi az oka.",
+        SERVICE_UNAVAILABLE:
+          "A Posta rendszere hibát jelzett, vagy megszakadt a kapcsolat. A nap nála már lezárva lehet: nézd meg a Posta felületén, mielőtt újra próbálod.",
         UNEXPECTED_RESPONSE:
           "A Posta válasza nem értelmezhető, a nap nála már lezárva lehet. Nézd meg a Posta felületén, mielőtt újra próbálod.",
         TIMEOUT:

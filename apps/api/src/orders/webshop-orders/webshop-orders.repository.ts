@@ -337,7 +337,6 @@ export class WebshopOrdersRepository {
     });
   }
 
-  /** A bizonytalan csomag-foglalás feloldása: ki engedte újra a létrehozást. */
   /** When the MPL day's close took this parcel, null while its day is open (or its close was never saved). */
   async mplDayClosedAt(trackingNumber: string): Promise<Date | null> {
     const row = await prisma.mplDayCloseParcel.findFirst({
@@ -365,6 +364,7 @@ export class WebshopOrdersRepository {
     });
   }
 
+  /** A bizonytalan csomag-foglalás feloldása: ki engedte újra a létrehozást. */
   async recordParcelReleased(input: {
     userId: string;
     orderId: string;
