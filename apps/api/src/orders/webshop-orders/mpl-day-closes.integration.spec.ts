@@ -117,6 +117,11 @@ describe("the saved MPL day closes", { skip: gate.mode === "skip" }, () => {
       (await service.manifest(second.id, second.manifests[1]!.id)).bytes,
       PDF,
     );
+    // only through its own close
+    await assert.rejects(
+      service.manifest(first.items[0]!.id, second.manifests[1]!.id),
+      { status: 404 },
+    );
     const known = (await VOLUME_TABLES["mpl-day-close"].rows()).filter(
       (row) => row.key.ownerId === second.id,
     );

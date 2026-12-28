@@ -87,6 +87,19 @@ describe("MplDayClosesService", () => {
     });
   });
 
+  it("a list whose file is gone from the store is said, not given empty", async () => {
+    const { manifests, service, store } = setup();
+    await service.save(CLOSED, "user_1", AT);
+    await store.delete({
+      owner: "mpl-day-close",
+      ownerId: "mdc_1",
+      documentId: manifests[0]!.id,
+    });
+    await assert.rejects(service.manifest("mdc_1", manifests[0]!.id), {
+      status: 503,
+    });
+  });
+
   it("a store that fails is said, and the closed parcels are still kept", async () => {
     const { created, manifests, service } = setup({ put: new Error("disk") });
     assert.match(
