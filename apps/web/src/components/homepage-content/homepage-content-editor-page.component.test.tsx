@@ -652,7 +652,7 @@ describe("HomepageContentEditorPage", () => {
     expect(sent().newsletter).toEqual({
       enabled: false,
       title: "Hírlevél",
-      text: "Iratkozz fel a hírlevelünkre és értesülj elsőként az újdonságokról, akciókról, ajánlatokról!",
+      text: "Iratkozz fel a hírlevelünkre, és értesülj elsőként az újdonságokról, akciókról, ajánlatokról!",
       consentText: "Hozzájárulok a hírlevélhez.",
       button: "Feliratkozás",
     });
@@ -670,14 +670,14 @@ describe("HomepageContentEditorPage", () => {
     expect(
       ((await field("Fejléc: info-sáv: Bal oldal, első")) as HTMLInputElement)
         .value,
-    ).toBe("Élőállat kizárólag személyes átvétellel, a budapesti boltban");
+    ).toBe("Élő állat kizárólag személyes átvétellel, a budapesti boltban");
     expect(
       (
         (await field(
           "Fejléc: info-sáv: Bal oldal, második",
         )) as HTMLInputElement
       ).value,
-    ).toBe("Technika és vegyszer: Foxpost csomagpont és GLS házhozszállítás");
+    ).toBe("Technika és vegyszer: Foxpost automata és GLS házhozszállítás");
     // the opening hours and the phone come from the company record: no field for them
     expect(
       screen.queryByLabelText("Fejléc: info-sáv: Jobb oldal, első"),

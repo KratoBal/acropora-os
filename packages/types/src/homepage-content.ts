@@ -56,14 +56,14 @@ export const HOMEPAGE_TEXT_FIELDS: readonly HomepageTextField[] = [
     group: "Fejléc: info-sáv",
     label: "Bal oldal, első",
     type: "text",
-    default: "Élőállat kizárólag személyes átvétellel, a budapesti boltban",
+    default: "Élő állat kizárólag személyes átvétellel, a budapesti boltban",
   },
   {
     key: "fejlec.sav.2",
     group: "Fejléc: info-sáv",
     label: "Bal oldal, második",
     type: "text",
-    default: "Technika és vegyszer: Foxpost csomagpont és GLS házhozszállítás",
+    default: "Technika és vegyszer: Foxpost automata és GLS házhozszállítás",
   },
   {
     key: "hero.tenyek.1.cim",
@@ -157,7 +157,7 @@ export const HOMEPAGE_TEXT_FIELDS: readonly HomepageTextField[] = [
     group: "Mit keresel ma? 1. terület",
     label: "2. hivatkozás: felirat",
     type: "text",
-    default: "SPS korallok",
+    default: "SPS-korallok",
   },
   {
     key: "mit.1.l2.link",
@@ -171,7 +171,7 @@ export const HOMEPAGE_TEXT_FIELDS: readonly HomepageTextField[] = [
     group: "Mit keresel ma? 1. terület",
     label: "3. hivatkozás: felirat",
     type: "text",
-    default: "LPS korallok",
+    default: "LPS-korallok",
   },
   {
     key: "mit.1.l3.link",
@@ -592,7 +592,7 @@ export const HOMEPAGE_TEXT_FIELDS: readonly HomepageTextField[] = [
     group: "Tapasztaltaknak",
     label: "1. sor: felirat",
     type: "text",
-    default: "SPS frag-ok, eredet szerint",
+    default: "SPS-fragek, eredet szerint",
   },
   {
     key: "halado.1.szoveg",
@@ -657,7 +657,7 @@ export const HOMEPAGE_TEXT_FIELDS: readonly HomepageTextField[] = [
     group: "Tapasztaltaknak",
     label: "4. sor: felirat",
     type: "text",
-    default: "Vezérlés és dózispumpák",
+    default: "Vezérlés és adagolópumpák",
   },
   {
     key: "halado.4.szoveg",
@@ -777,7 +777,7 @@ export const HOMEPAGE_TEXT_FIELDS: readonly HomepageTextField[] = [
     group: "Szolgáltatások",
     label: "3. szolgáltatás: leírás",
     type: "text",
-    default: "Szivattyúk, lámpák, fölözők és vezérlők javítása.",
+    default: "Szivattyúk, lámpák, lehabzók és vezérlők javítása.",
   },
   {
     key: "szolg.3.felirat",
@@ -993,7 +993,7 @@ export const HOMEPAGE_TEXT_FIELDS: readonly HomepageTextField[] = [
     label: "Bevezető",
     type: "text",
     default:
-      "Az élőállatot csak személyesen adjuk át, így biztosan egészségesen és jól csomagolva viszed haza.",
+      "Az élő állatot csak személyesen adjuk át, így biztosan egészségesen és jól csomagolva viszed haza.",
   },
   {
     key: "bolt.cim_felirat",
@@ -1147,7 +1147,7 @@ export interface HomepageNewsletter {
 export const HOMEPAGE_NEWSLETTER_DEFAULT: HomepageNewsletter = {
   enabled: true,
   title: "Hírlevél",
-  text: "Iratkozz fel a hírlevelünkre és értesülj elsőként az újdonságokról, akciókról, ajánlatokról!",
+  text: "Iratkozz fel a hírlevelünkre, és értesülj elsőként az újdonságokról, akciókról, ajánlatokról!",
   consentText:
     "Hozzájárulok az adataim kezeléséhez és elfogadom az Adatkezelési tájékoztatót.",
   button: "Feliratkozás",
