@@ -2032,6 +2032,20 @@ describe("the order confirmation of a gift-card order", () => {
       assert.ok(card.includes(next), card);
       assert.ok(card.includes(charge), card);
       assert.doesNotMatch(card, packing);
+      // "until then" points at the packing: only goods have it
+      const [goodsWait, cardWait] =
+        locale === "en"
+          ? [
+              "Until then, all you have to do is sit back",
+              "All you have to do is sit back",
+            ]
+          : [
+              "Addig pedig nincs más dolgod, mint hátradőlni",
+              "Nincs más dolgod, mint hátradőlni",
+            ];
+      assert.ok(goods.includes(goodsWait!), goods);
+      assert.ok(card.includes(cardWait!), card);
+      assert.doesNotMatch(card, /Addig pedig|Until then/);
     });
   }
 
@@ -2115,5 +2129,61 @@ describe("the confirmed mail of a gift-card order", () => {
         : null,
       true,
     );
+  });
+});
+
+/*
+  THE PAYMENT MAIL (card 125456f5). WHAT TURNS THIS RED: a gift-card order told a parcel comes; a goods order's sentences
+  changing; the parser dropping the flag, or taking anything but `true` for it.
+*/
+describe("the payment mail of a gift-card order", () => {
+  const sample = WEBSHOP_MAIL_SAMPLE_FACTS["payment-succeeded"];
+  assert.equal(sample.template, "payment-succeeded");
+  const facts = (digital: unknown, locale: "hu" | "en") => {
+    const out = parseWebshopMailFacts("payment-succeeded", {
+      ...sample,
+      ...(locale === "en" ? { locale } : {}),
+      digital,
+    });
+    assert.ok(out.ok);
+    return out.facts;
+  };
+  const render = (digital: unknown, locale: "hu" | "en") => {
+    const mail = renderWebshopMail(
+      template(
+        locale === "en"
+          ? "WEBSHOP_PAYMENT_SUCCEEDED_EN"
+          : "WEBSHOP_PAYMENT_SUCCEEDED",
+      ),
+      facts(digital, locale),
+    );
+    assert.equal(mail.ok, true);
+    return mail.ok ? mail.text : "";
+  };
+
+  it("says the card goes by e-mail and speaks of no parcel; goods keep today's words", () => {
+    for (const [locale, parcel, byEmail] of [
+      [
+        "hu",
+        "A kedvenc termékeid hamarosan úton lesznek feléd!",
+        "lezárult! Az ajándékkártyát e-mailben küldjük el. Köszönjük",
+      ],
+      [
+        "en",
+        "Your favourite products will be on their way to you soon.",
+        "complete! We send the gift card by e-mail. Thank you",
+      ],
+    ] as const) {
+      const goods = render(undefined, locale);
+      assert.ok(goods.includes(parcel), goods);
+      const card = render(true, locale);
+      assert.ok(card.includes(byEmail), card);
+      assert.doesNotMatch(card, /csomag|úton|parcel|on their way/);
+    }
+  });
+
+  it("takes nothing but `true` under that name", () => {
+    for (const other of ["true", 1, false, null])
+      assert.ok(!("digital" in facts(other, "hu")));
   });
 });

@@ -418,6 +418,8 @@ type WebshopTemplateFacts =
       readonly template: "payment-succeeded";
       readonly display_id: number | string;
       readonly amount: number;
+      /** Gift cards only (card 125456f5): the mail then speaks of no parcel. */
+      readonly digital?: boolean;
     }
   | {
       /**
@@ -905,6 +907,12 @@ export interface WebshopMailText {
   readonly confirmedDigital: string;
   /** The card sentence of a gift-card order: it is charged right after the order, there is nothing to make up or ship. */
   readonly digitalCharge: string;
+  /** The order mail's "nothing else to do" sentence; "until then" refers to the packing, which a gift card has none of. */
+  readonly waiting: string;
+  readonly waitingDigital: string;
+  /** What the payment mail says comes next: the parcel on its way, or the gift card by e-mail. */
+  readonly afterPayment: string;
+  readonly afterPaymentDigital: string;
   /** The tail of the confirmation's first paragraph ("... and we will soon pack your products"); not for gift cards. */
   readonly processing: string;
   /** The sentence that carries the guest order page's address (`order_view_url`). */
@@ -1027,6 +1035,13 @@ const HU_TEXT: WebshopMailText = {
   nextDigital:
     "Az ajándékkártyát e-mailben küldjük el: azonnal, vagy a választott időpontban.",
   processing: " és hamarosan elkezdjük a termékek összekészítését",
+  waiting:
+    "Addig pedig nincs más dolgod, mint hátradőlni és gyönyörködni az akváriumodban.",
+  waitingDigital:
+    "Nincs más dolgod, mint hátradőlni és gyönyörködni az akváriumodban.",
+  afterPayment:
+    "A kedvenc termékeid hamarosan úton lesznek feléd! Mostantól nincs más dolgod, mint gyönyörködni az akváriumodban és lesni az értesítő emailt a csomagod érkezéséről.",
+  afterPaymentDigital: "Az ajándékkártyát e-mailben küldjük el.",
   confirmedPacking: "Most összekészítjük.",
   confirmedDigital: "Az ajándékkártyát e-mailben küldjük el.",
   digitalCharge:
@@ -1157,6 +1172,12 @@ const EN_TEXT: WebshopMailText = {
   nextDigital:
     "We send the gift card by e-mail: right away, or at the time you chose.",
   processing: ", and we will soon start making up your products",
+  waiting:
+    "Until then, all you have to do is sit back and enjoy your aquarium.",
+  waitingDigital: "All you have to do is sit back and enjoy your aquarium.",
+  afterPayment:
+    "Your favourite products will be on their way to you soon. From now on all you have to do is enjoy your aquarium and watch for the e-mail about your parcel.",
+  afterPaymentDigital: "We send the gift card by e-mail.",
   confirmedPacking: "We are getting it ready now.",
   confirmedDigital: "We send the gift card by e-mail.",
   digitalCharge:
@@ -1448,6 +1469,9 @@ function templateContent(
           feldolgozas_mondat: orders.every((o) => o.digital)
             ? ""
             : t.processing,
+          varakozas_mondat: orders.every((o) => o.digital)
+            ? t.waitingDigital
+            : t.waiting,
           // a company purchase names its company and tax number; empty (and no paragraph) for a private one
           ceg_mondat: (() => {
             // sanitised here too (like `legal_urls`): the content may be asked for facts that did not come through the parser
@@ -1779,6 +1803,9 @@ function templateContent(
         values: {
           rendeles_szam: String(facts.display_id),
           fizetett_osszeg: mailForint(facts.amount),
+          fizetes_utan_mondat: facts.digital
+            ? t.afterPaymentDigital
+            : t.afterPayment,
         },
         blocks: {},
       };
@@ -2804,6 +2831,7 @@ function parseTemplateFacts(
         template,
         display_id: id(f.display_id, "facts.display_id"),
         amount,
+        ...(f.digital === true ? { digital: true } : {}),
       };
     }
     case "payment-failed": {

@@ -116,7 +116,7 @@ const RAW: Readonly<
       own("koszontes"),
       // the tail about packing is a variable: a gift-card order is not packed (card 125456f5)
       `<p>A rendelésed megérkezett. Ez nem tréfa, hisz hivatalosan is bekerült a rendszerünkbe${v("feldolgozas_mondat")}.</p>`,
-      "<p>Addig pedig nincs más dolgod, mint hátradőlni és gyönyörködni az akváriumodban.</p>",
+      `<p>${v("varakozas_mondat")}</p>`,
       `<p>Köszönjük, hogy nálunk vásároltál! ${v("vegyes_kosar_mondat")}</p>`,
       own("rendeles_tetelek"),
       // a company purchase: the company and its tax number; empty (and no paragraph) for a private one (A15)
@@ -271,7 +271,7 @@ const RAW: Readonly<
   WEBSHOP_PAYMENT_SUCCEEDED: {
     subject: "Sikeres fizetés (#{{rendeles_szam}})",
     bodyHtml: [
-      "<p>Gratulálok! A fizetésed sikeresen lezárult! A kedvenc termékeid hamarosan úton lesznek feléd! Mostantól nincs más dolgod, mint gyönyörködni az akváriumodban és lesni az értesítő emailt a csomagod érkezéséről. Köszönjük, hogy minket választottál!</p>",
+      `<p>Gratulálok! A fizetésed sikeresen lezárult! ${v("fizetes_utan_mondat")} Köszönjük, hogy minket választottál!</p>`,
       `<p>Rendelésszám: #${v("rendeles_szam")} · fizetett összeg: ${v("fizetett_osszeg")}</p>`,
     ].join(""),
   },
@@ -426,7 +426,7 @@ const RAW_EN: typeof RAW = {
     bodyHtml: [
       own("koszontes"),
       `<p>Your order has arrived. This is no joke: it is officially in our system${v("feldolgozas_mondat")}.</p>`,
-      "<p>Until then, all you have to do is sit back and enjoy your aquarium.</p>",
+      `<p>${v("varakozas_mondat")}</p>`,
       `<p>Thank you for shopping with us! ${v("vegyes_kosar_mondat")}</p>`,
       own("rendeles_tetelek"),
       // a company purchase: the company and its tax number; empty (and no paragraph) for a private one (A15)
@@ -584,7 +584,7 @@ const RAW_EN: typeof RAW = {
   WEBSHOP_PAYMENT_SUCCEEDED: {
     subject: "Payment successful (#{{rendeles_szam}})",
     bodyHtml: [
-      "<p>Congratulations! Your payment is complete! Your favourite products will be on their way to you soon. From now on all you have to do is enjoy your aquarium and watch for the e-mail about your parcel. Thank you for choosing us!</p>",
+      `<p>Congratulations! Your payment is complete! ${v("fizetes_utan_mondat")} Thank you for choosing us!</p>`,
       `<p>Order number: #${v("rendeles_szam")} · amount paid: ${v("fizetett_osszeg")}</p>`,
     ].join(""),
   },
