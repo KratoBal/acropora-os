@@ -219,6 +219,16 @@ export function pdfPayableAmount(text: string): string | null {
   return match ? `${match[1] ? "-" : ""}${match[2]!.replace(/ /g, "")}` : null;
 }
 
+/** What the row says of a PDF kept with another amount than the order's; the order page shows it beside the invoice. */
+export const otherAmountNote = (amount: {
+  expected: string;
+  found: string;
+}): string =>
+  `A számla ${forints(amount.found)}, a rendelés ${forints(amount.expected)}.`;
+
+const forints = (amount: string): string =>
+  `${String(Math.round(Number(amount))).replace(/\B(?=(\d{3})+$)/g, " ")} Ft`;
+
 export type MailPdfOutcome =
   // ALREADY_HAD: the PDF checked out, but the row got one in the meantime (the conditional write
   // touched nothing), so it is not counted as stored
@@ -226,6 +236,8 @@ export type MailPdfOutcome =
       kind: "STORED" | "WOULD_STORE" | "ALREADY_HAD";
       documentNumber: string;
       bytes: number;
+      /** Accepted by name: the PDF's amount, which is not the row's (`otherAmounts`). */
+      otherAmount?: { expected: string; found: string };
     }
   | { kind: "NO_MAIL"; documentNumber: string }
   /** a sor összege (`expected`) és a PDF fizetendő végösszege (`found`, `null`, ha a felirat nincs a PDF-ben) */
@@ -273,8 +285,16 @@ export async function fillExternalPdfsFromMail(input: {
       id: string,
       pdfStorageKey: string,
       reason: null,
+      /** Only for a PDF accepted by name with another amount: the sentence for the row. */
+      note?: string,
     ): Promise<boolean | void>;
   };
+  /**
+   * INVOICES NAMED ONE BY ONE WITH THE AMOUNT THEIR PDF CARRIES (33d62d78, acrobot 85049): the invoice was issued with another total
+   * than the order has, and the PDF is still the only copy. Only the named amount passes, a third one is refused as before; the
+   * order is not touched. There is no tolerance on purpose, not even for one forint: a rule would let a wrong PDF through unseen.
+   */
+  otherAmounts?: ReadonlyMap<string, string>;
   /**
    * Where a candidate's PDF goes in the document store; unset, the external row's (`external-invoice/<id>/cmfx.pdf`). The
    * UNAS mirror row without an external twin (t-20261202-unas-szamla-pdf) stores under the own row's issued-PDF name.
@@ -311,6 +331,7 @@ export async function fillExternalPdfsFromMail(input: {
       "NOT_PDF";
     let chosen: MailPdf | null = null;
     let found: string | null = null;
+    let otherAmount: { expected: string; found: string } | undefined;
     for (const pdf of trusted) {
       if (pdf.buffer.subarray(0, 5).toString("latin1") !== "%PDF-") continue;
       const text = await input.textOf(pdf.buffer).catch(() => [] as string[]);
@@ -325,7 +346,9 @@ export async function fillExternalPdfsFromMail(input: {
       if (!pdfPayableMatches(text.join("\n"), row.grossAmount)) {
         verdict = "AMOUNT_MISMATCH";
         found = pdfPayableAmount(text.join("\n"));
-        continue;
+        const named = input.otherAmounts?.get(number);
+        if (named === undefined || found === null || found !== named) continue;
+        otherAmount = { expected: row.grossAmount, found };
       }
       chosen = pdf;
       break;
@@ -348,6 +371,7 @@ export async function fillExternalPdfsFromMail(input: {
         kind: "WOULD_STORE",
         documentNumber: number,
         bytes: chosen.buffer.length,
+        ...(otherAmount ? { otherAmount } : {}),
       });
       continue;
     }
@@ -363,11 +387,13 @@ export async function fillExternalPdfsFromMail(input: {
         row.id,
         storageKeyFor(key),
         null,
+        ...(otherAmount ? [otherAmountNote(otherAmount)] : []),
       );
       outcomes.push({
         kind: written === false ? "ALREADY_HAD" : "STORED",
         documentNumber: number,
         bytes: chosen.buffer.length,
+        ...(otherAmount ? { otherAmount } : {}),
       });
     } catch {
       // egy tár- vagy adatbázis-hiba ennél a számlánál áll meg, nem a futásnál (a #1658 szabálya)

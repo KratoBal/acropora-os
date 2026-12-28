@@ -74,6 +74,7 @@ const detailInclude = {
       externalUrl: true,
       syncStatus: true,
       createdAt: true,
+      note: true,
     },
     orderBy: { createdAt: "desc" },
   },
