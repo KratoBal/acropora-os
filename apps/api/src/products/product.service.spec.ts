@@ -223,6 +223,18 @@ describe("ProductService", () => {
     };
     assert.equal(await origin({}), "https://shop-staging.example.hu");
     assert.equal(await origin({ HOMEPAGE_PREVIEW_ALLOWED: "false" }), null);
+    // 7be53cec: the new shop's own address wins and needs no preview switch; anything but https is not an address
+    assert.equal(
+      await origin({
+        HOMEPAGE_PREVIEW_ALLOWED: "false",
+        WEBSHOP_PUBLIC_URL: " https://shop.example.hu/hu ",
+      }),
+      "https://shop.example.hu",
+    );
+    assert.equal(
+      await origin({ WEBSHOP_PUBLIC_URL: "http://shop.example.hu" }),
+      "https://shop-staging.example.hu",
+    );
   });
 
   it("throws for a missing product", async () => {

@@ -179,6 +179,22 @@ export function homepageStorefrontUrl(env: NodeJS.ProcessEnv): string | null {
   }
 }
 
+/**
+ * WHERE A SHOP PATH OF A DESCRIPTION OPENS (card 7be53cec): the new shop's public address (`WEBSHOP_PUBLIC_URL`, https),
+ * for a plain link in a new tab. Its own variable because the preview's address is switched off in production on purpose
+ * (#1881), and a link frames nothing; the address changes at the domain switch, so it is never written into the code.
+ * Without it the preview's address stands, so the test system needs no new setting.
+ */
+export function shopLinkOrigin(env: NodeJS.ProcessEnv): string | null {
+  try {
+    const url = new URL((env.WEBSHOP_PUBLIC_URL ?? "").trim());
+    if (url.protocol === "https:") return url.origin;
+  } catch {
+    // unset or not an address: the preview's, below
+  }
+  return homepageStorefrontUrl(env);
+}
+
 export function richTextImageHosts(env: NodeJS.ProcessEnv): string[] {
   return [
     ...new Set(
