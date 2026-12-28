@@ -109,7 +109,8 @@ describe("FoxpostApiClient", () => {
     assert.deepEqual(parcel, { parcelNumber: "CLFOX000000000000001" });
     assert.equal(fetch.calls.length, 1);
     const { url, init } = fetch.calls[0]!;
-    assert.equal(url, "https://webapi-test.foxpost.hu/api/parcel");
+    // isWeb=false: the only form that is known to answer with a parcel number (6077cda9); the documented default is true
+    assert.equal(url, "https://webapi-test.foxpost.hu/api/parcel?isWeb=false");
     assert.equal(init.method, "POST");
     const headers = init.headers as Record<string, string>;
     assert.equal(
@@ -186,6 +187,43 @@ describe("FoxpostApiClient", () => {
     assert.equal(home.deliveryNote, Array.from(note).slice(0, 50).join(""));
     const point = await sent(POINT);
     assert.equal(point.deliveryNote, undefined);
+  });
+
+  /*
+    THE NUMBER UNDER clFoxId (6077cda9): the shape of the live answer, where `barcode` is present and EMPTY (2026-10-06) and the
+    number stands under `clFoxId` (2026-12-17). Without this the parcel exists at Foxpost and the OS has no number for it.
+  */
+  it("takes the parcel number from clFoxId when barcode is empty, and barcode first when it has a value", async () => {
+    const created = async (element: Record<string, unknown>) =>
+      new FoxpostApiClient(
+        FOXPOST,
+        fakeFetch(json({ valid: true, parcels: [element] }, 201)).impl,
+        silent,
+      ).createParcel({
+        reference: "1045",
+        recipient: RECIPIENT,
+        destination: POINT,
+      });
+    for (const barcode of [null, "", "   ", undefined])
+      assert.deepEqual(
+        await created({ barcode, clFoxId: " CLFOX000000000000004 " }),
+        { parcelNumber: "CLFOX000000000000004" },
+      );
+    assert.deepEqual(
+      await created({
+        barcode: "CLFOX000000000000005",
+        clFoxId: "CLFOX000000000000006",
+      }),
+      { parcelNumber: "CLFOX000000000000005" },
+    );
+    // neither key has a number: still the loud, uncertain failure
+    const error = await carrierError(created({ barcode: null, clFoxId: "" }));
+    assert.equal(error.code, "UNEXPECTED_RESPONSE");
+    // and the sentence the colleague reads says the parcel may exist, so nobody sends a second one
+    assert.match(
+      error.userMessage,
+      /a csomag nála már létrejöhetett\. Ne add fel újra/,
+    );
   });
 
   it("fails loudly when the create answer has no barcode, logging key names but no values", async () => {

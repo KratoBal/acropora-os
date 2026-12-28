@@ -129,7 +129,7 @@ export const CARRIER_ERROR_MESSAGE: Record<CarrierErrorCode, string> = {
   REJECTED:
     "A szállító elutasította a csomagot. Ellenőrizd a rendelés adatait, és próbáld újra.",
   UNEXPECTED_RESPONSE:
-    "A szállító válasza nem értelmezhető. A csomag létrejöhetett: mielőtt újra próbálod, nézd meg a szállító felületén.",
+    "A szállító válasza nem értelmezhető, de a csomag nála már létrejöhetett. Ne add fel újra, mert kettő lehet belőle: előbb nézd meg a szállító felületén.",
   READ_ONLY:
     "A szállító kapcsolata csak olvasó módban fut (követés): csomagot innen most nem lehet feladni vagy lemondani. A csomagot a szállító felületén add fel.",
 };
