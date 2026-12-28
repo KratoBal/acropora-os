@@ -141,7 +141,7 @@ const RAW: Readonly<
     false,
   ),
   WEBSHOP_ORDER_OUT_FOR_DELIVERY: status(
-    "KISZÁLLÍTÁS",
+    "ÚTON VAN",
     "Úton van a rendelésed",
     "Úton van a rendelésed (#{{rendeles_szam}})",
     [
@@ -165,7 +165,7 @@ const RAW: Readonly<
     false,
   ),
   WEBSHOP_ORDER_STOCKING: status(
-    "KÉSZLETEZÉS",
+    "FELDOLGOZÁS ALATT",
     "A rendelésed egy lépéssel közelebb került",
     "Egy lépéssel közelebb a rendelésed (#{{rendeles_szam}})",
     [
@@ -207,7 +207,7 @@ const RAW: Readonly<
         "Két részben érkezik a rendelésed",
         v("rendeles_szamok"),
       ),
-      `<p>A rendelésed néhány tétele még nem érkezett meg hozzánk. Hogy a többire ne kelljen várnod, a rendelést két részre bontottuk: amit már tudunk, elindítjuk, a többit a ${v("masodik_resz_szam")} rendelésben küldjük, amint megérkezik.</p>`,
+      `<p>A rendelésed néhány tétele még nem érkezett meg hozzánk. Hogy a többire ne kelljen várnod, a rendelést két részre bontottuk: amit már tudunk, elindítjuk, a többit a ${v("masodik_resz_szam")} rendelésben küldjük, amint megérkezik. A második rész szállításáért nem fizetsz.</p>`,
       own("reszek_fizetese_mondat"),
       own("rendeles_tetelek"),
       contact,
@@ -251,7 +251,7 @@ const RAW: Readonly<
   WEBSHOP_UNAS_CLOSING: {
     subject: "Új helyre költözik az Acropora webáruháza",
     bodyHtml: [
-      `<p>Az Acropora webáruháza új rendszerre költözik, a régi bolt ${v("regi_bolt_megszunik")} megszűnik. A fiókodat és a címeidet áthozzuk az új webáruházba.</p>`,
+      `<p>Az Acropora webáruháza új rendszerre költözik, a régi bolt megszűnik. A régi bolt megszűnésének napja: ${v("regi_bolt_megszunik")}. A fiókodat és a címeidet áthozzuk az új webáruházba. A régi webáruház rendelései az újban nem látszanak, a kuponjai és ajándékkártyái ott nem használhatók.</p>`,
       `<p data-cta=""><a href="{{uj_bolt_link}}">Az új webáruház</a></p>`,
       "<p>Az első belépéskor a régi jelszavad az új webáruházban is működik, és ott el is mentjük, nincs más teendőd. Ha nem emlékszel rá, az „Elfelejtett jelszó” oldalon kérhetsz újat:</p>",
       `<p><a href="{{elfelejtett_jelszo_link}}">Elfelejtett jelszó</a></p>`,
@@ -261,7 +261,7 @@ const RAW: Readonly<
   WEBSHOP_UNAS_PASSWORD_SETUP: {
     subject: "Állíts be jelszót az Acropora webáruházában",
     bodyHtml: [
-      "<p>Az Acropora webáruháza új rendszerre költözött. A fiókodat és a címeidet áthoztuk, de az új webáruházba még nem léptél be, és a régi jelszavaddal már nem tudsz.</p>",
+      "<p>Az Acropora webáruháza új rendszerre költözött. A fiókodat és a címeidet áthoztuk, de az új webáruházba még nem léptél be, a régi jelszavad pedig már nem működik.</p>",
       `<p data-cta=""><a href="{{elfelejtett_jelszo_link}}">Jelszó beállítása</a></p>`,
       "<p>Az „Elfelejtett jelszó” oldalon add meg az e-mail-címedet, és küldünk egy linket, amellyel új jelszót állíthatsz be. Utána be tudsz lépni:</p>",
       `<p><a href="{{uj_bolt_link}}">Az új webáruház</a></p>`,
@@ -271,7 +271,7 @@ const RAW: Readonly<
   WEBSHOP_PAYMENT_SUCCEEDED: {
     subject: "Sikeres fizetés (#{{rendeles_szam}})",
     bodyHtml: [
-      `<p>Gratulálok! A fizetésed sikeresen lezárult! ${v("fizetes_utan_mondat")} Köszönjük, hogy minket választottál!</p>`,
+      `<p>Köszönjük, a fizetésed megérkezett! ${v("fizetes_utan_mondat")} Köszönjük, hogy minket választottál!</p>`,
       `<p>Rendelésszám: #${v("rendeles_szam")} · fizetett összeg: ${v("fizetett_osszeg")}</p>`,
     ].join(""),
   },
@@ -311,11 +311,11 @@ const RAW: Readonly<
     bodyHtml: [
       "<p>A fiókodhoz tartozó jelszó megváltozott.</p>",
       "<p>Ha te állítottad be, nincs teendőd.</p>",
-      `<p>Ha nem te voltál, állíts be új jelszót az „Elfelejtett jelszó” oldalon: <a href="{{elfelejtett_jelszo_link}}">Elfelejtett jelszó</a>.</p>`,
+      `<p>Ha nem te voltál, állíts be új jelszót itt: <a href="{{elfelejtett_jelszo_link}}">Elfelejtett jelszó</a>.</p>`,
     ].join(""),
   },
   WEBSHOP_CUSTOMER_DELETED: {
-    subject: "Vásárlói fiók törlése",
+    subject: "Töröltük a vásárlói fiókodat",
     // Balázs's UNAS text 4 (2026-12-17); his [service_link] is left out: the account it pointed to no longer exists, and the footer carries the shop
     bodyHtml: [
       own("tisztelt_koszontes"),
@@ -342,8 +342,8 @@ const RAW: Readonly<
   WEBSHOP_GOOGLE_LINK_CONFIRM: {
     subject: "Erősítsd meg a Google-belépést",
     bodyHtml: [
-      "<p>Google-fiókkal léptél be az Acropora webshopba. Ehhez az e-mail-címhez már van fiókod, ezért összekötés előtt megerősítést kérünk.</p>",
-      `<p data-cta=""><a href="{{google_megerosito_link}}">Google-fiók összekötése</a></p>`,
+      "<p>Google-fiókkal léptél be az Acropora webshopba. Ehhez az e-mail-címhez már van fiókod, ezért összekapcsolás előtt megerősítést kérünk.</p>",
+      `<p data-cta=""><a href="{{google_megerosito_link}}">Google-fiók összekapcsolása</a></p>`,
       `<p>A link ${v("google_link_ervenyesseg")} múlva lejár. Ha lejárt, lépj be újra Google-fiókkal, és új levelet küldünk.</p>`,
       "<p>Ha nem te próbáltál belépni, ne kattints a linkre: a fiókod változatlan marad.</p>",
     ].join(""),
@@ -353,16 +353,16 @@ const RAW: Readonly<
     bodyHtml: [
       "<p>A fiókodhoz Google-belépés kapcsolódott: mostantól Google-fiókkal is beléphetsz az Acropora webshopba.</p>",
       own("google_jelszo_mondat"),
-      "<p>Ha nem te kötötted össze, írj nekünk erre a levélre válaszolva.</p>",
+      "<p>Ha nem te kapcsoltad össze, írj nekünk erre a levélre válaszolva.</p>",
     ].join(""),
   },
   WEBSHOP_STOCK_ALERT_CONFIRM: {
-    subject: "Erősítsd meg az értesítés-kérésedet",
+    subject: "Erősítsd meg az értesítéskérésedet",
     bodyHtml: [
       `<p>Értesítést kértél tőlünk, ha újra kapható ez: <strong>${v("ertesites_targya")}</strong>.</p>`,
-      "<p>Az értesítés akkor él, ha megerősíted a lenti gombbal. Amíg ez nem történik meg, nem írunk erről.</p>",
-      `<p data-cta=""><a href="{{ertesites_megerosito_link}}">Értesítés-kérés megerősítése</a></p>`,
-      `<p>Megerősítés után egyetlen levelet küldünk, amikor ebből kapható lesz. A link ${v("megerosites_lejarat")} végéig működik. Ha nem te kérted, nincs teendőd: megerősítés nélkül erről nem kapsz levelet.</p>`,
+      "<p>A kérésed akkor él, ha megerősíted a lenti gombbal. Amíg ez nem történik meg, nem írunk erről.</p>",
+      `<p data-cta=""><a href="{{ertesites_megerosito_link}}">Értesítéskérés megerősítése</a></p>`,
+      `<p>Megerősítés után egyetlen levelet küldünk, amikor ez újra kapható lesz. A link ${v("megerosites_lejarat")} végéig működik. Ha nem te kérted, nincs teendőd: megerősítés nélkül erről nem kapsz levelet.</p>`,
       `<p>Nem kérsz több értesítést erről? <a href="{{ertesites_leiratkozo_link}}">Leiratkozás</a> (egy kattintás, bejelentkezés nélkül).</p>`,
     ].join(""),
   },
@@ -372,7 +372,7 @@ const RAW: Readonly<
       `<p>Értesítést kértél tőlünk, ha újra kapható ez: <strong>${v("ertesites_targya")}</strong>. Most kapható:</p>`,
       `<p><strong>${v("ertesites_termek_neve")}</strong></p>`,
       `<p data-cta=""><a href="{{ertesites_termek_link}}">Megnézem</a></p>`,
-      "<p>Azért kapod ezt a levelet, mert ezen az e-mail-címen értesítést kértél, és megerősítetted. Erről a kérésről ez az egyetlen levelünk, többet nem küldünk. Ha a következő darabról is tudni szeretnél, kérd újra a webshopban.</p>",
+      "<p>Azért kapod ezt a levelet, mert ezen az e-mail-címen értesítést kértél, és megerősítetted. Erről a kérésről többet nem írunk. Ha a következő darabról is tudni szeretnél, kérd újra a webshopban.</p>",
       `<p>Nem kérsz több értesítést erről? <a href="{{ertesites_leiratkozo_link}}">Leiratkozás</a> (egy kattintás, bejelentkezés nélkül).</p>`,
     ].join(""),
   },
@@ -384,9 +384,9 @@ const RAW: Readonly<
         "Csúszik a rendelésed szállítása",
         v("rendeles_szamok"),
       ),
-      "<p>A rendelésed szállítása a vártnál később lesz lehetséges, mert nem minden tétel érkezett még meg hozzánk.</p>",
-      `<p>A kártyádat NEM terheltük meg. A rendeléskor zárolt ${v("zarolt_osszeg")} zárolását feloldottuk; hogy ez mikor látszik a számládon, az a bankodon múlik.</p>`,
-      "<p>Amint a rendelésed készen áll, emailben küldünk egy fizetési linket. A csomagot a fizetés után indítjuk.</p>",
+      "<p>A rendelésedet a vártnál később tudjuk elküldeni, mert nem minden tétel érkezett még meg hozzánk.</p>",
+      `<p>A kártyádat NEM terheltük meg. A rendeléskor zárolt összeget (${v("zarolt_osszeg")}) feloldottuk; hogy ez mikor látszik a számládon, az a bankodon múlik.</p>`,
+      "<p>Amint a rendelésed készen áll, e-mailben küldünk egy fizetési linket. A csomagot a fizetés után indítjuk.</p>",
       own("bolti_rendeles_mondat"),
       own("rendeles_tetelek"),
       contact,
@@ -425,7 +425,7 @@ const RAW_EN: typeof RAW = {
     subject: "Your order confirmation ({{rendeles_szamok}})",
     bodyHtml: [
       own("koszontes"),
-      `<p>Your order has arrived. This is no joke: it is officially in our system${v("feldolgozas_mondat")}.</p>`,
+      `<p>We have received your order. This is no joke: it is officially in our system${v("feldolgozas_mondat")}.</p>`,
       `<p>${v("varakozas_mondat")}</p>`,
       `<p>Thank you for shopping with us! ${v("vegyes_kosar_mondat")}</p>`,
       own("rendeles_tetelek"),
@@ -527,7 +527,7 @@ const RAW_EN: typeof RAW = {
         v("rendeles_szamok"),
         EN,
       ),
-      `<p>Some items of your order have not reached us yet. So that you do not have to wait for the rest, we have split the order in two: we are sending what we already have, and the rest will follow in order ${v("masodik_resz_szam")} as soon as it arrives.</p>`,
+      `<p>Some items of your order have not reached us yet. So that you do not have to wait for the rest, we have split the order in two: we are sending what we already have, and the rest will follow in order ${v("masodik_resz_szam")} as soon as it arrives. You pay no delivery fee for the second part.</p>`,
       own("reszek_fizetese_mondat"),
       own("rendeles_tetelek"),
       EN.contact,
@@ -564,7 +564,7 @@ const RAW_EN: typeof RAW = {
   WEBSHOP_UNAS_CLOSING: {
     subject: "The Acropora webshop is moving",
     bodyHtml: [
-      `<p>The Acropora webshop is moving to a new system, and the old shop closes on ${v("regi_bolt_megszunik")}. We bring your account and your addresses over to the new webshop.</p>`,
+      `<p>The Acropora webshop is moving to a new system, and the old shop closes on ${v("regi_bolt_megszunik")}. We bring your account and your addresses over to the new webshop. Your orders from the old shop will not show in the new one, and its coupons and gift cards cannot be used there.</p>`,
       `<p data-cta=""><a href="{{uj_bolt_link}}">The new webshop</a></p>`,
       '<p>At your first sign-in your old password works in the new webshop too, and we save it there: there is nothing else to do. If you do not remember it, ask for a new one on the "Forgot password" page:</p>',
       `<p><a href="{{elfelejtett_jelszo_link}}">Forgot password</a></p>`,
@@ -692,7 +692,7 @@ const RAW_EN: typeof RAW = {
         v("rendeles_szamok"),
         EN,
       ),
-      "<p>Your order can be shipped later than expected, because not every item has reached us yet.</p>",
+      "<p>Your order will ship later than expected, because not every item has reached us yet.</p>",
       `<p>We have NOT charged your card. The ${v("zarolt_osszeg")} hold placed when you ordered has been released; when this shows on your statement depends on your bank.</p>`,
       "<p>As soon as your order is ready, we will email you a payment link. We ship the parcel after payment.</p>",
       own("bolti_rendeles_mondat"),

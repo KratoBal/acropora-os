@@ -57,9 +57,9 @@ describe("renderWebshopMail", () => {
         "Rendelés: #38",
         "A csomagodat átadtuk a szállítónak. Az alábbi adatokkal tudod követni.",
         [
-          "FOXPOST – Packeta Group",
+          "Foxpost átvételi pont",
           "FOXPOST – Auchan Aquincum automata · 1033 Budapest, Szentendrei út 115.",
-          "Követési szám: CLFOX0000000038",
+          "Csomagszám: CLFOX0000000038",
           "Csomag követése: https://foxpost.hu/csomagkovetes/?code=CLFOX0000000038",
         ].join("\n"),
         "ÁTVÉTELKOR FIZETENDŐ: 39 400 Ft",
@@ -430,7 +430,7 @@ describe("renderWebshopMail", () => {
     const hu = renderWebshopMail(template("WEBSHOP_CUSTOMER_DELETED"), facts);
     assert.equal(hu.ok, true);
     if (!hu.ok) return;
-    assert.equal(hu.subject, "Vásárlói fiók törlése");
+    assert.equal(hu.subject, "Töröltük a vásárlói fiókodat");
     assert.match(hu.text, /Tisztelt Kiss Márta!/);
     assert.match(
       hu.text,
@@ -574,7 +574,7 @@ describe("renderWebshopMail", () => {
     assert.equal(hu.ok, true);
     if (!hu.ok) return;
     assert.equal(hu.subject, "Sikeres fizetés (#38)");
-    assert.match(hu.text, /A fizetésed sikeresen lezárult!/);
+    assert.match(hu.text, /Köszönjük, a fizetésed megérkezett!/);
     assert.match(hu.text, /Rendelésszám: #38 · fizetett összeg: 39\s?400 Ft/);
     assert.doesNotMatch(hu.html, /ACROPORABLOCK|\{\{/);
     const en = renderWebshopMail(template("WEBSHOP_PAYMENT_SUCCEEDED_EN"), {
@@ -740,7 +740,10 @@ describe("renderWebshopMail", () => {
       hu.html,
       /<a href="https:\/\/shop\.example\/hu\/elfelejtett-jelszo"[^>]*>Elfelejtett jelszó<\/a>/,
     );
-    assert.match(hu.text, /a régi bolt 2027\. február 15\. megszűnik/);
+    assert.match(
+      hu.text,
+      /A régi bolt megszűnésének napja: 2027\. február 15\..*A régi webáruház rendelései az újban nem látszanak, a kuponjai és ajándékkártyái ott nem használhatók\./,
+    );
     assert.match(hu.text, /a régi jelszavad az új webáruházban is működik/);
     // the lazy transfer (#3522, commerce #1096): the mail must not say the old password was left behind
     assert.doesNotMatch(
@@ -781,7 +784,7 @@ describe("renderWebshopMail", () => {
     assert.equal(hu.ok, true);
     if (!hu.ok) return;
     assert.equal(hu.subject, "Állíts be jelszót az Acropora webáruházában");
-    assert.match(hu.text, /a régi jelszavaddal már nem tudsz/);
+    assert.match(hu.text, /a régi jelszavad pedig már nem működik/);
     assert.match(hu.text, /Írj nekünk: webshop@acropora\.hu/);
     assert.match(
       hu.html,
@@ -876,7 +879,7 @@ describe("renderWebshopMail", () => {
     assert.equal(hu.subject, "Erősítsd meg a Google-belépést");
     assert.match(
       hu.html,
-      /<a href="https:\/\/shop\.example\/hu\/auth\/google\/megerosites\?token=AbC_9\.x-y"[^>]*>Google-fiók összekötése<\/a>/,
+      /<a href="https:\/\/shop\.example\/hu\/auth\/google\/megerosites\?token=AbC_9\.x-y"[^>]*>Google-fiók összekapcsolása<\/a>/,
     );
     assert.match(hu.text, /A link 30 perc múlva lejár\./);
     assert.match(hu.text, /Ha nem te próbáltál belépni, ne kattints a linkre/);
@@ -1127,10 +1130,10 @@ describe("renderWebshopMail", () => {
     );
     assert.equal(hu.ok, true);
     if (!hu.ok) return;
-    assert.equal(hu.subject, "Erősítsd meg az értesítés-kérésedet");
+    assert.equal(hu.subject, "Erősítsd meg az értesítéskérésedet");
     assert.match(
       hu.html,
-      /<a href="https:\/\/shop\.example\/hu\/ertesites\/megerosites\?token=AbC_9"[^>]*>Értesítés-kérés megerősítése<\/a>/,
+      /<a href="https:\/\/shop\.example\/hu\/ertesites\/megerosites\?token=AbC_9"[^>]*>Értesítéskérés megerősítése<\/a>/,
     );
     assert.match(
       hu.html,
@@ -1146,7 +1149,7 @@ describe("renderWebshopMail", () => {
     // the promise the consent sentence makes: one mail after the confirmation, and a one-click leaving without a login
     assert.match(
       hu.text,
-      /Megerősítés után egyetlen levelet küldünk, amikor ebből kapható lesz\./,
+      /Megerősítés után egyetlen levelet küldünk, amikor ez újra kapható lesz\./,
     );
     assert.match(hu.text, /\) \(egy kattintás, bejelentkezés nélkül\)\./);
     assert.doesNotMatch(hu.html, /ACROPORABLOCK|\{\{/);
@@ -1245,7 +1248,7 @@ describe("renderWebshopMail", () => {
       hu.text,
       /Azért kapod ezt a levelet, mert ezen az e-mail-címen értesítést kértél, és megerősítetted\./,
     );
-    assert.match(hu.text, /többet nem küldünk\./);
+    assert.match(hu.text, /Erről a kérésről többet nem írunk\./);
     assert.match(hu.text, /\) \(egy kattintás, bejelentkezés nélkül\)\./);
     // the piece's name is the shop's text, escaped like every value: no markup reaches the mail
     assert.match(hu.text, /Acropora abrolhosensis <i>ULTRA<\/i>/);
@@ -1550,7 +1553,7 @@ describe("renderWebshopMail", () => {
     );
     assert.equal(
       mail.ok && mail.subject,
-      "Összekészítjük a rendelésedet. Követési szám csak a csomag feladása után lesz. Az élő állatos rendelést a boltban veszed át.",
+      "Összekészítjük a rendelésedet. A csomagszámot a csomag feladása után küldjük. Az élő állatos rendelést a boltban veszed át.",
     );
   });
 });
@@ -1685,7 +1688,7 @@ describe("the acclimatisation section in the order confirmation", () => {
       "WEBSHOP_ORDER_PLACED_EN",
     );
     assert.match(en.text, /^Dear Kiss Márta,/);
-    assert.match(en.text, /Your order has arrived\./);
+    assert.match(en.text, /We have received your order\./);
     assert.match(
       en.text,
       /it does not mean that the contract has been concluded\./,
@@ -2006,16 +2009,16 @@ describe("the order confirmation of a gift-card order", () => {
       "bekerült a rendszerünkbe.",
       "Az ajándékkártyát e-mailben küldjük el: azonnal, vagy a választott időpontban.",
       "Az ajándékkártya árát a rendelés után azonnal levonjuk a kártyádról.",
-      /összekészít|Összekészítjük|Követési szám|kiszállított/,
+      /összekészít|Összekészítjük|csomagszám|Csomagszám|kiszállított/,
     ],
     [
       "WEBSHOP_ORDER_PLACED_EN",
       "en",
-      "officially in our system, and we will soon start making up your products.",
+      "officially in our system, and we will soon start preparing your products.",
       "officially in our system.",
       "We send the gift card by e-mail: right away, or at the time you chose.",
       "We charge the price of the gift card to your card right after the order.",
-      /making up your products|getting your order ready|tracking number|made up|we actually ship/,
+      /preparing your products|getting your order ready|tracking number|prepared|we actually ship/,
     ],
   ] as const) {
     it(`${locale}: goods keep today's words; a gift card goes by e-mail, nothing is packed`, () => {
@@ -2166,12 +2169,12 @@ describe("the payment mail of a gift-card order", () => {
       [
         "hu",
         "A kedvenc termékeid hamarosan úton lesznek feléd!",
-        "lezárult! Az ajándékkártyát e-mailben küldjük el. Köszönjük",
+        "megérkezett! A rendelésed állapotáról e-mailben értesítünk. Köszönjük",
       ],
       [
         "en",
         "Your favourite products will be on their way to you soon.",
-        "complete! We send the gift card by e-mail. Thank you",
+        "complete! We will keep you posted about your order by e-mail. Thank you",
       ],
     ] as const) {
       const goods = render(undefined, locale);
@@ -2185,5 +2188,78 @@ describe("the payment mail of a gift-card order", () => {
   it("takes nothing but `true` under that name", () => {
     for (const other of ["true", 1, false, null])
       assert.ok(!("digital" in facts(other, "hu")));
+  });
+});
+
+/*
+  AN ORDER COLLECTED IN THE SHOP HAS NO PARCEL (dontes-levelek §1.1, measured on the test shop 2026-12-28: two store-pickup
+  orders were told of a tracking number and of "the items to be shipped"). WHAT TURNS THIS RED: the parser dropping
+  `store_pickup`, or the text promising a parcel nobody sends.
+*/
+describe("the order mail of a store pickup", () => {
+  const sample = WEBSHOP_MAIL_SAMPLE_FACTS["order-placed"];
+  assert.equal(sample.template, "order-placed");
+  const base = (sample as unknown as { orders: Record<string, unknown>[] })
+    .orders[0]!;
+  const render = (orders: Record<string, unknown>[]) => {
+    const out = parseWebshopMailFacts("order-placed", { ...sample, orders });
+    assert.ok(out.ok, out.ok ? "" : JSON.stringify(out));
+    const mail = renderWebshopMail(template("WEBSHOP_ORDER_PLACED"), out.facts);
+    assert.equal(mail.ok, true);
+    return mail.ok ? mail.text : "";
+  };
+  const order = (over: Record<string, unknown>) => ({
+    ...base,
+    payment: "PAY_AT_STORE",
+    pickup: false,
+    ...over,
+  });
+  const atStore =
+    "A rendelésedet a boltban veszed át. Szólunk, amikor elkészült.";
+
+  it("every part collected: said once, no tracking number, nothing shipped", () => {
+    const mail = render([
+      order({ store_pickup: true }),
+      order({ display_id: 39, pickup: true, store_pickup: true }),
+    ]);
+    assert.ok(mail.includes("mindkettőt a boltban veszed át"), mail);
+    assert.equal(mail.split(atStore).length, 2, mail);
+    assert.doesNotMatch(mail, /csomagszám|kiszállítandó|élő állatos rendelést/);
+  });
+
+  it("one part shipped, one collected: today's words", () => {
+    const mail = render([
+      order({}),
+      order({ display_id: 39, pickup: true, store_pickup: true }),
+    ]);
+    assert.ok(mail.includes("a kiszállítandó tételeké"), mail);
+    assert.ok(mail.includes("A csomagszámot a csomag feladása után küldjük."));
+    assert.ok(mail.includes("Az élő állatos rendelést a boltban veszed át."));
+    assert.ok(!mail.includes(atStore), mail);
+  });
+
+  it("every part shipped, or a flag that is not `true`: the parcel's words", () => {
+    for (const store_pickup of [undefined, "true", false]) {
+      const mail = render([order({ payment: "ONLINE_CARD", store_pickup })]);
+      assert.ok(mail.includes("A csomagszámot"), mail);
+      assert.doesNotMatch(mail, /boltban veszed át/);
+    }
+  });
+
+  it("a payment of a store pickup says nothing of a parcel", () => {
+    const paid = WEBSHOP_MAIL_SAMPLE_FACTS["payment-succeeded"];
+    const out = parseWebshopMailFacts("payment-succeeded", {
+      ...paid,
+      store_pickup: true,
+    });
+    assert.ok(out.ok);
+    const mail = renderWebshopMail(
+      template("WEBSHOP_PAYMENT_SUCCEEDED"),
+      out.facts,
+    );
+    assert.equal(mail.ok, true);
+    if (!mail.ok) return;
+    assert.ok(mail.text.includes("A rendelésed állapotáról e-mailben"));
+    assert.doesNotMatch(mail.text, /csomag/);
   });
 });

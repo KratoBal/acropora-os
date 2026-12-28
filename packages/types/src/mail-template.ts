@@ -303,7 +303,7 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
   {
     name: "fizetes_utan_mondat",
     description:
-      "A sikeres fizetés utáni mondatok: úton a csomag, ajándékkártya-rendelésnél az, hogy e-mailben küldjük.",
+      "A sikeres fizetés utáni mondatok: úton a csomag; ajándékkártyánál és bolti átvételnél az, hogy e-mailben értesítünk.",
   },
   {
     name: "visszaigazolas_mondat",
@@ -339,7 +339,7 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
   {
     name: "szallito",
     description:
-      "A szállító: FOXPOST – Packeta Group, GLS csomagpont vagy GLS házhozszállítás.",
+      "A szállító: Foxpost átvételi pont, GLS csomagpont vagy GLS házhozszállítás.",
   },
   { name: "tracking_szam", description: "A csomag követési száma." },
   {
