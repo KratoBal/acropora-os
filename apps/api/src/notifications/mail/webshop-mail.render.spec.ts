@@ -2064,11 +2064,8 @@ describe("the order confirmation of a gift-card order", () => {
 describe("the confirmed mail of a gift-card order", () => {
   const sample = WEBSHOP_MAIL_SAMPLE_FACTS["order-status-confirmed"];
   const render = (digital: boolean, locale: "hu" | "en") => {
-    assert.equal(sample.template, "order-status-confirmed");
-    const facts = sample as Extract<
-      WebshopMailFacts,
-      { template: "order-status-confirmed" }
-    >;
+    // the sample is typed as the whole union: "order" narrows it to the mails that carry one
+    assert.ok("order" in sample);
     const mail = renderWebshopMail(
       template(
         locale === "en"
@@ -2076,10 +2073,10 @@ describe("the confirmed mail of a gift-card order", () => {
           : "WEBSHOP_ORDER_CONFIRMED",
       ),
       {
-        ...facts,
+        ...sample,
         ...(locale === "en" ? { locale: "en" as const } : {}),
-        order: { ...facts.order, ...(digital ? { digital: true } : {}) },
-      },
+        order: { ...sample.order, ...(digital ? { digital: true } : {}) },
+      } as WebshopMailFacts,
     );
     assert.equal(mail.ok, true);
     return mail.ok ? mail.text : "";
