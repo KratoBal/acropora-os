@@ -322,6 +322,7 @@ export class WebshopOrderParcelService {
     return {
       manifests: closed.manifests.map((pdf) => pdf.toString("base64")),
       parcels: closed.parcels,
+      ...(closed.refused ? { refused: closed.refused } : {}),
       closedAt: now.toISOString(),
     };
   }

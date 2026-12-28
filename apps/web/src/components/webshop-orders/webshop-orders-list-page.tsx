@@ -390,6 +390,8 @@ export function WebshopOrdersListPage() {
   const [dayCloseBusy, setDayCloseBusy] = useState(false);
   const [dayCloseNote, setDayCloseNote] = useState<string | null>(null);
   const [dayCloseError, setDayCloseError] = useState<string | null>(null);
+  // the lists stay here as links: a blocked popup would lose them, and a closed day gives no second one
+  const [dayCloseLists, setDayCloseLists] = useState<string[]>([]);
   const closeMplDay = async () => {
     setDayCloseBusy(true);
     setDayCloseError(null);
@@ -397,15 +399,18 @@ export function WebshopOrdersListPage() {
     try {
       const closed = await webshopOrdersApi.closeMplDay(token);
       // every handover list opens as a PDF, to be printed and taken to the post office
-      for (const manifest of closed.manifests) {
+      const lists = closed.manifests.map((manifest) => {
         const bytes = Uint8Array.from(atob(manifest), (c) => c.charCodeAt(0));
-        window.open(
-          URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })),
-          "_blank",
+        return URL.createObjectURL(
+          new Blob([bytes], { type: "application/pdf" }),
         );
-      }
+      });
+      setDayCloseLists((earlier) => [...earlier, ...lists]);
+      for (const url of lists) window.open(url, "_blank");
       setDayCloseNote(
-        `MPL-zárás kész: ${closed.parcels.length} csomag, ${closed.manifests.length} feladójegyzék.`,
+        closed.refused
+          ? `Az MPL-zárás csak részben ment át: ${closed.parcels.length} csomag lezárva, ${closed.manifests.length} feladójegyzék, a Posta ${closed.refused} hibát jelzett. Nézd meg, melyik csomag maradt ki.`
+          : `MPL-zárás kész: ${closed.parcels.length} csomag, ${closed.manifests.length} feladójegyzék.`,
       );
       setDayCloseOpen(false);
     } catch (cause) {
@@ -687,6 +692,25 @@ export function WebshopOrdersListPage() {
       {dayCloseNote ? (
         <p role="status" className="text-sm text-pilot-grey-700">
           {dayCloseNote}
+        </p>
+      ) : null}
+      {dayCloseLists.length > 0 ? (
+        <p className="flex flex-wrap items-center gap-x-3 text-sm text-pilot-grey-700">
+          {dayCloseLists.map((url, i) => (
+            <a
+              key={url}
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-11 items-center font-medium underline"
+            >
+              Feladójegyzék {i + 1} (PDF)
+            </a>
+          ))}
+          <span>
+            Nyomtasd ki vagy mentsd el most: az oldal elhagyása után nem kérhető
+            le újra.
+          </span>
         </p>
       ) : null}
       {dayCloseError ? (

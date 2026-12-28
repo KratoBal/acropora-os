@@ -82,6 +82,7 @@ function setup(
     closed?: {
       manifests: Buffer[];
       parcels: { trackingNumber: string; price: number | null }[];
+      refused: number;
     } | null;
     closeError?: CarrierError;
   } = {},
@@ -582,21 +583,29 @@ describe("WebshopOrderParcelService, the MPL day's close", () => {
 
   it("returns the handover lists as base64 PDF and the parcels with their price", async () => {
     const pdf = Buffer.from("%PDF-1.4 jegyzek");
-    const { service } = setup({
-      closed: {
-        manifests: [pdf],
+    // a close in part (refused) is said, a whole one does not carry the field
+    for (const [refused, extra] of [
+      [0, {}],
+      [2, { refused: 2 }],
+    ] as const) {
+      const { service } = setup({
+        closed: {
+          manifests: [pdf],
+          parcels: [{ trackingNumber: "PB1", price: 1250 }],
+          refused,
+        },
+      });
+      const result = await service.closeMplDay(
+        USER,
+        new Date("2026-12-12T18:00:00Z"),
+      );
+      assert.deepEqual(result, {
+        manifests: [pdf.toString("base64")],
         parcels: [{ trackingNumber: "PB1", price: 1250 }],
-      },
-    });
-    const result = await service.closeMplDay(
-      USER,
-      new Date("2026-12-12T18:00:00Z"),
-    );
-    assert.deepEqual(result, {
-      manifests: [pdf.toString("base64")],
-      parcels: [{ trackingNumber: "PB1", price: 1250 }],
-      closedAt: "2026-12-12T18:00:00.000Z",
-    });
+        ...extra,
+        closedAt: "2026-12-12T18:00:00.000Z",
+      });
+    }
   });
 
   it("a carrier error is the colleague's sentence with its own status", async () => {

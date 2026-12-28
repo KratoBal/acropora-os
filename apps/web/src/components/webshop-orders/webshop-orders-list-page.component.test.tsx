@@ -703,7 +703,7 @@ describe("WebshopOrdersListPage", () => {
 
 /*
   THE MPL DAY'S CLOSE (card 0588e52b, d2; Balázs: "mi megnyomjuk"). MI PIROSÍT: a zárás megerősítés nélkül indul; jog nélkül is
-  látszik a gomb; a feladójegyzék nem PDF-ként nyílik meg; a Posta vagy a kapcsolat hibája nem látszik.
+  látszik a gomb; a feladójegyzék nem PDF-ként nyílik meg, vagy letiltott felugró ablaknál elvész; a Posta vagy a kapcsolat hibája nem látszik.
 */
 describe("the MPL day's close", () => {
   const listed = () => api.list.mockResolvedValue(response([order()]));
@@ -718,7 +718,7 @@ describe("the MPL day's close", () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     const blobs: Blob[] = [];
     Object.defineProperty(URL, "createObjectURL", {
-      value: vi.fn((blob: Blob) => (blobs.push(blob), "blob:jegyzek")),
+      value: vi.fn((blob: Blob) => `blob:jegyzek-${blobs.push(blob)}`),
       configurable: true,
     });
     render(createElement(WebshopOrdersListPage));
@@ -738,6 +738,42 @@ describe("the MPL day's close", () => {
       "application/pdf",
       "application/pdf",
     ]);
+    // the browser blocked the popups (open gave null): both lists are still on the page
+    expect(
+      screen
+        .getAllByRole("link", { name: /^Feladójegyzék \d \(PDF\)$/ })
+        .map((a) => a.getAttribute("href")),
+    ).toEqual(["blob:jegyzek-1", "blob:jegyzek-2"]);
+    open.mockRestore();
+  });
+
+  it("a close in part is not said to be done, and its handover list still opens", async () => {
+    listed();
+    api.closeMplDay.mockResolvedValue({
+      manifests: [btoa("%PDF-1.4 a")],
+      parcels: [{ trackingNumber: "PB1", price: 1250 }],
+      refused: 2,
+      closedAt: "x",
+    });
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    Object.defineProperty(URL, "createObjectURL", {
+      value: vi.fn(() => "blob:jegyzek"),
+      configurable: true,
+    });
+    render(createElement(WebshopOrdersListPage));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "MPL napi zárás" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Lezárás",
+      }),
+    );
+    expect(
+      await screen.findByText(/csak részben ment át.*a Posta 2 hibát jelzett/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/MPL-zárás kész/)).toBeNull();
+    expect(open).toHaveBeenCalledTimes(1);
     open.mockRestore();
   });
 
