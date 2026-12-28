@@ -11,6 +11,8 @@ import {
   MplApiClient,
   mplApiConfig,
   mplErrorCode,
+  mplLastClose,
+  MplNothingToCloseError,
 } from "./mpl-api.client.js";
 import { PackliApiClient } from "./packli-api.client.js";
 import { ReadOnlyCarrierClient } from "./read-only-carrier.client.js";
@@ -649,6 +651,38 @@ describe("MplApiClient", () => {
         refused: 1,
       },
     );
+  });
+
+  it("no open parcel is told apart from any other refusal, with the Posta's last close (the sandbox's answer, 2026-12-28)", async () => {
+    const refusal = (code: string) =>
+      json([
+        {
+          errors: [
+            {
+              code,
+              parameter: "2026. 12. 28. 18:31:50;4;a13d94ba-00c0",
+              text: "Lezárandó küldemény nem található.",
+            },
+          ],
+        },
+      ]);
+    const nothing = await carrierError(
+      client(fakeFetch(token(), refusal("205")).impl).closeDay(),
+    );
+    assert.ok(nothing instanceof MplNothingToCloseError);
+    assert.equal(nothing.code, "REJECTED");
+    assert.deepEqual(nothing.lastClose, {
+      day: "2026. 12. 28.",
+      time: "18:31",
+      parcels: 4,
+    });
+    const other = await carrierError(
+      client(fakeFetch(token(), refusal("206")).impl).closeDay(),
+    );
+    assert.equal(other instanceof MplNothingToCloseError, false);
+    // another shape is no guess
+    for (const parameter of [undefined, "", "18:31:50;4", "trackingNumber"])
+      assert.equal(mplLastClose(parameter), null);
   });
 
   it("the read-only connection never creates, cancels or closes", async () => {

@@ -26,6 +26,7 @@ import {
   CarrierError,
   type CarrierErrorCode,
 } from "../../integrations/carriers/carrier.types.js";
+import { MplNothingToCloseError } from "../../integrations/carriers/mpl-api.client.js";
 import { WebshopParcelService } from "../../integrations/carriers/webshop-parcel.service.js";
 import {
   cardPaymentOf,
@@ -57,6 +58,13 @@ const statusOf = (
 
 const MPL_CLOSED =
   "Ezt a csomagot az MPL napi zárása már lezárta, nem törölhető. Ha hibás, a Postán kell rendezni.";
+
+/** With the Posta's last close beside it: a close whose answer was lost shows here, and nowhere else in the OS. */
+const nothingToClose = (last: MplNothingToCloseError["lastClose"]) =>
+  "Nincs nyitott MPL-csomag, nincs mit lezárni." +
+  (last
+    ? ` A Posta szerint az utolsó sikeres zárás ${last.day} ${last.time}-kor volt, ${last.parcels} csomaggal. Ha ez nincs a Korábbi MPL-zárások között, a feladójegyzékét a Posta felületén keresd.`
+    : "");
 
 /** A táblába írt részlet felső határa: a kliens szerződése szerint csak kulcsnevek, de a hossz ettől független. */
 const AUDIT_DETAIL_LIMIT = 500;
@@ -361,11 +369,16 @@ export class WebshopOrderParcelService {
     now = new Date(),
   ): Promise<WebshopMplDayCloseResult> {
     const closed = await this.carrier(
-      () => this.parcels.closeMplDay(),
+      () =>
+        this.parcels.closeMplDay().catch((error: unknown) => {
+          throw error instanceof MplNothingToCloseError
+            ? new UnprocessableEntityException(nothingToClose(error.lastClose))
+            : error;
+        }),
       undefined,
       {
         REJECTED:
-          "A Posta nem zárta le a napot. Lehet, hogy nincs nyitott MPL-csomag: nézd meg a Korábbi MPL-zárások között, nem zárta-e le már valaki.",
+          "A Posta nem zárta le a napot. Nézd meg a Posta felületén, mi az oka.",
         UNEXPECTED_RESPONSE:
           "A Posta válasza nem értelmezhető, a nap nála már lezárva lehet. Nézd meg a Posta felületén, mielőtt újra próbálod.",
         TIMEOUT:

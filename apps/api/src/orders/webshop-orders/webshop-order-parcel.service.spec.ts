@@ -7,6 +7,7 @@ import {
   CarrierError,
   type TrackingEvent,
 } from "../../integrations/carriers/carrier.types.js";
+import { MplNothingToCloseError } from "../../integrations/carriers/mpl-api.client.js";
 import type {
   CreateWebshopParcelInput,
   WebshopParcelService,
@@ -709,6 +710,22 @@ describe("WebshopOrderParcelService, the MPL day's close", () => {
       assert.deepEqual(calls, ["save close 1 user_1 2026-12-12T18:00:00.000Z"]);
       assert.deepEqual(result.manifests, [pdf.toString("base64")]);
       assert.equal(result.saveError, saveError);
+    }
+  });
+
+  it("no open parcel is said so, with the Posta's last close: it may be one whose answer was lost", async () => {
+    for (const [last, message] of [
+      [null, "Nincs nyitott MPL-csomag, nincs mit lezárni."],
+      [
+        { day: "2026. 12. 28.", time: "18:31", parcels: 4 },
+        /zárás 2026\. 12\. 28\. 18:31-kor volt, 4 csomaggal\. Ha ez nincs a Korábbi/,
+      ],
+    ] as const) {
+      const { calls, service } = setup({
+        closeError: new MplNothingToCloseError(last),
+      });
+      await assert.rejects(service.closeMplDay(USER), { status: 422, message });
+      assert.deepEqual(calls, []);
     }
   });
 
