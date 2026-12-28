@@ -1765,7 +1765,7 @@ describe("WebshopOrderDetailPage", () => {
     api.detail.mockResolvedValue(
       withParcel({ carrier: "MPL", parcelNumber: "PNRB250000092" }),
     );
-    api.cancelParcel.mockResolvedValue(invoiced);
+    api.cancelParcel.mockResolvedValue({ order: invoiced });
     render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
     const card = await screen.findByRole("region", { name: "Szállítás" });
     fireEvent.click(
@@ -1774,14 +1774,45 @@ describe("WebshopOrderDetailPage", () => {
     expect(api.cancelParcel).not.toHaveBeenCalled();
     const dialog = await screen.findByRole("dialog");
     expect(dialog.textContent).toMatch(/PNRB250000092/);
+    expect(dialog.textContent).toMatch(/új levelet kap/);
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Csomag törlése" }),
     );
     expect(
       await within(card).findByRole("button", { name: "Csomag feladása" }),
     ).toBeTruthy();
-    expect(within(card).getByRole("status").textContent).toMatch(/töröltük/);
+    expect(within(card).getByRole("status").textContent).toMatch(
+      /^A csomagot töröltük\. Új csomag adható fel\.$/,
+    );
     expect(api.cancelParcel).toHaveBeenCalledWith("token", "order_38");
+  });
+
+  it("a cancelled order's parcel can be cancelled, and no new one is promised", async () => {
+    const over = { cancelled: true as const };
+    api.detail.mockResolvedValue({
+      ...withParcel({ carrier: "MPL", parcelNumber: "PNRB250000092" }),
+      ...over,
+    });
+    api.cancelParcel.mockResolvedValue({
+      order: { ...invoiced, ...over },
+      trackingLeft: true,
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Szállítás" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Csomag törlése" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toMatch(/új csomag nem adható fel/);
+    expect(dialog.textContent).not.toMatch(/új levelet kap/);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Csomag törlése" }),
+    );
+    // the shop could not be told either: the customer's page still has the number
+    expect((await within(card).findByRole("status")).textContent).toMatch(
+      /^A csomagot töröltük\. A webshop ezt nem vette át, .*még a törölt csomagszámot látja\.$/,
+    );
+    expect(card.textContent).toMatch(/csomag nem adható fel/);
   });
 
   it("a refused cancel says why, and the parcel stays", async () => {
