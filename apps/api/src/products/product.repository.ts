@@ -1435,22 +1435,22 @@ export class ProductRepository extends Repository {
             }[];
           } | null;
           if (!current) return null;
-          const from = current.packageComponents.map((row) => ({
+          const previousRows = current.packageComponents.map((row) => ({
             variantId: row.componentVariantId,
             quantity: Number(row.quantity),
           }));
-          const to = components.map(({ variantId, quantity }) => ({
+          const nextRows = components.map(({ variantId, quantity }) => ({
             variantId,
             quantity,
           }));
-          const isPackage = to.length > 0;
+          const isPackage = nextRows.length > 0;
           const unchanged =
             current.isPackage === isPackage &&
-            from.length === to.length &&
-            from.every(
+            previousRows.length === nextRows.length &&
+            previousRows.every(
               (row, index) =>
-                row.variantId === to[index]!.variantId &&
-                row.quantity === to[index]!.quantity,
+                row.variantId === nextRows[index]!.variantId &&
+                row.quantity === nextRows[index]!.quantity,
             );
           if (!unchanged) {
             if (isPackage)
@@ -1458,14 +1458,14 @@ export class ProductRepository extends Repository {
                 transaction,
                 productId,
                 current.isPackage,
-                to.map((row) => row.variantId),
+                nextRows.map((row) => row.variantId),
               );
             await transaction.productPackageComponent.deleteMany({
               where: { packageProductId: productId },
             });
             if (isPackage)
               await transaction.productPackageComponent.createMany({
-                data: to.map((row, position) => ({
+                data: nextRows.map((row, position) => ({
                   packageProductId: productId,
                   componentVariantId: row.variantId,
                   quantity: row.quantity,
@@ -1486,8 +1486,12 @@ export class ProductRepository extends Repository {
                 occurredAt: now,
                 schemaVersion: 1,
                 payload: {
-                  from: { isPackage: current.isPackage, components: from },
-                  to: { isPackage, components: to },
+                  // named apart on purpose: the select guard reads a bare `to` as a same-named constant elsewhere in the file
+                  from: {
+                    isPackage: current.isPackage,
+                    components: previousRows,
+                  },
+                  to: { isPackage, components: nextRows },
                 } satisfies Prisma.JsonObject,
               },
             });

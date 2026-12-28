@@ -70,6 +70,7 @@ const state = (id: string) =>
 
 describe("package composition writes", { skip: !runIntegration }, () => {
   before(async () => {
+    if (gate.mode === "refuse") throw new Error(gate.reason);
     await prisma.warehouse.create({
       data: { id: WAREHOUSE, code: WAREHOUSE, name: WAREHOUSE },
     });
