@@ -247,7 +247,8 @@ leak: restore the old database (`stage_pre_anon_$D`) by the reverse rename and r
 shop and the AI service are refused by the OS, the stored Medusa key is empty, and nobody can sign in with the address they know. The
 command `restore.js` copies exactly these back from the pre-run database. It runs in the stage API container (which holds the stage
 database address and the token ids), writes in one transaction, and prints counts, token slugs and variable names, never a value.
-The dry run first:
+If someone made a new token with the slug of a removed one since the swap, the whole restore rolls back and only the database's
+error code is printed: revoke and remove the new one, or leave the old one out. The dry run first:
 
 ```
 docker exec -u nestjs -w /app -e STAGE_RESTORE_FROM_DATABASE=stage_pre_anon_$D $API node node_modules/@acropora/database/dist/stage-anonymization/cli/restore.js
@@ -259,7 +260,8 @@ Then the same line with the write switch:
 docker exec -u nestjs -w /app -e STAGE_RESTORE_FROM_DATABASE=stage_pre_anon_$D -e STAGE_RESTORE_APPLY=true $API node node_modules/@acropora/database/dist/stage-anonymization/cli/restore.js
 ```
 
-Pass: exit code 0, `"complete": true`, and `missingInSource` and `notAnId` empty (a variable named there did not work before the run
+Pass: exit code 0, `"complete": true`, `connections.medusa` is 1 (`complete` speaks of the tokens only), and `missingInSource` and
+`notAnId` empty (a variable named there did not work before the run
 either). `-e STAGE_RESTORE_UNAS=true` also puts the stored UNAS key back; leave it off unless the stage must read the live shop again,
 because with that key the next import brings the real customers back.
 
@@ -298,18 +300,39 @@ on any other domain stays anonymized.
 **Step 8, the test Medusa: count first, then decide.** The run changes the OS database only. The test shop has its own database, and
 the customer import is not to be run there with real addresses (decided 2026-12-15), so it may hold test accounts only; this is
 **not measured yet**. `MAPI` is the test Medusa backend's container (`docker ps --format '{{.Names}} {{.Image}}'`); the address of its
-database is read from it and passed on without being printed. The command counts only:
+database is read from it and passed on without being printed. The block counts only, one line per place an e-mail address is stored:
+place, rows, rows whose address is not a test domain.
 
 ```
 MAPI=<the test Medusa backend container>
 MPG=$(docker exec $MAPI printenv DATABASE_URL | sed -E 's#.*@([^:/?]+).*#\1#')
-docker exec $MPG psql "$(docker exec $MAPI printenv DATABASE_URL)" -At -F' ' -c "WITH a(src, email) AS (SELECT 'customer', email FROM customer UNION ALL SELECT 'order', email FROM \"order\") SELECT src, count(*) AS total, count(*) FILTER (WHERE NOT email ~* '@(acropora\.hu|([a-z0-9-]+\.)*invalid|example\.(com|org|net))$') AS other FROM a GROUP BY src ORDER BY src"
+docker exec -i $MPG psql "$(docker exec $MAPI printenv DATABASE_URL)" -At -F' ' <<'SQL'
+SELECT 'customer', count(*), count(*) FILTER (WHERE NOT email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM customer;
+SELECT 'order', count(*), count(*) FILTER (WHERE NOT email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM "order";
+SELECT 'cart', count(*), count(*) FILTER (WHERE NOT email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM cart;
+SELECT 'provider_identity.entity_id', count(*), count(*) FILTER (WHERE NOT entity_id ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM provider_identity WHERE provider = 'emailpass';
+SELECT 'provider_identity.user_metadata', count(*), count(*) FILTER (WHERE NOT user_metadata ->> 'email' ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM provider_identity WHERE user_metadata ->> 'email' IS NOT NULL;
+SELECT 'user', count(*), count(*) FILTER (WHERE NOT email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM "user";
+SELECT 'invite', count(*), count(*) FILTER (WHERE NOT email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM invite;
+SELECT 'newsletter_subscriber', count(*), count(*) FILTER (WHERE NOT email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM newsletter_subscriber;
+SELECT 'stock_alert_subscription', count(*), count(*) FILTER (WHERE NOT email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM stock_alert_subscription;
+SELECT 'gift_card', count(*), count(*) FILTER (WHERE NOT recipient_email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM gift_card;
+SELECT 'gift_card_purchase.buyer_email', count(*), count(*) FILTER (WHERE NOT buyer_email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM gift_card_purchase;
+SELECT 'gift_card_purchase.recipient_email', count(*), count(*) FILTER (WHERE NOT recipient_email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM gift_card_purchase;
+SELECT 'webshop_mail_outbox', count(*), count(*) FILTER (WHERE NOT "to" ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM webshop_mail_outbox;
+SELECT 'test_mail', count(*), count(*) FILTER (WHERE NOT "to" ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM test_mail;
+SELECT 'notification', count(*), count(*) FILTER (WHERE NOT "to" ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM notification WHERE "to" LIKE '%@%';
+SQL
 ```
 
-`other` is the number of addresses that are not a test domain. **0 on both lines: there is nothing to do on the Medusa side.** Above 0:
-the developer looks at where those came from before anything is changed (a team member's private address used for a test order counts
-here too); if they are real customers, the proposal is a separate step that renames the addresses in the Medusa customer, sign-in and
-order rows, the same way the OS fakes them. That step is not written: it is only needed if this count says so.
+There must be 15 result lines. An `ERROR` in place of a line is not a zero (the table is missing or renamed): tell the developer.
+
+**0 in the last column of every line means: no outside address in these e-mail columns, nothing more.** It says nothing about names,
+phone numbers and postal addresses (`order_address`, `cart_address`, `customer_address`, `order_withdrawal.customer_name`,
+`order_problem_report.phone`, `gift_card_purchase.from_name`, the facts and the text of the stored letters). Above 0: the developer
+looks at where those came from before anything is changed (a team member's private address used for a test order counts here too);
+if they are real customers, the proposal is a separate step that renames the addresses, sign-in rows included, the same way the OS
+fakes them. That step is not written: it is only needed if this count says so.
 
 **Step 9, sign in for real, then drop the pre-run copy.** Each team member who was restored signs in on the test OS with their own
 address and the stage password, and checks: their own name shows, and the menu is the one their role has (an owner or admin sees the

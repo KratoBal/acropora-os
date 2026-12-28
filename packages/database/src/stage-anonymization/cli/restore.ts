@@ -1,5 +1,5 @@
 /// Command line for putting back what the stage needs after an anonymization run (card 07b56a1f; runbook:
-/// docs/stage-anonymization.md, step 6b). It runs inside the stage API container, whose environment already holds the stage
+/// docs/stage-anonymization.md, step 7). It runs inside the stage API container, whose environment already holds the stage
 /// database address and the token ids. Everything comes from the environment:
 ///
 ///   DATABASE_URL                  the stage database, after the swap

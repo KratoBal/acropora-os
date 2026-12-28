@@ -3,7 +3,7 @@
 /// The run removes every credential (register kind `secret`) and pseudonymizes every e-mail, the team's included. On the stage
 /// that cuts the test shop and the AI service off from the OS (their service tokens are dropped with the hash), empties the
 /// stored Medusa key and leaves nobody able to sign in with the address they know. All of it is still in the pre-run copy of the
-/// STAGE database (`stage_pre_anon_...`, step 5 of the runbook renames it, step 6 drops it), so it is copied back from there:
+/// STAGE database (`stage_pre_anon_...`, step 5 of the runbook renames it, step 9 drops it), so it is copied back from there:
 ///
 ///   - ONLY the service tokens the stage API's own configuration names (`ACROPORA_*_TOKEN_ID(S)`, `SUTYERAK_HANDOFF_TOKEN_ID`).
 ///     Same row, same id, same hash: nothing changes on the shop or the AI side and no raw value is handled. A token nobody
