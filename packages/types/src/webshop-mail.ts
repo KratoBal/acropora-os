@@ -900,8 +900,8 @@ export interface WebshopMailText {
   readonly nextPickup: string;
   /** A gift-card order's "what happens next": it goes by e-mail. */
   readonly nextDigital: string;
-  /** The card hold of a gift-card order: nothing is made up or shipped, so the usual card sentence would not be true. */
-  readonly digitalHold: (heldTotal: string) => string;
+  /** The card sentence of a gift-card order: it is charged right after the order, there is nothing to make up or ship. */
+  readonly digitalCharge: string;
   /** The tail of the confirmation's first paragraph ("... and we will soon pack your products"); not for gift cards. */
   readonly processing: string;
   /** The sentence that carries the guest order page's address (`order_view_url`). */
@@ -1022,10 +1022,10 @@ const HU_TEXT: WebshopMailText = {
     "Az előre utalással fizetett rendelést a befizetés beérkezése után állítjuk össze.",
   nextPickup: "Az élő állatos rendelést a boltban veszed át.",
   nextDigital:
-    "Az ajándékkártyát e-mailben küldjük el. Ha időpontot választottál, akkor érkezik meg.",
+    "Az ajándékkártyát e-mailben küldjük el: azonnal, vagy a választott időpontban.",
   processing: " és hamarosan elkezdjük a termékek összekészítését",
-  digitalHold: (heldTotal) =>
-    `A kártyádon most zároltuk a rendelés végösszegét: ${heldTotal}. Ez még nem terhelés: az összeget a rendelés teljesítésekor vonjuk le.`,
+  digitalCharge:
+    "Az ajándékkártya árát a rendelés után azonnal levonjuk a kártyádról.",
   orderViewLine: (url) =>
     `A rendelésed állapotát bármikor megnézheted a rendelésszámmal és az e-mail-címeddel: ${url}`,
   googlePasswordLine: (url) =>
@@ -1150,10 +1150,10 @@ const EN_TEXT: WebshopMailText = {
     "The order paid by bank transfer is made ready once the payment has arrived.",
   nextPickup: "You pick up the live-animal order at the store.",
   nextDigital:
-    "We send the gift card by e-mail. If you chose a time, it arrives then.",
+    "We send the gift card by e-mail: right away, or at the time you chose.",
   processing: ", and we will soon start making up your products",
-  digitalHold: (heldTotal) =>
-    `We have placed a hold on your card for the order total: ${heldTotal}. This is not a charge yet: we charge it when the order is fulfilled.`,
+  digitalCharge:
+    "We charge the price of the gift card to your card right after the order.",
   orderViewLine: (url) =>
     `You can check your order at any time with your order number and e-mail address: ${url}`,
   googlePasswordLine: (url) =>
@@ -1403,7 +1403,7 @@ function templateContent(
                 ? // the card holds more than this mail names: the pickup part is in it
                   pendingHoldSentence(pending, t)
                 : o.payment === "ONLINE_CARD" && o.digital
-                  ? t.digitalHold(mailForint(heldTotal))
+                  ? t.digitalCharge
                   : paymentSentence(o.payment, t, heldTotal),
       }));
       const items = listBlock(sections, false);

@@ -1998,13 +1998,14 @@ describe("the order confirmation of a gift-card order", () => {
     return mail.ok ? mail.text : "";
   };
 
-  for (const [key, locale, parcel, byEmail, next, packing] of [
+  for (const [key, locale, parcel, byEmail, next, charge, packing] of [
     [
       "WEBSHOP_ORDER_PLACED",
       "hu",
       "bekerült a rendszerünkbe és hamarosan elkezdjük a termékek összekészítését.",
       "bekerült a rendszerünkbe.",
-      "Az ajándékkártyát e-mailben küldjük el. Ha időpontot választottál, akkor érkezik meg.",
+      "Az ajándékkártyát e-mailben küldjük el: azonnal, vagy a választott időpontban.",
+      "Az ajándékkártya árát a rendelés után azonnal levonjuk a kártyádról.",
       /összekészít|Összekészítjük|Követési szám|kiszállított/,
     ],
     [
@@ -2012,7 +2013,8 @@ describe("the order confirmation of a gift-card order", () => {
       "en",
       "officially in our system, and we will soon start making up your products.",
       "officially in our system.",
-      "We send the gift card by e-mail. If you chose a time, it arrives then.",
+      "We send the gift card by e-mail: right away, or at the time you chose.",
+      "We charge the price of the gift card to your card right after the order.",
       /making up your products|getting your order ready|tracking number|made up|we actually ship/,
     ],
   ] as const) {
@@ -2028,6 +2030,7 @@ describe("the order confirmation of a gift-card order", () => {
       const card = render(facts(true), key);
       assert.ok(card.includes(byEmail), card);
       assert.ok(card.includes(next), card);
+      assert.ok(card.includes(charge), card);
       assert.doesNotMatch(card, packing);
     });
   }
