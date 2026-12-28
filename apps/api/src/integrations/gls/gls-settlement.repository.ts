@@ -17,6 +17,7 @@ import type {
 
 import { listOrderBy, type SortDirection } from "../../common/list-sort.js";
 import { COD_REPORT_SORT } from "./gls-cod-report-sort.js";
+import { cancelledOutside } from "../../billing/cancelled-outside.js";
 import type { GlsLineResolution } from "./gls-cod-resolution.js";
 import type { GlsCompensation } from "./gls-compensation.parser.js";
 import type {
@@ -269,13 +270,17 @@ export class GlsSettlementRepository {
       },
       select: { invoiceNumber: true },
     });
-    return new Set(invoices.map((invoice) => invoice.invoiceNumber!));
+    const found = invoices.map((invoice) => invoice.invoiceNumber!);
+    const cancelled = await cancelledOutside(found);
+    return new Set(found.filter((number) => !cancelled.has(number)));
   }
 
   /**
    * Webshop order key -> its outgoing invoice numbers, through the local
    * mirror (the same chain as the Foxpost settlement, without its webshop
    * call). A key with no order is missing from the map.
+   *
+   * An invoice cancelled at Számlázz.hu is left out (b1f3377f): the line stays for a person instead of looking settled by it.
    */
   async orderInvoiceNumbers(
     keys: readonly string[],
@@ -300,6 +305,11 @@ export class GlsSettlementRepository {
         },
       },
     });
+    const cancelled = await cancelledOutside(
+      orders.flatMap((order) =>
+        order.invoices.map((invoice) => invoice.invoiceNumber!),
+      ),
+    );
     const byId = new Map(orders.map((order) => [order.id, order]));
     const out = new Map<string, string[]>();
     for (const reference of references) {
@@ -307,7 +317,9 @@ export class GlsSettlementRepository {
       if (!order || !reference.externalKey) continue;
       out.set(
         reference.externalKey,
-        order.invoices.map((invoice) => invoice.invoiceNumber!),
+        order.invoices
+          .map((invoice) => invoice.invoiceNumber!)
+          .filter((number) => !cancelled.has(number)),
       );
     }
     return out;
