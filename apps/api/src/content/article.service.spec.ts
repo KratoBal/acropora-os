@@ -86,8 +86,27 @@ describe("ArticleService.get", () => {
       article: null,
       editable: true,
       imageHosts: ["static.acropora.hu"],
+      // no storefront in this environment: the preview opens no shop path
+      shopOrigin: null,
       taxonOptions: [{ key: "ACROPORA", rank: "GENUS", label: "Acropora" }],
     });
+  });
+
+  it("gives the preview the test storefront, where its preview is allowed", async () => {
+    const repository = {
+      detail: async () => null,
+      editable: async () => true,
+      taxonOptions: async () => [],
+    } as unknown as ArticleRepository;
+    const service = new ArticleService(repository, {
+      MEDUSA_PROJECT_HOMEPAGE_CONTENT: "true",
+      HOMEPAGE_PREVIEW_ALLOWED: "true",
+      HOMEPAGE_STOREFRONT_URL: "https://shop-staging.example.hu",
+    });
+    assert.equal(
+      (await service.get("c1")).shopOrigin,
+      "https://shop-staging.example.hu",
+    );
   });
 });
 

@@ -120,6 +120,8 @@ export function WebContentPreview(props: {
   readonly className?: string;
   /** The save's image hosts; given, the preview shows no other image. */
   readonly imageHosts?: readonly string[];
+  /** Where a shop path leads; without it such a link opens nothing. */
+  readonly shopOrigin?: string | null;
 }) {
   const kesz = useMemo(
     () =>
@@ -127,8 +129,9 @@ export function WebContentPreview(props: {
         props.html,
         props.cards ?? new Map(),
         props.imageHosts,
+        props.shopOrigin,
       ),
-    [props.html, props.cards, props.imageHosts],
+    [props.html, props.cards, props.imageHosts, props.shopOrigin],
   );
   const ures =
     !kesz.replace(/<[^>]*>/g, "").trim() &&

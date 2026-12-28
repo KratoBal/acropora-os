@@ -15,7 +15,10 @@ import {
   type ArticleRevisionDiff,
 } from "@acropora/types";
 
-import { richTextImageHosts } from "../homepage-content/homepage-content.service.js";
+import {
+  homepageStorefrontUrl,
+  richTextImageHosts,
+} from "../homepage-content/homepage-content.service.js";
 import { articleDiff } from "./article-diff.js";
 import { ArticleRepository } from "./article.repository.js";
 
@@ -36,7 +39,7 @@ export class ArticleService {
     private readonly environment: NodeJS.ProcessEnv,
   ) {}
 
-  /** The body, with the image hosts and the taxa its editor may use. */
+  /** The body, with the image hosts, the shop address and the taxa its editor uses. */
   async get(contentId: string): Promise<ArticleEditorData> {
     const [article, editable, taxonOptions] = await Promise.all([
       this.articles.detail(contentId),
@@ -47,6 +50,7 @@ export class ArticleService {
       article,
       editable,
       imageHosts: richTextImageHosts(this.environment),
+      shopOrigin: homepageStorefrontUrl(this.environment),
       taxonOptions,
     };
   }

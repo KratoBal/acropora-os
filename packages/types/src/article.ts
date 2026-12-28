@@ -167,6 +167,12 @@ export interface ArticleEditorData {
    */
   editable: boolean;
   imageHosts: string[];
+  /**
+   * Where a shop path in the body leads (`https://host`), for the preview. Only
+   * the test system has one today; `null` or absent means such a link opens
+   * nothing there.
+   */
+  shopOrigin?: string | null;
   taxonOptions: ArticleTaxonOption[];
 }
 
