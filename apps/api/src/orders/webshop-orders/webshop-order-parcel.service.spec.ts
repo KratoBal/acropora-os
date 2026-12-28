@@ -22,6 +22,7 @@ import {
   stubNoticeAllowed,
   WebshopOrderParcelService,
 } from "./webshop-order-parcel.service.js";
+import type { MplDayClosesService } from "./mpl-day-closes.service.js";
 import type {
   WebshopOrderInvoiceRow,
   WebshopOrdersRepository,
@@ -85,6 +86,8 @@ function setup(
       refused: number;
     } | null;
     closeError?: CarrierError;
+    /** What the saving of the close could not do, said to the page. */
+    saveError?: string;
   } = {},
 ) {
   const calls: string[] = [];
@@ -171,12 +174,25 @@ function setup(
       if (over.releaseError) throw over.releaseError;
     },
   } as unknown as WebshopParcelService;
+  const dayCloses = {
+    save: async (closed: { parcels: unknown[] }, userId: string, at: Date) => {
+      calls.push(
+        `save close ${closed.parcels.length} ${userId} ${at.toISOString()}`,
+      );
+      return over.saveError ?? null;
+    },
+  } as unknown as MplDayClosesService;
   return {
     calls,
     created,
     notices,
     recorded,
-    service: new WebshopOrderParcelService(orders, repository, parcels),
+    service: new WebshopOrderParcelService(
+      orders,
+      repository,
+      parcels,
+      dayCloses,
+    ),
   };
 }
 
@@ -605,6 +621,25 @@ describe("WebshopOrderParcelService, the MPL day's close", () => {
         ...extra,
         closedAt: "2026-12-12T18:00:00.000Z",
       });
+    }
+  });
+
+  it("saves the close, and a failed save still gives the lists, with the problem said", async () => {
+    const pdf = Buffer.from("%PDF-1.4 jegyzek");
+    for (const saveError of [undefined, "nem sikerült"]) {
+      const { calls, service } = setup({
+        closed: {
+          manifests: [pdf],
+          parcels: [{ trackingNumber: "PB1", price: 1250 }],
+          refused: 0,
+        },
+        saveError,
+      });
+      const at = new Date("2026-12-12T18:00:00Z");
+      const result = await service.closeMplDay(USER, at);
+      assert.deepEqual(calls, ["save close 1 user_1 2026-12-12T18:00:00.000Z"]);
+      assert.deepEqual(result.manifests, [pdf.toString("base64")]);
+      assert.equal(result.saveError, saveError);
     }
   });
 

@@ -814,6 +814,29 @@ export interface WebshopMplDayCloseResult {
   /** Csak részleges zárásnál: ennyi hibát nevezett meg a Posta a lezártak mellett. */
   refused?: number;
   closedAt: string;
+  /** A zárás megtörtént, de az OS nem (vagy nem mindent) tudott elmenteni belőle: a lap kiírja, és a jegyzék csak itt van meg. */
+  saveError?: string;
+}
+
+/** Egy korábbi MPL-zárás, ahogy az OS elmentette (card 0588e52b). */
+export interface WebshopMplDayCloseEntry {
+  id: string;
+  closedAt: string;
+  /** Aki lezárta; `null`, ha a fiókja már nincs meg. */
+  closedBy: string | null;
+  parcels: { trackingNumber: string; price: number | null }[];
+  refused: number;
+  /** A letölthető feladójegyzékek, sorrendben. */
+  manifests: { id: string; position: number }[];
+  /** Ennyi feladójegyzéket adott a Posta, de az OS-be nem került be. */
+  manifestsMissing: number;
+}
+
+export interface WebshopMplDayCloseListResponse {
+  items: WebshopMplDayCloseEntry[];
+  total: number;
+  page: number;
+  pageSize: number;
 }
 
 export interface WebshopOrderParcelCreate {

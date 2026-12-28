@@ -2174,6 +2174,12 @@ export const ANONYMIZATION_REGISTER: Readonly<
     size: "business",
     createdByUserId: "identifier",
   },
+  MplDayCloseParcel: {
+    trackingNumber: "parcelNumber",
+  },
+  MplDayCloseManifest: {
+    storageKey: "storageReference",
+  },
   MortalityRecord: {
     recordNumber: "identifier",
     productName: "business",

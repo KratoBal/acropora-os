@@ -44,6 +44,7 @@ import {
   externalSettlingNumber,
 } from "./webshop-orders.rules.js";
 import { cancelledOrderRefusal } from "./webshop-order-invoice.rules.js";
+import { MplDayClosesService } from "./mpl-day-closes.service.js";
 import { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 import { WebshopOrdersService } from "./webshop-orders.service.js";
 
@@ -101,6 +102,7 @@ export class WebshopOrderParcelService {
     private readonly orders: WebshopOrdersService,
     private readonly repository: WebshopOrdersRepository,
     private readonly parcels: WebshopParcelService,
+    private readonly dayCloses: MplDayClosesService,
   ) {}
 
   /** A szállító hibája a felületnek; minden más változatlanul megy tovább. */
@@ -306,6 +308,9 @@ export class WebshopOrderParcelService {
    * THE MPL DAY'S CLOSE (card 0588e52b, slice d2; Balázs 2026-12-12 17:29 UTC: "mi megnyomjuk", the parcels go to the post office): the
    * Posta closes the day's MPL parcels and gives the handover list, to be taken with them. Pressed by a person, never automatically.
    * Only on the Posta's own connection; otherwise said why, and nothing is called.
+   *
+   * The close and its lists are then saved. A failed save is NOT a failed close: the day is closed at the Posta and cannot be closed
+   * again, so the lists still go to the page, with the save's problem said beside them.
    */
   async closeMplDay(
     user: AuthenticatedUser,
@@ -319,11 +324,13 @@ export class WebshopOrderParcelService {
     this.logger.log(
       `MPL day closed by ${user.id}: ${closed.parcels.length} parcels, ${closed.manifests.length} handover lists`,
     );
+    const saveError = await this.dayCloses.save(closed, user.id, now);
     return {
       manifests: closed.manifests.map((pdf) => pdf.toString("base64")),
       parcels: closed.parcels,
       ...(closed.refused ? { refused: closed.refused } : {}),
       closedAt: now.toISOString(),
+      ...(saveError ? { saveError } : {}),
     };
   }
 }

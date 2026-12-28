@@ -40,6 +40,7 @@ import {
 } from "@/components/pilot/pilot-ui";
 import { formatStatusAge } from "@/components/webshop/webshop-orders-page";
 import { webshopOrdersApi } from "@/lib/api/webshop-orders";
+import { MplDayCloses } from "./mpl-day-closes";
 import { WebshopOrderAttention } from "./webshop-order-attention";
 
 /**
@@ -391,7 +392,14 @@ export function WebshopOrdersListPage() {
   const [dayCloseNote, setDayCloseNote] = useState<string | null>(null);
   const [dayCloseError, setDayCloseError] = useState<string | null>(null);
   // the lists stay here as links: a blocked popup would lose them, and a closed day gives no second one
-  const [dayCloseLists, setDayCloseLists] = useState<string[]>([]);
+  const [dayCloseLists, setDayCloseLists] = useState<
+    { url: string; saved: boolean }[]
+  >([]);
+  // the close happened, its saving did not (or not all of it): these links are then the only copy
+  const [dayCloseSaveError, setDayCloseSaveError] = useState<string | null>(
+    null,
+  );
+  const [dayClosesOpen, setDayClosesOpen] = useState(false);
   const closeMplDay = async () => {
     setDayCloseBusy(true);
     setDayCloseError(null);
@@ -405,7 +413,15 @@ export function WebshopOrdersListPage() {
           new Blob([bytes], { type: "application/pdf" }),
         );
       });
-      setDayCloseLists((earlier) => [...earlier, ...lists]);
+      const saved = !closed.saveError;
+      setDayCloseLists((earlier) => [
+        ...earlier,
+        ...lists.map((url) => ({ url, saved })),
+      ]);
+      // never cleared by a later press: the unsaved list's only copy is the link that is still on the page
+      if (closed.saveError) setDayCloseSaveError(closed.saveError);
+      // an open list of the earlier closes does not hold this one
+      setDayClosesOpen(false);
       for (const url of lists) window.open(url, "_blank");
       setDayCloseNote(
         closed.refused
@@ -678,13 +694,23 @@ export function WebshopOrdersListPage() {
         description="Új webshop rendelések feldolgozása, számlázása és feladása egy helyen."
         actions={
           canManage ? (
-            <PilotButton
-              size="regular"
-              variant="secondary"
-              onClick={() => setDayCloseOpen(true)}
-            >
-              MPL napi zárás
-            </PilotButton>
+            <div className="flex flex-wrap gap-2">
+              <PilotButton
+                size="regular"
+                variant="secondary"
+                aria-expanded={dayClosesOpen}
+                onClick={() => setDayClosesOpen((open) => !open)}
+              >
+                Korábbi MPL-zárások
+              </PilotButton>
+              <PilotButton
+                size="regular"
+                variant="secondary"
+                onClick={() => setDayCloseOpen(true)}
+              >
+                MPL napi zárás
+              </PilotButton>
+            </div>
           ) : undefined
         }
       />
@@ -696,7 +722,7 @@ export function WebshopOrdersListPage() {
       ) : null}
       {dayCloseLists.length > 0 ? (
         <p className="flex flex-wrap items-center gap-x-3 text-sm text-pilot-grey-700">
-          {dayCloseLists.map((url, i) => (
+          {dayCloseLists.map(({ url, saved }, i) => (
             <a
               key={url}
               href={url}
@@ -704,14 +730,20 @@ export function WebshopOrdersListPage() {
               rel="noopener noreferrer"
               className="inline-flex min-h-11 items-center font-medium underline"
             >
-              Feladójegyzék {i + 1} (PDF)
+              {`Feladójegyzék ${i + 1} (PDF)${saved ? "" : ": mentsd el"}`}
             </a>
           ))}
-          <span>
-            Nyomtasd ki vagy mentsd el most: az oldal elhagyása után nem kérhető
-            le újra.
-          </span>
+          {dayCloseSaveError ? null : (
+            <span>Később a Korábbi MPL-zárások között is megtalálod.</span>
+          )}
         </p>
+      ) : null}
+      {dayCloseSaveError ? (
+        <Alert
+          variant="danger"
+          title="A zárás megtörtént, de a mentése nem sikerült"
+          description={`${dayCloseSaveError} A „mentsd el” jelű feladójegyzéket most nyomtasd ki vagy mentsd el: az oldal elhagyása után nem kérhető le újra.`}
+        />
       ) : null}
       {dayCloseError ? (
         <Alert
@@ -730,6 +762,8 @@ export function WebshopOrdersListPage() {
         onConfirm={() => void closeMplDay()}
         onCancel={() => setDayCloseOpen(false)}
       />
+
+      {canManage && dayClosesOpen ? <MplDayCloses token={token} /> : null}
 
       <WebshopOrderAttention token={token} />
 

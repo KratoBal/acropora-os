@@ -969,6 +969,7 @@ model User {
   /// A gépi tokenek, amik ennek a felhasználónak a nevében járnak el.
   serviceTokens          ServiceToken[]                @relation("ServiceTokenUser")
   assistantThreads       AssistantConversationThread[]
+  mplDayCloses           MplDayClose[]                 @relation("MplDayCloseClosedBy")
   /// A menüből kedvencnek jelölt oldalai (csillag gomb, "Kedvencekbe").
   favorites              UserFavorite[]
   teleprompterScripts    TeleprompterScript[]
@@ -11710,6 +11711,53 @@ model WebshopParcel {
 
   @@index([commerceOrderId, status])
   @@index([carrier, parcelNumber])
+}
+
+/// AZ MPL NAPI ZÁRÁSA (card 0588e52b): a Posta által lezárt nap, ahogy a válaszában állt. A zárás a Postánál történik és nem ismételhető,
+/// ezért ez a sor a zárás UTÁN készül, és a hiánya nem jelenti, hogy nem volt zárás (a mentés hibázhat; a lap ilyenkor kiírja).
+model MplDayClose {
+  id             String   @id @default(cuid())
+  closedAt       DateTime
+  closedByUserId String?
+  /// Ennyi hibát nevezett meg a Posta a lezárt csomagok mellett (részleges zárás).
+  refused        Int      @default(0)
+  /// Ennyi feladójegyzéket adott a Posta: ha kevesebb sor áll a `manifests`-ben, valamelyik mentése nem sikerült.
+  manifestCount  Int
+  createdAt      DateTime @default(now())
+
+  closedBy  User?                 @relation("MplDayCloseClosedBy", fields: [closedByUserId], references: [id], onDelete: SetNull)
+  parcels   MplDayCloseParcel[]
+  manifests MplDayCloseManifest[]
+
+  @@index([closedAt])
+}
+
+/// Egy lezárt csomag: a küldemény száma (13 karakter, ahogy a `WebshopParcel.parcelNumber`), és a Posta TÁJÉKOZTATÓ ára.
+model MplDayCloseParcel {
+  id             String   @id @default(cuid())
+  dayCloseId     String
+  trackingNumber String
+  priceHuf       Decimal? @db.Decimal(12, 2)
+
+  dayClose MplDayClose @relation(fields: [dayCloseId], references: [id], onDelete: Cascade)
+
+  @@index([dayCloseId])
+  @@index([trackingNumber])
+}
+
+/// A zárás feladójegyzéke (PDF, a dokumentumtárban, `mpl-day-close` gazda, az `ownerId` a zárás): a csomagokkal együtt megy a postára.
+model MplDayCloseManifest {
+  id         String   @id @default(cuid())
+  dayCloseId String
+  position   Int
+  sizeBytes  Int
+  storageKey String
+  createdAt  DateTime @default(now())
+
+  /// Restrict: a zárás törlése a fájl árváját hagyná a tárolóban.
+  dayClose MplDayClose @relation(fields: [dayCloseId], references: [id], onDelete: Restrict)
+
+  @@unique([dayCloseId, position])
 }
 
 /// KITŰZÖTT ÜZENET (Üzenetek 3. fázis, prompt 14. pont). Bármelyik tag kitűzhet
