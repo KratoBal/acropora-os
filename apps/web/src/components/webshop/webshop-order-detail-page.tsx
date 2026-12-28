@@ -95,6 +95,23 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
   const [stockPublish, setStockPublish] =
     useState<UnasOrderStockPublishSummary | null>(null);
 
+  const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const openStoredPdf = async (invoiceId: string) => {
+    setPdfBusyId(invoiceId);
+    setPdfError(null);
+    try {
+      const blob = await unasOrdersApi.invoicePdf(token, orderId, invoiceId);
+      window.open(URL.createObjectURL(blob), "_blank");
+    } catch (cause) {
+      setPdfError(
+        cause instanceof Error ? cause.message : "A PDF nem tölthető le.",
+      );
+    } finally {
+      setPdfBusyId(null);
+    }
+  };
+
   const handleRefresh = () => {
     const wasMarkedDeleted = Boolean(detail?.unasDeletedAt);
     setRefreshing(true);
@@ -371,6 +388,13 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
               </Badge>
             </CardHeader>
             <CardContent>
+              {pdfError ? (
+                <Alert
+                  variant="danger"
+                  title="A számla nem nyitható meg"
+                  description={pdfError}
+                />
+              ) : null}
               {detail.invoices.length > 0 ? (
                 <ul className="divide-y divide-dusk-100">
                   {detail.invoices.map((invoice) => (
@@ -391,7 +415,18 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
                       >
                         {INVOICE_SYNC_STATUS_LABEL[invoice.syncStatus]}
                       </Badge>
-                      {invoice.externalUrl ? (
+                      {invoice.pdfAvailable ? (
+                        // our own copy: it opens after the cmfx link is gone too (16e1caf1)
+                        <Button
+                          variant="secondary"
+                          disabled={pdfBusyId !== null}
+                          onClick={() => void openStoredPdf(invoice.id)}
+                        >
+                          {pdfBusyId === invoice.id
+                            ? "Megnyitás…"
+                            : "Számla megnyitása (PDF)"}
+                        </Button>
+                      ) : invoice.externalUrl ? (
                         <a
                           href={invoice.externalUrl}
                           target="_blank"
