@@ -57,6 +57,57 @@ describe("renderWebContentHtml", () => {
   });
 });
 
+/*
+  A SHOP PATH IN THE PREVIEW (card 838f5567). What turns this red: the path opens
+  at the OS address, a link leaves the tab with the unsaved text, or another
+  link's address changes.
+*/
+describe("renderWebContentHtml: a link to a path of the shop", () => {
+  const SZOVEG =
+    '<p><a href="/hu/termek/x?a=1&amp;b=2">bolt</a> <a href="https://x.hu/a">kint</a> <a href="mailto:a@x.hu">levél</a></p>';
+  const linkek = (shopOrigin?: string | null) => {
+    const doboz = document.createElement("div");
+    doboz.innerHTML = renderWebContentHtml(
+      SZOVEG,
+      new Map(),
+      undefined,
+      shopOrigin,
+    );
+    return [...doboz.querySelectorAll("a")].map((a) => ({
+      href: a.getAttribute("href"),
+      target: a.getAttribute("target"),
+      title: a.getAttribute("title"),
+    }));
+  };
+  const KINTI = [
+    { href: "https://x.hu/a", target: "_blank", title: null },
+    { href: "mailto:a@x.hu", target: "_blank", title: null },
+  ];
+
+  it("with the shop's address it opens in the shop, in a new tab", () => {
+    expect(linkek("https://shop-staging.example.hu")).toEqual([
+      {
+        href: "https://shop-staging.example.hu/hu/termek/x?a=1&b=2",
+        target: "_blank",
+        title: null,
+      },
+      ...KINTI,
+    ]);
+  });
+
+  it("without it the link leads nowhere and says where it points in the shop", () => {
+    for (const nincs of [undefined, null])
+      expect(linkek(nincs)).toEqual([
+        {
+          href: null,
+          target: "_blank",
+          title: "A webshopban: /hu/termek/x?a=1&b=2",
+        },
+        ...KINTI,
+      ]);
+  });
+});
+
 describe("WebContentPreview", () => {
   it("üres tartalomra a hívó szövegét mutatja, nem egy üres keretet", () => {
     render(

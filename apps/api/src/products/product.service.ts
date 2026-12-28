@@ -28,7 +28,10 @@ import type { SetVariantPriceDto } from "./dto/set-variant-price.dto.js";
 import type { SetVariantSaleDto } from "./dto/set-variant-sale.dto.js";
 import type { UpdateProductDto } from "./dto/update-product.dto.js";
 import type { UpdateProductNamesDto } from "./dto/update-product-names.dto.js";
-import { richTextImageHosts } from "../homepage-content/homepage-content.service.js";
+import {
+  homepageStorefrontUrl,
+  richTextImageHosts,
+} from "../homepage-content/homepage-content.service.js";
 import { createAssetQrSvg } from "../service-assets/qr-svg.js";
 import {
   detectImageContentType,
@@ -323,6 +326,7 @@ export class ProductService {
     return {
       ...detail,
       descriptionImageHosts: richTextImageHosts(this.environment),
+      descriptionShopOrigin: homepageStorefrontUrl(this.environment),
     };
   }
 
@@ -698,13 +702,15 @@ export class ProductService {
 
   /**
    * The detail, with what its description editor has to know: the image hosts
-   * it may use, and whether the shop shows an approved text in place of ours.
+   * it may use, the shop its links point into, and whether the shop shows an
+   * approved text in place of ours.
    */
   async getProduct(id: string) {
     const product = await this.requireProduct(id);
     return {
       ...product,
       descriptionImageHosts: richTextImageHosts(this.environment),
+      descriptionShopOrigin: homepageStorefrontUrl(this.environment),
       shopShowsApprovedCopy:
         product.catalogAuthority === "ACROPORA" &&
         !product.webshopExcluded &&

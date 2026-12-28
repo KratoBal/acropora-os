@@ -517,6 +517,28 @@ describe("ProductBasicsEditor", () => {
     );
   });
 
+  /* The shop's address comes with the detail; without it the preview opened the path on the OS. */
+  it("previews a shop path as a link into the shop the detail names", () => {
+    render(
+      <ProductBasicsEditor
+        token="token-1"
+        product={product({
+          description: '<p><a href="/hu/termek/x">másik termék</a></p>',
+          descriptionShopOrigin: "https://shop-staging.example.hu",
+        })}
+        canManage
+        onSaved={() => {}}
+      />,
+    );
+
+    expect(
+      screen
+        .getByTestId("web-content-preview-body")
+        .querySelector("a")
+        ?.getAttribute("href"),
+    ).toBe("https://shop-staging.example.hu/hu/termek/x");
+  });
+
   /*
     THE IMAGE HOSTS (RICH_TEXT_IMAGE_HOSTS, sent with the detail): the picker
     offers only the product images the save keeps, the preview shows no other,

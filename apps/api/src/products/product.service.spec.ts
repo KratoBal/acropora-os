@@ -200,9 +200,29 @@ describe("ProductService", () => {
       catalogAuthority: "ACROPORA",
       // the same list the save cleans with; a malformed entry is dropped
       descriptionImageHosts: ["static.acropora.hu"],
+      // no storefront in this environment: the preview opens no shop path
+      descriptionShopOrigin: null,
       // the projection of the approved text is off: nobody asked the database
       shopShowsApprovedCopy: false,
     });
+  });
+
+  it("gives the preview the test storefront, and only where its preview is allowed", async () => {
+    const env = {
+      MEDUSA_PROJECT_HOMEPAGE_CONTENT: "true",
+      HOMEPAGE_PREVIEW_ALLOWED: "true",
+      HOMEPAGE_STOREFRONT_URL: "https://shop-staging.example.hu/hu",
+    };
+    const origin = async (override: Record<string, string>) => {
+      const { repository } = repositoryWith({
+        id: "product-1",
+        catalogAuthority: "ACROPORA",
+      });
+      const service = new ProductService(repository, { ...env, ...override });
+      return (await service.getProduct("product-1")).descriptionShopOrigin;
+    };
+    assert.equal(await origin({}), "https://shop-staging.example.hu");
+    assert.equal(await origin({ HOMEPAGE_PREVIEW_ALLOWED: "false" }), null);
   });
 
   it("throws for a missing product", async () => {
