@@ -147,5 +147,6 @@ describe("webshop order loyalty rights", () => {
 describe("the MPL day's close rights", () => {
   it("asks for orders.manage", () => {
     assert.deepEqual(required("closeMplDay"), [PERMISSIONS.ORDERS_MANAGE]);
+    assert.deepEqual(required("cancelParcel"), [PERMISSIONS.ORDERS_MANAGE]);
   });
 });

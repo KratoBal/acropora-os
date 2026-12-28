@@ -74,7 +74,7 @@ import {
 import { formatStatusAge } from "@/components/webshop/webshop-orders-page";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
 import { ApiError } from "@/lib/api/client";
-import { formatDayHu } from "@/lib/format/date";
+import { formatDateTimeHu, formatDayHu } from "@/lib/format/date";
 import { webshopOrdersApi } from "@/lib/api/webshop-orders";
 import { BillingIssueConfirmDialog } from "@/components/billing/billing-issue-confirm-dialog";
 import { useBillingTestIssuer } from "@/components/billing/use-billing-test-issuer";
@@ -750,6 +750,10 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     const blob = await webshopOrdersApi.parcelLabel(token, id);
     window.open(URL.createObjectURL(blob), "_blank");
   };
+  const cancelParcel = async () => {
+    setOrder(await webshopOrdersApi.cancelParcel(token, id));
+    setNow(Date.now());
+  };
   const releaseParcel = async () => {
     setOrder(await webshopOrdersApi.releaseParcel(token, id));
     setNow(Date.now());
@@ -850,6 +854,7 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           onOpenPdf={openPdf}
           onCreateParcel={createParcel}
           onParcelLabel={parcelLabel}
+          onCancelParcel={cancelParcel}
           onReleaseParcel={releaseParcel}
           onParcelTracking={parcelTracking}
           onEditLine={editLine}
@@ -2793,6 +2798,7 @@ function ParcelSection({
   canManage,
   onCreate,
   onLabel,
+  onCancel,
   onRelease,
   onTracking,
 }: {
@@ -2804,11 +2810,13 @@ function ParcelSection({
     weightKg?: number,
   ) => Promise<WebshopShippingNoticeOutcome>;
   onLabel: () => Promise<void>;
+  onCancel: () => Promise<void>;
   onRelease: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [size, setSize] = useState("");
   // MPL (card 0588e52b): the Posta needs the weight and an MPL size, both before the parcel goes
   const [weight, setWeight] = useState("");
@@ -2881,6 +2889,38 @@ function ParcelSection({
               Címke nyomtatása
             </PilotButton>
           ) : null}
+          {parcel.dayClosedAt ? (
+            <p className="text-xs text-pilot-grey-500">
+              Az MPL napi zárása lezárta ({formatDateTimeHu(parcel.dayClosedAt)}
+              ): már nem törölhető.
+            </p>
+          ) : canManage && parcel.carrier === "MPL" ? (
+            // only MPL, and only until the day's close (card 0588e52b); GLS and Foxpost are cancelled on their own page
+            <PilotButton
+              size="regular"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => setCancelling(true)}
+            >
+              Csomag törlése
+            </PilotButton>
+          ) : null}
+          <ConfirmDialog
+            open={cancelling}
+            title="Törlöd az MPL-csomagot?"
+            consequence={`A Posta törli a(z) ${parcel.parcelNumber} számú csomagot, a címkéje nem használható tovább. Ha a vevő már megkapta a „Feladtuk” levelet, abban ez a szám áll.`}
+            recovery="A törlés nem vonható vissza, de a rendeléshez új csomag adható fel, új számmal; arról a vevő új levelet kap."
+            confirmLabel="Csomag törlése"
+            busy={busy}
+            onConfirm={() =>
+              void run(async () => {
+                setCancelling(false);
+                await onCancel();
+                setNotice("A csomagot töröltük. Új csomag adható fel.");
+              })
+            }
+            onCancel={() => setCancelling(false)}
+          />
         </>
       ) : parcel ? (
         <>
@@ -3066,6 +3106,7 @@ function OrderBody({
   onOpenPdf,
   onCreateParcel,
   onParcelLabel,
+  onCancelParcel,
   onReleaseParcel,
   onParcelTracking,
   onEditLine,
@@ -3138,6 +3179,7 @@ function OrderBody({
     size: WebshopParcelSize | undefined,
   ) => Promise<WebshopShippingNoticeOutcome>;
   onParcelLabel: () => Promise<void>;
+  onCancelParcel: () => Promise<void>;
   onReleaseParcel: () => Promise<void>;
   onParcelTracking: () => Promise<WebshopParcelTracking>;
   onEditLine: (itemId: string, edit: WebshopOrderLineEdit) => Promise<void>;
@@ -3837,6 +3879,7 @@ function OrderBody({
                   canManage={canManage}
                   onCreate={onCreateParcel}
                   onLabel={onParcelLabel}
+                  onCancel={onCancelParcel}
                   onRelease={onReleaseParcel}
                   onTracking={onParcelTracking}
                 />

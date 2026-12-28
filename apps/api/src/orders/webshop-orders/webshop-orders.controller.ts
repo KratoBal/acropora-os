@@ -672,6 +672,17 @@ export class WebshopOrdersController {
     return this.parcels.tracking(id);
   }
 
+  /** A kész MPL-csomag törlése a Postánál, a napi zárásig (card 0588e52b). */
+  @Post(":id/parcel/cancel")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  cancelParcel(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.parcels.cancel(id, user);
+  }
+
   /** A bizonytalan foglalás feloldása, miután a szállító felületén megnézték. */
   @Post(":id/parcel/release")
   @HttpCode(200)

@@ -7,6 +7,7 @@ import {
   CarrierError,
   type TrackingEvent,
 } from "../../integrations/carriers/carrier.types.js";
+import { MplNothingToCloseError } from "../../integrations/carriers/mpl-api.client.js";
 import type {
   CreateWebshopParcelInput,
   WebshopParcelService,
@@ -86,6 +87,10 @@ function setup(
       refused: number;
     } | null;
     closeError?: CarrierError;
+    /** The order's parcel now, as the cancel sees it, and the day's close that took it. */
+    active?: { carrier: string; parcelNumber: string | null };
+    dayClosedAt?: Date;
+    cancelError?: CarrierError;
     /** What the saving of the close could not do, said to the page. */
     saveError?: string;
   } = {},
@@ -139,6 +144,13 @@ function setup(
       if (over.auditError) throw over.auditError;
       recorded.push(input);
     },
+    mplDayClosedAt: async () => over.dayClosedAt ?? null,
+    recordParcelCancelled: async (input: {
+      orderId: string;
+      parcelNumber: string;
+    }) => {
+      calls.push(`audit cancel ${input.orderId} ${input.parcelNumber}`);
+    },
     recordParcelReleased: async (input: { orderId: string }) => {
       calls.push(`audit release ${input.orderId}`);
     },
@@ -159,6 +171,12 @@ function setup(
         codHuf: input.codHuf ?? null,
         createdAt: new Date(),
       } satisfies WebshopParcelView;
+    },
+    activeParcelsFor: async ([id]: string[]) =>
+      over.active ? { [id!]: over.active } : {},
+    cancelParcel: async (id: string) => {
+      calls.push(`cancel ${id}`);
+      if (over.cancelError) throw over.cancelError;
     },
     labelPdf: async () => Buffer.from("%PDF"),
     tracking: async () => {
@@ -580,6 +598,58 @@ describe("WebshopOrderParcelService", () => {
 });
 
 /*
+  AN MPL PARCEL CANCELLED (card 0588e52b; acrobot 84897). RED WHEN: a GLS or Foxpost parcel, or one the day's close took, reaches the
+  carrier; a cancel the Posta refused is written down as done; the sentence speaks of making a parcel.
+*/
+describe("WebshopOrderParcelService, cancelling an MPL parcel", () => {
+  const active = { carrier: "mpl", parcelNumber: "PNRB250000092" };
+
+  it("cancels at the Posta, then writes down who and which number", async () => {
+    const { calls, service } = setup({ active });
+    assert.equal((await service.cancel("order_38", USER)).id, "order_38");
+    assert.deepEqual(calls, [
+      "cancel order_38",
+      "audit cancel order_38 PNRB250000092",
+    ]);
+  });
+
+  it("asks nobody for another carrier's parcel, nor after the day's close", async () => {
+    for (const [over, message] of [
+      [
+        { active: { ...active, carrier: "gls" } },
+        /ma csak MPL-nél lehet törölni/,
+      ],
+      [{ active, dayClosedAt: new Date() }, /már lezárta, nem törölhető/],
+    ] as const) {
+      const { calls, service } = setup(over);
+      await assert.rejects(service.cancel("order_38", USER), {
+        status: 409,
+        message,
+      });
+      assert.deepEqual(calls, []);
+    }
+  });
+
+  it("a refusal is said in the cancel's own words, and nothing is written down", async () => {
+    for (const [code, status, message] of [
+      ["REJECTED", 422, /nem törölte a csomagot/],
+      ["TIMEOUT", 503, /már törölve lehet/],
+      ["NO_PARCEL", 404, /még nincs csomag/],
+    ] as const) {
+      const { calls, service } = setup({
+        active,
+        cancelError: new CarrierError(code, "mpl"),
+      });
+      await assert.rejects(service.cancel("order_38", USER), {
+        status,
+        message,
+      });
+      assert.deepEqual(calls, ["cancel order_38"]);
+    }
+  });
+});
+
+/*
   THE MPL DAY'S CLOSE (card 0588e52b, d2). MI PIROSÍT: a zárás csendben semmit sem csinál, ha a kapcsolat nem a Posta (stub, Packli,
   csak olvasó), ahelyett hogy megmondaná; a feladójegyzék nem PDF-ként (base64) jön vissza; a szállító hibája nem a kollegának szóló
   mondattal és a saját státuszával jön.
@@ -641,6 +711,33 @@ describe("WebshopOrderParcelService, the MPL day's close", () => {
       assert.deepEqual(result.manifests, [pdf.toString("base64")]);
       assert.equal(result.saveError, saveError);
     }
+  });
+
+  it("no open parcel is said so, with the Posta's last close: it may be one whose answer was lost", async () => {
+    for (const [last, message] of [
+      [null, "Nincs nyitott MPL-csomag, nincs mit lezárni."],
+      [
+        { day: "2026. 12. 28.", time: "18:31", parcels: 4 },
+        /zárás 2026\. 12\. 28\. 18:31-kor volt, 4 csomaggal\. Ha ez nincs a Korábbi/,
+      ],
+    ] as const) {
+      const { calls, service } = setup({
+        closeError: new MplNothingToCloseError(last),
+      });
+      await assert.rejects(service.closeMplDay(USER), { status: 422, message });
+      assert.deepEqual(calls, []);
+    }
+  });
+
+  it("a refused close speaks of the day, not of a parcel's data", async () => {
+    const { calls, service } = setup({
+      closeError: new CarrierError("REJECTED", "mpl"),
+    });
+    await assert.rejects(service.closeMplDay(USER), {
+      status: 422,
+      message: /nem zárta le a napot/,
+    });
+    assert.deepEqual(calls, []);
   });
 
   it("a carrier error is the colleague's sentence with its own status", async () => {

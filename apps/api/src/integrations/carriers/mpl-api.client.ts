@@ -158,6 +158,37 @@ const errorSummary = (errors: unknown[]) =>
     .map((e) => `${String(e.code ?? "?")}:${String(e.parameter ?? "?")}`)
     .join(",");
 
+/** The Posta's "no parcel to close" (measured on the sandbox, 2026-12-28). */
+const NOTHING_TO_CLOSE = "205";
+
+/** The Posta's last successful close, in its own (Budapest) time. */
+export interface MplLastClose {
+  day: string;
+  time: string;
+  parcels: number;
+}
+
+/**
+ * The 205's parameter is `2026. 12. 28. 18:31:50;4;<request id>`: the last successful close of yesterday and today. It is how a close
+ * whose answer was lost can still be learnt of. Null when it is not in this shape.
+ */
+export function mplLastClose(parameter: unknown): MplLastClose | null {
+  const match =
+    typeof parameter === "string"
+      ? /^(\d{4}\. \d{2}\. \d{2}\.) (\d{2}:\d{2}):\d{2};(\d+);/.exec(parameter)
+      : null;
+  return match
+    ? { day: match[1]!, time: match[2]!, parcels: Number(match[3]) }
+    : null;
+}
+
+/** The close was refused because no parcel is open. */
+export class MplNothingToCloseError extends CarrierError {
+  constructor(readonly lastClose: MplLastClose | null) {
+    super("REJECTED", "mpl", "closeDay: nothing to close");
+  }
+}
+
 /** The close names the PACKAGE (26 characters, measured on the sandbox 2026-12-28); our orders hold the SHIPMENT's number, its first 13. */
 const shipmentNumberOf = (value: string) =>
   value.length === 26 ? value.slice(0, 13) : value;
@@ -570,9 +601,14 @@ export class MplApiClient implements CarrierClient {
       }
     }
     // nothing closed is a refusal; a part closed must still give its handover list, so the errors are counted beside it
-    if (!manifests.length && !parcels.length)
+    if (!manifests.length && !parcels.length) {
+      const nothing = errors
+        .filter(isRecord)
+        .find((e) => String(e.code) === NOTHING_TO_CLOSE);
+      if (nothing)
+        throw new MplNothingToCloseError(mplLastClose(nothing.parameter));
       this.refuseIfErrors(errors, "closeDay");
-    else if (errors.length)
+    } else if (errors.length)
       this.logger.warn(`mpl closeDay in part: ${errorSummary(errors)}`);
     return { manifests, parcels, refused: errors.length };
   }

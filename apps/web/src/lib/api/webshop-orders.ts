@@ -604,6 +604,14 @@ export const webshopOrdersApi = {
     );
     return pdfBlob(response, "A címke nem tölthető le.");
   },
+  /** A kész MPL-csomag törlése a Postánál, a napi zárásig (card 0588e52b). */
+  cancelParcel(token: string, id: string) {
+    return apiRequest<WebshopOrderDetail>(
+      `/webshop-orders/${encodeURIComponent(id)}/parcel/cancel`,
+      token,
+      { method: "POST", body: "{}" },
+    );
+  },
   /** A bizonytalan csomag-foglalás feloldása (a szállító felületén ellenőrzés után). */
   releaseParcel(token: string, id: string) {
     return apiRequest<WebshopOrderDetail>(
