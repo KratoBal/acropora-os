@@ -31,6 +31,7 @@ import {
   orderLanguageOf,
   cancelledOrderRefusal,
 } from "./webshop-order-invoice.rules.js";
+import { linesOf } from "./webshop-order-detail.rules.js";
 import { nothingToPayOf } from "./webshop-order-credits.rules.js";
 
 /*
@@ -185,6 +186,15 @@ describe("the invoice draft from a webshop order", () => {
       measured.draft.lines.map((line) => ({ ...line, unit: "db" })),
       plain.draft.lines,
     );
+  });
+
+  it("a variant that only repeats the product in other spacing or case is not named twice", () => {
+    const input = order();
+    input.items![1] = { ...input.items![1]!, variant_title: "CORAL  Food " };
+    const result = invoiceDraftOf(input, { customerId: "cust_1", now: NOW });
+    assert.ok(result.ok);
+    assert.equal(result.draft.lines[1]!.description, "Coral Food");
+    assert.equal(linesOf(input.items).lines[1]!.variantTitle, null);
   });
 
   it("every line, the shipping and the COD fee; the gross is the order total", () => {
