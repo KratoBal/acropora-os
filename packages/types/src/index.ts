@@ -2271,6 +2271,7 @@ export type {
   WebshopMplDayCloseEntry,
   WebshopMplDayCloseListResponse,
   WebshopMplDayCloseResult,
+  WebshopOrderParcelCancelResult,
   WebshopOrderParcelResult,
   WebshopOrderMailState,
   WebshopOrderLineEdit,

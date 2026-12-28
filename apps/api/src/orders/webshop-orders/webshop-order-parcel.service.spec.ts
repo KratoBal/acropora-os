@@ -91,6 +91,7 @@ function setup(
     active?: { carrier: string; parcelNumber: string | null };
     dayClosedAt?: Date;
     cancelError?: CarrierError;
+    forgetError?: Error;
     /** What the saving of the close could not do, said to the page. */
     saveError?: string;
   } = {},
@@ -112,6 +113,10 @@ function setup(
       notices.push(notice);
       if (over.noticeError) throw over.noticeError;
       return { sent: true as const };
+    },
+    forgetParcelNumber: async (id: string, parcelNumber: string) => {
+      calls.push(`forget ${id} ${parcelNumber}`);
+      if (over.forgetError) throw over.forgetError;
     },
   } as unknown as WebshopOrdersService;
   const repository = {
@@ -606,11 +611,26 @@ describe("WebshopOrderParcelService, cancelling an MPL parcel", () => {
 
   it("cancels at the Posta, then writes down who and which number", async () => {
     const { calls, service } = setup({ active });
-    assert.equal((await service.cancel("order_38", USER)).id, "order_38");
+    assert.deepEqual(await service.cancel("order_38", USER), {
+      order: { id: "order_38" },
+    });
     assert.deepEqual(calls, [
       "cancel order_38",
       "audit cancel order_38 PNRB250000092",
+      "forget order_38 PNRB250000092",
     ]);
+  });
+
+  it("a shop that cannot be told does not undo the cancel, and the page hears of it", async () => {
+    const { calls, service } = setup({
+      active,
+      forgetError: new Error("HTTP 503"),
+    });
+    assert.deepEqual(await service.cancel("order_38", USER), {
+      order: { id: "order_38" },
+      trackingLeft: true,
+    });
+    assert.equal(calls.length, 3);
   });
 
   it("asks nobody for another carrier's parcel, nor after the day's close", async () => {
@@ -634,7 +654,9 @@ describe("WebshopOrderParcelService, cancelling an MPL parcel", () => {
     for (const [code, status, message] of [
       ["REJECTED", 422, /nem törölte a csomagot/],
       ["TIMEOUT", 503, /már törölve lehet/],
-      ["NO_PARCEL", 404, /még nincs csomag/],
+      ["SERVICE_UNAVAILABLE", 503, /már törölve lehet: nézd meg a Posta/],
+      // the parcel is ours and known: „még nincs csomag” would be untrue
+      ["NO_PARCEL", 404, /nem törölte a csomagot/],
     ] as const) {
       const { calls, service } = setup({
         active,
@@ -750,7 +772,10 @@ describe("WebshopOrderParcelService, the MPL day's close", () => {
     });
     await assert.rejects(service.closeMplDay(USER), (error: unknown) => {
       assert.equal((error as { status?: number }).status, 503);
-      assert.match(String((error as Error).message), /most nem érhető el/);
+      assert.match(
+        String((error as Error).message),
+        /már lezárva lehet: nézd meg a Posta/,
+      );
       return true;
     });
   });

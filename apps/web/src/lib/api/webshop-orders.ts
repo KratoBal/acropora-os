@@ -10,6 +10,7 @@ import type {
   WebshopOrderDetail,
   WebshopOrderListQuery,
   WebshopOrderListResponse,
+  WebshopOrderParcelCancelResult,
   WebshopOrderParcelResult,
   WebshopOrderStatus,
   WebshopOrderStatusChangeResult,
@@ -606,7 +607,7 @@ export const webshopOrdersApi = {
   },
   /** A kész MPL-csomag törlése a Postánál, a napi zárásig (card 0588e52b). */
   cancelParcel(token: string, id: string) {
-    return apiRequest<WebshopOrderDetail>(
+    return apiRequest<WebshopOrderParcelCancelResult>(
       `/webshop-orders/${encodeURIComponent(id)}/parcel/cancel`,
       token,
       { method: "POST", body: "{}" },

@@ -799,6 +799,12 @@ export type WebshopShippingNoticeOutcome =
         "mail_off" | "no_email" | "already_sent" | "stub" | "failed" | string;
     };
 
+/** A cancelled parcel (card 0588e52b). `trackingLeft`: the shop could not be told, so the customer still sees the cancelled number. */
+export interface WebshopOrderParcelCancelResult {
+  order: WebshopOrderDetail;
+  trackingLeft?: true;
+}
+
 export interface WebshopOrderParcelResult {
   order: WebshopOrderDetail;
   notice: WebshopShippingNoticeOutcome;

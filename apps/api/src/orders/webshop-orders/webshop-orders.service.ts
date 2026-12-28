@@ -53,6 +53,7 @@ import {
   type MedusaOrderBusinessStatus,
   type MedusaOrderDetailRow,
   type MedusaOrderOverviewRow,
+  ORDER_TRACKING_NUMBER,
   type MedusaShippingNotice,
   type MedusaShippingNoticeResult,
 } from "../../integrations/medusa/medusa-admin.client.js";
@@ -608,6 +609,14 @@ export class WebshopOrdersService {
   ): Promise<MedusaShippingNoticeResult> {
     const client = await this.client();
     return client.sendShippingNotice(id, notice);
+  }
+
+  /** A cancelled parcel's number off the customer's order page (acrobot 85135), whichever carrier's; another parcel's number stays. */
+  async forgetParcelNumber(id: string, parcelNumber: string): Promise<void> {
+    const client = await this.client();
+    const order = await client.order(id);
+    if (order?.metadata?.[ORDER_TRACKING_NUMBER] === parcelNumber)
+      await client.clearOrderTracking(id);
   }
 
   /**
