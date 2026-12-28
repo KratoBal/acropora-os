@@ -1787,6 +1787,52 @@ describe("WebshopOrderDetailPage", () => {
     expect(api.cancelParcel).toHaveBeenCalledWith("token", "order_38");
   });
 
+  // card 16852913, acrobot 85179: RED WHEN closing the order as unsuccessful does not say that the MPL parcel is cancelled first, or
+  // says it where there is nothing to cancel: a parcel the day's close took, another carrier's, another step
+  it.each([
+    ["an MPL parcel still open", {}, "closed_unsuccessfully", true],
+    ["another step", {}, "stocking", false],
+    [
+      "after the day's close",
+      { dayClosedAt: "2026-12-28T18:58:00.000Z" },
+      "closed_unsuccessfully",
+      false,
+    ],
+    ["a GLS parcel", { carrier: "GLS" }, "closed_unsuccessfully", false],
+  ] as const)(
+    "the unsuccessful close asks for the parcel's cancel first: %s",
+    async (_name, parcel, to, said) => {
+      api.detail.mockResolvedValue({
+        ...withParcel({
+          carrier: "MPL",
+          parcelNumber: "PNRB250000092",
+          ...parcel,
+        }),
+        nextStatuses: [
+          { status: "stocking", label: "Készletezés alatt" },
+          {
+            status: "closed_unsuccessfully",
+            label: "Sikertelenül lezárt rendelés",
+          },
+        ],
+      });
+      render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Státusz módosítása" }),
+      );
+      const dialog = screen.getByRole("dialog", { name: "Státusz módosítása" });
+      fireEvent.change(within(dialog).getByLabelText("Következő státusz"), {
+        target: { value: to },
+      });
+      const words = within(dialog).queryByTestId("lezaras-elobb-a-csomag");
+      if (said)
+        expect(words?.textContent).toMatch(
+          /\(PNRB250000092\).*előbb a csomagot töröld, és csak utána zárd le/,
+        );
+      else expect(words).toBeNull();
+    },
+  );
+
   it("a cancelled order's parcel can be cancelled, and no new one is promised", async () => {
     const over = { cancelled: true as const };
     api.detail.mockResolvedValue({
