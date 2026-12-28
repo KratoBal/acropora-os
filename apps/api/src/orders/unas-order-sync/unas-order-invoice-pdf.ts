@@ -74,6 +74,26 @@ export async function storedInvoicePdfsOfOrder(
   );
 }
 
+/**
+ * The order's mirrored invoices whose EXTERNAL row (Számlázz.hu or NAV, the same number) is cancelled. UNAS does not say it: the
+ * cancelled invoice's number and link stay on the order, with the same status as a valid one's (33d62d78, measured 2026-12-28).
+ */
+export async function cancelledInvoiceIdsOfOrder(
+  orderId: string,
+): Promise<string[]> {
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT i."id" FROM "Invoice" i
+    WHERE i."salesOrderId" = ${orderId}
+      AND i."source" = 'UNAS'
+      AND i."direction" = 'OUTBOUND'
+      AND EXISTS (
+        SELECT 1 FROM "ExternalBillingDocument" d
+        WHERE d."cancelled"
+          AND upper(regexp_replace(d."documentNumber", '[[:space:]]', '', 'g'))
+            = upper(regexp_replace(i."invoiceNumber", '[[:space:]]', '', 'g')))`;
+  return rows.map((row) => row.id);
+}
+
 @Injectable()
 export class UnasOrderInvoicePdfService {
   constructor(
@@ -81,21 +101,24 @@ export class UnasOrderInvoicePdfService {
     private readonly documents: Pick<DocumentStore, "get">,
   ) {}
 
-  /** The order's detail with `pdfAvailable` on the invoices whose PDF we keep; nothing else changes. */
+  /** The order's detail with `pdfAvailable` on the invoices whose PDF we keep, `cancelled` on the cancelled ones; nothing else changes. */
   async mark<T extends Pick<UnasOrderDetail, "id" | "invoices">>(
     order: T,
   ): Promise<T> {
     if (order.invoices.length === 0) return order;
-    const stored = new Set(
-      (await storedInvoicePdfsOfOrder(order.id)).map((pdf) => pdf.invoiceId),
-    );
+    const [pdfs, cancelledIds] = await Promise.all([
+      storedInvoicePdfsOfOrder(order.id),
+      cancelledInvoiceIdsOfOrder(order.id),
+    ]);
+    const stored = new Set(pdfs.map((pdf) => pdf.invoiceId));
+    const cancelled = new Set(cancelledIds);
     return {
       ...order,
-      invoices: order.invoices.map((invoice) =>
-        stored.has(invoice.id)
-          ? { ...invoice, pdfAvailable: true as const }
-          : invoice,
-      ),
+      invoices: order.invoices.map((invoice) => ({
+        ...invoice,
+        ...(stored.has(invoice.id) ? { pdfAvailable: true as const } : {}),
+        ...(cancelled.has(invoice.id) ? { cancelled: true as const } : {}),
+      })),
     };
   }
 
