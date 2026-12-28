@@ -158,6 +158,10 @@ const errorSummary = (errors: unknown[]) =>
     .map((e) => `${String(e.code ?? "?")}:${String(e.parameter ?? "?")}`)
     .join(",");
 
+/** The close names the PACKAGE (26 characters, measured on the sandbox 2026-12-28); our orders hold the SHIPMENT's number, its first 13. */
+const shipmentNumberOf = (value: string) =>
+  value.length === 26 ? value.slice(0, 13) : value;
+
 export interface MplDayClose {
   /** The handover lists (feladójegyzék), PDF: they go with the parcels to the post office. */
   manifests: Buffer[];
@@ -560,7 +564,7 @@ export class MplApiClient implements CarrierClient {
         if (typeof row.trackingNumber !== "string") continue;
         const price = Number(row.price);
         parcels.push({
-          trackingNumber: row.trackingNumber,
+          trackingNumber: shipmentNumberOf(row.trackingNumber),
           price: Number.isFinite(price) ? price : null,
         });
       }

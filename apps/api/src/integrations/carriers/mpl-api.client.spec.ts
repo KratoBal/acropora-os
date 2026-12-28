@@ -25,6 +25,7 @@ import { StubCarrierClient } from "./stub-carrier.client.js";
   - a súly nem grammban, a méret nem az MPL-méret, a pont nem a saját típusával és címével megy;
   - utánvét csendben elmegy; a szolgáltató hibaszövege vagy a címzett adata a naplóba kerül;
   - a 200-as válaszban álló hibalista elvész: a visszautasított törlés vagy zárás sikernek látszik, vagy egy részleges zárás eldobja a jegyzéket;
+  - a zárás csomagja a 26 karakteres számával jön vissza, tehát egyik rendelésünk csomagjával sem párosul;
   - a címke nem PDF-ként jön, vagy egy nem-PDF címkének számít; a napi zárás feladójegyzéke nem PDF-ként jön.
 */
 const ENV = {
@@ -570,6 +571,7 @@ describe("MplApiClient", () => {
           trackingNrPrices: [
             { trackingNumber: "PB1", price: 1250 },
             { trackingNumber: "PB2", price: "x" },
+            { trackingNumber: "PNRB2500000890011138000000", price: 1890 },
           ],
         },
       ]),
@@ -579,6 +581,8 @@ describe("MplApiClient", () => {
       parcels: [
         { trackingNumber: "PB1", price: 1250 },
         { trackingNumber: "PB2", price: null },
+        // the number the create gave us, not the package's
+        { trackingNumber: "PNRB250000089", price: 1890 },
       ],
       refused: 0,
     });
