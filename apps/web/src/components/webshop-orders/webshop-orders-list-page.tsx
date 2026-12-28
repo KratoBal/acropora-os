@@ -40,6 +40,7 @@ import {
 } from "@/components/pilot/pilot-ui";
 import { formatStatusAge } from "@/components/webshop/webshop-orders-page";
 import { webshopOrdersApi } from "@/lib/api/webshop-orders";
+import { MplDayCloses } from "./mpl-day-closes";
 import { WebshopOrderAttention } from "./webshop-order-attention";
 
 /**
@@ -392,10 +393,16 @@ export function WebshopOrdersListPage() {
   const [dayCloseError, setDayCloseError] = useState<string | null>(null);
   // the lists stay here as links: a blocked popup would lose them, and a closed day gives no second one
   const [dayCloseLists, setDayCloseLists] = useState<string[]>([]);
+  // the close happened, its saving did not (or not all of it): these links are then the only copy
+  const [dayCloseSaveError, setDayCloseSaveError] = useState<string | null>(
+    null,
+  );
+  const [dayClosesOpen, setDayClosesOpen] = useState(false);
   const closeMplDay = async () => {
     setDayCloseBusy(true);
     setDayCloseError(null);
     setDayCloseNote(null);
+    setDayCloseSaveError(null);
     try {
       const closed = await webshopOrdersApi.closeMplDay(token);
       // every handover list opens as a PDF, to be printed and taken to the post office
@@ -406,6 +413,9 @@ export function WebshopOrdersListPage() {
         );
       });
       setDayCloseLists((earlier) => [...earlier, ...lists]);
+      setDayCloseSaveError(closed.saveError ?? null);
+      // an open list of the earlier closes does not hold this one
+      setDayClosesOpen(false);
       for (const url of lists) window.open(url, "_blank");
       setDayCloseNote(
         closed.refused
@@ -678,13 +688,23 @@ export function WebshopOrdersListPage() {
         description="Új webshop rendelések feldolgozása, számlázása és feladása egy helyen."
         actions={
           canManage ? (
-            <PilotButton
-              size="regular"
-              variant="secondary"
-              onClick={() => setDayCloseOpen(true)}
-            >
-              MPL napi zárás
-            </PilotButton>
+            <div className="flex flex-wrap gap-2">
+              <PilotButton
+                size="regular"
+                variant="secondary"
+                aria-expanded={dayClosesOpen}
+                onClick={() => setDayClosesOpen((open) => !open)}
+              >
+                Korábbi MPL-zárások
+              </PilotButton>
+              <PilotButton
+                size="regular"
+                variant="secondary"
+                onClick={() => setDayCloseOpen(true)}
+              >
+                MPL napi zárás
+              </PilotButton>
+            </div>
           ) : undefined
         }
       />
@@ -707,11 +727,17 @@ export function WebshopOrdersListPage() {
               Feladójegyzék {i + 1} (PDF)
             </a>
           ))}
-          <span>
-            Nyomtasd ki vagy mentsd el most: az oldal elhagyása után nem kérhető
-            le újra.
-          </span>
+          {dayCloseSaveError ? null : (
+            <span>Később a Korábbi MPL-zárások között is megtalálod.</span>
+          )}
         </p>
+      ) : null}
+      {dayCloseSaveError ? (
+        <Alert
+          variant="danger"
+          title="A zárás megtörtént, de a mentése nem sikerült"
+          description={`${dayCloseSaveError} A feladójegyzéket most nyomtasd ki vagy mentsd el: az oldal elhagyása után nem kérhető le újra.`}
+        />
       ) : null}
       {dayCloseError ? (
         <Alert
@@ -730,6 +756,8 @@ export function WebshopOrdersListPage() {
         onConfirm={() => void closeMplDay()}
         onCancel={() => setDayCloseOpen(false)}
       />
+
+      {canManage && dayClosesOpen ? <MplDayCloses token={token} /> : null}
 
       <WebshopOrderAttention token={token} />
 

@@ -37,6 +37,7 @@ import type {
   WebshopTransferRefundInput,
   WebshopOrderTaxCheck,
   WebshopOrderTransferSwitchResult,
+  WebshopMplDayCloseListResponse,
   WebshopMplDayCloseResult,
 } from "@acropora/types";
 import { API_PREFIX } from "./api-prefix";
@@ -576,6 +577,24 @@ export const webshopOrdersApi = {
       token,
       { method: "POST", body: "{}" },
     );
+  },
+  /** A korábbi MPL-zárások, a legújabb elöl (card 0588e52b). */
+  mplDayCloses(token: string, page: number) {
+    return apiRequest<WebshopMplDayCloseListResponse>(
+      `/webshop-orders/mpl/day-closes?page=${page}`,
+      token,
+    );
+  },
+  async mplManifest(
+    token: string,
+    closeId: string,
+    manifestId: string,
+  ): Promise<Blob> {
+    const response = await fetch(
+      `${API_PREFIX}/webshop-orders/mpl/day-closes/${encodeURIComponent(closeId)}/manifests/${encodeURIComponent(manifestId)}`,
+      { credentials: "same-origin", headers: apiAuthHeaders(token) },
+    );
+    return pdfBlob(response, "A feladójegyzék nem tölthető le.");
   },
   /** A meglévő csomag címkéje (újranyomtatás is: új csomagot sosem hoz létre). */
   async parcelLabel(token: string, id: string): Promise<Blob> {

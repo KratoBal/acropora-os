@@ -408,6 +408,34 @@ export const VOLUME_TABLES: Record<DocumentOwner, VolumeTable> = {
         sizeBytes: row.sizeBytes,
       })),
   },
+  "mpl-day-close": {
+    placement: "volume",
+    owner: "mpl-day-close",
+    table: "MplDayCloseManifest",
+    holds: "the handover list (PDF) of an MPL day close",
+    quota: {
+      counts: true,
+      bytes: async (db) =>
+        sum(
+          await db.mplDayCloseManifest.aggregate({
+            _sum: { sizeBytes: true },
+          }),
+        ),
+    },
+    rows: async () =>
+      (
+        await prisma.mplDayCloseManifest.findMany({
+          select: { dayCloseId: true, id: true, sizeBytes: true },
+        })
+      ).map((row) => ({
+        key: {
+          owner: "mpl-day-close" as const,
+          ownerId: row.dayCloseId,
+          documentId: row.id,
+        },
+        sizeBytes: row.sizeBytes,
+      })),
+  },
   document: {
     placement: "volume",
     owner: "document",

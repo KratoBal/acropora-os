@@ -68,6 +68,8 @@ const CONTROLLERS = [
   "src/worksheets/worksheets.controller.ts",
   // The carriers' status code observer (cards ef84489d, 17fe0cfd): it calls the carrier, behind orders.manage.
   "src/orders/webshop-orders/parcel-status-codes.controller.ts",
+  // The saved MPL day closes and their handover lists (card 0588e52b): both routes behind orders.manage, the list names the recipients.
+  "src/orders/webshop-orders/mpl-day-closes.controller.ts",
   /*
     A WEBSHOP-RENDELESEK TOBBI VEZERLOJE, 2026-12-14-tol (kartya 8ca2bd90; barracuda 71255, a #3467 review-jabol).
 

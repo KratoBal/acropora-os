@@ -2268,6 +2268,8 @@ export type {
   WebshopOrderView,
   WebshopOrderParcel,
   WebshopOrderParcelCreate,
+  WebshopMplDayCloseEntry,
+  WebshopMplDayCloseListResponse,
   WebshopMplDayCloseResult,
   WebshopOrderParcelResult,
   WebshopOrderMailState,
