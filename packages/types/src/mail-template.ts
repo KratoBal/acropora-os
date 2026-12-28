@@ -296,6 +296,11 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
       "Az első bekezdés vége: „és hamarosan elkezdjük a termékek összekészítését”. Ajándékkártya-rendelésnél üres.",
   },
   {
+    name: "visszaigazolas_mondat",
+    description:
+      "A visszaigazolás utáni mondat: „Most összekészítjük.”, ajándékkártya-rendelésnél az, hogy e-mailben küldjük.",
+  },
+  {
     name: "kovetkezo_lepes",
     description:
       "Mi történik most: összekészítjük, vagy a boltban veszed át. A rendelés szállításától függ.",
@@ -858,6 +863,7 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "osszesen",
       "fizetendo_doboz",
       "rendeles_tetelek",
+      "visszaigazolas_mondat",
     ],
   },
   {

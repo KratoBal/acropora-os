@@ -67,6 +67,11 @@ export interface WebshopMailOrder {
   readonly discount?: number;
   readonly gift_card?: number;
   readonly points_credit?: number;
+  /**
+   * Gift cards only: they go by e-mail, nothing is packed or sent. OPTIONAL and
+   * tolerant, like `livestock_kinds`: without it the mail is what it was.
+   */
+  readonly digital?: boolean;
 }
 
 /** commerce `MailOrder`: the pickup half of a mixed cart is `pickup: true`. */
@@ -79,11 +84,6 @@ export interface WebshopPlacedOrder extends WebshopMailOrder {
    * no kinds, never a refused mail (`facts_version` stays 1).
    */
   readonly livestock_kinds?: readonly WebshopLivestockKind[];
-  /**
-   * Gift cards only: they go by e-mail, nothing is packed or sent. OPTIONAL and
-   * tolerant, like `livestock_kinds`: without it the mail is what it was.
-   */
-  readonly digital?: boolean;
 }
 
 /**
@@ -900,6 +900,9 @@ export interface WebshopMailText {
   readonly nextPickup: string;
   /** A gift-card order's "what happens next": it goes by e-mail. */
   readonly nextDigital: string;
+  /** What the confirmed status mail says comes next: goods are made up, a gift card goes by e-mail. */
+  readonly confirmedPacking: string;
+  readonly confirmedDigital: string;
   /** The card sentence of a gift-card order: it is charged right after the order, there is nothing to make up or ship. */
   readonly digitalCharge: string;
   /** The tail of the confirmation's first paragraph ("... and we will soon pack your products"); not for gift cards. */
@@ -1024,6 +1027,8 @@ const HU_TEXT: WebshopMailText = {
   nextDigital:
     "Az ajándékkártyát e-mailben küldjük el: azonnal, vagy a választott időpontban.",
   processing: " és hamarosan elkezdjük a termékek összekészítését",
+  confirmedPacking: "Most összekészítjük.",
+  confirmedDigital: "Az ajándékkártyát e-mailben küldjük el.",
   digitalCharge:
     "Az ajándékkártya árát a rendelés után azonnal levonjuk a kártyádról.",
   orderViewLine: (url) =>
@@ -1152,6 +1157,8 @@ const EN_TEXT: WebshopMailText = {
   nextDigital:
     "We send the gift card by e-mail: right away, or at the time you chose.",
   processing: ", and we will soon start making up your products",
+  confirmedPacking: "We are getting it ready now.",
+  confirmedDigital: "We send the gift card by e-mail.",
   digitalCharge:
     "We charge the price of the gift card to your card right after the order.",
   orderViewLine: (url) =>
@@ -1486,6 +1493,13 @@ function templateContent(
           rendeles_szam: String(o.display_id),
           szallitasi_mod: method,
           osszesen: mailForint(o.total),
+          ...(facts.template === "order-status-confirmed"
+            ? {
+                visszaigazolas_mondat: o.digital
+                  ? t.confirmedDigital
+                  : t.confirmedPacking,
+              }
+            : {}),
         },
         blocks: {
           fizetendo_doboz:
@@ -2326,6 +2340,7 @@ function role(v: unknown, path: string): WebshopPaymentRole | null {
 function order(v: unknown, path: string): WebshopMailOrder {
   const o = obj(v, path);
   return {
+    ...(o.digital === true ? { digital: true } : {}),
     display_id: id(o.display_id, `${path}.display_id`),
     items: list(o.items, `${path}.items`, (x, p) => {
       const i = obj(x, p);
@@ -2540,7 +2555,6 @@ function parseTemplateFacts(
         return {
           ...order(x, p),
           pickup: o.pickup,
-          ...(o.digital === true ? { digital: true } : {}),
           // a webshop that sends no list (or something else) leaves the key out, as before
           ...(Array.isArray(o.livestock_kinds)
             ? {
