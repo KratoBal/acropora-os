@@ -1,0 +1,109 @@
+import { Injectable, Logger, Optional } from "@nestjs/common";
+
+import {
+  medusaClientFromEnvironment,
+  type MedusaAdminClient,
+} from "../integrations/medusa/medusa-admin.client.js";
+import { MedusaCredentialProvider } from "../integrations/medusa/medusa-credential.provider.js";
+import {
+  giftCardClientFromEnvironment,
+  type MedusaGiftCardClient,
+  type MedusaGiftCardTransactionRow,
+} from "../webshop-gift-cards/webshop-gift-cards.client.js";
+
+/** What was paid with one sold card, and its last four characters. */
+export type SpentGiftCard = { last4: string; spent: number };
+
+export type GiftCardSaleState =
+  /** Nothing was paid with a card the order sold; also when no card has been issued for it yet. */
+  | { state: "unspent" }
+  /** At least one was paid with: these, each with its amount. */
+  | { state: "spent"; cards: SpentGiftCard[] }
+  /** The shop lists its newest cards only, and this order is older than the list: its cards cannot be seen from here. */
+  | { state: "unlisted" }
+  | { state: "unreadable" };
+
+/** The ledger kinds that move a card's balance after its issue. */
+const PAYMENT_KINDS: ReadonlySet<string> = new Set([
+  "redeem",
+  "void",
+  "refund",
+]);
+
+/**
+ * WHAT WAS PAID WITH A CARD, FROM ITS LEDGER, NOT FROM ITS BALANCE (acrobot 84146): a card taken back is switched off, and its
+ * balance must not read as spent. A payment is negative in the ledger, its void or refund positive.
+ */
+export const spentOfLedger = (
+  transactions: readonly Pick<
+    MedusaGiftCardTransactionRow,
+    "kind" | "amount"
+  >[],
+): number => {
+  const moved = transactions
+    .filter((row) => PAYMENT_KINDS.has(row.kind))
+    .reduce((total, row) => total + Number(row.amount), 0);
+  return Math.max(0, -moved);
+};
+
+/**
+ * WAS A GIFT CARD THIS ORDER SOLD ALREADY PAID WITH (card 737b26cf)? Asked before the sale's invoice is cancelled: the shop refuses to
+ * cancel such an order, but by then the invoice was gone (measured on the test shop, 2026-12-28). The billing module reads the shop
+ * directly, as `WebshopOrderCancellationService` does. `MEDUSA_WEBSHOP_GIFT_CARDS` does not matter here: it closes the OS's gift card
+ * pages, not this read.
+ *
+ * A CARD MISSING FROM THE LIST means two things, and they are told apart: not issued yet (a card is made after its order, so a list
+ * that reaches back to the order would show it), or older than what the shop lists.
+ */
+@Injectable()
+export class WebshopGiftCardSaleService {
+  private readonly logger = new Logger(WebshopGiftCardSaleService.name);
+
+  constructor(
+    private readonly credentials: MedusaCredentialProvider,
+    @Optional()
+    private readonly giftCardClient: (
+      apiKey: string,
+    ) => MedusaGiftCardClient = giftCardClientFromEnvironment,
+    @Optional()
+    private readonly orderClient: (
+      apiKey: string,
+    ) => Pick<MedusaAdminClient, "order"> = medusaClientFromEnvironment,
+  ) {}
+
+  async of(orderId: string): Promise<GiftCardSaleState> {
+    try {
+      const { apiKey } = await this.credentials.resolve();
+      const client = this.giftCardClient(apiKey);
+      const { gift_cards: listed, truncated } = await client.list();
+      // a shop that does not name a card's order cannot answer: its cards would read as never issued
+      if (listed.some((card) => card.order_id === undefined))
+        return { state: "unreadable" };
+
+      const cards: SpentGiftCard[] = [];
+      for (const card of listed) {
+        if (card.order_id !== orderId || card.balance === card.initial_amount)
+          continue;
+        const spent = spentOfLedger((await client.get(card.id)).transactions);
+        if (spent > 0) cards.push({ last4: card.code_last4, spent });
+      }
+      if (cards.length) return { state: "spent", cards };
+      if (!truncated) return { state: "unspent" };
+
+      const order = await this.orderClient(apiKey).order(orderId);
+      if (!order) return { state: "unreadable" };
+      const oldest = Math.min(
+        ...listed.map((card) => Date.parse(card.created_at ?? "")),
+      );
+      // NaN on either side compares false: an unknown time is not a list that reaches back
+      return oldest <= Date.parse(order.created_at)
+        ? { state: "unspent" }
+        : { state: "unlisted" };
+    } catch (error) {
+      this.logger.warn(
+        `order ${orderId}: the sold gift card could not be read (${error instanceof Error ? error.name : "error"})`,
+      );
+      return { state: "unreadable" };
+    }
+  }
+}

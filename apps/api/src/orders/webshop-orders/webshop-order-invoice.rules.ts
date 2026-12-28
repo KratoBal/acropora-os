@@ -54,6 +54,19 @@ import {
 /** A rendelés vázlatának azonosítója: egy rendeléshez egy vázlat, a dupla kattintás ugyanazt kapja. */
 export const invoiceDraftIdOf = (orderId: string) => `webshop-${orderId}`;
 
+/**
+ * THE ORDER WHOSE GIFT CARD SALE THIS DOCUMENT IS, or `null` (S5: the order's own invoice id as an advance invoice, the shape
+ * `giftCardSaleInvoices` reads). From the id, not from the source: the editor can rewrite a draft's source. The advance of a proforma
+ * has another id (`advanceIdFor`), and an order id has no hyphen.
+ */
+export const giftCardSaleOrderOf = (document: {
+  id: string;
+  documentType: string;
+}): string | null =>
+  document.documentType === "ADVANCE_INVOICE"
+    ? (/^webshop-(order_[^-]+)$/.exec(document.id)?.[1] ?? null)
+    : null;
+
 /** A storno made only on the Számlázz.hu site returns nothing in the OS: said on the order page and in the issue window. */
 export const siteStornoStockWarning = (number: string | null) =>
   `A(z) ${number ?? "korábbi"} számlát csak a Számlázz.hu-n sztornózták: ha az OS levonta a készletét, az nem íródott vissza, és az új számla újra levonja. A készletet kézzel kell helyesbíteni.`;

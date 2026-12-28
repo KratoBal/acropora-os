@@ -16,6 +16,7 @@ import { BillingDocumentIssueRepository } from "./billing-document-issue.reposit
 import { BillingDocumentIssueService } from "./billing-document-issue.service.js";
 import { BillingDocumentStockRepository } from "./billing-document-stock.repository.js";
 import { BillingDocumentStornoService } from "./billing-document-storno.service.js";
+import type { WebshopGiftCardSaleService } from "./webshop-gift-card-sale.service.js";
 import { BillingDocumentsRepository } from "./billing-documents.repository.js";
 import { BillingDocumentsService } from "./billing-documents.service.js";
 import type { BillingDocumentDraftDto } from "./dto/billing-document-draft.dto.js";
@@ -455,6 +456,8 @@ describe(
         } as unknown as SzamlazzCredentialProvider,
         { put: async () => undefined } as unknown as DocumentStore,
         new BillingDocumentStockRepository(),
+        // no gift card sale among these invoices: the shop is not asked
+        {} as unknown as WebshopGiftCardSaleService,
         {
           stornoInvoice: async () => {
             stornoCalls++;
@@ -527,6 +530,8 @@ describe(
         } as unknown as SzamlazzCredentialProvider,
         { put: async () => undefined } as unknown as DocumentStore,
         new BillingDocumentStockRepository(),
+        // no gift card sale among these invoices: the shop is not asked
+        {} as unknown as WebshopGiftCardSaleService,
         {
           stornoInvoice: async () => ({
             successful: true,
