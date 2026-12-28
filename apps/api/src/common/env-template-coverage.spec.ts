@@ -186,6 +186,11 @@ const SZANDEKOS_KIVETEL = new Set<string>([
   // ideiglenesen fut) es a munkaproba Redis-pingjenek logikai adatbazisat adja at. Host-parancs, egyetlen futasra: sablonba nem valo.
   "STAGE_ANON_DATABASE_NAME",
   "STAGE_TRIAL_REDIS_DB",
+  // A stage-visszaallito parancs harom kapcsoloja (packages/database/src/stage-anonymization/cli/restore.ts, docs/stage-anonymization.md
+  // 7. lepes): a futas elotti masolat neve es az, hogy irjon-e, illetve visszategye-e az UNAS-kulcsot. Host-parancs, egyetlen futasra.
+  "STAGE_RESTORE_FROM_DATABASE",
+  "STAGE_RESTORE_APPLY",
+  "STAGE_RESTORE_UNAS",
   "PATH",
   "HOME",
 ]);
