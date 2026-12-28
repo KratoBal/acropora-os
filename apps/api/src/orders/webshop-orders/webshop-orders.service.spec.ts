@@ -906,6 +906,8 @@ describe("WebshopOrdersService.changeStatus", () => {
       noStatus?: boolean;
       /** The gate's facts: by default the order has an issued invoice and a confirmed parcel, and ships. */
       invoice?: boolean;
+      carrier?: "mpl";
+      dayClosedAt?: Date;
       parcel?: boolean;
       storePickup?: boolean;
       /** The override trace: the `requested` row cannot be written / cannot be marked applied. */
@@ -990,6 +992,10 @@ describe("WebshopOrdersService.changeStatus", () => {
       recordStatusMailResent: async (input: unknown) =>
         void audited.push(input),
       stockOnHandBySku: async () => new Map<string, number>(),
+      mplDayClosedAt: async (parcelNumber: string) => {
+        assert.equal(parcelNumber, "3400000001");
+        return options.dayClosedAt ?? null;
+      },
       cancelledInvoices: async () => new Map(),
       // the order's invoice, or its issued final invoice (S4): the fake's own invoices here
       settlingInvoices(
@@ -1026,7 +1032,7 @@ describe("WebshopOrdersService.changeStatus", () => {
               ? {}
               : {
                   order_38: {
-                    carrier: "gls",
+                    carrier: options.carrier ?? "gls",
                     reference: "38",
                     parcelNumber: "3400000001",
                     carrierParcelId: null,
@@ -1043,6 +1049,22 @@ describe("WebshopOrdersService.changeStatus", () => {
       audited,
     };
   }
+
+  it("an MPL parcel carries when its day was closed, and only then", async () => {
+    const closed = new Date("2026-12-28T17:31:50.000Z");
+    for (const [options, expected] of [
+      [{ carrier: "mpl", dayClosedAt: closed }, closed.toISOString()],
+      [{ carrier: "mpl" }, undefined],
+      [{ dayClosedAt: closed }, undefined],
+    ] as const) {
+      const detail = await statusService(options).orders.detail(
+        "order_38",
+        NOW,
+      );
+      assert.equal(detail.parcel?.parcelNumber, "3400000001");
+      assert.equal(detail.parcel?.dayClosedAt, expected);
+    }
+  });
 
   it("an allowed step goes to the webshop and the OS records who moved it, from where to where", async () => {
     const { orders, sent, audited } = statusService();
