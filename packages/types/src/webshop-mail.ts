@@ -1127,7 +1127,7 @@ const EN_TEXT: WebshopMailText = {
       "You pay the amount in advance by bank transfer: we will email you the proforma invoice, with a payment deadline of 8 days. We fulfil the order once the payment has arrived.",
   },
   splitPayment: {
-    card: "From your card we charge only the amount of the first part, when its parcel starts. For the second part, when it is ready to ship, we will email you a payment link.",
+    card: "From your card we charge only the amount of the first part, when its parcel starts; the rest of the amount held when you placed the order is released. When this shows on your statement depends on your bank. For the second part, when it is ready to ship, we will email you a payment link.",
     cod: "You pay each part when you receive its parcel, its own amount. We do not charge a separate cash-on-delivery fee.",
     store: "You pay both parts at the store, when you pick them up.",
     transfer:
