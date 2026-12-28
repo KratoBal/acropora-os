@@ -385,6 +385,12 @@ export interface ProductDetail extends ProductListItem {
    */
   descriptionImageHosts?: string[];
   /**
+   * Where a shop path in a description leads (`https://host`), for the editor's
+   * preview. Only the test system has one today; `null` or absent means the
+   * preview does not open such a link anywhere. Only the detail endpoint sets it.
+   */
+  descriptionShopOrigin?: string | null;
+  /**
    * The shop shows the approved product-knowledge text in place of
    * `description` and `descriptionLong` (the projection's own rule, and its
    * switch is on). Only the detail endpoint sets it.

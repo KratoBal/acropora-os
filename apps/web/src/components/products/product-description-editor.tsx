@@ -406,6 +406,7 @@ export function ProductDescriptionEditor({
           html={lap}
           cards={kartyak}
           imageHosts={hosztok}
+          shopOrigin={product.descriptionShopOrigin}
         />
       </div>
     </div>

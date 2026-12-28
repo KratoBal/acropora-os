@@ -242,6 +242,12 @@ describe("a bolt saját útvonala a teljes profilban", () => {
       target: { value: "//evil.example" },
     });
     expect(beszur().disabled).toBe(true);
+    // the refusal names the shop path too: it is a target this panel accepts
+    expect(
+      screen.getByText(
+        "Csak bolti útvonal (/hu/termek/…), http(s) vagy mailto lehet a cél.",
+      ),
+    ).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Gomb célja"), {
       target: { value: "/hu/tudastar" },
     });
