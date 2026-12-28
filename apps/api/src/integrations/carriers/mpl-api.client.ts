@@ -13,6 +13,7 @@ import {
 
 /**
  * MPL STRAIGHT FROM THE MAGYAR POSTA (card 0588e52b; Balázs, 2026-12-12: MPL directly, not through Packli; acrobot 71129, 71135).
+ * A 200 CAN STILL BE A REFUSAL: the create, the cancel and the close answers all carry an `errors` list, and each is read here.
  * The MPL API v2 (MPLAPI_openapi.yaml, OAuth2_openapi.yaml, MPLAPI_tracking_pull_1_openapi.yaml and the technical description V2.3,
  * www.posta.hu/api, read through the quarantine reader on 2026-12-12):
  *   POST   /oauth2/token                          Basic client id and secret, grant_type=client_credentials -> access_token, expires_in
@@ -157,11 +158,48 @@ const errorSummary = (errors: unknown[]) =>
     .map((e) => `${String(e.code ?? "?")}:${String(e.parameter ?? "?")}`)
     .join(",");
 
+/** The Posta's "no parcel to close" (measured on the sandbox, 2026-12-28). */
+const NOTHING_TO_CLOSE = "205";
+
+/** The Posta's last successful close, in its own (Budapest) time. */
+export interface MplLastClose {
+  day: string;
+  time: string;
+  parcels: number;
+}
+
+/**
+ * The 205's parameter is `2026. 12. 28. 18:31:50;4;<request id>`: the last successful close of yesterday and today. It is how a close
+ * whose answer was lost can still be learnt of. Null when it is not in this shape.
+ */
+export function mplLastClose(parameter: unknown): MplLastClose | null {
+  const match =
+    typeof parameter === "string"
+      ? /^(\d{4}\. \d{2}\. \d{2}\.) (\d{2}:\d{2}):\d{2};(\d+);/.exec(parameter)
+      : null;
+  return match
+    ? { day: match[1]!, time: match[2]!, parcels: Number(match[3]) }
+    : null;
+}
+
+/** The close was refused because no parcel is open. */
+export class MplNothingToCloseError extends CarrierError {
+  constructor(readonly lastClose: MplLastClose | null) {
+    super("REJECTED", "mpl", "closeDay: nothing to close");
+  }
+}
+
+/** The close names the PACKAGE (26 characters, measured on the sandbox 2026-12-28); our orders hold the SHIPMENT's number, its first 13. */
+const shipmentNumberOf = (value: string) =>
+  value.length === 26 ? value.slice(0, 13) : value;
+
 export interface MplDayClose {
   /** The handover lists (feladójegyzék), PDF: they go with the parcels to the post office. */
   manifests: Buffer[];
   /** The parcels closed, with the Posta's indicative price (the final price is set at the handover). */
   parcels: { trackingNumber: string; price: number | null }[];
+  /** How many errors the Posta named beside what it did close; the rest of the day is still open. */
+  refused: number;
 }
 
 export class MplApiClient implements CarrierClient {
@@ -292,6 +330,17 @@ export class MplApiClient implements CarrierClient {
       "REJECTED",
       "mpl",
       `${what}: HTTP ${response.status}`,
+    );
+  }
+
+  /** The errors inside a 200 answer as our REJECTED; code and parameter only, as everywhere here. */
+  private refuseIfErrors(errors: unknown[], what: string): void {
+    if (!errors.length) return;
+    this.logger.warn(`mpl ${what} refused: ${errorSummary(errors)}`);
+    throw new CarrierError(
+      "REJECTED",
+      "mpl",
+      `${what}: ${errorSummary(errors)}`,
     );
   }
 
@@ -499,6 +548,12 @@ export class MplApiClient implements CarrierClient {
       },
     );
     if (!response.ok) throw this.failure(response, "cancelParcel");
+    // the parcel would be cancelled only on our side: the answer is JSON or plain text, and an empty one is the plain success
+    const payload: unknown = await response.json().catch(() => null);
+    this.refuseIfErrors(
+      isRecord(payload) && Array.isArray(payload.errors) ? payload.errors : [],
+      "cancelParcel",
+    );
   }
 
   /**
@@ -521,7 +576,9 @@ export class MplApiClient implements CarrierClient {
       );
     const manifests: Buffer[] = [];
     const parcels: MplDayClose["parcels"] = [];
+    const errors: unknown[] = [];
     for (const item of payload.filter(isRecord)) {
+      if (Array.isArray(item.errors)) errors.push(...item.errors);
       if (typeof item.manifest === "string") {
         const pdf = Buffer.from(item.manifest, "base64");
         if (!isPdf(pdf))
@@ -538,11 +595,21 @@ export class MplApiClient implements CarrierClient {
         if (typeof row.trackingNumber !== "string") continue;
         const price = Number(row.price);
         parcels.push({
-          trackingNumber: row.trackingNumber,
+          trackingNumber: shipmentNumberOf(row.trackingNumber),
           price: Number.isFinite(price) ? price : null,
         });
       }
     }
-    return { manifests, parcels };
+    // nothing closed is a refusal; a part closed must still give its handover list, so the errors are counted beside it
+    if (!manifests.length && !parcels.length) {
+      const nothing = errors
+        .filter(isRecord)
+        .find((e) => String(e.code) === NOTHING_TO_CLOSE);
+      if (nothing)
+        throw new MplNothingToCloseError(mplLastClose(nothing.parameter));
+      this.refuseIfErrors(errors, "closeDay");
+    } else if (errors.length)
+      this.logger.warn(`mpl closeDay in part: ${errorSummary(errors)}`);
+    return { manifests, parcels, refused: errors.length };
   }
 }

@@ -14,6 +14,10 @@ import { WebshopOrderPaymentService } from "./webshop-order-payment.service.js";
 import { WebshopOrderEditsService } from "./webshop-order-edits.service.js";
 import { WebshopOrderLoyaltyService } from "./webshop-order-loyalty.service.js";
 import { WebshopOrderParcelService } from "./webshop-order-parcel.service.js";
+import { MplDayClosesController } from "./mpl-day-closes.controller.js";
+import { MplDayClosesRepository } from "./mpl-day-closes.repository.js";
+import { MplDayClosesService } from "./mpl-day-closes.service.js";
+import { documentStoreProvider } from "../../service-assets/document-store/document-store.provider.js";
 import { WebshopOrderSplitService } from "./webshop-order-split.service.js";
 import { WebshopOrderShortagesController } from "./webshop-order-shortages.controller.js";
 import { PrismaWebshopShortageStore } from "./webshop-order-shortages.repository.js";
@@ -59,6 +63,7 @@ import { GIFT_CARD_CLIENT } from "../../webshop-gift-cards/webshop-gift-cards.se
   ],
   controllers: [
     WebshopOrdersController,
+    MplDayClosesController,
     WebshopOrderShortagesController,
     WebshopMailOutboxController,
     WebshopMailOutboxHealthController,
@@ -79,6 +84,9 @@ import { GIFT_CARD_CLIENT } from "../../webshop-gift-cards/webshop-gift-cards.se
     WebshopOrderInvoiceService,
     WebshopOrderTaxCheckService,
     WebshopOrderParcelService,
+    MplDayClosesService,
+    MplDayClosesRepository,
+    documentStoreProvider,
     WebshopOrderLinesService,
     WebshopOrderPaymentService,
     WebshopMailOutboxService,

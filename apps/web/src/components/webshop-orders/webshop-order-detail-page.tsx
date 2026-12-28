@@ -74,7 +74,7 @@ import {
 import { formatStatusAge } from "@/components/webshop/webshop-orders-page";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
 import { ApiError } from "@/lib/api/client";
-import { formatDayHu } from "@/lib/format/date";
+import { formatDateTimeHu, formatDayHu } from "@/lib/format/date";
 import { webshopOrdersApi } from "@/lib/api/webshop-orders";
 import { BillingIssueConfirmDialog } from "@/components/billing/billing-issue-confirm-dialog";
 import { useBillingTestIssuer } from "@/components/billing/use-billing-test-issuer";
@@ -383,6 +383,22 @@ function StatusDialog({
             className="rounded-lg border border-pilot-amber-100 bg-pilot-amber-50 p-3 text-sm text-pilot-grey-800"
           >
             {pickupMissingText(order.pickupMissing)}
+          </p>
+        ) : null}
+        {next === "closed_unsuccessfully" &&
+        order.parcel?.carrier === "MPL" &&
+        order.parcel.parcelNumber &&
+        !order.parcel.dayClosedAt ? (
+          // the close cancels the order in the shop, and a cancelled order no longer takes the emptied parcel number (card 16852913)
+          <p
+            role="alert"
+            data-testid="lezaras-elobb-a-csomag"
+            className="rounded-lg border border-pilot-amber-100 bg-pilot-amber-50 p-3 text-sm text-pilot-grey-800"
+          >
+            A rendelésnek van még nem törölt MPL-csomagja (
+            {order.parcel.parcelNumber}). Ha az sem megy el, előbb a csomagot
+            töröld, és csak utána zárd le a rendelést. Fordított sorrendben a
+            vevő a rendelése lapján továbbra is a törölt csomagszámot látja.
           </p>
         ) : null}
         {personalOffered ? (
@@ -750,6 +766,15 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     const blob = await webshopOrdersApi.parcelLabel(token, id);
     window.open(URL.createObjectURL(blob), "_blank");
   };
+  const cancelParcel = async () => {
+    const { order: next, trackingLeft } = await webshopOrdersApi.cancelParcel(
+      token,
+      id,
+    );
+    setOrder(next);
+    setNow(Date.now());
+    return !!trackingLeft;
+  };
   const releaseParcel = async () => {
     setOrder(await webshopOrdersApi.releaseParcel(token, id));
     setNow(Date.now());
@@ -850,6 +875,7 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           onOpenPdf={openPdf}
           onCreateParcel={createParcel}
           onParcelLabel={parcelLabel}
+          onCancelParcel={cancelParcel}
           onReleaseParcel={releaseParcel}
           onParcelTracking={parcelTracking}
           onEditLine={editLine}
@@ -2793,6 +2819,7 @@ function ParcelSection({
   canManage,
   onCreate,
   onLabel,
+  onCancel,
   onRelease,
   onTracking,
 }: {
@@ -2804,14 +2831,20 @@ function ParcelSection({
     weightKg?: number,
   ) => Promise<WebshopShippingNoticeOutcome>;
   onLabel: () => Promise<void>;
+  /** `true`: the customer still sees the cancelled number */
+  onCancel: () => Promise<boolean>;
   onRelease: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [size, setSize] = useState("");
   // MPL (card 0588e52b): the Posta needs the weight and an MPL size, both before the parcel goes
   const [weight, setWeight] = useState("");
+  // the order is over: no new parcel is made for it, and none is promised
+  const orderOver =
+    !!order.cancelled || order.status.code === "closed_unsuccessfully";
   const mpl = order.shipping.carrier === "MPL";
   const weightKg = Number(weight.replace(",", "."));
   const mplReady =
@@ -2881,6 +2914,52 @@ function ParcelSection({
               Címke nyomtatása
             </PilotButton>
           ) : null}
+          {parcel.dayClosedAt ? (
+            <p className="text-xs text-pilot-grey-500">
+              Az MPL napi zárása lezárta ({formatDateTimeHu(parcel.dayClosedAt)}
+              ): már nem törölhető.
+            </p>
+          ) : canManage && parcel.carrier === "MPL" ? (
+            // only MPL, and only until the day's close (card 0588e52b); GLS and Foxpost are cancelled on their own page
+            <PilotButton
+              size="regular"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => setCancelling(true)}
+            >
+              Csomag törlése
+            </PilotButton>
+          ) : null}
+          <ConfirmDialog
+            open={cancelling}
+            title="Törlöd az MPL-csomagot?"
+            consequence={`A Posta törli a(z) ${parcel.parcelNumber} számú csomagot, a címkéje nem használható tovább. Ha a vevő már megkapta a „Feladtuk” levelet, abban ez a szám áll.`}
+            recovery={
+              orderOver
+                ? "A törlés nem vonható vissza. A rendelés nem teljesül, új csomag nem adható fel hozzá."
+                : "A törlés nem vonható vissza, de a rendeléshez új csomag adható fel, új számmal; arról a vevő új levelet kap."
+            }
+            confirmLabel="Csomag törlése"
+            busy={busy}
+            onConfirm={() =>
+              void run(async () => {
+                setCancelling(false);
+                const numberLeft = await onCancel();
+                setNotice(
+                  [
+                    "A csomagot töröltük.",
+                    orderOver ? "" : "Új csomag adható fel.",
+                    numberLeft
+                      ? "A webshop ezt nem vette át, ezért a vevő a rendelése lapján még a törölt csomagszámot látja."
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" "),
+                );
+              })
+            }
+            onCancel={() => setCancelling(false)}
+          />
         </>
       ) : parcel ? (
         <>
@@ -2905,7 +2984,7 @@ function ParcelSection({
             </p>
           ) : null}
         </>
-      ) : order.cancelled || order.status.code === "closed_unsuccessfully" ? (
+      ) : orderOver ? (
         // no parcel for an order that is over, so no button and no „issue the invoice first” (card cc4a8ccb)
         <p className="text-xs text-pilot-grey-500">
           A rendelés nem teljesül, csomag nem adható fel.
@@ -3066,6 +3145,7 @@ function OrderBody({
   onOpenPdf,
   onCreateParcel,
   onParcelLabel,
+  onCancelParcel,
   onReleaseParcel,
   onParcelTracking,
   onEditLine,
@@ -3138,6 +3218,7 @@ function OrderBody({
     size: WebshopParcelSize | undefined,
   ) => Promise<WebshopShippingNoticeOutcome>;
   onParcelLabel: () => Promise<void>;
+  onCancelParcel: () => Promise<boolean>;
   onReleaseParcel: () => Promise<void>;
   onParcelTracking: () => Promise<WebshopParcelTracking>;
   onEditLine: (itemId: string, edit: WebshopOrderLineEdit) => Promise<void>;
@@ -3837,6 +3918,7 @@ function OrderBody({
                   canManage={canManage}
                   onCreate={onCreateParcel}
                   onLabel={onParcelLabel}
+                  onCancel={onCancelParcel}
                   onRelease={onReleaseParcel}
                   onTracking={onParcelTracking}
                 />

@@ -40,6 +40,8 @@ export const DOCUMENT_OWNERS = [
   // a közös dokumentum-tár saját dokumentumai (t-20261204-dokumodell-tar, 2. lépés); ownerId és documentId: a dokumentum
   // azonosítója, mert egy saját dokumentumnak több gazdája is lehet
   "document",
+  // az MPL napi zárásának feladójegyzéke (card 0588e52b); ownerId: a zárás
+  "mpl-day-close",
 ] as const;
 export type DocumentOwner = (typeof DOCUMENT_OWNERS)[number];
 
@@ -87,6 +89,7 @@ const OWNER_DIRECTORIES: Record<DocumentOwner, string> = {
   quote: "quotes",
   "operations-log": "operations-log",
   document: "documents",
+  "mpl-day-close": "mpl-day-closes",
 };
 
 export function ownerDirectory(owner: DocumentOwner): string {

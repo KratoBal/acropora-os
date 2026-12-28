@@ -100,6 +100,12 @@ export interface UnasOrderInvoiceSummary {
   /** Invoice.syncStatus - whether this mirrored row was received/stored cleanly by our own sync, independent of anything UNAS-side. */
   syncStatus: "PENDING" | "RECEIVED" | "ERROR";
   createdAt: string;
+  /** Set only when WE keep the invoice's PDF: then `GET .../orders/:id/invoices/:invoiceId/pdf` gives it, without the external link. */
+  pdfAvailable?: true;
+  /** Set only when the invoice is known to be cancelled (its external row says so): UNAS keeps such a number and link on the order. */
+  cancelled?: true;
+  /** Our own sentence on the invoice, e.g. that its total is not the order's (33d62d78). UNAS sends none. */
+  note?: string;
 }
 
 export interface UnasOrderDetail {

@@ -329,6 +329,7 @@ describe("WebshopParcelService", () => {
     const closed = {
       manifests: [Buffer.from("%PDF-1.4")],
       parcels: [{ trackingNumber: "PB1", price: 1250 }],
+      refused: 0,
     };
     let asked = 0;
     (posta as unknown as { closeDay: () => Promise<unknown> }).closeDay =

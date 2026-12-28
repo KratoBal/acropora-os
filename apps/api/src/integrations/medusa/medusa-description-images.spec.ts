@@ -9,8 +9,8 @@ import {
 const URL1 = "https://shop.unas.hu/shop_ordered/47679/pic/catalog-07.jpeg";
 
 describe("the saved copies of the old description images", () => {
-  it("maps the five known addresses to the shop's own path", () => {
-    assert.equal(Object.keys(SAVED_IMAGE_COPIES).length, 5);
+  it("maps the six known addresses to the shop's own path", () => {
+    assert.equal(Object.keys(SAVED_IMAGE_COPIES).length, 6);
     for (const copy of Object.values(SAVED_IMAGE_COPIES))
       assert.match(copy, /^\/images\/leiras\/unas-[\w.-]+$/);
   });
@@ -30,6 +30,15 @@ describe("the saved copies of the old description images", () => {
         `<img src='/images/leiras/unas-catalog-07.jpeg'>`,
         `<img src="/images/leiras/unas-catalog-07.jpeg" alt="b">`,
       ].join(""),
+    );
+  });
+
+  it("rewrites the address with the double extension", () => {
+    assert.equal(
+      rewriteSavedImageSources(
+        `<img src="https://shop.unas.hu/shop_ordered/47679/pic/aquaforest-bio-sand-75kg.jpg.png">`,
+      ).text,
+      `<img src="/images/leiras/unas-aquaforest-bio-sand-75kg.png">`,
     );
   });
 

@@ -74,6 +74,7 @@ const detailInclude = {
       externalUrl: true,
       syncStatus: true,
       createdAt: true,
+      note: true,
     },
     orderBy: { createdAt: "desc" },
   },
@@ -1862,7 +1863,11 @@ export class UnasOrderSyncRepository extends Repository {
   /// webshop invoice is issued by UNAS's own built-in Számlázz.hu module,
   /// never by Acropora OS (see docs/ACROPORA-OS-MASTER-MILESTONE-PLAN.md
   /// "Kimenő számlázás architektúrája") - this only records what UNAS
-  /// itself reports once Invoice.Status reaches BILLED (2). Never calls
+  /// itself reports once Invoice.Status reaches BILLED (2), or already at
+  /// BILLABLE (1) when it carries both the number and the link: measured
+  /// 2026-12-28 (33d62d78), the live shop leaves some issued invoices at 1
+  /// for good, valid and cancelled ones alike, and their orders had no
+  /// invoice here. The order's own status is not touched by this. Never calls
   /// Számlázz.hu, never writes back to UNAS. Idempotent via the
   /// @@unique([source, invoiceNumber]) constraint on Invoice: repeated
   /// sightings of the same order/invoice update the same row instead of
@@ -1873,7 +1878,10 @@ export class UnasOrderSyncRepository extends Repository {
     salesOrderId: string,
     order: UnasApiOrder,
   ): Promise<void> {
-    if (order.invoiceStatus !== "BILLED") return;
+    const issued =
+      order.invoiceStatus === "BILLED" ||
+      (order.invoiceStatus === "BILLABLE" && Boolean(order.invoiceUrl));
+    if (!issued) return;
     // UNAS reports "billed" but didn't (yet) give a number, or gave no
     // invoice-address name to bill under (Invoice.partnerName is
     // required) - nothing safe to persist. Retried on the next sighting

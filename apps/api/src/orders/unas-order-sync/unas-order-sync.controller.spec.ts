@@ -8,9 +8,15 @@ import { PERMISSIONS } from "@acropora/types";
 import { REQUIRED_PERMISSIONS_KEY } from "../../auth/decorators/require-permissions.decorator.js";
 import type { UnasAuthService } from "../../imports/unas/unas-auth.service.js";
 import type { UnasOrderDeletionReconciliationScheduler } from "./unas-order-deletion-reconciliation.scheduler.js";
+import type { UnasOrderInvoicePdfService } from "./unas-order-invoice-pdf.js";
 import { UnasOrderSyncController } from "./unas-order-sync.controller.js";
 import type { UnasOrderSyncRepository } from "./unas-order-sync.repository.js";
 import type { UnasOrderSyncService } from "./unas-order-sync.service.js";
+
+/** The mark leaves a trace, so a detail that skipped it is seen. */
+const invoicePdfs = {
+  mark: async (order: object) => ({ ...order, marked: true }),
+} as unknown as UnasOrderInvoicePdfService;
 
 function permissionsFor(method: (...args: never[]) => unknown) {
   return Reflect.getMetadata(REQUIRED_PERMISSIONS_KEY, method);
@@ -37,6 +43,10 @@ describe("UnasOrderSyncController permissions", () => {
     assert.deepEqual(permissionsFor(UnasOrderSyncController.prototype.getOne), [
       PERMISSIONS.ORDERS_VIEW,
     ]);
+    assert.deepEqual(
+      permissionsFor(UnasOrderSyncController.prototype.invoicePdf),
+      [PERMISSIONS.ORDERS_VIEW],
+    );
   });
 
   it("requires inventory.view for the stock reconciliation report", () => {
@@ -84,6 +94,7 @@ describe("UnasOrderSyncController delegation", () => {
       } as unknown as UnasOrderSyncService,
       {} as UnasOrderSyncRepository,
       {} as UnasOrderDeletionReconciliationScheduler,
+      invoicePdfs,
     );
 
     await controller.run();
@@ -96,6 +107,7 @@ describe("UnasOrderSyncController delegation", () => {
       {} as UnasOrderSyncService,
       { findById: async () => null } as unknown as UnasOrderSyncRepository,
       {} as UnasOrderDeletionReconciliationScheduler,
+      invoicePdfs,
     );
 
     await assert.rejects(
@@ -116,6 +128,7 @@ describe("UnasOrderSyncController delegation", () => {
       } as unknown as UnasOrderSyncService,
       {} as UnasOrderSyncRepository,
       {} as UnasOrderDeletionReconciliationScheduler,
+      invoicePdfs,
     );
 
     await controller.checkStockReconciliation();
@@ -136,12 +149,14 @@ describe("UnasOrderSyncController delegation", () => {
       } as unknown as UnasOrderSyncService,
       {} as UnasOrderSyncRepository,
       {} as UnasOrderDeletionReconciliationScheduler,
+      invoicePdfs,
     );
 
     const result = await controller.refresh("order-1");
 
     assert.equal(receivedToken, "server-token");
     assert.equal(receivedOrderId, "order-1");
-    assert.equal((result as { id: string }).id, "order-1");
+    // the refreshed order carries the PDF marks too: without them the button would vanish after a refresh
+    assert.deepEqual(result, { id: "order-1", marked: true });
   });
 });

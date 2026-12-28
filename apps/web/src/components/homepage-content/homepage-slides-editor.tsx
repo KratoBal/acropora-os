@@ -39,7 +39,7 @@ export const emptySlide = (): HomepageSlide => ({
  */
 const ALAP_DIAK = [
   [
-    "A zátonyod darabjait egyenként válogatjuk.",
+    "A korallos akváriumod darabjait egyenként válogatjuk.",
     "Tengeri akvarisztikai szaküzlet · Budapest",
   ],
   ["Új korallok kerültek a medencékbe.", "Friss érkezés · minden pénteken"],

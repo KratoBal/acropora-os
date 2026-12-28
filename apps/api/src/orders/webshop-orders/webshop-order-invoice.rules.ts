@@ -40,6 +40,7 @@ import {
   orderPaymentProviderId,
   primaryPaymentCollection,
 } from "./webshop-orders.rules.js";
+import { variantNameOf } from "./webshop-line-variant.js";
 
 /**
  * A WEBSHOP RENDELÉS SZÁMLÁJA, hálózat nélkül: a Medusa rendelésből a
@@ -504,12 +505,7 @@ function sourceLinesOf(order: MedusaOrderDetailRow): SourceLine[] {
   const lines: SourceLine[] = [];
   for (const item of order.items ?? []) {
     const fee = item.metadata?.acropora_line_item_kind === "fee";
-    const variant =
-      item.variant_title &&
-      item.variant_title !== item.product_title &&
-      !/^default/i.test(item.variant_title)
-        ? item.variant_title
-        : null;
+    const variant = variantNameOf(item);
     lines.push({
       description: fee
         ? "Utánvét kezelési díj"

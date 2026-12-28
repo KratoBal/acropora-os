@@ -36,9 +36,9 @@ import {
 
 /** Why a line waits, in the words the accountant reads. */
 const REVIEW_REASONS: Record<GlsCodLineError, string> = {
-  INVOICE_NOT_FOUND: "Nincs ilyen kimenő számla",
+  INVOICE_NOT_FOUND: "Nincs ilyen érvényes kimenő számla",
   ORDER_NOT_FOUND: "A rendelés nincs a rendszerben",
-  ORDER_NOT_INVOICED: "A rendelésnek még nincs számlája",
+  ORDER_NOT_INVOICED: "A rendelésnek nincs érvényes számlája",
   PREFIX_MISSING: "Előtag nélküli számlaszám",
   REFERENCE_UNKNOWN: "Ismeretlen hivatkozás",
   WEBSHOP_ORDER_AMBIGUOUS: "A csomagszámhoz több webshop-rendelés tartozik",

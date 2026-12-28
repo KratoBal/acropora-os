@@ -309,8 +309,8 @@ export interface UnasApiOrder {
   invoiceStatus: "NOT_BILLABLE" | "BILLABLE" | "BILLED" | null;
   /**
    * Invoice.Number per the "Adatszerkezet" docs - the human-readable
-   * invoice number UNAS/Számlázz.hu assigned. Null until invoiceStatus
-   * reaches BILLED (and even then only if UNAS actually reported one).
+   * invoice number UNAS/Számlázz.hu assigned. Null until UNAS reports one:
+   * usually with BILLED, but an issued invoice can stay at BILLABLE too.
    */
   invoiceNumber: string | null;
   /**

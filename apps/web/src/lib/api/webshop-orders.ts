@@ -10,6 +10,7 @@ import type {
   WebshopOrderDetail,
   WebshopOrderListQuery,
   WebshopOrderListResponse,
+  WebshopOrderParcelCancelResult,
   WebshopOrderParcelResult,
   WebshopOrderStatus,
   WebshopOrderStatusChangeResult,
@@ -37,6 +38,7 @@ import type {
   WebshopTransferRefundInput,
   WebshopOrderTaxCheck,
   WebshopOrderTransferSwitchResult,
+  WebshopMplDayCloseListResponse,
   WebshopMplDayCloseResult,
 } from "@acropora/types";
 import { API_PREFIX } from "./api-prefix";
@@ -577,6 +579,24 @@ export const webshopOrdersApi = {
       { method: "POST", body: "{}" },
     );
   },
+  /** A korábbi MPL-zárások, a legújabb elöl (card 0588e52b). */
+  mplDayCloses(token: string, page: number) {
+    return apiRequest<WebshopMplDayCloseListResponse>(
+      `/webshop-orders/mpl/day-closes?page=${page}`,
+      token,
+    );
+  },
+  async mplManifest(
+    token: string,
+    closeId: string,
+    manifestId: string,
+  ): Promise<Blob> {
+    const response = await fetch(
+      `${API_PREFIX}/webshop-orders/mpl/day-closes/${encodeURIComponent(closeId)}/manifests/${encodeURIComponent(manifestId)}`,
+      { credentials: "same-origin", headers: apiAuthHeaders(token) },
+    );
+    return pdfBlob(response, "A feladójegyzék nem tölthető le.");
+  },
   /** A meglévő csomag címkéje (újranyomtatás is: új csomagot sosem hoz létre). */
   async parcelLabel(token: string, id: string): Promise<Blob> {
     const response = await fetch(
@@ -584,6 +604,14 @@ export const webshopOrdersApi = {
       { credentials: "same-origin", headers: apiAuthHeaders(token) },
     );
     return pdfBlob(response, "A címke nem tölthető le.");
+  },
+  /** A kész MPL-csomag törlése a Postánál, a napi zárásig (card 0588e52b). */
+  cancelParcel(token: string, id: string) {
+    return apiRequest<WebshopOrderParcelCancelResult>(
+      `/webshop-orders/${encodeURIComponent(id)}/parcel/cancel`,
+      token,
+      { method: "POST", body: "{}" },
+    );
   },
   /** A bizonytalan csomag-foglalás feloldása (a szállító felületén ellenőrzés után). */
   releaseParcel(token: string, id: string) {

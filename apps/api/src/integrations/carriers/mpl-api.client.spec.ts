@@ -11,6 +11,8 @@ import {
   MplApiClient,
   mplApiConfig,
   mplErrorCode,
+  mplLastClose,
+  MplNothingToCloseError,
 } from "./mpl-api.client.js";
 import { PackliApiClient } from "./packli-api.client.js";
 import { ReadOnlyCarrierClient } from "./read-only-carrier.client.js";
@@ -24,6 +26,8 @@ import { StubCarrierClient } from "./stub-carrier.client.js";
   - egy hívásból hiányzik az ügyfélkód vagy az egyedi kérés-azonosító; átirányítást követ, vagy nincs időkorlátja;
   - a súly nem grammban, a méret nem az MPL-méret, a pont nem a saját típusával és címével megy;
   - utánvét csendben elmegy; a szolgáltató hibaszövege vagy a címzett adata a naplóba kerül;
+  - a 200-as válaszban álló hibalista elvész: a visszautasított törlés vagy zárás sikernek látszik, vagy egy részleges zárás eldobja a jegyzéket;
+  - a zárás csomagja a 26 karakteres számával jön vissza, tehát egyik rendelésünk csomagjával sem párosul;
   - a címke nem PDF-ként jön, vagy egy nem-PDF címkének számít; a napi zárás feladójegyzéke nem PDF-ként jön.
 */
 const ENV = {
@@ -569,6 +573,7 @@ describe("MplApiClient", () => {
           trackingNrPrices: [
             { trackingNumber: "PB1", price: 1250 },
             { trackingNumber: "PB2", price: "x" },
+            { trackingNumber: "PNRB2500000890011138000000", price: 1890 },
           ],
         },
       ]),
@@ -578,7 +583,10 @@ describe("MplApiClient", () => {
       parcels: [
         { trackingNumber: "PB1", price: 1250 },
         { trackingNumber: "PB2", price: null },
+        // the number the create gave us, not the package's
+        { trackingNumber: "PNRB250000089", price: 1890 },
       ],
+      refused: 0,
     });
     assert.equal(
       calls[1]!.url,
@@ -597,6 +605,84 @@ describe("MplApiClient", () => {
       (await carrierError(client(notPdf.impl).closeDay())).code,
       "UNEXPECTED_RESPONSE",
     );
+  });
+
+  it("an error list inside a 200 is a refusal, for the cancel and for the close; a close in part keeps its handover list", async () => {
+    const refusal = {
+      errors: [{ code: "E9", parameter: "trackingNumber", text: "Nagy Emese" }],
+    };
+    for (const [answer, work] of [
+      [refusal, (c: MplApiClient) => c.cancelParcel({ parcelNumber: "PB1" })],
+      [[refusal], (c: MplApiClient) => c.closeDay()],
+    ] as const) {
+      const warned: string[] = [];
+      const error = await carrierError(
+        work(
+          client(fakeFetch(token(), json(answer)).impl, () => 0, {
+            warn: (message) => void warned.push(message),
+          }),
+        ),
+      );
+      assert.equal(error.code, "REJECTED");
+      assert.match(error.detail ?? "", /E9:trackingNumber/);
+      // the Posta's text may name the recipient
+      assert.doesNotMatch(`${error.detail}${warned.join()}`, /Emese/);
+    }
+    // the nearest miss: an empty list is the plain success
+    await client(fakeFetch(token(), json({ errors: [] })).impl).cancelParcel({
+      parcelNumber: "PB1",
+    });
+    assert.deepEqual(
+      await client(
+        fakeFetch(
+          token(),
+          json([
+            {
+              manifest: PDF.toString("base64"),
+              trackingNrPrices: [{ trackingNumber: "PB1", price: 1250 }],
+            },
+            refusal,
+          ]),
+        ).impl,
+      ).closeDay(),
+      {
+        manifests: [PDF],
+        parcels: [{ trackingNumber: "PB1", price: 1250 }],
+        refused: 1,
+      },
+    );
+  });
+
+  it("no open parcel is told apart from any other refusal, with the Posta's last close (the sandbox's answer, 2026-12-28)", async () => {
+    const refusal = (code: string) =>
+      json([
+        {
+          errors: [
+            {
+              code,
+              parameter: "2026. 12. 28. 18:31:50;4;a13d94ba-00c0",
+              text: "Lezárandó küldemény nem található.",
+            },
+          ],
+        },
+      ]);
+    const nothing = await carrierError(
+      client(fakeFetch(token(), refusal("205")).impl).closeDay(),
+    );
+    assert.ok(nothing instanceof MplNothingToCloseError);
+    assert.equal(nothing.code, "REJECTED");
+    assert.deepEqual(nothing.lastClose, {
+      day: "2026. 12. 28.",
+      time: "18:31",
+      parcels: 4,
+    });
+    const other = await carrierError(
+      client(fakeFetch(token(), refusal("206")).impl).closeDay(),
+    );
+    assert.equal(other instanceof MplNothingToCloseError, false);
+    // another shape is no guess
+    for (const parameter of [undefined, "", "18:31:50;4", "trackingNumber"])
+      assert.equal(mplLastClose(parameter), null);
   });
 
   it("the read-only connection never creates, cancels or closes", async () => {

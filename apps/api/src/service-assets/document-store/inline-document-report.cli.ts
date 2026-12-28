@@ -135,6 +135,8 @@ const LEKERDEZESEK: Record<DocumentOwner, () => Promise<SorOsszegzes | null>> =
         "operations-log",
         Prisma.sql`"OperationsLogEntryDocument"`,
       ),
+    /** Az MPL-zárás feladójegyzéke soha nem inline: a bájtok csak a tárolóban állnak. */
+    "mpl-day-close": async () => null,
     /** Csak a saját dokumentumok: a tükör-sor bájtja az eredeti táblán áll, ott számol. */
     document: () =>
       tablaOsszegzes(
