@@ -104,6 +104,8 @@ export interface UnasOrderInvoiceSummary {
   pdfAvailable?: true;
   /** Set only when the invoice is known to be cancelled (its external row says so): UNAS keeps such a number and link on the order. */
   cancelled?: true;
+  /** Our own sentence on the invoice, e.g. that its total is not the order's (33d62d78). UNAS sends none. */
+  note?: string;
 }
 
 export interface UnasOrderDetail {

@@ -233,7 +233,7 @@ describe("the derived content", () => {
       "Elkészült a bolti átvételes (élő állatos) rész rendelése is.",
     );
     const text = content.blocks.rendeles_tetelek?.text ?? "";
-    assert.match(text, /a korábban zárolt összegből történik/);
+    assert.match(text, /Ezt a korábban zárolt összegből fizeted ki/);
     assert.doesNotMatch(text, /most zároltuk/);
   });
 
@@ -291,12 +291,12 @@ describe("the derived content", () => {
     };
     assert.equal(
       next([transfer]),
-      "A rendelésedet a befizetés beérkezése után állítjuk össze. Követési szám csak a csomag feladása után lesz.",
+      "A rendelésedet a befizetés beérkezése után állítjuk össze. A csomagszámot a csomag feladása után küldjük.",
     );
     // some shipped orders by transfer, some by card: the general sentence and the transfer one
     assert.equal(
       next([transfer, { ...ORDER, display_id: 39, pickup: false }]),
-      "Összekészítjük a rendelésedet. Követési szám csak a csomag feladása után lesz. Az előre utalással fizetett rendelést a befizetés beérkezése után állítjuk össze.",
+      "Összekészítjük a rendelésedet. A csomagszámot a csomag feladása után küldjük. Az előre utalással fizetett rendelést a befizetés beérkezése után állítjuk össze.",
     );
     // a pickup order paid by transfer does not change the shipped order's sentence
     assert.equal(
@@ -304,7 +304,7 @@ describe("the derived content", () => {
         { ...ORDER, pickup: false },
         { ...ORDER, display_id: 39, payment: "BANK_TRANSFER", pickup: true },
       ]),
-      "Összekészítjük a rendelésedet. Követési szám csak a csomag feladása után lesz.\nAz élő állatos rendelést a boltban veszed át.",
+      "Összekészítjük a rendelésedet. A csomagszámot a csomag feladása után küldjük.\nAz élő állatos rendelést a boltban veszed át.",
     );
     assert.match(next([transfer], "en") ?? "", /once the payment has arrived/);
   });
@@ -379,11 +379,11 @@ describe("the derived content", () => {
       }).blocks.szallitas_doboz?.html ?? "";
     assert.match(
       box({ gls_point: true, gls_point_type: "parcel-locker" }),
-      /<img src="https:\/\/acropora\.hu\/images\/gls-automata\.png" alt="GLS Automata" width="140"/,
+      /<img src="https:\/\/acropora\.hu\/images\/gls-automata\.png" alt="GLS automata" width="140"/,
     );
     assert.match(
       box({ gls_point: true, gls_point_type: "parcel-shop" }),
-      /alt="GLS Csomagpont" width="140"/,
+      /alt="GLS csomagpont" width="140"/,
     );
     assert.match(box({ gls_point: false }), /alt="GLS" width="64"/);
     assert.doesNotMatch(
@@ -439,7 +439,7 @@ describe("the derived content", () => {
     // a point whose kind the webshop did not know: the general name
     assert.match(
       box(facts({ mpl_point: true, mpl_point_type: null })),
-      />MPL csomagpont</,
+      />MPL átvételi pont</,
     );
     assert.match(box(facts({ mpl_point: false })), />MPL házhozszállítás</);
     // an odd carrier is still refused, and the refusal names the three
@@ -475,7 +475,7 @@ describe("the derived content", () => {
     assert.match(
       webshopMailContent({ ...sample, payment: "cod" }).values
         .reszek_fizetese_mondat ?? "",
-      /átvételekor fizeted.*Külön utánvét-díjat nem/,
+      /átvételkor fizeted.*külön utánvét kezelési díjat nem/,
     );
     assert.equal(
       webshopMailContent({ ...sample, payment: "store" }).values
@@ -802,7 +802,7 @@ describe("the derived content", () => {
     assert.match(text, /- Fizetés: Előre utalás/);
     assert.match(
       text,
-      /Az összeget előre, banki átutalással fizeted: a díjbekérőt emailben küldjük, 8 napos fizetési határidővel\. A rendelést a befizetés beérkezése után teljesítjük\./,
+      /Az összeget előre, banki átutalással fizeted: a díjbekérőt e-mailben küldjük, 8 napos fizetési határidővel\. A rendelést a befizetés beérkezése után teljesítjük\./,
     );
     for (const o of facts.orders) o.payment = "VOUCHER";
     assert.equal(parseWebshopMailFacts("order-placed", facts).ok, false);
@@ -825,7 +825,7 @@ describe("the derived content", () => {
     assert.equal(refund(null, 1000).eddigi_visszaterites_mondat, "");
     assert.equal(
       refund(null, 3000).eddigi_visszaterites_mondat,
-      "Erről a rendelésről eddig összesen 3 000 Ft visszatérítés ment.",
+      "Ebből a rendelésből eddig visszatérített összeg: 3 000 Ft.",
     );
   });
 });

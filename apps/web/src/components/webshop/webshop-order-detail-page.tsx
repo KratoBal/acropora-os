@@ -412,6 +412,11 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
                         <p className="mt-1 text-sm font-semibold text-dusk-900">
                           {invoice.invoiceNumber}
                         </p>
+                        {invoice.note ? (
+                          <p className="mt-1 text-xs text-dusk-500">
+                            {invoice.note}
+                          </p>
+                        ) : null}
                       </div>
                       <Badge
                         variant={

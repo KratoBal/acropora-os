@@ -173,6 +173,31 @@ describe("WebshopOrderDetailPage - Számla kártya", () => {
     ).not.toBeInTheDocument();
   });
 
+  // RED WHEN: the invoice's own sentence (another total than the order's) is not shown, or stands at another invoice.
+  it("a számla megjegyzése a saját számlájánál áll", async () => {
+    const invoice = {
+      externalUrl: null,
+      syncStatus: "RECEIVED" as const,
+      createdAt: "2022-03-21T09:00:00.000Z",
+    };
+    api.getOne.mockResolvedValue(
+      baseDetail({
+        invoices: [
+          { ...invoice, id: "invoice-1", invoiceNumber: "ACRW-2022/00076" },
+          {
+            ...invoice,
+            id: "invoice-2",
+            invoiceNumber: "ACRW-2022/00077",
+            note: "A számla 22 840 Ft, a rendelés 21 650 Ft.",
+          },
+        ],
+      }),
+    );
+    render(createElement(WebshopOrderDetailPage, { orderId: "order-1" }));
+    const note = await screen.findByText(/a rendelés 21 650 Ft/);
+    expect(note.closest("li")?.textContent).toContain("ACRW-2022/00077");
+  });
+
   // RED WHEN: a cancelled invoice looks like a valid one, or a valid one is called cancelled.
   it("csak az érvénytelenített számlán áll ott, hogy érvénytelen", async () => {
     const invoice = {

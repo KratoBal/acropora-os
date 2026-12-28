@@ -51,6 +51,7 @@ export interface SalesOrderWithRelations {
     externalUrl: string | null;
     syncStatus: "PENDING" | "RECEIVED" | "ERROR";
     createdAt: Date;
+    note?: string | null;
   }>;
 }
 
@@ -111,6 +112,7 @@ function toInvoiceSummary(
     externalUrl: invoice.externalUrl,
     syncStatus: invoice.syncStatus,
     createdAt: invoice.createdAt.toISOString(),
+    ...(invoice.note ? { note: invoice.note } : {}),
   };
 }
 

@@ -385,6 +385,22 @@ function StatusDialog({
             {pickupMissingText(order.pickupMissing)}
           </p>
         ) : null}
+        {next === "closed_unsuccessfully" &&
+        order.parcel?.carrier === "MPL" &&
+        order.parcel.parcelNumber &&
+        !order.parcel.dayClosedAt ? (
+          // the close cancels the order in the shop, and a cancelled order no longer takes the emptied parcel number (card 16852913)
+          <p
+            role="alert"
+            data-testid="lezaras-elobb-a-csomag"
+            className="rounded-lg border border-pilot-amber-100 bg-pilot-amber-50 p-3 text-sm text-pilot-grey-800"
+          >
+            A rendelésnek van még nem törölt MPL-csomagja (
+            {order.parcel.parcelNumber}). Ha az sem megy el, előbb a csomagot
+            töröld, és csak utána zárd le a rendelést. Fordított sorrendben a
+            vevő a rendelése lapján továbbra is a törölt csomagszámot látja.
+          </p>
+        ) : null}
         {personalOffered ? (
           <div className="space-y-1 rounded-lg border border-pilot-grey-200 p-3">
             <label className="flex items-center gap-2 text-sm text-pilot-grey-800">

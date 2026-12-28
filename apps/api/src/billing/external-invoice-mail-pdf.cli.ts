@@ -85,6 +85,13 @@ import {
  * `prismaUnasOwnCandidates`): a PDF ugyanazokon az ellenőrzéseken megy át (a végösszeg a rendelésé), és a tükörsorra
  * tárolódik; a kimenetben ezek sora „UNAS-sorra” végű.
  *
+ * `--pdf-osszeg <szám>=<összeg>[,<szám>=<összeg>...]`, csak a `--unas-link` mellett (33d62d78, acrobot 85049): a megnevezett
+ * tükörsornál a PDF a rendelésétől eltérő, de PONTOSAN a megadott összeggel is tárolódik, és a sor megjegyzése kimondja a két
+ * összeget. A rendelés nem változik, a feed-sorokra nem hat, tűrés nincs. Ha egy megnevezett szám nem a hónap jelöltje, a
+ * kimenet kiírja (NEM_JELOLT), és a kilépés 3.
+ *
+ *   node dist/billing/external-invoice-mail-pdf.cli.js --month 2022-11 --unas-link --pdf-osszeg ACRW-2022/00240=9377 [--apply]
+ *
  * Soronként: STORED / WOULD_STORE / NO_MAIL / NOT_PDF / NUMBER_NOT_IN_PDF / STORE_FAILED, utána a
  * levélben talált, de nem jelölt számok, okkal (már van PDF-je; másik hónap sora; NINCS SZÁMLA-SORA:
  * a feed nem hozta a számlát, a PDF megvan).
@@ -113,7 +120,12 @@ export async function main(
     /** The UNAS mirror rows without a PDF and without an external twin, by order month (`--unas-link`). */
     unasOwnCandidates?: (month: string) => Promise<MailPdfCandidate[]>;
     unasStore?: {
-      setPdf(id: string, key: string, reason: null): Promise<boolean | void>;
+      setPdf(
+        id: string,
+        key: string,
+        reason: null,
+        note?: string,
+      ): Promise<boolean | void>;
     };
     fetchPdf?: PdfFetch;
     sleep?: (ms: number) => Promise<void>;
@@ -162,6 +174,15 @@ export async function main(
   const unasLink = argv.includes("--unas-link");
   if (unasLink && dir !== null) {
     io.err("A --unas-link és a --dir közül egyszerre csak az egyik.\n");
+    return 2;
+  }
+  const amountsAt = argv.indexOf("--pdf-osszeg");
+  const otherAmounts =
+    amountsAt >= 0 ? namedAmounts(argv[amountsAt + 1]) : null;
+  if (amountsAt >= 0 && (!otherAmounts || !unasLink)) {
+    io.err(
+      "A --pdf-osszeg csak a --unas-link mellett megy, utána szám=összeg párok állnak vesszővel (ACRW-2022/00077=22840).\n",
+    );
     return 2;
   }
   const mailIdAt = argv.indexOf("--mail-id");
@@ -279,6 +300,7 @@ export async function main(
         textOf: deps.textOf ?? pdfTextLines,
         documents,
         store: deps.unasStore ?? prismaUnasInvoicePdfStore,
+        ...(otherAmounts ? { otherAmounts } : {}),
         keyFor: (id) => ({
           owner: "invoice",
           ownerId: id,
@@ -313,7 +335,14 @@ export async function main(
       );
   for (const outcome of report.outcomes)
     io.out(
-      `${outcome.kind.padEnd(17)} ${outcome.documentNumber}${"bytes" in outcome ? ` (${outcome.bytes} bájt)` : ""}${outcome.kind === "AMOUNT_MISMATCH" ? ` (a sor: ${outcome.expected}, a PDF: ${outcome.found ?? "nincs fizetendő-sor"})` : ""}${ownNumbers.has(outcome.documentNumber) ? " UNAS-sorra" : ""}\n`,
+      `${outcome.kind.padEnd(17)} ${outcome.documentNumber}${"bytes" in outcome ? ` (${outcome.bytes} bájt)` : ""}${outcome.kind === "AMOUNT_MISMATCH" ? ` (a sor: ${outcome.expected}, a PDF: ${outcome.found ?? "nincs fizetendő-sor"})` : ""}${ownNumbers.has(outcome.documentNumber) ? " UNAS-sorra" : ""}${"otherAmount" in outcome && outcome.otherAmount ? `, névsorból (a sor: ${outcome.otherAmount.expected}, a PDF: ${outcome.otherAmount.found})` : ""}\n`,
+    );
+  const notHere = [...(otherAmounts?.keys() ?? [])].filter(
+    (number) => !ownNumbers.has(number),
+  );
+  for (const number of notHere)
+    io.out(
+      `${"NEM_JELOLT".padEnd(17)} ${number} (a névsorban áll, de ebben a hónapban nincs PDF nélküli UNAS-sora)\n`,
     );
 
   const rows = await (deps.rowsByNumber ?? prismaRowsByNumber)(
@@ -359,7 +388,8 @@ export async function main(
     count("NOT_OUR_INVOICE") +
     count("AMOUNT_MISMATCH") +
     count("STORE_FAILED") +
-    count("NOT_AUTHENTICATED");
+    count("NOT_AUTHENTICATED") +
+    notHere.length;
   io.out(
     `Összesen: ${apply ? `tárolva ${count("STORED")}, közben már volt ${count("ALREADY_HAD")}` : `tárolná ${count("WOULD_STORE")}`}, levél nélkül ${count("NO_MAIL")}, ` +
       `hibás ${failed}, saját (OS) számla levele ${withoutRow.filter((n) => own.has(invoiceNumberKey(n))).length}, ` +
@@ -696,12 +726,17 @@ export async function prismaUnasOwnCandidates(
   return rows;
 }
 
-/** Conditional on "still no PDF", as the external store: a PDF stored in the meantime is never overwritten. */
+/** Conditional on "still no PDF", as the external store: a PDF stored in the meantime is never overwritten, nor is its note. */
 export const prismaUnasInvoicePdfStore = {
-  async setPdf(id: string, pdfStorageKey: string): Promise<boolean> {
+  async setPdf(
+    id: string,
+    pdfStorageKey: string,
+    _reason?: null,
+    note?: string,
+  ): Promise<boolean> {
     const { count } = await prisma.invoice.updateMany({
       where: { id, source: "UNAS", pdfStorageKey: null },
-      data: { pdfStorageKey },
+      data: { pdfStorageKey, ...(note ? { note } : {}) },
     });
     return count > 0;
   },
@@ -808,6 +843,19 @@ export async function readCmfxMail(
       });
   }
   return pdfs;
+}
+
+/** `ACRW-2022/00077=22840,...` as a map, or null when any part has another shape, or a number is named twice. */
+export function namedAmounts(
+  value: string | undefined,
+): Map<string, string> | null {
+  const named = new Map<string, string>();
+  for (const part of (value ?? "").split(",")) {
+    const match = /^([A-Z]+-20\d\d\/\d{5})=([1-9]\d*)$/.exec(part);
+    if (!match || named.has(match[1]!)) return null;
+    named.set(match[1]!, match[2]!);
+  }
+  return named;
 }
 
 /** A Gmail üzenet-azonosítója: hexadecimális (a `gcal.sh` és az API is így adja). */
