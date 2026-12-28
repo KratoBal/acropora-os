@@ -8,12 +8,8 @@ import type {
 
 import { generateCode } from "../common/code-generator.util.js";
 import { postInventoryMovement } from "../common/inventory-movement-writer.js";
-import {
-  resolvePackageStock,
-  withPackageFacts,
-} from "../common/package-stock.js";
+import { resolvePackageStock } from "../common/package-stock.js";
 import { isPrismaUniqueConstraintViolation } from "../common/prisma-error.util.js";
-import { parseUnasPackageComponents } from "../common/unas-package-product.util.js";
 import { retryOnTakenCode } from "../common/unique-code.util.js";
 import { ensureMainWarehouse } from "../common/warehouse.util.js";
 import { isUnasMasteredVariant } from "../products/catalog-authority.js";
@@ -90,8 +86,27 @@ const SALE_SELECT = {
           product: {
             select: {
               stockTracked: true,
-              unasSnapshot: {
-                select: { isPackageProduct: true, packageComponents: true },
+              isPackage: true,
+              packageComponents: {
+                orderBy: { position: "asc" },
+                select: {
+                  quantity: true,
+                  componentVariant: {
+                    select: {
+                      id: true,
+                      unit: true,
+                      isActive: true,
+                      product: {
+                        select: {
+                          catalogAuthority: true,
+                          stockTracked: true,
+                          type: true,
+                          isPackage: true,
+                        },
+                      },
+                    },
+                  },
+                },
               },
             },
           },
@@ -168,7 +183,7 @@ export class PosReturnRepository extends Repository {
       },
     });
 
-    const bundles = await this.bundlesToday(db, order.lines);
+    const bundles = this.bundlesToday(order.lines);
     return {
       id: order.id,
       channel: order.channel,
@@ -215,59 +230,26 @@ export class PosReturnRepository extends Repository {
   }
 
   /** What each bundle line's product moves TODAY, by the shared resolver; only a sale without its own stock record needs it. */
-  private async bundlesToday(
-    db: Prisma.TransactionClient,
+  private bundlesToday(
     lines: Prisma.SalesOrderGetPayload<{
       select: typeof SALE_SELECT;
     }>["lines"],
-  ): Promise<Map<string, readonly VariantQuantity[] | "unresolved">> {
+  ): Map<string, readonly VariantQuantity[] | "unresolved"> {
     if (lines.some((line) => line.posStock.length > 0)) return new Map();
-    const bundleLines = lines.flatMap((line) => {
-      const snapshot = line.variant?.product.unasSnapshot;
-      return snapshot?.isPackageProduct
-        ? [{ id: line.id, components: snapshot.packageComponents }]
-        : [];
-    });
-    if (bundleLines.length === 0) return new Map();
-    const skus = [
-      ...new Set(
-        bundleLines.flatMap((line) =>
-          parseUnasPackageComponents(line.components).map((part) => part.sku),
-        ),
-      ),
-    ];
-    const variants = await db.productVariant.findMany({
-      where: { sku: { in: skus }, isActive: true },
-      select: {
-        id: true,
-        sku: true,
-        unit: true,
-        product: {
-          select: {
-            catalogAuthority: true,
-            stockTracked: true,
-            type: true,
-            unasSnapshot: { select: { isPackageProduct: true } },
-          },
-        },
-      },
-    });
-    const bySku = new Map(
-      variants.map((variant) => [variant.sku, withPackageFacts(variant)]),
-    );
     return new Map(
-      bundleLines.map((line) => {
-        const stock = resolvePackageStock(line.components, bySku);
-        return [
-          line.id,
+      lines.flatMap((line) => {
+        const product = line.variant?.product;
+        if (!product?.isPackage) return [];
+        const stock = resolvePackageStock(product.packageComponents);
+        const moves: readonly VariantQuantity[] | "unresolved" =
           stock.kind === "unresolved"
             ? "unresolved"
             : stock.parts.map((part) => ({
                 variantId: part.variant.id,
                 quantity: part.quantityPerSale,
                 unit: part.variant.unit,
-              })),
-        ];
+              }));
+        return [[line.id, moves] as const];
       }),
     );
   }

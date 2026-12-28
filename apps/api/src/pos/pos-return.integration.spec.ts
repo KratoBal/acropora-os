@@ -46,23 +46,18 @@ describe(
     const nextKey = () => `${prefix}-key-${(keyCounter += 1)}`;
 
     const setBundle = (key: string, parts: [string, number][]) =>
-      prisma.unasProductSnapshot.upsert({
-        where: { productId: productIds[key]! },
-        create: {
-          productId: productIds[key]!,
-          rawPayload: {},
-          vatRate: D(27),
-          isPackageProduct: true,
-          packageComponents: parts.map(([sku, qty]) => ({
-            sku: `${prefix}-${sku}`,
-            qty: String(qty),
-          })),
-        },
-        update: {
-          packageComponents: parts.map(([sku, qty]) => ({
-            sku: `${prefix}-${sku}`,
-            qty: String(qty),
-          })),
+      prisma.product.update({
+        where: { id: productIds[key]! },
+        data: {
+          isPackage: true,
+          packageComponents: {
+            deleteMany: {},
+            create: parts.map(([part, quantity], position) => ({
+              componentVariantId: variantIds[part]!,
+              quantity: D(quantity),
+              position,
+            })),
+          },
         },
       });
 
@@ -201,6 +196,10 @@ describe(
         where: { variantId: { in: ids } },
       });
       await prisma.stockItem.deleteMany({ where: { variantId: { in: ids } } });
+      // the component rows first: a component's variant cannot be deleted while a package names it
+      await prisma.productPackageComponent.deleteMany({
+        where: { packageProductId: { in: Object.values(productIds) } },
+      });
       await prisma.productVariant.deleteMany({ where: { id: { in: ids } } });
       await prisma.product.deleteMany({
         where: { id: { in: Object.values(productIds) } },

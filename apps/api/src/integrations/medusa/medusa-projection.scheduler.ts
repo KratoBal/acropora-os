@@ -261,6 +261,7 @@ export type ProjectionSchedulerDatabase = Pick<
   | "unasProductSnapshot"
   /** Who names a product that has just got its shop link (ffeb7311). */
   | "productRelation"
+  | "productPackageComponent"
   /** A saját akció határa (T4.1-D3, akció 2. szelet): az átvett termék akciója a változaton áll. */
   | "productVariant"
   /** A tények változása (SEO P0 PR 8): a tény-írás a terméket nem érinti. */

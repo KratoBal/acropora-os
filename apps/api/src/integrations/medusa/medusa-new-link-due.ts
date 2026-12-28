@@ -1,6 +1,5 @@
 import type { prisma } from "@acropora/database";
 
-import { packageComponentRows } from "./medusa-package-components.policy.js";
 import { MEDUSA_PRODUCT_REFERENCE } from "./medusa-product-link.repository.js";
 
 /**
@@ -18,9 +17,8 @@ type Database = Pick<
   typeof prisma,
   | "externalReference"
   | "product"
+  | "productPackageComponent"
   | "productRelation"
-  | "productVariant"
-  | "unasProductSnapshot"
 >;
 
 /** An `in` list without an upper bound fails at the bound-parameter limit of Postgres (#2019). */
@@ -63,28 +61,20 @@ export async function productsNamingNewlyLinked(
   ))
     names(row.sourceProductId, linkedAt.get(row.targetProductId));
 
-  // a package names its components by SKU, compared the way the projection does it: trimmed, in any case
-  const packages = await db.unasProductSnapshot.findMany({
-    where: { isPackageProduct: true },
-    select: { productId: true, packageComponents: true },
-  });
-  if (packages.length) {
-    const bySku = new Map<string, Date>();
-    for (const variant of await inSlices(newlyLinked, (ids) =>
-      db.productVariant.findMany({
-        where: { productId: { in: ids } },
-        select: { sku: true, productId: true },
-      }),
-    )) {
-      const sku = variant.sku.trim().toLowerCase();
-      const at = linkedAt.get(variant.productId)!;
-      const known = bySku.get(sku);
-      if (!known || at > known) bySku.set(sku, at);
-    }
-    for (const row of packages)
-      for (const component of packageComponentRows(row.packageComponents))
-        names(row.productId, bySku.get(component.sku.trim().toLowerCase()));
-  }
+  // a package names its components by variant (the stored composition, as the projection reads it)
+  for (const row of await inSlices(newlyLinked, (ids) =>
+    db.productPackageComponent.findMany({
+      where: {
+        packageProduct: { isPackage: true },
+        componentVariant: { productId: { in: ids } },
+      },
+      select: {
+        packageProductId: true,
+        componentVariant: { select: { productId: true } },
+      },
+    }),
+  ))
+    names(row.packageProductId, linkedAt.get(row.componentVariant.productId));
   if (!latest.size) return [];
 
   const sent = (

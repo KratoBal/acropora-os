@@ -164,6 +164,7 @@ function adatbazis(
     homepageContent: { findUnique: async () => null },
     // a bevetelezes (e4352fe7): alapbol nincs; a sajat teszt cserel
     productRelation: { findMany: async () => [] },
+    productPackageComponent: { findMany: async () => [] },
     stockMovementLine: { findMany: async () => [] },
     purchaseInvoice: { findMany: async () => [] },
   } as unknown as ProjectionSchedulerDatabase;
@@ -572,6 +573,7 @@ describe("MedusaProjectionScheduler ures kor naploja", () => {
       brand: { findMany: async () => [] },
       homepageContent: { findUnique: async () => null },
       productRelation: { findMany: async () => [] },
+      productPackageComponent: { findMany: async () => [] },
       stockMovementLine: { findMany: async () => [] },
       purchaseInvoice: { findMany: async () => [] },
     } as unknown as ProjectionSchedulerDatabase;

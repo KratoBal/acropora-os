@@ -71,17 +71,22 @@ describe(
           relationType,
         })),
       });
-      await prisma.unasProductSnapshot.create({
+      const components = await prisma.productVariant.findMany({
+        where: { productId: { in: [ids.named!, ids.other!] } },
+        select: { id: true },
+        orderBy: { sku: "asc" },
+      });
+      await prisma.product.update({
+        where: { id: ids.package! },
         data: {
-          productId: ids.package!,
-          rawPayload: {},
-          isPackageProduct: true,
-          // the shop's spelling: another case and a stray space, as the projection reads it
-          packageComponents: [
-            { sku: `${TAG}-NAMED `.toLowerCase(), qty: "1" },
-            { sku: `${TAG}-other`, qty: "1" },
-            { sku: "no-such-sku", qty: "2" },
-          ],
+          isPackage: true,
+          packageComponents: {
+            create: components.map((variant, position) => ({
+              componentVariantId: variant.id,
+              quantity: 1,
+              position,
+            })),
+          },
         },
       });
     });
@@ -98,6 +103,10 @@ describe(
 
     after(async () => {
       await unlink();
+      // the component rows first: a component's variant cannot be deleted while a package names it
+      await prisma.productPackageComponent.deleteMany({
+        where: { packageProductId: { in: all() } },
+      });
       await prisma.product.deleteMany({ where: { id: { in: all() } } });
       nincsMaradek([
         {
