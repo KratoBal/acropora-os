@@ -109,7 +109,8 @@ describe("FoxpostApiClient", () => {
     assert.deepEqual(parcel, { parcelNumber: "CLFOX000000000000001" });
     assert.equal(fetch.calls.length, 1);
     const { url, init } = fetch.calls[0]!;
-    assert.equal(url, "https://webapi-test.foxpost.hu/api/parcel");
+    // isWeb=false: the only form that is known to answer with a parcel number (6077cda9); the documented default is true
+    assert.equal(url, "https://webapi-test.foxpost.hu/api/parcel?isWeb=false");
     assert.equal(init.method, "POST");
     const headers = init.headers as Record<string, string>;
     assert.equal(

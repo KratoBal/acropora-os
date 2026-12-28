@@ -14,7 +14,7 @@ import {
  * https://webapi-test.foxpost.hu/v3/api-docs, letoltve 2026-10-05).
  *
  * A HASZNALT HIVASOK, a leiras szerint:
- *   POST   /api/parcel            CreateParcelRequest[]  -> CreateResponse (201)
+ *   POST   /api/parcel?isWeb=false CreateParcelRequest[] -> CreateResponse (201)
  *   POST   /api/label/{A6}        ["<barcode>"]          -> application/pdf
  *   GET    /api/tracking/{barcode}                       -> Tracking
  *   DELETE /api/parcel/{barcode}                         -> 200 / 204
@@ -37,6 +37,9 @@ export const FOXPOST_API_URL: Record<Exclude<CarrierMode, "stub">, string> = {
 };
 
 const REQUEST_TIMEOUT_MS = 20_000;
+
+/** The create call in the form that returned a parcel number on the live system (2026-12-17); see `foxpostParcelNumber`. */
+const FOXPOST_CREATE_PATH = "/api/parcel?isWeb=false";
 
 export interface FoxpostApiConfig {
   baseUrl: string;
@@ -121,6 +124,8 @@ export function foxpostAnswerKeys(body: unknown): string {
  * THE PARCEL NUMBER IN THE CREATE ANSWER (card 6077cda9). The documentation describes no key, so two live creations decide:
  * on 2026-10-06 the answer had no usable `barcode`, and on 2026-12-17 the number stood under `clFoxId`, and the DELETE with that
  * number was accepted (204, the parcel was gone). `barcode` stays first, because the read-only endpoints call the number that.
+ * THE 12-17 CALL WAS MADE WITH `isWeb=false`; the first one most likely without it, and the documentation's default is true. What the
+ * flag switches is not described, so the client sends the measured form (`FOXPOST_CREATE_PATH`) and not the default.
  * NOT MEASURED: a label asked with the `clFoxId` value; the first live trial order shows it.
  */
 export function foxpostParcelNumber(
@@ -223,7 +228,7 @@ export class FoxpostApiClient implements CarrierClient {
           }),
     };
 
-    const response = await this.request("/api/parcel", {
+    const response = await this.request(FOXPOST_CREATE_PATH, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify([request]),
