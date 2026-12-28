@@ -97,13 +97,18 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
 
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  // the tab opens on the click itself: one opened after the download would be a blocked popup on a phone, where the plain link worked
   const openStoredPdf = async (invoiceId: string) => {
+    const tab = window.open("", "_blank");
     setPdfBusyId(invoiceId);
     setPdfError(null);
     try {
       const blob = await unasOrdersApi.invoicePdf(token, orderId, invoiceId);
-      window.open(URL.createObjectURL(blob), "_blank");
+      const url = URL.createObjectURL(blob);
+      if (tab) tab.location.href = url;
+      else window.open(url, "_blank");
     } catch (cause) {
+      tab?.close();
       setPdfError(
         cause instanceof Error ? cause.message : "A PDF nem tölthető le.",
       );

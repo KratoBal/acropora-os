@@ -199,7 +199,10 @@ describe("WebshopOrderDetailPage - Számla kártya", () => {
     api.invoicePdf.mockResolvedValueOnce(blob);
     const create = vi.fn(() => "blob:szamla");
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: create }));
-    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const tab = { location: { href: "" }, close: vi.fn() };
+    const open = vi
+      .spyOn(window, "open")
+      .mockReturnValue(tab as unknown as Window);
 
     render(createElement(WebshopOrderDetailPage, { orderId: "order-1" }));
 
@@ -211,9 +214,11 @@ describe("WebshopOrderDetailPage - Számla kártya", () => {
       screen.getAllByRole("link", { name: /Számla megnyitása/ }),
     ).toHaveLength(1);
     fireEvent.click(button);
-    await waitFor(() =>
-      expect(open).toHaveBeenCalledWith("blob:szamla", "_blank"),
-    );
+    // on the click itself, before the download: later it would be a blocked popup
+    expect(open.mock.calls).toEqual([["", "_blank"]]);
+    expect(tab.location.href).toBe("");
+    await waitFor(() => expect(tab.location.href).toBe("blob:szamla"));
+    expect(tab.close).not.toHaveBeenCalled();
     expect(api.invoicePdf).toHaveBeenCalledWith(
       "token-owner",
       "order-1",
@@ -228,7 +233,16 @@ describe("WebshopOrderDetailPage - Számla kártya", () => {
     expect(
       await screen.findByText("A PDF nem található a dokumentumtárban."),
     ).toBeInTheDocument();
-    expect(open).toHaveBeenCalledTimes(1);
+    // no empty tab is left behind
+    expect(tab.close).toHaveBeenCalledTimes(1);
+
+    // the browser gave no tab: the second try is with the finished file
+    open.mockReturnValue(null);
+    api.invoicePdf.mockResolvedValueOnce(blob);
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(open).toHaveBeenLastCalledWith("blob:szamla", "_blank"),
+    );
     open.mockRestore();
     vi.unstubAllGlobals();
   });
