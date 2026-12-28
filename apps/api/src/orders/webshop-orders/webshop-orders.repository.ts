@@ -365,33 +365,6 @@ export class WebshopOrdersRepository {
   }
 
   /** A bizonytalan csomag-foglalás feloldása: ki engedte újra a létrehozást. */
-  /** When the MPL day's close took this parcel, null while its day is open (or its close was never saved). */
-  async mplDayClosedAt(trackingNumber: string): Promise<Date | null> {
-    const row = await prisma.mplDayCloseParcel.findFirst({
-      where: { trackingNumber },
-      select: { dayClose: { select: { closedAt: true } } },
-      orderBy: { dayClose: { closedAt: "desc" } },
-    });
-    return row?.dayClose.closedAt ?? null;
-  }
-
-  /** Who cancelled which parcel at the carrier: the number stays readable after the order gets a new parcel. */
-  async recordParcelCancelled(input: {
-    userId: string;
-    orderId: string;
-    parcelNumber: string;
-  }): Promise<void> {
-    await prisma.auditLog.create({
-      data: {
-        userId: input.userId,
-        action: "webshop-order.parcel-cancelled",
-        entityType: "WebshopOrder",
-        entityId: input.orderId,
-        metadata: { parcelNumber: input.parcelNumber },
-      },
-    });
-  }
-
   async recordParcelReleased(input: {
     userId: string;
     orderId: string;
