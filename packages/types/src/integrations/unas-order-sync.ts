@@ -100,6 +100,8 @@ export interface UnasOrderInvoiceSummary {
   /** Invoice.syncStatus - whether this mirrored row was received/stored cleanly by our own sync, independent of anything UNAS-side. */
   syncStatus: "PENDING" | "RECEIVED" | "ERROR";
   createdAt: string;
+  /** Set only when WE keep the invoice's PDF: then `GET .../orders/:id/invoices/:invoiceId/pdf` gives it, without the external link. */
+  pdfAvailable?: true;
 }
 
 export interface UnasOrderDetail {
