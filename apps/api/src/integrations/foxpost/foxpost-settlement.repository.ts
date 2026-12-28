@@ -489,7 +489,6 @@ export class FoxpostSettlementRepository extends Repository {
   }
 
   /** The order's latest invoice that is not cancelled at Számlázz.hu (b1f3377f); an order without one has nulls. */
-
   async resolveLocal(
     referenceCodes: readonly string[],
   ): Promise<LocalOrderResolution[]> {
