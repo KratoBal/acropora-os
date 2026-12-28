@@ -392,7 +392,9 @@ export function WebshopOrdersListPage() {
   const [dayCloseNote, setDayCloseNote] = useState<string | null>(null);
   const [dayCloseError, setDayCloseError] = useState<string | null>(null);
   // the lists stay here as links: a blocked popup would lose them, and a closed day gives no second one
-  const [dayCloseLists, setDayCloseLists] = useState<string[]>([]);
+  const [dayCloseLists, setDayCloseLists] = useState<
+    { url: string; saved: boolean }[]
+  >([]);
   // the close happened, its saving did not (or not all of it): these links are then the only copy
   const [dayCloseSaveError, setDayCloseSaveError] = useState<string | null>(
     null,
@@ -402,7 +404,6 @@ export function WebshopOrdersListPage() {
     setDayCloseBusy(true);
     setDayCloseError(null);
     setDayCloseNote(null);
-    setDayCloseSaveError(null);
     try {
       const closed = await webshopOrdersApi.closeMplDay(token);
       // every handover list opens as a PDF, to be printed and taken to the post office
@@ -412,8 +413,13 @@ export function WebshopOrdersListPage() {
           new Blob([bytes], { type: "application/pdf" }),
         );
       });
-      setDayCloseLists((earlier) => [...earlier, ...lists]);
-      setDayCloseSaveError(closed.saveError ?? null);
+      const saved = !closed.saveError;
+      setDayCloseLists((earlier) => [
+        ...earlier,
+        ...lists.map((url) => ({ url, saved })),
+      ]);
+      // never cleared by a later press: the unsaved list's only copy is the link that is still on the page
+      if (closed.saveError) setDayCloseSaveError(closed.saveError);
       // an open list of the earlier closes does not hold this one
       setDayClosesOpen(false);
       for (const url of lists) window.open(url, "_blank");
@@ -716,7 +722,7 @@ export function WebshopOrdersListPage() {
       ) : null}
       {dayCloseLists.length > 0 ? (
         <p className="flex flex-wrap items-center gap-x-3 text-sm text-pilot-grey-700">
-          {dayCloseLists.map((url, i) => (
+          {dayCloseLists.map(({ url, saved }, i) => (
             <a
               key={url}
               href={url}
@@ -724,7 +730,7 @@ export function WebshopOrdersListPage() {
               rel="noopener noreferrer"
               className="inline-flex min-h-11 items-center font-medium underline"
             >
-              Feladójegyzék {i + 1} (PDF)
+              {`Feladójegyzék ${i + 1} (PDF)${saved ? "" : ": mentsd el"}`}
             </a>
           ))}
           {dayCloseSaveError ? null : (
@@ -736,7 +742,7 @@ export function WebshopOrdersListPage() {
         <Alert
           variant="danger"
           title="A zárás megtörtént, de a mentése nem sikerült"
-          description={`${dayCloseSaveError} A feladójegyzéket most nyomtasd ki vagy mentsd el: az oldal elhagyása után nem kérhető le újra.`}
+          description={`${dayCloseSaveError} A „mentsd el” jelű feladójegyzéket most nyomtasd ki vagy mentsd el: az oldal elhagyása után nem kérhető le újra.`}
         />
       ) : null}
       {dayCloseError ? (

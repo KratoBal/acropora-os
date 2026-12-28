@@ -808,11 +808,61 @@ describe("the MPL day's close", () => {
     expect(alert).toMatch(/A zárás megtörtént, de a mentése nem sikerült/);
     expect(alert).toMatch(/1 feladójegyzék mentése nem sikerült\..*mentsd el/);
     expect(
-      screen.getByRole("link", { name: "Feladójegyzék 1 (PDF)" }),
+      screen.getByRole("link", { name: "Feladójegyzék 1 (PDF): mentsd el" }),
     ).toBeTruthy();
     expect(screen.queryByText(/Később a Korábbi MPL-zárások/)).toBeNull();
     open.mockRestore();
   });
+
+  it.each([
+    ["refused", new Error("A Posta nem zárta le a napot.")],
+    ["clean", { manifests: [btoa("%PDF-1.4 b")], parcels: [], closedAt: "y" }],
+  ])(
+    "an unsaved list's warning outlives the next close (%s): its link is still the only copy",
+    async (_, second) => {
+      listed();
+      api.closeMplDay.mockResolvedValueOnce({
+        manifests: [btoa("%PDF-1.4 a")],
+        parcels: [{ trackingNumber: "PB1", price: 1250 }],
+        closedAt: "x",
+        saveError: "1 feladójegyzék mentése nem sikerült.",
+      });
+      if (second instanceof Error)
+        api.closeMplDay.mockRejectedValueOnce(second);
+      else api.closeMplDay.mockResolvedValueOnce(second);
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+      let n = 0;
+      Object.defineProperty(URL, "createObjectURL", {
+        value: vi.fn(() => `blob:jegyzek-${(n += 1)}`),
+        configurable: true,
+      });
+      render(createElement(WebshopOrdersListPage));
+      const press = async () => {
+        fireEvent.click(
+          await screen.findByRole("button", { name: "MPL napi zárás" }),
+        );
+        fireEvent.click(
+          within(await screen.findByRole("dialog")).getByRole("button", {
+            name: "Lezárás",
+          }),
+        );
+      };
+      await press();
+      await screen.findByText(/a mentése nem sikerült/);
+      await press();
+      await screen.findByText(
+        second instanceof Error
+          ? "A Posta nem zárta le a napot."
+          : "Feladójegyzék 2 (PDF)",
+      );
+      expect(
+        screen.getByRole("link", { name: "Feladójegyzék 1 (PDF): mentsd el" }),
+      ).toBeTruthy();
+      expect(screen.getByText(/a mentése nem sikerült/)).toBeTruthy();
+      expect(screen.queryByText(/Később a Korábbi MPL-zárások/)).toBeNull();
+      open.mockRestore();
+    },
+  );
 
   it("the earlier closes are read only when asked for", async () => {
     listed();
