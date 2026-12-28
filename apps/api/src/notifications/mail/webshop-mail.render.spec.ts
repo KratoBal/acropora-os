@@ -1969,3 +1969,90 @@ describe("the company of a company purchase in the rendered confirmation", () =>
     assert.ok(!mail.html.includes("<b>&</b>"));
   });
 });
+
+/*
+  A GIFT-CARD ORDER IS NOT A PARCEL (card 125456f5). WHAT TURNS THIS RED: a gift-card confirmation that still says the products
+  are being packed or that a tracking number comes; a goods order whose first paragraph or "what happens next" changed; the
+  parser dropping the flag, or taking anything but `true` for it.
+*/
+describe("the order confirmation of a gift-card order", () => {
+  const sample = WEBSHOP_MAIL_SAMPLE_FACTS["order-placed"];
+  assert.equal(sample.template, "order-placed");
+  const orders = (digital: boolean): WebshopMailFacts => ({
+    ...(sample as Extract<WebshopMailFacts, { template: "order-placed" }>),
+    orders: [
+      {
+        display_id: 50,
+        items: [{ title: "Ajándékkártya", quantity: 1, total: 10000 }],
+        shipping: [],
+        total: 10000,
+        payment: "ONLINE_CARD",
+        pickup: false,
+        ...(digital ? { digital: true } : {}),
+      },
+    ],
+  });
+  const render = (facts: WebshopMailFacts, key: string) => {
+    const mail = renderWebshopMail(template(key), facts);
+    assert.equal(mail.ok, true);
+    return mail.ok ? mail.text : "";
+  };
+
+  for (const [key, locale, parcel, byEmail, next, charge, packing] of [
+    [
+      "WEBSHOP_ORDER_PLACED",
+      "hu",
+      "bekerült a rendszerünkbe és hamarosan elkezdjük a termékek összekészítését.",
+      "bekerült a rendszerünkbe.",
+      "Az ajándékkártyát e-mailben küldjük el: azonnal, vagy a választott időpontban.",
+      "Az ajándékkártya árát a rendelés után azonnal levonjuk a kártyádról.",
+      /összekészít|Összekészítjük|Követési szám|kiszállított/,
+    ],
+    [
+      "WEBSHOP_ORDER_PLACED_EN",
+      "en",
+      "officially in our system, and we will soon start making up your products.",
+      "officially in our system.",
+      "We send the gift card by e-mail: right away, or at the time you chose.",
+      "We charge the price of the gift card to your card right after the order.",
+      /making up your products|getting your order ready|tracking number|made up|we actually ship/,
+    ],
+  ] as const) {
+    it(`${locale}: goods keep today's words; a gift card goes by e-mail, nothing is packed`, () => {
+      const facts = (digital: boolean): WebshopMailFacts => ({
+        ...orders(digital),
+        ...(locale === "en" ? { locale: "en" as const } : {}),
+      });
+      const goods = render(facts(false), key);
+      assert.ok(goods.includes(parcel), goods);
+      assert.match(goods, packing);
+      assert.ok(!goods.includes(next));
+      const card = render(facts(true), key);
+      assert.ok(card.includes(byEmail), card);
+      assert.ok(card.includes(next), card);
+      assert.ok(card.includes(charge), card);
+      assert.doesNotMatch(card, packing);
+    });
+  }
+
+  it("the parser keeps `digital: true` and nothing else under that name", () => {
+    const parsed = (digital: unknown) => {
+      const facts = orders(false) as unknown as {
+        orders: Record<string, unknown>[];
+      };
+      const out = parseWebshopMailFacts("order-placed", {
+        ...facts,
+        orders: [{ ...facts.orders[0], digital }],
+      });
+      assert.equal(out.ok, true);
+      assert.ok(out.ok && out.facts.template === "order-placed");
+      return out.ok && out.facts.template === "order-placed"
+        ? out.facts.orders[0]!
+        : null;
+    };
+    assert.equal(parsed(true)!.digital, true);
+    for (const other of ["true", 1, false, null]) {
+      assert.ok(!("digital" in parsed(other)!));
+    }
+  });
+});

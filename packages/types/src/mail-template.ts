@@ -291,6 +291,11 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
     description: "A fizetendő végösszeg, például 39 400 Ft.",
   },
   {
+    name: "feldolgozas_mondat",
+    description:
+      "Az első bekezdés vége: „és hamarosan elkezdjük a termékek összekészítését”. Ajándékkártya-rendelésnél üres.",
+  },
+  {
     name: "kovetkezo_lepes",
     description:
       "Mi történik most: összekészítjük, vagy a boltban veszed át. A rendelés szállításától függ.",
@@ -833,6 +838,7 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "vegyes_kosar_mondat",
       "osszesen",
       "kovetkezo_lepes",
+      "feldolgozas_mondat",
       "akklimatizacio",
       "rendeles_tetelek",
       "ceg_mondat",
