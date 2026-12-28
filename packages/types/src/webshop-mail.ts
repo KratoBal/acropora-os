@@ -79,6 +79,11 @@ export interface WebshopPlacedOrder extends WebshopMailOrder {
    * no kinds, never a refused mail (`facts_version` stays 1).
    */
   readonly livestock_kinds?: readonly WebshopLivestockKind[];
+  /**
+   * Gift cards only: they go by e-mail, nothing is packed or sent. OPTIONAL and
+   * tolerant, like `livestock_kinds`: without it the mail is what it was.
+   */
+  readonly digital?: boolean;
 }
 
 /**
@@ -893,6 +898,12 @@ export interface WebshopMailText {
   /** Added to `nextShipped` when only SOME of the shipped orders are paid by advance bank transfer. */
   readonly nextShippedTransferNote: string;
   readonly nextPickup: string;
+  /** A gift-card order's "what happens next": it goes by e-mail. */
+  readonly nextDigital: string;
+  /** The card hold of a gift-card order: nothing is made up or shipped, so the usual card sentence would not be true. */
+  readonly digitalHold: (heldTotal: string) => string;
+  /** The tail of the confirmation's first paragraph ("... and we will soon pack your products"); not for gift cards. */
+  readonly processing: string;
   /** The sentence that carries the guest order page's address (`order_view_url`). */
   readonly orderViewLine: (url: string) => string;
   /** Google sign-in's notice, when the old password was removed: where a new one is set. */
@@ -1010,6 +1021,11 @@ const HU_TEXT: WebshopMailText = {
   nextShippedTransferNote:
     "Az előre utalással fizetett rendelést a befizetés beérkezése után állítjuk össze.",
   nextPickup: "Az élő állatos rendelést a boltban veszed át.",
+  nextDigital:
+    "Az ajándékkártyát e-mailben küldjük el. Ha időpontot választottál, akkor érkezik meg.",
+  processing: " és hamarosan elkezdjük a termékek összekészítését",
+  digitalHold: (heldTotal) =>
+    `A kártyádon most zároltuk a rendelés végösszegét: ${heldTotal}. Ez még nem terhelés: az összeget a rendelés teljesítésekor vonjuk le.`,
   orderViewLine: (url) =>
     `A rendelésed állapotát bármikor megnézheted a rendelésszámmal és az e-mail-címeddel: ${url}`,
   googlePasswordLine: (url) =>
@@ -1133,6 +1149,11 @@ const EN_TEXT: WebshopMailText = {
   nextShippedTransferNote:
     "The order paid by bank transfer is made ready once the payment has arrived.",
   nextPickup: "You pick up the live-animal order at the store.",
+  nextDigital:
+    "We send the gift card by e-mail. If you chose a time, it arrives then.",
+  processing: ", and we will soon start making up your products",
+  digitalHold: (heldTotal) =>
+    `We have placed a hold on your card for the order total: ${heldTotal}. This is not a charge yet: we charge it when the order is fulfilled.`,
   orderViewLine: (url) =>
     `You can check your order at any time with your order number and e-mail address: ${url}`,
   googlePasswordLine: (url) =>
@@ -1381,12 +1402,16 @@ function templateContent(
               : o.payment === "ONLINE_CARD" && pending
                 ? // the card holds more than this mail names: the pickup part is in it
                   pendingHoldSentence(pending, t)
-                : paymentSentence(o.payment, t, heldTotal),
+                : o.payment === "ONLINE_CARD" && o.digital
+                  ? t.digitalHold(mailForint(heldTotal))
+                  : paymentSentence(o.payment, t, heldTotal),
       }));
       const items = listBlock(sections, false);
       const total = orders.reduce((sum, o) => sum + o.total, 0);
       // an advance bank transfer is packed only after the money has arrived: "we are getting it ready" would promise it too early
-      const shipped = orders.filter((o) => !o.pickup);
+      // a gift-card order is not packed or sent: it has its own line
+      const digital = orders.some((o) => o.digital);
+      const shipped = orders.filter((o) => !o.pickup && !o.digital);
       const transferShipped = shipped.filter(
         (o) => o.payment === "BANK_TRANSFER",
       );
@@ -1400,6 +1425,7 @@ function templateContent(
                 : t.nextShipped,
             ];
       const next = [
+        ...(digital ? [t.nextDigital] : []),
         ...nextShipped,
         ...(orders.some((o) => o.pickup) ? [t.nextPickup] : []),
       ].join("\n");
@@ -1412,6 +1438,9 @@ function templateContent(
           vegyes_kosar_mondat: mixedLine,
           osszesen: mailForint(total),
           kovetkezo_lepes: next,
+          feldolgozas_mondat: orders.every((o) => o.digital)
+            ? ""
+            : t.processing,
           // a company purchase names its company and tax number; empty (and no paragraph) for a private one
           ceg_mondat: (() => {
             // sanitised here too (like `legal_urls`): the content may be asked for facts that did not come through the parser
@@ -2511,6 +2540,7 @@ function parseTemplateFacts(
         return {
           ...order(x, p),
           pickup: o.pickup,
+          ...(o.digital === true ? { digital: true } : {}),
           // a webshop that sends no list (or something else) leaves the key out, as before
           ...(Array.isArray(o.livestock_kinds)
             ? {

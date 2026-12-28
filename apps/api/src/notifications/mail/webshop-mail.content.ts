@@ -114,7 +114,8 @@ const RAW: Readonly<
     bodyHtml: [
       // Balázs's UNAS order text (2026-12-17, text 5), word for word; its tail (the contract sentence) closes the mail below
       own("koszontes"),
-      "<p>A rendelésed megérkezett. Ez nem tréfa, hisz hivatalosan is bekerült a rendszerünkbe és hamarosan elkezdjük a termékek összekészítését.</p>",
+      // the tail about packing is a variable: a gift-card order is not packed (card 125456f5)
+      `<p>A rendelésed megérkezett. Ez nem tréfa, hisz hivatalosan is bekerült a rendszerünkbe${v("feldolgozas_mondat")}.</p>`,
       "<p>Addig pedig nincs más dolgod, mint hátradőlni és gyönyörködni az akváriumodban.</p>",
       `<p>Köszönjük, hogy nálunk vásároltál! ${v("vegyes_kosar_mondat")}</p>`,
       own("rendeles_tetelek"),
@@ -422,7 +423,7 @@ const RAW_EN: typeof RAW = {
     subject: "Your order confirmation ({{rendeles_szamok}})",
     bodyHtml: [
       own("koszontes"),
-      "<p>Your order has arrived. This is no joke: it is officially in our system, and we will soon start making up your products.</p>",
+      `<p>Your order has arrived. This is no joke: it is officially in our system${v("feldolgozas_mondat")}.</p>`,
       "<p>Until then, all you have to do is sit back and enjoy your aquarium.</p>",
       `<p>Thank you for shopping with us! ${v("vegyes_kosar_mondat")}</p>`,
       own("rendeles_tetelek"),
