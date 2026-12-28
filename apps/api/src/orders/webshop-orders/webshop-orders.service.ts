@@ -397,6 +397,12 @@ export class WebshopOrdersService {
       this.repository.cancelledInvoices([id]),
     ]);
     const cancelled = cancelledInvoices.get(id) ?? null;
+    const parcel = parcelOf(parcels[id]);
+    // only an MPL parcel has a day's close (card 0588e52b): after it the page offers no cancelling
+    const dayClosedAt =
+      parcel?.carrier === "MPL" && parcel.parcelNumber
+        ? await this.repository.mplDayClosedAt(parcel.parcelNumber)
+        : null;
     /*
       A VEVŐ JELZÉSEI (a lista „korábbi sikertelen” és „másik nyitott”
       jelzése) csak a webshop áttekintésében állnak. Vendégnél és első
@@ -464,7 +470,9 @@ export class WebshopOrdersService {
       status,
       facts: factsOf(
         invoices.get(id),
-        parcelOf(parcels[id]),
+        parcel && dayClosedAt
+          ? { ...parcel, dayClosedAt: dayClosedAt.toISOString() }
+          : parcel,
         proforma?.expired ?? false,
         paid,
         externalSettlingNumber(externalInvoice),

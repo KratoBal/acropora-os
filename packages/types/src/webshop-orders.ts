@@ -775,6 +775,8 @@ export interface WebshopOrderParcel {
   createdAt: string;
   /** A szállító nyilvános követő oldala, ha a címe be van állítva (különben `null`). */
   trackingUrl: string | null;
+  /** Csak MPL-nél: a napi zárás, ami a csomagot lezárta; utána a Posta már nem törli. */
+  dayClosedAt?: string;
 }
 
 /** A csomag állapotai a szállítónál, a legutóbbi elöl. */

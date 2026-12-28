@@ -11,6 +11,7 @@ import { VOLUME_TABLES } from "../../documents/document-tables.js";
 import { InMemoryDocumentStore } from "../../service-assets/document-store/in-memory-document-store.js";
 import { MplDayClosesRepository } from "./mpl-day-closes.repository.js";
 import { MplDayClosesService } from "./mpl-day-closes.service.js";
+import { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 
 /**
  * THE SAVED MPL DAY CLOSES ON A REAL DATABASE (card 0588e52b). RED WHEN: the newest close is not first; the price, the person or the number
@@ -87,6 +88,11 @@ describe("the saved MPL day closes", { skip: gate.mode === "skip" }, () => {
       null,
     );
     store.put = put;
+
+    // the order page asks by the parcel's number: closed or still open
+    const orders = new WebshopOrdersRepository();
+    assert.deepEqual(await orders.mplDayClosedAt("A1"), earlier);
+    assert.equal(await orders.mplDayClosedAt("A9"), null);
 
     const first = await service.list(1, 1);
     assert.ok(first.total >= 2);

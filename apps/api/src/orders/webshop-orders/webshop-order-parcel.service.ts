@@ -55,6 +55,9 @@ const statusOf = (
     ? (code as WebshopOrderStatus)
     : null;
 
+const MPL_CLOSED =
+  "Ezt a csomagot az MPL napi zárása már lezárta, nem törölhető. Ha hibás, a Postán kell rendezni.";
+
 /** A táblába írt részlet felső határa: a kliens szerződése szerint csak kulcsnevek, de a hossz ettől független. */
 const AUDIT_DETAIL_LIMIT = 500;
 
@@ -110,6 +113,8 @@ export class WebshopOrderParcelService {
     work: () => Promise<T>,
     /** Ha megvan, a szállító VÁRATLAN válasza táblába is kerül (a napló egy újraindítással elvész). */
     audit?: { orderId: string; operation: string; userId: string | null },
+    /** The sentence where the shared one speaks of making a parcel, and this step is another one. */
+    say: Partial<Record<CarrierErrorCode, string>> = {},
   ): Promise<T> {
     try {
       return await work();
@@ -133,7 +138,10 @@ export class WebshopOrderParcelService {
                 `carrier answer audit failed: ${auditError instanceof Error ? auditError.name : "UNKNOWN"}`,
               ),
             );
-        throw new HttpException(error.userMessage, HTTP_OF[error.code]);
+        throw new HttpException(
+          say[error.code] ?? error.userMessage,
+          HTTP_OF[error.code],
+        );
       }
       throw error;
     }
@@ -290,6 +298,42 @@ export class WebshopOrderParcelService {
   }
 
   /**
+   * AN MPL PARCEL CANCELLED AT THE POSTA (card 0588e52b; acrobot 84897), so that the order can get a new one. Only until the day's close,
+   * the Posta's own rule; what we know to be closed is not even asked. GLS and Foxpost are left out on purpose, a separate decision.
+   */
+  async cancel(
+    orderId: string,
+    user: AuthenticatedUser,
+    now = new Date(),
+  ): Promise<WebshopOrderDetail> {
+    const parcel = (await this.parcels.activeParcelsFor([orderId]))[orderId];
+    if (parcel && parcel.carrier !== "mpl")
+      throw new ConflictException(
+        "Csomagot az OS-ből ma csak MPL-nél lehet törölni, a többit a szállító felületén.",
+      );
+    if (parcel?.parcelNumber) {
+      const closedAt = await this.repository.mplDayClosedAt(
+        parcel.parcelNumber,
+      );
+      if (closedAt) throw new ConflictException(MPL_CLOSED);
+    }
+    await this.carrier(() => this.parcels.cancelParcel(orderId), undefined, {
+      REJECTED:
+        "A Posta nem törölte a csomagot: vagy már lezárták a napját, vagy a Postánál már törölve van. Nézd meg a Posta felületén.",
+      UNEXPECTED_RESPONSE:
+        "A Posta válasza nem értelmezhető, a csomag nála már törölve lehet. Nézd meg a Posta felületén, mielőtt újra próbálod.",
+      TIMEOUT:
+        "A Posta nem válaszolt időben, a csomag nála már törölve lehet. Nézd meg a Posta felületén, mielőtt újra próbálod.",
+    });
+    await this.repository.recordParcelCancelled({
+      userId: user.id,
+      orderId,
+      parcelNumber: parcel!.parcelNumber!,
+    });
+    return this.orders.detail(orderId, now);
+  }
+
+  /**
    * A BIZONYTALAN FOGLALÁS FELOLDÁSA, kifejezett kezelői lépésként, miután a
    * szállító felületén megnézték, hogy nem jött létre csomag. Ki tette, az
    * auditnaplóba kerül.
@@ -316,7 +360,18 @@ export class WebshopOrderParcelService {
     user: AuthenticatedUser,
     now = new Date(),
   ): Promise<WebshopMplDayCloseResult> {
-    const closed = await this.carrier(() => this.parcels.closeMplDay());
+    const closed = await this.carrier(
+      () => this.parcels.closeMplDay(),
+      undefined,
+      {
+        REJECTED:
+          "A Posta nem zárta le a napot. Lehet, hogy nincs nyitott MPL-csomag: nézd meg a Korábbi MPL-zárások között, nem zárta-e le már valaki.",
+        UNEXPECTED_RESPONSE:
+          "A Posta válasza nem értelmezhető, a nap nála már lezárva lehet. Nézd meg a Posta felületén, mielőtt újra próbálod.",
+        TIMEOUT:
+          "A Posta nem válaszolt időben, a nap nála már lezárva lehet. Nézd meg a Posta felületén, mielőtt újra próbálod.",
+      },
+    );
     if (!closed)
       throw new ConflictException(
         "Az MPL napi zárása csak a Posta-kapcsolattal működik (MPL_CARRIER_SOURCE=posta, nem csonk és nem csak olvasó mód).",

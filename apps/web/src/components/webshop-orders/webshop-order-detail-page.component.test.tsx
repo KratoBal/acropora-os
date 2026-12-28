@@ -64,6 +64,7 @@ const api = vi.hoisted(() => ({
   createParcel: vi.fn(),
   parcelLabel: vi.fn(),
   releaseParcel: vi.fn(),
+  cancelParcel: vi.fn(),
   parcelTracking: vi.fn(),
   loyalty: vi.fn(),
   adjustLoyalty: vi.fn(),
@@ -362,6 +363,7 @@ beforeEach(() => {
   api.createParcel.mockReset();
   api.parcelLabel.mockReset();
   api.releaseParcel.mockReset();
+  api.cancelParcel.mockReset();
   billing.pdf.mockReset();
 });
 
@@ -1757,6 +1759,81 @@ describe("WebshopOrderDetailPage", () => {
     expect((await within(card).findByRole("alert")).textContent).toMatch(
       /Érvénytelen átvételi pont/,
     );
+  });
+
+  it("an MPL parcel is cancelled only after the question, and then a new one can be made", async () => {
+    api.detail.mockResolvedValue(
+      withParcel({ carrier: "MPL", parcelNumber: "PNRB250000092" }),
+    );
+    api.cancelParcel.mockResolvedValue(invoiced);
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Szállítás" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Csomag törlése" }),
+    );
+    expect(api.cancelParcel).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toMatch(/PNRB250000092/);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Csomag törlése" }),
+    );
+    expect(
+      await within(card).findByRole("button", { name: "Csomag feladása" }),
+    ).toBeTruthy();
+    expect(within(card).getByRole("status").textContent).toMatch(/töröltük/);
+    expect(api.cancelParcel).toHaveBeenCalledWith("token", "order_38");
+  });
+
+  it("a refused cancel says why, and the parcel stays", async () => {
+    api.detail.mockResolvedValue(
+      withParcel({ carrier: "MPL", parcelNumber: "PNRB250000092" }),
+    );
+    api.cancelParcel.mockRejectedValue(
+      new Error("A Posta nem törölte a csomagot."),
+    );
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Szállítás" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Csomag törlése" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Csomag törlése",
+      }),
+    );
+    expect((await within(card).findByRole("alert")).textContent).toMatch(
+      /nem törölte/,
+    );
+    expect(within(card).queryByText(/töröltük/)).toBeNull();
+    expect(within(card).getByText("PNRB250000092")).toBeTruthy();
+  });
+
+  it("no cancelling after the day's close, and none for GLS", async () => {
+    api.detail.mockResolvedValue(
+      withParcel({
+        carrier: "MPL",
+        parcelNumber: "PNRB250000092",
+        dayClosedAt: "2026-12-28T15:00:00.000Z",
+      }),
+    );
+    const { unmount } = render(
+      createElement(WebshopOrderDetailPage, { id: "order_38" }),
+    );
+    const card = await screen.findByRole("region", { name: "Szállítás" });
+    expect(card.textContent).toMatch(/zárása lezárta.*már nem törölhető/);
+    expect(
+      within(card).queryByRole("button", { name: "Csomag törlése" }),
+    ).toBeNull();
+    unmount();
+    api.detail.mockResolvedValue(withParcel({ carrier: "GLS" }));
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const gls = await screen.findByRole("region", { name: "Szállítás" });
+    expect(
+      within(gls).getByRole("button", { name: "Címke nyomtatása" }),
+    ).toBeTruthy();
+    expect(
+      within(gls).queryByRole("button", { name: "Csomag törlése" }),
+    ).toBeNull();
   });
 
   it("an uncertain parcel offers the release, not a new parcel", async () => {
