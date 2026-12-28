@@ -2056,3 +2056,67 @@ describe("the order confirmation of a gift-card order", () => {
     }
   });
 });
+
+/*
+  THE CONFIRMED STATUS MAIL (card 125456f5). WHAT TURNS THIS RED: a gift-card order told it is being made up; a goods order's
+  sentence changing.
+*/
+describe("the confirmed mail of a gift-card order", () => {
+  const sample = WEBSHOP_MAIL_SAMPLE_FACTS["order-status-confirmed"];
+  const render = (digital: boolean, locale: "hu" | "en") => {
+    assert.equal(sample.template, "order-status-confirmed");
+    const facts = sample as Extract<
+      WebshopMailFacts,
+      { template: "order-status-confirmed" }
+    >;
+    const mail = renderWebshopMail(
+      template(
+        locale === "en"
+          ? "WEBSHOP_ORDER_CONFIRMED_EN"
+          : "WEBSHOP_ORDER_CONFIRMED",
+      ),
+      {
+        ...facts,
+        ...(locale === "en" ? { locale: "en" as const } : {}),
+        order: { ...facts.order, ...(digital ? { digital: true } : {}) },
+      },
+    );
+    assert.equal(mail.ok, true);
+    return mail.ok ? mail.text : "";
+  };
+
+  it("says the card goes by e-mail; goods keep today's words", () => {
+    assert.match(
+      render(false, "hu"),
+      /visszaigazoltuk\. Most összekészítjük\./,
+    );
+    assert.match(
+      render(true, "hu"),
+      /visszaigazoltuk\. Az ajándékkártyát e-mailben küldjük el\./,
+    );
+    assert.match(
+      render(false, "en"),
+      /confirmed your order\. We are getting it ready now\./,
+    );
+    assert.match(
+      render(true, "en"),
+      /confirmed your order\. We send the gift card by e-mail\./,
+    );
+  });
+
+  it("the parser keeps the flag of a status mail", () => {
+    assert.equal(sample.template, "order-status-confirmed");
+    const facts = sample as unknown as { order: Record<string, unknown> };
+    const out = parseWebshopMailFacts("order-status-confirmed", {
+      ...facts,
+      order: { ...facts.order, digital: true },
+    });
+    assert.ok(out.ok && out.facts.template === "order-status-confirmed");
+    assert.equal(
+      out.ok && out.facts.template === "order-status-confirmed"
+        ? out.facts.order.digital
+        : null,
+      true,
+    );
+  });
+});

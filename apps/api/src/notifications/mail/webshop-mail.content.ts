@@ -135,7 +135,9 @@ const RAW: Readonly<
     "RENDELÉS VISSZAIGAZOLVA",
     "Visszaigazoltuk a rendelésedet",
     "Visszaigazoltuk a rendelésedet (#{{rendeles_szam}})",
-    ["A rendelésedet átnéztük és visszaigazoltuk. Most összekészítjük."],
+    [
+      `A rendelésedet átnéztük és visszaigazoltuk. ${v("visszaigazolas_mondat")}`,
+    ],
     false,
   ),
   WEBSHOP_ORDER_OUT_FOR_DELIVERY: status(
@@ -443,7 +445,9 @@ const RAW_EN: typeof RAW = {
     "ORDER CONFIRMED",
     "We have confirmed your order",
     "We have confirmed your order (#{{rendeles_szam}})",
-    ["We have reviewed and confirmed your order. We are getting it ready now."],
+    [
+      `We have reviewed and confirmed your order. ${v("visszaigazolas_mondat")}`,
+    ],
     false,
     EN,
   ),
