@@ -741,6 +741,36 @@ describe("the MPL day's close", () => {
     open.mockRestore();
   });
 
+  it("a close in part is not said to be done, and its handover list still opens", async () => {
+    listed();
+    api.closeMplDay.mockResolvedValue({
+      manifests: [btoa("%PDF-1.4 a")],
+      parcels: [{ trackingNumber: "PB1", price: 1250 }],
+      refused: 2,
+      closedAt: "x",
+    });
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    Object.defineProperty(URL, "createObjectURL", {
+      value: vi.fn(() => "blob:jegyzek"),
+      configurable: true,
+    });
+    render(createElement(WebshopOrdersListPage));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "MPL napi zárás" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Lezárás",
+      }),
+    );
+    expect(
+      await screen.findByText(/csak részben ment át.*a Posta 2 hibát jelzett/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/MPL-zárás kész/)).toBeNull();
+    expect(open).toHaveBeenCalledTimes(1);
+    open.mockRestore();
+  });
+
   it("a refusal shows its reason", async () => {
     listed();
     api.closeMplDay.mockRejectedValue(

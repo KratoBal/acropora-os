@@ -13,6 +13,7 @@ import {
 
 /**
  * MPL STRAIGHT FROM THE MAGYAR POSTA (card 0588e52b; Balázs, 2026-12-12: MPL directly, not through Packli; acrobot 71129, 71135).
+ * A 200 CAN STILL BE A REFUSAL: the create, the cancel and the close answers all carry an `errors` list, and each is read here.
  * The MPL API v2 (MPLAPI_openapi.yaml, OAuth2_openapi.yaml, MPLAPI_tracking_pull_1_openapi.yaml and the technical description V2.3,
  * www.posta.hu/api, read through the quarantine reader on 2026-12-12):
  *   POST   /oauth2/token                          Basic client id and secret, grant_type=client_credentials -> access_token, expires_in
@@ -162,6 +163,8 @@ export interface MplDayClose {
   manifests: Buffer[];
   /** The parcels closed, with the Posta's indicative price (the final price is set at the handover). */
   parcels: { trackingNumber: string; price: number | null }[];
+  /** How many errors the Posta named beside what it did close; the rest of the day is still open. */
+  refused: number;
 }
 
 export class MplApiClient implements CarrierClient {
@@ -292,6 +295,17 @@ export class MplApiClient implements CarrierClient {
       "REJECTED",
       "mpl",
       `${what}: HTTP ${response.status}`,
+    );
+  }
+
+  /** The errors inside a 200 answer as our REJECTED; code and parameter only, as everywhere here. */
+  private refuseIfErrors(errors: unknown[], what: string): void {
+    if (!errors.length) return;
+    this.logger.warn(`mpl ${what} refused: ${errorSummary(errors)}`);
+    throw new CarrierError(
+      "REJECTED",
+      "mpl",
+      `${what}: ${errorSummary(errors)}`,
     );
   }
 
@@ -499,6 +513,12 @@ export class MplApiClient implements CarrierClient {
       },
     );
     if (!response.ok) throw this.failure(response, "cancelParcel");
+    // the parcel would be cancelled only on our side: the answer is JSON or plain text, and an empty one is the plain success
+    const payload: unknown = await response.json().catch(() => null);
+    this.refuseIfErrors(
+      isRecord(payload) && Array.isArray(payload.errors) ? payload.errors : [],
+      "cancelParcel",
+    );
   }
 
   /**
@@ -521,7 +541,9 @@ export class MplApiClient implements CarrierClient {
       );
     const manifests: Buffer[] = [];
     const parcels: MplDayClose["parcels"] = [];
+    const errors: unknown[] = [];
     for (const item of payload.filter(isRecord)) {
+      if (Array.isArray(item.errors)) errors.push(...item.errors);
       if (typeof item.manifest === "string") {
         const pdf = Buffer.from(item.manifest, "base64");
         if (!isPdf(pdf))
@@ -543,6 +565,11 @@ export class MplApiClient implements CarrierClient {
         });
       }
     }
-    return { manifests, parcels };
+    // nothing closed is a refusal; a part closed must still give its handover list, so the errors are counted beside it
+    if (!manifests.length && !parcels.length)
+      this.refuseIfErrors(errors, "closeDay");
+    else if (errors.length)
+      this.logger.warn(`mpl closeDay in part: ${errorSummary(errors)}`);
+    return { manifests, parcels, refused: errors.length };
   }
 }

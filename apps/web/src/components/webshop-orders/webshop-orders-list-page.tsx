@@ -405,7 +405,9 @@ export function WebshopOrdersListPage() {
         );
       }
       setDayCloseNote(
-        `MPL-zárás kész: ${closed.parcels.length} csomag, ${closed.manifests.length} feladójegyzék.`,
+        closed.refused
+          ? `Az MPL-zárás csak részben ment át: ${closed.parcels.length} csomag lezárva, ${closed.manifests.length} feladójegyzék, a Posta ${closed.refused} hibát jelzett. Nézd meg, melyik csomag maradt ki.`
+          : `MPL-zárás kész: ${closed.parcels.length} csomag, ${closed.manifests.length} feladójegyzék.`,
       );
       setDayCloseOpen(false);
     } catch (cause) {
