@@ -591,7 +591,12 @@ describe("BillingDocumentEditor", () => {
         { id: "variant-1", sku: "RS-RM500", name: null, isActive: true },
       ],
     });
-    api.posSale.mockResolvedValue(posSale);
+    // a sale long past: eight days after it is never the day this test runs on
+    api.posSale.mockResolvedValue({ ...posSale, soldOn: "2020-01-10" });
+    const now = new Date();
+    const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000)
+      .toISOString()
+      .slice(0, 10);
     render(<BillingDocumentEditor posSaleId="sale-1" />);
     await screen.findByText(/Adószám: 12345678-2-42/);
     expect(api.posSale.mock.calls[0]?.[1]).toBe("sale-1");
@@ -613,7 +618,7 @@ describe("BillingDocumentEditor", () => {
       sourceId: "sale-1",
       reference: "POS-20261223-1",
       customerId: "cust-1",
-      fulfillmentDate: "2026-12-20",
+      fulfillmentDate: "2020-01-10",
       paymentMethod: "Bankkártya",
       lines: [
         { productId: "product-1", variantId: "variant-1", quantity: "2" },
@@ -621,7 +626,7 @@ describe("BillingDocumentEditor", () => {
       ],
     });
     // paid at the counter: due today, not eight days after the sale
-    expect(created.dueDate).not.toBe("2026-12-28");
+    expect(created.dueDate).toBe(today);
   });
 
   it("WEB-INVOICE-FROM-SALE: a refused or unreadable sale says why, leaves no lines and stays a till sale's draft", async () => {
