@@ -399,6 +399,11 @@ export class FoxpostSettlementService {
       }
     }
 
+    // the shop still calls a cancelled invoice billed: it must not come back by this way
+    const cancelled = await this.repository.cancelledInvoiceNumbers(
+      [...remoteByReference.values()].flatMap((row) => row.invoiceNumber ?? []),
+    );
+
     return sourceLines.map((line) => {
       const local = localByReference.get(line.referenceCode);
       if (local?.invoiceNumber)
@@ -417,7 +422,7 @@ export class FoxpostSettlementService {
       const webshop = byWebshopReference.get(line.referenceCode);
       if (webshop) return this.webshopLine(line, webshop);
       const remote = remoteByReference.get(line.referenceCode);
-      if (remote?.invoiceNumber)
+      if (remote?.invoiceNumber && !cancelled.has(remote.invoiceNumber))
         return this.resolvedLine(line, local, remote.invoiceNumber, "UNAS");
       const orderKnown = Boolean(local) || Boolean(remote?.found);
       return {
