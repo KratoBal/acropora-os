@@ -5,13 +5,16 @@ import type {
   MedusaGiftCardRow,
   MedusaGiftCardTransactionRow,
 } from "../webshop-gift-cards/webshop-gift-cards.client.js";
-import { WebshopGiftCardSaleService } from "./webshop-gift-card-sale.service.js";
+import {
+  GIFT_CARD_READ_LIMIT_MS,
+  WebshopGiftCardSaleService,
+} from "./webshop-gift-card-sale.service.js";
 
 /*
   WAS A SOLD GIFT CARD PAID WITH (card 737b26cf). WHAT TURNS RED: a card paid with reads as unspent, or another order's card stops this
   one; a card taken back (switched off, even with no balance left) or a payment given back in full reads as spent; of two cards only
   the first is named; a card not issued yet and one older than the shop's list read the same; a shop that does not answer, does not
-  name the cards' orders, or whose list does not reach back to the order passes as unspent.
+  name the cards' orders, or whose list does not reach back to the order passes as unspent; a shop that hangs keeps the storno waiting.
 */
 type Card = Partial<MedusaGiftCardRow> & {
   ledger?: Pick<MedusaGiftCardTransactionRow, "kind" | "amount">[];
@@ -188,5 +191,40 @@ describe("the gift card an order sold, before its invoice is cancelled", () => {
     ];
     for (const { result } of await Promise.all(states))
       assert.deepEqual(result, { state: "unreadable" });
+  });
+
+  // a shop that hangs on ANY of the reads, not only on the first: one limit holds for all of them
+  it("a shop that does not finish within the limit is unreadable, and a quick answer leaves no timer behind", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const never = new Promise<never>(() => {});
+    const hangs = (at: "key" | "list" | "get") =>
+      new WebshopGiftCardSaleService(
+        {
+          resolve: async () => (at === "key" ? never : { apiKey: "k" }),
+        } as never,
+        (() => ({
+          list: async () =>
+            at === "list"
+              ? never
+              : { gift_cards: [paid("aaaa", 1)], truncated: false },
+          get: async () => never,
+        })) as never,
+      ).of("order_1");
+    for (const at of ["key", "list", "get"] as const) {
+      let answer: unknown = "waiting";
+      const asked = hangs(at).then((state) => (answer = state));
+      await new Promise(setImmediate);
+      t.mock.timers.tick(GIFT_CARD_READ_LIMIT_MS - 1);
+      await new Promise(setImmediate);
+      assert.equal(answer, "waiting", at);
+      t.mock.timers.tick(1);
+      await asked;
+      assert.deepEqual(answer, { state: "unreadable" }, at);
+    }
+    // under a browser's or a proxy's patience, or the late answer still cancels an invoice nobody is watching
+    assert.ok(GIFT_CARD_READ_LIMIT_MS <= 30_000);
+    const cleared = t.mock.method(globalThis, "clearTimeout");
+    assert.equal((await check([card("aaaa")])).result.state, "unspent");
+    assert.equal(cleared.mock.callCount(), 1);
   });
 });

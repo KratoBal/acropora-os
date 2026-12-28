@@ -47,6 +47,12 @@ export const spentOfLedger = (
 };
 
 /**
+ * HOW LONG THE SHOP MAY TAKE TO ANSWER, ALL THE READS TOGETHER. The gift card client has no limit of its own: a shop that hangs kept
+ * the request waiting past the browser's patience, and a late answer still cancelled the invoice nobody was watching (barracuda 85368).
+ */
+export const GIFT_CARD_READ_LIMIT_MS = 15_000;
+
+/**
  * WAS A GIFT CARD THIS ORDER SOLD ALREADY PAID WITH (card 737b26cf)? Asked before the sale's invoice is cancelled: the shop refuses to
  * cancel such an order, but by then the invoice was gone (measured on the test shop, 2026-12-28). The billing module reads the shop
  * directly, as `WebshopOrderCancellationService` does. `MEDUSA_WEBSHOP_GIFT_CARDS` does not matter here: it closes the OS's gift card
@@ -72,38 +78,51 @@ export class WebshopGiftCardSaleService {
   ) {}
 
   async of(orderId: string): Promise<GiftCardSaleState> {
-    try {
-      const { apiKey } = await this.credentials.resolve();
-      const client = this.giftCardClient(apiKey);
-      const { gift_cards: listed, truncated } = await client.list();
-      // a shop that does not name a card's order cannot answer: its cards would read as never issued
-      if (listed.some((card) => card.order_id === undefined))
-        return { state: "unreadable" };
-
-      const cards: SpentGiftCard[] = [];
-      for (const card of listed) {
-        if (card.order_id !== orderId || card.balance === card.initial_amount)
-          continue;
-        const spent = spentOfLedger((await client.get(card.id)).transactions);
-        if (spent > 0) cards.push({ last4: card.code_last4, spent });
-      }
-      if (cards.length) return { state: "spent", cards };
-      if (!truncated) return { state: "unspent" };
-
-      const order = await this.orderClient(apiKey).order(orderId);
-      if (!order) return { state: "unreadable" };
-      const oldest = Math.min(
-        ...listed.map((card) => Date.parse(card.created_at ?? "")),
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new DOMException("the shop is late", "TimeoutError")),
+        GIFT_CARD_READ_LIMIT_MS,
       );
-      // NaN on either side compares false: an unknown time is not a list that reaches back
-      return oldest <= Date.parse(order.created_at)
-        ? { state: "unspent" }
-        : { state: "unlisted" };
+    });
+    try {
+      return await Promise.race([this.read(orderId), late]);
     } catch (error) {
       this.logger.warn(
         `order ${orderId}: the sold gift card could not be read (${error instanceof Error ? error.name : "error"})`,
       );
       return { state: "unreadable" };
+    } finally {
+      clearTimeout(timer);
     }
+  }
+
+  private async read(orderId: string): Promise<GiftCardSaleState> {
+    const { apiKey } = await this.credentials.resolve();
+    const client = this.giftCardClient(apiKey);
+    const { gift_cards: listed, truncated } = await client.list();
+    // a shop that does not name a card's order cannot answer: its cards would read as never issued
+    if (listed.some((card) => card.order_id === undefined))
+      return { state: "unreadable" };
+
+    const cards: SpentGiftCard[] = [];
+    for (const card of listed) {
+      if (card.order_id !== orderId || card.balance === card.initial_amount)
+        continue;
+      const spent = spentOfLedger((await client.get(card.id)).transactions);
+      if (spent > 0) cards.push({ last4: card.code_last4, spent });
+    }
+    if (cards.length) return { state: "spent", cards };
+    if (!truncated) return { state: "unspent" };
+
+    const order = await this.orderClient(apiKey).order(orderId);
+    if (!order) return { state: "unreadable" };
+    const oldest = Math.min(
+      ...listed.map((card) => Date.parse(card.created_at ?? "")),
+    );
+    // NaN on either side compares false: an unknown time is not a list that reaches back
+    return oldest <= Date.parse(order.created_at)
+      ? { state: "unspent" }
+      : { state: "unlisted" };
   }
 }
