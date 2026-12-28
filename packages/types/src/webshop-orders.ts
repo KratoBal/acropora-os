@@ -493,6 +493,13 @@ export interface WebshopOrderDetail {
   cancelled?: true;
   /** A webshop átmenet-táblájából: ide léptetheti a kezelő most. */
   nextStatuses: { status: WebshopOrderStatus; label: string }[];
+  /**
+   * Egy vegyes kosár szállított rendelése, amelynek a bolti (élő állatos) rendelése még nem jött létre: a „Sikertelenül
+   * lezárt” lépés előtt ezt ki kell mondani. `cardHeld`: a kártyán mind a két rész összege zárolva van; `closeCancels`: a
+   * lezárás lemondja a rendelést a webshopban, tehát a zárolás is feloldódik (kiszállítás alatt álló rendelésnél nem).
+   * Hiányzik, ha nincs ilyen, vagy a webshop még nem küldi.
+   */
+  pickupMissing?: { cardHeld: boolean; closeCancels: boolean };
   customer: {
     name: string | null;
     email: string;
@@ -768,6 +775,8 @@ export interface WebshopOrderParcel {
   createdAt: string;
   /** A szállító nyilvános követő oldala, ha a címe be van állítva (különben `null`). */
   trackingUrl: string | null;
+  /** Csak MPL-nél: a napi zárás, ami a csomagot lezárta; utána a Posta már nem törli. */
+  dayClosedAt?: string;
 }
 
 /** A csomag állapotai a szállítónál, a legutóbbi elöl. */
@@ -790,6 +799,12 @@ export type WebshopShippingNoticeOutcome =
         "mail_off" | "no_email" | "already_sent" | "stub" | "failed" | string;
     };
 
+/** A cancelled parcel (card 0588e52b). `trackingLeft`: the shop could not be told, so the customer still sees the cancelled number. */
+export interface WebshopOrderParcelCancelResult {
+  order: WebshopOrderDetail;
+  trackingLeft?: true;
+}
+
 export interface WebshopOrderParcelResult {
   order: WebshopOrderDetail;
   notice: WebshopShippingNoticeOutcome;
@@ -804,7 +819,32 @@ export interface WebshopMplDayCloseResult {
   manifests: string[];
   /** A lezárt csomagok a Posta tájékoztató árával (a végleges ár a feladáskor dől el). */
   parcels: { trackingNumber: string; price: number | null }[];
+  /** Csak részleges zárásnál: ennyi hibát nevezett meg a Posta a lezártak mellett. */
+  refused?: number;
   closedAt: string;
+  /** A zárás megtörtént, de az OS nem (vagy nem mindent) tudott elmenteni belőle: a lap kiírja, és a jegyzék csak itt van meg. */
+  saveError?: string;
+}
+
+/** Egy korábbi MPL-zárás, ahogy az OS elmentette (card 0588e52b). */
+export interface WebshopMplDayCloseEntry {
+  id: string;
+  closedAt: string;
+  /** Aki lezárta; `null`, ha a fiókja már nincs meg. */
+  closedBy: string | null;
+  parcels: { trackingNumber: string; price: number | null }[];
+  refused: number;
+  /** A letölthető feladójegyzékek, sorrendben. */
+  manifests: { id: string; position: number }[];
+  /** Ennyi feladójegyzéket adott a Posta, de az OS-be nem került be. */
+  manifestsMissing: number;
+}
+
+export interface WebshopMplDayCloseListResponse {
+  items: WebshopMplDayCloseEntry[];
+  total: number;
+  page: number;
+  pageSize: number;
 }
 
 export interface WebshopOrderParcelCreate {
@@ -1105,6 +1145,7 @@ export interface WebshopOrderNotesInput {
 /** `pickup_missing` comes from the webshop; the stock ones from the OS itself (card 24a40d20). */
 export type WebshopOrderAttentionKind =
   | "pickup_missing"
+  | "closed_pickup_live"
   | "invoice_stock_missing"
   | "storno_stock_missing"
   | "invoice_stock_unplaced";
@@ -1125,6 +1166,15 @@ export interface WebshopOrderAttentionItem {
    * döntés. `by` a webshop admin-azonosítója. `null`: a próbálkozás fut.
    */
   retryStopped: { at: string; reason: string; by: string | null } | null;
+  /**
+   * A szállított rendelést lemondták vagy sikertelenül lezárták: bolti rendelés már nem készül, a tétel csak azért áll itt,
+   * mert pénz maradt rajta.
+   */
+  calledOff?: true;
+  /** `closed_pickup_live`: a sikertelenül lezárt szállított rendelés élő bolti átvételes párja. */
+  pickupOrder?: { orderId: string; displayId: number | null };
+  /** `closed_pickup_live`: a bolti rendelést közös kártyával fizették, és róla nem vontak le semmit. */
+  cardUnpaid?: true;
 }
 
 export interface WebshopOrderAttentionResponse {

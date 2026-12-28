@@ -37,6 +37,9 @@ const TABLAZAT = /<table[\s\S]*?<\/table>/gi;
 
 const TERMEKKARTYA = /<div data-product-card="([a-z0-9]+)">([\s\S]*?)<\/div>/g;
 
+/** A link to a path of the shop, as the sanitizer writes it (it lets no `//host` through). */
+const BOLTI_LINK = /<a href="(\/[^"]*)"/g;
+
 function kartyaHtml(
   azonosito: string,
   tartalekNev: string,
@@ -62,6 +65,11 @@ function kartyaHtml(
  * termekkartya a feloldott adatbol (minden mezo escape-elve), a link uj lapon
  * nyilik, hogy az elonezetre kattintas ne vigye el a szerkesztot.
  *
+ * A BOLTI UTVONAL A BOLT CIMEN NYILIK (`shopOrigin`), nem az OS-en, ahol nincs
+ * ilyen lap (kartya 838f5567). Cim nelkul a link nem visz sehova: a szovege
+ * link marad, a `title` mondja meg, hova mutat a webshopban. A tarolt szoveg
+ * nem valtozik.
+ *
  * Az `imageHosts` a mentes hoszt-listaja (`RICH_TEXT_IMAGE_HOSTS`): ha a hivo
  * megadja, az elonezet sem mutat olyan kepet, amit a mentes eldobna.
  */
@@ -69,6 +77,7 @@ export function renderWebContentHtml(
   html: string,
   kartyak: ReadonlyMap<string, PreviewProductCard>,
   imageHosts?: readonly string[],
+  shopOrigin?: string | null,
 ): string {
   return sanitizeRichHtml(html, {
     profile: "full",
@@ -76,6 +85,11 @@ export function renderWebContentHtml(
   })
     .replace(TERMEKKARTYA, (_minta, azonosito: string, nev: string) =>
       kartyaHtml(azonosito, nev, kartyak.get(azonosito), imageHosts),
+    )
+    .replace(BOLTI_LINK, (_minta, ut: string) =>
+      shopOrigin
+        ? `<a href="${escapeHtml(shopOrigin)}${ut}"`
+        : `<a title="A webshopban: ${ut}"`,
     )
     .replace(/<a(?=[\s>])/g, '<a target="_blank" rel="noopener noreferrer"');
 }
@@ -106,6 +120,8 @@ export function WebContentPreview(props: {
   readonly className?: string;
   /** The save's image hosts; given, the preview shows no other image. */
   readonly imageHosts?: readonly string[];
+  /** Where a shop path leads; without it such a link opens nothing. */
+  readonly shopOrigin?: string | null;
 }) {
   const kesz = useMemo(
     () =>
@@ -113,8 +129,9 @@ export function WebContentPreview(props: {
         props.html,
         props.cards ?? new Map(),
         props.imageHosts,
+        props.shopOrigin,
       ),
-    [props.html, props.cards, props.imageHosts],
+    [props.html, props.cards, props.imageHosts, props.shopOrigin],
   );
   const ures =
     !kesz.replace(/<[^>]*>/g, "").trim() &&
@@ -143,13 +160,20 @@ export function ProductPagePreview(props: {
   readonly html: string;
   readonly cards: ReadonlyMap<string, PreviewProductCard>;
   readonly imageHosts: readonly string[];
+  /** Where a shop path leads; without it such a link opens nothing. */
+  readonly shopOrigin?: string | null;
 }) {
   const kesz = useMemo(
     () =>
       splitStorefrontTabs(
-        renderWebContentHtml(props.html, props.cards, props.imageHosts),
+        renderWebContentHtml(
+          props.html,
+          props.cards,
+          props.imageHosts,
+          props.shopOrigin,
+        ),
       ),
-    [props.html, props.cards, props.imageHosts],
+    [props.html, props.cards, props.imageHosts, props.shopOrigin],
   );
   const fulek = [
     ...(kesz.tables ? [{ cimke: "Műszaki adatok", html: kesz.tables }] : []),

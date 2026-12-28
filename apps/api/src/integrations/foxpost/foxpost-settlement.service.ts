@@ -252,6 +252,13 @@ export class FoxpostSettlementService {
     const expectedUpdatedAt = new Date(input.expectedUpdatedAt);
     if (Number.isNaN(expectedUpdatedAt.getTime()))
       throw new BadRequestException("FOXPOST_LINE_VERSION_INVALID");
+    // the page offers the number the line itself carries, so one click would settle it by a cancelled invoice (b1f3377f)
+    if (
+      (await this.repository.cancelledInvoiceNumbers([invoiceNumber])).size > 0
+    )
+      throw new BadRequestException(
+        `A(z) ${invoiceNumber} számla érvénytelenítve van, ezért nem jelölhető kifizetettnek.`,
+      );
     const period = await this.repository.approveLine({
       settlementId,
       lineId,
@@ -399,6 +406,11 @@ export class FoxpostSettlementService {
       }
     }
 
+    // the shop still calls a cancelled invoice billed: it must not come back by this way
+    const cancelled = await this.repository.cancelledInvoiceNumbers(
+      [...remoteByReference.values()].flatMap((row) => row.invoiceNumber ?? []),
+    );
+
     return sourceLines.map((line) => {
       const local = localByReference.get(line.referenceCode);
       if (local?.invoiceNumber)
@@ -417,7 +429,7 @@ export class FoxpostSettlementService {
       const webshop = byWebshopReference.get(line.referenceCode);
       if (webshop) return this.webshopLine(line, webshop);
       const remote = remoteByReference.get(line.referenceCode);
-      if (remote?.invoiceNumber)
+      if (remote?.invoiceNumber && !cancelled.has(remote.invoiceNumber))
         return this.resolvedLine(line, local, remote.invoiceNumber, "UNAS");
       const orderKnown = Boolean(local) || Boolean(remote?.found);
       return {

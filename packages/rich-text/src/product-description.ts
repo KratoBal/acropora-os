@@ -19,6 +19,9 @@
  * leirasa van. Ha a `description` csak a hosszut kapna, azok a lapok URESEN
  * erkeznenek meg -- azert, hogy 105 uresen erkezot megjavitsunk. Tizszer akkora
  * kar, mint a hiba, es rosszabb fajta: ma azok a lapok MUKODNEK.
+ *
+ * TWO CALLERS, ONE RULE (card 33dcdc59): the projection sends the result to the
+ * shop, and the product editor's preview shows it while the texts are edited.
  */
 
 /**

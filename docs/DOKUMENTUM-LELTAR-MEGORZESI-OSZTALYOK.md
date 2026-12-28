@@ -128,6 +128,7 @@ bájtokat hordoz-e, és hol.
 | `IncomingDocumentReading`       | **nincs**: kinyert adat (szállító, szám, összegek)                              | `IncomingSupplierDocument` (`Cascade`)      | **adattá vált**                             | követi a számlát: `PERMANENT` **[N]**            |
 | `PartnerOrderDocument`          | **van**: `content` XOR `storageKey`                                             | `PartnerOrder` (**`Restrict`**)             | rekord                                      | típusfüggő, lásd lent                            |
 | `OperationsLogEntryDocument`    | **van**: `content` XOR `storageKey`, `thumbnail`                                | `OperationsLogEntry` (`Cascade`)            | rekord (a bejegyzés adat, a kép bizonyíték) | `HOST_LIFETIME` **[N]**                          |
+| `MplDayCloseManifest`           | **van**: a PDF a tárolóban, `storageKey` kötelező                               | `MplDayClose` (**`Restrict`**)              | rekord (feladójegyzék), személyes adat      | `PERMANENT` **[N]**                              |
 
 ### Típusfüggő osztályok
 

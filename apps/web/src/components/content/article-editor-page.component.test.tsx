@@ -300,6 +300,31 @@ describe("ArticleEditorPage", () => {
     expect(preview.querySelector('img[src*="cdn.unas.hu"]')).toBeNull();
   });
 
+  /* Both previews, the side one and the one a locked article shows in place of the editor. */
+  it("previews a shop path as a link into the shop the answer names", async () => {
+    api.detail.mockResolvedValue(contentDetail({ state: "AWAITING_APPROVAL" }));
+    api.article.mockResolvedValue(
+      editorData({
+        editable: false,
+        shopOrigin: "https://shop-staging.example.hu",
+        article: {
+          ...stored,
+          bodyHtml: '<p><a href="/hu/termek/x">termék</a></p>',
+        },
+      }),
+    );
+    await loaded();
+    await act(async () => {});
+    expect(
+      screen
+        .getAllByTestId("web-content-preview-body")
+        .map((body) => body.querySelector("a")?.getAttribute("href")),
+    ).toEqual([
+      "https://shop-staging.example.hu/hu/termek/x",
+      "https://shop-staging.example.hu/hu/termek/x",
+    ]);
+  });
+
   it("previews the body through the save's cleaning", async () => {
     api.article.mockResolvedValue(
       editorData({

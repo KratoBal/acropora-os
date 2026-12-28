@@ -16,6 +16,7 @@ const navigation = vi.hoisted(() => ({
 const api = vi.hoisted(() => ({
   getOne: vi.fn(),
   refreshOrder: vi.fn(),
+  invoicePdf: vi.fn(),
 }));
 
 const auth = vi.hoisted(() => ({
@@ -112,6 +113,7 @@ beforeEach(() => {
   navigation.push.mockReset();
   api.getOne.mockReset();
   api.refreshOrder.mockReset();
+  api.invoicePdf.mockReset();
 });
 
 describe("WebshopOrderDetailPage - Számla kártya", () => {
@@ -169,6 +171,131 @@ describe("WebshopOrderDetailPage - Számla kártya", () => {
     expect(
       screen.queryByRole("link", { name: /Számla megnyitása/ }),
     ).not.toBeInTheDocument();
+  });
+
+  // RED WHEN: the invoice's own sentence (another total than the order's) is not shown, or stands at another invoice.
+  it("a számla megjegyzése a saját számlájánál áll", async () => {
+    const invoice = {
+      externalUrl: null,
+      syncStatus: "RECEIVED" as const,
+      createdAt: "2022-03-21T09:00:00.000Z",
+    };
+    api.getOne.mockResolvedValue(
+      baseDetail({
+        invoices: [
+          { ...invoice, id: "invoice-1", invoiceNumber: "ACRW-2022/00076" },
+          {
+            ...invoice,
+            id: "invoice-2",
+            invoiceNumber: "ACRW-2022/00077",
+            note: "A számla 22 840 Ft, a rendelés 21 650 Ft.",
+          },
+        ],
+      }),
+    );
+    render(createElement(WebshopOrderDetailPage, { orderId: "order-1" }));
+    const note = await screen.findByText(/a rendelés 21 650 Ft/);
+    expect(note.closest("li")?.textContent).toContain("ACRW-2022/00077");
+  });
+
+  // RED WHEN: a cancelled invoice looks like a valid one, or a valid one is called cancelled.
+  it("csak az érvénytelenített számlán áll ott, hogy érvénytelen", async () => {
+    const invoice = {
+      externalUrl: "https://www.cmfx.hu/FxPrint/?x",
+      syncStatus: "RECEIVED" as const,
+      createdAt: "2026-07-21T09:00:00.000Z",
+    };
+    api.getOne.mockResolvedValue(
+      baseDetail({
+        unasInvoiceStatus: "BILLABLE",
+        invoices: [
+          { ...invoice, id: "invoice-1", invoiceNumber: "ACRW-2026/00558" },
+          {
+            ...invoice,
+            id: "invoice-2",
+            invoiceNumber: "ACRW-2026/00570",
+            cancelled: true,
+          },
+        ],
+      }),
+    );
+    render(createElement(WebshopOrderDetailPage, { orderId: "order-1" }));
+    const mark = await screen.findByText("Érvénytelenítve");
+    expect(mark.closest("li")?.textContent).toContain("ACRW-2026/00570");
+  });
+
+  // RED WHEN: the page still sends the person to the outside link although we keep the PDF; the button asks for another invoice's
+  // PDF; a failed download stays silent.
+  it("a nálunk tárolt PDF-et nyitja, nem a külső linket, és a hibát kiírja", async () => {
+    const invoice = {
+      externalUrl: "https://www.cmfx.hu/FxPrint/?x",
+      syncStatus: "RECEIVED" as const,
+      createdAt: "2026-07-21T09:00:00.000Z",
+    };
+    api.getOne.mockResolvedValue(
+      baseDetail({
+        unasInvoiceStatus: "BILLED",
+        invoices: [
+          { ...invoice, id: "invoice-1", invoiceNumber: "ACRW-2022/00001" },
+          {
+            ...invoice,
+            id: "invoice-2",
+            invoiceNumber: "ACRW-2022/00002",
+            pdfAvailable: true,
+          },
+        ],
+      }),
+    );
+    const blob = new Blob(["%PDF-"], { type: "application/pdf" });
+    api.invoicePdf.mockResolvedValueOnce(blob);
+    const create = vi.fn(() => "blob:szamla");
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: create }));
+    const tab = { location: { href: "" }, close: vi.fn() };
+    const open = vi
+      .spyOn(window, "open")
+      .mockReturnValue(tab as unknown as Window);
+
+    render(createElement(WebshopOrderDetailPage, { orderId: "order-1" }));
+
+    const button = await screen.findByRole("button", {
+      name: "Számla megnyitása (PDF)",
+    });
+    // the invoice without our PDF keeps its link, the one with it does not show one
+    expect(
+      screen.getAllByRole("link", { name: /Számla megnyitása/ }),
+    ).toHaveLength(1);
+    fireEvent.click(button);
+    // on the click itself, before the download: later it would be a blocked popup
+    expect(open.mock.calls).toEqual([["", "_blank"]]);
+    expect(tab.location.href).toBe("");
+    await waitFor(() => expect(tab.location.href).toBe("blob:szamla"));
+    expect(tab.close).not.toHaveBeenCalled();
+    expect(api.invoicePdf).toHaveBeenCalledWith(
+      "token-owner",
+      "order-1",
+      "invoice-2",
+    );
+    expect(create).toHaveBeenCalledWith(blob);
+
+    api.invoicePdf.mockRejectedValueOnce(
+      new Error("A PDF nem található a dokumentumtárban."),
+    );
+    fireEvent.click(button);
+    expect(
+      await screen.findByText("A PDF nem található a dokumentumtárban."),
+    ).toBeInTheDocument();
+    // no empty tab is left behind
+    expect(tab.close).toHaveBeenCalledTimes(1);
+
+    // the browser gave no tab: the second try is with the finished file
+    open.mockReturnValue(null);
+    api.invoicePdf.mockResolvedValueOnce(blob);
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(open).toHaveBeenLastCalledWith("blob:szamla", "_blank"),
+    );
+    open.mockRestore();
+    vi.unstubAllGlobals();
   });
 
   it("egyértelmű üres állapotot mutat, ha a rendeléshez még nincs UNAS-számla", async () => {

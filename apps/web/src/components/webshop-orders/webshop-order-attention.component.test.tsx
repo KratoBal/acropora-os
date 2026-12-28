@@ -154,6 +154,81 @@ describe("WebshopOrderAttention", () => {
     expect(rows[1]!.getAttribute("data-retry-stopped")).toBeNull();
   });
 
+  // card c550937d
+  it("says that the shipped order of an entry is closed, once, even with a stopped retry", async () => {
+    api.attention.mockResolvedValue({
+      available: true,
+      count: 2,
+      items: [
+        {
+          ...RESPONSE.items[0]!,
+          calledOff: true,
+          retryStopped: { at: "", reason: "", by: null },
+        },
+        RESPONSE.items[1]!,
+      ],
+    });
+    render(<WebshopOrderAttention token="t" />);
+    const rows = await screen.findAllByTestId("figyelem-sor");
+    expect(
+      within(rows[0]!).getByTestId("figyelem-lezarva").textContent,
+    ).toMatch(/le van zárva, bolti rendelés nem\s+készül/);
+    expect(within(rows[0]!).queryByTestId("figyelem-leallitva")).toBeNull();
+    expect(within(rows[1]!).queryByTestId("figyelem-lezarva")).toBeNull();
+  });
+
+  it("a kind this OS does not know yet still says to open the order and look", async () => {
+    api.attention.mockResolvedValue({
+      available: true,
+      count: 1,
+      items: [{ ...RESPONSE.items[0]!, kind: "something_new" }],
+    });
+    render(<WebshopOrderAttention token="t" />);
+    const row = await screen.findByTestId("figyelem-sor");
+    expect(row.textContent).toContain(
+      "a webshop figyelmet kér ehhez a rendeléshez, nyisd meg és nézd át",
+    );
+  });
+
+  // card 04d5ffc8
+  it.each([
+    ["nothing was taken", true],
+    ["the money is in", undefined],
+  ])(
+    "names both orders of a closed shipped order with a live pickup order: %s",
+    async (_name, cardUnpaid) => {
+      api.attention.mockResolvedValue({
+        available: true,
+        count: 1,
+        items: [
+          {
+            ...RESPONSE.items[0]!,
+            kind: "closed_pickup_live",
+            // as the webshop sends it: the pair's row is marked called off too
+            calledOff: true,
+            pickupOrder: { orderId: "order_p", displayId: 61 },
+            ...(cardUnpaid ? { cardUnpaid } : {}),
+          },
+        ],
+      });
+      render(<WebshopOrderAttention token="t" />);
+      const row = await screen.findByTestId("figyelem-sor");
+      expect(row.textContent).toContain("sikertelenül lezárult");
+      const pair = within(row).getByTestId("figyelem-bolti-parja");
+      expect(
+        within(pair).getByRole("link", { name: "#61" }).getAttribute("href"),
+      ).toBe("/webshop/rendelesek/order_p");
+      expect(pair.textContent?.includes("a pénztárnál kell fizetni")).toBe(
+        !!cardUnpaid,
+      );
+      expect(pair.textContent?.includes("kérdezd meg a vevőt")).toBe(
+        !cardUnpaid,
+      );
+      // no "no pickup order will be made" beside a live one
+      expect(within(row).queryByTestId("figyelem-lezarva")).toBeNull();
+    },
+  );
+
   it("a stopped order with no readable date or no reason still says it was stopped", async () => {
     api.attention.mockResolvedValue({
       available: true,

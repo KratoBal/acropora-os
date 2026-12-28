@@ -66,9 +66,9 @@ function reportStatus(status: GlsCodReportStatus) {
 
 /** Why a line waits for a person, in the words the person needs. */
 const LINE_ERRORS: Record<GlsCodLineError, string> = {
-  INVOICE_NOT_FOUND: "Nincs ilyen kimenő számla",
+  INVOICE_NOT_FOUND: "Nincs ilyen érvényes kimenő számla",
   ORDER_NOT_FOUND: "A rendelés nincs a rendszerben",
-  ORDER_NOT_INVOICED: "A rendelésnek még nincs számlája",
+  ORDER_NOT_INVOICED: "A rendelésnek nincs érvényes számlája",
   PREFIX_MISSING: "Előtag nélküli számlaszám",
   REFERENCE_UNKNOWN: "Ismeretlen hivatkozás",
   WEBSHOP_ORDER_AMBIGUOUS: "A csomagszámhoz több webshop-rendelés tartozik",

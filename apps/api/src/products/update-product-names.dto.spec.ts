@@ -76,3 +76,18 @@ describe("az UpdateProductNamesDto", () => {
       assert.equal(bad({ nemetNev: wrong }), true);
   });
 });
+
+/*
+  THE LENGTH OF THE TWO DESCRIPTIONS (card 33dcdc59). What turns this red: the
+  old limit of 5000 back on either field (nine live texts are longer, the
+  longest is 7114), no limit at all, or clearing a text (null) refused.
+*/
+describe("the two descriptions of UpdateProductDto", () => {
+  for (const field of ["description", "descriptionLong"])
+    it(`${field}: takes a real long text and null, not one without a limit`, () => {
+      assert.equal(invalid({ [field]: "x".repeat(7114) }), false);
+      assert.equal(invalid({ [field]: null }), false);
+      assert.equal(invalid({ [field]: "x".repeat(20_001) }), true);
+      assert.equal(invalid({ [field]: 7 }), true);
+    });
+});

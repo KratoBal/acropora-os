@@ -16,10 +16,10 @@ import { ProductDescriptionEditor } from "@/components/products/product-descript
 import { productApi } from "@/lib/api/products";
 
 /**
- * A termék négy üzleti mezőjének szerkesztője: név, leírás, kategória és
- * vásárolhatóság.
+ * A termék üzleti mezőinek szerkesztője: név, rövid és hosszú leírás,
+ * kategória, márka és vásárolhatóság.
  *
- * A három egy űrlapon van, és ez döntés volt: a tulajdonjoguk EGYSZERRE került
+ * Ezek egy űrlapon vannak, és ez döntés volt: a tulajdonjoguk EGYSZERRE került
  * át a webshoptól, tehát ugyanaz a szabály vonatkozik rájuk. Külön szerkesztők
  * azt sugallnák, hogy külön kérdések, és a következő mezőnél megint el kellene
  * dönteni, hova tartozik.
@@ -49,9 +49,14 @@ export function ProductBasicsEditor({
     A LEIRAS CSAK AKKOR MEGY A MENTESBE, HA A SZERKESZTOBEN VALTOZOTT. A
     szerkeszto a betoltott HTML-t a teljes profilra normalizalja (a UNAS-bol
     atvett `style`, `div` es tarsai eltunnek), es a szerver is igy tisztit; egy
-    csak a nevet modosito mentes ezert nem nyulhat a leirashoz.
+    csak a nevet modosito mentes ezert nem nyulhat a leirashoz. A rovid es a
+    hosszu szoveg kulon jelzi: az egyik javitasa a masikat sem irhatja at.
   */
   const [descriptionEdited, setDescriptionEdited] = useState(false);
+  const [descriptionLong, setDescriptionLong] = useState(
+    product.descriptionLong ?? "",
+  );
+  const [descriptionLongEdited, setDescriptionLongEdited] = useState(false);
   const [primaryCategoryId, setPrimaryCategoryId] = useState(
     product.primaryCategory?.id ?? "",
   );
@@ -93,20 +98,35 @@ export function ProductBasicsEditor({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
+    let saved = false;
     setBusy(true);
     setError(null);
     setNotice(null);
+    /*
+      THE MARKS COME OFF BEFORE THE REQUEST, NOT AFTER THE ANSWER (barracuda, #3750): the two editors stay open while
+      the save runs, and what is typed then marks itself again, so the next save sends it. A failed save puts back the
+      marks of what it had sent.
+    */
+    setDescriptionEdited(false);
+    setDescriptionLongEdited(false);
     try {
       await productApi.update(token, product.id, {
         name,
         ...(descriptionEdited
           ? { description: leirasUres(description) ? null : description }
           : {}),
+        ...(descriptionLongEdited
+          ? {
+              descriptionLong: leirasUres(descriptionLong)
+                ? null
+                : descriptionLong,
+            }
+          : {}),
         primaryCategoryId: primaryCategoryId || null,
         ...(brandId !== currentBrandId ? { brandId: brandId || null } : {}),
         webshopSellable,
       });
-      setDescriptionEdited(false);
+      saved = true;
 
       /**
        * A mentés után VISSZAOLVASSUK a terméket, és azt tesszük ki a
@@ -114,11 +134,27 @@ export function ProductBasicsEditor({
        * abból a tranzakcióból származik, ami írt. Amit itt látunk, az az, amit
        * a szerver bárki másnak is kiadna.
        */
-      onSaved(await productApi.detail(token, product.id));
+      const fresh = await productApi.detail(token, product.id);
+      /*
+        THE EDITORS TOO: a picture the save dropped would otherwise stay in the
+        editor after "Mentve". What was typed while the save ran is kept.
+      */
+      setDescription((now) =>
+        now === description ? (fresh.description ?? "") : now,
+      );
+      setDescriptionLong((now) =>
+        now === descriptionLong ? (fresh.descriptionLong ?? "") : now,
+      );
+      onSaved(fresh);
       setNotice(
-        "A név, a leírás, a kategória és a vásárolhatóság a szerverről visszaolvasva látszik.",
+        "A név, a két leírás, a kategória és a vásárolhatóság a szerverről visszaolvasva látszik.",
       );
     } catch (cause) {
+      // after a stored save only the reading back failed: nothing is left to send
+      if (!saved) {
+        if (descriptionEdited) setDescriptionEdited(true);
+        if (descriptionLongEdited) setDescriptionLongEdited(true);
+      }
       setError(
         cause instanceof Error ? cause.message : "A mentés nem sikerült.",
       );
@@ -136,7 +172,7 @@ export function ProductBasicsEditor({
       <PilotCardHeader title="Alapadatok szerkesztése" />
       <div className="p-5">
         <p className="text-xs text-dusk-500">
-          A név, a leírás és a kategória az Acropora OS tulajdona ezen a
+          A név, a két leírás és a kategória az Acropora OS tulajdona ezen a
           terméken.
         </p>
 
@@ -175,26 +211,29 @@ export function ProductBasicsEditor({
           tehát az eredeti szöveget SEMMI nem hozza vissza. Egy UNAS-gazdájú
           terméknél a következő szinkron helyrerakná; itt nincs ilyen háló.
         */}
-          {/*
-          NEM `PilotFormField`: annak `<label>`-je egy urlapmezot keres, a
-          szerkeszto pedig `contenteditable`. A szerkeszto akadalymentes neve
-          a sajat `aria-label`-je ("Leírás"), a felirat itt csak szoveg.
-        */}
-          <div className="space-y-1.5">
-            <p className="block text-sm font-semibold text-dusk-900">Leírás</p>
+          <div className="space-y-3">
             <p className="text-xs text-dusk-500">
+              A webshop termékoldalán a két leírás egymás után látszik, elöl a
+              rövid; a táblázatok a Műszaki adatok fülre kerülnek. Ha az egyik
+              szöveg teljes egészében benne van a másikban, csak a bővebb
+              látszik. Az előnézet a kettőt együtt mutatja; ami módosításkor
+              eltűnne, az ott sem látszik.{" "}
               {product.origin === "LOCAL"
                 ? "A törölt szöveget és formázást nem lehet visszahozni: ez a termék csak az OS-ben él, nincs szinkron, ami visszaírná."
-                : "A törölt szöveget és formázást a szinkron nem hozza vissza: ezt a terméket már mi gondozzuk."}{" "}
-              Az előnézet azt mutatja, ami a mentés után tárolódik.
+                : "A törölt szöveget és formázást a szinkron nem hozza vissza: ezt a terméket már mi gondozzuk."}
             </p>
             <ProductDescriptionEditor
               token={token}
               product={product}
-              value={description}
-              onChange={(html) => {
+              short={description}
+              long={descriptionLong}
+              onShortChange={(html) => {
                 setDescription(html);
                 setDescriptionEdited(true);
+              }}
+              onLongChange={(html) => {
+                setDescriptionLong(html);
+                setDescriptionLongEdited(true);
               }}
             />
           </div>

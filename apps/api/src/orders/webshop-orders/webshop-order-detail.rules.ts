@@ -795,6 +795,14 @@ export function toDetail(input: {
         isStale(code, status?.changed_at ?? null, now, input.staleHours),
     },
     ...(cancelled ? { cancelled: true as const } : {}),
+    ...(!cancelled && status?.pickup_missing
+      ? {
+          pickupMissing: {
+            cardHeld: status.pickup_missing.card_held,
+            closeCancels: status.pickup_missing.close_cancels,
+          },
+        }
+      : {}),
     nextStatuses: cancelled
       ? []
       : offeredNextStatuses(

@@ -19,6 +19,7 @@ import type {
 } from "@acropora/types";
 
 import { listOrderBy } from "../../common/list-sort.js";
+import { cancelledOutside } from "../../billing/cancelled-outside.js";
 import type { FoxpostSettlementListQueryDto } from "./dto/foxpost-settlement-list-query.dto.js";
 import { SETTLEMENT_SORT } from "./foxpost-settlement-sort.js";
 import type { BuiltFoxpostMonthlyReport } from "./foxpost-monthly-report.xlsx.js";
@@ -455,7 +456,7 @@ export class FoxpostSettlementRepository extends Repository {
   /**
    * Outgoing invoices by their number, from the local mirror. A Foxpost
    * reference is sometimes the invoice number itself (measured on production
-   * 2026-09-29: 2 of the 4 unresolved lines).
+   * 2026-09-29: 2 of the 4 unresolved lines). One cancelled at Számlázz.hu is not found here (b1f3377f).
    */
   async outboundInvoicesByNumber(
     numbers: readonly string[],
@@ -470,13 +471,24 @@ export class FoxpostSettlementRepository extends Repository {
       },
       select: { id: true, invoiceNumber: true, salesOrderId: true },
     });
-    return invoices.map((invoice) => ({
-      id: invoice.id,
-      invoiceNumber: invoice.invoiceNumber!,
-      salesOrderId: invoice.salesOrderId,
-    }));
+    const cancelled = await cancelledOutside(
+      invoices.map((invoice) => invoice.invoiceNumber!),
+    );
+    return invoices
+      .filter((invoice) => !cancelled.has(invoice.invoiceNumber!))
+      .map((invoice) => ({
+        id: invoice.id,
+        invoiceNumber: invoice.invoiceNumber!,
+        salesOrderId: invoice.salesOrderId,
+      }));
   }
 
+  /** The numbers among these that Számlázz.hu has as cancelled: UNAS itself keeps giving them as billed. */
+  cancelledInvoiceNumbers(numbers: readonly string[]): Promise<Set<string>> {
+    return cancelledOutside(numbers);
+  }
+
+  /** The order's latest invoice that is not cancelled at Számlázz.hu (b1f3377f); an order without one has nulls. */
   async resolveLocal(
     referenceCodes: readonly string[],
   ): Promise<LocalOrderResolution[]> {
@@ -500,17 +512,25 @@ export class FoxpostSettlementRepository extends Repository {
         },
       },
     });
+    const cancelled = await cancelledOutside(
+      orders.flatMap((order) =>
+        order.invoices.flatMap((invoice) => invoice.invoiceNumber ?? []),
+      ),
+    );
     const orderById = new Map(orders.map((order) => [order.id, order]));
     return references.flatMap((reference) => {
       if (!reference.externalKey) return [];
       const order = orderById.get(reference.entityId);
       if (!order) return [];
+      const live = order.invoices.find(
+        (invoice) => !cancelled.has(invoice.invoiceNumber ?? ""),
+      );
       return [
         {
           referenceCode: reference.externalKey,
           salesOrderId: order.id,
-          invoiceId: order.invoices[0]?.id ?? null,
-          invoiceNumber: order.invoices[0]?.invoiceNumber ?? null,
+          invoiceId: live?.id ?? null,
+          invoiceNumber: live?.invoiceNumber ?? null,
         },
       ];
     });

@@ -431,7 +431,7 @@ export function FoxpostSettlementsPage() {
               onApprove={() => void approveLine(line)}
               hint={
                 line.referenceInvoiceMissing
-                  ? "Ilyen kimenő számla nálunk nincs: ellenőrizd a számlaszámot jóváhagyás előtt."
+                  ? "Nincs ilyen érvényes kimenő számla: ellenőrizd a számlaszámot jóváhagyás előtt."
                   : undefined
               }
             />

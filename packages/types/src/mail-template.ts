@@ -284,11 +284,31 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
   {
     name: "vegyes_kosar_mondat",
     description:
-      "Vegyes kosárnál a mondat arról, hogy az élő állat miatt két rendelés lett. Egyébként üres.",
+      "Vegyes kosárnál a mondat arról, hogy az élő állat miatt két rendelés lett. Ide kerül az is, hogy a bolti átvételes rész még készül, illetve a később küldött levélben, hogy elkészült, ezért ne töröld ki a sablonból. Más rendelésnél üres.",
   },
   {
     name: "osszesen",
     description: "A fizetendő végösszeg, például 39 400 Ft.",
+  },
+  {
+    name: "feldolgozas_mondat",
+    description:
+      "Az első bekezdés vége: „és hamarosan elkezdjük a termékek összekészítését”. Ajándékkártya-rendelésnél üres.",
+  },
+  {
+    name: "varakozas_mondat",
+    description:
+      "A „nincs más dolgod, mint hátradőlni” mondat. Ajándékkártya-rendelésnél az „Addig pedig” nélkül.",
+  },
+  {
+    name: "fizetes_utan_mondat",
+    description:
+      "A sikeres fizetés utáni mondatok: úton a csomag; ajándékkártyánál és bolti átvételnél az, hogy e-mailben értesítünk.",
+  },
+  {
+    name: "visszaigazolas_mondat",
+    description:
+      "A visszaigazolás utáni mondat: „Most összekészítjük.”, ajándékkártya-rendelésnél az, hogy e-mailben küldjük.",
   },
   {
     name: "kovetkezo_lepes",
@@ -319,7 +339,7 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
   {
     name: "szallito",
     description:
-      "A szállító: FOXPOST – Packeta Group, GLS csomagpont vagy GLS házhozszállítás.",
+      "A szállító: Foxpost átvételi pont, GLS csomagpont vagy GLS házhozszállítás.",
   },
   { name: "tracking_szam", description: "A csomag követési száma." },
   {
@@ -540,7 +560,7 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
   {
     name: "visszajaro_osszegek",
     description:
-      "Blokk: mi jár vissza a vevőnek, fizetési módonként az összeggel, és hogy már visszament-e (ajándékkártya, bankkártya, zárolás, átutalás). A webshop méri, ugyanaz áll a rendelés lapján is. Ha a rendelésre nem érkezett pénz, nem jelenik meg.",
+      "Blokk: mi jár vissza a vevőnek, fizetési módonként az összeggel, és hogy már visszament-e (ajándékkártya, bankkártya, zárolás, átutalás). A webshop méri, ugyanaz áll a rendelés lapján is. Ha a rendelésre nem érkezett pénz, nem jelenik meg, kivéve ha az el nem készült bolti átvételes rész is elmarad: azt pénz nélkül is kimondja.",
     kind: "block",
   },
   {
@@ -833,6 +853,8 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "vegyes_kosar_mondat",
       "osszesen",
       "kovetkezo_lepes",
+      "feldolgozas_mondat",
+      "varakozas_mondat",
       "akklimatizacio",
       "rendeles_tetelek",
       "ceg_mondat",
@@ -852,6 +874,7 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "osszesen",
       "fizetendo_doboz",
       "rendeles_tetelek",
+      "visszaigazolas_mondat",
     ],
   },
   {
@@ -997,6 +1020,7 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "rendeles_datum",
       "rendeles_megtekintes_mondat",
       "fizetett_osszeg",
+      "fizetes_utan_mondat",
     ],
   },
   {

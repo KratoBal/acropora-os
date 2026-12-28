@@ -2815,6 +2815,36 @@ describe("UnasOrderSyncRepository.apply - read-only UNAS invoice mirror", () => 
     assert.equal(db.invoices.length, 0);
   });
 
+  // the live shop leaves some issued invoices at BILLABLE for good (measured 2026-12-28, 33d62d78): the number AND the link prove them
+  it("mirrors an issued invoice left at BILLABLE, but not a number without a link", async () => {
+    for (const [invoiceUrl, rows] of [
+      ["https://www.cmfx.hu/FxPrint/?x", 1],
+      [null, 0],
+    ] as const) {
+      const db = runningDb();
+      db.runs.push({
+        id: "run-1",
+        status: "RUNNING",
+        activeKey: "UNAS_ORDERS",
+      });
+      await repositoryWith(db).apply(
+        "run-1",
+        [
+          baseOrder({
+            invoiceStatus: "BILLABLE",
+            invoiceNumber: "ACRW-2026/00558",
+            invoiceUrl,
+          }),
+        ],
+        null,
+        new Date(),
+      );
+      assert.equal(db.invoices.length, rows);
+      // the order still says what UNAS says
+      assert.equal(db.orders[0]?.unasInvoiceStatus, "BILLABLE");
+    }
+  });
+
   it("does not fabricate an Invoice row when BILLED but the invoice number or buyer name is missing", async () => {
     const db = runningDb();
     db.runs.push({ id: "run-1", status: "RUNNING", activeKey: "UNAS_ORDERS" });

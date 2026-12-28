@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 /*
-  THE THREE COMPILED CLI ENTRIES (task b7b-teszt-anonimizalas: the API image runs them with plain `node`, no tsx and no pnpm). WHAT TURNS
+  THE FOUR COMPILED CLI ENTRIES (task b7b-teszt-anonimizalas: the API image runs them with plain `node`, no tsx and no pnpm). WHAT TURNS
   THIS RED: an entry that no longer starts as compiled JavaScript (a TypeScript-only construct, a wrong relative import), or one that
   stops refusing a run with nothing configured. They run with an EMPTY environment, so nothing here reaches a database.
 */
@@ -25,6 +25,15 @@ describe("the compiled stage CLI entries", () => {
     assert.match(
       result.stderr,
       /missing environment variable\(s\): DATABASE_URL/,
+    );
+  });
+
+  it("restore refuses an empty environment, naming the variables (exit 2)", () => {
+    const result = run("restore.js");
+    assert.equal(result.status, 2);
+    assert.match(
+      result.stderr,
+      /missing environment variable\(s\): DATABASE_URL, STAGE_RESTORE_FROM_DATABASE/,
     );
   });
 

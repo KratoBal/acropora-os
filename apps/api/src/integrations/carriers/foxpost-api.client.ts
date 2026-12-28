@@ -14,7 +14,7 @@ import {
  * https://webapi-test.foxpost.hu/v3/api-docs, letoltve 2026-10-05).
  *
  * A HASZNALT HIVASOK, a leiras szerint:
- *   POST   /api/parcel            CreateParcelRequest[]  -> CreateResponse (201)
+ *   POST   /api/parcel?isWeb=false CreateParcelRequest[] -> CreateResponse (201)
  *   POST   /api/label/{A6}        ["<barcode>"]          -> application/pdf
  *   GET    /api/tracking/{barcode}                       -> Tracking
  *   DELETE /api/parcel/{barcode}                         -> 200 / 204
@@ -25,9 +25,9 @@ import {
  * - A `barcode` mezonevet acrobot merte elesen, OLVASO hivassal egy mar
  *   letezo csomagra (2026-10-05, 26358): GET /api/label/info/{barcode} es
  *   GET /api/tracking/{barcode} valasza. A LETREHOZAS valaszaban a csomag
- *   elemei (`Package`) a leirasban ures objektumkent allnak; ott a `barcode`
- *   kulcsot KOVETKEZTETESKENT keressuk. Ha nincs, hangos hiba
- *   (UNEXPECTED_RESPONSE), es a naplo csak a kulcsneveket kapja meg.
+ *   elemei (`Package`) a leirasban ures objektumkent allnak; a szam kulcsat
+ *   ket eles proba adta (`foxpostParcelNumber`). Ha egyik kulcson sincs szam,
+ *   hangos hiba (UNEXPECTED_RESPONSE), es a naplo csak a kulcsneveket kapja meg.
  * - A tracking valasz kulcsait (clFox, traces[{statusDate, shortName,
  *   longName, status}], ...) ugyanaz a meres adta.
  */
@@ -37,6 +37,9 @@ export const FOXPOST_API_URL: Record<Exclude<CarrierMode, "stub">, string> = {
 };
 
 const REQUEST_TIMEOUT_MS = 20_000;
+
+/** The create call in the form that returned a parcel number on the live system (2026-12-17); see `foxpostParcelNumber`. */
+const FOXPOST_CREATE_PATH = "/api/parcel?isWeb=false";
 
 export interface FoxpostApiConfig {
   baseUrl: string;
@@ -115,6 +118,22 @@ export function foxpostAnswerKeys(body: unknown): string {
             .map(([key, value]) => `${key}=${empty(value) ? "empty" : "set"}`)
             .join(", ") || "(none)";
   return `answer keys: ${answer}; parcel keys: ${parcel}`;
+}
+
+/**
+ * THE PARCEL NUMBER IN THE CREATE ANSWER (card 6077cda9). The documentation describes no key, so two live creations decide:
+ * on 2026-10-06 the answer had no usable `barcode`, and on 2026-12-17 the number stood under `clFoxId`, and the DELETE with that
+ * number was accepted (204, the parcel was gone). `barcode` stays first, because the read-only endpoints call the number that.
+ * THE 12-17 CALL WAS MADE WITH `isWeb=false`; the first one most likely without it, and the documentation's default is true. What the
+ * flag switches is not described, so the client sends the measured form (`FOXPOST_CREATE_PATH`) and not the default.
+ * NOT MEASURED: a label asked with the `clFoxId` value; the first live trial order shows it.
+ */
+export function foxpostParcelNumber(
+  parcel: Record<string, unknown> | undefined,
+): string | null {
+  for (const value of [parcel?.barcode, parcel?.clFoxId])
+    if (typeof value === "string" && value.trim()) return value.trim();
+  return null;
 }
 
 export class FoxpostApiClient implements CarrierClient {
@@ -209,7 +228,7 @@ export class FoxpostApiClient implements CarrierClient {
           }),
     };
 
-    const response = await this.request("/api/parcel", {
+    const response = await this.request(FOXPOST_CREATE_PATH, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify([request]),
@@ -232,11 +251,11 @@ export class FoxpostApiClient implements CarrierClient {
         `createParcel invalid: ${errors.map((e) => `${e.field}: ${e.message}`).join("; ")}`,
       );
     }
-    const barcode = parcel?.barcode;
-    if (typeof barcode !== "string" || !barcode.trim()) {
+    const parcelNumber = foxpostParcelNumber(parcel);
+    if (!parcelNumber) {
       /*
-        A HIBA MAGA HORDOZZA A VALASZ KULCSNEVEIT (kartya 6077cda9): az eles
-        valaszban nem volt `barcode`, es a kulcs nevet csak a valasz mondhatja
+        A HIBA MAGA HORDOZZA A VALASZ KULCSNEVEIT (kartya 6077cda9): ha a szam
+        egyik ismert kulcson sincs, a kulcs nevet csak a valasz mondhatja
         meg -- a leiras a csomag-elemet uresen adja. Kulcsnev megy, ertek
         (szemelyes adat, csomagszam) nem; a hivo a reszletet naplozza.
       */
@@ -250,7 +269,7 @@ export class FoxpostApiClient implements CarrierClient {
         `no barcode in the create answer; ${keys}`,
       );
     }
-    return { parcelNumber: barcode.trim() };
+    return { parcelNumber };
   }
 
   async labelPdf({ parcelNumber }: ParcelRef): Promise<Buffer> {

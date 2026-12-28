@@ -92,6 +92,35 @@ describe("GLS settlement integration", { skip: gate.mode === "skip" }, () => {
           currency: "HUF",
         },
       });
+    // its sum is the line's too, but Számlázz.hu has it as cancelled (b1f3377f)
+    await prisma.invoice.create({
+      data: {
+        direction: "OUTBOUND",
+        source: "MANUAL",
+        invoiceNumber: `${INVOICE_PREFIX}-2026-6`,
+        partnerName: "Kitalalt Vevo",
+        grossAmount: 500,
+        currency: "HUF",
+      },
+    });
+    await prisma.externalBillingDocument.create({
+      data: {
+        externalId: `${INVOICE_PREFIX}-6`,
+        feedMessageId: `${INVOICE_PREFIX}-6`,
+        feedReceivedAt: new Date("2026-08-15T10:00:00Z"),
+        kindCode: "SZ",
+        cancelled: true,
+        documentNumber: `${INVOICE_PREFIX}-2026-6`,
+        electronic: true,
+        issueDate: new Date("2026-08-15T00:00:00Z"),
+        currency: "HUF",
+        customerName: "Kitalalt Vevo",
+        netAmount: 394,
+        vatAmount: 106,
+        grossAmount: 500,
+        lines: [],
+      },
+    });
     // a sztornózott számla (az összege a soré, 500 Ft) és a sztornó bizonylata: egyik sem jelölhető kifizetettnek (barracuda, 2026-12-01)
     const cancelled = await prisma.invoice.create({
       data: {
@@ -157,6 +186,9 @@ describe("GLS settlement integration", { skip: gate.mode === "skip" }, () => {
     await prisma.glsCodReport.deleteMany({
       where: { id: { in: [...new Set(reports.map((r) => r.reportId))] } },
     });
+    await prisma.externalBillingDocument.deleteMany({
+      where: { externalId: { startsWith: `${INVOICE_PREFIX}-` } },
+    });
     await prisma.invoice.deleteMany({
       where: { invoiceNumber: { startsWith: `${INVOICE_PREFIX}-` } },
     });
@@ -221,6 +253,8 @@ describe("GLS settlement integration", { skip: gate.mode === "skip" }, () => {
       // a sztornózott számla összege a soré, mégsem jelölhető; a sztornó bizonylata sem
       [`${INVOICE_PREFIX}-2026-4`, /GLSIT-2026-4 számla sztornózott/],
       [`${INVOICE_PREFIX}-2026-5`, /GLSIT-2026-5 számla sztornózott/],
+      // cancelled at Számlázz.hu, with no storno of ours beside it (b1f3377f)
+      [`${INVOICE_PREFIX}-2026-6`, /GLSIT-2026-6 számla sztornózott/],
     ] as const)
       await assert.rejects(
         service.approveLine(

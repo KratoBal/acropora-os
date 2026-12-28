@@ -264,6 +264,7 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
   const [item, setItem] = useState<ContentDetail | null>(null);
   const [editable, setEditable] = useState(false);
   const [imageHosts, setImageHosts] = useState<string[]>([]);
+  const [shopOrigin, setShopOrigin] = useState<string | null>(null);
   const [taxonOptions, setTaxonOptions] = useState<ArticleTaxonOption[]>([]);
   const [article, setArticle] = useState<ArticleDetail | null>(null);
   const [form, setForm] = useState<FormState | null>(null);
@@ -300,6 +301,7 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
         setItem(detail);
         setEditable(data.editable);
         setImageHosts(data.imageHosts);
+        setShopOrigin(data.shopOrigin ?? null);
         setTaxonOptions(data.taxonOptions);
         setArticle(data.article);
         setForm(formFrom(data.article, detail.title, detail.channel));
@@ -570,6 +572,7 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
                 html={form.bodyHtml}
                 cards={kartyak}
                 imageHosts={imageHosts}
+                shopOrigin={shopOrigin}
                 emptyText="A cikk szövege még üres."
                 className="rounded-lg border border-pilot-grey-200 p-3"
               />
@@ -1026,6 +1029,7 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
             html={form.bodyHtml}
             cards={kartyak}
             imageHosts={imageHosts}
+            shopOrigin={shopOrigin}
             emptyText="A cikk szövege még üres."
           />
         </section>
