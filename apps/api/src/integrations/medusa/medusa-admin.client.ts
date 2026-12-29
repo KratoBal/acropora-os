@@ -2265,12 +2265,19 @@ export interface MedusaTransferRefundState {
   } | null;
 }
 
+/** How much of an error body goes into the error's message, which is what gets logged and stored. */
+const LOGGED_BODY_MAX = 500;
+
 export class MedusaAdminHttpError extends Error {
   constructor(
     readonly status: number,
+    /*
+      THE WHOLE BODY. The operator's sentence is read out of its JSON; cut at 500 characters the JSON did not parse, and the page
+      said only „HTTP 400” in place of the shop's advice (t-20261229-bolti-hibavalasz-vagas). Only the message below is cut.
+    */
     readonly body: string,
   ) {
-    super(`MEDUSA_ADMIN_HTTP_${status}: ${body}`);
+    super(`MEDUSA_ADMIN_HTTP_${status}: ${body.slice(0, LOGGED_BODY_MAX)}`);
     this.name = "MedusaAdminHttpError";
   }
 }
@@ -2392,7 +2399,7 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
       // A törzs hasznos: a Medusa a hibát magyarázza (például hiányzó opció).
       // A fejléceket NEM naplózzuk, mert azok viszik a kulcsot.
       const body = await response.text();
-      throw new MedusaAdminHttpError(response.status, body.slice(0, 500));
+      throw new MedusaAdminHttpError(response.status, body);
     }
     return (await response.json()) as T;
   }
@@ -2412,7 +2419,7 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     });
     if (!response.ok) {
       const body = await response.text();
-      throw new MedusaAdminHttpError(response.status, body.slice(0, 500));
+      throw new MedusaAdminHttpError(response.status, body);
     }
     return { status: response.status, body: (await response.json()) as T };
   }
@@ -3912,7 +3919,7 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
 
     if (!response.ok) {
       const body = await response.text();
-      throw new MedusaAdminHttpError(response.status, body.slice(0, 500));
+      throw new MedusaAdminHttpError(response.status, body);
     }
 
     const payload = (await response.json()) as {
