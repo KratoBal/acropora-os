@@ -42,6 +42,7 @@ import {
 } from "./medusa-variant-barcode.js";
 import type {
   VariantBarcodeSyncReport,
+  DefaultVariantTitleReport,
   VariantOmnibusSyncReport,
 } from "./medusa-product-projection.service.js";
 import type { LowestPriceDatabase } from "../../products/price-history/lowest-price.reader.js";
@@ -458,6 +459,15 @@ export function describeKepMasolas(
  * A VÁLTOZATOK VONALKÓD-ÍRÁSA (SEO P0 PR 4), csak ha volt mit mondani: írt, nem
  * talált, vagy elbukott. A „mind egyezett” csend: minden futásban ott állna.
  */
+/** The default variant's name, only when it was rewritten or could not be. */
+export function describeDefaultVariantTitle(
+  r: DefaultVariantTitleReport,
+): string {
+  return r.written
+    ? "      változatnév: a termék nevéhez igazítva\n"
+    : `      változatnév: HIBA: ${r.error}\n`;
+}
+
 export function describeVariantBarcodes(r: VariantBarcodeSyncReport): string {
   const reszek = [
     r.written.length ? `${r.written.length} írva` : "",
@@ -2006,6 +2016,9 @@ export async function runProjectionCli(
             "\n"
           : "") +
         describeCimValtozas(outcome.cim) +
+        (outcome.action !== "created" && outcome.variantTitle
+          ? describeDefaultVariantTitle(outcome.variantTitle)
+          : "") +
         (outcome.action !== "created" && outcome.barcodes
           ? describeVariantBarcodes(outcome.barcodes)
           : "") +
