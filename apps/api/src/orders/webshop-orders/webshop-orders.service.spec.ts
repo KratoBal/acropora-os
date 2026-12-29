@@ -140,6 +140,8 @@ function service(
     stuck?: { template: string; resource_id: string }[] | Error;
     /** A shop before card 5f3248f4: it refuses the questions it does not know. */
     older?: boolean;
+    /** What happens in the shop after the n-th page (from 1) was given out. */
+    after?: (page: number, orders: MedusaOrderOverviewRow[]) => void;
     /** What it gives as handed over; by default the ones among `orders`. An error: that read fails. */
     handedOver?: { id: string; status: string }[] | Error;
   } = {},
@@ -148,11 +150,13 @@ function service(
   const askedHandedOver: number[] = [];
   const canceled = (row: MedusaOrderOverviewRow) => row.status === "canceled";
   // commerce `order-current-ids.ts` and `order-handed-over.ts`
-  const current = orders.filter(
-    (row) =>
-      (!canceled(row) && !`${row.business_status.code}`.startsWith("closed")) ||
-      row.transfer_refund === "due",
-  );
+  const current = () =>
+    orders.filter(
+      (row) =>
+        (!canceled(row) &&
+          !`${row.business_status.code}`.startsWith("closed")) ||
+        row.transfer_refund === "due",
+    );
   const handedOver =
     options.handedOver ??
     orders.flatMap((row) =>
@@ -195,14 +199,16 @@ function service(
             (id) => orders.find((row) => row.id === id) ?? [],
           )
         : page.view
-          ? current
+          ? current()
           : orders;
-      return {
+      const answer = {
         orders: found.slice(page.offset, page.offset + page.limit),
         count: found.length,
         offset: page.offset,
         limit: page.limit,
       };
+      options.after?.(asked.length, orders);
+      return answer;
     },
   } as unknown as MedusaAdminClient;
   const credentials = {
@@ -251,6 +257,51 @@ describe("WebshopOrdersService.list", () => {
     const result = await orders.list({ view: "all" }, NOW);
     assert.equal(asked.length, OVERVIEW_MAX_PAGES);
     assert.equal(result.truncated, true);
+  });
+
+  /*
+    A LISTA OLVASÁS KÖZBEN MOZDUL (barracuda 85961). MI PIROSÍT: ha két lap között valaki lezár egy rendelést az első lapról, és a 101. egyik
+    lapon sincs rajta; ha egy közben érkező rendelés miatt egy sor kétszer szerepel; ha egy mozgó lista végtelen olvasást indít.
+  */
+  describe("an order leaves or comes while the pages are read", () => {
+    const open = () => Array.from({ length: 150 }, (_, n) => order(n + 1));
+    const read = async (
+      after: (page: number, all: MedusaOrderOverviewRow[]) => void,
+    ) => {
+      const { orders, asked } = service(open(), { after });
+      const result = await orders.list({ pageSize: 200 }, NOW);
+      const numbers = result.items
+        .map((item) => item.displayId)
+        .sort((a, b) => a - b);
+      return { result, numbers, offsets: asked.map((page) => page.offset) };
+    };
+
+    it("one is closed on the first page: the 101st is still there", async () => {
+      const { result, numbers, offsets } = await read((page, all) => {
+        if (page === 1) all[4] = order(5, "closed");
+      });
+      assert.deepEqual(offsets, [0, 100, 0, 100]);
+      assert.equal(result.total, 149);
+      assert.ok(numbers.includes(101));
+      assert.ok(!numbers.includes(5));
+    });
+
+    it("a new one comes: no row is there twice, and the new one is in", async () => {
+      const { result, numbers } = await read((page, all) => {
+        if (page === 1) all.unshift(order(999));
+      });
+      assert.equal(new Set(numbers).size, numbers.length);
+      assert.deepEqual([result.total, numbers.at(-1)], [151, 999]);
+    });
+
+    it("a list that never rests is read twice, not for ever, each row once", async () => {
+      let next = 1000;
+      const { numbers, offsets } = await read((_, all) => {
+        all.unshift(order(next++));
+      });
+      assert.deepEqual(offsets, [0, 100, 0, 100]);
+      assert.equal(new Set(numbers).size, numbers.length);
+    });
   });
 
   it("the counters follow the view, not the other filters; the page is the asked slice", async () => {

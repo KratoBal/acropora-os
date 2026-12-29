@@ -325,18 +325,9 @@ export class WebshopOrdersService {
     truncated: boolean;
   }> {
     const client = await this.client();
-    const rows: MedusaOrderOverviewRow[] = [];
     try {
-      for (let index = 0; index < OVERVIEW_MAX_PAGES; index++) {
-        const page = await client.orderOverview({
-          limit: OVERVIEW_PAGE_SIZE,
-          offset: index * OVERVIEW_PAGE_SIZE,
-          ...(view && { view }),
-        });
-        rows.push(...page.orders);
-        if (rows.length >= page.count || page.orders.length === 0)
-          return { rows, truncated: false };
-      }
+      const first = await this.readRound(client, view);
+      return first.moved ? await this.readRound(client, view) : first;
     } catch (error) {
       if (view && error instanceof MedusaAdminHttpError && error.status === 400)
         return this.readAll();
@@ -346,7 +337,44 @@ export class WebshopOrdersService {
         );
       throw error;
     }
-    return { rows, truncated: true };
+  }
+
+  /**
+   * One round of the pages. `moved`: the list changed while it was read. The open view gets SHORTER when an order is closed, so everything
+   * after it slides one place forward and the first row of the next page is never seen; a new order pushes one back, seen twice
+   * (barracuda 85961). Such a round is read once more, and a row counts once.
+   */
+  private async readRound(
+    client: MedusaAdminClient,
+    view?: "current",
+  ): Promise<{
+    rows: MedusaOrderOverviewRow[];
+    truncated: boolean;
+    moved: boolean;
+  }> {
+    const rows = new Map<string, MedusaOrderOverviewRow>();
+    const counts = new Set<number>();
+    let seen = 0;
+    let truncated = true;
+    for (let index = 0; index < OVERVIEW_MAX_PAGES; index++) {
+      const page = await client.orderOverview({
+        limit: OVERVIEW_PAGE_SIZE,
+        offset: index * OVERVIEW_PAGE_SIZE,
+        ...(view && { view }),
+      });
+      for (const row of page.orders) rows.set(row.id, row);
+      counts.add(page.count);
+      seen += page.orders.length;
+      if (seen >= page.count || page.orders.length === 0) {
+        truncated = false;
+        break;
+      }
+    }
+    return {
+      rows: [...rows.values()],
+      truncated,
+      moved: counts.size > 1 || rows.size < seen,
+    };
   }
 
   /**
