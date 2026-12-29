@@ -9,18 +9,30 @@ import { WebshopOrdersService } from "./webshop-orders.service.js";
 
 /*
   A CANCELLED PARCEL'S NUMBER OFF THE CUSTOMER'S ORDER PAGE (card 0588e52b, acrobot 85135), with the real client, on the wire. RED WHEN:
-  one of the three keys stays; the rest of the order's metadata is sent along; another parcel's number is taken off; a refusal is silent.
+  the shop's own route is not asked (it alone writes a called-off order, card 16852913), or its refusal goes round by the order update; and with
+  a shop that has no such route: one of the three keys stays; the rest of the order's metadata is sent along; another parcel's number is
+  taken off; a refusal, or an order the shop does not know, is silent.
 */
-function shop(metadata: Record<string, unknown> | null, status = 200) {
+const ROUTE = "/admin/order-shipping-notice/order_38/clear";
+function shop(
+  /** "unknown": the shop has no such order. */
+  metadata: Record<string, unknown> | null | "unknown",
+  status = 200,
+  /** The answer of the shop's own route; 404: a shop without it. */
+  route = 404,
+) {
   const writes: { path: string; body: unknown }[] = [];
   const fetchImpl = (async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") {
-      writes.push({
-        path: new URL(String(url)).pathname,
-        body: JSON.parse(String(init.body)),
-      });
+      const { pathname: path } = new URL(String(url));
+      if (path === ROUTE && route === 404)
+        return new Response("Cannot POST", { status: 404 });
+      writes.push({ path, body: JSON.parse(String(init.body)) });
+      if (path === ROUTE)
+        return Response.json({ cleared: true }, { status: route });
       return new Response("{}", { status });
     }
+    if (metadata === "unknown") return new Response("{}", { status: 404 });
     return Response.json({ order: { id: "order_38", metadata } });
   }) as unknown as typeof fetch;
   const service = new WebshopOrdersService(
@@ -46,7 +58,26 @@ describe("WebshopOrdersService.forgetParcelNumber", () => {
     note: "a vevő megjegyzése",
   };
 
-  it("empties the shop's three keys, and sends nothing else", async () => {
+  it("asks the shop's own route with the number, and writes the order no other way", async () => {
+    const { writes, service } = shop(stored, 200, 200);
+    await service.forgetParcelNumber("order_38", "PNRB250000148");
+    assert.deepEqual(writes, [
+      { path: ROUTE, body: { tracking_number: "PNRB250000148" } },
+    ]);
+  });
+
+  it("a refusal of the shop's own route is an error, not a second try by the order update", async () => {
+    const { writes, service } = shop(stored, 200, 503);
+    await assert.rejects(
+      service.forgetParcelNumber("order_38", "PNRB250000148"),
+    );
+    assert.deepEqual(
+      writes.map((w) => w.path),
+      [ROUTE],
+    );
+  });
+
+  it("without the route: empties the shop's three keys, and sends nothing else", async () => {
     const { writes, service } = shop(stored);
     await service.forgetParcelNumber("order_38", "PNRB250000148");
     assert.deepEqual(writes, [
@@ -73,6 +104,14 @@ describe("WebshopOrdersService.forgetParcelNumber", () => {
       await service.forgetParcelNumber("order_38", "PNRB250000148");
       assert.deepEqual(writes, []);
     }
+  });
+
+  it("an order the shop does not know is an error, not a number taken off", async () => {
+    const { writes, service } = shop("unknown");
+    await assert.rejects(
+      service.forgetParcelNumber("order_38", "PNRB250000148"),
+    );
+    assert.deepEqual(writes, []);
   });
 
   it("a refusal of the shop is an error", async () => {

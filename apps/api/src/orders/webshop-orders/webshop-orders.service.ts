@@ -611,11 +611,18 @@ export class WebshopOrdersService {
     return client.sendShippingNotice(id, notice);
   }
 
-  /** A cancelled parcel's number off the customer's order page (acrobot 85135), whichever carrier's; another parcel's number stays. */
+  /**
+   * A cancelled parcel's number off the customer's order page (acrobot 85135), whichever carrier's; another parcel's number stays.
+   * The shop's own route does it on a called-off order too (card 16852913). A shop without the route: the order update, which
+   * the shop refuses on a called-off order. An order the shop does not know is an error.
+   */
   async forgetParcelNumber(id: string, parcelNumber: string): Promise<void> {
     const client = await this.client();
+    if (await client.clearShippingTracking(id, parcelNumber)) return;
     const order = await client.order(id);
-    if (order?.metadata?.[ORDER_TRACKING_NUMBER] === parcelNumber)
+    // the route's 404 may mean this too: nothing was taken off, so it is not a success (barracuda 85372)
+    if (!order) throw new Error(`the shop has no order ${id}`);
+    if (order.metadata?.[ORDER_TRACKING_NUMBER] === parcelNumber)
       await client.clearOrderTracking(id);
   }
 
