@@ -702,6 +702,15 @@ export interface WebshopOrderDetail {
     creditLines: number;
     at: string | null;
     /**
+     * LE VAN MONDVA A WEBSHOPBAN (kártya de520d71): lemondott rendelésre a webshop nem térít vissza, tehát a teendő más. A Medusa
+     * rendelés státuszából; „Sikertelenül lezárt” mellett is állhat (a `cancelled` jelző ott sosem). Hiányzik: nem tudjuk.
+     */
+    shopCancelled?: boolean;
+    /** A visszatérítés elindult, de a bank visszaküldte a pénzt (a jel `failed_refunds` listája nem üres; commerce 909d3764). */
+    refundReturned?: true;
+    /** Ugyanezt a bukást már jeleztük, amikor a rendelés még élt (a jel `noted_before` mezője): lehet, hogy azóta rendezték. */
+    notedBefore?: true;
+    /**
      * RENDEZVE (kártya abf3f8f4): a visszatérítést valaki a Stripe irányítópultján elvégezte, és a „Visszatérítve” gombbal rögzítette
      * (a webshop nem látja a Stripe-ban indított visszatérítést). A jelzés helyén ilyenkor ki és mikor áll; a lezárás nyoma megmarad.
      * `null` vagy hiányzó: még nincs rendezve.

@@ -1043,6 +1043,39 @@ describe("the manual refund notice", () => {
     });
   });
 
+  /*
+    LEMONDOTT-E A RENDELÉS A WEBSHOPBAN (kártya de520d71). MI PIROSÍT: a sikertelenül lezárt ÉS lemondott rendelés jelzése a webshop
+    adminjába küldene (a `cancelled` jelző ott sosem áll, a `shopCancelled` igen); ismeretlen státusz „nincs lemondva”-ként megy.
+  */
+  it("says whether the shop canceled the order, also under closed_unsuccessfully, and says nothing when it cannot tell", () => {
+    const of = (orderStatus: string | undefined) =>
+      toDetail({
+        order: order({ metadata: mark(), status: orderStatus } as never),
+        status: status("closed_unsuccessfully"),
+        facts: NO_FACTS,
+        customerOrderCount: 1,
+        relatedDisplayId: null,
+        now: NOW,
+      });
+    assert.equal(of("canceled").manualRefund?.shopCancelled, true);
+    assert.equal(of("canceled").cancelled, undefined);
+    assert.equal(of("pending").manualRefund?.shopCancelled, false);
+    assert.equal("shopCancelled" in of(undefined).manualRefund!, false);
+  });
+
+  it("carries the bank's returned refund and the earlier notice from the mark, only when they are there", () => {
+    const both = manualRefundOf(
+      mark({ failed_refunds: ["ref_1"], noted_before: true }),
+    );
+    assert.equal(both?.refundReturned, true);
+    assert.equal(both?.notedBefore, true);
+    const neither = manualRefundOf(
+      mark({ failed_refunds: [], noted_before: "true" }),
+    )!;
+    assert.equal("refundReturned" in neither, false);
+    assert.equal("notedBefore" in neither, false);
+  });
+
   it("is null without a trace, with a zero or a broken amount: nothing to refund by hand", () => {
     assert.equal(manualRefundOf(null), null);
     assert.equal(manualRefundOf(undefined), null);
