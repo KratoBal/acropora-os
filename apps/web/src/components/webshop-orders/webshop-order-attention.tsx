@@ -152,16 +152,21 @@ export function WebshopOrderAttention({ token }: { token: string }) {
                   : ". A lezárás után jött létre: kérdezd meg a vevőt, kéri-e még."}
               </span>
             ) : null}
-            {/* the same to-do as the order page says on a called-off order (de520d71) */}
+            {/*
+              The same to-do as the order page says on a called-off order (de520d71). A bank transfer is not seen by the shop, and a live order
+              has no "Visszatérítve" button yet (a8daad20), so the row stands after it too: whoever reads it next has to look first (barracuda 85577).
+            */}
             {item.cardRefund ? (
               <span data-testid="figyelem-visszakuldott">
                 . Összeg: {formatMoney(item.cardRefund.amount, "HUF")}, a
-                Stripe-ban: {item.cardRefund.stripeRefundId}.{" "}
+                Stripe-ban: {item.cardRefund.stripeRefundId}. Előbb nézd meg a
+                rendelés belső megjegyzését, nem küldte-e már vissza valaki.{" "}
                 {item.cardRefund.shared
-                  ? "Térítsd vissza átutalással (két rendelés közös fizetése: a Stripe-ban indított visszatérítésből a webshop nem tudja, melyik rendelésé a pénz)."
-                  : "Térítsd vissza a Stripe irányítópultján vagy átutalással."}{" "}
-                A webshop adminjából ne térítsd vissza újra: ott ez a pénz már
-                visszatérítettként áll.
+                  ? "Ha nem, térítsd vissza átutalással (két rendelés közös fizetése: a Stripe-ban indított visszatérítésből a webshop nem tudja, melyik rendelésé a pénz)."
+                  : "Ha nem, térítsd vissza a Stripe irányítópultján vagy átutalással."}{" "}
+                Ha átutaltad, írd be a belső megjegyzésbe: ez a sor utána is itt
+                marad, legfeljebb 30 napig. A webshop adminjából ne térítsd
+                vissza újra: ott ez a pénz már visszatérítettként áll.
               </span>
             ) : null}
             {/* the webshop marks the live pair called off too: the sentence is true only where the pickup order is missing */}
