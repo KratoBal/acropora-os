@@ -75,6 +75,7 @@ const NO_AUDIT = {
   },
   stockOnHandBySku: async () => stockNow.map,
 } as unknown as WebshopOrdersRepository;
+type OverviewQuestion = { limit: number; offset: number; orderId?: string };
 const NO_PARCELS = {
   activeParcelsFor: async () => ({}),
 } as unknown as WebshopParcelService;
@@ -533,6 +534,8 @@ describe("WebshopOrdersService.detail", () => {
       notCanceled?: boolean;
       /** Put on the order's metadata beside the fixture's own. */
       metadata?: Record<string, unknown>;
+      /** The customer has other orders: what the shop's order list answers. */
+      overview?: (page: OverviewQuestion) => Promise<unknown>;
     } = {},
   ) {
     const counted: string[] = [];
@@ -600,7 +603,11 @@ describe("WebshopOrdersService.detail", () => {
       orderPayment: async () => null,
       countCustomerOrders: async (customerId: string) => {
         counted.push(customerId);
-        return 1;
+        return options.overview ? 3 : 1;
+      },
+      orderOverview: async (page: OverviewQuestion) => {
+        if (!options.overview) throw new Error("the overview is not needed");
+        return options.overview(page);
       },
     } as unknown as MedusaAdminClient;
     const credentials = {
@@ -616,6 +623,72 @@ describe("WebshopOrdersService.detail", () => {
       counted,
     };
   }
+
+  /*
+    THE CUSTOMER'S SIGNALS OF A RETURNING CUSTOMER (card 52fe30b1). RED when: the page reads the shop's whole order list for one row; an
+    older shop, which refuses the question, gets no signals; a shop that fails is asked for its whole list; or the page falls over with it.
+  */
+  describe("the signals of a returning customer", () => {
+    const row = (id: string, unsuccessful: number) => ({
+      id,
+      customer_signals: {
+        is_new_customer: false,
+        unsuccessful_closed_order_count: unsuccessful,
+        has_other_open_order: true,
+        purchased_without_registration: false,
+      },
+    });
+    const pageOf = (rows: ReturnType<typeof row>[]) => ({
+      orders: rows,
+      count: rows.length,
+      offset: 0,
+      limit: 100,
+    });
+    const run = async (
+      overview: (page: OverviewQuestion) => Promise<unknown>,
+    ) => {
+      const asked: OverviewQuestion[] = [];
+      const detail = await detailService({
+        status: "confirmed",
+        overview: async (page) => {
+          asked.push(page);
+          return overview(page);
+        },
+      }).orders.detail("order_38", NOW);
+      return { asked, customer: detail.customer };
+    };
+
+    it("asks for this order's row alone", async () => {
+      const { asked, customer } = await run(async () =>
+        pageOf([row("order_38", 2)]),
+      );
+      assert.deepEqual(asked, [{ limit: 1, offset: 0, orderId: "order_38" }]);
+      assert.equal(customer.unsuccessfulOrderCount, 2);
+      assert.equal(customer.hasOtherOpenOrder, true);
+    });
+
+    it("reads the list where the shop does not know the question yet", async () => {
+      const { asked, customer } = await run(async (page) => {
+        if (page.orderId)
+          throw new MedusaAdminHttpError(400, "Unrecognized key: order_id");
+        return pageOf([row("order_1", 9), row("order_38", 2)]);
+      });
+      assert.deepEqual(asked.slice(1), [
+        { limit: OVERVIEW_PAGE_SIZE, offset: 0 },
+      ]);
+      assert.equal(customer.unsuccessfulOrderCount, 2);
+    });
+
+    it("stands without them when the shop fails, and does not ask for the whole list", async () => {
+      const { asked, customer } = await run(async () => {
+        throw new MedusaAdminHttpError(502, "bad gateway");
+      });
+      assert.equal(asked.length, 1);
+      // not known, which is not "none"
+      assert.equal(customer.unsuccessfulOrderCount, null);
+      assert.equal(customer.hasOtherOpenOrder, null);
+    });
+  });
 
   // card 24a40d20: before the invoice, what it will not take; after it, what it did not; off: nothing is asked
   it("the detail says which goods the invoice does not take from stock, only with WEBSHOP_STOCK_SETTLE on", async () => {
@@ -899,7 +972,7 @@ describe("WebshopOrdersService.detail", () => {
 describe("WebshopOrdersService.changeStatus", () => {
   function statusService(
     options: {
-      transitionError?: MedusaAdminHttpError;
+      transitionError?: Error;
       /** Medusa's own order is canceled. */
       cancelled?: boolean;
       resendError?: MedusaAdminHttpError;
@@ -1644,17 +1717,68 @@ describe("WebshopOrdersService.changeStatus", () => {
     assert.deepEqual(audited, []);
   });
 
-  it("a webshop 5xx is 503; an order without status is 404", async () => {
-    const { orders } = statusService({
-      transitionError: new MedusaAdminHttpError(502, "bad gateway"),
-    });
+  /*
+    Card 52fe30b1. RED when: the sentence claims the status did not change, although the shop may have finished (a capture, a refund) after
+    the answer was lost; or a wait that ran out is a bare 500.
+  */
+  it("no usable answer from the webshop is 503, and it does not claim that nothing happened", async () => {
+    for (const [transitionError, sentence] of [
+      [
+        new MedusaAdminHttpError(502, "bad gateway"),
+        /^A webshop nem adott rendes választ \(HTTP 502\), ezért nem tudjuk, hogy a státusz megváltozott-e\. Töltsd újra/,
+      ],
+      [
+        new DOMException("timed out", "TimeoutError"),
+        /^A webshop nem adott rendes választ, ezért nem tudjuk/,
+      ],
+    ] as const) {
+      const { orders, audited } = statusService({ transitionError });
+      await assert.rejects(
+        orders.changeStatus(
+          "order_38",
+          "closed_unsuccessfully",
+          "user_1",
+          true,
+          NOW,
+        ),
+        (error: unknown) => {
+          assert.ok(error instanceof ServiceUnavailableException);
+          assert.match(error.message, sentence);
+          return true;
+        },
+      );
+      assert.deepEqual(audited, []);
+    }
+  });
+
+  // card 52fe30b1. RED when: a done move looks like a failed one, because the page could not be read again after it
+  it("a move that was done says so when the page cannot be read again", async () => {
+    const { orders, sent, audited } = statusService({});
+    orders.detail = async () => {
+      throw new ServiceUnavailableException("A webshop nem adta ki.");
+    };
     await assert.rejects(
-      orders.changeStatus("order_38", "out_for_delivery", "user_1", true, NOW),
+      orders.changeStatus(
+        "order_38",
+        "closed_unsuccessfully",
+        "user_1",
+        true,
+        NOW,
+      ),
       (error: unknown) => {
         assert.ok(error instanceof ServiceUnavailableException);
+        assert.match(
+          error.message,
+          /^A státusz megváltozott, de a rendelés lapját most nem tudtuk újra beolvasni\./,
+        );
         return true;
       },
     );
+    assert.equal(sent.length, 1);
+    assert.equal(audited.length, 1);
+  });
+
+  it("an order without status is 404", async () => {
     await assert.rejects(
       statusService({ noStatus: true }).orders.changeStatus(
         "order_38",

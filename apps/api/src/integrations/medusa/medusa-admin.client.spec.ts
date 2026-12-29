@@ -480,6 +480,19 @@ function orderClientReturning(rows: { id: string; created_at: string }[]) {
   };
 }
 
+describe("HttpMedusaAdminClient.orderOverview", () => {
+  // card 52fe30b1: an older shop refuses a query it does not know, so the list must go without the key
+  it("names the order only when it is asked for one", async () => {
+    const { client, urls } = orderClientReturning([]);
+    await client.orderOverview({ limit: 1, offset: 0, orderId: "order_38" });
+    await client.orderOverview({ limit: 100, offset: 200 });
+    assert.deepEqual(
+      urls.map((url) => new URL(url).search),
+      ["?limit=1&offset=0&order_id=order_38", "?limit=100&offset=200"],
+    );
+  });
+});
+
 describe("HttpMedusaAdminClient.listOrders", () => {
   it("az elso futasban idoszuro NELKUL kerdez, de rendezve", async () => {
     const { client, urls } = orderClientReturning([
