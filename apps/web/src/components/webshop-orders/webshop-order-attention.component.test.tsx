@@ -229,6 +229,40 @@ describe("WebshopOrderAttention", () => {
     },
   );
 
+  // card 909d3764. RED when: the amount, Stripe's id or the way back is missing; a mixed cart is sent to Stripe; two refunds of one order are one row
+  it("a live order's card refund the bank sent back: how much, which one, and what to do", async () => {
+    const row = (stripeRefundId: string, shared: boolean) => ({
+      ...RESPONSE.items[0]!,
+      kind: "card_refund_sent_back" as const,
+      cardRefund: { amount: 3000, stripeRefundId, shared },
+    });
+    api.attention.mockResolvedValue({
+      available: true,
+      count: 3,
+      items: [
+        row("re_1", false),
+        row("re_2", true),
+        { ...RESPONSE.items[0]!, kind: "card_refund_sent_back" },
+      ],
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    render(<WebshopOrderAttention token="t" />);
+    const rows = await screen.findAllByTestId("figyelem-sor");
+    const text = rows.map((item) => item.textContent!.replace(/\s+/g, " "));
+    expect(text[0]).toBe(
+      "#57: a kártyás visszatérítést a bank visszaküldte, a pénz nálunk van, 1 órája. Összeg: 3000 Ft, a Stripe-ban: re_1. Térítsd vissza a Stripe irányítópultján vagy átutalással. A webshop adminjából ne térítsd vissza újra: ott ez a pénz már visszatérítettként áll.",
+    );
+    expect(text[1]).toContain("re_2. Térítsd vissza átutalással (két rendelés");
+    expect(text[1]).not.toContain("irányítópult");
+    // without the details the row still says what happened
+    expect(text[2]).toBe(
+      "#57: a kártyás visszatérítést a bank visszaküldte, a pénz nálunk van, 1 órája",
+    );
+    // no two rows with the same key
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   it("a stopped order with no readable date or no reason still says it was stopped", async () => {
     api.attention.mockResolvedValue({
       available: true,

@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
-import type {
-  WebshopOrderAttentionItem,
-  WebshopOrderAttentionResponse,
+import {
+  formatMoney,
+  type WebshopOrderAttentionItem,
+  type WebshopOrderAttentionResponse,
 } from "@acropora/types";
 import { useEffect, useState } from "react";
 
@@ -26,6 +27,8 @@ const KIND_TEXT: Record<WebshopOrderAttentionItem["kind"], string> = {
   pickup_missing: "hiányzik a bolti (élő állatos) rendelés",
   closed_pickup_live:
     "a szállított rendelés sikertelenül lezárult, a bolti átvételes párja viszont él",
+  card_refund_sent_back:
+    "a kártyás visszatérítést a bank visszaküldte, a pénz nálunk van",
   invoice_stock_missing:
     "a számla kész, a készlet könyvelése vagy a bolti elszámolás elmaradt",
   storno_stock_missing: "a sztornó kész, a készlet visszaállítása elmaradt",
@@ -114,7 +117,8 @@ export function WebshopOrderAttention({ token }: { token: string }) {
       <ul className="mt-2 space-y-1 text-sm text-pilot-grey-700">
         {data.items.map((item) => (
           <li
-            key={`${item.kind}-${item.orderId ?? item.since}`}
+            // one order may have two refunds sent back
+            key={`${item.kind}-${item.orderId ?? item.since}-${item.cardRefund?.stripeRefundId ?? ""}`}
             data-testid="figyelem-sor"
             data-kind={item.kind}
             data-retry-stopped={item.retryStopped ? "true" : undefined}
@@ -146,6 +150,18 @@ export function WebshopOrderAttention({ token }: { token: string }) {
                 {item.cardUnpaid
                   ? ". A kártyáról nem vontunk le semmit, átadás előtt a pénztárnál kell fizetni."
                   : ". A lezárás után jött létre: kérdezd meg a vevőt, kéri-e még."}
+              </span>
+            ) : null}
+            {/* the same to-do as the order page says on a called-off order (de520d71) */}
+            {item.cardRefund ? (
+              <span data-testid="figyelem-visszakuldott">
+                . Összeg: {formatMoney(item.cardRefund.amount, "HUF")}, a
+                Stripe-ban: {item.cardRefund.stripeRefundId}.{" "}
+                {item.cardRefund.shared
+                  ? "Térítsd vissza átutalással (két rendelés közös fizetése: a Stripe-ban indított visszatérítésből a webshop nem tudja, melyik rendelésé a pénz)."
+                  : "Térítsd vissza a Stripe irányítópultján vagy átutalással."}{" "}
+                A webshop adminjából ne térítsd vissza újra: ott ez a pénz már
+                visszatérítettként áll.
               </span>
             ) : null}
             {/* the webshop marks the live pair called off too: the sentence is true only where the pickup order is missing */}
