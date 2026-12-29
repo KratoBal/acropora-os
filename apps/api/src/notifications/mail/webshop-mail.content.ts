@@ -596,10 +596,10 @@ const RAW_EN: typeof RAW = {
     ].join(""),
   },
   WEBSHOP_CUSTOMER_REGISTERED: {
-    subject: "Welcome to Acropora marine aquaristics!",
+    subject: "Welcome to Acropora!",
     bodyHtml: [
-      `<p>${v("koszontes")} Welcome to Acropora marine aquaristics!</p>`,
-      "<p>You are now officially a member of one of the country's largest and most professional marine aquarium customer communities! Your registration is complete, and from now on nothing stands between you and your favourite products - the latest deals and offers are one click away.</p>",
+      `<p>${v("koszontes")} Welcome to Acropora, your marine aquarium shop!</p>`,
+      "<p>You are now officially part of one of Hungary's largest and most knowledgeable marine aquarium communities! Your registration is complete, and from now on nothing stands between you and your favourite products - the latest deals and offers are one click away.</p>",
       "<p>Your details are:</p>",
       own("ugyfel_adatok"),
       own("regisztracios_pont_mondat"),
@@ -610,24 +610,24 @@ const RAW_EN: typeof RAW = {
     subject: "Your details have been updated",
     bodyHtml: [
       own("koszontes"),
-      "<p>It looks like a little update was needed, but everything is fine now! Your details are in top shape again:</p>",
+      "<p>Looks like it was time for a little update, and it is all done! Here are your current details:</p>",
       own("ugyfel_adatok"),
       "<p>If anything else changes, do not hesitate to let us know - we are here to help!</p>",
     ].join(""),
   },
   WEBSHOP_PASSWORD_CHANGED: {
-    subject: "Your password has changed",
+    subject: "Your password has been changed",
     bodyHtml: [
-      "<p>The password of your account has changed.</p>",
-      "<p>If you set it, there is nothing to do.</p>",
-      `<p>If it was not you, set a new password on the "Forgot password" page: <a href="{{elfelejtett_jelszo_link}}">Forgot password</a>.</p>`,
+      "<p>Your account password has been changed.</p>",
+      "<p>If you made this change, you do not need to do anything.</p>",
+      `<p>If this was not you, set a new password here: <a href="{{elfelejtett_jelszo_link}}">Forgot password</a>.</p>`,
     ].join(""),
   },
   WEBSHOP_CUSTOMER_DELETED: {
-    subject: "Customer account deleted",
+    subject: "Your account has been deleted",
     bodyHtml: [
       own("tisztelt_koszontes"),
-      "<p>We have deleted your user account from the Acropora shop.</p>",
+      "<p>We have deleted your customer account at the Acropora shop.</p>",
     ].join(""),
   },
   WEBSHOP_NEWSLETTER_UNSUBSCRIBED: {
