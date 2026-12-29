@@ -453,7 +453,7 @@ describe("renderWebshopMail", () => {
     assert.equal(en.ok, true);
     if (!en.ok) return;
     assert.match(en.text, /Dear Kiss Márta,/);
-    assert.match(en.text, /deleted your user account/);
+    assert.match(en.text, /deleted your customer account/);
   });
 
   /*
