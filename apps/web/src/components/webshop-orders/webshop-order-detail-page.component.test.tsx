@@ -2478,7 +2478,7 @@ describe("WebshopOrderDetailPage", () => {
     });
     expect(text).toContain("A visszatérítést a bank visszaküldte");
     expect(text).toContain(
-      "Ezt korábban már jeleztük: előbb nézd meg, nem ment-e vissza azóta átutalással.",
+      "Ezt korábban már jeleztük: előbb nézd meg, nem ment-e vissza azóta átutalással. Ha visszament, elég rögzítened a „Visszatérítve” gombbal.",
     );
     expect(text.indexOf("Ezt korábban már jeleztük")).toBeLessThan(
       text.indexOf("Térítsd vissza"),

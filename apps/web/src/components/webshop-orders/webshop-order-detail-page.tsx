@@ -2370,7 +2370,7 @@ function manualRefundAdvice(
   return [
     ...happened,
     refund.notedBefore
-      ? "Ezt korábban már jeleztük: előbb nézd meg, nem ment-e vissza azóta átutalással."
+      ? "Ezt korábban már jeleztük: előbb nézd meg, nem ment-e vissza azóta átutalással. Ha visszament, elég rögzítened a „Visszatérítve” gombbal."
       : null,
     ...todo,
   ]
@@ -2382,7 +2382,6 @@ function manualRefundAdvice(
  * A KÉZI KÁRTYA-VISSZATÉRÍTÉS JELZÉSE ÉS RENDEZÉSE (kártyák 527ba41e, abf3f8f4). A jelzés eltűnik, ha a visszatérítés a webshopon át
  * megtörtént; a Stripe irányítópultján indítottat a webshop nem látja, ezért a „Visszatérítve” gombbal rögzíti valaki, hogy elvégezte
  * (a webshop a nevét és az időt a rendelés nyomára írja). Rendezve: ki és mikor áll a jelzés helyén, a nyom megmarad.
-
  */
 function ManualRefundNotice({
   refund,
