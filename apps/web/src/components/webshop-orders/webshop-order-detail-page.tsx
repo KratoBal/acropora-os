@@ -2227,7 +2227,6 @@ export function confirmationMissingText(
     : "A vevő nem kapott visszaigazoló levelet, pedig a szerződés azzal jön létre. Ebből az állapotból már nem küldhető, írj neki külön. Ez a jel a kiszállításig vagy az átvehető állapotig marad.";
 }
 
-/** A státuszlevél sorsa egy mondatban (commerce #479 okai). */
 /** A státuszváltás levele; ha az OS előbb visszaigazolta a rendelést (`webshopConfirmsFirst`), a két levél sorsa külön mondat. */
 export function statusChangeText(
   result: Pick<
@@ -2242,6 +2241,7 @@ export function statusChangeText(
     : `${confirmation} A mostani állapot levele: ${statusMailText(result.mail)}`;
 }
 
+/** A státuszlevél sorsa egy mondatban (commerce #479 okai). */
 export function statusMailText(mail: WebshopStatusMailOutcome): string {
   if (mail.sent) return "A vevő megkapta a státuszlevelet.";
   switch (mail.reason) {
@@ -2260,7 +2260,8 @@ export function statusMailText(mail: WebshopStatusMailOutcome): string {
     case "event_off":
       return "Ez a levél a beállításokban ki van kapcsolva, a vevő nem kapta meg.";
     case "queued":
-      return "A levél sorban áll, a webshop még küldi.";
+      // no promise that it still goes: a lasting failure stands in the queue too, until somebody puts it back (barracuda 85608)
+      return "A levél még nem ment ki, a webshop sorában áll. Ha elakadt, a Levélsablonok lapon, az „Elakadt webshop levelek” között látod, onnan tedd újra sorba.";
     case "failed":
       return "A levél küldése nem sikerült. Az „Értesítő újraküldése” gombbal megismételheted.";
     default:

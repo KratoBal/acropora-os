@@ -1464,6 +1464,22 @@ describe("WebshopOrdersService.changeStatus", () => {
       result.stopped,
       "A rendelés visszaigazolva lett, de a visszaigazoló levél nem ment ki, ezért a „Készletezés alatt” lépés elmaradt. Küldd újra az értesítőt az előzményeknél, és utána léptesd tovább.",
     );
+    // what a letter the OS renders answers to every failure, the lasting ones too: it stands in the shop's queue
+    const queued = statusService({
+      fresh: { confirmed: { sent: false, reason: "queued" } },
+    });
+    const waiting = await step(queued, "stocking");
+    assert.deepEqual(
+      queued.sent.map((row) => row.status),
+      ["confirmed"],
+    );
+    assert.equal(
+      waiting.stopped,
+      "A rendelés visszaigazolva lett, de a visszaigazoló levél még nem ment ki, a webshop sorában áll, ezért a „Készletezés alatt” lépés elmaradt. Ha elakadt, a Levélsablonok lapon, az „Elakadt webshop levelek” között látod, onnan tedd újra sorba.",
+    );
+    // told once: the order is confirmed, so the next press goes on
+    await step(queued, "stocking");
+    assert.equal(queued.sent.length, 2);
     // letters switched off in the shop are the owner's choice, not a failure: the step goes on
     const off = statusService({
       fresh: { confirmed: { sent: false, reason: "event_off" } },

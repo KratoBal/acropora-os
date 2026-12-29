@@ -15,6 +15,7 @@ import {
   WebshopOrderDetailPage,
   mailStateOf,
   methodChangeText,
+  statusMailText,
 } from "./webshop-order-detail-page";
 import { ApiError } from "@/lib/api/client";
 
@@ -1116,6 +1117,14 @@ describe("WebshopOrderDetailPage", () => {
       ),
     ).toBeTruthy();
     expect(screen.queryByTestId("lepes-elmaradt")).toBeNull();
+  });
+
+  // RED when: a letter that may be stuck for good reads as one on its way, or the page asks for a resend, which would send a second one
+  it("a queued letter is not said to be on its way, and says where a stuck one is", () => {
+    const text = statusMailText({ sent: false, reason: "queued" });
+    expect(text).toContain("még nem ment ki");
+    expect(text).toContain("„Elakadt webshop levelek”");
+    expect(text).not.toContain("újraküldése");
   });
 
   it("a confirmed order's step does not promise the confirmation again", async () => {
