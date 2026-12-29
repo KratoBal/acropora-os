@@ -213,6 +213,7 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
     );
   }
 
+  const tillNote = detail && oldPickupTillNote(detail);
   return (
     <div className="space-y-6">
       <PilotBackLink href={backToList.href} flush>
@@ -309,12 +310,8 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
         />
       ) : null}
 
-      {detail && oldPickupTillNote(detail) ? (
-        <Alert
-          variant="info"
-          title="Bolti átvétel"
-          description={oldPickupTillNote(detail)}
-        />
+      {tillNote ? (
+        <Alert variant="info" title="Bolti átvétel" description={tillNote} />
       ) : null}
 
       {detail ? (
