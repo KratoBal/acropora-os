@@ -818,7 +818,7 @@ export class WebshopOrdersService {
         Korábban a mondat azt állította, hogy a státusz nem változott, a lejárt várakozás pedig nyers 500 volt (kártya 52fe30b1).
       */
       this.logger.error(
-        `Order ${id}: no usable answer to the move to ${to}, it may have happened: ${error instanceof Error ? error.message : String(error)}`,
+        `Order ${id}: no usable answer to the move from ${current.status} to ${to} asked by user ${userId}, it may have happened: ${error instanceof Error ? error.message : String(error)}`,
       );
       throw new ServiceUnavailableException(
         `A webshop nem adott rendes választ${error instanceof MedusaAdminHttpError ? ` (HTTP ${error.status})` : ""}, ezért nem tudjuk, hogy a státusz megváltozott-e. Töltsd újra az oldalt, és nézd meg, mielőtt újra próbálod.`,
@@ -836,12 +836,19 @@ export class WebshopOrdersService {
           `Order ${id} shipped by user ${userId} with the gate overridden, but audit row ${overrideRowId} was not marked applied: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
-    await this.repository.recordStatusChange({
-      userId,
-      orderId: id,
-      from: current.status,
-      to,
-    });
+    try {
+      await this.repository.recordStatusChange({
+        userId,
+        orderId: id,
+        from: current.status,
+        to,
+      });
+    } catch (error) {
+      // the move is done here too: this line stands in for the missing audit row
+      this.logger.error(
+        `Order ${id} was moved from ${current.status} to ${to} by user ${userId}, but the audit row was not written: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
     // the move is done: a page that cannot be read again must not look like a move that failed
     const detail = await this.detail(id, now).catch((error: unknown) => {
       this.logger.error(

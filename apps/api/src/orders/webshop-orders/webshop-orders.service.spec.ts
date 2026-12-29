@@ -679,6 +679,12 @@ describe("WebshopOrdersService.detail", () => {
       assert.equal(customer.unsuccessfulOrderCount, 2);
     });
 
+    it('an order the shop\'s list does not have is not known, which is not "no other order"', async () => {
+      const { customer } = await run(async () => pageOf([]));
+      assert.equal(customer.unsuccessfulOrderCount, null);
+      assert.equal(customer.hasOtherOpenOrder, null);
+    });
+
     it("stands without them when the shop fails, and does not ask for the whole list", async () => {
       const { asked, customer } = await run(async () => {
         throw new MedusaAdminHttpError(502, "bad gateway");
@@ -973,6 +979,7 @@ describe("WebshopOrdersService.changeStatus", () => {
   function statusService(
     options: {
       transitionError?: Error;
+      recordError?: boolean;
       /** Medusa's own order is canceled. */
       cancelled?: boolean;
       resendError?: MedusaAdminHttpError;
@@ -1052,7 +1059,10 @@ describe("WebshopOrdersService.changeStatus", () => {
       resolve: async () => ({ apiKey: "k", source: "database", revision: "r" }),
     } as unknown as MedusaCredentialProvider;
     const repository = {
-      recordStatusChange: async (input: unknown) => void audited.push(input),
+      recordStatusChange: async (input: unknown) => {
+        if (options.recordError) throw new Error("audit insert failed");
+        audited.push(input);
+      },
       requestShippingOverride: async (input: unknown) => {
         if (options.requestError) throw new Error("audit write failed");
         audited.push({ requested: input });
@@ -1776,6 +1786,27 @@ describe("WebshopOrdersService.changeStatus", () => {
     );
     assert.equal(sent.length, 1);
     assert.equal(audited.length, 1);
+  });
+
+  // card 52fe30b1. RED when: a done move is answered with an error because its audit row failed, or nothing says who made it
+  it("a done move stands when its audit row cannot be written, and the log names who made it", async () => {
+    const { orders, sent } = statusService({ recordError: true });
+    const logged: string[] = [];
+    Object.assign((orders as unknown as { logger: object }).logger, {
+      error: (message: string) => void logged.push(message),
+    });
+    await orders.changeStatus(
+      "order_38",
+      "closed_unsuccessfully",
+      "user_1",
+      true,
+      NOW,
+    );
+    assert.equal(sent.length, 1);
+    assert.match(
+      logged.join(),
+      /order_38 was moved from stocking to closed_unsuccessfully by user user_1/,
+    );
   });
 
   it("an order without status is 404", async () => {
