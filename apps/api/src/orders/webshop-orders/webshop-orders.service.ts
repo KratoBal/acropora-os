@@ -380,7 +380,7 @@ export class WebshopOrdersService {
   /**
    * THE ORDERS HANDED OVER WITHOUT AN INVOICE, newest first (card 5f3248f4): with the courier or closed, and neither the OS nor the
    * Számlázz.hu issued one. Nothing showed them: only the shipping step asks for the invoice, and a closed order leaves the open view.
-   * A store pickup closed on a receipt, in so many words, owes none; a draft is not an invoice.
+   * A store pickup closed on a receipt, in so many words, owes none (one closed to be invoiced later does); a draft is not an invoice.
    *
    * The shop gives the ids, the OS takes the invoiced ones off. `null`: unknown (an older shop answers 404, or it cannot be read now);
    * the list comes without it.
