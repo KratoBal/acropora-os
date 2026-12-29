@@ -805,9 +805,14 @@ export class WebshopOrdersService {
       : null;
     /*
       ELŐBB A VISSZAIGAZOLÁS (kártya b0720d6d, `webshopConfirmsFirst`): a levele mindig megy, a „Vevő értesítése” a kért lépés levelére szól.
-      Két levél nem mehet: feldolgozásra váró rendelés még nem volt visszaigazolva, és oda egy sem lép vissza; ha közben más igazolta vissza,
-      a webshop a lépést elutasítja, és itt semmi nem történik tovább. Ha a levél elbukott, a kért lépés nem indul: az újraküldés az utolsó
-      állapot levelét küldi, tovább léptetve ezt már nem lehetne.
+      Feldolgozásra váró rendelés még nem volt visszaigazolva, és oda egy sem lép vissza; ha közben már visszaigazolták, a webshop a lépést
+      elutasítja, és itt semmi nem történik tovább. (Zár a webshopban nincs: két, pár ezredmásodpercen belül érkező kérés mindkettő átmehet,
+      kártya 7b11a5c8.) Ha a levél nem ment ki, a kért lépés nem indul: az újraküldés az utolsó állapot levelét küldi, tovább léptetve a
+      visszaigazolót már nem lehetne.
+
+      KÉT ALAKJA VAN ANNAK, HOGY NEM MENT KI (barracuda 85608). `queued`: az OS által készített leveleknél MINDEN bukás ez, a végleges is
+      (rossz sablon, rossz token): a levél a webshop sorában maradt, onnan kell újra elindítani. Itt az „Értesítő újraküldése” egy második
+      levelet küldene. `failed`: a sorba sem került be, azt az újraküldés pótolja. A kikapcsolt levél nem bukás, hanem beállítás.
     */
     const from = current.status as WebshopOrderStatus;
     let confirmation: WebshopStatusMailOutcome | undefined;
@@ -837,9 +842,15 @@ export class WebshopOrdersService {
         to: "confirmed",
         mail: confirmation,
       });
-      if (!confirmation.sent && confirmation.reason === "failed")
+      const letter = confirmation.sent ? null : confirmation.reason;
+      const leftOut = `ezért a „${WEBSHOP_ORDER_STATUS_LABELS[to]}” lépés elmaradt.`;
+      if (letter === "queued")
         return stoppedAfterConfirmation(
-          `A rendelés visszaigazolva lett, de a visszaigazoló levél nem ment ki, ezért a „${WEBSHOP_ORDER_STATUS_LABELS[to]}” lépés elmaradt. Küldd újra az értesítőt az előzményeknél, és utána léptesd tovább.`,
+          `A rendelés visszaigazolva lett, de a visszaigazoló levél még nem ment ki, a webshop sorában áll, ${leftOut} Ha elakadt, a Levélsablonok lapon, az „Elakadt webshop levelek” között látod, onnan tedd újra sorba.`,
+        );
+      if (letter === "failed")
+        return stoppedAfterConfirmation(
+          `A rendelés visszaigazolva lett, de a visszaigazoló levél nem ment ki, ${leftOut} Küldd újra az értesítőt az előzményeknél, és utána léptesd tovább.`,
         );
     }
     let mail: WebshopStatusMailOutcome;
