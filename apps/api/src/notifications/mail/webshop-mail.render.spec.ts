@@ -539,7 +539,7 @@ describe("renderWebshopMail", () => {
     assert.equal(enClosed.ok, true);
     if (!enClosed.ok) return;
     assert.equal(enClosed.subject, "We could not fulfil your order (#211)");
-    assert.match(enClosed.text, /Hold on your bank card released: 30\s?890 Ft/);
+    assert.match(enClosed.text, /Card hold released: 30\s?890 Ft/);
     // cash on delivery that was never taken over: no money came, so no word about money
     const unpaid = renderWebshopMail(
       template("WEBSHOP_ORDER_CLOSED_UNSUCCESSFULLY"),
