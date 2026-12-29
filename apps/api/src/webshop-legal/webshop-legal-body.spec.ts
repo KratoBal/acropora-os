@@ -13,6 +13,7 @@ import {
   type INestApplication,
   Module,
   Post,
+  Put,
   UnauthorizedException,
 } from "@nestjs/common";
 import { APP_GUARD, NestFactory } from "@nestjs/core";
@@ -74,6 +75,11 @@ class TestGuard implements CanActivate {
 class ElsewhereController {
   @Post()
   other(@Body() dto: SaveWebshopLegalTextDto) {
+    return { length: dto.text.length };
+  }
+
+  @Put()
+  save(@Body() dto: SaveWebshopLegalTextDto) {
     return { length: dto.text.length };
   }
 }
@@ -203,6 +209,9 @@ describe("the legal texts' request body, through a real server", () => {
     const short = await send("POST", "/elsewhere", text(10));
     assert.equal(short.status, 201);
     assert.deepEqual(await short.json(), { length: 10 });
+    const save = await send("PUT", "/elsewhere", text(10));
+    assert.equal(save.status, 200);
+    assert.deepEqual(await save.json(), { length: 10 });
     assert.equal((await send("POST", "/elsewhere", text(40_000))).status, 413);
     assert.equal(LEGAL_BODY_LIMIT, "1mb");
   });

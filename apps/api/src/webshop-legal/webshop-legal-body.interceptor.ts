@@ -16,7 +16,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
  * 100 145 characters, 111 850 bytes. On the opening day the confirmation letters would have waited for a text nobody could save.
  *
  * THE LARGE BODY IS READ ONLY AFTER THE GUARDS. The parser runs before them, so a higher limit there would let anyone, signed in or not, have a megabyte parsed.
- * Therefore the two halves: the middleware hides a JSON save's content type, so the default parser passes it on unread; the interceptor, which Nest runs after every
+ * Therefore the two halves: the middleware hides the request's content type, so the default parser passes it on unread; the interceptor, which Nest runs after every
  * guard, gives it back and reads the body. The rest of the API keeps the default, several callers size their requests by it.
  *
  * 1 MB: 200 000 characters of three bytes (the „ quote, the – dash) are 600 kB, and a line break is two bytes in JSON.
@@ -34,7 +34,7 @@ export function holdLegalBodies(app: INestApplication): void {
     LEGAL_BODY_PATH,
     (request: HeldRequest, _response: ServerResponse, next: () => void) => {
       const type = request.headers["content-type"];
-      if (request.method === "PUT" && type) {
+      if (type) {
         request[HELD] = type;
         delete request.headers["content-type"];
       }
