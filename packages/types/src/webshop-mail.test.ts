@@ -442,6 +442,20 @@ describe("the derived content", () => {
       />MPL átvételi pont</,
     );
     assert.match(box(facts({ mpl_point: false })), />MPL házhozszállítás</);
+    // an English mail names the kind in English; the webshop sends it in Hungarian. An unknown kind gets the general name
+    for (const [sent, hu, en] of [
+      ["MPL csomagautomata", "MPL csomagautomata", "MPL parcel locker"],
+      ["MPL Postapont", "MPL Postapont", "MPL Postapont pickup point"],
+      ["Posta", "Posta", "Post office"],
+      ["MPL valami új", "MPL valami új", "MPL parcel point"],
+      [null, "MPL átvételi pont", "MPL parcel point"],
+    ] as const) {
+      const f = facts({ mpl_point: true, mpl_point_type: sent });
+      const name = (locale: "hu" | "en") =>
+        box({ ...f, locale }).match(/font-weight:bold;">([^<]*)</)?.[1];
+      assert.equal(name("hu"), hu);
+      assert.equal(name("en"), en);
+    }
     // an odd carrier is still refused, and the refusal names the three
     const dhl = parse({ carrier: "dhl" });
     assert.equal(dhl.ok, false);
