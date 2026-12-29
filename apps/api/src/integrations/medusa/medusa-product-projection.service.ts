@@ -624,15 +624,6 @@ function describeMissingSku(product: ProjectableProduct): string {
   );
 }
 
-/**
- * Az egyetlen opció, amit a Medusa megkövetel.
- *
- * A séma szerint csak a cím kötelező, a MUNKAFOLYAMAT viszont megtagadja az
- * opció nélküli terméket. Egy egyváltozatos terméknek is kell legalább egy
- * opció, tehát adunk neki egyet. Ez nem üzleti fogalom, hanem a cél oldali
- * modell kötelező eleme, és a neve is ezt mondja.
- */
-
 @Injectable()
 export class MedusaProductProjectionService {
   constructor(
@@ -1648,11 +1639,11 @@ export interface VariantOmnibusSyncReport {
   gaps: string[];
 }
 
-/** A frissítés-ág vonalkód-írásának jelentése (SEO P0 PR 4). */
 /** What happened to a default variant's name; absent when it already matched. */
 export type DefaultVariantTitleReport =
   { written: true } | { written: false; error: string };
 
+/** A frissítés-ág vonalkód-írásának jelentése (SEO P0 PR 4). */
 export interface VariantBarcodeSyncReport {
   /** A cikkszámok, amiknek a kódját ez a futás írta. */
   written: string[];

@@ -1166,6 +1166,13 @@ describe("a cancelled webshop order", () => {
   it("the order is read with Medusa's own state", () => {
     assert.ok(ORDER_DETAIL_FIELDS.split(",").includes("status"));
   });
+
+  // without these the invoice line silently names a default variant's stale name again (d39c4bd0)
+  it("the order is read with the product's options, to tell a default variant", () => {
+    const fields = ORDER_DETAIL_FIELDS.split(",");
+    assert.ok(fields.includes("items.variant.product.options.title"));
+    assert.ok(fields.includes("items.variant.product.options.values.value"));
+  });
 });
 
 /*

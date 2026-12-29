@@ -1,6 +1,6 @@
 /**
- * THE VARIANT OF A PRODUCT THAT HAS NONE TO CHOOSE FROM. Medusa needs a variant on every product, so the projector gives
- * such a product one, under this one option. Its name is set from the product's name when the product is created; it is
+ * THE VARIANT OF A PRODUCT THAT HAS NONE TO CHOOSE FROM. Medusa refuses a product without an option, and every product
+ * needs a variant, so the projector gives such a product one, under this one option. Its name is set from the product's name when the product is created; it is
  * not a choice, so it is never worth showing (the shop's storefront and mails read the same marker).
  */
 export const DEFAULT_OPTION_TITLE = "Kivitel";

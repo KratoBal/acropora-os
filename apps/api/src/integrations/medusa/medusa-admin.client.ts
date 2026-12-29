@@ -3313,9 +3313,11 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     offset: number,
     limit: number,
   ): Promise<{ products: ShopVariantNames[]; count: number }> {
+    // ordered: without it an offset page may skip a product or return it twice (as for the handles, #1607)
     const params = new URLSearchParams({
       fields:
         "id,title,options.title,options.values.value,variants.id,variants.title",
+      order: "id",
       offset: String(offset),
       limit: String(limit),
     });

@@ -455,10 +455,6 @@ export function describeKepMasolas(
   return `      MESTER: ${reszek.join(", ")}\n`;
 }
 
-/**
- * A VÁLTOZATOK VONALKÓD-ÍRÁSA (SEO P0 PR 4), csak ha volt mit mondani: írt, nem
- * talált, vagy elbukott. A „mind egyezett” csend: minden futásban ott állna.
- */
 /** The default variant's name, only when it was rewritten or could not be. */
 export function describeDefaultVariantTitle(
   r: DefaultVariantTitleReport,
@@ -468,6 +464,10 @@ export function describeDefaultVariantTitle(
     : `      változatnév: HIBA: ${r.error}\n`;
 }
 
+/**
+ * A VÁLTOZATOK VONALKÓD-ÍRÁSA (SEO P0 PR 4), csak ha volt mit mondani: írt, nem
+ * talált, vagy elbukott. A „mind egyezett” csend: minden futásban ott állna.
+ */
 export function describeVariantBarcodes(r: VariantBarcodeSyncReport): string {
   const reszek = [
     r.written.length ? `${r.written.length} írva` : "",
