@@ -2353,18 +2353,20 @@ function manualRefundAdvice(
           "A sikertelen lezáráskor a pont és az ajándékkártya visszajárt, de a kártyán rögzített összeget a rendszer nem térítette vissza (a feladott csomag miatt a rendelés nem mondható le).",
         ]
       : [cancelled, "A kártyán rögzített összeg nem ment vissza a vevőnek."];
-  const todo = inShop
-    ? [
-        "Térítsd vissza a kártyás összeget a webshop adminjában: onnan megy a Stripe-ba, és a jelzés is onnan tűnik el.",
-        mixed
-          ? "Ez a rendelés egy közös fizetés egyik fele, ezért a Stripe irányítópultján ne téríts vissza: onnan a webshop nem tudja, melyik rendelésé a pénz. Ha az adminból nem megy, utald vissza, és rögzítsd a „Visszatérítve” gombbal."
-          : "Ha a Stripe irányítópultján térítetted vissza, azt a webshop nem látja: rögzítsd a „Visszatérítve” gombbal.",
-      ]
-    : [
-        mixed
-          ? "Térítsd vissza átutalással (két rendelés közös fizetése: a Stripe-ban indított visszatérítésből a webshop nem tudja, melyik rendelésé a pénz), utána rögzítsd a „Visszatérítve” gombbal."
-          : "Térítsd vissza a Stripe irányítópultján vagy átutalással, utána rögzítsd a „Visszatérítve” gombbal.",
-      ];
+  // a refund the bank sent back is not tried again from the shop's admin, canceled or not
+  const todo =
+    inShop && !refund.refundReturned
+      ? [
+          "Térítsd vissza a kártyás összeget a webshop adminjában: onnan megy a Stripe-ba, és a jelzés is onnan tűnik el.",
+          mixed
+            ? "Ez a rendelés egy közös fizetés egyik fele, ezért a Stripe irányítópultján ne téríts vissza: onnan a webshop nem tudja, melyik rendelésé a pénz. Ha az adminból nem megy, utald vissza, és rögzítsd a „Visszatérítve” gombbal."
+            : "Ha a Stripe irányítópultján térítetted vissza, azt a webshop nem látja: rögzítsd a „Visszatérítve” gombbal.",
+        ]
+      : [
+          mixed
+            ? "Térítsd vissza átutalással (két rendelés közös fizetése: a Stripe-ban indított visszatérítésből a webshop nem tudja, melyik rendelésé a pénz), utána rögzítsd a „Visszatérítve” gombbal."
+            : "Térítsd vissza a Stripe irányítópultján vagy átutalással, utána rögzítsd a „Visszatérítve” gombbal.",
+        ];
   return [
     ...happened,
     refund.notedBefore

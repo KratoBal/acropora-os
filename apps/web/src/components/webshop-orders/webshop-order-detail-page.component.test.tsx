@@ -2486,6 +2486,16 @@ describe("WebshopOrderDetailPage", () => {
     expect(await noticeText({ shopCancelled: true })).not.toContain(
       "korábban már jeleztük",
     );
+    // a returned refund of an order that is not canceled: not the admin again
+    const open = await noticeText({
+      shopCancelled: false,
+      refundReturned: true,
+    });
+    expect(open).toContain(
+      "Térítsd vissza a Stripe irányítópultján vagy átutalással",
+    );
+    expect(open).not.toContain("adminjában");
+    expect(open).not.toContain("sikertelen lezáráskor");
   });
 
   it("the Visszatérítve button asks first, sends the optional note, and the notice turns into who and when (card abf3f8f4)", async () => {
