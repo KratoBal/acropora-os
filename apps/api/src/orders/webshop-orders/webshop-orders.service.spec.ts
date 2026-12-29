@@ -4,11 +4,16 @@ import assert from "node:assert/strict";
 import {
   PERSONAL_DELIVERY_REASON,
   WEBSHOP_STALE_THRESHOLD_DEFAULTS,
+  type WebshopOrderStatus,
   type WebshopStaleThreshold,
+  type WebshopStatusMailOutcome,
 } from "@acropora/types";
 import { describe, it } from "node:test";
 
-import { ServiceUnavailableException } from "@nestjs/common";
+import {
+  ServiceUnavailableException,
+  UnprocessableEntityException,
+} from "@nestjs/common";
 
 import {
   MedusaAdminHttpError,
@@ -913,10 +918,13 @@ describe("WebshopOrdersService.changeStatus", () => {
       /** The override trace: the `requested` row cannot be written / cannot be marked applied. */
       requestError?: boolean;
       markError?: boolean;
+      /** The order has just come in; what the shop answers to each step (by default the mail went). */
+      fresh?: Partial<Record<string, WebshopStatusMailOutcome | Error>>;
     } = {},
   ) {
     const sent: Record<string, unknown>[] = [];
     const audited: unknown[] = [];
+    let at = "pending_processing";
     const client = {
       order: async () => ({
         ...(options.cancelled ? { status: "canceled" } : {}),
@@ -942,20 +950,35 @@ describe("WebshopOrdersService.changeStatus", () => {
       orderBusinessStatus: async () =>
         options.noStatus
           ? null
-          : {
-              order_id: "order_38",
-              status: "stocking",
-              label: "Készletezés alatt",
-              changed_at: "2026-10-05T10:00:00.000Z",
-              next_statuses: [
-                { status: "out_for_delivery", label: "Kiszállítás" },
-                {
-                  status: "closed_unsuccessfully",
-                  label: "Sikertelenül lezárt rendelés",
-                },
-              ],
-              history: [],
-            },
+          : options.fresh
+            ? {
+                order_id: "order_38",
+                status: at,
+                label: at,
+                changed_at: "2026-10-05T10:00:00.000Z",
+                next_statuses: [
+                  "confirmed",
+                  "stocking",
+                  "closed_unsuccessfully",
+                ]
+                  .filter((status) => status !== at)
+                  .map((status) => ({ status, label: status })),
+                history: [],
+              }
+            : {
+                order_id: "order_38",
+                status: "stocking",
+                label: "Készletezés alatt",
+                changed_at: "2026-10-05T10:00:00.000Z",
+                next_statuses: [
+                  { status: "out_for_delivery", label: "Kiszállítás" },
+                  {
+                    status: "closed_unsuccessfully",
+                    label: "Sikertelenül lezárt rendelés",
+                  },
+                ],
+                history: [],
+              },
       transitionBusinessStatus: async (
         id: string,
         status: string,
@@ -963,6 +986,12 @@ describe("WebshopOrdersService.changeStatus", () => {
       ) => {
         if (options.transitionError) throw options.transitionError;
         sent.push({ id, status, notify });
+        if (options.fresh) {
+          const answer = options.fresh[status] ?? { sent: true };
+          if (answer instanceof Error) throw answer;
+          at = status;
+          return answer;
+        }
         return notify
           ? { sent: false, reason: "mail_off" }
           : { sent: false, reason: "not_requested" };
@@ -1090,6 +1119,132 @@ describe("WebshopOrdersService.changeStatus", () => {
     assert.deepEqual(result.mail, { sent: false, reason: "mail_off" });
   });
 
+  /*
+    ELŐBB A VISSZAIGAZOLÁS (kártya b0720d6d): a szerződés a visszaigazoló levéllel jön létre. MI PIROSÍT: az új rendelés a levél nélkül lép
+    előre; a „Vevő értesítése” kivétele a visszaigazoló levelet is elviszi; lezárásnál vagy visszaigazolt rendelésnél is megy; az elbukott
+    levél vagy lépés után a kért lépés mégis elindul, vagy a kezelő nem tudja meg, miért nem.
+  */
+  const step = (
+    service: ReturnType<typeof statusService>,
+    to: WebshopOrderStatus,
+    notify = true,
+  ) => service.orders.changeStatus("order_38", to, "user_1", notify, NOW);
+
+  it("a new order stepped straight on is confirmed first, with its letter, whatever the box says", async () => {
+    const service = statusService({
+      fresh: { stocking: { sent: false, reason: "not_requested" } },
+    });
+    const result = await step(service, "stocking", false);
+    assert.deepEqual(service.sent, [
+      { id: "order_38", status: "confirmed", notify: true },
+      { id: "order_38", status: "stocking", notify: false },
+    ]);
+    assert.deepEqual(
+      service.audited.map((row) => {
+        const { from, to, mail } = row as Record<string, unknown>;
+        return [from, to, mail];
+      }),
+      // the confirmation's row says what became of its letter
+      [
+        ["pending_processing", "confirmed", { sent: true }],
+        ["confirmed", "stocking", undefined],
+      ],
+    );
+    assert.deepEqual(result.confirmation, { sent: true });
+    assert.deepEqual(result.mail, { sent: false, reason: "not_requested" });
+    assert.equal(result.stopped, undefined);
+    assert.equal(result.order.status.code, "stocking");
+  });
+
+  it("a close sends no confirmation, the confirmation itself goes once, and may still be asked for without a letter", async () => {
+    const closed = statusService({ fresh: {} });
+    await step(closed, "closed_unsuccessfully");
+    assert.deepEqual(
+      closed.sent.map((row) => row.status),
+      ["closed_unsuccessfully"],
+    );
+    const quiet = statusService({ fresh: {} });
+    const confirmed = await step(quiet, "confirmed", false);
+    assert.deepEqual(quiet.sent, [
+      { id: "order_38", status: "confirmed", notify: false },
+    ]);
+    assert.equal(confirmed.confirmation, undefined);
+    assert.deepEqual((quiet.audited[0] as { mail?: unknown }).mail, {
+      sent: true,
+    });
+    // the order is confirmed by now: the next step is one step
+    await step(quiet, "stocking");
+    assert.deepEqual(
+      quiet.sent.map((row) => row.status),
+      ["confirmed", "stocking"],
+    );
+  });
+
+  it("a confirmation the shop refuses leaves the order where it was", async () => {
+    const service = statusService({
+      fresh: {
+        confirmed: new MedusaAdminHttpError(
+          400,
+          JSON.stringify({
+            message: "confirmed cannot transition to confirmed",
+          }),
+        ),
+      },
+    });
+    await assert.rejects(step(service, "stocking"), (error: unknown) => {
+      assert.ok(error instanceof UnprocessableEntityException);
+      assert.match(
+        error.message,
+        /^A státusz nem változott\. A webshop válasza: /,
+      );
+      return true;
+    });
+    assert.equal(service.sent.length, 1);
+    assert.deepEqual(service.audited, []);
+  });
+
+  it("a letter that failed stops the asked step, and the sentence says what to do", async () => {
+    const service = statusService({
+      fresh: { confirmed: { sent: false, reason: "failed" } },
+    });
+    const result = await step(service, "stocking");
+    assert.deepEqual(
+      service.sent.map((row) => row.status),
+      ["confirmed"],
+    );
+    assert.equal(result.order.status.code, "confirmed");
+    assert.equal(
+      result.stopped,
+      "A rendelés visszaigazolva lett, de a visszaigazoló levél nem ment ki, ezért a „Készletezés alatt” lépés elmaradt. Küldd újra az értesítőt az előzményeknél, és utána léptesd tovább.",
+    );
+    // letters switched off in the shop are the owner's choice, not a failure: the step goes on
+    const off = statusService({
+      fresh: { confirmed: { sent: false, reason: "event_off" } },
+    });
+    const went = await step(off, "stocking");
+    assert.equal(went.stopped, undefined);
+    assert.deepEqual(went.confirmation, { sent: false, reason: "event_off" });
+  });
+
+  it("a second step the shop refuses leaves the order confirmed, and says so with the shop's reason", async () => {
+    const service = statusService({
+      fresh: {
+        stocking: new MedusaAdminHttpError(
+          422,
+          JSON.stringify({ message: "Nincs készlet" }),
+        ),
+      },
+    });
+    const result = await step(service, "stocking");
+    assert.equal(result.order.status.code, "confirmed");
+    assert.deepEqual(result.confirmation, { sent: true });
+    assert.equal(
+      result.stopped,
+      "A rendelés visszaigazolva lett, de a „Készletezés alatt” lépés elmaradt. A webshop válasza: Nincs készlet",
+    );
+    assert.equal(service.audited.length, 1);
+  });
+
   // kártya cc4a8ccb. MI PIROSÍT: a webshopban lemondott rendelés egy régi lapról mégis továbbléptethető
   it("a canceled order is not stepped on, and nothing is written", async () => {
     const { orders, sent, audited } = statusService({ cancelled: true });
@@ -1126,7 +1281,12 @@ describe("WebshopOrdersService.changeStatus", () => {
     const result = await orders.resendStatusMail("order_38", "user_1", NOW);
     assert.deepEqual(sent, [{ id: "order_38", resend: true }]);
     assert.deepEqual(audited, [
-      { userId: "user_1", orderId: "order_38", mail: { sent: true } },
+      {
+        userId: "user_1",
+        orderId: "order_38",
+        mail: { sent: true },
+        status: "stocking",
+      },
     ]);
     assert.deepEqual(result.mail, { sent: true });
 

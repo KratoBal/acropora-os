@@ -6,6 +6,7 @@ import {
   type WebshopStaleThreshold,
   type WebshopBalanceReceipt,
   type WebshopTransferReceipt,
+  type WebshopStatusMailOutcome,
 } from "@acropora/types";
 
 import {
@@ -159,6 +160,8 @@ export class WebshopOrdersRepository {
     orderId: string;
     from: string | null;
     to: string;
+    /** Only the confirmation's: what became of the letter that makes the contract (b0720d6d). */
+    mail?: WebshopStatusMailOutcome;
   }): Promise<void> {
     await prisma.auditLog.create({
       data: {
@@ -166,7 +169,11 @@ export class WebshopOrdersRepository {
         action: "webshop-order.status-changed",
         entityType: "WebshopOrder",
         entityId: input.orderId,
-        metadata: { from: input.from, to: input.to },
+        metadata: {
+          from: input.from,
+          to: input.to,
+          ...(input.mail && { mail: input.mail }),
+        },
       },
     });
   }
@@ -325,6 +332,8 @@ export class WebshopOrdersRepository {
     userId: string;
     orderId: string;
     mail: { sent: boolean; reason?: string };
+    /** Which status' letter it was: the resend sends the last one. */
+    status: string | null;
   }): Promise<void> {
     await prisma.auditLog.create({
       data: {
@@ -332,7 +341,10 @@ export class WebshopOrdersRepository {
         action: "webshop-order.status-mail-resent",
         entityType: "WebshopOrder",
         entityId: input.orderId,
-        metadata: input.mail,
+        metadata: {
+          ...input.mail,
+          ...(input.status && { status: input.status }),
+        },
       },
     });
   }

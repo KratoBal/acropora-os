@@ -12,6 +12,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -32,6 +33,7 @@ import {
   SHIPPING_OVERRIDE_REASON_MIN,
   WEBSHOP_ORDER_STATUS_LABELS,
   staleHoursOf,
+  webshopConfirmsFirst,
   type WebshopOrderStatus,
   type WebshopStaleThreshold,
 } from "@acropora/types";
@@ -781,23 +783,52 @@ export class WebshopOrdersService {
     const overrideRowId = override
       ? await this.repository.requestShippingOverride(override)
       : null;
+    /*
+      ELŐBB A VISSZAIGAZOLÁS (kártya b0720d6d, `webshopConfirmsFirst`): a levele mindig megy, a „Vevő értesítése” a kért lépés levelére szól.
+      Két levél nem mehet: feldolgozásra váró rendelés még nem volt visszaigazolva, és oda egy sem lép vissza; ha közben más igazolta vissza,
+      a webshop a lépést elutasítja, és itt semmi nem történik tovább. Ha a levél elbukott, a kért lépés nem indul: az újraküldés az utolsó
+      állapot levelét küldi, tovább léptetve ezt már nem lehetne.
+    */
+    const from = current.status as WebshopOrderStatus;
+    let confirmation: WebshopStatusMailOutcome | undefined;
+    const stoppedAfterConfirmation = async (
+      stopped: string,
+    ): Promise<WebshopOrderStatusChangeResult> => ({
+      // the first step stands in the shop: if the fresh page cannot be read, the sentence still has to reach the operator
+      order: await this.detail(id, now).catch(() => {
+        throw new ServiceUnavailableException(stopped);
+      }),
+      mail: confirmation!,
+      confirmation: confirmation!,
+      stopped,
+    });
+    if (webshopConfirmsFirst(from, to)) {
+      confirmation = await this.moveInShop(client, id, "confirmed", true);
+      await this.repository.recordStatusChange({
+        userId,
+        orderId: id,
+        from,
+        to: "confirmed",
+        mail: confirmation,
+      });
+      if (!confirmation.sent && confirmation.reason === "failed")
+        return stoppedAfterConfirmation(
+          `A rendelés visszaigazolva lett, de a visszaigazoló levél nem ment ki, ezért a „${WEBSHOP_ORDER_STATUS_LABELS[to]}” lépés elmaradt. Küldd újra az értesítőt az előzményeknél, és utána léptesd tovább.`,
+        );
+    }
     let mail: WebshopStatusMailOutcome;
     try {
-      mail = await client.transitionBusinessStatus(id, to, notifyCustomer);
+      mail = await this.moveInShop(
+        client,
+        id,
+        to,
+        notifyCustomer,
+        confirmation &&
+          `A rendelés visszaigazolva lett, de a „${WEBSHOP_ORDER_STATUS_LABELS[to]}” lépés elmaradt.`,
+      );
     } catch (error) {
-      if (
-        error instanceof MedusaAdminHttpError &&
-        error.status >= 400 &&
-        error.status < 500
-      )
-        throw new UnprocessableEntityException(
-          `A státusz nem változott. A webshop válasza: ${webshopErrorMessage(error.body) ?? `HTTP ${error.status}`}`,
-        );
-      if (error instanceof MedusaAdminHttpError)
-        throw new ServiceUnavailableException(
-          `A webshop nem érhető el, a státusz nem változott (HTTP ${error.status}).`,
-        );
-      throw error;
+      if (!confirmation || !(error instanceof HttpException)) throw error;
+      return stoppedAfterConfirmation(error.message);
     }
     if (override && overrideRowId)
       try {
@@ -814,15 +845,45 @@ export class WebshopOrdersService {
     await this.repository.recordStatusChange({
       userId,
       orderId: id,
-      from: current.status,
+      from: confirmation ? "confirmed" : current.status,
       to,
+      ...(to === "confirmed" && { mail }),
     });
     return {
       order: await this.detail(id, now),
       mail,
+      ...(confirmation && { confirmation }),
       shippingGateOverridden: override !== null && override.kind !== "personal",
       personalDelivery: override?.kind === "personal",
     };
+  }
+
+  /** Egy állapotlépés a webshopban; az elutasítása a webshop saját mondatával, az elérhetetlensége külön hibaként jön. */
+  private async moveInShop(
+    client: MedusaAdminClient,
+    id: string,
+    to: WebshopOrderStatus,
+    notifyCustomer: boolean,
+    /** What stands after a failure, when it is not simply "nothing changed". */
+    standing = "A státusz nem változott.",
+  ): Promise<WebshopStatusMailOutcome> {
+    try {
+      return await client.transitionBusinessStatus(id, to, notifyCustomer);
+    } catch (error) {
+      if (
+        error instanceof MedusaAdminHttpError &&
+        error.status >= 400 &&
+        error.status < 500
+      )
+        throw new UnprocessableEntityException(
+          `${standing} A webshop válasza: ${webshopErrorMessage(error.body) ?? `HTTP ${error.status}`}`,
+        );
+      if (error instanceof MedusaAdminHttpError)
+        throw new ServiceUnavailableException(
+          `${standing} A webshop nem érhető el (HTTP ${error.status}).`,
+        );
+      throw error;
+    }
   }
 
   /** A kapu tényei egy rendelésről: bolti átvétel-e, a kiállított számla és az aktív, csomagszámos csomag (ugyanaz, mint a lépéssoré). */
@@ -887,7 +948,12 @@ export class WebshopOrdersService {
         );
       throw error;
     }
-    await this.repository.recordStatusMailResent({ userId, orderId: id, mail });
+    await this.repository.recordStatusMailResent({
+      userId,
+      orderId: id,
+      mail,
+      status: status?.status ?? null,
+    });
     return { order: await this.detail(id, now), mail };
   }
 

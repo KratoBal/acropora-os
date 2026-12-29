@@ -92,6 +92,37 @@ describe(
       await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
     });
 
+    // kártya b0720d6d: a visszaigazoló levél sorsa a naplóból olvasható
+    it("a confirmation's row and a resend say what became of the letter", async () => {
+      await repository.recordStatusChange({
+        userId,
+        orderId: ORDER,
+        from: "pending_processing",
+        to: "confirmed",
+        mail: { sent: false, reason: "failed" },
+      });
+      await repository.recordStatusMailResent({
+        userId,
+        orderId: ORDER,
+        mail: { sent: true },
+        status: "confirmed",
+      });
+      const written = await rows();
+      const metadata = (action: string) =>
+        written.find((row) => row.action === action)?.metadata;
+      assert.equal(written.length, 2);
+      assert.deepEqual(metadata("webshop-order.status-changed"), {
+        from: "pending_processing",
+        to: "confirmed",
+        mail: { sent: false, reason: "failed" },
+      });
+      assert.deepEqual(metadata("webshop-order.status-mail-resent"), {
+        sent: true,
+        status: "confirmed",
+      });
+      await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
+    });
+
     it("an overridden shipping gate has its own row: requested before the webshop call, applied after it, and the status row keeps its shape", async () => {
       const trace = {
         userId,

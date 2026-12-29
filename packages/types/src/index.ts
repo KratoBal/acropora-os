@@ -2214,6 +2214,7 @@ export {
   webshopNegativeTotalRefusal,
   WEBSHOP_PROFORMA_DUE_DAYS,
   WEBSHOP_PROFORMA_MISSING_AFTER_DAYS,
+  webshopConfirmsFirst,
   webshopProformaExpired,
   WEBSHOP_ORDER_STAGES,
   WEBSHOP_ORDER_STAGE_LABELS,

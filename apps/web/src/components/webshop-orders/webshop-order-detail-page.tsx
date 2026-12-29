@@ -25,6 +25,7 @@ import {
   type WebshopOrderAddressInput,
   type WebshopVariantOption,
   type WebshopOrderStatus,
+  type WebshopOrderStatusChangeResult,
   type WebshopOrderStep,
   type WebshopParcelSize,
   type WebshopShippingNoticeOutcome,
@@ -49,6 +50,7 @@ import {
   type WebshopProformaAdvance,
   type WebshopProformaSummary,
   WEBSHOP_INVOICE_BUYER_MISMATCH_PREFIX,
+  webshopConfirmsFirst,
   webshopNegativeTotalRefusal,
   billingEmailModeFor,
   BILLING_MAIL_OUTCOME_UNKNOWN,
@@ -318,7 +320,7 @@ function StatusDialog({
     try {
       await onSubmit(
         next as WebshopOrderStatus,
-        notify,
+        notify || next === "confirmed",
         withOverride && !personal ? reason : undefined,
         personalOffered && personal ? true : undefined,
       );
@@ -371,11 +373,22 @@ function StatusDialog({
         <label className="flex items-center gap-2 text-sm text-pilot-grey-700">
           <input
             type="checkbox"
-            checked={notify}
+            // the letter that makes the contract goes with this step (b0720d6d)
+            checked={notify || next === "confirmed"}
+            disabled={next === "confirmed"}
             onChange={(event) => setNotify(event.target.checked)}
           />
           Vevő értesítése
         </label>
+        {next &&
+        webshopConfirmsFirst(order.status.code, next as WebshopOrderStatus) ? (
+          <p
+            data-testid="visszaigazolas-elobb"
+            className="text-sm text-pilot-grey-700"
+          >
+            A vevő most megkapja a visszaigazoló levelet is.
+          </p>
+        ) : null}
         {next === "closed_unsuccessfully" && order.pickupMissing ? (
           <p
             role="alert"
@@ -527,6 +540,8 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
   const token = session?.token ?? "";
   const testIssuer = useBillingTestIssuer(token, canIssue || canSendProforma);
   const [mailNotice, setMailNotice] = useState<string | null>(null);
+  // the order was confirmed, the asked step did not happen: said under the header until the next step
+  const [stoppedStep, setStoppedStep] = useState<string | null>(null);
   const changeStatus = async (
     status: WebshopOrderStatus,
     notifyCustomer: boolean,
@@ -558,7 +573,8 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
             notifyCustomer,
           );
     setOrder(result.order);
-    setMailNotice(statusMailText(result.mail));
+    setMailNotice(statusChangeText(result));
+    setStoppedStep(result.stopped ?? null);
     setNow(Date.now());
   };
   const resendStatusMail = async () => {
@@ -862,6 +878,7 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           onSyncTransferToShop={syncTransferToShop}
           onChangeStatus={changeStatus}
           mailNotice={mailNotice}
+          stoppedStep={stoppedStep}
           onResendStatusMail={resendStatusMail}
           onIssueInvoice={issueInvoice}
           invoiceMail={invoiceMail}
@@ -2197,6 +2214,20 @@ export function mailStateOf(status: string): {
 }
 
 /** A státuszlevél sorsa egy mondatban (commerce #479 okai). */
+/** A státuszváltás levele; ha az OS előbb visszaigazolta a rendelést (`webshopConfirmsFirst`), a két levél sorsa külön mondat. */
+export function statusChangeText(
+  result: Pick<
+    WebshopOrderStatusChangeResult,
+    "mail" | "confirmation" | "stopped"
+  >,
+): string {
+  if (!result.confirmation) return statusMailText(result.mail);
+  const confirmation = `Visszaigazoló levél: ${statusMailText(result.confirmation)}`;
+  return result.stopped
+    ? confirmation
+    : `${confirmation} A mostani állapot levele: ${statusMailText(result.mail)}`;
+}
+
 export function statusMailText(mail: WebshopStatusMailOutcome): string {
   if (mail.sent) return "A vevő megkapta a státuszlevelet.";
   switch (mail.reason) {
@@ -2212,6 +2243,10 @@ export function statusMailText(mail: WebshopStatusMailOutcome): string {
       return "Ez a levél már korábban kiment.";
     case "shipped_mail_sent":
       return "A „Feladtuk” levél már kiment, ezért státuszlevél nem ment.";
+    case "event_off":
+      return "Ez a levél a beállításokban ki van kapcsolva, a vevő nem kapta meg.";
+    case "queued":
+      return "A levél sorban áll, a webshop még küldi.";
     case "failed":
       return "A levél küldése nem sikerült. Az „Értesítő újraküldése” gombbal megismételheted.";
     default:
@@ -3132,6 +3167,7 @@ function OrderBody({
   onSyncTransferToShop,
   onChangeStatus,
   mailNotice,
+  stoppedStep,
   onResendStatusMail,
   onIssueInvoice,
   invoiceMail,
@@ -3195,6 +3231,7 @@ function OrderBody({
     personalDelivery?: boolean,
   ) => Promise<void>;
   mailNotice: string | null;
+  stoppedStep: string | null;
   onResendStatusMail: () => Promise<void>;
   onIssueInvoice: (confirmation: WebshopInvoiceConfirmation) => Promise<void>;
   invoiceMail: WebshopInvoiceIssueResult<WebshopOrderDetail>["mail"];
@@ -3346,6 +3383,16 @@ function OrderBody({
           onClose={() => setStatusOpen(false)}
           onSubmit={onChangeStatus}
         />
+      ) : null}
+
+      {stoppedStep ? (
+        <p
+          role="alert"
+          data-testid="lepes-elmaradt"
+          className="rounded-2xl border border-pilot-amber-100 bg-pilot-amber-50 px-5 py-3 text-sm text-pilot-grey-800"
+        >
+          {stoppedStep}
+        </p>
       ) : null}
 
       <Card title="Feldolgozás">
