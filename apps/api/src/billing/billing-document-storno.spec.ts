@@ -25,6 +25,10 @@ import type { DocumentStore } from "../service-assets/document-store/document-st
 import { osCancellation } from "./billing-document-detail-read.js";
 import type { BillingDocumentStockRepository } from "./billing-document-stock.repository.js";
 import { BillingDocumentStornoService } from "./billing-document-storno.service.js";
+import type {
+  GiftCardSaleState,
+  WebshopGiftCardSaleService,
+} from "./webshop-gift-card-sale.service.js";
 import { BillingDocumentsService } from "./billing-documents.service.js";
 import type {
   BillingDocumentRow,
@@ -111,6 +115,8 @@ function setup(
     finalAfterClaim?: { status: string } | null;
     /** The original's own fields (a TIG invoice: Balázs 2026-11-11 13:22 UTC). */
     originalOver?: Record<string, unknown>;
+    /** What the shop says of the gift card the order sold. */
+    giftCard?: GiftCardSaleState;
   } = {},
 ) {
   const state = {
@@ -119,6 +125,7 @@ function setup(
     created: null as Record<string, unknown> | null,
     stock: [] as unknown[][],
     puts: [] as string[],
+    asked: [] as string[],
   };
   const original = () =>
     ({
@@ -179,6 +186,12 @@ function setup(
       },
     } as unknown as BillingDocumentStockRepository,
     {
+      of: async (orderId: string) => {
+        state.asked.push(orderId);
+        return options.giftCard ?? { state: "unspent" };
+      },
+    } as unknown as WebshopGiftCardSaleService,
+    {
       stornoInvoice: async (xml: string) => {
         state.calls.push(xml);
         return (
@@ -227,6 +240,98 @@ function setup(
   };
   return { service, state };
 }
+
+/*
+  A MEGVETT AJÁNDÉKKÁRTYA SZÁMLÁJA (kártya 737b26cf). MI PIROSÍT: elköltött, nem látható vagy nem olvasható kártyánál a sztornó
+  mégis foglal vagy hív; több elköltött kártyából nem mindet nevezi meg; a visszavont vagy ki nem adott kártya számlája elakad; az
+  elutasított sztornó újrapróbálása kikerüli; egy másik számla sztornója is a bolttól függ.
+*/
+describe("az ajándékkártya eladásának sztornója", () => {
+  const SALE = {
+    documentType: "ADVANCE_INVOICE",
+    originalOver: { id: "webshop-order_1" },
+  };
+  const refused = async (
+    giftCard: GiftCardSaleState,
+    error: typeof ConflictException | typeof ServiceUnavailableException,
+    message: RegExp,
+    storno?: Storno,
+  ) => {
+    const s = setup({ ...SALE, giftCard, storno });
+    await assert.rejects(
+      s.service.storno("doc-1", undefined, USER),
+      (e: unknown) => e instanceof error && message.test(e.message),
+    );
+    assert.deepEqual(s.state.asked, ["order_1"]);
+    assert.deepEqual([s.state.calls.length, s.state.created], [0, null]);
+    return s;
+  };
+
+  it("elköltött kártyánál nincs foglalás és hívás, és minden elköltött kártya meg van nevezve", async () => {
+    await refused(
+      {
+        state: "spent",
+        cards: [
+          { last4: "PTFP", spent: 2100 },
+          { last4: "ABCD", spent: 500 },
+        ],
+      },
+      ConflictException,
+      /nincs sztornózva.*…PTFP: 2100 Ft, …ABCD: 500 Ft/,
+    );
+  });
+
+  it("ha a kártya nem látszik a listán, vagy a bolt nem felel, a sztornó áll, és a két mondat más", async () => {
+    await refused(
+      { state: "unlisted" },
+      ConflictException,
+      /régebbi annál, amit a webshop listája mutat/,
+    );
+    await refused(
+      { state: "unreadable" },
+      ServiceUnavailableException,
+      /webshop most nem olvasható/,
+    );
+  });
+
+  it("az elutasított sztornó újrapróbálása is átmegy rajta", async () => {
+    const s = await refused(
+      { state: "unreadable" },
+      ServiceUnavailableException,
+      /webshop most nem olvasható/,
+      {
+        id: "storno-1",
+        status: "ISSUE_FAILED",
+        invoiceNumber: null,
+        issueDate: null,
+        pdfStorageKey: null,
+        syncError: "x",
+      },
+    );
+    assert.equal(s.state.storno?.status, "ISSUE_FAILED");
+  });
+
+  it("el nem költött (visszavont vagy ki nem adott) kártyánál elkészül", async () => {
+    const s = setup({ ...SALE, giftCard: { state: "unspent" } });
+    await s.service.storno("doc-1", undefined, USER);
+    assert.deepEqual([s.state.asked, s.state.calls.length], [["order_1"], 1]);
+  });
+
+  it("más számla, a webshop sima számlája és a díjbekérőből készült előleg sem kérdezi a boltot", async () => {
+    for (const over of [
+      {},
+      { originalOver: { id: "webshop-order_1" } },
+      {
+        documentType: "ADVANCE_INVOICE",
+        originalOver: { id: "webshop-proforma-order_1-eloleg" },
+      },
+    ]) {
+      const s = setup({ ...over, giftCard: { state: "unreadable" } });
+      await s.service.storno("doc-1", undefined, USER);
+      assert.deepEqual([s.state.asked, s.state.calls.length], [[], 1]);
+    }
+  });
+});
 
 describe("a sztornó szolgáltatás", () => {
   it("kikapcsolt kapcsolóval, díjbekérőre vagy nem kiállított számlára nem hív", async () => {

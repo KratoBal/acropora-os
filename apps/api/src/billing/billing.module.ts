@@ -9,6 +9,7 @@ import { BillingDocumentEmailRepository } from "./billing-document-email.reposit
 import { BillingDocumentEmailDraftService } from "./billing-document-email-draft.service.js";
 import { BillingDocumentLanguageService } from "./billing-document-language.service.js";
 import { WebshopOrderCancellationService } from "./webshop-order-cancellation.service.js";
+import { WebshopGiftCardSaleService } from "./webshop-gift-card-sale.service.js";
 import { BillingDocumentEmailService } from "./billing-document-email.service.js";
 import { BillingDocumentAdvanceController } from "./billing-document-advance.controller.js";
 import { BillingDocumentFinalController } from "./billing-document-final.controller.js";
@@ -110,6 +111,7 @@ import { ProformaAutoAdvanceService } from "./auto-advance/proforma-auto-advance
     BillingDocumentEmailDraftService,
     BillingDocumentLanguageService,
     WebshopOrderCancellationService,
+    WebshopGiftCardSaleService,
     OutgoingPackageService,
     ExternalInvoicePdfScheduler,
     ExternalInvoiceMailPdfScheduler,
