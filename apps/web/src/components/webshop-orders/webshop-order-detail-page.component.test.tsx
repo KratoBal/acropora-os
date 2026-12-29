@@ -993,6 +993,8 @@ describe("WebshopOrderDetailPage", () => {
       );
       expect(dialog.queryByTestId("lezaras-szamla-nelkul")).toBeNull();
       expect(dialog.queryByTestId("lezaras-penz-nelkul")).toBeNull();
+      // nor does the refusal of the other step stay above this one
+      expect(dialog.queryByRole("alert")).toBeNull();
     });
   });
 

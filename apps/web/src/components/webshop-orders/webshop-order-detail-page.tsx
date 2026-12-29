@@ -406,7 +406,12 @@ function StatusDialog({
             chevron
             aria-label="Következő státusz"
             value={next}
-            onChange={setNext}
+            onChange={(value) => {
+              setNext(value);
+              // the refusal spoke about the other step
+              setError(null);
+              setGateHeld(false);
+            }}
             className="mt-1 [&_select]:h-10"
           >
             {order.nextStatuses.map((option) => (
