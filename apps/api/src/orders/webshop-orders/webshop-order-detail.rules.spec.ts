@@ -1050,7 +1050,21 @@ describe("the manual refund notice", () => {
   it("says whether the shop canceled the order, also under closed_unsuccessfully, and says nothing when it cannot tell", () => {
     const of = (orderStatus: string | undefined) =>
       toDetail({
-        order: order({ metadata: mark(), status: orderStatus } as never),
+        // a captured, unrefunded card payment: without it there is no notice at all
+        order: order({
+          metadata: mark(),
+          status: orderStatus,
+          payment_collections: [
+            {
+              status: "captured",
+              amount: 40700,
+              authorized_amount: 40700,
+              captured_amount: 40700,
+              refunded_amount: null,
+              payments: [],
+            },
+          ],
+        } as never),
         status: status("closed_unsuccessfully"),
         facts: NO_FACTS,
         customerOrderCount: 1,
