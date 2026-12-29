@@ -47,6 +47,7 @@ import {
   orderPaymentProviderId,
   paymentMethodLabel,
   paymentStateOf,
+  type ConfirmationLetter,
   type WebshopOrderFacts,
   primaryPaymentCollection,
 } from "./webshop-orders.rules.js";
@@ -745,8 +746,8 @@ export function toDetail(input: {
   staleHours?: Partial<Record<WebshopOrderStatus, { hours: number }>>;
   /** A kártyás fizetés útja a webshopból; `null` vagy hiányzó: nincs ilyen (vagy nem olvasható). */
   orderPayment?: MedusaOrderPayment | null;
-  /** `confirmationLetterGone`, only where `needsConfirmationLetter`. */
-  letterGone?: boolean | null;
+  /** What became of the confirmation letter; only where `needsConfirmationLetter`. */
+  letter?: ConfirmationLetter;
 }): WebshopOrderDetail {
   const { order, status, facts, now } = input;
   const code = isStatus(status?.status) ? status!.status : null;
@@ -777,7 +778,7 @@ export function toDetail(input: {
   const cancelled = cancelledInShop(order.status === "canceled", code);
   const confirmationMissing = confirmationMissingOf(
     { code, createdAt: order.created_at, cancelled },
-    input.letterGone,
+    input.letter,
     now,
   );
   return {

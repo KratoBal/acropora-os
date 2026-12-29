@@ -885,6 +885,24 @@ export class WebshopOrdersRepository {
     return traces;
   }
 
+  /** The orders a webshop letter of this template was thrown away for, on the Levélsablonok page (card ab9a3cff). */
+  async discardedMailOrders(template: string): Promise<Set<string>> {
+    const rows = await prisma.auditLog.findMany({
+      where: {
+        entityType: "WebshopMail",
+        action: "webshop_mail.discarded",
+        metadata: { path: ["template"], equals: template },
+      },
+      select: { metadata: true },
+    });
+    return new Set(
+      rows.flatMap(({ metadata }) => {
+        const id = (metadata as { resourceId?: unknown } | null)?.resourceId;
+        return typeof id === "string" ? [id] : [];
+      }),
+    );
+  }
+
   /**
    * AZ AKTÍV KÉSZLETHIÁNYOK a megadott rendelésekre (card ac167fc2): rendelésenként a nyitott (OPEN) és a megállapodott (AGREED) hiányok
    * száma. EGY kötegelt olvasás az oldal összes azonosítójára; hiány nélküli rendelés nincs a térképben.

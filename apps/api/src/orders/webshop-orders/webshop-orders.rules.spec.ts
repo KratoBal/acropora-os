@@ -10,9 +10,10 @@ import { WebshopOrderListQueryDto } from "./dto/webshop-order-list-query.dto.js"
 import {
   NO_FACTS,
   applyFilters,
-  confirmationLetterGone,
+  confirmationLetterOf,
   confirmationMissingOf,
   needsConfirmationLetter,
+  queuedLetterOf,
   shortageCountsOf,
   countersOf,
   inView,
@@ -28,6 +29,7 @@ import {
   sortItems,
   stageOf,
   toListItem,
+  type ConfirmationLetter,
 } from "./webshop-orders.rules.js";
 
 /*
@@ -98,52 +100,63 @@ describe("the missing confirmation (b0720d6d)", () => {
   it("reads from the audit what became of the letter", () => {
     for (const [name, traces, expected] of [
       ["nothing recorded", [], null],
-      ["went", [moved("confirmed", { sent: true })], true],
+      ["went", [moved("confirmed", { sent: true })], "gone"],
       [
         "waits in the shop's queue",
         [moved("confirmed", { sent: false, reason: "queued" })],
-        true,
+        "queued",
       ],
-      ["failed", [moved("confirmed", failed)], false],
+      ["failed", [moved("confirmed", failed)], "missing"],
       [
         "not asked for, then the next step",
         [
           moved("confirmed", { sent: false, reason: "not_requested" }),
           moved("stocking"),
         ],
-        false,
+        "missing",
       ],
       [
         "failed, then sent again",
         [moved("confirmed", failed), resent("confirmed")],
-        true,
+        "gone",
       ],
       [
         "sent again without success",
         [moved("confirmed", failed), resent("confirmed", false)],
-        false,
+        "missing",
       ],
       [
         "another status' letter sent again",
         [moved("confirmed", failed), moved("stocking"), resent("stocking")],
-        false,
+        "missing",
       ],
-      ["the step was skipped", [moved("stocking")], false],
+      ["the step was skipped", [moved("stocking")], "missing"],
       [
         "closed, then reopened, never confirmed",
         [moved("closed_unsuccessfully"), moved("stocking")],
-        false,
+        "missing",
       ],
       ["confirmed before the letter was recorded", [moved("confirmed")], null],
     ] as const)
-      assert.equal(confirmationLetterGone(traces), expected, name);
+      assert.equal(confirmationLetterOf(traces), expected, name);
+  });
+
+  it("a queued letter is stuck, thrown away, or gone since", () => {
+    const of = (id: string) =>
+      queuedLetterOf(id, new Set(["a", "both"]), new Set(["b", "both"]));
+    assert.deepEqual(["a", "b", "both", "c"].map(of), [
+      "stuck",
+      "missing",
+      "stuck",
+      "gone",
+    ]);
   });
 
   it("marks from the 24th hour, until the order leaves the shop", () => {
     const mark = (
       code: string | null,
       hours: number,
-      gone: boolean | null = false,
+      gone: ConfirmationLetter = "missing",
       cancelled = false,
     ) =>
       confirmationMissingOf(
@@ -159,12 +172,14 @@ describe("the missing confirmation (b0720d6d)", () => {
       ["confirmed", "stocking"].map((code) => [
         mark(code, 23.9),
         mark(code, 24),
-        mark(code, 24, true),
+        mark(code, 24, "gone"),
         mark(code, 24, null),
+        mark(code, 24, "queued"),
+        mark(code, 24, "stuck"),
       ]),
       [
-        [null, "letter", null, null],
-        [null, "letter", null, null],
+        [null, "letter", null, null, null, "queue"],
+        [null, "letter", null, null, null, "queue"],
       ],
     );
     for (const code of [
@@ -175,7 +190,7 @@ describe("the missing confirmation (b0720d6d)", () => {
       null,
     ])
       assert.equal(mark(code, 100), null, String(code));
-    assert.equal(mark("pending_processing", 100, false, true), null);
+    assert.equal(mark("pending_processing", 100, "missing", true), null);
     assert.equal(needsConfirmationLetter("confirmed", hoursAgo(24), NOW), true);
     assert.equal(
       needsConfirmationLetter("pending_processing", hoursAgo(24), NOW),

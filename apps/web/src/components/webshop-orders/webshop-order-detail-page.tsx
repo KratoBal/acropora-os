@@ -2219,6 +2219,9 @@ export function confirmationMissingText(
 ): string {
   if (order.confirmationMissing === "status")
     return "Több mint 24 órája nincs visszaigazolva. Az ÁSZF szerint a leadástól számított 48 óra után a vevőt nem köti a rendelése.";
+  // the queue sends it from any status; a resend would be a second letter
+  if (order.confirmationMissing === "queue")
+    return "A visszaigazoló levél elakadt a webshop sorában, a vevő nem kapta meg, pedig a szerződés azzal jön létre. A Levélsablonok lapon, az „Elakadt webshop levelek” között tedd újra sorba.";
   return order.status.code === "confirmed"
     ? "A vevő nem kapott visszaigazoló levelet, pedig a szerződés azzal jön létre. Küldd újra az értesítőt az előzményeknél, mielőtt továbblépteted."
     : "A vevő nem kapott visszaigazoló levelet, pedig a szerződés azzal jön létre. Ebből az állapotból már nem küldhető, írj neki külön. Ez a jel a kiszállításig vagy az átvehető állapotig marad.";

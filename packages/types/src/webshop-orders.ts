@@ -94,9 +94,10 @@ export const WEBSHOP_ORDER_STALE_DEFAULTS = staleHoursOf(
  * állítható és kikapcsolható, ez a határidő nem.
  *
  * - `status`: a rendelés még feldolgozásra vár, a „Visszaigazolva” lépés küldi a levelet;
- * - `letter`: a rendelés már továbbment, de a levél nem ment ki (elbukott, nem kérték, ki van kapcsolva, vagy a lépés kimaradt).
+ * - `letter`: a rendelés már továbbment, de a levél nem ment ki (elbukott, nem kérték, ki van kapcsolva, elvetették, vagy a lépés kimaradt);
+ * - `queue`: a levél elakadt a webshop sorában, onnan tehető újra sorba (az újraküldés egy második levelet küldene).
  */
-export type WebshopConfirmationMissing = "status" | "letter";
+export type WebshopConfirmationMissing = "status" | "letter" | "queue";
 export const WEBSHOP_CONFIRMATION_MISSING_AFTER_HOURS = 24;
 
 /** A listafej számlálói: mindegyik egy szűrő is. */

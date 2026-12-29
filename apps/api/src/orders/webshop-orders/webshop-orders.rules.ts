@@ -220,16 +220,23 @@ export interface WebshopOrderFacts {
 export type ConfirmationTrace = { action: string; metadata: unknown };
 
 /**
- * MI LETT A VISSZAIGAZOLÓ LEVÉLLEL, a rendelés naplósoraiból (régebbi elöl). `null`: nem tudjuk, és amit nem tudunk, azt nem jelezzük: a
- * rendelést nem az OS léptette, vagy a sor még a levél sorsa nélkül íródott. `false` az is, ha a rendelés visszaigazolás nélkül lépett
- * tovább. A sorban álló levél kiment-nek számít: a webshop küldi, amint tudja.
+ * MI LETT A VISSZAIGAZOLÓ LEVÉLLEL.
+ *
+ * - `gone`: kiment;
+ * - `queued`: a webshop sorába került. Az OS által készített leveleknél minden bukás ez, a végleges is: hogy kiment-e, azt a webshop elakadt
+ *   levelei és az elvetettek döntik el (`queuedLetterOf`);
+ * - `missing`: nem ment ki, vagy a rendelés visszaigazolás nélkül lépett tovább;
+ * - `null`: nem tudjuk, és amit nem tudunk, azt nem jelezzük: a rendelést nem az OS léptette, vagy a sor még a levél sorsa nélkül íródott.
  */
-export function confirmationLetterGone(
+export type ConfirmationLetter = "gone" | "queued" | "stuck" | "missing" | null;
+
+/** A levél sorsa a rendelés naplósoraiból (régebbi elöl). */
+export function confirmationLetterOf(
   traces: readonly ConfirmationTrace[],
-): boolean | null {
+): ConfirmationLetter {
   let moved = false;
   let confirmed = false;
-  let gone: boolean | null = null;
+  let letter: ConfirmationLetter = null;
   for (const { action, metadata } of traces) {
     const row = (metadata ?? {}) as {
       to?: unknown;
@@ -242,16 +249,33 @@ export function confirmationLetterGone(
       moved = true;
       if (row.to !== "confirmed") continue;
       confirmed = true;
-      if (row.mail) gone = letterGone(row.mail);
+      if (row.mail) letter = letterOf(row.mail);
     } else if (action === STATUS_MAIL_RESENT_ACTION)
-      if (row.status === "confirmed" && letterGone(row)) gone = true;
+      // a resend that failed does not undo a letter that went or waits
+      if (row.status === "confirmed" && letterOf(row) !== "missing")
+        letter = letter === "gone" ? "gone" : letterOf(row);
   }
-  return moved && !confirmed ? false : gone;
+  return moved && !confirmed ? "missing" : letter;
 }
-const letterGone = (mail: { sent?: unknown; reason?: unknown }): boolean =>
-  mail.sent === true ||
-  mail.reason === "already_sent" ||
-  mail.reason === "queued";
+const letterOf = (mail: {
+  sent?: unknown;
+  reason?: unknown;
+}): "gone" | "queued" | "missing" =>
+  mail.sent === true || mail.reason === "already_sent"
+    ? "gone"
+    : mail.reason === "queued"
+      ? "queued"
+      : "missing";
+
+/** A letter that went into the shop's queue: stuck there, thrown away, or gone since. */
+export function queuedLetterOf(
+  orderId: string,
+  stuck: ReadonlySet<string>,
+  discarded: ReadonlySet<string>,
+): ConfirmationLetter {
+  if (stuck.has(orderId)) return "stuck";
+  return discarded.has(orderId) ? "missing" : "gone";
+}
 
 export const STATUS_CHANGED_ACTION = "webshop-order.status-changed";
 export const STATUS_MAIL_RESENT_ACTION = "webshop-order.status-mail-resent";
@@ -273,16 +297,15 @@ const isDayOld = (createdAt: string, now: Date) =>
 /** `WebshopConfirmationMissing`; once the order has left the shop, it is no longer a question whether it was accepted. */
 export function confirmationMissingOf(
   order: { code: string | null; createdAt: string; cancelled: boolean },
-  letterGone: boolean | null | undefined,
+  letter: ConfirmationLetter | undefined,
   now: Date,
 ): WebshopConfirmationMissing | null {
   if (order.cancelled) return null;
   if (order.code === "pending_processing")
     return isDayOld(order.createdAt, now) ? "status" : null;
-  return needsConfirmationLetter(order.code, order.createdAt, now) &&
-    letterGone === false
-    ? "letter"
-    : null;
+  if (!needsConfirmationLetter(order.code, order.createdAt, now)) return null;
+  if (letter === "stuck") return "queue";
+  return letter === "missing" ? "letter" : null;
 }
 export const NO_FACTS: WebshopOrderFacts = {
   invoiceNumber: null,
@@ -451,8 +474,8 @@ export function toListItem(
   facts: WebshopOrderFacts,
   now: Date,
   thresholds = WEBSHOP_ORDER_STALE_DEFAULTS,
-  /** `confirmationLetterGone`, only where `needsConfirmationLetter`. */
-  letterGone?: boolean | null,
+  /** Only where `needsConfirmationLetter`. */
+  letter?: ConfirmationLetter,
 ): WebshopOrderListItem {
   const code = isStatus(row.business_status.code)
     ? row.business_status.code
@@ -465,7 +488,7 @@ export function toListItem(
   const cancelled = cancelledInShop(row.status === "canceled", code);
   const confirmationMissing = confirmationMissingOf(
     { code, createdAt: row.created_at, cancelled },
-    letterGone,
+    letter,
     now,
   );
   return {

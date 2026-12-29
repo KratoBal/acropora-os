@@ -1024,6 +1024,10 @@ describe("WebshopOrderDetailPage", () => {
     expect(await said("confirmed", "letter")).toMatch(
       /Küldd újra az értesítőt/,
     );
+    // a stuck letter is put back in the shop's queue: a resend would be a second one
+    const stuck = await said("confirmed", "queue");
+    expect(stuck).toMatch(/„Elakadt webshop levelek” között tedd újra sorba/);
+    expect(stuck).not.toMatch(/újra az értesítőt/);
     expect(await said("stocking", "letter")).toMatch(
       /már nem küldhető, írj neki külön/,
     );

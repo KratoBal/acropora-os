@@ -8,7 +8,7 @@ import { PERSONAL_DELIVERY_REASON } from "@acropora/types";
 
 import { integrationDatabaseGate } from "../../common/integration-database.js";
 import { nincsMaradek } from "../../common/takaritas-leltar.js";
-import { confirmationLetterGone } from "./webshop-orders.rules.js";
+import { confirmationLetterOf } from "./webshop-orders.rules.js";
 import { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 
 /**
@@ -124,10 +124,10 @@ describe(
       // the rows as they are written are the rows the 24-hour mark reads
       const traces = await repository.confirmationTraces([ORDER]);
       assert.equal(
-        confirmationLetterGone(traces.get(ORDER)!.slice(0, 1)),
-        false,
+        confirmationLetterOf(traces.get(ORDER)!.slice(0, 1)),
+        "missing",
       );
-      assert.equal(confirmationLetterGone(traces.get(ORDER)!), true);
+      assert.equal(confirmationLetterOf(traces.get(ORDER)!), "gone");
       await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
     });
 
@@ -263,6 +263,35 @@ describe(
         ],
       );
       await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
+    });
+
+    it("the orders whose letter of one kind was thrown away", async () => {
+      const mails = ["mail_b0720d6d_1", "mail_b0720d6d_2"];
+      const where = { entityType: "WebshopMail", entityId: { in: mails } };
+      await prisma.auditLog.deleteMany({ where });
+      await prisma.auditLog.createMany({
+        data: ["order-status-confirmed", "order-status-closed"].map(
+          (template, index) => ({
+            userId,
+            action: "webshop_mail.discarded",
+            entityType: "WebshopMail",
+            entityId: mails[index]!,
+            metadata: {
+              template,
+              orderNumber: 38,
+              resourceId: `${ORDER}_${index}`,
+            },
+          }),
+        ),
+      });
+      const found = await repository.discardedMailOrders(
+        "order-status-confirmed",
+      );
+      assert.deepEqual(
+        [found.has(`${ORDER}_0`), found.has(`${ORDER}_1`)],
+        [true, false],
+      );
+      await prisma.auditLog.deleteMany({ where });
     });
   },
 );
