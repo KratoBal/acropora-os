@@ -62,6 +62,7 @@ describe("webshop order status change: the shipping gate override", () => {
     as: AuthenticatedUser,
     overrideReason?: string,
     personalDelivery?: boolean,
+    receipt: { withoutInvoice?: boolean; receiptNumber?: string } = {},
   ) => {
     const seen: unknown[][] = [];
     const orders = {
@@ -75,7 +76,12 @@ describe("webshop order status change: the shipping gate override", () => {
     )(orders);
     void controller.changeStatus(
       "order_38",
-      { status: "out_for_delivery", overrideReason, personalDelivery } as never,
+      {
+        status: "out_for_delivery",
+        overrideReason,
+        personalDelivery,
+        ...receipt,
+      } as never,
       as,
     );
     return seen[0]!;
@@ -117,6 +123,23 @@ describe("webshop order status change: the shipping gate override", () => {
         false,
       );
     }
+  });
+
+  it("the pickup's closing without an invoice reaches the service with the receipt's number, and is false unless it was ticked", () => {
+    const choice = (receipt?: Parameters<typeof call>[3]) => {
+      const { withoutInvoice, receiptNumber } = call(
+        user("SALES"),
+        undefined,
+        undefined,
+        receipt,
+      )[5] as { withoutInvoice: boolean; receiptNumber?: string };
+      return [withoutInvoice, receiptNumber];
+    };
+    assert.deepEqual(
+      choice({ withoutInvoice: true, receiptNumber: "2876/00003" }),
+      [true, "2876/00003"],
+    );
+    assert.deepEqual(choice(), [false, undefined]);
   });
 
   it("the reason reaches the service as the caller wrote it", () => {

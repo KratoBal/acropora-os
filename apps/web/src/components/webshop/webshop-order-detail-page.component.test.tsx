@@ -7,7 +7,10 @@ import type {
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { WebshopOrderDetailPage } from "./webshop-order-detail-page";
+import {
+  oldPickupTillNote,
+  WebshopOrderDetailPage,
+} from "./webshop-order-detail-page";
 
 const navigation = vi.hoisted(() => ({
   push: vi.fn(),
@@ -90,6 +93,56 @@ function baseDetail(overrides: Partial<UnasOrderDetail> = {}): UnasOrderDetail {
     ...overrides,
   };
 }
+
+/*
+  A RÉGI BOLT NYITOTT BOLTI ÁTVÉTELE (kártya 37232444). MI PIROSÍT: ha a nyitott átvételen nem áll ott, hogy az OS pénztárába nem való; ha
+  futáros, lezárt vagy törölt rendelésen is ott áll; ha előre kifizetett vagy számlázott rendelésnél pénztárgépet kér.
+*/
+describe("the till note of an open store pickup from the old shop", () => {
+  const pickup = {
+    shippingName: "Személyes átvétel az üzletünkben",
+    paymentName: "Készpénzzel vagy bankkártyával üzletünkben",
+    unasStatusLabel: "Átvehető",
+  };
+  const note = (overrides: Partial<UnasOrderDetail>) =>
+    oldPickupTillNote(baseDetail({ ...pickup, ...overrides }));
+
+  it("stands on the page, with both halves when it is paid in the shop", async () => {
+    auth.session = viewerSession;
+    api.getOne.mockResolvedValue(baseDetail(pickup));
+    render(createElement(WebshopOrderDetailPage, { orderId: "order-1" }));
+    expect(
+      await screen.findByText(/Az OS pénztárában ne add el/),
+    ).toHaveTextContent("Átadáskor a pénztárgépbe be kell ütni.");
+  });
+
+  it("asks for no cash register receipt when it is prepaid or already invoiced", () => {
+    const invoiced = {
+      invoices: [
+        { id: "i", invoiceNumber: "ACRW-1" },
+      ] as UnasOrderDetail["invoices"],
+    };
+    for (const other of [
+      { paymentName: "Kedvezményes SIMPLEPAY Bankkártyás fizetés" },
+      invoiced,
+    ]) {
+      expect(note(other)).toContain("Az OS pénztárában ne add el");
+      expect(note(other)).not.toContain("pénztárgép");
+    }
+  });
+
+  it("is gone from a finished order, and never stands on a shipped one", () => {
+    for (const other of [
+      { status: "COMPLETED" },
+      { status: "CANCELLED" },
+      { unasStatusLabel: "Megrendelés lezárva" },
+      { unasDeletedAt: "2026-12-29T10:00:00.000Z" },
+      { shippingName: "GLS házhozszállítás" },
+      { shippingName: null },
+    ] as Partial<UnasOrderDetail>[])
+      expect(note(other), JSON.stringify(other)).toBeNull();
+  });
+});
 
 function refreshResult(
   detailOverrides: Partial<UnasOrderDetail> = {},

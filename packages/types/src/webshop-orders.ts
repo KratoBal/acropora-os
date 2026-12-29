@@ -465,6 +465,15 @@ export const SHIPPING_GATE_SENTENCE_PREFIX = "A Kiszállítás előtt kell:";
 export const SHIPPING_OVERRIDE_REASON_MAX = 500;
 
 /**
+ * A BOLTI ÁTVÉTEL LEZÁRÁSA SZÁMLA NÉLKÜL (acrobot 85698): az OS rákérdez, nem tilt. Az elutasítás mondatának eleje, ebből ismeri fel a
+ * felület, hogy a lezárás a számla kérdésén állt meg.
+ */
+export const PICKUP_INVOICE_SENTENCE_PREFIX =
+  "Ehhez a rendeléshez nincs számla.";
+/** A pénztárgép-nyugta száma a választás mellett (nem kötelező), például 2876/00003. */
+export const PICKUP_RECEIPT_NUMBER_MAX = 40;
+
+/**
  * A SZEMÉLYES KISZÁLLÍTÁS (Luca, 2026-11-20 08:17 UTC, a Kiszállítás kivétele a kapu alól; acrobot 57771): ritkán, de a kolléga viszi ki a csomagot, ilyenkor
  * csomag nincs, SZÁMLA viszont kell. Nem felülbírálás: külön, kimondott választás a Kiszállítás gombnál, saját naplósorral (ki, mikor, ok). Az ok állandó, a
  * kezelő nem ír indokot: a választás maga az ok.
@@ -503,6 +512,8 @@ export interface WebshopOrderStatusChangeResult {
   shippingGateOverridden?: boolean;
   /** Igaz, ha a Kiszállítás személyes kiszállításként ment át (csomag nélkül; a napló tartalmazza, ki és mikor). */
   personalDelivery?: boolean;
+  /** Igaz, ha egy bolti átvételt számla nélkül zártak le, a kezelő kimondott választásával (a napló tartalmazza, ki és mikor). */
+  closedWithoutInvoice?: boolean;
 }
 
 /** Egy jóváírás a rendelésen: a Medusa `credit_lines` sora (kártya e62a1a64). `other`: ismeretlen hivatkozás, nem találgatjuk. */
@@ -540,6 +551,17 @@ export interface WebshopOrderDetail {
    * Hiányzik, ha nincs ilyen, vagy a webshop még nem küldi.
    */
   pickupMissing?: { cardHeld: boolean; closeCancels: boolean };
+  /**
+   * Bolti átvétel, amelyhez még nincs számla: a „Lezárva” lépés rákérdez. `stockByInvoice`: a készletet és a bolt foglalását a számla
+   * rendezi (`WEBSHOP_STOCK_SETTLE`), tehát számla nélkül egyik sem változik.
+   */
+  pickupInvoiceMissing?: { stockByInvoice: boolean };
+  /** Bolti átvétel, amelyet számla nélkül zártak le: ki, mikor, és a nyugta száma, ha megadta. Hiányzik, ha azóta van számla. */
+  closedWithoutInvoice?: {
+    at: string;
+    by: string | null;
+    receiptNumber: string | null;
+  };
   customer: {
     name: string | null;
     email: string;

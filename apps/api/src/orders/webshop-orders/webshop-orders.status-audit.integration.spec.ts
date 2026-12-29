@@ -226,6 +226,61 @@ describe(
       );
     });
 
+    it("a pickup closed without an invoice has its own row, and the order reads back the last one: who, when, which receipt", async () => {
+      await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
+      assert.equal(await repository.closedWithoutInvoice(ORDER), null);
+      const trace = {
+        kind: "without-invoice" as const,
+        userId,
+        orderId: ORDER,
+        from: "ready_for_pickup",
+        to: "closed",
+        reason: "A vevő nyugtát kapott a pénztárgépből",
+        missing: ["kiállított számla"],
+      };
+      await repository.requestShippingOverride({
+        ...trace,
+        receiptNumber: null,
+      });
+      // another exception of the same order is not this one
+      const rowId = await repository.requestShippingOverride({
+        ...trace,
+        receiptNumber: "2876/00003",
+      });
+      await repository.markShippingOverrideApplied(rowId, {
+        ...trace,
+        receiptNumber: "2876/00003",
+      });
+      await repository.requestShippingOverride({
+        ...trace,
+        kind: "personal",
+        reason: PERSONAL_DELIVERY_REASON,
+      });
+      const [first, second] = await rows();
+      assert.equal(first!.action, "webshop-order.closed-without-invoice");
+      assert.deepEqual(second!.metadata, {
+        status: "applied",
+        from: "ready_for_pickup",
+        to: "closed",
+        reason: trace.reason,
+        missing: ["kiállított számla"],
+        receiptNumber: "2876/00003",
+      });
+      const kept = await repository.closedWithoutInvoice(ORDER);
+      const user = await prisma.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: { displayName: true },
+      });
+      assert.deepEqual(
+        kept && { by: kept.by, receiptNumber: kept.receiptNumber },
+        {
+          by: user.displayName,
+          receiptNumber: "2876/00003",
+        },
+      );
+      assert.ok(!Number.isNaN(Date.parse(kept!.at)));
+    });
+
     // kártya b0720d6d: a lista a visszaigazoló levél sorsát innen olvassa
     it("the confirmation's traces come per order, oldest first, without the other rows", async () => {
       await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });

@@ -85,11 +85,13 @@ import {
   proformaOf,
 } from "./webshop-order-invoice.rules.js";
 import { parcelOf } from "./webshop-order-parcel.rules.js";
+import { pickupCloseDecision } from "./webshop-order-pickup-close.rules.js";
 import {
   shippingGateDecision,
   type ShippingGateFacts,
 } from "./webshop-order-shipping-gate.rules.js";
 import {
+  CLOSED_WITHOUT_INVOICE_REASON,
   WebshopOrdersRepository,
   type ShippingOverrideTrace,
 } from "./webshop-orders.repository.js";
@@ -591,8 +593,24 @@ export class WebshopOrdersService {
       order,
       detail.status.code,
     );
+    // a store pickup without an invoice: asked at the closing, and said afterwards who closed it so (acrobot 85698)
+    const pickupWithoutInvoice =
+      shipping.storePickup &&
+      !detail.cancelled &&
+      !(
+        detail.invoice?.status === "ISSUED" ||
+        externalSettlingNumber(externalInvoice)
+      );
+    const closedWithoutInvoice =
+      pickupWithoutInvoice && detail.status.code === "closed"
+        ? await this.repository.closedWithoutInvoice(id)
+        : null;
     return {
       ...detail,
+      ...(pickupWithoutInvoice && {
+        pickupInvoiceMissing: { stockByInvoice: webshopStockSettleEnabled() },
+      }),
+      ...(closedWithoutInvoice && { closedWithoutInvoice }),
       manualRefund: manualRefundBesideTransfer(
         detail.manualRefund,
         transferRefund,
@@ -794,6 +812,8 @@ export class WebshopOrdersService {
       overrideReason?: string;
       canOverride?: boolean;
       personalDelivery?: boolean;
+      withoutInvoice?: boolean;
+      receiptNumber?: string;
     } = {},
   ): Promise<WebshopOrderStatusChangeResult> {
     const client = await this.client();
@@ -864,6 +884,36 @@ export class WebshopOrdersService {
           to,
           reason: PERSONAL_DELIVERY_REASON,
           missing: decision.missing,
+        };
+    }
+    /*
+      A BOLTI ÁTVÉTEL LEZÁRÁSA (acrobot 85698): számla nélkül az OS rákérdez, nem tilt. A kezelő választása ugyanúgy a webshop-hívás ELŐTT íródik,
+      mint a felülbírálás: ha a nyoma nem marad meg, a lépés nem indul.
+    */
+    if (
+      to === "closed" &&
+      order &&
+      shippingOf(order.shipping_methods ?? []).storePickup
+    ) {
+      const decision = pickupCloseDecision({
+        to,
+        storePickup: true,
+        invoiceNumber: await this.settlingNumber(id),
+        withoutInvoice: options.withoutInvoice === true,
+        receiptNumber: options.receiptNumber,
+      });
+      if (decision.kind === "ask")
+        throw new ConflictException(decision.sentence);
+      if (decision.kind === "without")
+        override = {
+          kind: "without-invoice",
+          userId,
+          orderId: id,
+          from: current.status,
+          to,
+          reason: CLOSED_WITHOUT_INVOICE_REASON,
+          missing: ["kiállított számla"],
+          receiptNumber: decision.receiptNumber,
         };
     }
     const overrideRowId = override
@@ -942,7 +992,7 @@ export class WebshopOrdersService {
       } catch (error) {
         // the shipping already happened: the `requested` row (who, why, what was missing) stays as the trace, and the failure is only logged
         this.logger.error(
-          `Order ${id} shipped by user ${userId} with the gate overridden, but audit row ${overrideRowId} was not marked applied: ${error instanceof Error ? error.message : String(error)}`,
+          `Order ${id} was moved to ${to} by user ${userId} with an exception (${override.kind ?? "override"}), but audit row ${overrideRowId} was not marked applied: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
     await this.recordMove({
@@ -965,8 +1015,11 @@ export class WebshopOrdersService {
       order: detail,
       mail,
       ...(confirmation && { confirmation }),
-      shippingGateOverridden: override !== null && override.kind !== "personal",
+      shippingGateOverridden: override !== null && !override.kind,
       personalDelivery: override?.kind === "personal",
+      ...(override?.kind === "without-invoice" && {
+        closedWithoutInvoice: true,
+      }),
     };
   }
 
@@ -1027,6 +1080,21 @@ export class WebshopOrdersService {
   }
 
   /** A kapu tényei egy rendelésről: bolti átvétel-e, a kiállított számla és az aktív, csomagszámos csomag (ugyanaz, mint a lépéssoré). */
+  /** The number of the invoice that settles the order: the OS's own, or the one bound to its transfer; `null` if it has none. */
+  private async settlingNumber(id: string): Promise<string | null> {
+    const [invoices, externals] = await Promise.all([
+      this.repository.settlingInvoices([id]),
+      this.repository.externalInvoices([id]),
+    ]);
+    return factsOf(
+      invoices.get(id),
+      null,
+      false,
+      false,
+      externalSettlingNumber(externals.get(id)),
+    ).invoiceNumber;
+  }
+
   private async shippingGateFacts(id: string): Promise<ShippingGateFacts> {
     const client = await this.client();
     const order = await this.fromWebshop(() => client.order(id));

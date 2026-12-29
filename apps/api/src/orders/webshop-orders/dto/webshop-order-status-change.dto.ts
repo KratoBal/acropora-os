@@ -1,8 +1,15 @@
 import {
+  PICKUP_RECEIPT_NUMBER_MAX,
   WEBSHOP_ORDER_STATUSES,
   type WebshopOrderStatus,
 } from "@acropora/types";
-import { IsBoolean, IsIn, IsOptional, IsString } from "class-validator";
+import {
+  IsBoolean,
+  IsIn,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from "class-validator";
 
 export class WebshopOrderStatusChangeDto {
   @IsIn([...WEBSHOP_ORDER_STATUSES])
@@ -29,4 +36,15 @@ export class WebshopOrderStatusChangeDto {
   @IsOptional()
   @IsBoolean()
   personalDelivery?: boolean;
+
+  /** Bolti átvétel lezárása számla nélkül: a kezelő kimondja, hogy a vevő nyugtát kapott. Csak akkor számít, ha nincs számla. */
+  @IsOptional()
+  @IsBoolean()
+  withoutInvoice?: boolean;
+
+  /** A pénztárgép-nyugta száma a `withoutInvoice` mellé, ha a kezelő tudja. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(PICKUP_RECEIPT_NUMBER_MAX)
+  receiptNumber?: string;
 }

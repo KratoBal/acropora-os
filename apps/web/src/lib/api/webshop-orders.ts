@@ -106,6 +106,8 @@ export const webshopOrdersApi = {
     overrideReason?: string,
     /** A személyes kiszállítás választása (Luca, 2026-11-20): csak akkor megy, ha igaz. */
     personalDelivery?: boolean,
+    /** Bolti átvétel lezárása számla nélkül: a vevő nyugtát kapott (a száma nem kötelező). Csak akkor megy, ha a kezelő jelölte. */
+    receipt?: { number: string },
   ) {
     return apiRequest<WebshopOrderStatusChangeResult>(
       `/webshop-orders/${encodeURIComponent(id)}/status`,
@@ -117,6 +119,12 @@ export const webshopOrdersApi = {
           notifyCustomer,
           ...(overrideReason ? { overrideReason } : {}),
           ...(personalDelivery ? { personalDelivery: true } : {}),
+          ...(receipt
+            ? {
+                withoutInvoice: true,
+                ...(receipt.number ? { receiptNumber: receipt.number } : {}),
+              }
+            : {}),
         }),
       },
     );

@@ -754,6 +754,131 @@ describe("WebshopOrderDetailPage", () => {
   });
 
   /*
+    A BOLTI ÁTVÉTEL LEZÁRÁSA SZÁMLA NÉLKÜL (acrobot 85698). MI PIROSÍT: ha az elsődleges gomb nem a számlát nyitja, vagy maga lezár; ha a nyugta
+    jelölése nélkül elküldhető; ha a választás nem jut el a kérésig; ha a készlet-mondat akkor is áll, amikor a számla nem von le; ha más
+    lépésnél is kérdez; ha a lezárt rendelésen nem látszik, ki és mire zárta.
+  */
+  describe("closing a store pickup without an invoice", () => {
+    const pickup = {
+      ...detail,
+      invoice: null,
+      shipping: { ...detail.shipping, storePickup: true, pickupPoint: null },
+      status: { ...detail.status, code: "ready_for_pickup", label: "Átvehető" },
+      nextStatuses: [{ status: "closed", label: "Megrendelés lezárva" }],
+      pickupInvoiceMissing: { stockByInvoice: true },
+    } as WebshopOrderDetail;
+    const open = async (order: WebshopOrderDetail) => {
+      api.detail.mockResolvedValue(order);
+      render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Státusz módosítása" }),
+      );
+      return within(screen.getByRole("dialog", { name: "Státusz módosítása" }));
+    };
+    const names = (dialog: ReturnType<typeof within>) =>
+      dialog
+        .getAllByRole("button")
+        .map((button: HTMLElement) => button.textContent);
+
+    it("offers the invoice first: the button closes nothing, it opens the invoice's own window", async () => {
+      const dialog = await open(pickup);
+      const question = dialog.getByTestId("lezaras-szamla-nelkul");
+      expect(question.textContent).toContain("nincs számla");
+      expect(question.textContent).toContain(
+        "Az OS pénztárába ne üsd be a rendelést, mert akkor a készlet kétszer csökken.",
+      );
+      expect(names(dialog)).toEqual(["Mégse", "Számla kiállítása"]);
+      fireEvent.click(
+        dialog.getByRole("button", { name: "Számla kiállítása" }),
+      );
+      expect((await invoiceDialog()).textContent).toContain(
+        "valódi számla készül",
+      );
+      expect(
+        screen.queryByRole("dialog", { name: "Státusz módosítása" }),
+      ).toBeNull();
+      expect(api.changeStatus).not.toHaveBeenCalled();
+      expect(api.issueInvoice).not.toHaveBeenCalled();
+    });
+
+    it("with the receipt ticked it closes, the number trimmed; the hand work with the stock is said", async () => {
+      api.changeStatus.mockResolvedValue({
+        order: {
+          ...pickup,
+          nextStatuses: [],
+          closedWithoutInvoice: {
+            at: "2026-12-29T17:00:00.000Z",
+            by: "Minta Mária",
+            receiptNumber: "2876/00003",
+          },
+        },
+        mail: { sent: false, reason: "no_mail_for_status" },
+        closedWithoutInvoice: true,
+      });
+      const dialog = await open(pickup);
+      expect(dialog.queryByLabelText("Nyugta száma, ha tudod")).toBeNull();
+      fireEvent.click(dialog.getByRole("checkbox", { name: /nyugtát kapott/ }));
+      expect(dialog.getByTestId("lezaras-szamla-nelkul").textContent).toContain(
+        "mindkettőt kézzel kell rendezni",
+      );
+      fireEvent.change(dialog.getByLabelText("Nyugta száma, ha tudod"), {
+        target: { value: " 2876/00003 " },
+      });
+      expect(names(dialog)).toEqual(["Mégse", "Lezárás számla nélkül"]);
+      fireEvent.click(
+        dialog.getByRole("button", { name: "Lezárás számla nélkül" }),
+      );
+      const kept = await screen.findByTestId("szamla-nelkul-zarva");
+      expect(kept.textContent).toContain("(2876/00003)");
+      expect(kept.textContent).toContain("Minta Mária");
+      expect(api.changeStatus).toHaveBeenCalledWith(
+        "token",
+        "order_38",
+        "closed",
+        true,
+        undefined,
+        undefined,
+        { number: "2876/00003" },
+      );
+    });
+
+    it("says nothing about stock while the invoice takes none", async () => {
+      const dialog = await open({
+        ...pickup,
+        pickupInvoiceMissing: { stockByInvoice: false },
+      });
+      fireEvent.click(dialog.getByRole("checkbox", { name: /nyugtát kapott/ }));
+      expect(
+        dialog.getByTestId("lezaras-szamla-nelkul").textContent,
+      ).not.toMatch(/készlet|pénztárába/);
+    });
+
+    it("asks on a stale page too, when the server stopped at the invoice, and only for the closing", async () => {
+      api.changeStatus.mockRejectedValue(
+        new Error("Ehhez a rendeléshez nincs számla. Állítsd ki a számlát."),
+      );
+      const stale = { ...pickup, pickupInvoiceMissing: undefined };
+      const dialog = await open({
+        ...stale,
+        nextStatuses: [
+          ...stale.nextStatuses,
+          { status: "closed_unsuccessfully", label: "Sikertelenül lezárt" },
+        ],
+      });
+      expect(dialog.queryByTestId("lezaras-szamla-nelkul")).toBeNull();
+      fireEvent.click(
+        dialog.getByRole("button", { name: "Státusz módosítása" }),
+      );
+      expect(await dialog.findByTestId("lezaras-szamla-nelkul")).toBeTruthy();
+      fireEvent.change(
+        dialog.getByRole("combobox", { name: "Következő státusz" }),
+        { target: { value: "closed_unsuccessfully" } },
+      );
+      expect(dialog.queryByTestId("lezaras-szamla-nelkul")).toBeNull();
+    });
+  });
+
+  /*
     A KISZÁLLÍTÁSI KAPU FELÜLBÍRÁLÁSA (kártya 33a0d3c7). MI PIROSÍT: ha a felülbírálás a kapu mondata nélkül (más 409-nél, elavult lapnál) is
     megjelenik; ha jog nélkül megjelenik; ha indok nélkül (vagy 10 karakter alatt) elküldhető; ha az indok nem jut el a kérésig; ha az
     első, indok nélküli próbálkozás is indokot küld.

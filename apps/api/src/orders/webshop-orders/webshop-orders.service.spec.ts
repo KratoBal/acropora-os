@@ -1126,6 +1126,10 @@ describe("WebshopOrdersService.changeStatus", () => {
       dayClosedAt?: Date;
       parcel?: boolean;
       storePickup?: boolean;
+      /** Waiting in the shop to be collected: the next step is the closing. */
+      collectable?: boolean;
+      /** The row of a pickup closed without an invoice. */
+      closedWithout?: object;
       /** The override trace: the `requested` row cannot be written / cannot be marked applied. */
       requestError?: boolean;
       markError?: boolean;
@@ -1176,20 +1180,31 @@ describe("WebshopOrdersService.changeStatus", () => {
                   .map((status) => ({ status, label: status })),
                 history: [],
               }
-            : {
-                order_id: "order_38",
-                status: "stocking",
-                label: "Készletezés alatt",
-                changed_at: "2026-10-05T10:00:00.000Z",
-                next_statuses: [
-                  { status: "out_for_delivery", label: "Kiszállítás" },
-                  {
-                    status: "closed_unsuccessfully",
-                    label: "Sikertelenül lezárt rendelés",
-                  },
-                ],
-                history: [],
-              },
+            : options.collectable
+              ? {
+                  order_id: "order_38",
+                  status: sent.length ? "closed" : "ready_for_pickup",
+                  label: sent.length ? "Megrendelés lezárva" : "Átvehető",
+                  changed_at: "2026-10-05T10:00:00.000Z",
+                  next_statuses: sent.length
+                    ? []
+                    : [{ status: "closed", label: "Megrendelés lezárva" }],
+                  history: [],
+                }
+              : {
+                  order_id: "order_38",
+                  status: "stocking",
+                  label: "Készletezés alatt",
+                  changed_at: "2026-10-05T10:00:00.000Z",
+                  next_statuses: [
+                    { status: "out_for_delivery", label: "Kiszállítás" },
+                    {
+                      status: "closed_unsuccessfully",
+                      label: "Sikertelenül lezárt rendelés",
+                    },
+                  ],
+                  history: [],
+                },
       transitionBusinessStatus: async (
         id: string,
         status: string,
@@ -1228,6 +1243,7 @@ describe("WebshopOrdersService.changeStatus", () => {
         audited.push({ requested: input });
         return "audit_row_1";
       },
+      closedWithoutInvoice: async () => options.closedWithout ?? null,
       markShippingOverrideApplied: async (rowId: string, input: unknown) => {
         if (options.markError) throw new Error("audit update failed");
         audited.push({ applied: rowId, trace: input });
@@ -1968,6 +1984,110 @@ describe("WebshopOrdersService.changeStatus", () => {
     );
     assert.equal(refused.sent.length, 0);
     assert.deepEqual(refused.audited, [{ requested: PERSONAL_TRACE }]);
+  });
+
+  /*
+    A BOLTI ÁTVÉTEL LEZÁRÁSA SZÁMLA NÉLKÜL (acrobot 85698). MI PIROSÍT: ha kérdés nélkül lezár; ha a kérdés után bármi eljut a webshopba vagy a
+    naplóba; ha a választás nyoma a webshop-hívás UTÁN íródik; ha a választás felülbírálásnak látszik; ha a rendelésen nem marad meg.
+  */
+  const PICKUP = {
+    storePickup: true,
+    collectable: true,
+    invoice: false,
+    parcel: false,
+  };
+  const WITHOUT = {
+    kind: "without-invoice",
+    userId: "user_1",
+    orderId: "order_38",
+    from: "ready_for_pickup",
+    to: "closed",
+    reason: "A vevő nyugtát kapott a pénztárgépből",
+    missing: ["kiállított számla"],
+    receiptNumber: "2876/00003",
+  };
+  const close = (
+    made: ReturnType<typeof statusService>,
+    choice: { withoutInvoice?: boolean; receiptNumber?: string } = {},
+  ) =>
+    made.orders.changeStatus("order_38", "closed", "user_1", true, NOW, choice);
+
+  it("closing a store pickup without an invoice asks: nothing reaches the shop or the audit", async () => {
+    const made = statusService(PICKUP);
+    await assert.rejects(close(made), (error: unknown) => {
+      assert.equal((error as Error).constructor.name, "ConflictException");
+      assert.match(
+        (error as Error).message,
+        /^Ehhez a rendeléshez nincs számla/,
+      );
+      return true;
+    });
+    assert.deepEqual([made.sent, made.audited], [[], []]);
+  });
+
+  it("with the operator's choice it closes: requested before the shop's call, applied after, and the order says who and when", async () => {
+    const without = {
+      at: "2026-12-29T17:00:00.000Z",
+      by: "Luca",
+      receiptNumber: "2876/00003",
+    };
+    const made = statusService({ ...PICKUP, closedWithout: without });
+    const result = await close(made, {
+      withoutInvoice: true,
+      receiptNumber: "2876/00003",
+    });
+    assert.equal(made.sent.length, 1);
+    assert.deepEqual(made.audited.slice(0, 2), [
+      { requested: WITHOUT },
+      { applied: "audit_row_1", trace: WITHOUT },
+    ]);
+    assert.equal(made.audited.length, 3);
+    assert.deepEqual(
+      [
+        result.closedWithoutInvoice,
+        result.shippingGateOverridden,
+        result.personalDelivery,
+        result.order.closedWithoutInvoice,
+      ],
+      [true, false, false, without],
+    );
+  });
+
+  it("if the choice cannot be written down, the order is not closed", async () => {
+    const made = statusService({ ...PICKUP, requestError: true });
+    await assert.rejects(
+      close(made, { withoutInvoice: true }),
+      /audit write failed/,
+    );
+    assert.deepEqual([made.sent, made.audited], [[], []]);
+  });
+
+  it("with an invoice it closes without a question, and a choice sent anyway leaves no trace", async () => {
+    const made = statusService({
+      ...PICKUP,
+      invoice: true,
+      closedWithout: { at: "x", by: null, receiptNumber: null },
+    });
+    const result = await close(made, { withoutInvoice: true });
+    assert.equal(made.audited.length, 1);
+    assert.deepEqual(
+      [
+        result.closedWithoutInvoice,
+        result.order.closedWithoutInvoice,
+        result.order.pickupInvoiceMissing,
+      ],
+      [undefined, undefined, undefined],
+    );
+  });
+
+  it("the page says beforehand that the invoice is missing, for a store pickup only", async () => {
+    const missing = async (options: Parameters<typeof statusService>[0]) =>
+      (await statusService(options).orders.detail("order_38", NOW))
+        .pickupInvoiceMissing;
+    assert.deepEqual(await missing(PICKUP), { stockByInvoice: false });
+    assert.equal(await missing({ ...PICKUP, storePickup: false }), undefined);
+    assert.equal(await missing({ ...PICKUP, cancelled: true }), undefined);
+    assert.equal(await missing({ ...PICKUP, invoice: true }), undefined);
   });
 
   it("a store pickup leaves no personal trace: the choice does not apply there", async () => {

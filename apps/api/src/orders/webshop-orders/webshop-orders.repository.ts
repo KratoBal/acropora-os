@@ -125,9 +125,17 @@ export const SHIPPING_OVERRIDE_ACTION =
 /** A személyes kiszállítás naplósora (Luca, 2026-11-20): saját `action`, hogy ne keveredjen a felülbírálással ("ki kerülte meg a kaput" kontra "ki vitte ki személyesen"). */
 export const PERSONAL_DELIVERY_ACTION = "webshop-order.personal-delivery";
 
+/** Bolti átvétel lezárása számla nélkül, a kezelő kimondott választásával (acrobot 85698). */
+export const CLOSED_WITHOUT_INVOICE_ACTION =
+  "webshop-order.closed-without-invoice";
+export const CLOSED_WITHOUT_INVOICE_REASON =
+  "A vevő nyugtát kapott a pénztárgépből";
+
 export type ShippingOverrideTrace = {
-  /** Melyik kivétel: a felülbírálás (alapértelmezés) vagy a személyes kiszállítás; ez dönti el a napló `action`-jét. */
-  kind?: "override" | "personal";
+  /** Melyik kivétel: a felülbírálás (alapértelmezés), a személyes kiszállítás vagy a számla nélküli lezárás; ez dönti el a napló `action`-jét. */
+  kind?: "override" | "personal" | "without-invoice";
+  /** Csak a számla nélküli lezárásé: a nyugta száma, ha a kezelő megadta. */
+  receiptNumber?: string | null;
   userId: string;
   orderId: string;
   from: string | null;
@@ -139,7 +147,9 @@ export type ShippingOverrideTrace = {
 const shippingTraceAction = (input: ShippingOverrideTrace) =>
   input.kind === "personal"
     ? PERSONAL_DELIVERY_ACTION
-    : SHIPPING_OVERRIDE_ACTION;
+    : input.kind === "without-invoice"
+      ? CLOSED_WITHOUT_INVOICE_ACTION
+      : SHIPPING_OVERRIDE_ACTION;
 
 const shippingOverrideMetadata = (
   input: ShippingOverrideTrace,
@@ -150,6 +160,9 @@ const shippingOverrideMetadata = (
   to: input.to,
   reason: input.reason,
   missing: input.missing,
+  ...(input.kind === "without-invoice" && {
+    receiptNumber: input.receiptNumber ?? null,
+  }),
 });
 
 /**
@@ -212,6 +225,38 @@ export class WebshopOrdersRepository {
       where: { id: rowId },
       data: { metadata: shippingOverrideMetadata(input, "applied") },
     });
+  }
+
+  /**
+   * Ki zárta le a bolti átvételt számla nélkül, mikor, és milyen nyugtára: az utolsó ilyen lépés. A `requested` sor is számít: a hívó csak
+   * lezárt rendelésre kérdez, és ott az a jel maradt el, hogy a lépés lefutott.
+   */
+  async closedWithoutInvoice(orderId: string): Promise<{
+    at: string;
+    by: string | null;
+    receiptNumber: string | null;
+  } | null> {
+    const row = await prisma.auditLog.findFirst({
+      where: {
+        entityType: "WebshopOrder",
+        entityId: orderId,
+        action: CLOSED_WITHOUT_INVOICE_ACTION,
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: {
+        createdAt: true,
+        metadata: true,
+        user: { select: { displayName: true } },
+      },
+    });
+    if (!row) return null;
+    const number = (row.metadata as { receiptNumber?: unknown } | null)
+      ?.receiptNumber;
+    return {
+      at: row.createdAt.toISOString(),
+      by: row.user?.displayName ?? null,
+      receiptNumber: typeof number === "string" ? number : null,
+    };
   }
 
   /** Egy tételművelet: ki, melyik tételen, mit (a webshop „admin” névvel rögzíti). */
