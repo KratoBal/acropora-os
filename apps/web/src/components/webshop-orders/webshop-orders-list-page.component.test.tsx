@@ -411,6 +411,9 @@ describe("WebshopOrdersListPage", () => {
       expect(active.getAttribute("aria-pressed")).toBe("true"),
     );
     expect(String(api.list.mock.lastCall?.[1])).toContain("invoiceOwed=due");
+    // it counts as a filter: there is a way out of it beside the tile
+    fireEvent.click(screen.getByText("Szűrők törlése"));
+    expect(nav.replace).toHaveBeenLastCalledWith("/webshop/rendelesek");
     // the other tiles leave it in turn
     fireEvent.click(screen.getByRole("button", { name: /Számlára vár\s*5/ }));
     expect(nav.replace).toHaveBeenLastCalledWith(
