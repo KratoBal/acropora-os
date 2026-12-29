@@ -88,6 +88,17 @@ export const WEBSHOP_ORDER_STALE_DEFAULTS = staleHoursOf(
   WEBSHOP_STALE_THRESHOLD_DEFAULTS,
 );
 
+/**
+ * NINCS VISSZAIGAZOLVA (kártya b0720d6d): az ÁSZF szerint a szerződés a visszaigazoló levéllel jön létre, és ha az a leadástól számított 48
+ * órán belül nem érkezik meg, a vevő mentesül. Ezért a rendelés 24 óra után jelet kap: ennyi idő marad rá. Nem az elavulás küszöbe: az
+ * állítható és kikapcsolható, ez a határidő nem.
+ *
+ * - `status`: a rendelés még feldolgozásra vár, a „Visszaigazolva” lépés küldi a levelet;
+ * - `letter`: a rendelés már továbbment, de a levél nem ment ki (elbukott, nem kérték, ki van kapcsolva, vagy a lépés kimaradt).
+ */
+export type WebshopConfirmationMissing = "status" | "letter";
+export const WEBSHOP_CONFIRMATION_MISSING_AFTER_HOURS = 24;
+
 /** A listafej számlálói: mindegyik egy szűrő is. */
 export const WEBSHOP_ORDER_STAGES = [
   "processing",
@@ -317,6 +328,8 @@ export interface WebshopOrderListItem {
   };
   /** Canceled in the shop (card cc4a8ccb): `status.label` reads „Lemondva”, the order is not open and waits for nothing. */
   cancelled?: true;
+  /** `WebshopConfirmationMissing`: a day after it was placed. Missing: nothing to say. */
+  confirmationMissing?: WebshopConfirmationMissing;
   /** Melyik számlálóba esik (legfeljebb egybe, plusz az elavult külön). */
   stage: Exclude<WebshopOrderStage, "stale"> | null;
   relatedOrder: { id: string; role: "pickup" | "parent" } | null;
@@ -491,6 +504,8 @@ export interface WebshopOrderDetail {
    * tárolt státuszkód nem íródik át. A „Sikertelenül lezárt” maga mondja le a rendelést, az nem kap jelzést.
    */
   cancelled?: true;
+  /** Ugyanaz a jel, mint a listán. */
+  confirmationMissing?: WebshopConfirmationMissing;
   /** A webshop átmenet-táblájából: ide léptetheti a kezelő most. */
   nextStatuses: { status: WebshopOrderStatus; label: string }[];
   /**

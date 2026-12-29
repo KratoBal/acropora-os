@@ -216,7 +216,7 @@ function OrderCard({
     <li>
       <button
         type="button"
-        aria-label={`${orderNumber(item.displayId)} megnyitása${item.status.stale ? ", elavult" : ""}`}
+        aria-label={`${orderNumber(item.displayId)} megnyitása${markSuffix(item)}`}
         onClick={() => onOpen(item)}
         className="block w-full rounded-xl border border-pilot-grey-200 bg-white p-4 text-left transition-colors hover:border-pilot-accent-warm"
       >
@@ -266,6 +266,10 @@ function OrderCard({
   );
 }
 
+/** What the row's name adds for a screen reader: the marks of the status cell. */
+const markSuffix = (item: WebshopOrderListItem) =>
+  `${item.confirmationMissing ? ", nincs visszaigazolva" : ""}${item.status.stale ? ", elavult" : ""}`;
+
 function StatusCell({
   item,
   now,
@@ -296,7 +300,17 @@ function StatusCell({
         <span className="block text-[13px] font-semibold text-pilot-grey-900">
           {item.status.label}
         </span>
-        {item.cancelled ? null : (
+        {item.confirmationMissing ? (
+          <span
+            className="block text-xs font-medium text-pilot-red-700"
+            data-testid="nincs-visszaigazolva"
+          >
+            {item.confirmationMissing === "status"
+              ? `${formatStatusAge(item.createdAt, now)} nincs visszaigazolva`
+              : "Nem ment visszaigazoló levél"}
+          </span>
+        ) : null}
+        {item.cancelled || item.confirmationMissing === "status" ? null : (
           <span
             className={`block text-xs ${item.status.stale ? "font-medium text-pilot-amber-700" : "text-pilot-grey-500"}`}
           >
@@ -1038,7 +1052,7 @@ export function WebshopOrdersListPage() {
                 rows={data.items}
                 rowKey={(item) => item.id}
                 rowLabel={(item) =>
-                  `${orderNumber(item.displayId)} megnyitása${item.status.stale ? ", elavult" : ""}`
+                  `${orderNumber(item.displayId)} megnyitása${markSuffix(item)}`
                 }
                 dense
                 onRowActivate={openOrder}

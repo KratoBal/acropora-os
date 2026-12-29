@@ -19,7 +19,10 @@ import { MedusaConnectionError } from "../../integrations/medusa/medusa-connecti
 import type { MedusaCredentialProvider } from "../../integrations/medusa/medusa-credential.provider.js";
 import type { WebshopParcelService } from "../../integrations/carriers/webshop-parcel.service.js";
 import type { WebshopOrdersRepository } from "./webshop-orders.repository.js";
-import { STORE_PICKUP_METHOD } from "./webshop-orders.rules.js";
+import {
+  STORE_PICKUP_METHOD,
+  type ConfirmationTrace,
+} from "./webshop-orders.rules.js";
 import {
   OVERVIEW_MAX_PAGES,
   OVERVIEW_PAGE_SIZE,
@@ -43,6 +46,8 @@ const proformasNow: { map: Map<string, unknown> } = { map: new Map() };
 const receiptsNow: { map: Map<string, unknown> } = { map: new Map() };
 const externalsNow: { map: Map<string, unknown> } = { map: new Map() };
 /** Az aktív készlethiányok a hamis repositoryban (rendelésenként), és hogy melyik azonosítókra kérdezett a lista. */
+const tracesNow: { asked: string[][]; map: Map<string, ConfirmationTrace[]> } =
+  { asked: [], map: new Map() };
 const shortagesNow: {
   map: Map<string, { open: number; agreed: number }>;
   asked: string[][];
@@ -69,6 +74,10 @@ const NO_AUDIT = {
   // no balance after an advance in these cases (S3)
   balanceReceipts: async () => new Map(),
   externalInvoices: async () => externalsNow.map,
+  confirmationTraces: async (ids: string[]) => {
+    tracesNow.asked.push([...ids]);
+    return tracesNow.map;
+  },
   activeShortages: async (ids: string[]) => {
     shortagesNow.asked.push([...ids]);
     return shortagesNow.map;
@@ -264,6 +273,46 @@ describe("the stored stale thresholds", () => {
       );
     } finally {
       thresholdsNow.list = [...WEBSHOP_STALE_THRESHOLD_DEFAULTS];
+    }
+  });
+});
+
+/*
+  A VISSZAIGAZOLÓ LEVÉL A LISTÁN (kártya b0720d6d). MI PIROSÍT: a jel nem a rendelés saját naplójából dől el, vagy a napló minden
+  rendelésre lekérdeződik, arra is, amelyiknél nem kérdés.
+*/
+describe("the missing confirmation on the list", () => {
+  it("is read only for the orders that moved on, and marks the one without a letter", async () => {
+    const row = (mail: object) => [
+      {
+        action: "webshop-order.status-changed",
+        metadata: { from: "pending_processing", to: "confirmed", mail },
+      },
+    ];
+    tracesNow.asked = [];
+    tracesNow.map = new Map([
+      ["order_1", row({ sent: false, reason: "failed" })],
+      ["order_2", row({ sent: true })],
+    ]);
+    try {
+      const result = await service([
+        order(1),
+        order(2, "stocking"),
+        order(3, "pending_processing"),
+        order(4, "closed"),
+      ]).orders.list({ view: "all" }, NOW);
+      assert.deepEqual(tracesNow.asked, [["order_1", "order_2"]]);
+      assert.deepEqual(
+        result.items.map((item) => [item.id, item.confirmationMissing]).sort(),
+        [
+          ["order_1", "letter"],
+          ["order_2", undefined],
+          ["order_3", "status"],
+          ["order_4", undefined],
+        ],
+      );
+    } finally {
+      tracesNow.map = new Map();
     }
   });
 });
@@ -1014,6 +1063,10 @@ describe("WebshopOrdersService.changeStatus", () => {
               ],
             ]),
       staleThresholds: async () => thresholdsNow.list,
+      confirmationTraces: async (ids: string[]) => {
+        tracesNow.asked.push([...ids]);
+        return tracesNow.map;
+      },
       osCustomerByKey: async () => null,
       internalNote: async () => null,
       proformas: async () => new Map(),
@@ -1049,6 +1102,35 @@ describe("WebshopOrdersService.changeStatus", () => {
       audited,
     };
   }
+
+  it("the page marks an order that went on without its confirmation letter", async () => {
+    tracesNow.asked = [];
+    tracesNow.map = new Map([
+      [
+        "order_38",
+        [
+          {
+            action: "webshop-order.status-changed",
+            metadata: { from: "pending_processing", to: "stocking" },
+          },
+        ],
+      ],
+    ]);
+    try {
+      const { orders } = statusService();
+      const day = new Date("2026-10-06T10:00:00.000Z");
+      const marked = await orders.detail("order_38", day);
+      assert.equal(marked.confirmationMissing, "letter");
+      const early = await orders.detail(
+        "order_38",
+        new Date(day.getTime() - 1),
+      );
+      assert.equal(early.confirmationMissing, undefined);
+      assert.deepEqual(tracesNow.asked, [["order_38"]]);
+    } finally {
+      tracesNow.map = new Map();
+    }
+  });
 
   it("an MPL parcel carries when its day was closed, and only then", async () => {
     const closed = new Date("2026-12-28T17:31:50.000Z");

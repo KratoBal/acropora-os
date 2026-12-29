@@ -39,6 +39,7 @@ import {
 } from "./webshop-order-credits.rules.js";
 import {
   cancelledInShop,
+  confirmationMissingOf,
   isStorePickupMethod,
   storePickupOptionIdFrom,
   BANK_TRANSFER_PROVIDER_ID,
@@ -744,6 +745,8 @@ export function toDetail(input: {
   staleHours?: Partial<Record<WebshopOrderStatus, { hours: number }>>;
   /** A kártyás fizetés útja a webshopból; `null` vagy hiányzó: nincs ilyen (vagy nem olvasható). */
   orderPayment?: MedusaOrderPayment | null;
+  /** `confirmationLetterGone`, only where `needsConfirmationLetter`. */
+  letterGone?: boolean | null;
 }): WebshopOrderDetail {
   const { order, status, facts, now } = input;
   const code = isStatus(status?.status) ? status!.status : null;
@@ -772,6 +775,11 @@ export function toDetail(input: {
       primaryPaymentCollection(order.payment_collections),
     ) === BANK_TRANSFER_PROVIDER_ID;
   const cancelled = cancelledInShop(order.status === "canceled", code);
+  const confirmationMissing = confirmationMissingOf(
+    { code, createdAt: order.created_at, cancelled },
+    input.letterGone,
+    now,
+  );
   return {
     id: order.id,
     displayId: order.display_id,
@@ -791,6 +799,7 @@ export function toDetail(input: {
         isStale(code, status?.changed_at ?? null, now, input.staleHours),
     },
     ...(cancelled ? { cancelled: true as const } : {}),
+    ...(confirmationMissing && { confirmationMissing }),
     ...(!cancelled && status?.pickup_missing
       ? {
           pickupMissing: {

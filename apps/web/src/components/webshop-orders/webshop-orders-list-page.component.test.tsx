@@ -194,6 +194,42 @@ describe("WebshopOrdersListPage", () => {
     );
   });
 
+  // kártya b0720d6d. MI PIROSÍT: a vissza nem igazolt rendelés jele nem látszik, vagy elavultnak olvasódik; a rendben lévőn is áll
+  it("marks the order without a confirmation, in the row and in its name", async () => {
+    const day = new Date(Date.now() - 26 * 3_600_000).toISOString();
+    api.list.mockResolvedValue(
+      response([
+        order({
+          id: "waiting",
+          displayId: 41,
+          createdAt: day,
+          confirmationMissing: "status",
+          status: {
+            code: "pending_processing",
+            label: "Feldolgozásra vár",
+            changedAt: day,
+            stale: true,
+          },
+        }),
+        order({ id: "quiet", displayId: 42, confirmationMissing: "letter" }),
+        order({ id: "fine", displayId: 43 }),
+      ]),
+    );
+    render(createElement(WebshopOrdersListPage));
+    const waiting = await row(/#41 megnyitása, nincs visszaigazolva, elavult/);
+    expect(
+      within(waiting).getByText("1 napja nincs visszaigazolva"),
+    ).toBeTruthy();
+    expect(within(waiting).queryByText(/· elavult/)).toBeNull();
+    const quiet = await row(/#42 megnyitása, nincs visszaigazolva$/);
+    expect(
+      within(quiet).getByText("Nem ment visszaigazoló levél"),
+    ).toBeTruthy();
+    expect(within(quiet).getByText("4 órája")).toBeTruthy();
+    const fine = await row(/#43 megnyitása$/);
+    expect(within(fine).queryByTestId("nincs-visszaigazolva")).toBeNull();
+  });
+
   it("shows a row the way the design does, and marks the stale one", async () => {
     api.list.mockResolvedValue(
       response([

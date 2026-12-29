@@ -1,4 +1,5 @@
 import {
+  WEBSHOP_CONFIRMATION_MISSING_AFTER_HOURS,
   WEBSHOP_ORDER_CLOSED_STATUSES,
   WEBSHOP_ORDER_STAGES,
   WEBSHOP_ORDER_STALE_DEFAULTS,
@@ -6,6 +7,7 @@ import {
   WEBSHOP_ORDER_STATUS_LABELS,
   WEBSHOP_PROFORMA_MISSING_AFTER_DAYS,
   pointKindOf,
+  type WebshopConfirmationMissing,
   type WebshopOrderDetail,
   type WebshopOrderListItem,
   type WebshopOrderListQuery,
@@ -213,6 +215,75 @@ export interface WebshopOrderFacts {
   /** Az aktív (OPEN vagy AGREED) készlethiányok darabszáma; `null`, ha nincs (card ac167fc2). */
   stockShortage: { open: number; agreed: number } | null;
 }
+
+/** A sor a rendelés naplójából, amennyi a visszaigazoló levélhez kell belőle. */
+export type ConfirmationTrace = { action: string; metadata: unknown };
+
+/**
+ * MI LETT A VISSZAIGAZOLÓ LEVÉLLEL, a rendelés naplósoraiból (régebbi elöl). `null`: nem tudjuk, és amit nem tudunk, azt nem jelezzük: a
+ * rendelést nem az OS léptette, vagy a sor még a levél sorsa nélkül íródott. `false` az is, ha a rendelés visszaigazolás nélkül lépett
+ * tovább. A sorban álló levél kiment-nek számít: a webshop küldi, amint tudja.
+ */
+export function confirmationLetterGone(
+  traces: readonly ConfirmationTrace[],
+): boolean | null {
+  let moved = false;
+  let confirmed = false;
+  let gone: boolean | null = null;
+  for (const { action, metadata } of traces) {
+    const row = (metadata ?? {}) as {
+      to?: unknown;
+      mail?: { sent?: unknown; reason?: unknown };
+      sent?: unknown;
+      reason?: unknown;
+      status?: unknown;
+    };
+    if (action === STATUS_CHANGED_ACTION) {
+      moved = true;
+      if (row.to !== "confirmed") continue;
+      confirmed = true;
+      if (row.mail) gone = letterGone(row.mail);
+    } else if (action === STATUS_MAIL_RESENT_ACTION)
+      if (row.status === "confirmed" && letterGone(row)) gone = true;
+  }
+  return moved && !confirmed ? false : gone;
+}
+const letterGone = (mail: { sent?: unknown; reason?: unknown }): boolean =>
+  mail.sent === true ||
+  mail.reason === "already_sent" ||
+  mail.reason === "queued";
+
+export const STATUS_CHANGED_ACTION = "webshop-order.status-changed";
+export const STATUS_MAIL_RESENT_ACTION = "webshop-order.status-mail-resent";
+
+/** Whose letter has to be looked up: the order moved on, has not left the shop, and a day has passed since it was placed. */
+export function needsConfirmationLetter(
+  code: string | null,
+  createdAt: string,
+  now: Date,
+): boolean {
+  return (
+    (code === "confirmed" || code === "stocking") && isDayOld(createdAt, now)
+  );
+}
+const isDayOld = (createdAt: string, now: Date) =>
+  now.getTime() - Date.parse(createdAt) >=
+  WEBSHOP_CONFIRMATION_MISSING_AFTER_HOURS * 3_600_000;
+
+/** `WebshopConfirmationMissing`; once the order has left the shop, it is no longer a question whether it was accepted. */
+export function confirmationMissingOf(
+  order: { code: string | null; createdAt: string; cancelled: boolean },
+  letterGone: boolean | null | undefined,
+  now: Date,
+): WebshopConfirmationMissing | null {
+  if (order.cancelled) return null;
+  if (order.code === "pending_processing")
+    return isDayOld(order.createdAt, now) ? "status" : null;
+  return needsConfirmationLetter(order.code, order.createdAt, now) &&
+    letterGone === false
+    ? "letter"
+    : null;
+}
 export const NO_FACTS: WebshopOrderFacts = {
   invoiceNumber: null,
   invoice: null,
@@ -380,6 +451,8 @@ export function toListItem(
   facts: WebshopOrderFacts,
   now: Date,
   thresholds = WEBSHOP_ORDER_STALE_DEFAULTS,
+  /** `confirmationLetterGone`, only where `needsConfirmationLetter`. */
+  letterGone?: boolean | null,
 ): WebshopOrderListItem {
   const code = isStatus(row.business_status.code)
     ? row.business_status.code
@@ -390,6 +463,11 @@ export function toListItem(
   });
   // canceled in the shop (card cc4a8ccb): nothing waits for this order; the stored business status is not rewritten
   const cancelled = cancelledInShop(row.status === "canceled", code);
+  const confirmationMissing = confirmationMissingOf(
+    { code, createdAt: row.created_at, cancelled },
+    letterGone,
+    now,
+  );
   return {
     id: row.id,
     displayId: row.display_id,
@@ -432,6 +510,7 @@ export function toListItem(
           stale: isStale(code, row.business_status.changed_at, now, thresholds),
         },
     ...(cancelled && { cancelled: true as const }),
+    ...(confirmationMissing && { confirmationMissing }),
     stage: cancelled ? null : stageOf(code, storePickup, facts),
     relatedOrder: row.related_order,
   };

@@ -10,6 +10,9 @@ import { WebshopOrderListQueryDto } from "./dto/webshop-order-list-query.dto.js"
 import {
   NO_FACTS,
   applyFilters,
+  confirmationLetterGone,
+  confirmationMissingOf,
+  needsConfirmationLetter,
   shortageCountsOf,
   countersOf,
   inView,
@@ -75,6 +78,111 @@ const row = (
 });
 const item = (over: Partial<MedusaOrderOverviewRow> & { id: string }) =>
   toListItem(row(over), NO_FACTS, NOW);
+
+/*
+  NINCS VISSZAIGAZOLVA (kártya b0720d6d): a szerződés a visszaigazoló levéllel jön létre. MI PIROSÍT: a jel 24 óra előtt is áll, vagy utána
+  sem; a levél nélkül visszaigazolt vagy a lépést átugró rendelésen nem áll; az újraküldött levél után is áll; olyanon is áll, amiről nem
+  tudjuk, mi lett a levéllel.
+*/
+describe("the missing confirmation (b0720d6d)", () => {
+  const moved = (to: string, mail?: object) => ({
+    action: "webshop-order.status-changed",
+    metadata: { from: "x", to, ...(mail && { mail }) },
+  });
+  const resent = (status: string, sent = true) => ({
+    action: "webshop-order.status-mail-resent",
+    metadata: { sent, status },
+  });
+  const failed = { sent: false, reason: "failed" };
+
+  it("reads from the audit what became of the letter", () => {
+    for (const [name, traces, expected] of [
+      ["nothing recorded", [], null],
+      ["went", [moved("confirmed", { sent: true })], true],
+      [
+        "waits in the shop's queue",
+        [moved("confirmed", { sent: false, reason: "queued" })],
+        true,
+      ],
+      ["failed", [moved("confirmed", failed)], false],
+      [
+        "not asked for, then the next step",
+        [
+          moved("confirmed", { sent: false, reason: "not_requested" }),
+          moved("stocking"),
+        ],
+        false,
+      ],
+      [
+        "failed, then sent again",
+        [moved("confirmed", failed), resent("confirmed")],
+        true,
+      ],
+      [
+        "sent again without success",
+        [moved("confirmed", failed), resent("confirmed", false)],
+        false,
+      ],
+      [
+        "another status' letter sent again",
+        [moved("confirmed", failed), moved("stocking"), resent("stocking")],
+        false,
+      ],
+      ["the step was skipped", [moved("stocking")], false],
+      [
+        "closed, then reopened, never confirmed",
+        [moved("closed_unsuccessfully"), moved("stocking")],
+        false,
+      ],
+      ["confirmed before the letter was recorded", [moved("confirmed")], null],
+    ] as const)
+      assert.equal(confirmationLetterGone(traces), expected, name);
+  });
+
+  it("marks from the 24th hour, until the order leaves the shop", () => {
+    const mark = (
+      code: string | null,
+      hours: number,
+      gone: boolean | null = false,
+      cancelled = false,
+    ) =>
+      confirmationMissingOf(
+        { code, createdAt: hoursAgo(hours), cancelled },
+        gone,
+        NOW,
+      );
+    assert.deepEqual(
+      [mark("pending_processing", 23.9), mark("pending_processing", 24)],
+      [null, "status"],
+    );
+    assert.deepEqual(
+      ["confirmed", "stocking"].map((code) => [
+        mark(code, 23.9),
+        mark(code, 24),
+        mark(code, 24, true),
+        mark(code, 24, null),
+      ]),
+      [
+        [null, "letter", null, null],
+        [null, "letter", null, null],
+      ],
+    );
+    for (const code of [
+      "out_for_delivery",
+      "ready_for_pickup",
+      "closed",
+      "closed_unsuccessfully",
+      null,
+    ])
+      assert.equal(mark(code, 100), null, String(code));
+    assert.equal(mark("pending_processing", 100, false, true), null);
+    assert.equal(needsConfirmationLetter("confirmed", hoursAgo(24), NOW), true);
+    assert.equal(
+      needsConfirmationLetter("pending_processing", hoursAgo(24), NOW),
+      false,
+    );
+  });
+});
 
 describe("the order's payment provider (bb3a6bd5)", () => {
   /*

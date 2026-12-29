@@ -62,10 +62,12 @@ import { MedusaCredentialProvider } from "../../integrations/medusa/medusa-crede
 import { WebshopParcelService } from "../../integrations/carriers/webshop-parcel.service.js";
 import {
   applyFilters,
+  confirmationLetterGone,
   countersOf,
   distinctSorted,
   factsOf,
   inView,
+  needsConfirmationLetter,
   proformaMissingOf,
   sortItems,
   toListItem,
@@ -434,7 +436,15 @@ export class WebshopOrdersService {
     const shown = proformaRow ? proformaOf(proformaRow, now) : null;
     // a kifizetett díjbekérő nem jár le (a lista ugyanígy dönt, `factsOf`)
     const proforma = shown && paid ? { ...shown, expired: false } : shown;
+    const letters = needsConfirmationLetter(
+      status?.status ?? null,
+      order.created_at,
+      now,
+    )
+      ? await this.repository.confirmationTraces([id])
+      : null;
     const detail = toDetail({
+      letterGone: letters && confirmationLetterGone(letters.get(id) ?? []),
       signals,
       dispatchPreview: plan
         ? {
@@ -915,6 +925,17 @@ export class WebshopOrdersService {
       this.repository.activeShortages(ids),
     ]);
     const hours = staleHoursOf(thresholds);
+    const letters = await this.repository.confirmationTraces(
+      rows
+        .filter((row) =>
+          needsConfirmationLetter(
+            row.business_status.code,
+            row.created_at,
+            now,
+          ),
+        )
+        .map((row) => row.id),
+    );
     const items = rows.map((row) =>
       toListItem(
         row,
@@ -941,6 +962,7 @@ export class WebshopOrdersService {
         ),
         now,
         hours,
+        confirmationLetterGone(letters.get(row.id) ?? []),
       ),
     );
     const viewed = inView(items, query.view);

@@ -186,5 +186,44 @@ describe(
         ),
       );
     });
+
+    // kártya b0720d6d: a lista a visszaigazoló levél sorsát innen olvassa
+    it("the confirmation's traces come per order, oldest first, without the other rows", async () => {
+      await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
+      const row = (action: string, minute: number, metadata: object) => ({
+        userId,
+        action,
+        entityType: "WebshopOrder",
+        entityId: ORDER,
+        metadata,
+        createdAt: new Date(Date.UTC(2026, 11, 29, 10, minute)),
+      });
+      const changed = "webshop-order.status-changed";
+      const again = "webshop-order.status-mail-resent";
+      await prisma.auditLog.createMany({
+        data: [
+          row(again, 5, { sent: true, status: "confirmed" }),
+          row(changed, 1, { from: "pending_processing", to: "confirmed" }),
+          row("webshop-order.personal-delivery", 3, { status: "applied" }),
+        ],
+      });
+      const traces = await repository.confirmationTraces([ORDER, "order_none"]);
+      assert.deepEqual(
+        [...traces],
+        [
+          [
+            ORDER,
+            [
+              {
+                action: changed,
+                metadata: { from: "pending_processing", to: "confirmed" },
+              },
+              { action: again, metadata: { sent: true, status: "confirmed" } },
+            ],
+          ],
+        ],
+      );
+      await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
+    });
   },
 );

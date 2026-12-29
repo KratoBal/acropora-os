@@ -997,6 +997,38 @@ describe("WebshopOrderDetailPage", () => {
     );
   });
 
+  // kártya b0720d6d. MI PIROSÍT: a hiányzó visszaigazolás nem látszik, vagy olyan teendőt mond, ami abból az állapotból nem megy
+  it("says what to do about a missing confirmation, by the order's status", async () => {
+    const said = async (
+      code: WebshopOrderDetail["status"]["code"],
+      confirmationMissing?: WebshopOrderDetail["confirmationMissing"],
+    ) => {
+      api.detail.mockResolvedValue({
+        ...detail,
+        status: { ...detail.status, code },
+        confirmationMissing,
+      });
+      const { unmount } = render(
+        createElement(WebshopOrderDetailPage, { id: "order_38" }),
+      );
+      await screen.findByRole("button", { name: "Státusz módosítása" });
+      const text =
+        screen.queryByTestId("nincs-visszaigazolva")?.textContent ?? null;
+      unmount();
+      return text;
+    };
+    expect(await said("confirmed")).toBeNull();
+    expect(await said("pending_processing", "status")).toMatch(
+      /^Több mint 24 órája nincs visszaigazolva\./,
+    );
+    expect(await said("confirmed", "letter")).toMatch(
+      /Küldd újra az értesítőt/,
+    );
+    expect(await said("stocking", "letter")).toMatch(
+      /már nem küldhető, írj neki külön/,
+    );
+  });
+
   it("a collected test mail says it reached nobody; a state the page does not know shows as pending, the page does not break", async () => {
     api.detail.mockResolvedValue({
       ...detail,

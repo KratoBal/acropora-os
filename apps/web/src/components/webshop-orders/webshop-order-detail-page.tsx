@@ -2196,6 +2196,17 @@ export function mailStateOf(status: string): {
   );
 }
 
+/** What to do about the missing confirmation (`WebshopConfirmationMissing`): the letter can be sent again only from its own status. */
+export function confirmationMissingText(
+  order: Pick<WebshopOrderDetail, "confirmationMissing" | "status">,
+): string {
+  if (order.confirmationMissing === "status")
+    return "Több mint 24 órája nincs visszaigazolva. Az ÁSZF szerint a leadástól számított 48 óra után a vevőt nem köti a rendelése.";
+  return order.status.code === "confirmed"
+    ? "A vevő nem kapott visszaigazoló levelet, pedig a szerződés azzal jön létre. Küldd újra az értesítőt az előzményeknél, mielőtt továbblépteted."
+    : "A vevő nem kapott visszaigazoló levelet, pedig a szerződés azzal jön létre. Ebből az állapotból már nem küldhető, írj neki külön. Ez a jel a kiszállításig vagy az átvehető állapotig marad.";
+}
+
 /** A státuszlevél sorsa egy mondatban (commerce #479 okai). */
 export function statusMailText(mail: WebshopStatusMailOutcome): string {
   if (mail.sent) return "A vevő megkapta a státuszlevelet.";
@@ -3316,6 +3327,14 @@ function OrderBody({
                     {order.status.stale ? " (elavult)" : ""}
                   </span>
                 </>
+              ) : null}
+              {order.confirmationMissing ? (
+                <span
+                  className="block font-medium text-pilot-red-700"
+                  data-testid="nincs-visszaigazolva"
+                >
+                  {confirmationMissingText(order)}
+                </span>
               ) : null}
             </p>
           </>
