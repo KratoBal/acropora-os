@@ -324,10 +324,6 @@ function StatusDialog({
   const missing = order.pickupInvoiceMissing;
   const invoiceQuestion = closing && (!!missing || invoiceAsked);
   const unpaidQuestion = closing && (!!order.pickupUnpaid || unpaidAsked);
-  const askedAbove = (message: string) =>
-    (invoiceQuestion || unpaidQuestion) &&
-    (message.startsWith(PICKUP_INVOICE_SENTENCE_PREFIX) ||
-      message.startsWith(PICKUP_UNPAID_SENTENCE_PREFIX));
   // an invoice on its way is looked at, not issued again
   const invoiceOffered = canIssue || !!missing?.issuing;
   const reason = overrideReason.trim();
@@ -480,12 +476,24 @@ function StatusDialog({
             </p>
           </div>
         ) : null}
+        {/* the refusal is always said, above the questions: a choice already made can be refused too (barracuda 85973) */}
+        {error ? (
+          <p
+            role="alert"
+            className="rounded-lg bg-pilot-red-50 p-3 text-sm text-pilot-red-700"
+          >
+            {error}
+          </p>
+        ) : null}
         {unpaidQuestion ? (
           <div
             data-testid="lezaras-penz-nelkul"
             className="space-y-3 rounded-lg border border-pilot-red-100 bg-pilot-red-50 p-3 text-sm text-pilot-grey-800"
           >
-            <p>{pickupUnpaidSentence(order.pickupUnpaid ?? "unknown")}</p>
+            {/* a stale page does not know why: the server's own sentence stands above */}
+            {order.pickupUnpaid ? (
+              <p>{pickupUnpaidSentence(order.pickupUnpaid)}</p>
+            ) : null}
             <label className="flex items-start gap-2">
               <input
                 type="checkbox"
@@ -561,14 +569,6 @@ function StatusDialog({
             ) : null}
             {choice ? <p>A választás a rendelésen marad, a neveddel.</p> : null}
           </fieldset>
-        ) : null}
-        {error && !askedAbove(error) ? (
-          <p
-            role="alert"
-            className="rounded-lg bg-pilot-red-50 p-3 text-sm text-pilot-red-700"
-          >
-            {error}
-          </p>
         ) : null}
         {gateHeld && canOverrideShipping && !(personalOffered && personal) ? (
           <div className="space-y-2 rounded-lg border border-pilot-amber-100 bg-pilot-amber-50 p-3">
@@ -1085,12 +1085,6 @@ const NOT_INVOICEABLE: readonly (WebshopOrderStatus | null)[] = [
   "closed_unsuccessfully",
 ];
 
-/**
- * A SZÁMLA KÁRTYA (Rendelések, 4. PR). A kiállítás a Számlázás kiállítása:
- * ugyanaz a zár és ugyanaz a Számlázz.hu-hívás, ezért a bizonylat a
- * Számlázásban is megnyitható. A kiállítás alatti és az elutasított állapot
- * nem kap új gombot: ott a Számlázásban kell megnézni, mi történt.
- */
 /** A closed store pickup without its invoice or its money: what is missing, and who closed it so. */
 function PickupClosedNote({ order }: { order: WebshopOrderDetail }) {
   const closed = order.status.code === "closed";
@@ -1120,6 +1114,12 @@ function PickupClosedNote({ order }: { order: WebshopOrderDetail }) {
   );
 }
 
+/**
+ * A SZÁMLA KÁRTYA (Rendelések, 4. PR). A kiállítás a Számlázás kiállítása:
+ * ugyanaz a zár és ugyanaz a Számlázz.hu-hívás, ezért a bizonylat a
+ * Számlázásban is megnyitható. A kiállítás alatti és az elutasított állapot
+ * nem kap új gombot: ott a Számlázásban kell megnézni, mi történt.
+ */
 function InvoiceCard({
   order,
   canIssue,

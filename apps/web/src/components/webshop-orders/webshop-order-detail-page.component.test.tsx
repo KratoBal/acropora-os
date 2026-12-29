@@ -948,6 +948,18 @@ describe("WebshopOrderDetailPage", () => {
       expect(sent()[4]).toEqual({ closeUnpaid: true });
     });
 
+    it("a choice the server refuses is not swallowed: somebody else began the invoice meanwhile", async () => {
+      const refusal =
+        "Ehhez a rendeléshez nincs kiállított számla. A kiállítása folyamatban van, vagy az eredménye bizonytalan.";
+      api.changeStatus.mockRejectedValue(new Error(refusal));
+      const dialog = await open(pickup);
+      fireEvent.click(dialog.getByRole("radio", { name: RECEIPT }));
+      fireEvent.click(
+        dialog.getByRole("button", { name: "Lezárás számla nélkül" }),
+      );
+      expect((await dialog.findByRole("alert")).textContent).toBe(refusal);
+    });
+
     it("asks on a stale page too, when the server stopped at one of them, and only for the closing", async () => {
       api.changeStatus.mockRejectedValue(
         new Error(
@@ -968,7 +980,13 @@ describe("WebshopOrderDetailPage", () => {
         dialog.getByRole("button", { name: "Státusz módosítása" }),
       );
       expect(await dialog.findByTestId("lezaras-szamla-nelkul")).toBeTruthy();
-      expect(dialog.getByTestId("lezaras-penz-nelkul")).toBeTruthy();
+      // the page does not know why the money is missing: only the server's sentence says it, not a guess beside it
+      expect(dialog.getByTestId("lezaras-penz-nelkul").textContent).toBe(
+        UNPAID,
+      );
+      expect(dialog.getByRole("alert").textContent).toContain(
+        "Az átutalás nem érkezett meg.",
+      );
       fireEvent.change(
         dialog.getByRole("combobox", { name: "Következő státusz" }),
         { target: { value: "closed_unsuccessfully" } },
