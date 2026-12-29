@@ -1020,7 +1020,7 @@ describe("WebshopOrderDetailPage", () => {
     };
     expect(await said("confirmed")).toBeNull();
     expect(await said("pending_processing", "status")).toMatch(
-      /^Több mint 24 órája nincs visszaigazolva\./,
+      /^Több mint 24 órája nincs visszaigazolva\. A szerződés a visszaigazoló levéllel jön létre/,
     );
     expect(await said("confirmed", "letter")).toMatch(
       /Küldd újra az értesítőt/,

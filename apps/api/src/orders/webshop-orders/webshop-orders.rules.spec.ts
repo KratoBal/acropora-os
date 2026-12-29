@@ -87,9 +87,13 @@ const item = (over: Partial<MedusaOrderOverviewRow> & { id: string }) =>
   tudjuk, mi lett a levéllel.
 */
 describe("the missing confirmation (b0720d6d)", () => {
-  const moved = (to: string, mail?: object) => ({
+  const moved = (
+    to: string,
+    mail?: object,
+    from = to === "confirmed" ? "pending_processing" : "confirmed",
+  ) => ({
     action: "webshop-order.status-changed",
-    metadata: { from: "x", to, ...(mail && { mail }) },
+    metadata: { from, to, ...(mail && { mail }) },
   });
   const resent = (status: string, sent = true) => ({
     action: "webshop-order.status-mail-resent",
@@ -130,10 +134,24 @@ describe("the missing confirmation (b0720d6d)", () => {
         [moved("confirmed", failed), moved("stocking"), resent("stocking")],
         "missing",
       ],
-      ["the step was skipped", [moved("stocking")], "missing"],
+      [
+        "the step was skipped",
+        [moved("stocking", undefined, "pending_processing")],
+        "missing",
+      ],
+      // the shop confirmed it, the OS has no row of that (barracuda 85619)
+      ["confirmed, but not known here", [moved("stocking")], null],
+      [
+        "confirmed, not known here, its letter sent again",
+        [resent("confirmed"), moved("stocking")],
+        "gone",
+      ],
       [
         "closed, then reopened, never confirmed",
-        [moved("closed_unsuccessfully"), moved("stocking")],
+        [
+          moved("closed_unsuccessfully", undefined, "pending_processing"),
+          moved("stocking", undefined, "closed_unsuccessfully"),
+        ],
         "missing",
       ],
       ["confirmed before the letter was recorded", [moved("confirmed")], null],

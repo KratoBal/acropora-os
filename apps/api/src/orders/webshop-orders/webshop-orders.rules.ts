@@ -239,6 +239,7 @@ export function confirmationLetterOf(
   let letter: ConfirmationLetter = null;
   for (const { action, metadata } of traces) {
     const row = (metadata ?? {}) as {
+      from?: unknown;
       to?: unknown;
       mail?: { sent?: unknown; reason?: unknown };
       sent?: unknown;
@@ -247,6 +248,8 @@ export function confirmationLetterOf(
     };
     if (action === STATUS_CHANGED_ACTION) {
       moved = true;
+      // it was confirmed, though the OS has no row of that step (the shop's answer or the audit write was lost): not a skipped step
+      if (row.from === "confirmed") confirmed = true;
       if (row.to !== "confirmed") continue;
       confirmed = true;
       if (row.mail) letter = letterOf(row.mail);

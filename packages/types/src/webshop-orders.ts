@@ -89,9 +89,9 @@ export const WEBSHOP_ORDER_STALE_DEFAULTS = staleHoursOf(
 );
 
 /**
- * NINCS VISSZAIGAZOLVA (kártya b0720d6d): az ÁSZF szerint a szerződés a visszaigazoló levéllel jön létre, és ha az a leadástól számított 48
- * órán belül nem érkezik meg, a vevő mentesül. Ezért a rendelés 24 óra után jelet kap: ennyi idő marad rá. Nem az elavulás küszöbe: az
- * állítható és kikapcsolható, ez a határidő nem.
+ * NINCS VISSZAIGAZOLVA (kártya b0720d6d): az ÁSZF szerint a szerződés a visszaigazoló (második) levéllel jön létre, addig a rendelés nincs
+ * elfogadva. A rendelés ezért 24 óra után jelet kap. A 24 óra a mi mércénk, az ÁSZF ehhez a levélhez nem ír határidőt (a 48 órája a leadáskor
+ * menő automata levélre szól, barracuda 85619). Nem az elavulás küszöbe: az állítható és kikapcsolható.
  *
  * - `status`: a rendelés még feldolgozásra vár, a „Visszaigazolva” lépés küldi a levelet;
  * - `letter`: a rendelés már továbbment, de a levél nem ment ki (elbukott, nem kérték, ki van kapcsolva, elvetették, vagy a lépés kimaradt);
