@@ -365,7 +365,8 @@ export class WebshopOrdersController {
       {
         overrideReason: body.overrideReason,
         personalDelivery: body.personalDelivery === true,
-        withoutInvoice: body.withoutInvoice === true,
+        withoutInvoice: body.withoutInvoice,
+        closeUnpaid: body.closeUnpaid === true,
         receiptNumber: body.receiptNumber,
         // a külön jog dönti el, nem a rendelés-kezelés: a kapu felülbírálása számla és csomag nélkül mozgat pénzt (33a0d3c7)
         canOverride: hasPermission(user, PERMISSIONS.ORDERS_SHIPPING_OVERRIDE),

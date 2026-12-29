@@ -62,7 +62,11 @@ describe("webshop order status change: the shipping gate override", () => {
     as: AuthenticatedUser,
     overrideReason?: string,
     personalDelivery?: boolean,
-    receipt: { withoutInvoice?: boolean; receiptNumber?: string } = {},
+    pickup: {
+      withoutInvoice?: string;
+      receiptNumber?: string;
+      closeUnpaid?: boolean;
+    } = {},
   ) => {
     const seen: unknown[][] = [];
     const orders = {
@@ -80,7 +84,7 @@ describe("webshop order status change: the shipping gate override", () => {
         status: "out_for_delivery",
         overrideReason,
         personalDelivery,
-        ...receipt,
+        ...pickup,
       } as never,
       as,
     );
@@ -125,21 +129,25 @@ describe("webshop order status change: the shipping gate override", () => {
     }
   });
 
-  it("the pickup's closing without an invoice reaches the service with the receipt's number, and is false unless it was ticked", () => {
-    const choice = (receipt?: Parameters<typeof call>[3]) => {
-      const { withoutInvoice, receiptNumber } = call(
+  it("the pickup's closing reaches the service as it was chosen; the missing money counts only when it was said", () => {
+    const choice = (pickup?: Parameters<typeof call>[3]) => {
+      const { withoutInvoice, receiptNumber, closeUnpaid } = call(
         user("SALES"),
         undefined,
         undefined,
-        receipt,
-      )[5] as { withoutInvoice: boolean; receiptNumber?: string };
-      return [withoutInvoice, receiptNumber];
+        pickup,
+      )[5] as Record<string, unknown>;
+      return [withoutInvoice, receiptNumber, closeUnpaid];
     };
     assert.deepEqual(
-      choice({ withoutInvoice: true, receiptNumber: "2876/00003" }),
-      [true, "2876/00003"],
+      choice({
+        withoutInvoice: "receipt",
+        receiptNumber: "2876/00003",
+        closeUnpaid: true,
+      }),
+      ["receipt", "2876/00003", true],
     );
-    assert.deepEqual(choice(), [false, undefined]);
+    assert.deepEqual(choice(), [undefined, undefined, false]);
   });
 
   it("the reason reaches the service as the caller wrote it", () => {

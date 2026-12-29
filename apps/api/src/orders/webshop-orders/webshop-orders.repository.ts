@@ -7,6 +7,9 @@ import {
   type WebshopBalanceReceipt,
   type WebshopTransferReceipt,
   type WebshopStatusMailOutcome,
+  type WebshopOrderDetail,
+  type WebshopPickupCloseChoice,
+  type WebshopPickupUnpaid,
 } from "@acropora/types";
 
 import {
@@ -125,17 +128,43 @@ export const SHIPPING_OVERRIDE_ACTION =
 /** A személyes kiszállítás naplósora (Luca, 2026-11-20): saját `action`, hogy ne keveredjen a felülbírálással ("ki kerülte meg a kaput" kontra "ki vitte ki személyesen"). */
 export const PERSONAL_DELIVERY_ACTION = "webshop-order.personal-delivery";
 
-/** Bolti átvétel lezárása számla nélkül, a kezelő kimondott választásával (acrobot 85698). */
-export const CLOSED_WITHOUT_INVOICE_ACTION =
-  "webshop-order.closed-without-invoice";
-export const CLOSED_WITHOUT_INVOICE_REASON =
-  "A vevő nyugtát kapott a pénztárgépből";
+/**
+ * Bolti átvétel lezárása számla vagy pénz nélkül, a kezelő kimondott választásával (acrobot 85698, 85963). Három külön `action`, mert csak a
+ * nyugtás nem tartozik számlával; hogy a pénz hiányzott-e, a sor `unpaid` mezője mondja.
+ */
+export const CLOSED_ON_RECEIPT_ACTION = "webshop-order.closed-on-receipt";
+export const CLOSED_INVOICE_LATER_ACTION = "webshop-order.closed-invoice-later";
+export const CLOSED_UNPAID_ACTION = "webshop-order.closed-unpaid";
+
+export type PickupCloseTrace = {
+  invoice: WebshopPickupCloseChoice | null;
+  receiptNumber: string | null;
+  unpaid: WebshopPickupUnpaid | null;
+};
+const PICKUP_CLOSES = {
+  receipt: {
+    action: CLOSED_ON_RECEIPT_ACTION,
+    reason: "A vevő nyugtát kapott a pénztárgépből",
+  },
+  later: {
+    action: CLOSED_INVOICE_LATER_ACTION,
+    reason: "A számla később készül",
+  },
+  unpaid: {
+    action: CLOSED_UNPAID_ACTION,
+    reason: "A pénz megérkezése előtt lezárva",
+  },
+} as const;
+const pickupCloseOf = (pickup: PickupCloseTrace) =>
+  PICKUP_CLOSES[pickup.invoice ?? "unpaid"];
+export const pickupCloseReason = (pickup: PickupCloseTrace): string =>
+  pickupCloseOf(pickup).reason;
 
 export type ShippingOverrideTrace = {
-  /** Melyik kivétel: a felülbírálás (alapértelmezés), a személyes kiszállítás vagy a számla nélküli lezárás; ez dönti el a napló `action`-jét. */
-  kind?: "override" | "personal" | "without-invoice";
-  /** Csak a számla nélküli lezárásé: a nyugta száma, ha a kezelő megadta. */
-  receiptNumber?: string | null;
+  /** Melyik kivétel: a felülbírálás (alapértelmezés) vagy a személyes kiszállítás; ez dönti el a napló `action`-jét. */
+  kind?: "override" | "personal";
+  /** A bolti átvétel lezárása: a saját `action`-jével (`PICKUP_CLOSES`). */
+  pickup?: PickupCloseTrace;
   userId: string;
   orderId: string;
   from: string | null;
@@ -145,10 +174,10 @@ export type ShippingOverrideTrace = {
 };
 
 const shippingTraceAction = (input: ShippingOverrideTrace) =>
-  input.kind === "personal"
-    ? PERSONAL_DELIVERY_ACTION
-    : input.kind === "without-invoice"
-      ? CLOSED_WITHOUT_INVOICE_ACTION
+  input.pickup
+    ? pickupCloseOf(input.pickup).action
+    : input.kind === "personal"
+      ? PERSONAL_DELIVERY_ACTION
       : SHIPPING_OVERRIDE_ACTION;
 
 const shippingOverrideMetadata = (
@@ -160,8 +189,9 @@ const shippingOverrideMetadata = (
   to: input.to,
   reason: input.reason,
   missing: input.missing,
-  ...(input.kind === "without-invoice" && {
-    receiptNumber: input.receiptNumber ?? null,
+  ...(input.pickup && {
+    receiptNumber: input.pickup.receiptNumber,
+    unpaid: input.pickup.unpaid,
   }),
 });
 
@@ -228,34 +258,43 @@ export class WebshopOrdersRepository {
   }
 
   /**
-   * Ki zárta le a bolti átvételt számla nélkül, mikor, és milyen nyugtára: az utolsó ilyen lépés. A `requested` sor is számít: a hívó csak
-   * lezárt rendelésre kérdez, és ott az a jel maradt el, hogy a lépés lefutott.
+   * Hogyan zárták le a bolti átvételt számla vagy pénz nélkül: az utolsó LEFUTOTT lépés. A `requested` sor nem számít: egy visszautasított
+   * lezárás nyoma később nyugtának látszana (barracuda 85961). Ha a lefutott lépésé maradt `requested`, a rendelés számlára várónak látszik,
+   * és ez a biztonságos irány.
    */
-  async closedWithoutInvoice(orderId: string): Promise<{
-    at: string;
-    by: string | null;
-    receiptNumber: string | null;
-  } | null> {
+  async pickupClosed(
+    orderId: string,
+  ): Promise<WebshopOrderDetail["pickupClosed"] | null> {
     const row = await prisma.auditLog.findFirst({
       where: {
         entityType: "WebshopOrder",
         entityId: orderId,
-        action: CLOSED_WITHOUT_INVOICE_ACTION,
+        action: {
+          in: Object.values(PICKUP_CLOSES).map((close) => close.action),
+        },
+        metadata: { path: ["status"], equals: "applied" },
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       select: {
+        action: true,
         createdAt: true,
         metadata: true,
         user: { select: { displayName: true } },
       },
     });
     if (!row) return null;
-    const number = (row.metadata as { receiptNumber?: unknown } | null)
-      ?.receiptNumber;
+    const kept = row.metadata as Partial<PickupCloseTrace> | null;
     return {
       at: row.createdAt.toISOString(),
       by: row.user?.displayName ?? null,
-      receiptNumber: typeof number === "string" ? number : null,
+      invoice:
+        row.action === CLOSED_ON_RECEIPT_ACTION
+          ? "receipt"
+          : row.action === CLOSED_INVOICE_LATER_ACTION
+            ? "later"
+            : null,
+      receiptNumber: kept?.receiptNumber ?? null,
+      unpaid: kept?.unpaid ?? null,
     };
   }
 

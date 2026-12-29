@@ -469,8 +469,31 @@ export const SHIPPING_OVERRIDE_REASON_MAX = 500;
  * felület, hogy a lezárás a számla kérdésén állt meg.
  */
 export const PICKUP_INVOICE_SENTENCE_PREFIX =
-  "Ehhez a rendeléshez nincs számla.";
-/** A pénztárgép-nyugta száma a választás mellett (nem kötelező), például 2876/00003. */
+  "Ehhez a rendeléshez nincs kiállított számla.";
+/** `receipt`: the buyer got a till receipt, no invoice is owed. `later`: the invoice is still to come. */
+export const WEBSHOP_PICKUP_CLOSE_CHOICES = ["receipt", "later"] as const;
+export type WebshopPickupCloseChoice =
+  (typeof WEBSHOP_PICKUP_CLOSE_CHOICES)[number];
+/**
+ * A BOLTI ÁTVÉTEL PÉNZE MÉG NINCS NÁLUNK, és a lezárás sem hozza meg (barracuda 85961). `shared_card`: egy vegyes kosár kártyája, amelyet a
+ * MÁSIK rendelés Kiszállítása terhel meg. `card`: nincs élő zárolás, és a link sincs kifizetve (feloldott zárolás, kettéválasztott rendelés új fele). `balance`: csak az előleg jött meg.
+ */
+export type WebshopPickupUnpaid =
+  "transfer" | "balance" | "shared_card" | "card" | "unknown";
+/** Az elutasítás és az ablak közös mondatának eleje. */
+export const PICKUP_UNPAID_SENTENCE_PREFIX =
+  "Ennek a rendelésnek a pénze még nincs nálunk.";
+const PICKUP_UNPAID_WHY: Record<WebshopPickupUnpaid, string> = {
+  transfer: "Az átutalás nem érkezett meg.",
+  balance: "Csak az előleg érkezett meg, a hátralék nem.",
+  shared_card:
+    "A kártyát a kosár másik rendelésének Kiszállítása terheli meg, és az még nem történt meg.",
+  card: "A kártyán nincs zárolt összeg, és a fizetési linket nem fizették ki.",
+  unknown: "Az OS nem lát beérkezett fizetést.",
+};
+export const pickupUnpaidSentence = (why: WebshopPickupUnpaid): string =>
+  `${PICKUP_UNPAID_SENTENCE_PREFIX} ${PICKUP_UNPAID_WHY[why]}`;
+/** A pénztárgép-nyugta száma a `receipt` mellett (nem kötelező), például 2876/00003. */
 export const PICKUP_RECEIPT_NUMBER_MAX = 40;
 
 /**
@@ -512,8 +535,6 @@ export interface WebshopOrderStatusChangeResult {
   shippingGateOverridden?: boolean;
   /** Igaz, ha a Kiszállítás személyes kiszállításként ment át (csomag nélkül; a napló tartalmazza, ki és mikor). */
   personalDelivery?: boolean;
-  /** Igaz, ha egy bolti átvételt számla nélkül zártak le, a kezelő kimondott választásával (a napló tartalmazza, ki és mikor). */
-  closedWithoutInvoice?: boolean;
 }
 
 /** Egy jóváírás a rendelésen: a Medusa `credit_lines` sora (kártya e62a1a64). `other`: ismeretlen hivatkozás, nem találgatjuk. */
@@ -555,12 +576,25 @@ export interface WebshopOrderDetail {
    * Bolti átvétel, amelyhez még nincs számla: a „Lezárva” lépés rákérdez. `stockByInvoice`: a készletet és a bolt foglalását a számla
    * rendezi (`WEBSHOP_STOCK_SETTLE`), tehát számla nélkül egyik sem változik.
    */
-  pickupInvoiceMissing?: { stockByInvoice: boolean };
-  /** Bolti átvétel, amelyet számla nélkül zártak le: ki, mikor, és a nyugta száma, ha megadta. Hiányzik, ha azóta van számla. */
-  closedWithoutInvoice?: {
+  pickupInvoiceMissing?: {
+    stockByInvoice: boolean;
+    /** Csak a boltban fizetett rendelésnél adhat a pénztárgép nyugtát, és készülő számla mellett nem. */
+    receipt: boolean;
+    /** A számla kiállítása folyamatban van, vagy az eredménye bizonytalan. */
+    issuing?: true;
+  };
+  /** Bolti átvétel, amelynek a pénze nincs nálunk: a „Lezárva” lépés előtt ezt ki kell mondani, lezárva is látszik. */
+  pickupUnpaid?: WebshopPickupUnpaid;
+  /**
+   * Hogyan zárták le a bolti átvételt számla vagy pénz nélkül: ki, mikor, mit választott. Hiányzik, ha azóta van számla és megjött a pénz,
+   * vagy a lezárás nem az OS-ben történt.
+   */
+  pickupClosed?: {
     at: string;
     by: string | null;
+    invoice: WebshopPickupCloseChoice | null;
     receiptNumber: string | null;
+    unpaid: WebshopPickupUnpaid | null;
   };
   customer: {
     name: string | null;

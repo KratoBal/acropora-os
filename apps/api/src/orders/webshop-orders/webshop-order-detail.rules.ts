@@ -476,7 +476,7 @@ const cancelRowOf = (
 ): WebshopOrderDetail["history"] =>
   at ? [{ at, text: "Lemondva a webshopban", mail: null }] : [];
 
-const relatedOf = (
+export const relatedOf = (
   metadata: Record<string, unknown> | null,
 ): { id: string; role: "pickup" | "parent" } | null => {
   const pickup = metadata?.acropora_pickup_order_id;

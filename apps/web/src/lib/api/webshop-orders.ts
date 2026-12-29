@@ -33,6 +33,7 @@ import type {
   WebshopOrderShortageOpenInput,
   WebshopOrderShortageResolveInput,
   WebshopOrderShortageView,
+  WebshopPickupCloseChoice,
   WebshopPickupPointSearch,
   WebshopTransferReceiptInput,
   WebshopTransferRefundInput,
@@ -73,6 +74,13 @@ const advanceBody = (advance: WebshopProformaAdvance) =>
     ? { advancePercent: advance.percent }
     : { advanceAmount: advance.amount };
 
+/** A bolti átvétel lezárásának kimondott választásai: a számla helyett mi van, és hogy a pénz nélkül is zárható. */
+export interface PickupCloseInput {
+  withoutInvoice?: WebshopPickupCloseChoice;
+  receiptNumber?: string;
+  closeUnpaid?: true;
+}
+
 export const webshopOrdersApi = {
   /** A rendelés adószáma a NAV-nál (c977aed2, P2): kérésre, minden hívás egy NAV-kérés. */
   taxCheck(token: string, id: string) {
@@ -106,8 +114,8 @@ export const webshopOrdersApi = {
     overrideReason?: string,
     /** A személyes kiszállítás választása (Luca, 2026-11-20): csak akkor megy, ha igaz. */
     personalDelivery?: boolean,
-    /** Bolti átvétel lezárása számla nélkül: a vevő nyugtát kapott (a száma nem kötelező). Csak akkor megy, ha a kezelő jelölte. */
-    receipt?: { number: string },
+    /** Bolti átvétel lezárása számla vagy beérkezett pénz nélkül. Csak az megy, amit a kezelő jelölt. */
+    pickup?: PickupCloseInput,
   ) {
     return apiRequest<WebshopOrderStatusChangeResult>(
       `/webshop-orders/${encodeURIComponent(id)}/status`,
@@ -119,12 +127,7 @@ export const webshopOrdersApi = {
           notifyCustomer,
           ...(overrideReason ? { overrideReason } : {}),
           ...(personalDelivery ? { personalDelivery: true } : {}),
-          ...(receipt
-            ? {
-                withoutInvoice: true,
-                ...(receipt.number ? { receiptNumber: receipt.number } : {}),
-              }
-            : {}),
+          ...pickup,
         }),
       },
     );
