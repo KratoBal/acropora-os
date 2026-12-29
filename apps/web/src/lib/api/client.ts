@@ -70,8 +70,14 @@ function jsonContentType(
 /**
  * A NEM SIKERES VÁLASZ HIBÁJA (a szerver mondata, vagy a közös szöveg), EGY HELYEN: az `apiRequest` és a karbantartási csomag letöltése ugyanezt hívja (Luca, 2026-11-18:
  * a letöltés a szerver pontos okát, "nincs teljesítési igazolás", eldobta). A többi fájl-letöltő kliens ma még rögzített mondatot dob; ezt hívhatják.
+ *
+ * `changes`: a kérés írhatott. Ha ilyenkor nem az API válaszolt (lent), a művelet a háttérben végigmehetett, és ezt ki kell mondani: az OS előtti proxy
+ * 50 másodperc után bontja a kérést, egy lemondás vagy levonás pedig ettől még lefut (kártya 52fe30b1).
  */
-export async function apiErrorOf(response: Response): Promise<ApiError> {
+export async function apiErrorOf(
+  response: Response,
+  changes = false,
+): Promise<ApiError> {
   if (response.status === 401) {
     return new ApiError("A munkamenet lejárt. Jelentkezz be újra.", 401);
   }
@@ -115,7 +121,9 @@ export async function apiErrorOf(response: Response): Promise<ApiError> {
   return new ApiError(
     serverMessage ??
       fallback[response.status] ??
-      `A kérés feldolgozása nem sikerült (HTTP ${response.status}).`,
+      (changes && response.status >= 500
+        ? `Nem jött rendes válasz a szervertől (HTTP ${response.status}). A művelet ettől még lefuthatott: töltsd újra az oldalt, és nézd meg, mielőtt újra próbálod.`
+        : `A kérés feldolgozása nem sikerült (HTTP ${response.status}).`),
     response.status,
     serverCode,
   );
@@ -127,8 +135,8 @@ export async function apiRequest<T>(
   init?: RequestInit,
 ): Promise<T> {
   let response: Response;
+  const method = (init?.method ?? "GET").toUpperCase();
   try {
-    const method = (init?.method ?? "GET").toUpperCase();
     response = await fetch(`${API_PREFIX}${path}`, {
       ...init,
       headers: {
@@ -151,7 +159,7 @@ export async function apiRequest<T>(
     throw new ApiError("A szerver nem érhető el. Ellenőrizd a kapcsolatot.", 0);
   }
 
-  if (!response.ok) throw await apiErrorOf(response);
+  if (!response.ok) throw await apiErrorOf(response, !SAFE_METHODS.has(method));
 
   /**
    * A VÁLASZ TESTE LEHET ÜRES -- EGY `void`-OT VISSZAADÓ VÉGPONTNÁL EZ A

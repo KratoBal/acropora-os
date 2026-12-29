@@ -471,9 +471,33 @@ export const SHIPPING_OVERRIDE_REASON_MAX = 500;
 export const PERSONAL_DELIVERY_REASON =
   "Személyes kiszállítás: a kolléga viszi ki, csomag nélkül.";
 
+/**
+ * ELŐBB A VISSZAIGAZOLÁS (kártya b0720d6d, acrobot 85593): az ÁSZF szerint a szerződés a visszaigazoló levéllel jön létre, és az a
+ * „Visszaigazolva” állapottal megy ki. Ha egy új rendelést egyenesen előreléptetnek, az OS előbb ezt a lépést végzi el, a levéllel együtt.
+ * A sikertelen lezárás nem visszaigazolás.
+ */
+export function webshopConfirmsFirst(
+  from: WebshopOrderStatus | null,
+  to: WebshopOrderStatus,
+): boolean {
+  return (
+    from === "pending_processing" &&
+    to !== "pending_processing" &&
+    to !== "confirmed" &&
+    to !== "closed_unsuccessfully"
+  );
+}
+
 export interface WebshopOrderStatusChangeResult {
   order: WebshopOrderDetail;
   mail: WebshopStatusMailOutcome;
+  /** A kért lépés előtt a rendelés visszaigazolva is lett (`webshopConfirmsFirst`): ennek a levelének a sorsa. */
+  confirmation?: WebshopStatusMailOutcome;
+  /**
+   * A rendelés visszaigazolva lett, de a KÉRT lépés elmaradt: a mondat megmondja, miért. Nem hiba-válasz, mert az első lépés megtörtént,
+   * és az `order` már azt mutatja.
+   */
+  stopped?: string;
   /** Igaz, ha a Kiszállítás a kapu felülbírálásával ment át (a napló az indokot tartalmazza). */
   shippingGateOverridden?: boolean;
   /** Igaz, ha a Kiszállítás személyes kiszállításként ment át (csomag nélkül; a napló tartalmazza, ki és mikor). */

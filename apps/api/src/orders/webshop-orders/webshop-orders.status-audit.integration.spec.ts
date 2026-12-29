@@ -8,6 +8,7 @@ import { PERSONAL_DELIVERY_REASON } from "@acropora/types";
 
 import { integrationDatabaseGate } from "../../common/integration-database.js";
 import { nincsMaradek } from "../../common/takaritas-leltar.js";
+import { confirmationLetterGone } from "./webshop-orders.rules.js";
 import { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 
 /**
@@ -89,6 +90,44 @@ describe(
           metadata: { from: "confirmed", to: "stocking" },
         },
       ]);
+      await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
+    });
+
+    // kártya b0720d6d: a visszaigazoló levél sorsa a naplóból olvasható
+    it("a confirmation's row and a resend say what became of the letter", async () => {
+      await repository.recordStatusChange({
+        userId,
+        orderId: ORDER,
+        from: "pending_processing",
+        to: "confirmed",
+        mail: { sent: false, reason: "failed" },
+      });
+      await repository.recordStatusMailResent({
+        userId,
+        orderId: ORDER,
+        mail: { sent: true },
+        status: "confirmed",
+      });
+      const written = await rows();
+      const metadata = (action: string) =>
+        written.find((row) => row.action === action)?.metadata;
+      assert.equal(written.length, 2);
+      assert.deepEqual(metadata("webshop-order.status-changed"), {
+        from: "pending_processing",
+        to: "confirmed",
+        mail: { sent: false, reason: "failed" },
+      });
+      assert.deepEqual(metadata("webshop-order.status-mail-resent"), {
+        sent: true,
+        status: "confirmed",
+      });
+      // the rows as they are written are the rows the 24-hour mark reads
+      const traces = await repository.confirmationTraces([ORDER]);
+      assert.equal(
+        confirmationLetterGone(traces.get(ORDER)!.slice(0, 1)),
+        false,
+      );
+      assert.equal(confirmationLetterGone(traces.get(ORDER)!), true);
       await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
     });
 

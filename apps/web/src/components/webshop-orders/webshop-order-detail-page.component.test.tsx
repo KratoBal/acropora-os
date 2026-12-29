@@ -1029,6 +1029,128 @@ describe("WebshopOrderDetailPage", () => {
     );
   });
 
+  /*
+    ELŐBB A VISSZAIGAZOLÁS (kártya b0720d6d). MI PIROSÍT: a Visszaigazolva lépés értesítése kivehető; az ablak nem mondja meg, hogy a vevő
+    most a visszaigazolót is megkapja, vagy lezárásnál is mondja; az elmaradt lépés oka nem látszik.
+  */
+  const fresh: WebshopOrderDetail = {
+    ...detail,
+    status: {
+      ...detail.status,
+      code: "pending_processing",
+      label: "Feldolgozásra vár",
+    },
+    nextStatuses: [
+      { status: "confirmed", label: "Visszaigazolva" },
+      { status: "stocking", label: "Készletezés alatt" },
+      {
+        status: "closed_unsuccessfully",
+        label: "Sikertelenül lezárt rendelés",
+      },
+    ],
+  };
+  const openStatus = async (order: WebshopOrderDetail) => {
+    api.detail.mockResolvedValue(order);
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Státusz módosítása" }),
+    );
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Státusz módosítása" }),
+    );
+    return {
+      dialog,
+      box: dialog.getByRole("checkbox", {
+        name: "Vevő értesítése",
+      }) as HTMLInputElement,
+      choose: (value: string) =>
+        fireEvent.change(
+          dialog.getByRole("combobox", { name: "Következő státusz" }),
+          { target: { value } },
+        ),
+      send: () =>
+        fireEvent.click(
+          dialog.getByRole("button", { name: "Státusz módosítása" }),
+        ),
+    };
+  };
+  const NOTE = "A vevő most megkapja a visszaigazoló levelet is.";
+
+  it("the confirmation's letter cannot be unticked, not even by an earlier choice", async () => {
+    api.changeStatus.mockResolvedValue({ order: detail, mail: { sent: true } });
+    const { dialog, box, choose, send } = await openStatus(fresh);
+    expect([box.checked, box.disabled]).toEqual([true, true]);
+    expect(dialog.queryByText(NOTE)).toBeNull();
+    choose("stocking");
+    fireEvent.click(box);
+    expect([box.checked, box.disabled]).toEqual([false, false]);
+    choose("confirmed");
+    expect([box.checked, box.disabled]).toEqual([true, true]);
+    send();
+    await screen.findByText("A vevő megkapta a státuszlevelet.");
+    expect(api.changeStatus.mock.calls.at(-1)?.slice(2, 4)).toEqual([
+      "confirmed",
+      true,
+    ]);
+  });
+
+  it("a new order stepped on says the confirmation goes too, a close does not; then both letters are said", async () => {
+    api.changeStatus.mockResolvedValue({
+      order: detail,
+      mail: { sent: false, reason: "event_off" },
+      confirmation: { sent: true },
+    });
+    const { dialog, choose, send } = await openStatus(fresh);
+    choose("closed_unsuccessfully");
+    expect(dialog.queryByText(NOTE)).toBeNull();
+    choose("stocking");
+    expect(dialog.getByText(NOTE)).toBeTruthy();
+    send();
+    expect(
+      await screen.findByText(
+        /^Visszaigazoló levél: A vevő megkapta a státuszlevelet\. A mostani állapot levele: Ez a levél a beállításokban ki van kapcsolva/,
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("lepes-elmaradt")).toBeNull();
+  });
+
+  it("a confirmed order's step does not promise the confirmation again", async () => {
+    const { dialog } = await openStatus(detail);
+    expect(dialog.queryByText(NOTE)).toBeNull();
+  });
+
+  it("a step left out after the confirmation is said at the top, until the next step", async () => {
+    const stopped =
+      "A rendelés visszaigazolva lett, de a „Készletezés alatt” lépés elmaradt. A webshop válasza: Nincs készlet";
+    api.changeStatus.mockResolvedValueOnce({
+      order: detail,
+      mail: { sent: true },
+      confirmation: { sent: true },
+      stopped,
+    });
+    const { choose, send } = await openStatus(fresh);
+    choose("stocking");
+    send();
+    expect((await screen.findByRole("alert")).textContent).toBe(stopped);
+    expect(
+      screen.getByText(
+        "Visszaigazoló levél: A vevő megkapta a státuszlevelet.",
+      ),
+    ).toBeTruthy();
+    api.changeStatus.mockResolvedValueOnce({
+      order: detail,
+      mail: { sent: true },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Státusz módosítása" }));
+    fireEvent.click(
+      within(
+        screen.getByRole("dialog", { name: "Státusz módosítása" }),
+      ).getByRole("button", { name: "Státusz módosítása" }),
+    );
+    await screen.findByText("A vevő megkapta a státuszlevelet.");
+    expect(screen.queryByTestId("lepes-elmaradt")).toBeNull();
+  });
+
   it("a collected test mail says it reached nobody; a state the page does not know shows as pending, the page does not break", async () => {
     api.detail.mockResolvedValue({
       ...detail,
