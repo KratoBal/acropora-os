@@ -308,6 +308,31 @@ export class WebshopOrdersService {
     return { rows, truncated: true };
   }
 
+  /**
+   * EGY RENDELÉS VEVŐ-JELZÉSEI (kártya 52fe30b1). A webshop az áttekintés
+   * minden sorához a vevő ÖSSZES rendeléséből számolja őket, ezért elég ez az
+   * egy sor. Eddig a teljes lista jött le érte: ezer rendelésnél minden lap és
+   * minden lépés 5 másodperccel tovább tartott (mérve 2026-12-29).
+   *
+   * A webshop régi kiadása az `order_id` kérdést 400-zal elutasítja: ott
+   * marad a teljes lista.
+   */
+  private async customerSignals(
+    client: MedusaAdminClient,
+    id: string,
+  ): Promise<MedusaOrderOverviewRow["customer_signals"] | null> {
+    let rows: MedusaOrderOverviewRow[];
+    try {
+      rows = (await client.orderOverview({ limit: 1, offset: 0, orderId: id }))
+        .orders;
+    } catch (error) {
+      if (!(error instanceof MedusaAdminHttpError && error.status === 400))
+        throw error;
+      rows = (await this.readAll()).rows;
+    }
+    return rows.find((row) => row.id === id)?.customer_signals ?? null;
+  }
+
   /** A webshop hívásának hibája: 503 egy mondattal, nem 500. */
   private async fromWebshop<T>(read: () => Promise<T>): Promise<T> {
     try {
@@ -411,16 +436,11 @@ export class WebshopOrdersService {
       jelzése) csak a webshop áttekintésében állnak. Vendégnél és első
       rendelésnél ez 0 és nincs másik rendelés, ezért a lekérés csak akkor
       fut, ha a vevőnek több rendelése van; olvasási hiba nem állítja meg az
-      adatlapot.
+      adatlapot. Csak ennek a rendelésnek a sorát kéri (`customerSignals`).
     */
     const signals =
       customerOrderCount !== null && customerOrderCount > 1
-        ? await this.readAll()
-            .then(
-              ({ rows }) =>
-                rows.find((row) => row.id === id)?.customer_signals ?? null,
-            )
-            .catch(() => null)
+        ? await this.customerSignals(client, id).catch(() => null)
         : {
             is_new_customer: customerOrderCount === 1,
             unsuccessful_closed_order_count: 0,
@@ -803,8 +823,14 @@ export class WebshopOrdersService {
       stopped,
     });
     if (webshopConfirmsFirst(from, to)) {
-      confirmation = await this.moveInShop(client, id, "confirmed", true);
-      await this.repository.recordStatusChange({
+      confirmation = await this.moveInShop(client, {
+        id,
+        userId,
+        from,
+        to: "confirmed",
+        notifyCustomer: true,
+      });
+      await this.recordMove({
         userId,
         orderId: id,
         from,
@@ -818,14 +844,14 @@ export class WebshopOrdersService {
     }
     let mail: WebshopStatusMailOutcome;
     try {
-      mail = await this.moveInShop(
-        client,
+      mail = await this.moveInShop(client, {
         id,
+        userId,
+        from: confirmation ? "confirmed" : current.status,
         to,
         notifyCustomer,
-        confirmation &&
-          `A rendelés visszaigazolva lett, de a „${WEBSHOP_ORDER_STATUS_LABELS[to]}” lépés elmaradt.`,
-      );
+        confirmedNow: !!confirmation,
+      });
     } catch (error) {
       if (!confirmation || !(error instanceof HttpException)) throw error;
       return stoppedAfterConfirmation(error.message);
@@ -842,15 +868,24 @@ export class WebshopOrdersService {
           `Order ${id} shipped by user ${userId} with the gate overridden, but audit row ${overrideRowId} was not marked applied: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
-    await this.repository.recordStatusChange({
+    await this.recordMove({
       userId,
       orderId: id,
       from: confirmation ? "confirmed" : current.status,
       to,
       ...(to === "confirmed" && { mail }),
     });
+    // the move is done: a page that cannot be read again must not look like a move that failed
+    const detail = await this.detail(id, now).catch((error: unknown) => {
+      this.logger.error(
+        `Order ${id} was moved to ${to}, but its page could not be read again: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new ServiceUnavailableException(
+        "A státusz megváltozott, de a rendelés lapját most nem tudtuk újra beolvasni. Töltsd újra az oldalt.",
+      );
+    });
     return {
-      order: await this.detail(id, now),
+      order: detail,
       mail,
       ...(confirmation && { confirmation }),
       shippingGateOverridden: override !== null && override.kind !== "personal",
@@ -858,15 +893,21 @@ export class WebshopOrdersService {
     };
   }
 
-  /** Egy állapotlépés a webshopban; az elutasítása a webshop saját mondatával, az elérhetetlensége külön hibaként jön. */
+  /** Egy állapotlépés a webshopban; az elutasítása a webshop saját mondatával jön, az elveszett válasza külön hibaként. */
   private async moveInShop(
     client: MedusaAdminClient,
-    id: string,
-    to: WebshopOrderStatus,
-    notifyCustomer: boolean,
-    /** What stands after a failure, when it is not simply "nothing changed". */
-    standing = "A státusz nem változott.",
+    move: {
+      id: string;
+      userId: string;
+      from: string;
+      to: WebshopOrderStatus;
+      notifyCustomer: boolean;
+      /** The order was confirmed just before: "nothing changed" would not be true. */
+      confirmedNow?: boolean;
+    },
   ): Promise<WebshopStatusMailOutcome> {
+    const { id, userId, from, to, notifyCustomer, confirmedNow } = move;
+    const label = WEBSHOP_ORDER_STATUS_LABELS[to];
     try {
       return await client.transitionBusinessStatus(id, to, notifyCustomer);
     } catch (error) {
@@ -876,13 +917,35 @@ export class WebshopOrdersService {
         error.status < 500
       )
         throw new UnprocessableEntityException(
-          `${standing} A webshop válasza: ${webshopErrorMessage(error.body) ?? `HTTP ${error.status}`}`,
+          `${confirmedNow ? `A rendelés visszaigazolva lett, de a „${label}” lépés elmaradt.` : "A státusz nem változott."} A webshop válasza: ${webshopErrorMessage(error.body) ?? `HTTP ${error.status}`}`,
         );
-      if (error instanceof MedusaAdminHttpError)
-        throw new ServiceUnavailableException(
-          `${standing} A webshop nem érhető el (HTTP ${error.status}).`,
-        );
-      throw error;
+      /*
+        NEM TUDJUK, LEFUTOTT-E. Egy 5xx és egy lejárt várakozás a kérés UTÁN is jöhet: a lemondás és a levonás ilyenkor a boltban végigmehetett.
+        Korábban a mondat azt állította, hogy a státusz nem változott, a lejárt várakozás pedig nyers 500 volt (kártya 52fe30b1).
+      */
+      this.logger.error(
+        `Order ${id}: no usable answer to the move from ${from} to ${to} asked by user ${userId}, it may have happened: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      const http =
+        error instanceof MedusaAdminHttpError ? ` (HTTP ${error.status})` : "";
+      throw new ServiceUnavailableException(
+        confirmedNow
+          ? `A rendelés visszaigazolva lett. A „${label}” lépésre a webshop nem adott rendes választ${http}, ezért nem tudjuk, hogy az is megtörtént-e. Töltsd újra az oldalt, és nézd meg, mielőtt újra próbálod.`
+          : `A webshop nem adott rendes választ${http}, ezért nem tudjuk, hogy a státusz megváltozott-e. Töltsd újra az oldalt, és nézd meg, mielőtt újra próbálod.`,
+      );
+    }
+  }
+
+  /** The audit row of a move that is done in the shop: when it cannot be written, the move stands, and the log line stands in for it. */
+  private async recordMove(
+    move: Parameters<WebshopOrdersRepository["recordStatusChange"]>[0],
+  ): Promise<void> {
+    try {
+      await this.repository.recordStatusChange(move);
+    } catch (error) {
+      this.logger.error(
+        `Order ${move.orderId} was moved from ${move.from} to ${move.to} by user ${move.userId}, but the audit row was not written: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 

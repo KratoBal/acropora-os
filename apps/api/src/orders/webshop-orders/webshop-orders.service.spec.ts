@@ -80,6 +80,7 @@ const NO_AUDIT = {
   },
   stockOnHandBySku: async () => stockNow.map,
 } as unknown as WebshopOrdersRepository;
+type OverviewQuestion = { limit: number; offset: number; orderId?: string };
 const NO_PARCELS = {
   activeParcelsFor: async () => ({}),
 } as unknown as WebshopParcelService;
@@ -538,6 +539,8 @@ describe("WebshopOrdersService.detail", () => {
       notCanceled?: boolean;
       /** Put on the order's metadata beside the fixture's own. */
       metadata?: Record<string, unknown>;
+      /** The customer has other orders: what the shop's order list answers. */
+      overview?: (page: OverviewQuestion) => Promise<unknown>;
     } = {},
   ) {
     const counted: string[] = [];
@@ -605,7 +608,11 @@ describe("WebshopOrdersService.detail", () => {
       orderPayment: async () => null,
       countCustomerOrders: async (customerId: string) => {
         counted.push(customerId);
-        return 1;
+        return options.overview ? 3 : 1;
+      },
+      orderOverview: async (page: OverviewQuestion) => {
+        if (!options.overview) throw new Error("the overview is not needed");
+        return options.overview(page);
       },
     } as unknown as MedusaAdminClient;
     const credentials = {
@@ -621,6 +628,78 @@ describe("WebshopOrdersService.detail", () => {
       counted,
     };
   }
+
+  /*
+    THE CUSTOMER'S SIGNALS OF A RETURNING CUSTOMER (card 52fe30b1). RED when: the page reads the shop's whole order list for one row; an
+    older shop, which refuses the question, gets no signals; a shop that fails is asked for its whole list; or the page falls over with it.
+  */
+  describe("the signals of a returning customer", () => {
+    const row = (id: string, unsuccessful: number) => ({
+      id,
+      customer_signals: {
+        is_new_customer: false,
+        unsuccessful_closed_order_count: unsuccessful,
+        has_other_open_order: true,
+        purchased_without_registration: false,
+      },
+    });
+    const pageOf = (rows: ReturnType<typeof row>[]) => ({
+      orders: rows,
+      count: rows.length,
+      offset: 0,
+      limit: 100,
+    });
+    const run = async (
+      overview: (page: OverviewQuestion) => Promise<unknown>,
+    ) => {
+      const asked: OverviewQuestion[] = [];
+      const detail = await detailService({
+        status: "confirmed",
+        overview: async (page) => {
+          asked.push(page);
+          return overview(page);
+        },
+      }).orders.detail("order_38", NOW);
+      return { asked, customer: detail.customer };
+    };
+
+    it("asks for this order's row alone", async () => {
+      const { asked, customer } = await run(async () =>
+        pageOf([row("order_38", 2)]),
+      );
+      assert.deepEqual(asked, [{ limit: 1, offset: 0, orderId: "order_38" }]);
+      assert.equal(customer.unsuccessfulOrderCount, 2);
+      assert.equal(customer.hasOtherOpenOrder, true);
+    });
+
+    it("reads the list where the shop does not know the question yet", async () => {
+      const { asked, customer } = await run(async (page) => {
+        if (page.orderId)
+          throw new MedusaAdminHttpError(400, "Unrecognized key: order_id");
+        return pageOf([row("order_1", 9), row("order_38", 2)]);
+      });
+      assert.deepEqual(asked.slice(1), [
+        { limit: OVERVIEW_PAGE_SIZE, offset: 0 },
+      ]);
+      assert.equal(customer.unsuccessfulOrderCount, 2);
+    });
+
+    it('an order the shop\'s list does not have is not known, which is not "no other order"', async () => {
+      const { customer } = await run(async () => pageOf([]));
+      assert.equal(customer.unsuccessfulOrderCount, null);
+      assert.equal(customer.hasOtherOpenOrder, null);
+    });
+
+    it("stands without them when the shop fails, and does not ask for the whole list", async () => {
+      const { asked, customer } = await run(async () => {
+        throw new MedusaAdminHttpError(502, "bad gateway");
+      });
+      assert.equal(asked.length, 1);
+      // not known, which is not "none"
+      assert.equal(customer.unsuccessfulOrderCount, null);
+      assert.equal(customer.hasOtherOpenOrder, null);
+    });
+  });
 
   // card 24a40d20: before the invoice, what it will not take; after it, what it did not; off: nothing is asked
   it("the detail says which goods the invoice does not take from stock, only with WEBSHOP_STOCK_SETTLE on", async () => {
@@ -904,7 +983,8 @@ describe("WebshopOrdersService.detail", () => {
 describe("WebshopOrdersService.changeStatus", () => {
   function statusService(
     options: {
-      transitionError?: MedusaAdminHttpError;
+      transitionError?: Error;
+      recordError?: boolean;
       /** Medusa's own order is canceled. */
       cancelled?: boolean;
       resendError?: MedusaAdminHttpError;
@@ -1008,7 +1088,10 @@ describe("WebshopOrdersService.changeStatus", () => {
       resolve: async () => ({ apiKey: "k", source: "database", revision: "r" }),
     } as unknown as MedusaCredentialProvider;
     const repository = {
-      recordStatusChange: async (input: unknown) => void audited.push(input),
+      recordStatusChange: async (input: unknown) => {
+        if (options.recordError) throw new Error("audit insert failed");
+        audited.push(input);
+      },
       requestShippingOverride: async (input: unknown) => {
         if (options.requestError) throw new Error("audit write failed");
         audited.push({ requested: input });
@@ -1243,6 +1326,45 @@ describe("WebshopOrdersService.changeStatus", () => {
       "A rendelés visszaigazolva lett, de a „Készletezés alatt” lépés elmaradt. A webshop válasza: Nincs készlet",
     );
     assert.equal(service.audited.length, 1);
+  });
+
+  it("a second step with no usable answer may have happened: it is not said to be left out", async () => {
+    const service = statusService({
+      fresh: { stocking: new MedusaAdminHttpError(502, "bad gateway") },
+    });
+    const result = await step(service, "stocking");
+    assert.match(
+      result.stopped ?? "",
+      /^A rendelés visszaigazolva lett\. A „Készletezés alatt” lépésre a webshop nem adott rendes választ \(HTTP 502\), ezért nem tudjuk/,
+    );
+  });
+
+  it("a confirmation whose audit row cannot be written still goes on: the customer has the letter", async () => {
+    const service = statusService({ fresh: {}, recordError: true });
+    const logged: string[] = [];
+    Object.assign((service.orders as unknown as { logger: object }).logger, {
+      error: (message: string) => void logged.push(message),
+    });
+    const result = await step(service, "stocking");
+    assert.equal(result.order.status.code, "stocking");
+    assert.match(
+      logged[0] ?? "",
+      /moved from pending_processing to confirmed by user user_1/,
+    );
+  });
+
+  it("a left out step is said even when the page cannot be read again", async () => {
+    const service = statusService({
+      fresh: { confirmed: { sent: false, reason: "failed" } },
+    });
+    service.orders.detail = async () => {
+      throw new ServiceUnavailableException("A webshop nem adta ki.");
+    };
+    await assert.rejects(step(service, "stocking"), (error: unknown) => {
+      assert.ok(error instanceof ServiceUnavailableException);
+      assert.match(error.message, /^A rendelés visszaigazolva lett, de a/);
+      return true;
+    });
   });
 
   // kártya cc4a8ccb. MI PIROSÍT: a webshopban lemondott rendelés egy régi lapról mégis továbbléptethető
@@ -1804,17 +1926,89 @@ describe("WebshopOrdersService.changeStatus", () => {
     assert.deepEqual(audited, []);
   });
 
-  it("a webshop 5xx is 503; an order without status is 404", async () => {
-    const { orders } = statusService({
-      transitionError: new MedusaAdminHttpError(502, "bad gateway"),
-    });
+  /*
+    Card 52fe30b1. RED when: the sentence claims the status did not change, although the shop may have finished (a capture, a refund) after
+    the answer was lost; or a wait that ran out is a bare 500.
+  */
+  it("no usable answer from the webshop is 503, and it does not claim that nothing happened", async () => {
+    for (const [transitionError, sentence] of [
+      [
+        new MedusaAdminHttpError(502, "bad gateway"),
+        /^A webshop nem adott rendes választ \(HTTP 502\), ezért nem tudjuk, hogy a státusz megváltozott-e\. Töltsd újra/,
+      ],
+      [
+        new DOMException("timed out", "TimeoutError"),
+        /^A webshop nem adott rendes választ, ezért nem tudjuk/,
+      ],
+    ] as const) {
+      const { orders, audited } = statusService({ transitionError });
+      await assert.rejects(
+        orders.changeStatus(
+          "order_38",
+          "closed_unsuccessfully",
+          "user_1",
+          true,
+          NOW,
+        ),
+        (error: unknown) => {
+          assert.ok(error instanceof ServiceUnavailableException);
+          assert.match(error.message, sentence);
+          return true;
+        },
+      );
+      assert.deepEqual(audited, []);
+    }
+  });
+
+  // card 52fe30b1. RED when: a done move looks like a failed one, because the page could not be read again after it
+  it("a move that was done says so when the page cannot be read again", async () => {
+    const { orders, sent, audited } = statusService({});
+    orders.detail = async () => {
+      throw new ServiceUnavailableException("A webshop nem adta ki.");
+    };
     await assert.rejects(
-      orders.changeStatus("order_38", "out_for_delivery", "user_1", true, NOW),
+      orders.changeStatus(
+        "order_38",
+        "closed_unsuccessfully",
+        "user_1",
+        true,
+        NOW,
+      ),
       (error: unknown) => {
         assert.ok(error instanceof ServiceUnavailableException);
+        assert.match(
+          error.message,
+          /^A státusz megváltozott, de a rendelés lapját most nem tudtuk újra beolvasni\./,
+        );
         return true;
       },
     );
+    assert.equal(sent.length, 1);
+    assert.equal(audited.length, 1);
+  });
+
+  // card 52fe30b1. RED when: a done move is answered with an error because its audit row failed, or nothing says who made it
+  it("a done move stands when its audit row cannot be written, and the log names who made it", async () => {
+    const { orders, sent } = statusService({ recordError: true });
+    const logged: string[] = [];
+    Object.assign((orders as unknown as { logger: object }).logger, {
+      error: (message: string) => void logged.push(message),
+    });
+    await orders.changeStatus(
+      "order_38",
+      "closed_unsuccessfully",
+      "user_1",
+      true,
+      NOW,
+    );
+    assert.equal(sent.length, 1);
+    assert.match(
+      logged.join(),
+      /order_38 was moved from stocking to closed_unsuccessfully by user user_1/,
+    );
+  });
+
+  it("an order without status is 404", async () => {
     await assert.rejects(
       statusService({ noStatus: true }).orders.changeStatus(
         "order_38",
