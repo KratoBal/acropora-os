@@ -491,6 +491,34 @@ describe("HttpMedusaAdminClient.orderOverview", () => {
       ["?limit=1&offset=0&order_id=order_38", "?limit=100&offset=200"],
     );
   });
+
+  it("asks for the current ones, for several by id, and for the ones handed over (card 5f3248f4)", async () => {
+    const { client, urls } = orderClientReturning([]);
+    await client.orderOverview({ limit: 100, offset: 0, view: "current" });
+    await client.orderOverview({
+      limit: 100,
+      offset: 0,
+      orderIds: ["order_1", "order_2"],
+    });
+    await client.handedOverOrders({ limit: 5000, offset: 0 });
+    assert.deepEqual(
+      urls.map((url) => {
+        const { pathname, searchParams } = new URL(url);
+        return [pathname, Object.fromEntries(searchParams)];
+      }),
+      [
+        [
+          "/admin/order-overview",
+          { limit: "100", offset: "0", view: "current" },
+        ],
+        [
+          "/admin/order-overview",
+          { limit: "100", offset: "0", order_ids: "order_1,order_2" },
+        ],
+        ["/admin/order-overview/handed-over", { limit: "5000", offset: "0" }],
+      ],
+    );
+  });
 });
 
 describe("HttpMedusaAdminClient.listOrders", () => {

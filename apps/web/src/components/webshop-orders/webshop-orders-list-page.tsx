@@ -202,6 +202,16 @@ function PaymentMarks({ item }: { item: WebshopOrderListItem }) {
   );
 }
 
+/** Handed over and not invoiced (card 5f3248f4), in the table's cell and on the phone card alike. */
+const InvoiceOwedMark = () => (
+  <span
+    className="text-xs font-medium text-pilot-red-700"
+    data-testid="szamla-hianyzik"
+  >
+    Számla hiányzik
+  </span>
+);
+
 /** Egy rendelés kártyaként (tablet, Figma 493:232): ugyanazok az adatok, mint a sorban. */
 function OrderCard({
   item,
@@ -249,6 +259,8 @@ function OrderCard({
           <span className="text-xs">
             {item.invoiceNumber ? (
               <span className="text-pilot-grey-600">{item.invoiceNumber}</span>
+            ) : item.invoiceOwed ? (
+              <InvoiceOwedMark />
             ) : item.stage === "invoice" ? (
               <span className="text-pilot-accent-warm-text">Számlára vár</span>
             ) : null}
@@ -266,9 +278,9 @@ function OrderCard({
   );
 }
 
-/** What the row's name adds for a screen reader: the marks of the status cell. */
+/** What the row's name adds for a screen reader: its marks. */
 const markSuffix = (item: WebshopOrderListItem) =>
-  `${item.confirmationMissing ? ", nincs visszaigazolva" : ""}${item.status.stale ? ", elavult" : ""}`;
+  `${item.confirmationMissing ? ", nincs visszaigazolva" : ""}${item.invoiceOwed ? ", számla hiányzik" : ""}${item.status.stale ? ", elavult" : ""}`;
 
 function StatusCell({
   item,
@@ -368,6 +380,7 @@ const FILTER_KEYS = [
   "newCustomer",
   "shortage",
   "transferRefund",
+  "invoiceOwed",
 ] as const;
 const MORE_FILTER_KEYS = [
   "paymentMethod",
@@ -376,6 +389,10 @@ const MORE_FILTER_KEYS = [
   "customerType",
   "newCustomer",
 ] as const;
+
+/** The choices are of the orders read: the chosen one stays among them, or the filter would work unseen as "Minden…". */
+const withChosen = (choices: string[] = [], chosen: string | null) =>
+  chosen && !choices.includes(chosen) ? [chosen, ...choices] : choices;
 
 export function WebshopOrdersListPage() {
   const { session } = useAuth();
@@ -668,6 +685,8 @@ export function WebshopOrdersListPage() {
           <span className="text-xs text-pilot-grey-600">
             {item.invoiceNumber}
           </span>
+        ) : item.invoiceOwed ? (
+          <InvoiceOwedMark />
         ) : item.stage === "invoice" ? (
           <span className="text-xs text-pilot-accent-warm-text">
             Számlára vár
@@ -696,6 +715,7 @@ export function WebshopOrdersListPage() {
   const stage = params.get("stage") ?? "";
   const shortageFilter = params.get("shortage") === "active";
   const refundFilter = params.get("transferRefund") === "due";
+  const owedFilter = params.get("invoiceOwed") === "due";
   const totalPages = data
     ? Math.max(1, Math.ceil(data.total / data.pageSize))
     : 1;
@@ -784,7 +804,7 @@ export function WebshopOrdersListPage() {
       <div
         role="group"
         aria-label="Feldolgozási számlálók"
-        className="grid grid-cols-2 gap-2 md:grid-cols-7"
+        className="grid grid-cols-2 gap-2 md:grid-cols-4 2xl:grid-cols-8"
       >
         {WEBSHOP_ORDER_STAGES.map((key) => {
           const active = stage === key;
@@ -794,11 +814,12 @@ export function WebshopOrdersListPage() {
               type="button"
               aria-pressed={active}
               onClick={() =>
-                // the refund filter is for called-off orders, which no stage holds: left on, the list would be empty
+                // called-off and closed orders have no stage: their filters left on would show an empty list
                 replace((next) => {
                   if (active) return next.delete("stage");
                   next.set("stage", key);
                   next.delete("transferRefund");
+                  next.delete("invoiceOwed");
                 })
               }
               className={`flex items-baseline justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-left transition-colors hover:border-pilot-accent-warm ${active ? "border-pilot-accent-warm" : "border-pilot-grey-200"}`}
@@ -827,6 +848,33 @@ export function WebshopOrdersListPage() {
             {data ? data.shortageOrders : "–"}
           </span>
         </button>
+        {/* handed over and not invoiced, the closed ones too; unknown is a dash, never a zero (card 5f3248f4) */}
+        <button
+          type="button"
+          aria-pressed={owedFilter}
+          disabled={data?.invoiceOwed == null && !owedFilter}
+          title={
+            data && data.invoiceOwed == null
+              ? "Most nem tudjuk: a webshop nem adta meg az átadott rendeléseket."
+              : "Kiszállított vagy lezárt rendelések, amelyekhez nincs számla. A nyugtával lezárt bolti átvétel nem számít ide."
+          }
+          onClick={() =>
+            replace((next) => {
+              if (owedFilter) return next.delete("invoiceOwed");
+              next.set("invoiceOwed", "due");
+              next.delete("stage");
+              next.delete("transferRefund");
+            })
+          }
+          className={`flex items-baseline justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-left transition-colors enabled:hover:border-pilot-accent-warm ${owedFilter ? "border-pilot-accent-warm" : "border-pilot-grey-200"}`}
+        >
+          <span className="text-xs font-semibold text-pilot-red-700">
+            Számla hiányzik
+          </span>
+          <span className="text-lg font-semibold leading-6 text-pilot-grey-900">
+            {data?.invoiceOwed ?? "–"}
+          </span>
+        </button>
         <button
           type="button"
           aria-pressed={refundFilter}
@@ -836,6 +884,7 @@ export function WebshopOrdersListPage() {
               if (refundFilter) return next.delete("transferRefund");
               next.set("transferRefund", "due");
               next.delete("stage");
+              next.delete("invoiceOwed");
             })
           }
           className={`flex items-baseline justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-left transition-colors hover:border-pilot-accent-warm ${refundFilter ? "border-pilot-accent-warm" : "border-pilot-grey-200"}`}
@@ -923,7 +972,10 @@ export function WebshopOrdersListPage() {
             className="min-w-[180px] flex-[1_1_180px] [&_select]:h-10"
           >
             <option value="">Minden szállítási mód</option>
-            {(data?.shippingMethods ?? []).map((method) => (
+            {withChosen(
+              data?.shippingMethods,
+              params.get("shippingMethod"),
+            ).map((method) => (
               <option key={method} value={method}>
                 {method}
               </option>
@@ -957,7 +1009,10 @@ export function WebshopOrdersListPage() {
               className="min-w-[180px] [&_select]:h-10"
             >
               <option value="">Minden fizetési mód</option>
-              {(data?.paymentMethods ?? []).map((method) => (
+              {withChosen(
+                data?.paymentMethods,
+                params.get("paymentMethod"),
+              ).map((method) => (
                 <option key={method} value={method}>
                   {method}
                 </option>

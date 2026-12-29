@@ -695,6 +695,12 @@ export interface MedusaOrderAttention {
   items: MedusaOrderAttentionItem[];
 }
 
+/** `GET /admin/order-overview/handed-over`: `count` is of all of them. */
+export interface MedusaHandedOverOrders {
+  orders: { id: string; status: "out_for_delivery" | "closed" }[];
+  count: number;
+}
+
 export interface MedusaOrderOverviewPage {
   orders: MedusaOrderOverviewRow[];
   count: number;
@@ -1253,7 +1259,16 @@ export interface MedusaAdminClient {
     offset: number;
     /** Only this order's row; a shop that does not know it yet answers 400. */
     orderId?: string;
+    /** Only the orders that still need somebody (card 5f3248f4); an older shop answers 400. */
+    view?: "current";
+    /** Only these, at most a hundred, in this order; an older shop answers 400. */
+    orderIds?: string[];
   }): Promise<MedusaOrderOverviewPage>;
+  /** The orders the buyer or the courier has, newest first (card 5f3248f4); an older shop answers 404. */
+  handedOverOrders(page: {
+    limit: number;
+    offset: number;
+  }): Promise<MedusaHandedOverOrders>;
   /**
    * A FIGYELMET KÉRŐ RENDELÉSEK: a hiányzó bolti rendelés (`GET
    * /admin/order-attention`). Csak olvasás.
@@ -2520,14 +2535,27 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     limit: number;
     offset: number;
     orderId?: string;
+    view?: "current";
+    orderIds?: string[];
   }): Promise<MedusaOrderOverviewPage> {
     const params = new URLSearchParams({
       limit: String(page.limit),
       offset: String(page.offset),
       ...(page.orderId ? { order_id: page.orderId } : {}),
+      ...(page.view ? { view: page.view } : {}),
+      ...(page.orderIds ? { order_ids: page.orderIds.join(",") } : {}),
     });
     return this.request<MedusaOrderOverviewPage>(
       `/admin/order-overview?${params.toString()}`,
+    );
+  }
+
+  async handedOverOrders(page: {
+    limit: number;
+    offset: number;
+  }): Promise<MedusaHandedOverOrders> {
+    return this.request<MedusaHandedOverOrders>(
+      `/admin/order-overview/handed-over?limit=${page.limit}&offset=${page.offset}`,
     );
   }
 

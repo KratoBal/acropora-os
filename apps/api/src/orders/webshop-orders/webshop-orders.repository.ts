@@ -298,6 +298,21 @@ export class WebshopOrdersRepository {
     };
   }
 
+  /** Of these orders the ones closed as a store pickup against a cash register receipt (`pickupClosed`, for the list). */
+  async closedOnReceipt(orderIds: string[]): Promise<Set<string>> {
+    if (!orderIds.length) return new Set();
+    const rows = await prisma.auditLog.findMany({
+      where: {
+        entityType: "WebshopOrder",
+        entityId: { in: orderIds },
+        action: CLOSED_ON_RECEIPT_ACTION,
+        metadata: { path: ["status"], equals: "applied" },
+      },
+      select: { entityId: true },
+    });
+    return new Set(rows.flatMap((row) => row.entityId ?? []));
+  }
+
   /** Egy tételművelet: ki, melyik tételen, mit (a webshop „admin” névvel rögzíti). */
   async recordLineEdit(input: {
     userId: string;
