@@ -1981,7 +1981,11 @@ export class WorksheetsService {
    * Ugyanaz a szukites, mint a sor-vegpontoknal, es ugyanabban az alakban: a
    * hatokort a hivo helyen irjuk ki, hogy latszodjon.
    */
-  async entries(id: string, actorUserId: string) {
+  async entries(id: string, actor: AuthenticatedUser) {
+    // an empty log rather than a refusal: the mobile app asks for it on every
+    // worksheet it opens
+    if (partnerScopeOf(actor).kind !== "internal") return { items: [] };
+    const actorUserId = actor.id;
     const data = await this.repository.entries(id);
     if (!data) throw new NotFoundException("A munkalap nem található.");
     const context = {
@@ -2048,7 +2052,7 @@ export class WorksheetsService {
       body: body.trim(),
       authorId: actorUserId,
     });
-    return this.entries(id, actorUserId);
+    return this.entries(id, actor);
   }
 
   /**
@@ -2108,7 +2112,7 @@ export class WorksheetsService {
      */
     if (changed !== 1)
       throw new NotFoundException("Ezen a munkalapon nincs ilyen bejegyzés.");
-    return this.entries(id, actorUserId);
+    return this.entries(id, actor);
   }
 
   private async requireDraftVersionId(

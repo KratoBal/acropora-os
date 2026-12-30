@@ -849,11 +849,22 @@ export class ServiceAssetsRepository extends Repository {
    * `unitPaths`/`toListItem` pár ugyanazt az alakot adja vissza, mint a
    * lista végpont, hogy a hívó lássa, KI és HOL a másik.
    */
-  async matchesByName(name: string): Promise<AssetListItem[]> {
+  async matchesByName(
+    name: string,
+    scope: PartnerScope,
+    assignedUnitIds: readonly string[],
+  ): Promise<AssetListItem[]> {
     const trimmed = name.trim();
     if (!trimmed) return [];
     const rows = await prisma.asset.findMany({
-      where: { name: { equals: trimmed, mode: "insensitive" } },
+      // the same visibility as the list: empty for an internal caller, so the
+      // match stays global there
+      where: {
+        AND: [
+          assetVisibilityForAndBranch(scope, assignedUnitIds),
+          { name: { equals: trimmed, mode: "insensitive" } },
+        ],
+      },
       include: assetSummaryInclude,
       orderBy: { createdAt: "asc" },
     });
