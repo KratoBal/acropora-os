@@ -39,6 +39,10 @@ async function removeLeftovers() {
   await prisma.asset.deleteMany({
     where: { name: { startsWith: PREFIX } },
   });
+  // the accounts before the companies they point at
+  await prisma.user.deleteMany({
+    where: { email: { startsWith: PREFIX.toLowerCase() } },
+  });
   await prisma.worksheetDepartment.deleteMany({
     where: { customer: { customerNumber: { startsWith: PREFIX } } },
   });
@@ -50,9 +54,6 @@ async function removeLeftovers() {
   });
   await prisma.customer.deleteMany({
     where: { customerNumber: { startsWith: PREFIX } },
-  });
-  await prisma.user.deleteMany({
-    where: { email: { startsWith: PREFIX.toLowerCase() } },
   });
 }
 
