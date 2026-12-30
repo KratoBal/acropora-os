@@ -94,6 +94,7 @@ import {
 } from "../documents/document-intake.js";
 import { createAssetQr } from "./qr-svg.js";
 import { ServiceAssetsRepository } from "./service-assets.repository.js";
+import { requireInternalWriter } from "../worksheets/worksheet-internal-write.js";
 import {
   thumbnailResponse,
   wantsThumbnail,
@@ -1180,6 +1181,12 @@ export class ServiceAssetsService {
     reason?: string,
   ) {
     const { scope } = await this.latasiHatokor(user);
+    if (scope.kind !== "internal") {
+      // 404 for what the caller cannot read (the asset or the document type),
+      // the refusal only for what they can: nothing new is given away
+      await this.document(id, documentId, user);
+      requireInternalWriter(user, "Csatolmány törlése");
+    }
     const removed = await this.repository.deleteDocument(
       id,
       documentId,
