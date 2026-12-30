@@ -323,6 +323,25 @@ describe(
       assert.equal(await count(), start);
     });
 
+    it("words a refused label code for the caller on update too", async () => {
+      const holder = await file();
+      const asset = await file();
+      const { label } = await prisma.asset.findUniqueOrThrow({
+        where: { id: holder.id },
+        select: { label: { select: { code: true } } },
+      });
+      const labelCode = label!.code;
+      const forPartner = await refusal(() =>
+        change(asset.id, { labelCode }, customerAccount),
+      );
+      assert.match(forPartner.message, /nem köthető|nincs kiadva/);
+      assert.doesNotMatch(forPartner.message, new RegExp(holder.assetNumber));
+      const forUs = await refusal(() =>
+        change(asset.id, { labelCode }, internal),
+      );
+      assert.match(forUs.message, new RegExp(holder.assetNumber));
+    });
+
     it("leaves our own people as before", async () => {
       const asset = await file();
       await change(
