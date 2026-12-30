@@ -2095,6 +2095,22 @@ export class ServiceAssetsRepository extends Repository {
           (input.ownerType === "CUSTOMER"
             ? existing.customerId !== input.ownerId
             : existing.supplierId !== input.ownerId);
+        // an asset moved to another unit does not stay in a tank that is known to
+        // stand elsewhere; a tank of unknown place, or one the caller names, stays
+        const newUnit = input.departmentId;
+        const tankUnit =
+          newUnit &&
+          newUnit !== existing.departmentId &&
+          input.aquariumId === undefined &&
+          existing.aquariumId
+            ? (
+                await tx.aquarium.findUnique({
+                  where: { id: existing.aquariumId },
+                  select: { departmentId: true },
+                })
+              )?.departmentId
+            : null;
+        const leavesTank = Boolean(tankUnit) && tankUnit !== newUnit;
         const data: Prisma.AssetUncheckedUpdateManyInput = {
           customerId:
             input.ownerType === undefined
@@ -2113,7 +2129,7 @@ export class ServiceAssetsRepository extends Repository {
               ? null
               : input.customerAddressId,
           aquariumId:
-            input.ownerType === "SUPPLIER" && ownerMoves
+            (input.ownerType === "SUPPLIER" && ownerMoves) || leavesTank
               ? null
               : input.aquariumId,
           /**

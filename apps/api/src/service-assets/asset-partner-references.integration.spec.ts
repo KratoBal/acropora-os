@@ -446,6 +446,45 @@ describe(
       }
     });
 
+    it("takes the aquarium off an asset moved away from it, and says so", async () => {
+      for (const by of [internal, customerAccount]) {
+        const asset = await file();
+        await assign(asset.id, heldTank, customerAccount);
+        const before = await moves(asset.id);
+        // the web editor's shape: the owner and the new unit, no aquarium
+        await change(
+          asset.id,
+          {
+            ownerType: "SUPPLIER",
+            ownerId: own.supplierId,
+            departmentId: heldB,
+          },
+          by,
+        );
+        const after = await row(asset.id);
+        assert.equal(after.departmentId, heldB);
+        assert.equal(after.aquariumId, null);
+        assert.equal(await moves(asset.id), before + 1);
+      }
+    });
+
+    it("keeps an aquarium whose place is unknown, or is where the asset goes", async () => {
+      const loose = await tank("T4", own.customerId, heldA);
+      await prisma.aquarium.update({
+        where: { id: loose },
+        data: { departmentId: null },
+      });
+      const first = await file();
+      await assign(first.id, loose, internal);
+      await change(first.id, { departmentId: heldB }, internal);
+      assert.equal((await row(first.id)).aquariumId, loose);
+
+      const second = await file({ departmentId: heldB });
+      await assign(second.id, heldTank, internal);
+      await change(second.id, { departmentId: heldA }, internal);
+      assert.equal((await row(second.id)).aquariumId, heldTank);
+    });
+
     it("drops the aquarium when the asset really changes owner", async () => {
       const asset = await file();
       await assign(asset.id, heldTank, customerAccount);
