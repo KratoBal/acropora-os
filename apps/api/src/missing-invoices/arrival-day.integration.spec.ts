@@ -16,7 +16,7 @@ const MIGRATION = new URL(
 /*
   THE DAY A MAIL ARRIVED IS NOT THE INVOICE'S ISSUE DATE (card 448a20e7). RED WHEN: the candidate does not say that its date is only the arrival;
   a NAV row's own date is called an arrival; the migration leaves such a date on a reading that waits for a person, or touches an approved one, one read
-  from the PDF, or one whose date is not the arrival.
+  from the PDF, one whose date is not the arrival, or one that did come on its issue day by NAV, its recorded purchase or its own reading (barracuda 86420).
 */
 describe(
   "the arrival day of a collected invoice",
@@ -72,8 +72,13 @@ describe(
         where: { id: { endsWith: suffix } },
       });
       await prisma.navIncomingInvoice.deleteMany({
-        where: { navInvoiceNumber: `N-${suffix}` },
+        where: { navInvoiceNumber: { endsWith: suffix } },
       });
+      await prisma.purchaseInvoice.deleteMany({
+        where: { documentNumber: `P-${suffix}` },
+      });
+      await prisma.supplier.deleteMany({ where: { code: suffix } });
+      await prisma.warehouse.deleteMany({ where: { code: suffix } });
     });
 
     it("a candidate says that its date is the arrival; one merged with its NAV row has the NAV's date and says nothing", async () => {
@@ -102,7 +107,12 @@ describe(
         source: string,
         verified = false,
       ) => {
-        await collected(name, `${name}-${suffix}`);
+        if (
+          !(await prisma.incomingSupplierDocument.count({
+            where: { id: id(name) },
+          }))
+        )
+          await collected(name, `${name}-${suffix}`);
         await prisma.incomingDocumentReading.create({
           data: {
             documentId: id(name),
@@ -124,6 +134,44 @@ describe(
       await reading("approved", "2026-12-30", "PAIRING", true);
       await reading("read", "2026-12-30", "TEXT");
       await reading("dated", "2026-12-20", "PAIRING");
+      // the same day, and known from elsewhere: NAV (the number written with a space), a recorded purchase, the document's own import
+      await prisma.navIncomingInvoice.create({
+        data: {
+          navInvoiceNumber: ` sameday-${suffix}`,
+          supplierTaxNumber: "99999996-2-42",
+          supplierName: "Kitalált Kft.",
+          invoiceIssueDate: new Date("2026-12-30T00:00:00Z"),
+          insDate: ARRIVED,
+          status: "RECEIVED",
+        },
+      });
+      await reading("sameday", "2026-12-30", "PAIRING");
+      await reading("import", "2026-12-30", "PAIRING");
+      await prisma.incomingSupplierDocument.update({
+        where: { id: id("import") },
+        data: { importResult: { invoiceDate: "2026-12-30" } },
+      });
+      const supplier = await prisma.supplier.create({
+        data: { code: suffix, name: "Kitalált beszállító" },
+      });
+      const warehouse = await prisma.warehouse.create({
+        data: { code: suffix, name: "Kitalált raktár" },
+      });
+      const purchase = await prisma.purchaseInvoice.create({
+        data: {
+          documentNumber: `P-${suffix}`,
+          supplierInvoiceNumber: `purchase-${suffix}`,
+          source: "EU",
+          supplierId: supplier.id,
+          warehouseId: warehouse.id,
+          invoiceDate: new Date("2026-12-30T00:00:00Z"),
+        },
+      });
+      await reading("purchase", "2026-12-30", "PAIRING");
+      await prisma.incomingSupplierDocument.update({
+        where: { id: id("purchase") },
+        data: { purchaseInvoiceId: purchase.id },
+      });
       await prisma.$executeRawUnsafe(readFileSync(MIGRATION, "utf8"));
       const after = await prisma.incomingDocumentReading.findMany({
         where: { documentId: { endsWith: suffix } },
@@ -147,6 +195,12 @@ describe(
       assert.deepEqual(facts("approved"), ["2026-12-30", "PAIRING", ["régi"]]);
       assert.deepEqual(facts("read"), ["2026-12-30", "TEXT", ["régi"]]);
       assert.deepEqual(facts("dated"), ["2026-12-20", "PAIRING", ["régi"]]);
+      for (const name of ["sameday", "import", "purchase"])
+        assert.deepEqual(
+          facts(name),
+          ["2026-12-30", "PAIRING", ["régi"]],
+          name,
+        );
     });
   },
 );
