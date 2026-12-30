@@ -32,16 +32,27 @@ interface Money {
   changes: MedusaOrderChangeRow[] | null;
 }
 
-/** Changes that move the total in ways this rule does not reconstruct. */
-const UNREAD_CHANGES = new Set([
-  "ITEM_ADD",
-  "ITEM_UPDATE",
-  "ITEM_REMOVE",
-  "SHIPPING_ADD",
-  "SHIPPING_UPDATE",
-  "SHIPPING_REMOVE",
-  "PROMOTION_ADD",
-  "PROMOTION_REMOVE",
+/** A return taken in, damaged or not: the shop takes both off the total. */
+const RECEIVED = new Set([
+  "RECEIVE_RETURN_ITEM",
+  "RECEIVE_DAMAGED_RETURN_ITEM",
+]);
+
+/**
+ * The changes known to leave the total alone. Any other one (items, shipping, promotions, adjustments, or one a later shop
+ * version adds) moves it in a way this rule does not reconstruct.
+ */
+const LEAVES_TOTAL = new Set([
+  "FULFILL_ITEM",
+  "SHIP_ITEM",
+  "DELIVER_ITEM",
+  "CANCEL_ITEM_FULFILLMENT",
+  "RETURN_ITEM",
+  "CANCEL_RETURN_ITEM",
+  "WRITE_OFF_ITEM",
+  "REINSTATE_ITEM",
+  "TRANSFER_CUSTOMER",
+  "UPDATE_ORDER_PROPERTIES",
 ]);
 
 /**
@@ -57,15 +68,14 @@ function worthGivenUpSince(money: Money, moment: number): number | null {
     if (!Number.isFinite(at)) return null;
     if (at <= moment) continue;
     for (const row of change.actions ?? []) {
-      if (UNREAD_CHANGES.has(row.action)) return null;
       if (row.action === "CREDIT_LINE_ADD") worth += Number(row.amount);
-      if (row.action === "RECEIVE_RETURN_ITEM") {
+      else if (RECEIVED.has(row.action)) {
         const item = money.items.find(
           (line) => line.id === row.details?.reference_id,
         );
         if (!item || item.is_tax_inclusive === false) return null;
         worth += Number(row.details?.quantity) * item.unit_price;
-      }
+      } else if (!LEAVES_TOTAL.has(row.action)) return null;
     }
   }
   return Number.isFinite(worth) ? worth : null;

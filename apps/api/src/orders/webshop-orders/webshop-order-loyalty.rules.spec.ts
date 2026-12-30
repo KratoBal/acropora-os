@@ -143,6 +143,45 @@ describe("what is still to be taken back of an order's earned points", () => {
     );
   });
 
+  it("goods taken in as damaged count as the intact ones do", () => {
+    const damaged = (quantity: number) =>
+      change(AFTER, "RECEIVE_DAMAGED_RETURN_ITEM", {
+        details: { reference_id: "item_1", quantity },
+      });
+    const one = {
+      captured: 20_000,
+      total: 10_000,
+      refunded: 10_000,
+      refunds: [after(10_000)],
+    };
+    assert.equal(of({ ...one, changes: [damaged(1)] })?.due, 50);
+    const mixed = of({
+      captured: 30_000,
+      total: 10_000,
+      refunded: 20_000,
+      refunds: [after(20_000)],
+      changes: [received(AFTER, 1), damaged(1)],
+    });
+    assert.equal(mixed?.due, 67);
+  });
+
+  it("a change that leaves the total alone does not stand in the way", () => {
+    for (const action of [
+      "FULFILL_ITEM",
+      "DELIVER_ITEM",
+      "RETURN_ITEM",
+      "WRITE_OFF_ITEM",
+      "UPDATE_ORDER_PROPERTIES",
+    ]) {
+      const signal = of({
+        ...laterRefund(2_500),
+        changes: [change(AFTER, action), credit(AFTER, 2_500)],
+      });
+      assert.equal(signal?.undated, false);
+      assert.equal(signal?.due, 25);
+    }
+  });
+
   it("says a refund it cannot place, and computes no amount from it", () => {
     const base = { refunded: 2_500, total: 7_500 };
     const unplaced = [
@@ -151,6 +190,15 @@ describe("what is still to be taken back of an order's earned points", () => {
       { refunds: [after(1_000)] },
       { refunds: [after(2_500)], changes: null },
       { refunds: [after(2_500)], changes: [change(AFTER, "ITEM_UPDATE")] },
+      {
+        refunds: [after(2_500)],
+        changes: [change(AFTER, "ITEM_ADJUSTMENTS_REPLACE")],
+      },
+      {
+        refunds: [after(2_500)],
+        changes: [change(AFTER, "SHIPPING_ADJUSTMENTS_REPLACE")],
+      },
+      { refunds: [after(2_500)], changes: [change(AFTER, "A_LATER_ACTION")] },
       { refunds: [after(2_500)], items: [], changes: [received(AFTER, 1)] },
     ];
     for (const over of unplaced) {
