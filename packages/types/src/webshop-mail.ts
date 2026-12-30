@@ -1146,8 +1146,8 @@ const EN_TEXT: WebshopMailText = {
       pending: "To be refunded to your bank card",
     },
     card_hold: {
-      done: "Hold on your bank card released",
-      pending: "Hold on your bank card to be released",
+      done: "Card hold released",
+      pending: "Card hold to be released",
     },
     transfer: {
       done: "Transferred back to your bank account",
