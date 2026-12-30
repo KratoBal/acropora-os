@@ -151,21 +151,29 @@ describe("WebshopAccountDeletionPage", () => {
       new ApiError("Nem tudni.", 503, "deletion_uncertain"),
     ],
     ["the request got no answer", new ApiError("Nincs kapcsolat.", 0)],
+    // the OS's own server gave up on the request, or the api restarted meanwhile: the common text would advise a reload
+    ["an error without a code", new ApiError("Töltsd újra az oldalt.", 502)],
+    ["an internal error", new ApiError("Töltsd újra az oldalt.", 500)],
   ])("%s: it says so and offers to start again", async (_name, failure) => {
     api.delete.mockRejectedValueOnce(failure);
     await open();
     confirm();
     fireEvent.click(button());
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      failure.message,
-    );
+    const said = (await screen.findByRole("alert")).textContent;
+    expect(said).toMatch(/^Nem jött válasz.*Indítsd újra itt/);
+    expect(said).toMatch(/ne töltsd újra és ne zárd be/);
     // beside the button, not at the top of the page
     expect(screen.getByRole("alert").nextElementSibling).toBe(
       button("Törlés újraindítása"),
     );
     expect(screen.queryByText(/a fiók törölve/)).toBeNull();
+    // the open account is the only way to finish it: nothing may close it
+    expect(button("Keresés").disabled).toBe(true);
+    expect(button("Kiválasztás: bela@example.test").disabled).toBe(true);
+    expect(button("Kiválasztás: anna@example.test").disabled).toBe(true);
     fireEvent.click(button("Törlés újraindítása"));
     expect(await screen.findByText(/a fiók törölve/)).toBeTruthy();
+    expect(button("Keresés").disabled).toBe(false);
   });
 
   it("a refusal is an error, and the button stays what it was", async () => {
@@ -177,6 +185,7 @@ describe("WebshopAccountDeletionPage", () => {
       "Ez nem a fiók címe.",
     );
     expect(button().disabled).toBe(false);
+    expect(button("Keresés").disabled).toBe(false);
   });
 
   it.each([

@@ -40,6 +40,16 @@ const LEVEL: Partial<Record<WebshopDeletionMail, string>> = {
 const levelSzoveg = (mail: WebshopDeletionMail) =>
   LEVEL[mail] ?? "A vevőnek nem ment levél: írd meg neki te, hogy kész.";
 
+/**
+ * AMIKOR NEM TUDNI, MEGTÖRTÉNT-E. Nem csak a bolt hallgatása ilyen: ha az OS saját kiszolgálója bontja a kérést, vagy az api közben
+ * újraindul, a válasz kód nélküli 500 vagy 502, és a közös hibaszöveg az oldal újratöltését tanácsolná. Itt az rossz tanács: a már törölt
+ * fiókot a kereső nem adja vissza, tehát a félbemaradt törlést csak erről a lapról lehet befejezni.
+ */
+const BIZONYTALAN =
+  "Nem jött válasz, ezért nem tudni, megtörtént-e a törlés. Indítsd újra itt: ha félbemaradt, befejezi, ha kész, nem változtat semmin. Addig ne töltsd újra és ne zárd be az oldalt, mert a törölt fiókot a kereső már nem találja meg.";
+const bizonytalan = (cause: unknown) =>
+  !(cause instanceof ApiError) || cause.status === 0 || cause.status >= 500;
+
 const pontok = (points: number) => `${points.toLocaleString("hu-HU")} pont`;
 
 const uzenet = (cause: unknown, fallback: string) =>
@@ -70,11 +80,6 @@ export function WebshopAccountDeletionPage() {
       await action();
     } catch (cause) {
       setError(uzenet(cause, fallback));
-      setUncertain(
-        // no answer at all: the request may have reached the shop
-        cause instanceof ApiError &&
-          (cause.code === "deletion_uncertain" || cause.status === 0),
-      );
     } finally {
       setBusy(false);
     }
@@ -109,10 +114,13 @@ export function WebshopAccountDeletionPage() {
   const remove = () => {
     if (!account || !asked || !matches) return;
     void run("A törlés nem sikerült.", async () => {
-      const result = await webshopAccountsApi.delete(token, account.id, {
-        email: typed.trim(),
-        askedByOwner: true,
-      });
+      const result = await webshopAccountsApi
+        .delete(token, account.id, { email: typed.trim(), askedByOwner: true })
+        .catch((cause: unknown) => {
+          const unknown = bizonytalan(cause);
+          setUncertain(unknown);
+          throw unknown ? new Error(BIZONYTALAN) : cause;
+        });
       setDone({ ...result, email: account.email });
       setAccount(null);
       setHits(null);
@@ -176,7 +184,12 @@ export function WebshopAccountDeletionPage() {
                 onChange={setQuery}
               />
             </label>
-            <PilotButton type="submit" variant="secondary" disabled={busy}>
+            {/* while it is not known whether the deletion happened, the open account is the only way to finish it */}
+            <PilotButton
+              type="submit"
+              variant="secondary"
+              disabled={busy || uncertain}
+            >
               Keresés
             </PilotButton>
           </form>
@@ -190,7 +203,7 @@ export function WebshopAccountDeletionPage() {
                   {hit.hasAccount ? (
                     <PilotButton
                       variant={account?.id === hit.id ? "primary" : "ghost"}
-                      disabled={busy}
+                      disabled={busy || uncertain}
                       aria-label={`Kiválasztás: ${hit.email}`}
                       onClick={() => choose(hit)}
                     >

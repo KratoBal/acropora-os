@@ -4,7 +4,9 @@ import { HttpException, Logger } from "@nestjs/common";
 
 import { MedusaAdminHttpError } from "../integrations/medusa/medusa-admin.client.js";
 import {
+  ACCOUNT_DELETION_TIMEOUT_MS,
   HttpMedusaAccountDeletionClient,
+  LIVE_ACCOUNT_LOOKUP_MS,
   type MedusaAccountDeleted,
   type MedusaAccountDeletionClient,
   type MedusaAccountRow,
@@ -218,6 +220,23 @@ describe("the deletion", () => {
       assert.equal((await service.delete(ID, INPUT, "usr_7")).mail, mail);
     });
 
+  it("the look-up after a repeated deletion waits a few seconds only: with the deletion's own wait it stays under the web server's limit", async () => {
+    const waits: unknown[] = [];
+    const { service } = world({
+      deleteAccount: async () => ({ ...DONE, mail: "address_gone" }),
+      searchCustomers: async (_q: string, timeoutMs?: number) => {
+        waits.push(timeoutMs);
+        throw new DOMException("timed out", "TimeoutError");
+      },
+    });
+    assert.equal(
+      (await service.delete(ID, INPUT, "usr_7")).mail,
+      "address_gone",
+    );
+    assert.deepEqual(waits, [LIVE_ACCOUNT_LOOKUP_MS]);
+    assert.ok(ACCOUNT_DELETION_TIMEOUT_MS + LIVE_ACCOUNT_LOOKUP_MS < 50_000);
+  });
+
   it("a word this version does not know is `other`, and the audit keeps the shop's own", async () => {
     const { service, log } = world({
       deleteAccount: async () => ({ ...DONE, mail: "switch_off" }),
@@ -232,6 +251,13 @@ describe("the deletion", () => {
       failing(409, { code: "email_mismatch" }),
       409,
       /semmi nem törlődött/,
+      undefined,
+    ],
+    [
+      "points that moved meanwhile",
+      failing(409, { type: "conflict" }),
+      409,
+      /ezért most nem törlődött\. Próbáld újra/,
       undefined,
     ],
     ["a guest", failing(400, { code: "no_account" }), 400, /vendég/, undefined],
@@ -309,17 +335,30 @@ describe("the calls to the shop", () => {
       email: EMAIL,
       actor: "usr_7",
     });
+    const silent = ((_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        // AbortSignal.timeout does not keep the process alive by itself, a real request's socket does
+        const socket = setTimeout(() => undefined, 5_000);
+        init.signal!.addEventListener("abort", () => {
+          clearTimeout(socket);
+          reject(init.signal!.reason);
+        });
+      })) as typeof fetch;
     const slow = new HttpMedusaAccountDeletionClient(
       { baseUrl: "https://shop.example.test", apiKey: "sk_x" },
-      ((_url: string, init: RequestInit) =>
-        new Promise((_resolve, reject) => {
-          init.signal!.addEventListener("abort", () =>
-            reject(init.signal!.reason),
-          );
-        })) as typeof fetch,
+      silent,
       20,
     );
     await assert.rejects(slow.deleteAccount(ID, { email: EMAIL, actor: "u" }), {
+      name: "TimeoutError",
+    });
+    // the look-up brings its own, shorter wait
+    const patient = new HttpMedusaAccountDeletionClient(
+      { baseUrl: "https://shop.example.test", apiKey: "sk_x" },
+      silent,
+      60_000,
+    );
+    await assert.rejects(patient.searchCustomers("anna", 20), {
       name: "TimeoutError",
     });
   });

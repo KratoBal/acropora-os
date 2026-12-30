@@ -16,7 +16,7 @@ export type MedusaAccountDeleted = {
 };
 
 export interface MedusaAccountDeletionClient {
-  searchCustomers(q: string): Promise<MedusaCustomerRow[]>;
+  searchCustomers(q: string, timeoutMs?: number): Promise<MedusaCustomerRow[]>;
   getCustomer(id: string): Promise<MedusaAccountRow>;
   loyaltyBalance(id: string): Promise<number>;
   deleteAccount(
@@ -29,6 +29,8 @@ const FIELDS = "id,email,first_name,last_name,company_name,has_account";
 
 /** Shorter than the web server's own limit (about 50 s), so the staff member reads our sentence and not an empty error. */
 export const ACCOUNT_DELETION_TIMEOUT_MS = 40_000;
+/** The look-up after a repeated deletion comes on top of it: the two together stay under that limit. */
+export const LIVE_ACCOUNT_LOOKUP_MS = 6_000;
 
 export class HttpMedusaAccountDeletionClient implements MedusaAccountDeletionClient {
   constructor(
@@ -37,19 +39,28 @@ export class HttpMedusaAccountDeletionClient implements MedusaAccountDeletionCli
     private readonly timeoutMs = ACCOUNT_DELETION_TIMEOUT_MS,
   ) {}
 
-  private request<T>(path: string, init?: RequestInit): Promise<T> {
+  private request<T>(
+    path: string,
+    init?: RequestInit,
+    timeoutMs = this.timeoutMs,
+  ): Promise<T> {
     return medusaAdminRequest<T>(this.config, this.fetchImpl, path, {
       ...init,
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   }
 
-  async searchCustomers(q: string): Promise<MedusaCustomerRow[]> {
+  async searchCustomers(
+    q: string,
+    timeoutMs?: number,
+  ): Promise<MedusaCustomerRow[]> {
     const params = new URLSearchParams({ q, limit: "10", fields: FIELDS });
     return (
       (
         await this.request<{ customers: MedusaCustomerRow[] }>(
           `/admin/customers?${params.toString()}`,
+          undefined,
+          timeoutMs,
         )
       ).customers ?? []
     );

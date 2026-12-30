@@ -25,7 +25,10 @@ import {
   customerName,
   toCustomerHit,
 } from "../webshop-customer-discounts/webshop-customer-discounts.rules.js";
-import type { MedusaAccountDeletionClient } from "./webshop-account-deletion.client.js";
+import {
+  LIVE_ACCOUNT_LOOKUP_MS,
+  type MedusaAccountDeletionClient,
+} from "./webshop-account-deletion.client.js";
 
 export const ACCOUNT_DELETION_CLIENT = Symbol("ACCOUNT_DELETION_CLIENT");
 export const ACCOUNT_DELETION_AUDIT = Symbol("ACCOUNT_DELETION_AUDIT");
@@ -188,7 +191,9 @@ export class WebshopAccountDeletionService {
     mail: string | undefined,
   ): Promise<WebshopDeletionMail> {
     if (mail === "address_gone") {
-      const rows = await client.searchCustomers(email).catch(() => []);
+      const rows = await client
+        .searchCustomers(email, LIVE_ACCOUNT_LOOKUP_MS)
+        .catch(() => []);
       const alive = rows.some(
         (row) =>
           row.id !== id &&
@@ -206,6 +211,10 @@ export class WebshopAccountDeletionService {
       if (error.status === 409 && answer?.code === "email_mismatch")
         return new ConflictException(
           "Ez nem a fiók e-mail-címe, ezért semmi nem törlődött.",
+        );
+      if (error.status === 409)
+        return new ConflictException(
+          "A fiók közben változott, például pont került rá, ezért most nem törlődött. Próbáld újra.",
         );
       if (error.status === 400 && answer?.code === "no_account")
         return new BadRequestException(
