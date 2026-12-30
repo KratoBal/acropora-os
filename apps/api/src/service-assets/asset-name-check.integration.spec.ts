@@ -228,7 +228,10 @@ describe(
     });
 
     it("a pontos névre MINDKÉT tulajdonos találatát adja", async () => {
-      const result = await assets.nameCheck({ name: sharedName } as never);
+      const result = await assets.nameCheck(
+        { name: sharedName } as never,
+        internalUser,
+      );
       assert.equal(result.length, 2);
       const owners = result
         .map((item) => item.owner.displayName)
@@ -245,9 +248,12 @@ describe(
      * a fenti fixture (`  NÉV  `, csupa nagybetűvel) NEM adna találatot itt.
      */
     it("kis/nagybetűtől és a körbevágástól függetlenül talál", async () => {
-      const result = await assets.nameCheck({
-        name: `   ${sharedName.toLowerCase()}   `,
-      } as never);
+      const result = await assets.nameCheck(
+        {
+          name: `   ${sharedName.toLowerCase()}   `,
+        } as never,
+        internalUser,
+      );
       assert.equal(result.length, 2);
     });
 
@@ -262,7 +268,10 @@ describe(
      * ha egyik sem hiányzik.
      */
     it("megnevezi, HOL áll a másik: tulajdonos és helyszín", async () => {
-      const result = await assets.nameCheck({ name: sharedName } as never);
+      const result = await assets.nameCheck(
+        { name: sharedName } as never,
+        internalUser,
+      );
       const ownerB = result.find(
         (item) => item.owner.displayName === `${PREFIX} szállító B`,
       );
@@ -278,18 +287,35 @@ describe(
     });
 
     it("más nevű eszközt nem hoz vissza", async () => {
-      const result = await assets.nameCheck({
-        name: `${PREFIX} Másik eszköz`,
-      } as never);
+      const result = await assets.nameCheck(
+        {
+          name: `${PREFIX} Másik eszköz`,
+        } as never,
+        internalUser,
+      );
       assert.equal(result.length, 1);
       assert.equal(result[0]?.owner.displayName, `${PREFIX} szállító A`);
     });
 
     it("nem létező névre üres listát ad, nem hibát", async () => {
-      const result = await assets.nameCheck({
-        name: `${PREFIX} soha nem létezett`,
-      } as never);
+      const result = await assets.nameCheck(
+        {
+          name: `${PREFIX} soha nem létezett`,
+        } as never,
+        internalUser,
+      );
       assert.deepEqual(result, []);
+    });
+
+    it("a találat a hívó saját listáját követi", async () => {
+      const linked = await assets.nameCheck({ name: sharedName } as never, {
+        ...internalUser,
+        supplierId: supplierBId,
+      });
+      assert.deepEqual(
+        linked.map((item) => item.owner.displayName),
+        [`${PREFIX} szállító B`],
+      );
     });
 
     /**
