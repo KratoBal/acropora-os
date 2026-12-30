@@ -1155,6 +1155,7 @@ export interface WebshopOrderNotesInput {
 export type WebshopOrderAttentionKind =
   | "pickup_missing"
   | "closed_pickup_live"
+  | "card_refund_sent_back"
   | "invoice_stock_missing"
   | "storno_stock_missing"
   | "invoice_stock_unplaced";
@@ -1184,6 +1185,11 @@ export interface WebshopOrderAttentionItem {
   pickupOrder?: { orderId: string; displayId: number | null };
   /** `closed_pickup_live`: a bolti rendelést közös kártyával fizették, és róla nem vontak le semmit. */
   cardUnpaid?: true;
+  /**
+   * `card_refund_sent_back`: ÉLŐ rendelés kártyás visszatérítése, amit a bank visszaküldött (kártya 909d3764). `shared`: vegyes kosár közös
+   * fizetése, a Stripe-ban indított visszatérítésből a webshop nem tudja, melyik rendelésé a pénz.
+   */
+  cardRefund?: { amount: number; stripeRefundId: string; shared: boolean };
 }
 
 export interface WebshopOrderAttentionResponse {

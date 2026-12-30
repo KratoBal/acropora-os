@@ -1209,6 +1209,37 @@ describe("the manual refund notice", () => {
       null,
     );
   });
+
+  /*
+    barracuda 85562: 10000 taken, 2000 sent back by the shop, the other 8000 by a person; the 2000 fails, and the mark asks again. RED when:
+    after the 2000 went back from the shop, and the customer has all of the 10000, the page still asks for it.
+  */
+  it("an amount a person sent before the mark was opened again is not asked for a second time", () => {
+    const opened = mark({
+      captured_unrefunded: 2000,
+      settled_before: [
+        { amount: 8000, settled_at: "2026-12-28T10:00:00.000Z" },
+      ],
+    });
+    // the 2000 is with us: the shop shows all of the 10000 as kept
+    assert.equal(manualRefundOf(opened, 10000)?.amount, 2000);
+    // 500 of it went back from the shop, then all of it
+    assert.equal(manualRefundOf(opened, 9500)?.amount, 1500);
+    assert.equal(manualRefundOf(opened, 8000), null);
+    // the shop's figure is not readable: the mark's own amount
+    assert.equal(manualRefundOf(opened, null)?.amount, 2000);
+    // a broken list is no settlement
+    assert.equal(
+      manualRefundOf(
+        mark({
+          captured_unrefunded: 2000,
+          settled_before: [null, { amount: "x" }],
+        }),
+        2000,
+      )?.amount,
+      2000,
+    );
+  });
 });
 
 /*

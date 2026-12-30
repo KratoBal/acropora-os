@@ -637,10 +637,25 @@ export function manualRefundOf(
   }
   const amount =
     typeof outstanding === "number" && Number.isFinite(outstanding)
-      ? Math.min(marked, outstanding)
+      ? Math.min(marked, outstanding - settledBeforeOf(mark))
       : marked;
   if (!(amount > 0)) return null;
   return { amount, ...base, settled: null };
+}
+
+/**
+ * AMIT EGY EMBER MÁR VISSZAKÜLDÖTT, MIELŐTT A NYOM ÚJRA KINYÍLT (kártya 909d3764, commerce #1331): egy korábban rendezett nyom újra kér, ha egy
+ * másik visszatérítés elbukik, és a rendezett rész a `settled_before` listába kerül. A webshop fizetése erről a pénzről nem tud, ezért a
+ * maradékában még benne van: enélkül a jelzés azután is állna, hogy a bukott összeg a webshopból visszament (barracuda 85562). Régi webshop
+ * nyomán ez a mező nincs.
+ */
+function settledBeforeOf(mark: object): number {
+  const parts = (mark as { settled_before?: unknown }).settled_before;
+  if (!Array.isArray(parts)) return 0;
+  return parts.reduce((total: number, part: unknown) => {
+    const amount = Number((part as { amount?: unknown } | null)?.amount);
+    return amount > 0 ? total + amount : total;
+  }, 0);
 }
 
 /** A webshop fizetéseinek vissza nem térített, rögzített összege; `null`: nem olvasható (nincs fizetési gyűjtemény). */

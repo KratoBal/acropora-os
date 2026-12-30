@@ -660,11 +660,12 @@ export interface MedusaOrderOverviewRow {
 
 /** Egy figyelmet kérő rendelés (`GET /admin/order-attention`, commerce-audit-p1). */
 export interface MedusaOrderAttentionItem {
-  kind: "pickup_missing" | "closed_pickup_live";
+  kind: "pickup_missing" | "closed_pickup_live" | "card_refund_sent_back";
   order_id: string | null;
   display_id: number | null;
-  parent_cart_id: string;
-  pickup_cart_id: string;
+  /** `card_refund_sent_back`: null. */
+  parent_cart_id: string | null;
+  pickup_cart_id: string | null;
   since: string;
   minutes: number;
   /** Valaki leállította az ismételt megpróbálást (commerce #607); régi webshop: hiányzik. */
@@ -675,6 +676,8 @@ export interface MedusaOrderAttentionItem {
   pickup_order?: { order_id: string; display_id: number | null };
   /** `closed_pickup_live`: a bolti rendelés közös kártyás, és róla nem vontak le semmit. */
   card_unpaid?: boolean;
+  /** `card_refund_sent_back`: a bank által visszaküldött visszatérítés (commerce #1331); régi webshop: ilyen tétel nincs. */
+  card_refund?: { amount: number; stripe_refund_id: string; shared: boolean };
 }
 
 export interface MedusaStockSettlementRequest {
