@@ -36,6 +36,7 @@ import {
   webshopConfirmsFirst,
   type WebshopOrderStatus,
   type WebshopStaleThreshold,
+  type WebshopPickupCloseChoice,
 } from "@acropora/types";
 import type {
   WebshopOrderAttentionItem,
@@ -86,10 +87,18 @@ import {
 } from "./webshop-order-invoice.rules.js";
 import { parcelOf } from "./webshop-order-parcel.rules.js";
 import {
+  pickupCloseDecision,
+  pickupMoneyOf,
+  pickupUnpaidOf,
+  receiptPossible,
+  type PickupMoney,
+} from "./webshop-order-pickup-close.rules.js";
+import {
   shippingGateDecision,
   type ShippingGateFacts,
 } from "./webshop-order-shipping-gate.rules.js";
 import {
+  pickupCloseReason,
   WebshopOrdersRepository,
   type ShippingOverrideTrace,
 } from "./webshop-orders.repository.js";
@@ -591,8 +600,41 @@ export class WebshopOrdersService {
       order,
       detail.status.code,
     );
+    // a store pickup without an invoice or its money: asked at the closing, and said afterwards who closed it so (acrobot 85698, 85963)
+    const livePickup =
+      shipping.storePickup &&
+      !detail.cancelled &&
+      detail.status.code !== "closed_unsuccessfully";
+    const pickupWithoutInvoice =
+      livePickup &&
+      !(
+        detail.invoice?.status === "ISSUED" ||
+        externalSettlingNumber(externalInvoice)
+      );
+    const pickupMoney = pickupMoneyOf(order, {
+      receipt: transferReceipt,
+      balance: balances.get(id),
+      external: externalInvoice,
+    });
+    const pickupUnpaid = livePickup ? pickupUnpaidOf(pickupMoney) : null;
+    const issuing =
+      detail.invoice?.status === "ISSUING" ||
+      detail.finalInvoice?.status === "ISSUING";
+    const pickupClosed =
+      (pickupWithoutInvoice || pickupUnpaid) && detail.status.code === "closed"
+        ? await this.repository.pickupClosed(id)
+        : null;
     return {
       ...detail,
+      ...(pickupWithoutInvoice && {
+        pickupInvoiceMissing: {
+          stockByInvoice: webshopStockSettleEnabled(),
+          receipt: receiptPossible(pickupMoney, issuing),
+          ...(issuing && { issuing: true as const }),
+        },
+      }),
+      ...(pickupUnpaid && { pickupUnpaid }),
+      ...(pickupClosed && { pickupClosed }),
       manualRefund: manualRefundBesideTransfer(
         detail.manualRefund,
         transferRefund,
@@ -794,6 +836,9 @@ export class WebshopOrdersService {
       overrideReason?: string;
       canOverride?: boolean;
       personalDelivery?: boolean;
+      withoutInvoice?: WebshopPickupCloseChoice;
+      receiptNumber?: string;
+      closeUnpaid?: boolean;
     } = {},
   ): Promise<WebshopOrderStatusChangeResult> {
     const client = await this.client();
@@ -865,6 +910,42 @@ export class WebshopOrdersService {
           reason: PERSONAL_DELIVERY_REASON,
           missing: decision.missing,
         };
+    }
+    /*
+      A BOLTI ÁTVÉTEL LEZÁRÁSA (acrobot 85698, 85963): számla vagy beérkezett pénz nélkül az OS rákérdez, nem tilt. A kezelő választása ugyanúgy a webshop-hívás ELŐTT íródik,
+      mint a felülbírálás: ha a nyoma nem marad meg, a lépés nem indul.
+    */
+    if (
+      to === "closed" &&
+      order &&
+      shippingOf(order.shipping_methods ?? []).storePickup
+    ) {
+      const decision = pickupCloseDecision({
+        to,
+        storePickup: true,
+        ...(await this.pickupCloseFacts(order)),
+        choice: options.withoutInvoice,
+        receiptNumber: options.receiptNumber,
+        closeUnpaid: options.closeUnpaid === true,
+      });
+      if (decision.kind === "ask")
+        throw new ConflictException(decision.sentence);
+      if (decision.kind === "trace") {
+        const { invoice, receiptNumber, unpaid } = decision;
+        const pickup = { invoice, receiptNumber, unpaid };
+        override = {
+          pickup,
+          userId,
+          orderId: id,
+          from: current.status,
+          to,
+          reason: pickupCloseReason(pickup),
+          missing: [
+            ...(invoice ? ["kiállított számla"] : []),
+            ...(unpaid ? ["beérkezett pénz"] : []),
+          ],
+        };
+      }
     }
     const overrideRowId = override
       ? await this.repository.requestShippingOverride(override)
@@ -942,7 +1023,7 @@ export class WebshopOrdersService {
       } catch (error) {
         // the shipping already happened: the `requested` row (who, why, what was missing) stays as the trace, and the failure is only logged
         this.logger.error(
-          `Order ${id} shipped by user ${userId} with the gate overridden, but audit row ${overrideRowId} was not marked applied: ${error instanceof Error ? error.message : String(error)}`,
+          `Order ${id} was moved to ${to} by user ${userId} with an exception (${override.reason}), but audit row ${overrideRowId} was not marked applied: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
     await this.recordMove({
@@ -965,7 +1046,8 @@ export class WebshopOrdersService {
       order: detail,
       mail,
       ...(confirmation && { confirmation }),
-      shippingGateOverridden: override !== null && override.kind !== "personal",
+      shippingGateOverridden:
+        override !== null && !override.kind && !override.pickup,
       personalDelivery: override?.kind === "personal",
     };
   }
@@ -1024,6 +1106,42 @@ export class WebshopOrdersService {
         `Order ${move.orderId} was moved from ${move.from} to ${move.to} by user ${move.userId}, but the audit row was not written: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+  }
+
+  /** What the closing of a store pickup asks about: the invoice that settles the order, and where its money is. */
+  private async pickupCloseFacts(order: MedusaOrderDetailRow): Promise<{
+    invoiceNumber: string | null;
+    issuing: boolean;
+    money: PickupMoney;
+  }> {
+    const { id } = order;
+    const [invoices, finals, externals, receipts, balances] = await Promise.all(
+      [
+        this.repository.settlingInvoices([id]),
+        this.repository.invoices([id], "FINAL_INVOICE"),
+        this.repository.externalInvoices([id]),
+        this.repository.transferReceipts([id]),
+        this.repository.balanceReceipts([id]),
+      ],
+    );
+    const external = externals.get(id);
+    return {
+      invoiceNumber: factsOf(
+        invoices.get(id),
+        null,
+        false,
+        false,
+        externalSettlingNumber(external),
+      ).invoiceNumber,
+      issuing:
+        invoices.get(id)?.status === "ISSUING" ||
+        finals.get(id)?.status === "ISSUING",
+      money: pickupMoneyOf(order, {
+        receipt: receipts.get(id),
+        balance: balances.get(id),
+        external,
+      }),
+    };
   }
 
   /** A kapu tényei egy rendelésről: bolti átvétel-e, a kiállított számla és az aktív, csomagszámos csomag (ugyanaz, mint a lépéssoré). */

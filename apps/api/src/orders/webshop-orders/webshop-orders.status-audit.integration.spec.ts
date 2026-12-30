@@ -226,6 +226,92 @@ describe(
       );
     });
 
+    it("a pickup's closing has its own row by what was chosen, and only a closing that went through is read back", async () => {
+      await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
+      assert.equal(await repository.pickupClosed(ORDER), null);
+      const base = {
+        userId,
+        orderId: ORDER,
+        from: "ready_for_pickup",
+        to: "closed",
+        reason: "x",
+        missing: ["kiállított számla"],
+      };
+      const receipt = {
+        ...base,
+        pickup: {
+          invoice: "receipt" as const,
+          receiptNumber: "2876/00003",
+          unpaid: null,
+        },
+      };
+      // refused by the shop: the row stays `requested`, and must not look like a receipt later (barracuda 85961)
+      const refused = await repository.requestShippingOverride(receipt);
+      assert.equal(await repository.pickupClosed(ORDER), null);
+      await repository.markShippingOverrideApplied(refused, receipt);
+      const by = (
+        await prisma.user.findUniqueOrThrow({
+          where: { id: userId },
+          select: { displayName: true },
+        })
+      ).displayName;
+      const read = async () => {
+        const kept = await repository.pickupClosed(ORDER);
+        assert.ok(!Number.isNaN(Date.parse(kept!.at)));
+        return { ...kept, at: "" };
+      };
+      assert.deepEqual(await read(), { at: "", by, ...receipt.pickup });
+
+      for (const pickup of [
+        { invoice: "later" as const, receiptNumber: null, unpaid: null },
+        {
+          invoice: null,
+          receiptNumber: null,
+          unpaid: "shared_card" as const,
+        },
+      ]) {
+        const rowId = await repository.requestShippingOverride({
+          ...base,
+          pickup,
+        });
+        await repository.markShippingOverrideApplied(rowId, {
+          ...base,
+          pickup,
+        });
+        assert.deepEqual(await read(), { at: "", by, ...pickup });
+      }
+      // another exception of the same order is not a closing
+      const personal = {
+        ...base,
+        kind: "personal" as const,
+        reason: PERSONAL_DELIVERY_REASON,
+      };
+      await repository.markShippingOverrideApplied(
+        await repository.requestShippingOverride(personal),
+        personal,
+      );
+      assert.equal((await read()).unpaid, "shared_card");
+      const kept = await rows();
+      assert.deepEqual(
+        kept.map((row) => row.action),
+        [
+          "webshop-order.closed-on-receipt",
+          "webshop-order.closed-invoice-later",
+          "webshop-order.closed-unpaid",
+          "webshop-order.personal-delivery",
+        ],
+      );
+      assert.deepEqual(kept[0]!.metadata, {
+        status: "applied",
+        from: "ready_for_pickup",
+        to: "closed",
+        reason: "x",
+        missing: ["kiállított számla"],
+        receiptNumber: "2876/00003",
+        unpaid: null,
+      });
+    });
+
     // kártya b0720d6d: a lista a visszaigazoló levél sorsát innen olvassa
     it("the confirmation's traces come per order, oldest first, without the other rows", async () => {
       await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });

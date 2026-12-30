@@ -74,6 +74,37 @@ const INVOICE_SYNC_STATUS_BADGE_VARIANT: Record<
   ERROR: "danger",
 };
 
+/**
+ * A RÉGI BOLT NYITOTT BOLTI ÁTVÉTELE (kártya 37232444, acrobot 85709): a beolvasás a készletet már levonta, az OS pénztára pedig nem tud a
+ * rendelésről, tehát ott eladva másodszor is levonná. A pénztárgép külön rendszer: abba a boltban fizetett rendelés kell, az előre kifizetett
+ * vagy már számlázott nem (második bizonylat lenne).
+ */
+export function oldPickupTillNote(
+  order: Pick<
+    UnasOrderDetail,
+    | "status"
+    | "unasStatusLabel"
+    | "unasDeletedAt"
+    | "shippingName"
+    | "paymentName"
+    | "invoices"
+  >,
+): string | null {
+  const ended =
+    order.unasDeletedAt !== null ||
+    order.status === "COMPLETED" ||
+    order.status === "CANCELLED" ||
+    /lezár/i.test(order.unasStatusLabel ?? "");
+  if (ended || !/személyes átvétel/i.test(order.shippingName ?? ""))
+    return null;
+  const till =
+    "Az OS pénztárában ne add el: a készletet ez a rendelés már levonta, és ott másodszor is csökkenne.";
+  return /üzletünkben/i.test(order.paymentName ?? "") &&
+    !order.invoices.some((invoice) => invoice.invoiceNumber)
+    ? `${till} Átadáskor a pénztárgépbe be kell ütni.`
+    : till;
+}
+
 export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
   const { session } = useAuth();
   const backToList = useReturnTo("/webshop");
@@ -182,6 +213,7 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
     );
   }
 
+  const tillNote = detail && oldPickupTillNote(detail);
   return (
     <div className="space-y-6">
       <PilotBackLink href={backToList.href} flush>
@@ -276,6 +308,10 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
           title="A rendelés adatai frissültek"
           description={`Utolsó UNAS-frissítés: ${refreshSuccessAt.toLocaleString("hu-HU")}`}
         />
+      ) : null}
+
+      {tillNote ? (
+        <Alert variant="info" title="Bolti átvétel" description={tillNote} />
       ) : null}
 
       {detail ? (

@@ -6,6 +6,10 @@ import {
   formatMoney,
   hasPermission,
   PERMISSIONS,
+  PICKUP_INVOICE_SENTENCE_PREFIX,
+  PICKUP_RECEIPT_NUMBER_MAX,
+  PICKUP_UNPAID_SENTENCE_PREFIX,
+  pickupUnpaidSentence,
   SHIPPING_GATE_SENTENCE_PREFIX,
   SHIPPING_OVERRIDE_REASON_MAX,
   SHIPPING_OVERRIDE_REASON_MIN,
@@ -39,6 +43,7 @@ import {
   type WebshopOrderSplitInput,
   type WebshopOrderSplitResult,
   type WebshopShippingOptions,
+  type WebshopPickupCloseChoice,
   type WebshopPickupPointSearch,
   type WebshopParcelTracking,
   type WebshopTransferReceiptInput,
@@ -77,7 +82,10 @@ import { formatStatusAge } from "@/components/webshop/webshop-orders-page";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
 import { ApiError } from "@/lib/api/client";
 import { formatDateTimeHu, formatDayHu } from "@/lib/format/date";
-import { webshopOrdersApi } from "@/lib/api/webshop-orders";
+import {
+  type PickupCloseInput,
+  webshopOrdersApi,
+} from "@/lib/api/webshop-orders";
 import { BillingIssueConfirmDialog } from "@/components/billing/billing-issue-confirm-dialog";
 import { useBillingTestIssuer } from "@/components/billing/use-billing-test-issuer";
 import { useLineSelection } from "./line-selection";
@@ -272,18 +280,24 @@ function StatusDialog({
   order,
   open,
   canOverrideShipping,
+  canIssue,
   onClose,
+  onIssueInvoice,
   onSubmit,
 }: {
   order: WebshopOrderDetail;
   open: boolean;
   canOverrideShipping: boolean;
+  canIssue: boolean;
   onClose: () => void;
+  /** Closes this window and opens the invoice's own (a store pickup closed without one). */
+  onIssueInvoice: () => void;
   onSubmit: (
     status: WebshopOrderStatus,
     notifyCustomer: boolean,
     overrideReason?: string,
     personalDelivery?: boolean,
+    pickup?: PickupCloseInput,
   ) => Promise<void>;
 }) {
   const [next, setNext] = useState<string>("");
@@ -299,6 +313,19 @@ function StatusDialog({
   const [personal, setPersonal] = useState(false);
   const personalOffered =
     next === "out_for_delivery" && !order.shipping.storePickup;
+  // A BOLTI ÁTVÉTEL LEZÁRÁSA SZÁMLA VAGY PÉNZ NÉLKÜL (acrobot 85698, 85963): az ablak rákérdez; a számla az elsődleges, a többi kimondott
+  // választás, a hiányzó pénz külön. Egy elavult lapról is megjelenik, ha a szerver ezzel a mondattal állt meg
+  const [invoiceAsked, setInvoiceAsked] = useState(false);
+  const [unpaidAsked, setUnpaidAsked] = useState(false);
+  const [choice, setChoice] = useState<WebshopPickupCloseChoice | null>(null);
+  const [receiptNumber, setReceiptNumber] = useState("");
+  const [unpaidSaid, setUnpaidSaid] = useState(false);
+  const closing = next === "closed";
+  const missing = order.pickupInvoiceMissing;
+  const invoiceQuestion = closing && (!!missing || invoiceAsked);
+  const unpaidQuestion = closing && (!!order.pickupUnpaid || unpaidAsked);
+  // an invoice on its way is looked at, not issued again
+  const invoiceOffered = canIssue || !!missing?.issuing;
   const reason = overrideReason.trim();
   const reasonValid =
     reason.length >= SHIPPING_OVERRIDE_REASON_MIN &&
@@ -311,6 +338,11 @@ function StatusDialog({
       setGateHeld(false);
       setOverrideReason("");
       setPersonal(false);
+      setInvoiceAsked(false);
+      setUnpaidAsked(false);
+      setChoice(null);
+      setReceiptNumber("");
+      setUnpaidSaid(false);
     }
   }, [open, order.nextStatuses]);
   const submit = async (withOverride: boolean) => {
@@ -323,12 +355,26 @@ function StatusDialog({
         notify || next === "confirmed",
         withOverride && !personal ? reason : undefined,
         personalOffered && personal ? true : undefined,
+        invoiceQuestion || unpaidQuestion
+          ? {
+              ...(invoiceQuestion && choice && { withoutInvoice: choice }),
+              ...(choice === "receipt" &&
+                receiptNumber.trim() && {
+                  receiptNumber: receiptNumber.trim(),
+                }),
+              ...(unpaidQuestion && unpaidSaid && { closeUnpaid: true }),
+            }
+          : undefined,
       );
       onClose();
     } catch (cause) {
       const message =
         cause instanceof Error ? cause.message : "A státusz nem változott.";
       setGateHeld(message.startsWith(SHIPPING_GATE_SENTENCE_PREFIX));
+      // the two may come in one refusal, the money first
+      if (message.includes(PICKUP_INVOICE_SENTENCE_PREFIX))
+        setInvoiceAsked(true);
+      if (message.includes(PICKUP_UNPAID_SENTENCE_PREFIX)) setUnpaidAsked(true);
       setError(message);
     } finally {
       setBusy(false);
@@ -360,7 +406,12 @@ function StatusDialog({
             chevron
             aria-label="Következő státusz"
             value={next}
-            onChange={setNext}
+            onChange={(value) => {
+              setNext(value);
+              // the refusal spoke about the other step
+              setError(null);
+              setGateHeld(false);
+            }}
             className="mt-1 [&_select]:h-10"
           >
             {order.nextStatuses.map((option) => (
@@ -430,6 +481,7 @@ function StatusDialog({
             </p>
           </div>
         ) : null}
+        {/* the refusal is always said, above the questions: a choice already made can be refused too (barracuda 85973) */}
         {error ? (
           <p
             role="alert"
@@ -437,6 +489,91 @@ function StatusDialog({
           >
             {error}
           </p>
+        ) : null}
+        {unpaidQuestion ? (
+          <div
+            data-testid="lezaras-penz-nelkul"
+            className="space-y-3 rounded-lg border border-pilot-red-100 bg-pilot-red-50 p-3 text-sm text-pilot-grey-800"
+          >
+            {/* a stale page does not know why: the server's own sentence stands above */}
+            {order.pickupUnpaid ? (
+              <p>{pickupUnpaidSentence(order.pickupUnpaid)}</p>
+            ) : null}
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={unpaidSaid}
+                onChange={(event) => setUnpaidSaid(event.target.checked)}
+              />
+              Tudom, hogy a pénz nincs meg, így is lezárom
+            </label>
+          </div>
+        ) : null}
+        {invoiceQuestion ? (
+          <fieldset
+            data-testid="lezaras-szamla-nelkul"
+            className="space-y-3 rounded-lg border border-pilot-amber-100 bg-pilot-amber-50 p-3 text-sm text-pilot-grey-800"
+          >
+            <p>
+              {missing?.issuing
+                ? "A rendelés számlája most készül, vagy a kiállítás eredménye bizonytalan. Nézd meg a számlát, és nyugtát ne adj mellé."
+                : PICKUP_INVOICE_SENTENCE_PREFIX}
+            </p>
+            {invoiceOffered ? null : (
+              <p>A számlát az állíthatja ki, akinek van hozzá joga.</p>
+            )}
+            {(
+              [
+                [
+                  null,
+                  missing?.issuing
+                    ? "Megnézem a számlát"
+                    : "Most állítom ki a számlát",
+                  invoiceOffered,
+                ],
+                [
+                  "receipt",
+                  "A vevő nyugtát kapott a pénztárgépből",
+                  !!missing?.receipt,
+                ],
+                ["later", "Számla nélkül zárom, a számla később készül", true],
+              ] as const
+            ).map(([value, label, offered]) =>
+              offered ? (
+                <label key={label} className="flex items-start gap-2">
+                  <input
+                    type="radio"
+                    name="lezaras-szamla"
+                    className="mt-0.5"
+                    checked={choice === value}
+                    onChange={() => setChoice(value)}
+                  />
+                  {label}
+                </label>
+              ) : null,
+            )}
+            {choice === "receipt" ? (
+              <label className="block text-xs text-pilot-grey-600">
+                Nyugta száma, ha tudod
+                <input
+                  type="text"
+                  value={receiptNumber}
+                  maxLength={PICKUP_RECEIPT_NUMBER_MAX}
+                  onChange={(event) => setReceiptNumber(event.target.value)}
+                  className="mt-1 h-10 w-full rounded-lg border border-pilot-grey-500 px-2 text-sm"
+                />
+              </label>
+            ) : null}
+            {missing?.stockByInvoice ? (
+              <p data-testid="lezaras-keszlet">
+                {choice === "receipt"
+                  ? "Nyugtával a készlet nem csökken, és a webshop foglalása is megmarad: mindkettőt kézzel kell rendezni."
+                  : "A készletet a számla vonja le. Az OS pénztárába ne üsd be a rendelést, mert akkor a készlet kétszer csökken."}
+              </p>
+            ) : null}
+            {choice ? <p>A választás a rendelésen marad, a neveddel.</p> : null}
+          </fieldset>
         ) : null}
         {gateHeld && canOverrideShipping && !(personalOffered && personal) ? (
           <div className="space-y-2 rounded-lg border border-pilot-amber-100 bg-pilot-amber-50 p-3">
@@ -469,7 +606,7 @@ function StatusDialog({
             </PilotButton>
           </div>
         ) : null}
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <PilotButton
             size="regular"
             variant="secondary"
@@ -478,13 +615,31 @@ function StatusDialog({
           >
             Mégse
           </PilotButton>
-          <PilotButton
-            size="regular"
-            onClick={() => void submit(false)}
-            disabled={busy || !next}
-          >
-            {busy ? "Folyamatban…" : "Státusz módosítása"}
-          </PilotButton>
+          {invoiceQuestion && (choice || !invoiceOffered) ? (
+            <PilotButton
+              size="regular"
+              onClick={() => void submit(false)}
+              disabled={busy || !choice || (unpaidQuestion && !unpaidSaid)}
+            >
+              {busy ? "Folyamatban…" : "Lezárás számla nélkül"}
+            </PilotButton>
+          ) : invoiceQuestion ? (
+            <PilotButton
+              size="regular"
+              onClick={onIssueInvoice}
+              disabled={busy}
+            >
+              {missing?.issuing ? "Számla megnézése" : "Számla kiállítása"}
+            </PilotButton>
+          ) : (
+            <PilotButton
+              size="regular"
+              onClick={() => void submit(false)}
+              disabled={busy || !next || (unpaidQuestion && !unpaidSaid)}
+            >
+              {busy ? "Folyamatban…" : "Státusz módosítása"}
+            </PilotButton>
+          )}
         </div>
       </div>
     </PilotDialog>
@@ -547,31 +702,42 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     notifyCustomer: boolean,
     overrideReason?: string,
     personalDelivery?: boolean,
+    pickup?: PickupCloseInput,
   ) => {
     // only what is set goes (the plain call stays the four arguments it always was)
-    const result = personalDelivery
+    const result = pickup
       ? await webshopOrdersApi.changeStatus(
           token,
           id,
           status,
           notifyCustomer,
-          overrideReason,
-          true,
+          undefined,
+          undefined,
+          pickup,
         )
-      : overrideReason
+      : personalDelivery
         ? await webshopOrdersApi.changeStatus(
             token,
             id,
             status,
             notifyCustomer,
             overrideReason,
+            true,
           )
-        : await webshopOrdersApi.changeStatus(
-            token,
-            id,
-            status,
-            notifyCustomer,
-          );
+        : overrideReason
+          ? await webshopOrdersApi.changeStatus(
+              token,
+              id,
+              status,
+              notifyCustomer,
+              overrideReason,
+            )
+          : await webshopOrdersApi.changeStatus(
+              token,
+              id,
+              status,
+              notifyCustomer,
+            );
     setOrder(result.order);
     setMailNotice(statusChangeText(result));
     setStoppedStep(result.stopped ?? null);
@@ -924,6 +1090,35 @@ const NOT_INVOICEABLE: readonly (WebshopOrderStatus | null)[] = [
   "closed_unsuccessfully",
 ];
 
+/** A closed store pickup without its invoice or its money: what is missing, and who closed it so. */
+function PickupClosedNote({ order }: { order: WebshopOrderDetail }) {
+  const closed = order.status.code === "closed";
+  const said = order.pickupClosed;
+  const unpaid = closed && order.pickupUnpaid;
+  const invoice = closed && order.pickupInvoiceMissing && said?.invoice;
+  if (!unpaid && !invoice) return null;
+  return (
+    <p
+      data-testid="szamla-nelkul-zarva"
+      className={`text-sm ${unpaid ? "text-pilot-red-700" : "text-pilot-grey-700"}`}
+    >
+      {[
+        unpaid ? `Lezárva. ${pickupUnpaidSentence(unpaid)}` : null,
+        invoice === "receipt"
+          ? `Számla nélkül zárva: a vevő nyugtát kapott${said?.receiptNumber ? ` (${said.receiptNumber})` : ""}.`
+          : invoice === "later"
+            ? "Számla nélkül zárva: a számla még hátravan."
+            : null,
+        said
+          ? `${said.by ?? "Ismeretlen kezelő"}, ${formatDateTimeHu(said.at)}.`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" ")}
+    </p>
+  );
+}
+
 /**
  * A SZÁMLA KÁRTYA (Rendelések, 4. PR). A kiállítás a Számlázás kiállítása:
  * ugyanaz a zár és ugyanaz a Számlázz.hu-hívás, ezért a bizonylat a
@@ -944,9 +1139,12 @@ function InvoiceCard({
   onFinalSummary,
   onIssueDeliveryNote,
   onOpenPdf,
+  asked,
 }: {
   order: WebshopOrderDetail;
   canIssue: boolean;
+  /** Grows when the closing window asks for the invoice: its window opens, or the card is shown if no invoice can be issued now. */
+  asked: number;
   testIssuer: boolean;
   /** What happened to the sending of the invoice just issued; null: no sending was asked. */
   mail: WebshopInvoiceIssueResult<WebshopOrderDetail>["mail"];
@@ -1075,9 +1273,25 @@ function InvoiceCard({
     !invoice && order.bankTransfer && !external && !nothingDue
       ? transferInvoiceWait(order.transferReceipt)
       : null;
+  const issuable =
+    canIssue &&
+    !invoice &&
+    !transferWait &&
+    !(order.bankTransfer && external) &&
+    !waiting &&
+    !negative;
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!asked) return;
+    card.current?.scrollIntoView?.({ block: "center" });
+    if (issuable) void openInvoiceConfirm();
+    // only a new asking opens it, never a refreshed order
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked]);
   return (
     <Card title="Számla">
-      <div className="space-y-3">
+      <div className="space-y-3" ref={card}>
+        <PickupClosedNote order={order} />
         {order.stockWarnings?.length ? (
           <ul
             className="space-y-1 rounded-lg border border-pilot-accent-warm bg-pilot-accent-warm-soft px-3 py-2 text-sm text-pilot-grey-900"
@@ -3289,6 +3503,7 @@ function OrderBody({
     notifyCustomer: boolean,
     overrideReason?: string,
     personalDelivery?: boolean,
+    pickup?: PickupCloseInput,
   ) => Promise<void>;
   mailNotice: string | null;
   stoppedStep: string | null;
@@ -3342,6 +3557,7 @@ function OrderBody({
   onSearchPoints: (query: string) => Promise<WebshopPickupPointSearch>;
 }) {
   const [statusOpen, setStatusOpen] = useState(false);
+  const [invoiceAsked, setInvoiceAsked] = useState(0);
   const [splitOpen, setSplitOpen] = useState(false);
   // a sikeres bontás után a kijelölés is kiürül, a megszakított után marad
   const [splitDone, setSplitDone] = useState(false);
@@ -3448,6 +3664,11 @@ function OrderBody({
           order={order}
           open={statusOpen}
           canOverrideShipping={canOverrideShipping}
+          canIssue={canIssue && !order.cancelled}
+          onIssueInvoice={() => {
+            setStatusOpen(false);
+            setInvoiceAsked((count) => count + 1);
+          }}
           onClose={() => setStatusOpen(false)}
           onSubmit={onChangeStatus}
         />
@@ -4045,6 +4266,7 @@ function OrderBody({
           <InvoiceCard
             order={order}
             canIssue={canIssue && !order.cancelled}
+            asked={invoiceAsked}
             testIssuer={testIssuer}
             onIssue={onIssueInvoice}
             mail={invoiceMail}

@@ -465,6 +465,38 @@ export const SHIPPING_GATE_SENTENCE_PREFIX = "A Kiszállítás előtt kell:";
 export const SHIPPING_OVERRIDE_REASON_MAX = 500;
 
 /**
+ * A BOLTI ÁTVÉTEL LEZÁRÁSA SZÁMLA NÉLKÜL (acrobot 85698): az OS rákérdez, nem tilt. Az elutasítás mondatának eleje, ebből ismeri fel a
+ * felület, hogy a lezárás a számla kérdésén állt meg.
+ */
+export const PICKUP_INVOICE_SENTENCE_PREFIX =
+  "Ehhez a rendeléshez nincs kiállított számla.";
+/** `receipt`: the buyer got a till receipt, no invoice is owed. `later`: the invoice is still to come. */
+export const WEBSHOP_PICKUP_CLOSE_CHOICES = ["receipt", "later"] as const;
+export type WebshopPickupCloseChoice =
+  (typeof WEBSHOP_PICKUP_CLOSE_CHOICES)[number];
+/**
+ * A BOLTI ÁTVÉTEL PÉNZE MÉG NINCS NÁLUNK, és a lezárás sem hozza meg (barracuda 85961). `shared_card`: egy vegyes kosár kártyája, amelyet a
+ * MÁSIK rendelés Kiszállítása terhel meg. `card`: nincs élő zárolás, és a link sincs kifizetve (feloldott zárolás, kettéválasztott rendelés új fele). `balance`: csak az előleg jött meg.
+ */
+export type WebshopPickupUnpaid =
+  "transfer" | "balance" | "shared_card" | "card" | "unknown";
+/** Az elutasítás és az ablak közös mondatának eleje. */
+export const PICKUP_UNPAID_SENTENCE_PREFIX =
+  "Ennek a rendelésnek a pénze még nincs nálunk.";
+const PICKUP_UNPAID_WHY: Record<WebshopPickupUnpaid, string> = {
+  transfer: "Az átutalás nem érkezett meg.",
+  balance: "Csak az előleg érkezett meg, a hátralék nem.",
+  shared_card:
+    "A kártyát a kosár másik rendelésének Kiszállítása terheli meg, és az még nem történt meg.",
+  card: "A kártyán nincs zárolt összeg, és a fizetési linket nem fizették ki.",
+  unknown: "Az OS nem lát beérkezett fizetést.",
+};
+export const pickupUnpaidSentence = (why: WebshopPickupUnpaid): string =>
+  `${PICKUP_UNPAID_SENTENCE_PREFIX} ${PICKUP_UNPAID_WHY[why]}`;
+/** A pénztárgép-nyugta száma a `receipt` mellett (nem kötelező), például 2876/00003. */
+export const PICKUP_RECEIPT_NUMBER_MAX = 40;
+
+/**
  * A SZEMÉLYES KISZÁLLÍTÁS (Luca, 2026-11-20 08:17 UTC, a Kiszállítás kivétele a kapu alól; acrobot 57771): ritkán, de a kolléga viszi ki a csomagot, ilyenkor
  * csomag nincs, SZÁMLA viszont kell. Nem felülbírálás: külön, kimondott választás a Kiszállítás gombnál, saját naplósorral (ki, mikor, ok). Az ok állandó, a
  * kezelő nem ír indokot: a választás maga az ok.
@@ -540,6 +572,30 @@ export interface WebshopOrderDetail {
    * Hiányzik, ha nincs ilyen, vagy a webshop még nem küldi.
    */
   pickupMissing?: { cardHeld: boolean; closeCancels: boolean };
+  /**
+   * Bolti átvétel, amelyhez még nincs számla: a „Lezárva” lépés rákérdez. `stockByInvoice`: a készletet és a bolt foglalását a számla
+   * rendezi (`WEBSHOP_STOCK_SETTLE`), tehát számla nélkül egyik sem változik.
+   */
+  pickupInvoiceMissing?: {
+    stockByInvoice: boolean;
+    /** Csak a boltban fizetett rendelésnél adhat a pénztárgép nyugtát, és készülő számla mellett nem. */
+    receipt: boolean;
+    /** A számla kiállítása folyamatban van, vagy az eredménye bizonytalan. */
+    issuing?: true;
+  };
+  /** Bolti átvétel, amelynek a pénze nincs nálunk: a „Lezárva” lépés előtt ezt ki kell mondani, lezárva is látszik. */
+  pickupUnpaid?: WebshopPickupUnpaid;
+  /**
+   * Hogyan zárták le a bolti átvételt számla vagy pénz nélkül: ki, mikor, mit választott. Hiányzik, ha azóta van számla és megjött a pénz,
+   * vagy a lezárás nem az OS-ben történt.
+   */
+  pickupClosed?: {
+    at: string;
+    by: string | null;
+    invoice: WebshopPickupCloseChoice | null;
+    receiptNumber: string | null;
+    unpaid: WebshopPickupUnpaid | null;
+  };
   customer: {
     name: string | null;
     email: string;
