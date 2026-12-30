@@ -234,7 +234,11 @@ describe("settling a signal by hand", () => {
       ) => WebshopOrdersController
     )(...Array<undefined>(6).fill(undefined), edits);
     const ref = { refundId: "ref_1", stripeId: "re_1", covered: false };
-    const input = { ...ref, how: "sent", reason: "Átutaltam ma" } as const;
+    const input = {
+      ...ref,
+      how: "transferred",
+      reason: "Átutaltam ma",
+    } as const;
     const user = { id: "user_1", displayName: "Kiss" } as AuthenticatedUser;
     await controller.settleSentBackRefund("order_1", input, user);
     await controller.reopenSentBackRefund("order_1", ref, user);

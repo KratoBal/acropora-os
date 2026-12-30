@@ -1535,7 +1535,8 @@ describe("WebshopOrderDetailPage", () => {
         "A bank visszaküldte a kártyás visszatérítést: 8900 Ft (Stripe: re_1). A pénz nálunk van, a vevő nem kapta meg.",
       );
       expect(openForm(box)).toEqual([
-        ["Most átutalt", false],
+        ["Átutaltam a ", false],
+        ["A Stripe-ban", false],
         ["A webshop ad", false],
       ]);
       const mark = within(box).getByRole<HTMLButtonElement>("button", {
@@ -1545,7 +1546,7 @@ describe("WebshopOrderDetailPage", () => {
         target: { value: " Átutaltam 12-30-án " },
       });
       expect(mark.disabled).toBe(true);
-      fireEvent.click(within(box).getByLabelText(/^Most átutaltam/));
+      fireEvent.click(within(box).getByLabelText(/^Átutaltam/));
       expect(mark.disabled).toBe(false);
       fireEvent.change(within(box).getByLabelText("Mikor és hogyan?"), {
         target: { value: "   rövid    " },
@@ -1562,7 +1563,7 @@ describe("WebshopOrderDetailPage", () => {
         /nem sikerült/,
       );
       const settled = {
-        how: "sent" as const,
+        how: "transferred" as const,
         by: "Kis Anna",
         at: "2026-12-30T10:00:00.000Z",
         reason: "Átutaltam 12-30-án",
@@ -1579,12 +1580,12 @@ describe("WebshopOrderDetailPage", () => {
           refundId: "ref_1",
           stripeId: "re_1",
           covered: false,
-          how: "sent",
+          how: "transferred",
           reason: "Átutaltam 12-30-án",
         },
       ]);
       expect(text(done)).toMatch(
-        /re_1\)\. Rendezve, átutalva vagy a Stripe-ban visszaküldve: Kis Anna, .*: Átutaltam 12-30-ánRendezés visszavonása$/,
+        /re_1\)\. Rendezve, átutalva: Kis Anna, .*: Átutaltam 12-30-ánRendezés visszavonása$/,
       );
       expect(screen.queryByTestId("visszakuldott")).toBeNull();
       api.reopenSentBackRefund.mockResolvedValue({
@@ -1595,11 +1596,12 @@ describe("WebshopOrderDetailPage", () => {
       const again = await screen.findByTestId("visszakuldott");
       // the same order, asked anew: the answer taken back is not there chosen, nor is one left with „Mégse”
       const unchosen = [
-        ["Most átutalt", false],
+        ["Átutaltam a ", false],
+        ["A Stripe-ban", false],
         ["A webshop ad", false],
       ];
       expect(openForm(again)).toEqual(unchosen);
-      fireEvent.click(within(again).getByLabelText(/^Most átutaltam/));
+      fireEvent.click(within(again).getByLabelText(/^Átutaltam/));
       fireEvent.click(within(again).getByRole("button", { name: "Mégse" }));
       expect(openForm(again)).toEqual(unchosen);
       expect(api.reopenSentBackRefund.mock.calls.at(-1)?.[2]).toEqual({
@@ -1615,17 +1617,24 @@ describe("WebshopOrderDetailPage", () => {
       expect(text(box)).not.toContain("a vevő nem kapta meg");
       expect(openForm(box)).toEqual([
         ["Megnéztem: m", false],
-        ["Most átutalt", false],
+        ["Átutaltam a ", false],
+        ["A Stripe-ban", false],
         ["A webshop ad", false],
       ]);
     });
 
     it("a mixed cart's money goes back by bank transfer only", async () => {
-      expect(text(await show({ shared: true }))).toMatch(
+      const mixed = await show({ shared: true });
+      expect(text(mixed)).toMatch(
         /Küldd vissza átutalással \(két rendelés közös fizetése/,
       );
+      // nor is the other answer offered: the shop could not tell whose money it was
+      expect(openForm(mixed)).toEqual([
+        ["Átutaltam a ", false],
+        ["A webshop ad", false],
+      ]);
       expect(text(await show({}))).toMatch(
-        /Küldd vissza a Stripe irányítópultján vagy átutalással\./,
+        /Küldd vissza átutalással, vagy a Stripe irányítópultján\. .*ezért az átutalás a biztosabb\./,
       );
     });
 

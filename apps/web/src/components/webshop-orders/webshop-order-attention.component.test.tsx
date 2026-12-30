@@ -276,7 +276,7 @@ describe("WebshopOrderAttention", () => {
     const rows = await screen.findAllByTestId("figyelem-sor");
     const text = rows.map((item) => item.textContent!.replace(/\s+/g, " "));
     expect(text[0]).toBe(
-      "#57: a kártyás visszatérítést a bank visszaküldte, a pénz nálunk van, 1 órája. Összeg: 3000 Ft, a Stripe-ban: re_1. Küldd vissza a Stripe irányítópultján vagy átutalással. A webshop adminjából ne térítsd vissza újra: ott ez a pénz már visszatérítettként áll. Ha kész, a rendelés lapján jelöld rendezettnek.",
+      "#57: a kártyás visszatérítést a bank visszaküldte, a pénz nálunk van, 1 órája. Összeg: 3000 Ft, a Stripe-ban: re_1. Küldd vissza átutalással, vagy a Stripe irányítópultján. A Stripe ugyanarra a kártyára küldi, amelyik az elsőt visszadobta, ezért az átutalás a biztosabb. A webshop adminjából ne térítsd vissza újra: ott ez a pénz már visszatérítettként áll. Ha kész, a rendelés lapján jelöld rendezettnek.",
     );
     expect(text[1]).toContain("nem látszik, megvan-e a vevőnek, 1 órája");
     expect(text[1]).toContain("Nézd meg a Stripe-ban. Ha nincs meg");

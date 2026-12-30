@@ -32,7 +32,7 @@ const NOTE = {
   covered: false,
 };
 const SETTLED = {
-  how: "sent",
+  how: "transferred",
   amount: 8900,
   at: "2026-12-30T10:00:00.000Z",
   by: "Kiss Anna",
@@ -116,7 +116,7 @@ describe("settling it", () => {
     } as unknown as WebshopOrdersRepository;
     return { steps, service: new WebshopOrderEditsService(orders, repository) };
   };
-  const input = { ...REF, how: "sent", reason: SETTLED.reason } as const;
+  const input = { ...REF, how: "transferred", reason: SETTLED.reason } as const;
   const shopNote = { refund_id: "ref_1", stripe_id: "re_1", covered: false };
 
   it("the shop first, with the signed-in user's name, then the journal", async () => {
@@ -134,7 +134,7 @@ describe("settling it", () => {
         {
           ...shopNote,
           action: "settle",
-          how: "sent",
+          how: "transferred",
           reason: SETTLED.reason,
           by: "Kiss Anna",
         },
@@ -146,7 +146,7 @@ describe("settling it", () => {
           orderId: "order_1",
           action: "sent-back-refund-settled",
           before,
-          extra: { how: "sent", reason: SETTLED.reason },
+          extra: { how: "transferred", reason: SETTLED.reason },
         },
       ],
     ]);

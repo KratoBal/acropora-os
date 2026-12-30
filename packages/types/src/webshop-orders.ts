@@ -544,12 +544,15 @@ export type WebshopSignalSettleInput = WebshopSignalRef & { reason: string };
  * a rendezés is ott áll, mert a webshopnak tudnia kell róla: egy későbbi lemondás különben még egyszer visszaküldené a pénzt.
  *
  * Hogyan rendezték (lemondáskor mást jelentenek, ezért a kezelő mondja meg, alapértelmezés nincs):
- * - `sent`: most átutalta, vagy a Stripe-ban küldte; a webshop nem látja, tehát levonja;
+ * - `transferred`: átutalta; a webshop nem látja, tehát levonja;
+ * - `at_stripe`: a Stripe-ban küldte vissza, ugyanarra a kártyára; a webshop látja a Stripe egyenlegén, tehát nem vonja le, és ha az is visszajön,
+ *   a jelzés újra megszólal. Közös fizetésnél nem választható: onnan a webshop nem tudná, melyik rendelésé a pénz;
  * - `in_shop`: a webshop adminjából térítette vissza újra; a webshop már beszámolta;
  * - `customer_has_it`: nem küldött semmit, a pénz megvan a vevőnek; csak elfedettnél (`covered`).
  */
 export const WEBSHOP_SENT_BACK_HOW = [
-  "sent",
+  "transferred",
+  "at_stripe",
   "in_shop",
   "customer_has_it",
 ] as const;

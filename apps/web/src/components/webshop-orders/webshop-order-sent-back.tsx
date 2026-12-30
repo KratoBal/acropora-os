@@ -13,9 +13,14 @@ import { formatDateTimeHu } from "@/lib/format/date";
 import { ReasonField, Refusal, useAct } from "./webshop-order-signals";
 
 const HOW: Record<WebshopSentBackHow, { answer: string; said: string }> = {
-  sent: {
-    answer: "Most átutaltam, vagy a Stripe-ban küldtem vissza",
-    said: "átutalva vagy a Stripe-ban visszaküldve",
+  transferred: {
+    answer: "Átutaltam a vevő bankszámlájára",
+    said: "átutalva",
+  },
+  at_stripe: {
+    answer:
+      "A Stripe-ban küldtem vissza a kártyájára (ha az is visszajön, itt újra szólunk)",
+    said: "a Stripe-ban visszaküldve a kártyára",
   },
   in_shop: {
     answer: "A webshop adminjából térítettem vissza újra",
@@ -48,7 +53,7 @@ export const sentBackTodo = ({
       : "Küldd vissza",
     shared
       ? "átutalással (két rendelés közös fizetése: a Stripe-ban indított visszatérítésből a webshop nem tudja, melyik rendelésé a pénz)."
-      : "a Stripe irányítópultján vagy átutalással.",
+      : "átutalással, vagy a Stripe irányítópultján. A Stripe ugyanarra a kártyára küldi, amelyik az elsőt visszadobta, ezért az átutalás a biztosabb.",
     "A webshop adminjából ne térítsd vissza újra: ott ez a pénz már visszatérítettként áll.",
   ].join(" ");
 
@@ -131,9 +136,13 @@ function SentBackRow({
         <Refusal>{failure}</Refusal>
       </div>
     );
-  const answers: WebshopSentBackHow[] = covered
-    ? ["customer_has_it", "sent", "in_shop"]
-    : ["sent", "in_shop"];
+  const answers: WebshopSentBackHow[] = [
+    ...(covered ? (["customer_has_it"] as const) : []),
+    "transferred",
+    // from money sent at Stripe on a shared payment the shop cannot tell whose it was
+    ...(refund.shared ? [] : (["at_stripe"] as const)),
+    "in_shop",
+  ];
   return (
     <div data-testid="visszakuldott" className="space-y-2">
       <p className="break-words font-medium text-pilot-red-700">

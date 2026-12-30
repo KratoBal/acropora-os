@@ -989,7 +989,7 @@ describe("the note of a card refund the bank sent back", () => {
     );
     const note = { refund_id: "ref_1", stripe_id: "re_1", covered: true };
     const answer = {
-      how: "sent",
+      how: "transferred",
       by: "Kiss Anna",
       reason: "Átutaltam",
     } as const;

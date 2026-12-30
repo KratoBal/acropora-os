@@ -667,7 +667,7 @@ export type MedusaSentBackChange = {
 } & (
   | {
       action: "settle";
-      how: "sent" | "in_shop" | "customer_has_it";
+      how: "transferred" | "at_stripe" | "in_shop" | "customer_has_it";
       by: string;
       reason: string;
     }
