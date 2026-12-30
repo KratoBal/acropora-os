@@ -11,7 +11,8 @@ import { userAuditMetadata } from "./user-audit.js";
  * a kerdest, amiert kinyitjak.
  */
 
-const before = { customerId: null };
+const role = "SERVICE" as const;
+const before = { customerId: null, role };
 
 describe("a felhasználó-módosítás naplója", () => {
   it("az expectedUpdatedAt NEM változtatott mező", () => {
@@ -26,7 +27,7 @@ describe("a felhasználó-módosítás naplója", () => {
     const out = userAuditMetadata({
       fields: { nickname: "Réka", expectedUpdatedAt: "2026-01-02" },
       before,
-      after: { customerId: null },
+      after: { customerId: null, role },
     });
     assert.deepEqual(out.changedFields, ["nickname"]);
   });
@@ -41,8 +42,8 @@ describe("a felhasználó-módosítás naplója", () => {
     */
     const out = userAuditMetadata({
       fields: { customerId: "customer-2", expectedUpdatedAt: "2026-01-02" },
-      before: { customerId: "customer-1" },
-      after: { customerId: "customer-2" },
+      before: { customerId: "customer-1", role },
+      after: { customerId: "customer-2", role },
     });
     assert.deepEqual(out.customerId, { from: "customer-1", to: "customer-2" });
   });
@@ -58,8 +59,8 @@ describe("a felhasználó-módosítás naplója", () => {
     */
     const out = userAuditMetadata({
       fields: { customerId: null, expectedUpdatedAt: "2026-01-02" },
-      before: { customerId: "customer-1" },
-      after: { customerId: null },
+      before: { customerId: "customer-1", role },
+      after: { customerId: null, role },
     });
     assert.deepEqual(out.customerId, { from: "customer-1", to: null });
   });
@@ -73,9 +74,25 @@ describe("a felhasználó-módosítás naplója", () => {
     */
     const out = userAuditMetadata({
       fields: { nickname: "Réka", expectedUpdatedAt: "2026-01-02" },
-      before: { customerId: "customer-1" },
-      after: { customerId: "customer-1" },
+      before: { customerId: "customer-1", role },
+      after: { customerId: "customer-1", role },
     });
     assert.equal("customerId" in out, false);
+  });
+
+  it("a szerep MINDKÉT végét leírja, de csak ha tényleg változott", () => {
+    const fields = { role: "ADMIN", expectedUpdatedAt: "2026-01-02" };
+    const changed = userAuditMetadata({
+      fields,
+      before,
+      after: { customerId: null, role: "ADMIN" },
+    });
+    assert.deepEqual(changed, {
+      changedFields: ["role"],
+      role: { from: "SERVICE", to: "ADMIN" },
+    });
+    // the editor sends the role with every save
+    const same = userAuditMetadata({ fields, before, after: before });
+    assert.equal("role" in same, false);
   });
 });

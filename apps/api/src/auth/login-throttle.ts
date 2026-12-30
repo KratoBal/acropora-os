@@ -75,6 +75,12 @@ interface Entry {
 /** the hint when only the reservation, not a lock, is full */
 const RESERVED_RETRY_SECONDS = 5;
 
+/** what one failure has just locked */
+export interface LoginLocks {
+  readonly account: boolean;
+  readonly address: boolean;
+}
+
 export interface ThrottleDecision {
   readonly allowed: boolean;
   /** whole seconds until the earliest retry; 0 when allowed */
@@ -184,11 +190,14 @@ export class LoginThrottle {
       : 0;
   }
 
-  /** A wrong password or unknown account. Returns true if this failure locked the ACCOUNT. */
-  recordFailure(address: string, account: string): boolean {
+  /** A wrong password or unknown account. Says what THIS failure locked. */
+  recordFailure(address: string, account: string): LoginLocks {
     const now = this.now();
-    this.bump(this.addresses, address, this.options.addressFailures, now);
-    return this.bump(this.accounts, account, this.options.accountFailures, now);
+    const { addressFailures, accountFailures } = this.options;
+    return {
+      address: this.bump(this.addresses, address, addressFailures, now),
+      account: this.bump(this.accounts, account, accountFailures, now),
+    };
   }
 
   /** A correct login: the account's record goes, the address's stays. */

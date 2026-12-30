@@ -1,0 +1,251 @@
+import "reflect-metadata";
+
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+
+import { prisma } from "@acropora/database";
+
+import {
+  ADDRESS_LOCK_ROWS_PER_HOUR,
+  SignInAuditRepository,
+} from "../auth/sign-in-audit.repository.js";
+import { integrationDatabaseGate } from "../common/integration-database.js";
+import { NotificationLogRepository } from "../notifications/notification-log.repository.js";
+import type { MailSender } from "../notifications/mail/mail.port.js";
+import type { NotificationsService } from "../notifications/notifications.service.js";
+import { UsersRepository } from "../users/users.repository.js";
+import { AccountChangeRepository } from "./account-change.repository.js";
+import {
+  ACCOUNT_CHANGE_RETRY_MS,
+  AccountChangeScheduler,
+} from "./account-change.scheduler.js";
+import { AdminNoticeService } from "./admin-notice.service.js";
+
+/**
+ * THE ACCOUNT CHANGES AND THE SIGN-IN ROWS ON POSTGRESQL: what a fake cannot prove. The change is made by the real `UsersRepository`, so the
+ * action's name and the shape of its row are the ones in use; the push is a fake that writes the real log.
+ *
+ * Invented data only, under a prefix, removed afterwards.
+ */
+const gate = integrationDatabaseGate(process.env);
+const PREFIX = `acct-chg-${Date.now() % 1_000_000}`;
+
+describe(
+  "Account changes on PostgreSQL",
+  { skip: gate.mode === "skip" },
+  () => {
+    const email = (name: string) =>
+      `${PREFIX}-${name}@web.example`.toLowerCase();
+    const users = new UsersRepository();
+    const log = new NotificationLogRepository();
+    const ids: string[] = [];
+    let admin = "";
+    let left = "";
+    let withPhone = "";
+    const person = async (
+      name: string,
+      role: "ADMIN" | "SERVICE",
+      isActive = true,
+    ) => {
+      const { id } = await prisma.user.create({
+        data: {
+          email: email(name),
+          firstName: name,
+          lastName: "Kitalált",
+          displayName: `Kitalált ${name}`,
+          role,
+          isActive,
+        },
+      });
+      ids.push(id);
+      return id;
+    };
+
+    /** the database may hold other people's changes and admins: only ours are looked at. `push`: how many devices it reaches */
+    const run = async (push: number, mailWorks = true) => {
+      const pushes: { userIds: readonly string[]; body: string }[] = [];
+      const mails: { to: readonly string[]; text: string }[] = [];
+      const repository = new AccountChangeRepository();
+      const changes = repository.changesSince.bind(repository);
+      repository.changesSince = async (since) =>
+        (await changes(since)).filter((row) =>
+          ids.includes(row.entityId ?? ""),
+        );
+      const admins = repository.admins.bind(repository);
+      repository.admins = async () =>
+        (await admins()).filter((user) => ids.includes(user.id));
+      const notices = new AdminNoticeService(
+        repository,
+        {
+          deliverAccessNotice: async (
+            notice: Parameters<NotificationsService["deliverAccessNotice"]>[0],
+          ) => {
+            pushes.push(notice);
+            await log.recordAccessNotice({
+              subjects: notice.subjects,
+              channel: "push",
+              attempts: [{ userId: admin, delivered: push > 0 }],
+            });
+            return { sent: push, failed: 0, retired: 0 };
+          },
+        } as unknown as NotificationsService,
+        {
+          send: async (mail) => {
+            if (!mailWorks) throw new Error("no mail today");
+            mails.push(mail);
+          },
+        } satisfies MailSender,
+        log,
+      );
+      const scheduler = new AccountChangeScheduler(repository, notices, log);
+      const result = await scheduler.runOnce();
+      return { result, pushes, mails, scheduler };
+    };
+
+    before(async () => {
+      if (gate.mode === "refuse") throw new Error(gate.reason);
+      admin = await person("Admin", "ADMIN");
+      left = await person("Volt", "ADMIN", false);
+      withPhone = await person("Telefonos", "ADMIN");
+      await prisma.deviceToken.create({
+        data: { userId: withPhone, token: PREFIX, bundleId: "hu.acropora" },
+      });
+    });
+
+    after(async () => {
+      const rows = await prisma.auditLog.findMany({
+        where: { OR: [{ entityId: { in: ids } }, { userId: { in: ids } }] },
+        select: { id: true },
+      });
+      const aggregates = [...ids, ...rows.map((row) => row.id)];
+      await prisma.domainEvent.deleteMany({
+        where: { aggregateId: { in: aggregates } },
+      });
+      await prisma.auditLog.deleteMany({
+        where: { id: { in: rows.map((row) => row.id) } },
+      });
+      await prisma.user.deleteMany({ where: { id: { in: ids } } });
+      await prisma.$disconnect();
+    });
+
+    it("tells of a new user and a higher role, once, to the active admins", async () => {
+      const made = await users.create(
+        {
+          email: email("Uj"),
+          firstName: "Uj",
+          lastName: "Kitalált",
+          role: "SERVICE",
+        } as never,
+        admin,
+      );
+      ids.push(made.id);
+      const raised = await users.update(
+        made.id,
+        { role: "ADMIN", expectedUpdatedAt: made.updatedAt } as never,
+        admin,
+      );
+      await users.update(
+        made.id,
+        { nickname: "Ú", expectedUpdatedAt: raised.updatedAt } as never,
+        admin,
+      );
+
+      const failed = await run(0, false);
+      assert.deepEqual(failed.result, { outcome: "RAN", due: 2, reached: 0 });
+      // the same process waits before it tries again
+      assert.equal((await failed.scheduler.runOnce()).outcome, "WAITING");
+      failed.scheduler.now = () =>
+        new Date(Date.now() + ACCOUNT_CHANGE_RETRY_MS);
+      assert.equal((await failed.scheduler.runOnce()).outcome, "RAN");
+      // nobody was reached: told again. The new one is an admin by now, and has no phone either
+      const { result, pushes, mails } = await run(1);
+      assert.deepEqual(result, { outcome: "RAN", due: 2, reached: 3 });
+      const { body, userIds } = pushes[0]!;
+      assert.match(
+        body,
+        /^Új felhasználó: .*Uj.* \(Szerviz\)\. Kitalált Admin, /,
+      );
+      assert.match(body, /\n.*Uj.*: Szerviz helyett Admin\. /);
+      assert.ok(userIds.includes(withPhone) && !userIds.includes(left));
+      assert.deepEqual(mails.map((mail) => mail.to[0]).sort(), [
+        email("Admin"),
+        email("Uj"),
+      ]);
+      assert.ok(mails[0]!.text.startsWith(`${body}\n\n`));
+      const again = await run(1);
+      assert.deepEqual([again.pushes, again.mails], [[], []]);
+    });
+
+    it("a push that reaches nobody becomes a mail to everyone, and that counts as told", async () => {
+      await prisma.auditLog.create({
+        data: {
+          action: "user.activated",
+          entityType: "User",
+          entityId: withPhone,
+          userId: admin,
+        },
+      });
+      const { result, mails } = await run(0);
+      assert.deepEqual(result, { outcome: "RAN", due: 1, reached: 3 });
+      assert.ok(mails.some((mail) => mail.to[0] === email("Telefonos")));
+      assert.equal((await run(0)).mails.length, 0);
+    });
+
+    it("a sign-in and a lock leave a row without an address, an unknown account none", async () => {
+      const signIns = new SignInAuditRepository();
+      await signIns.signedIn(admin, "mobile");
+      await signIns.accountLocked(` ${email("Admin").toUpperCase()} `, "web");
+      const countAll = () =>
+        prisma.auditLog.count({ where: { action: "auth.account-locked" } });
+      const known = await countAll();
+      await signIns.accountLocked(email("nincs"), "web");
+      assert.equal(await countAll(), known);
+      const rows = await prisma.auditLog.findMany({
+        where: { entityId: admin, action: { startsWith: "auth." } },
+        orderBy: { action: "asc" },
+        select: { action: true, userId: true, metadata: true, ipAddress: true },
+      });
+      assert.deepEqual(rows, [
+        {
+          action: "auth.account-locked",
+          userId: null,
+          metadata: { client: "web" },
+          ipAddress: null,
+        },
+        {
+          action: "auth.signed-in",
+          userId: admin,
+          metadata: { client: "mobile" },
+          ipAddress: null,
+        },
+      ]);
+    });
+
+    it("the address locks stop at the hourly number, and start again after it", async () => {
+      const signIns = new SignInAuditRepository();
+      const where = {
+        action: "auth.address-locked",
+        createdAt: { gte: new Date() },
+      };
+      let now = Date.now();
+      signIns.now = () => now;
+      for (let i = 0; i < ADDRESS_LOCK_ROWS_PER_HOUR + 5; i += 1)
+        await signIns.addressLocked("web");
+      assert.equal(
+        await prisma.auditLog.count({ where }),
+        ADDRESS_LOCK_ROWS_PER_HOUR,
+      );
+      now += 60 * 60_000;
+      await signIns.addressLocked("web");
+      assert.equal(
+        await prisma.auditLog.count({ where }),
+        ADDRESS_LOCK_ROWS_PER_HOUR + 1,
+      );
+      await prisma.auditLog.deleteMany({ where });
+    });
+
+    it("a row that cannot be written is no error for the sign-in", async () => {
+      await new SignInAuditRepository().signedIn("nincs-ilyen", "web");
+    });
+  },
+);

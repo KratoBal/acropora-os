@@ -70,6 +70,12 @@ export interface AquariumMeasurementNotificationOutcome {
  * somebody's phone; the colleague's id answers the question just as well, and
  * an event row is read by more people than the device table is.
  */
+/** What an access notice is about: a row of the audit log, or an account or a key of the webshop. */
+export interface AccessSubject {
+  type: "AuditLog" | "WebshopAccess";
+  id: string;
+}
+
 @Injectable()
 export class NotificationLogRepository extends Repository {
   constructor() {
@@ -325,6 +331,49 @@ export class NotificationLogRepository extends Repository {
       told.add(`${row.aggregateId}|${kind}|${payload.cycle}`);
     }
     return told;
+  }
+
+  /** WHO HAS WHAT ACCESS (`account-changes/`): one row per subject, also when one notice carried several. A mail is written down like a push. */
+  async recordAccessNotice(outcome: {
+    subjects: readonly AccessSubject[];
+    channel: "push" | "mail";
+    attempts: NotificationAttempt[];
+  }): Promise<void> {
+    for (const { type, id } of outcome.subjects)
+      await this.record({
+        eventType: "access.changed.notified",
+        aggregateType: type,
+        aggregateId: id,
+        attempts: outcome.attempts,
+        extra: { channel: outcome.channel },
+      });
+  }
+
+  /** Which of these somebody has been told about: a row that holds only failures does not count, as at the game's notice. */
+  async accessNoticesTold(
+    type: AccessSubject["type"],
+    ids: readonly string[],
+  ): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const rows = await this.database.domainEvent.findMany({
+      where: {
+        eventType: "access.changed.notified",
+        aggregateType: type,
+        aggregateId: { in: [...ids] },
+      },
+      select: { aggregateId: true, payload: true },
+    });
+    return new Set(
+      rows
+        .filter((row) => {
+          const payload = row.payload as { deliveredTo?: unknown } | null;
+          return (
+            Array.isArray(payload?.deliveredTo) &&
+            payload.deliveredTo.length > 0
+          );
+        })
+        .map((row) => row.aggregateId),
+    );
   }
 
   private async record(input: {

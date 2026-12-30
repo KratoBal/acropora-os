@@ -18,12 +18,12 @@
  * bejegyzes epp arra a kerdesre nem valaszol, amiert az auditnaplot kinyitjak:
  * MELYIK vevorol MELYIKRE, es kulonosen azt, hogy a kotes MEGSZUNT-e.
  *
- * AZ ASZIMMETRIA SZANDEKOS, ES KIMONDOM: a `role` mezonek ma UGYANEZ a
- * gyengesege, es ez a valtozas NEM javitja meg. Minden mezo elotti-utani
- * ertekenek naplozasa kulon dontes, sajat indokkal. Ami viszont NEM
- * elfogadhato: egy JOGOT ADO mezot a vekonyabb alakkal felvenni, es
- * kovetkezetesnek nevezni.
+ * A `role` UGYANEZ A FAJTA, es 2026-12-31 ota ugyanigy all a nyomban, ha
+ * tenyleg megvaltozott: abbol derul ki, hogy tobb jogot ad-e, mint az elozo
+ * (`account-changes/account-change-notice.ts`).
  */
+
+import type { UserRole } from "@acropora/types";
 
 /**
  * `type`, ES NEM `interface` -- ES EZ NEM STILUS.
@@ -40,6 +40,8 @@
 export type UserAuditMetadata = {
   changedFields: string[];
   customerId?: { from: string | null; to: string | null };
+  /** only when it really changed: the admins are told about a role that gives more */
+  role?: { from: UserRole; to: UserRole };
 };
 
 /**
@@ -56,15 +58,19 @@ export type UserAuditMetadata = {
  */
 export function userAuditMetadata(input: {
   fields: Record<string, unknown>;
-  before: { customerId: string | null };
-  after: { customerId: string | null };
+  before: { customerId: string | null; role: UserRole };
+  after: { customerId: string | null; role: UserRole };
 }): UserAuditMetadata {
   const changedFields = Object.keys(input.fields).filter(
     (key) => key !== "expectedUpdatedAt",
   );
-  if (input.fields.customerId === undefined) return { changedFields };
   return {
     changedFields,
-    customerId: { from: input.before.customerId, to: input.after.customerId },
+    ...(input.fields.customerId !== undefined && {
+      customerId: { from: input.before.customerId, to: input.after.customerId },
+    }),
+    ...(input.before.role !== input.after.role && {
+      role: { from: input.before.role, to: input.after.role },
+    }),
   };
 }

@@ -378,8 +378,8 @@ export class UsersRepository extends Repository {
          */
         const metadata = userAuditMetadata({
           fields: input as unknown as Record<string, unknown>,
-          before: { customerId: existing.customerId },
-          after: { customerId: user.customerId },
+          before: { customerId: existing.customerId, role: existing.role },
+          after: { customerId: user.customerId, role: user.role },
         });
         await this.event(tx, "user.updated", id, actorId, metadata);
         await tx.auditLog.create({

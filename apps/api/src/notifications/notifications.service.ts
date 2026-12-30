@@ -9,6 +9,7 @@ import {
 } from "./device-token.repository.js";
 import { FCM_SENDING, type FcmSending } from "./fcm.sender.js";
 import {
+  type AccessSubject,
   NotificationLogRepository,
   type NotificationAttempt,
 } from "./notification-log.repository.js";
@@ -754,6 +755,30 @@ export class NotificationsService {
           cause instanceof Error ? cause.message : "ismeretlen hiba"
         }`,
       );
+    });
+  }
+
+  /** WHO HAS WHAT ACCESS (`account-changes/`), to the owners and the admins; one push may carry several changes. */
+  async deliverAccessNotice(notice: {
+    subjects: readonly AccessSubject[];
+    userIds: readonly string[];
+    title: string;
+    body: string;
+  }): Promise<AssignmentSummary> {
+    return this.deliver({
+      userIds: notice.userIds,
+      title: notice.title,
+      body: notice.body,
+      // no target: the phone has no screen for the accounts, and an unknown one would open its first page
+      data: {},
+      record: (attempts) =>
+        this.log.recordAccessNotice({
+          subjects: notice.subjects,
+          channel: "push",
+          attempts,
+        }),
+      failureLine: (summary) =>
+        `Hozzáférés-értesítés: ${summary.sent} kiment, ${summary.failed} nem sikerült, ${summary.retired} eszköz-token elévült.`,
     });
   }
 
