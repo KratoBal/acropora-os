@@ -435,7 +435,7 @@ describe("a hiányzó számlák hónapja", { skip: gate.mode === "skip" }, () =>
     );
     assert.ok(found?.identities?.includes("sha:hianyzo-it-same-pdf"));
     // the reader gives no invoice day: the candidate's is the letter's, and it says so (card de3192b3)
-    assert.deepEqual([found.date, found.dateIsArrival], ["2026-08-07", true]);
+    assert.deepEqual([found?.date, found?.dateIsArrival], ["2026-08-07", true]);
     assert.deepEqual(
       candidates
         .filter((d) => d.source === "NAV")
