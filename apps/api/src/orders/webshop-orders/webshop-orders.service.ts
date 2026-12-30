@@ -64,12 +64,16 @@ import { MedusaCredentialProvider } from "../../integrations/medusa/medusa-crede
 import { WebshopParcelService } from "../../integrations/carriers/webshop-parcel.service.js";
 import {
   applyFilters,
+  confirmationLetterOf,
   countersOf,
   distinctSorted,
   factsOf,
   inView,
+  needsConfirmationLetter,
   proformaMissingOf,
+  queuedLetterOf,
   sortItems,
+  type ConfirmationLetter,
   toListItem,
   externalSettlingNumber,
   BANK_TRANSFER_PROVIDER_ID,
@@ -115,6 +119,10 @@ const PENDING_SENTENCE = {
 
 /** How long the attention list carries a settlement that left a reservation in the shop. */
 const UNPLACED_ATTENTION_DAYS = 30;
+
+/** The shop's own name of the letter that confirms an order, and the most stuck mails it gives at once. */
+const CONFIRMATION_MAIL_TEMPLATE = "order-status-confirmed";
+const STUCK_MAIL_READ = 100;
 
 /**
  * A WEBSHOP RENDELÉSLISTÁJA AZ OS-BEN. A rendelés a webshopé: minden kérés
@@ -342,6 +350,49 @@ export class WebshopOrdersService {
     return rows.find((row) => row.id === id)?.customer_signals ?? null;
   }
 
+  /**
+   * MI LETT EZEKNEK A RENDELÉSEKNEK A VISSZAIGAZOLÓ LEVELÉVEL (kártya b0720d6d). A naplóból; a webshop elakadt leveleit csak akkor kérdezi,
+   * ha valamelyik levél a sorba került. Ha azok nem olvashatók, a sorba került levélről nem állít semmit: a lista enélkül is megjön.
+   */
+  private async confirmationLetters(
+    orderIds: string[],
+  ): Promise<Map<string, ConfirmationLetter>> {
+    const letters = new Map<string, ConfirmationLetter>();
+    if (!orderIds.length) return letters;
+    const traces = await this.repository.confirmationTraces(orderIds);
+    for (const id of orderIds)
+      letters.set(id, confirmationLetterOf(traces.get(id) ?? []));
+    const queued = orderIds.filter((id) => letters.get(id) === "queued");
+    if (!queued.length) return letters;
+    try {
+      const [stuck, discarded] = await Promise.all([
+        this.stuckConfirmations(),
+        this.repository.discardedMailOrders(CONFIRMATION_MAIL_TEMPLATE),
+      ]);
+      for (const id of queued)
+        letters.set(id, queuedLetterOf(id, stuck, discarded));
+    } catch (error) {
+      this.logger.warn(
+        `the webshop's stuck mails are unreadable, ${queued.length} confirmation letters stay unknown: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    return letters;
+  }
+
+  /** The orders whose confirmation letter stands stuck in the shop's queue. */
+  private async stuckConfirmations(): Promise<Set<string>> {
+    const client = await this.client();
+    const orders = new Set<string>();
+    for (let offset = 0; ; offset += STUCK_MAIL_READ) {
+      const page = await client.stuckMails({ limit: STUCK_MAIL_READ, offset });
+      for (const mail of page.items)
+        if (mail.template === CONFIRMATION_MAIL_TEMPLATE)
+          orders.add(mail.resource_id);
+      if (!page.items.length || offset + page.items.length >= page.count)
+        return orders;
+    }
+  }
+
   /** A webshop hívásának hibája: 503 egy mondattal, nem 500. */
   private async fromWebshop<T>(read: () => Promise<T>): Promise<T> {
     try {
@@ -465,7 +516,13 @@ export class WebshopOrdersService {
     const shown = proformaRow ? proformaOf(proformaRow, now) : null;
     // a kifizetett díjbekérő nem jár le (a lista ugyanígy dönt, `factsOf`)
     const proforma = shown && paid ? { ...shown, expired: false } : shown;
+    const letters = await this.confirmationLetters(
+      needsConfirmationLetter(status?.status ?? null, order.created_at, now)
+        ? [id]
+        : [],
+    );
     const detail = toDetail({
+      letter: letters.get(id),
       signals,
       dispatchPreview: plan
         ? {
@@ -1064,6 +1121,17 @@ export class WebshopOrdersService {
       this.repository.activeShortages(ids),
     ]);
     const hours = staleHoursOf(thresholds);
+    const letters = await this.confirmationLetters(
+      rows
+        .filter((row) =>
+          needsConfirmationLetter(
+            row.business_status.code,
+            row.created_at,
+            now,
+          ),
+        )
+        .map((row) => row.id),
+    );
     const items = rows.map((row) =>
       toListItem(
         row,
@@ -1090,6 +1158,7 @@ export class WebshopOrdersService {
         ),
         now,
         hours,
+        letters.get(row.id),
       ),
     );
     const viewed = inView(items, query.view);

@@ -32,7 +32,12 @@ import {
   type OrderTaxKey,
 } from "./webshop-order-invoice.rules.js";
 import { foreignFeedInvoicesOf } from "./webshop-foreign-feed-invoices.js";
-import { shortageCountsOf } from "./webshop-orders.rules.js";
+import {
+  shortageCountsOf,
+  STATUS_CHANGED_ACTION,
+  STATUS_MAIL_RESENT_ACTION,
+  type ConfirmationTrace,
+} from "./webshop-orders.rules.js";
 
 import {
   linkExternalInvoices,
@@ -857,6 +862,45 @@ export class WebshopOrdersRepository {
       );
     }
     return result;
+  }
+
+  /** The status steps and resent letters the OS recorded on these orders, oldest first (`confirmationLetterGone`). */
+  async confirmationTraces(
+    orderIds: string[],
+  ): Promise<Map<string, ConfirmationTrace[]>> {
+    const traces = new Map<string, ConfirmationTrace[]>();
+    if (!orderIds.length) return traces;
+    const rows = await prisma.auditLog.findMany({
+      where: {
+        entityType: "WebshopOrder",
+        entityId: { in: orderIds },
+        action: { in: [STATUS_CHANGED_ACTION, STATUS_MAIL_RESENT_ACTION] },
+      },
+      select: { entityId: true, action: true, metadata: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    for (const { entityId, ...trace } of rows)
+      if (entityId)
+        traces.set(entityId, [...(traces.get(entityId) ?? []), trace]);
+    return traces;
+  }
+
+  /** The orders a webshop letter of this template was thrown away for, on the Levélsablonok page (card ab9a3cff). */
+  async discardedMailOrders(template: string): Promise<Set<string>> {
+    const rows = await prisma.auditLog.findMany({
+      where: {
+        entityType: "WebshopMail",
+        action: "webshop_mail.discarded",
+        metadata: { path: ["template"], equals: template },
+      },
+      select: { metadata: true },
+    });
+    return new Set(
+      rows.flatMap(({ metadata }) => {
+        const id = (metadata as { resourceId?: unknown } | null)?.resourceId;
+        return typeof id === "string" ? [id] : [];
+      }),
+    );
   }
 
   /**

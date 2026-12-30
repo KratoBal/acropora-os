@@ -24,7 +24,10 @@ import { MedusaConnectionError } from "../../integrations/medusa/medusa-connecti
 import type { MedusaCredentialProvider } from "../../integrations/medusa/medusa-credential.provider.js";
 import type { WebshopParcelService } from "../../integrations/carriers/webshop-parcel.service.js";
 import type { WebshopOrdersRepository } from "./webshop-orders.repository.js";
-import { STORE_PICKUP_METHOD } from "./webshop-orders.rules.js";
+import {
+  STORE_PICKUP_METHOD,
+  type ConfirmationTrace,
+} from "./webshop-orders.rules.js";
 import {
   OVERVIEW_MAX_PAGES,
   OVERVIEW_PAGE_SIZE,
@@ -47,6 +50,8 @@ const thresholdsNow: { list: WebshopStaleThreshold[] } = {
 const proformasNow: { map: Map<string, unknown> } = { map: new Map() };
 const receiptsNow: { map: Map<string, unknown> } = { map: new Map() };
 const externalsNow: { map: Map<string, unknown> } = { map: new Map() };
+const tracesNow: { asked: string[][]; map: Map<string, ConfirmationTrace[]> } =
+  { asked: [], map: new Map() };
 /** Az aktív készlethiányok a hamis repositoryban (rendelésenként), és hogy melyik azonosítókra kérdezett a lista. */
 const shortagesNow: {
   map: Map<string, { open: number; agreed: number }>;
@@ -74,6 +79,12 @@ const NO_AUDIT = {
   // no balance after an advance in these cases (S3)
   balanceReceipts: async () => new Map(),
   externalInvoices: async () => externalsNow.map,
+  confirmationTraces: async (ids: string[]) => {
+    tracesNow.asked.push([...ids]);
+    return tracesNow.map;
+  },
+  discardedMailOrders: async (template: string) =>
+    new Set(template === "order-status-confirmed" ? ["order_3"] : []),
   activeShortages: async (ids: string[]) => {
     shortagesNow.asked.push([...ids]);
     return shortagesNow.map;
@@ -112,10 +123,24 @@ const order = (n: number, status = "confirmed"): MedusaOrderOverviewRow => ({
 
 function service(
   orders: MedusaOrderOverviewRow[],
-  options: { fail?: "http" | "credential" } = {},
+  options: {
+    fail?: "http" | "credential";
+    /** The shop's stuck mails, newest first; an error: the list cannot be read. */
+    stuck?: { template: string; resource_id: string }[] | Error;
+  } = {},
 ) {
   const asked: { limit: number; offset: number }[] = [];
+  const askedStuck: number[] = [];
   const client = {
+    stuckMails: async (page: { limit: number; offset: number }) => {
+      askedStuck.push(page.offset);
+      const stuck = options.stuck ?? [];
+      if (stuck instanceof Error) throw stuck;
+      return {
+        items: stuck.slice(page.offset, page.offset + page.limit),
+        count: stuck.length,
+      };
+    },
     orderOverview: async (page: { limit: number; offset: number }) => {
       asked.push(page);
       if (options.fail === "http")
@@ -145,6 +170,7 @@ function service(
       () => client,
     ),
     asked,
+    askedStuck,
   };
 }
 
@@ -271,6 +297,111 @@ describe("the stored stale thresholds", () => {
     } finally {
       thresholdsNow.list = [...WEBSHOP_STALE_THRESHOLD_DEFAULTS];
     }
+  });
+});
+
+/*
+  A VISSZAIGAZOLÓ LEVÉL A LISTÁN (kártya b0720d6d). MI PIROSÍT: a jel nem a rendelés saját naplójából dől el, vagy a napló minden
+  rendelésre lekérdeződik, arra is, amelyiknél nem kérdés.
+*/
+describe("the missing confirmation on the list", () => {
+  it("is read only for the orders that moved on, and marks the one without a letter", async () => {
+    const row = (mail: object) => [
+      {
+        action: "webshop-order.status-changed",
+        metadata: { from: "pending_processing", to: "confirmed", mail },
+      },
+    ];
+    tracesNow.asked = [];
+    tracesNow.map = new Map([
+      ["order_1", row({ sent: false, reason: "failed" })],
+      ["order_2", row({ sent: true })],
+    ]);
+    try {
+      const result = await service([
+        order(1),
+        order(2, "stocking"),
+        order(3, "pending_processing"),
+        order(4, "closed"),
+      ]).orders.list({ view: "all" }, NOW);
+      assert.deepEqual(tracesNow.asked, [["order_1", "order_2"]]);
+      assert.deepEqual(
+        result.items.map((item) => [item.id, item.confirmationMissing]).sort(),
+        [
+          ["order_1", "letter"],
+          ["order_2", undefined],
+          ["order_3", "status"],
+          ["order_4", undefined],
+        ],
+      );
+    } finally {
+      tracesNow.map = new Map();
+    }
+  });
+});
+
+/*
+  AMI A WEBSHOP SORÁBA KERÜLT (barracuda 85608): az OS által készített levélnél minden bukás ez. MI PIROSÍT: a sorban elakadt visszaigazoló
+  kimentnek számít; az elvetett is; a webshopot akkor is kérdezi, ha nincs kérdés; más rendelés vagy más levél elakadása jelez; az elakadtak
+  olvasási hibája a listát is elviszi.
+*/
+describe("a confirmation letter in the shop's queue", () => {
+  const queued = new Map(
+    ["order_1", "order_2", "order_3"].map((id) => [
+      id,
+      [
+        {
+          action: "webshop-order.status-changed",
+          metadata: {
+            from: "pending_processing",
+            to: "confirmed",
+            mail: { sent: false, reason: "queued" },
+          },
+        },
+      ],
+    ]),
+  );
+  const marks = async (stuck?: Parameters<typeof service>[1]) => {
+    const made = service([order(1), order(2), order(3)], stuck);
+    const result = await made.orders.list({ view: "all" }, NOW);
+    return {
+      askedStuck: made.askedStuck,
+      marks: Object.fromEntries(
+        result.items.map((item) => [item.id, item.confirmationMissing]),
+      ),
+    };
+  };
+
+  it("is marked when it is stuck or was thrown away, not when it has gone since", async () => {
+    tracesNow.map = queued;
+    try {
+      const other = Array.from({ length: 100 }, () => ({
+        template: "order-status-closed",
+        resource_id: "order_2",
+      }));
+      // the one that matters is on the second page
+      const { askedStuck, marks: found } = await marks({
+        stuck: [
+          ...other,
+          { template: "order-status-confirmed", resource_id: "order_1" },
+        ],
+      });
+      assert.deepEqual(askedStuck, [0, 100]);
+      assert.deepEqual(found, {
+        order_1: "queue",
+        order_2: undefined,
+        order_3: "letter",
+      });
+      const unread = await marks({ stuck: new Error("HTTP 502") });
+      assert.deepEqual(unread.marks, {
+        order_1: undefined,
+        order_2: undefined,
+        order_3: undefined,
+      });
+    } finally {
+      tracesNow.map = new Map();
+    }
+    assert.deepEqual((await marks()).askedStuck, []);
   });
 });
 
@@ -1126,6 +1257,10 @@ describe("WebshopOrdersService.changeStatus", () => {
               ],
             ]),
       staleThresholds: async () => thresholdsNow.list,
+      confirmationTraces: async (ids: string[]) => {
+        tracesNow.asked.push([...ids]);
+        return tracesNow.map;
+      },
       osCustomerByKey: async () => null,
       internalNote: async () => null,
       proformas: async () => new Map(),
@@ -1161,6 +1296,35 @@ describe("WebshopOrdersService.changeStatus", () => {
       audited,
     };
   }
+
+  it("the page marks an order that went on without its confirmation letter", async () => {
+    tracesNow.asked = [];
+    tracesNow.map = new Map([
+      [
+        "order_38",
+        [
+          {
+            action: "webshop-order.status-changed",
+            metadata: { from: "pending_processing", to: "stocking" },
+          },
+        ],
+      ],
+    ]);
+    try {
+      const { orders } = statusService();
+      const day = new Date("2026-10-06T10:00:00.000Z");
+      const marked = await orders.detail("order_38", day);
+      assert.equal(marked.confirmationMissing, "letter");
+      const early = await orders.detail(
+        "order_38",
+        new Date(day.getTime() - 1),
+      );
+      assert.equal(early.confirmationMissing, undefined);
+      assert.deepEqual(tracesNow.asked, [["order_38"]]);
+    } finally {
+      tracesNow.map = new Map();
+    }
+  });
 
   it("an MPL parcel carries when its day was closed, and only then", async () => {
     const closed = new Date("2026-12-28T17:31:50.000Z");
