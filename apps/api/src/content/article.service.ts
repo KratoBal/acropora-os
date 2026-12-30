@@ -16,7 +16,7 @@ import {
 } from "@acropora/types";
 
 import {
-  homepageStorefrontUrl,
+  shopLinkOrigin,
   richTextImageHosts,
 } from "../homepage-content/homepage-content.service.js";
 import { articleDiff } from "./article-diff.js";
@@ -50,7 +50,7 @@ export class ArticleService {
       article,
       editable,
       imageHosts: richTextImageHosts(this.environment),
-      shopOrigin: homepageStorefrontUrl(this.environment),
+      shopOrigin: shopLinkOrigin(this.environment),
       taxonOptions,
     };
   }

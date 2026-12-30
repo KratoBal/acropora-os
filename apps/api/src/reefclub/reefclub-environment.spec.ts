@@ -104,6 +104,8 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   // the TEST storefront's origin for the home page admin's preview (2b-1): an address, not a secret
   "HOMEPAGE_PREVIEW_ALLOWED",
   "HOMEPAGE_STOREFRONT_URL",
+  // the new shop's public address for the description preview's plain links (7be53cec): an address, not a secret
+  "WEBSHOP_PUBLIC_URL",
   // the Mediatar's connection settings (task os-mediatar-menu): the mode switch (`stub` or `live`), the library's address on the private
   // network, a time limit and the smart search switch: none is a secret. The KEY (IMMICH_API_KEY) is refused by the name's shape.
   "IMMICH_API_MODE",

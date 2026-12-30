@@ -92,6 +92,23 @@ describe("ArticleService.get", () => {
     });
   });
 
+  // 7be53cec: production keeps the preview off, and the description's shop links still have to lead somewhere
+  it("opens the shop links at the new shop's own address, preview or not", async () => {
+    const repository = {
+      detail: async () => null,
+      editable: async () => true,
+      taxonOptions: async () => [],
+    } as unknown as ArticleRepository;
+    const service = new ArticleService(repository, {
+      HOMEPAGE_STOREFRONT_URL: "https://shop-staging.example.hu",
+      WEBSHOP_PUBLIC_URL: "https://shop.example.hu/hu",
+    });
+    assert.equal(
+      (await service.get("c1")).shopOrigin,
+      "https://shop.example.hu",
+    );
+  });
+
   it("gives the preview the test storefront, where its preview is allowed", async () => {
     const repository = {
       detail: async () => null,

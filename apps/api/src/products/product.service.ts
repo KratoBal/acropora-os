@@ -29,7 +29,7 @@ import type { SetVariantSaleDto } from "./dto/set-variant-sale.dto.js";
 import type { UpdateProductDto } from "./dto/update-product.dto.js";
 import type { UpdateProductNamesDto } from "./dto/update-product-names.dto.js";
 import {
-  homepageStorefrontUrl,
+  shopLinkOrigin,
   richTextImageHosts,
 } from "../homepage-content/homepage-content.service.js";
 import { createAssetQrSvg } from "../service-assets/qr-svg.js";
@@ -326,7 +326,7 @@ export class ProductService {
     return {
       ...detail,
       descriptionImageHosts: richTextImageHosts(this.environment),
-      descriptionShopOrigin: homepageStorefrontUrl(this.environment),
+      descriptionShopOrigin: shopLinkOrigin(this.environment),
     };
   }
 
@@ -710,7 +710,7 @@ export class ProductService {
     return {
       ...product,
       descriptionImageHosts: richTextImageHosts(this.environment),
-      descriptionShopOrigin: homepageStorefrontUrl(this.environment),
+      descriptionShopOrigin: shopLinkOrigin(this.environment),
       shopShowsApprovedCopy:
         product.catalogAuthority === "ACROPORA" &&
         !product.webshopExcluded &&
