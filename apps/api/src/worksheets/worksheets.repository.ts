@@ -3,6 +3,7 @@ import { serviceJobVisibilityWhere } from "../service-jobs/service-job-visibilit
 import { advanceAssetMaintenance } from "../service-assets/asset-maintenance-advance.js";
 import {
   worksheetUnitAllowed,
+  worksheetOwnerWhere,
   worksheetUnitWhere,
 } from "./worksheet-unit-scope.js";
 import { advanceTicketOnFirstLine } from "./first-line-ticket-step.js";
@@ -14,7 +15,6 @@ import {
 import {
   rowBelongsToScope,
   scopeOwnWhereForAndBranch,
-  scopeWhereForAndBranch,
   type PartnerScope,
 } from "../auth/partner-scope.util.js";
 import { randomUUID } from "node:crypto";
@@ -384,7 +384,7 @@ export function worksheetListWheres(
   return {
     list: {
       AND: [
-        scopeWhereForAndBranch(scope),
+        worksheetOwnerWhere(scope),
         egysegTengely,
         hidden,
         { ...userWhereWithoutStatus, ...statusWhere },
@@ -392,7 +392,7 @@ export function worksheetListWheres(
     },
     counts: {
       AND: [
-        scopeWhereForAndBranch(scope),
+        worksheetOwnerWhere(scope),
         egysegTengely,
         hidden,
         userWhereWithoutStatus,
@@ -780,7 +780,7 @@ export class WorksheetsRepository extends Repository {
       // celzott rontas igy nev szerint mondja meg, melyik szunt meg.
       where: {
         AND: [
-          scopeWhereForAndBranch(scope),
+          worksheetOwnerWhere(scope),
           /**
            * REJTETT LAP NEM CSATOLHATO JEGY ALA, es itt NINCS kapcsolo. Ez nem
            * lista, hanem VALASZTO: aki innen valaszt, egy uj kapcsolatot hoz

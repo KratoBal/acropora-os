@@ -75,6 +75,8 @@ const FILES = [
  */
 const HELPERS = [
   "scopeWhereForAndBranch",
+  // the sheet's own owner rule: it has no supplier column
+  "worksheetOwnerWhere",
   "scopeOwnWhereForAndBranch",
   "rowBelongsToScope",
   "rowIsScopeOwner",
