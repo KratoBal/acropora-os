@@ -131,6 +131,39 @@ végállapota a DB-only.
 4. vetítés a 2. pont parancsával, zöld;
 5. **és csak ezután** revoke a Medusa admin felületén.
 
+### 4.1 Kulcscsere a bolt admin felülete nélkül
+
+Ha a bolt admin felülete zárva van (`DISABLE_MEDUSA_ADMIN=true`), vagy a bolt áll,
+a kulcsot az OS készíti el, és a bolt a következő indulásakor veszi át. A kulcs
+értéke egyik lépésben sem jelenik meg. **Az 1. és a 3. lépés között az OS nem éri
+el a boltot**, ezért a kettő egymás után, egy ülésben menjen.
+
+1. az OS új kulcsot készít, eltárolja, és kiírja, amit a boltnak adni kell:
+
+   ```bash
+   docker exec <API> sh -lc 'node dist/integrations/medusa/medusa-key.cli.js --new'
+   ```
+
+   **Amit látni kell:** egy `SECRET_KEY_NEXT=` kezdetű sor. Ez a kulcs lenyomata,
+   nem a kulcs.
+
+2. a sor értéke a bolt backendjének `SECRET_KEY_NEXT` beállításába kerül, és ott
+   is maradhat: egy későbbi indulás már nem változtat semmin;
+3. a bolt indítása vagy újraindítása. A naplójában ennek kell állnia:
+   `Secret API keys: <N> revoked, the next one entered.` Minden más titkos kulcs
+   ekkor szűnik meg, a kirakat nyilvános kulcsa nem;
+4. a próba, az eredménye a Beállítások oldalon is látszik:
+
+   ```bash
+   docker exec <API> sh -lc 'node dist/integrations/medusa/medusa-key.cli.js --test'
+   ```
+
+   **Amit látni kell:** `a bolt elfogadja a kulcsot`.
+
+**Ami cáfol:** ha a bolt a 3. lépésben nem indul el, a `SECRET_KEY_NEXT` értéke
+hibás: a kiürítése után a bolt elindul, de a régi kulcsok élnek. A csere elölről
+kezdhető, az OS percenként egyszer készít új kulcsot.
+
 ---
 
 ## 5. A régi kulcs elutasításának ellenőrzése

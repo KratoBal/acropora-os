@@ -237,5 +237,36 @@ describe(
         ],
       );
     });
+
+    /** From the command line (`medusa-key.cli.ts`): no person stands behind the change, and it brings a disabled connection back. */
+    it("keeps a key from the command, with an audit row of nobody's", async () => {
+      const next = (await repository.getSetting())!.credentialRevision + 1;
+      await repository.replaceCredential({
+        envelope: encryptMedusaCredential(
+          "sk_parancs",
+          next,
+          masterKeyEnvironment,
+        ),
+        revision: next,
+        actorUserId: null,
+        updatedAt: new Date(),
+      });
+
+      const saved = await repository.getSetting();
+      assert.deepEqual(
+        [saved!.credentialMode, saved!.credentialUpdatedByUserId],
+        ["DATABASE", null],
+      );
+      assert.equal(
+        await prisma.auditLog.count({
+          where: {
+            action: "medusa.connection.credential-rotated",
+            entityType: "MedusaConnectionSetting",
+            userId: null,
+          },
+        }),
+        1,
+      );
+    });
   },
 );
