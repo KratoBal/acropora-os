@@ -19,11 +19,14 @@ import {
 } from "./visitor-address.js";
 
 /*
-  THE VISITOR THE WEB VOUCHES FOR (card 80d19ef1). RED when: a header is believed without the secret, or beside a wrong, short or blank one; a hop
+  THE VISITOR THE WEB VOUCHES FOR (card 80d19ef1). RED when: a header is believed without the secret, or beside a wrong, short, blank or unusable one; an unusable secret stops the web's requests; a hop
   the caller wrote is taken for its address; one visitor has two keys (through the web and straight, or as `::ffff:`); a secret missing or
   differing on one side is not told apart in the log, or the log carries the secret or the address.
 */
 const SECRET = "a".repeat(40);
+const UNUSABLE = ["é", "ő", " ", "\n", "\t", "\u0000", "\u007f"].map(
+  (sign) => "a".repeat(20) + sign + "a".repeat(20),
+);
 const GATEWAY = "10.0.1.1";
 const VISITOR = "203.0.113.7";
 const through = (
@@ -50,6 +53,8 @@ describe("the visitor's address", () => {
       ["", ""],
       ["   ", "   "],
       ["short", "short"],
+      // anything but plain visible characters: no secret on either side
+      ...UNUSABLE.map((secret) => [secret, secret] as const),
     ] as const)
       assert.equal(
         callerAddress(through(VISITOR, given), mine ?? ""),
@@ -98,11 +103,19 @@ describe("the visitor's address", () => {
       "mismatch",
     ]);
     const lines: string[] = [];
-    for (const value of [undefined, "", " ".repeat(40), "a".repeat(31), SECRET])
+    for (const value of [
+      undefined,
+      "",
+      " ".repeat(40),
+      "a".repeat(31),
+      ...UNUSABLE,
+      SECRET,
+      ` ${SECRET}\n`,
+    ])
       sayIfSecretMissing({ OS_WEB_PROXY_SECRET: value }, (line) =>
         lines.push(line),
       );
-    assert.equal(lines.length, 4);
+    assert.equal(lines.length, 4 + UNUSABLE.length);
   });
 });
 
@@ -127,7 +140,7 @@ describe("the web's side", () => {
       SECRET,
     ]);
     // no secret here: the address goes, so that the API can say what is missing
-    for (const none of [undefined, "", "short"])
+    for (const none of [undefined, "", "short", ...UNUSABLE])
       assert.deepEqual(sent({ ...forged, ...forwarded }, none), [
         VISITOR,
         null,

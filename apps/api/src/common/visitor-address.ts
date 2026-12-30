@@ -21,9 +21,9 @@ const SAYS: Record<Vouching, string> = {
   vouched:
     "Visitor address: the web vouches for its visitors, the secret matches",
   "secret-missing-here":
-    "Visitor address: OS_WEB_PROXY_SECRET is not set here (or too short), but a request came with a visitor's address; every web visitor counts as one address",
+    "Visitor address: OS_WEB_PROXY_SECRET is not set here (or not usable: too short, or not plain characters), but a request came with a visitor's address; every web visitor counts as one address",
   "secret-missing-there":
-    "Visitor address: a request came with a visitor's address and no secret; if it was the web's, OS_WEB_PROXY_SECRET is not set there (or too short)",
+    "Visitor address: a request came with a visitor's address and no secret; if it was the web's, OS_WEB_PROXY_SECRET is not set there (or not usable: too short, or not plain characters)",
   mismatch:
     "Visitor address: a request came with another secret; if it was the web's, OS_WEB_PROXY_SECRET differs in the two apps",
 };
@@ -79,6 +79,6 @@ export function sayIfSecretMissing(
 ): void {
   if (!webProxySecretOf(environment.OS_WEB_PROXY_SECRET))
     warn(
-      `OS_WEB_PROXY_SECRET is not set, or is shorter than ${WEB_PROXY_SECRET_MIN} characters: every web visitor counts as one address in the login lock and the public limits`,
+      `OS_WEB_PROXY_SECRET is not set, is shorter than ${WEB_PROXY_SECRET_MIN} characters, or holds something other than plain characters (letters, digits, signs, no space): every web visitor counts as one address in the login lock and the public limits`,
     );
 }

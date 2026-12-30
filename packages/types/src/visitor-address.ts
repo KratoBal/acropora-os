@@ -8,12 +8,17 @@ export const VISITOR_ADDRESS_HEADER = "x-os-visitor-address";
 export const WEB_PROXY_SECRET_HEADER = "x-os-web-proxy-secret";
 export const WEB_PROXY_SECRET_MIN = 32;
 
-/** A blank or short secret is no secret, on both sides. */
+/**
+ * A blank or short secret is no secret, on both sides. Nor is one with anything but plain visible characters in it: a header does not carry an
+ * accent or a line break as it stands, and setting it would stop every request of the web. It counts as missing, and the API's log says so.
+ */
 export const webProxySecretOf = (
   value: string | undefined,
 ): string | undefined => {
   const secret = value?.trim() ?? "";
-  return secret.length >= WEB_PROXY_SECRET_MIN ? secret : undefined;
+  return secret.length >= WEB_PROXY_SECRET_MIN && /^[\x21-\x7e]+$/.test(secret)
+    ? secret
+    : undefined;
 };
 
 /**
