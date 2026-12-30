@@ -30,6 +30,8 @@ import type {
   WorksheetSignerListResponse,
 } from "@acropora/types";
 
+import { tooLargeMessage } from "./upload-size";
+
 const apiPrefix = "/api";
 
 export class ApiError extends Error {
@@ -53,6 +55,8 @@ function csrfHeader(method: string): Record<string, string> {
 }
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const tooLarge = tooLargeMessage(init?.body);
+  if (tooLarge) throw new ApiError(tooLarge, 413);
   const method = init?.method ?? "GET";
   let response: Response;
   try {
