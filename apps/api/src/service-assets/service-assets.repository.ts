@@ -1,5 +1,6 @@
 import { assignedUnitIdsFor } from "../service-jobs/assigned-units.query.js";
 import { isTextReadable } from "./asset-document-text.js";
+import { aquariumVisibilityWhere } from "../aquariums/aquarium-visibility.js";
 import {
   ASSET_DOCUMENT_TYPES,
   rowBelongsToScope,
@@ -1262,6 +1263,7 @@ export class ServiceAssetsRepository extends Repository {
         id: true,
         customerId: true,
         supplierId: true,
+        departmentId: true,
         customerAddressId: true,
         aquariumId: true,
         parentAssetId: true,
@@ -3117,6 +3119,28 @@ export class ServiceAssetsRepository extends Repository {
         : undefined,
       createdAt: document.createdAt.toISOString(),
     };
+  }
+
+  /** Whether the caller can see this aquarium, by the aquarium list's own rule. */
+  async aquariumInReach(
+    aquariumId: string,
+    scope: PartnerScope,
+    assignedUnitIds: readonly string[],
+  ): Promise<boolean> {
+    const found = await prisma.aquarium.findFirst({
+      where: {
+        AND: [
+          { id: aquariumId },
+          aquariumVisibilityWhere({
+            scope,
+            unitIds: assignedUnitIds,
+            mode: "WRITE",
+          }),
+        ],
+      },
+      select: { id: true },
+    });
+    return found !== null;
   }
 
   /**

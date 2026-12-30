@@ -36,6 +36,9 @@ async function removeLeftovers() {
   // the labels first: a deleted asset would leave one half-assigned
   await prisma.assetLabel.deleteMany({ where: { code: { in: LABELS } } });
   await prisma.asset.deleteMany({ where: { name: { startsWith: PREFIX } } });
+  await prisma.aquarium.deleteMany({
+    where: { aquariumNumber: { startsWith: PREFIX } },
+  });
   await prisma.userWorksheetDepartment.deleteMany({
     where: { user: { email: { startsWith: PREFIX.toLowerCase() } } },
   });
@@ -97,7 +100,40 @@ describe(
     let internal: AuthenticatedUser;
     let customerAccount: AuthenticatedUser;
     let supplierAccount: AuthenticatedUser;
+    let plainAccount: AuthenticatedUser;
+    let heldTank = "";
+    let notHeldTank = "";
+    let foreignTank = "";
     let counter = 0;
+
+    async function tank(suffix: string, customerId: string, unitId: string) {
+      const { id } = await prisma.aquarium.create({
+        data: {
+          aquariumNumber: `${PREFIX}-${suffix}`,
+          name: `${PREFIX} ${suffix}`,
+          ownershipType: "CUSTOMER",
+          customerId,
+          departmentId: unitId,
+        },
+        select: { id: true },
+      });
+      return id;
+    }
+
+    const assign = async (
+      id: string,
+      aquariumId: string | null,
+      by: AuthenticatedUser,
+    ) =>
+      assets.assignAquarium(
+        id,
+        {
+          aquariumId,
+          expectedUpdatedAt: (await row(id)).updatedAt.toISOString(),
+        },
+        by.id,
+        by,
+      );
 
     async function account(
       mark: string,
@@ -202,6 +238,21 @@ describe(
       supplierAccount = await account("szallito", "PARTNER_SERVICE", {
         supplierId: own.supplierId,
       });
+      heldTank = await tank("T1", own.customerId, heldA);
+      notHeldTank = await tank("T2", own.customerId, notHeld);
+      foreignTank = await tank("T3", other.customerId, foreignUnit);
+      plainAccount = await account(
+        "jeloletlen",
+        "PARTNER_SERVICE",
+        { customerId: own.customerId },
+        [heldA],
+      );
+      await prisma.userServiceCapability.createMany({
+        data: [customerAccount, supplierAccount, internal].map((user) => ({
+          userId: user.id,
+          capability: "AQUARIUM_ASSET_ASSIGN" as const,
+        })),
+      });
     });
 
     after(async () => {
@@ -280,9 +331,8 @@ describe(
       for (const by of [customerAccount, supplierAccount])
         for (const patch of [
           { ownerType: "SUPPLIER", ownerId: other.supplierId },
-          { ownerType: "SUPPLIER", ownerId: own.supplierId },
+          { ownerType: "CUSTOMER", ownerId: own.customerId },
           { aquariumId: "no-such-aquarium" },
-          { aquariumId: null },
           { customerAddressId: "no-such-address" },
         ])
           await assert.rejects(
@@ -340,6 +390,69 @@ describe(
         change(asset.id, { labelCode }, internal),
       );
       assert.match(forUs.message, new RegExp(holder.assetNumber));
+    });
+
+    it("takes a form sent back whole, when the references are unchanged", async () => {
+      const parent = await file({ departmentId: notHeld });
+      const child = await file({ parentAssetId: parent.id });
+      for (const by of [customerAccount, supplierAccount]) {
+        await change(
+          child.id,
+          {
+            ownerType: "SUPPLIER",
+            ownerId: own.supplierId,
+            customerAddressId: null,
+            departmentId: heldA,
+            parentAssetId: parent.id,
+            name: `${PREFIX} eszköz átnevezve ${by.id}`,
+          },
+          by,
+        );
+        const after = await row(child.id);
+        assert.equal(after.name, `${PREFIX} eszköz átnevezve ${by.id}`);
+        assert.equal(after.parentAssetId, parent.id);
+      }
+    });
+
+    it("assigns and removes an aquarium of a held unit, as the portal sends it", async () => {
+      const asset = await file();
+      await assign(asset.id, heldTank, customerAccount);
+      assert.equal((await row(asset.id)).aquariumId, heldTank);
+      await assign(asset.id, null, customerAccount);
+      assert.equal((await row(asset.id)).aquariumId, null);
+    });
+
+    it("takes only an aquarium the caller can see, with one message for the rest", async () => {
+      const asset = await file();
+      const before = await row(asset.id);
+      for (const [by, aquariumId] of [
+        [customerAccount, notHeldTank],
+        [customerAccount, foreignTank],
+        [customerAccount, "no-such-aquarium"],
+        // a supplier account sees no aquarium at all
+        [supplierAccount, heldTank],
+        [supplierAccount, foreignTank],
+      ] as const) {
+        const got = await refusal(() => assign(asset.id, aquariumId, by));
+        assert.equal(got.status, 400, aquariumId);
+        assert.equal(got.message, REFERENCE_REFUSAL_MESSAGE, aquariumId);
+      }
+      assert.deepEqual(await row(asset.id), before);
+    });
+
+    it("keeps the assignment behind its capability", async () => {
+      const asset = await file();
+      await assert.rejects(
+        () => assign(asset.id, heldTank, plainAccount),
+        ForbiddenException,
+      );
+      assert.equal((await row(asset.id)).aquariumId, null);
+    });
+
+    it("lets our own people assign as before", async () => {
+      const asset = await file();
+      await assign(asset.id, foreignTank, internal);
+      assert.equal((await row(asset.id)).aquariumId, foreignTank);
     });
 
     it("leaves our own people as before", async () => {

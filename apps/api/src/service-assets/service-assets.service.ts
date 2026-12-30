@@ -114,7 +114,7 @@ const MATRICA_UZENET_PARTNER =
   "Ez a matricakód nem köthető ehhez az eszközhöz. Olvass be másik matricát.";
 
 export const REFERENCE_REFUSAL_MESSAGE =
-  "A megadott tulajdonos, helyszín vagy szülőeszköz nem választható.";
+  "A megadott tulajdonos, helyszín, akvárium vagy szülőeszköz nem választható.";
 
 function refuseReference(): never {
   throw new BadRequestException(REFERENCE_REFUSAL_MESSAGE);
@@ -628,6 +628,21 @@ export class ServiceAssetsService {
     actorUserId: string,
     user: AuthenticatedUser,
   ) {
+    return this.write(id, input, actorUserId, user, false);
+  }
+
+  /**
+   * `aquariumHeld`: the caller of this method has already checked that the
+   * aquarium in the input is one the user can see. Only the assignment route
+   * does that; the general update never passes it.
+   */
+  private async write(
+    id: string,
+    input: UpdateAssetDto,
+    actorUserId: string,
+    user: AuthenticatedUser,
+    aquariumHeld: boolean,
+  ) {
     /*
       A HATOKOR AZ ELSO SOR, ES EZ A HELYE SZAMIT.
 
@@ -646,17 +661,33 @@ export class ServiceAssetsService {
     const { scope } = caller;
     // who owns it and where it stands is ours to say; a partner moves it only between the units it holds
     if (scope.kind !== "internal") {
+      // only a value that differs from the stored one is a write: an editor
+      // that sends the whole form back changes nothing with the fields it echoes
+      const changed = (
+        next: string | null | undefined,
+        stored: string | null,
+      ) => next !== undefined && next !== stored;
       if (
-        input.ownerType !== undefined ||
-        input.ownerId !== undefined ||
-        input.customerAddressId !== undefined ||
-        input.aquariumId !== undefined
+        changed(
+          input.ownerType,
+          existing.customerId ? "CUSTOMER" : "SUPPLIER",
+        ) ||
+        changed(input.ownerId, existing.customerId ?? existing.supplierId) ||
+        changed(input.customerAddressId, existing.customerAddressId) ||
+        (!aquariumHeld && changed(input.aquariumId, existing.aquariumId))
       )
         requireInternalWriter(
           user,
           "A tulajdonos, a cím és az akvárium módosítása",
         );
-      await this.requireHeldReferences(caller, input);
+      await this.requireHeldReferences(caller, {
+        departmentId: changed(input.departmentId, existing.departmentId)
+          ? input.departmentId
+          : undefined,
+        parentAssetId: changed(input.parentAssetId, existing.parentAssetId)
+          ? input.parentAssetId
+          : undefined,
+      });
     }
     if ((input.ownerType === undefined) !== (input.ownerId === undefined))
       throw new BadRequestException(
@@ -765,7 +796,21 @@ export class ServiceAssetsService {
       throw new ForbiddenException(
         "Nincs bejelölve nálad az eszköz akváriumhoz rendelésének joga.",
       );
-    return this.update(
+    const { scope, assignedUnitIds } = await this.latasiHatokor(user);
+    if (
+      scope.kind !== "internal" &&
+      input.aquariumId !== null &&
+      !(await this.repository.aquariumInReach(
+        input.aquariumId,
+        scope,
+        assignedUnitIds,
+      ))
+    ) {
+      // an asset the caller cannot see stays "not found", whatever they name
+      await this.requireAssetInScope(id, user);
+      refuseReference();
+    }
+    return this.write(
       id,
       {
         aquariumId: input.aquariumId,
@@ -773,6 +818,7 @@ export class ServiceAssetsService {
       },
       actorUserId,
       user,
+      true,
     );
   }
 
