@@ -236,6 +236,9 @@ export class WebshopOrdersService {
                   amount: item.card_refund.amount,
                   stripeRefundId: item.card_refund.stripe_refund_id,
                   shared: item.card_refund.shared,
+                  ...(item.card_refund.covered !== undefined && {
+                    covered: item.card_refund.covered,
+                  }),
                 },
               }
             : {}),

@@ -1776,6 +1776,8 @@ export class WebshopOrdersRepository {
       | "loyalty-adjusted"
       | "manual-refund-settled"
       | "transfer-refund-sent"
+      | "sent-back-refund-settled"
+      | "sent-back-refund-reopened"
       | "split"
       | "shipping-method-changed";
     before: unknown;

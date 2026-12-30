@@ -1436,6 +1436,41 @@ describe("WebshopOrdersService.detail", () => {
     assert.equal(onItsWay.transferRefund, undefined);
   });
 
+  // card a8daad20. RED when: the shop's note of a card refund the bank sent back does not reach the page, live or closed, or an order without one says anything
+  it("a card refund the bank sent back is on the page, whatever the order's state", async () => {
+    const metadata = {
+      card_refunds_sent_back: [
+        {
+          refund_id: "ref_1",
+          stripe_id: "re_1",
+          amount: 3000,
+          shared: false,
+          covered: false,
+        },
+      ],
+    };
+    for (const status of ["stocking", "closed_unsuccessfully"] as const) {
+      const of = async (over: object) =>
+        (
+          await detailService({
+            status,
+            notCanceled: true,
+            ...over,
+          }).orders.detail("order_38", NOW)
+        ).sentBackRefunds;
+      assert.deepEqual(await of({ metadata }), [
+        {
+          refundId: "ref_1",
+          stripeId: "re_1",
+          amount: 3000,
+          shared: false,
+          covered: false,
+        },
+      ]);
+      assert.equal(await of({}), undefined);
+    }
+  });
+
   // RED when: the same money is asked back twice, by the transfer block and by the hand refund notice of the close
   it("leaves the transfer's part out of the hand refund notice of the close", async () => {
     const mark = (captured_unrefunded: number) => ({

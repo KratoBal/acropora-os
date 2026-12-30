@@ -7,7 +7,11 @@ import {
   within,
 } from "@testing-library/react";
 import { PERMISSIONS, ROLE_PERMISSIONS } from "@acropora/types";
-import type { Session, WebshopOrderDetail } from "@acropora/types";
+import type {
+  Session,
+  WebshopOrderDetail,
+  WebshopSentBackRefund,
+} from "@acropora/types";
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -36,6 +40,8 @@ const api = vi.hoisted(() => ({
   settleManualRefund: vi.fn(),
   settleSignal: vi.fn(),
   reopenSignal: vi.fn(),
+  settleSentBackRefund: vi.fn(),
+  reopenSentBackRefund: vi.fn(),
   sendPaymentLink: vi.fn(),
   updateAddress: vi.fn(),
   saveInternalNote: vi.fn(),
@@ -344,6 +350,8 @@ beforeEach(() => {
   api.settleManualRefund.mockReset();
   api.settleSignal.mockReset();
   api.reopenSignal.mockReset();
+  api.settleSentBackRefund.mockReset();
+  api.reopenSentBackRefund.mockReset();
   api.sendPaymentLink.mockReset();
   api.updateAddress.mockReset();
   api.saveInternalNote.mockReset();
@@ -1482,6 +1490,153 @@ describe("WebshopOrderDetailPage", () => {
       "jel-rendezve-placement_letter",
     );
     expect(within(readSettled).queryByRole("button")).toBeNull();
+  });
+
+  /*
+    A CARD REFUND THE BANK SENT BACK (card a8daad20). RED when: an answer is chosen beforehand, or it can be sent without one; "the customer
+    has it" is offered where the money is surely here; a mixed cart is sent to Stripe; an older shop release gets a button; settled, it goes
+    on asking, or says nothing of how, who and why.
+  */
+  describe("a card refund the bank sent back", () => {
+    const refund = {
+      refundId: "ref_1",
+      stripeId: "re_1",
+      amount: 8900,
+      shared: false,
+      covered: false,
+    };
+    const show = async (
+      over: Partial<WebshopSentBackRefund>,
+      role: Parameters<typeof session>[0] = "OWNER",
+    ) => {
+      cleanup();
+      auth.session = session(role);
+      api.detail.mockResolvedValue({
+        ...detail,
+        sentBackRefunds: [{ ...refund, ...over }],
+      });
+      render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+      return screen.findByLabelText("A bank által visszaküldött visszatérítés");
+    };
+    const text = (box: HTMLElement) => box.textContent!.replace(/\s+/g, " ");
+    const openForm = (box: HTMLElement) => {
+      fireEvent.click(within(box).getByRole("button", { name: "Rendezve" }));
+      return within(box)
+        .getAllByRole<HTMLInputElement>("radio")
+        .map((radio) => [
+          radio.closest("label")!.textContent!.slice(0, 12),
+          radio.checked,
+        ]);
+    };
+
+    it("asks how it was put right, with nothing chosen, and sends what the page showed", async () => {
+      const box = await show({});
+      expect(text(box)).toContain(
+        "A bank visszaküldte a kártyás visszatérítést: 8900 Ft (Stripe: re_1). A pénz nálunk van, a vevő nem kapta meg.",
+      );
+      expect(openForm(box)).toEqual([
+        ["Most átutalt", false],
+        ["A webshop ad", false],
+      ]);
+      const mark = within(box).getByRole<HTMLButtonElement>("button", {
+        name: "Rendezettnek jelölöm",
+      });
+      fireEvent.change(within(box).getByLabelText("Mikor és hogyan?"), {
+        target: { value: " Átutaltam 12-30-án " },
+      });
+      expect(mark.disabled).toBe(true);
+      fireEvent.click(within(box).getByLabelText(/^Most átutaltam/));
+      expect(mark.disabled).toBe(false);
+      fireEvent.change(within(box).getByLabelText("Mikor és hogyan?"), {
+        target: { value: "   rövid    " },
+      });
+      expect(mark.disabled).toBe(true);
+      fireEvent.change(within(box).getByLabelText("Mikor és hogyan?"), {
+        target: { value: " Átutaltam 12-30-án " },
+      });
+      api.settleSentBackRefund.mockRejectedValueOnce(
+        new Error("A rendezés rögzítése nem sikerült"),
+      );
+      fireEvent.click(mark);
+      expect((await within(box).findByRole("alert")).textContent).toMatch(
+        /nem sikerült/,
+      );
+      const settled = {
+        how: "sent" as const,
+        by: "Kis Anna",
+        at: "2026-12-30T10:00:00.000Z",
+        reason: "Átutaltam 12-30-án",
+      };
+      api.settleSentBackRefund.mockResolvedValue({
+        ...detail,
+        sentBackRefunds: [{ ...refund, settled }],
+      });
+      fireEvent.click(mark);
+      const done = await screen.findByTestId("visszakuldott-rendezve");
+      expect(api.settleSentBackRefund.mock.calls.at(-1)?.slice(1)).toEqual([
+        "order_38",
+        {
+          refundId: "ref_1",
+          stripeId: "re_1",
+          covered: false,
+          how: "sent",
+          reason: "Átutaltam 12-30-án",
+        },
+      ]);
+      expect(text(done)).toMatch(
+        /re_1\)\. Rendezve, átutalva vagy a Stripe-ban visszaküldve: Kis Anna, .*: Átutaltam 12-30-ánRendezés visszavonása$/,
+      );
+      expect(screen.queryByTestId("visszakuldott")).toBeNull();
+      api.reopenSentBackRefund.mockResolvedValue({
+        ...detail,
+        sentBackRefunds: [refund],
+      });
+      fireEvent.click(within(done).getByRole("button"));
+      const again = await screen.findByTestId("visszakuldott");
+      // the same order, asked anew: the answer taken back is not there chosen, nor is one left with „Mégse”
+      const unchosen = [
+        ["Most átutalt", false],
+        ["A webshop ad", false],
+      ];
+      expect(openForm(again)).toEqual(unchosen);
+      fireEvent.click(within(again).getByLabelText(/^Most átutaltam/));
+      fireEvent.click(within(again).getByRole("button", { name: "Mégse" }));
+      expect(openForm(again)).toEqual(unchosen);
+      expect(api.reopenSentBackRefund.mock.calls.at(-1)?.[2]).toEqual({
+        refundId: "ref_1",
+        stripeId: "re_1",
+        covered: false,
+      });
+    });
+
+    it("covered up: says that it is not known, and offers that the customer has it", async () => {
+      const box = await show({ covered: true });
+      expect(text(box)).toContain("nem látszik, megvan-e ez a pénz a vevőnek");
+      expect(text(box)).not.toContain("a vevő nem kapta meg");
+      expect(openForm(box)).toEqual([
+        ["Megnéztem: m", false],
+        ["Most átutalt", false],
+        ["A webshop ad", false],
+      ]);
+    });
+
+    it("a mixed cart's money goes back by bank transfer only", async () => {
+      expect(text(await show({ shared: true }))).toMatch(
+        /Küldd vissza átutalással \(két rendelés közös fizetése/,
+      );
+      expect(text(await show({}))).toMatch(
+        /Küldd vissza a Stripe irányítópultján vagy átutalással\./,
+      );
+    });
+
+    it("no button for a reader, nor where the shop does not know the settling yet", async () => {
+      const read = await show({}, "WAREHOUSE");
+      expect(within(read).queryByRole("button")).toBeNull();
+      const old = await show({ covered: undefined });
+      expect(within(old).queryByRole("button")).toBeNull();
+      expect(text(old)).toContain("Előbb nézd meg a belső megjegyzést");
+      expect(text(await show({}))).not.toContain("belső megjegyzést");
+    });
   });
 
   it("a closed pickup's settled half is silent in the invoice box, the other goes on", async () => {

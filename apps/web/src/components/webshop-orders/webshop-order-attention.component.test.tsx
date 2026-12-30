@@ -13,6 +13,9 @@ import { WebshopOrderAttention, waitingText } from "./webshop-order-attention";
 */
 const api = vi.hoisted(() => ({ attention: vi.fn() }));
 vi.mock("@/lib/api/webshop-orders", () => ({ webshopOrdersApi: api }));
+vi.mock("next/font/local", () => ({
+  default: () => ({ className: "font-pilot" }),
+}));
 
 const RESPONSE: WebshopOrderAttentionResponse = {
   available: true,
@@ -256,6 +259,29 @@ describe("WebshopOrderAttention", () => {
       expect(within(row).queryByTestId("figyelem-lezarva")).toBeNull();
     },
   );
+
+  // card a8daad20. RED when: a shop that knows the settling still sends to the internal note, or says that the row goes after 30 days; a covered one says that the money is here
+  it("settled on the order's page: the row says so, and what is not known", async () => {
+    const row = (stripeRefundId: string, covered: boolean) => ({
+      ...RESPONSE.items[0]!,
+      kind: "card_refund_sent_back" as const,
+      cardRefund: { amount: 3000, stripeRefundId, shared: false, covered },
+    });
+    api.attention.mockResolvedValue({
+      available: true,
+      count: 2,
+      items: [row("re_1", false), row("re_2", true)],
+    });
+    render(<WebshopOrderAttention token="t" />);
+    const rows = await screen.findAllByTestId("figyelem-sor");
+    const text = rows.map((item) => item.textContent!.replace(/\s+/g, " "));
+    expect(text[0]).toBe(
+      "#57: a kártyás visszatérítést a bank visszaküldte, a pénz nálunk van, 1 órája. Összeg: 3000 Ft, a Stripe-ban: re_1. Küldd vissza a Stripe irányítópultján vagy átutalással. A webshop adminjából ne térítsd vissza újra: ott ez a pénz már visszatérítettként áll. Ha kész, a rendelés lapján jelöld rendezettnek.",
+    );
+    expect(text[1]).toContain("nem látszik, megvan-e a vevőnek, 1 órája");
+    expect(text[1]).toContain("Nézd meg a Stripe-ban. Ha nincs meg");
+    expect(text[1]).not.toContain("a pénz nálunk van");
+  });
 
   // card 909d3764. RED when: the amount, Stripe's id or the way back is missing; the row, which stands after a transfer too, does not say to look first; a mixed cart is sent to Stripe; two refunds of one order are one row
   it("a live order's card refund the bank sent back: how much, which one, and what to do", async () => {

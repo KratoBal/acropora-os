@@ -659,6 +659,21 @@ export interface MedusaOrderOverviewRow {
   };
 }
 
+/** The body of the shop's settle and reopen, and which of the two. */
+export type MedusaSentBackChange = {
+  refund_id: string;
+  stripe_id: string;
+  covered: boolean;
+} & (
+  | {
+      action: "settle";
+      how: "sent" | "in_shop" | "customer_has_it";
+      by: string;
+      reason: string;
+    }
+  | { action: "reopen" }
+);
+
 /** Egy figyelmet kérő rendelés (`GET /admin/order-attention`, commerce-audit-p1). */
 export interface MedusaOrderAttentionItem {
   kind: "pickup_missing" | "closed_pickup_live" | "card_refund_sent_back";
@@ -678,7 +693,12 @@ export interface MedusaOrderAttentionItem {
   /** `closed_pickup_live`: a bolti rendelés közös kártyás, és róla nem vontak le semmit. */
   card_unpaid?: boolean;
   /** `card_refund_sent_back`: a bank által visszaküldött visszatérítés (commerce #1331); régi webshop: ilyen tétel nincs. */
-  card_refund?: { amount: number; stripe_refund_id: string; shared: boolean };
+  card_refund?: {
+    amount: number;
+    stripe_refund_id: string;
+    shared: boolean;
+    covered?: boolean;
+  };
 }
 
 export interface MedusaStockSettlementRequest {
@@ -1498,6 +1518,11 @@ export interface MedusaAdminClient {
     orderId: string,
     input: { settled_by: string; note?: string | null },
   ): Promise<MedusaManualRefundSettled>;
+  /** Settles the shop's note of a card refund the bank sent back, or takes that back (commerce, card a8daad20); moves no money. */
+  changeSentBackRefund(
+    orderId: string,
+    change: MedusaSentBackChange,
+  ): Promise<{ already: boolean }>;
   transferRefundState(
     orderId: string,
   ): Promise<MedusaTransferRefundState | null>;
@@ -3008,6 +3033,17 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
   ): Promise<{ already: boolean }> {
     const body = await this.request<{ already?: boolean }>(
       `/admin/order-manual-refund/${encodeURIComponent(orderId)}/transfer`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+    return { already: body.already === true };
+  }
+
+  async changeSentBackRefund(
+    orderId: string,
+    { action, ...input }: MedusaSentBackChange,
+  ): Promise<{ already: boolean }> {
+    const body = await this.request<{ already?: boolean }>(
+      `/admin/order-failed-refund-note/${encodeURIComponent(orderId)}/${action}`,
       { method: "POST", body: JSON.stringify(input) },
     );
     return { already: body.already === true };

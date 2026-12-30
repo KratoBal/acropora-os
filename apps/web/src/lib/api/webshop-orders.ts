@@ -25,6 +25,8 @@ import type {
   WebshopOrderMethodInput,
   WebshopOrderMethodResult,
   WebshopOrderNotesInput,
+  WebshopSentBackRef,
+  WebshopSentBackSettleInput,
   WebshopSignalRef,
   WebshopSignalSettleInput,
   WebshopShippingOptions,
@@ -177,6 +179,25 @@ export const webshopOrdersApi = {
       `/webshop-orders/${encodeURIComponent(id)}/manual-refund-settled`,
       token,
       { method: "POST", body: JSON.stringify(note.trim() ? { note } : {}) },
+    );
+  },
+  /** A card refund the bank sent back was put right (card a8daad20); the server says who and when. */
+  settleSentBackRefund(
+    token: string,
+    id: string,
+    input: WebshopSentBackSettleInput,
+  ) {
+    return apiRequest<WebshopOrderDetail>(
+      `/webshop-orders/${encodeURIComponent(id)}/sent-back-refunds/settle`,
+      token,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+  reopenSentBackRefund(token: string, id: string, input: WebshopSentBackRef) {
+    return apiRequest<WebshopOrderDetail>(
+      `/webshop-orders/${encodeURIComponent(id)}/sent-back-refunds/reopen`,
+      token,
+      { method: "POST", body: JSON.stringify(input) },
     );
   },
   /** „Rendezve” (card 95d0169f): a signal settled by hand; the server says who and when. */

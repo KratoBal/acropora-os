@@ -48,6 +48,8 @@ import {
   type WebshopParcelTracking,
   type WebshopTransferReceiptInput,
   type WebshopTransferRefundInput,
+  type WebshopSentBackRef,
+  type WebshopSentBackSettleInput,
   type WebshopSignalRef,
   type WebshopSignalSettleInput,
   type BillingIssueConfirmation,
@@ -100,6 +102,7 @@ import {
   TransferReceivedDialog,
   TransferRefundDialog,
 } from "./webshop-order-edits";
+import { SentBackRefunds } from "./webshop-order-sent-back";
 import { SignalsSection, settledSignal } from "./webshop-order-signals";
 import {
   WebshopOrderLoyalty,
@@ -926,6 +929,14 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     setOrder(await webshopOrdersApi.reopenSignal(token, id, input));
     setNow(Date.now());
   };
+  const settleSentBackRefund = async (input: WebshopSentBackSettleInput) => {
+    setOrder(await webshopOrdersApi.settleSentBackRefund(token, id, input));
+    setNow(Date.now());
+  };
+  const reopenSentBackRefund = async (input: WebshopSentBackRef) => {
+    setOrder(await webshopOrdersApi.reopenSentBackRefund(token, id, input));
+    setNow(Date.now());
+  };
   const recordTransferRefund = async (input: WebshopTransferRefundInput) => {
     setOrder(await webshopOrdersApi.recordTransferRefund(token, id, input));
     setNow(Date.now());
@@ -1078,6 +1089,8 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           onSettleManualRefund={settleManualRefund}
           onSettleSignal={settleSignal}
           onReopenSignal={reopenSignal}
+          onSettleSentBack={settleSentBackRefund}
+          onReopenSentBack={reopenSentBackRefund}
           onRecordTransferRefund={recordTransferRefund}
           onSendPaymentLink={sendPaymentLink}
           onUpdateAddress={updateAddress}
@@ -3564,6 +3577,8 @@ function OrderBody({
   onSettleManualRefund,
   onSettleSignal,
   onReopenSignal,
+  onSettleSentBack,
+  onReopenSentBack,
   onRecordTransferRefund,
   onSendPaymentLink,
   onUpdateAddress,
@@ -3642,6 +3657,8 @@ function OrderBody({
   onSettleManualRefund: (note: string) => Promise<void>;
   onSettleSignal: (input: WebshopSignalSettleInput) => Promise<void>;
   onReopenSignal: (input: WebshopSignalRef) => Promise<void>;
+  onSettleSentBack: (input: WebshopSentBackSettleInput) => Promise<void>;
+  onReopenSentBack: (input: WebshopSentBackRef) => Promise<void>;
   onRecordTransferRefund: (input: WebshopTransferRefundInput) => Promise<void>;
   onSendPaymentLink: (notifyCustomer: boolean) => Promise<string>;
   onUpdateAddress: (input: WebshopOrderAddressInput) => Promise<void>;
@@ -3784,6 +3801,16 @@ function OrderBody({
           }}
           onClose={() => setStatusOpen(false)}
           onSubmit={onChangeStatus}
+        />
+      ) : null}
+
+      {order.sentBackRefunds ? (
+        <SentBackRefunds
+          refunds={order.sentBackRefunds}
+          money={money}
+          canManage={canManage}
+          onSettle={onSettleSentBack}
+          onReopen={onReopenSentBack}
         />
       ) : null}
 
