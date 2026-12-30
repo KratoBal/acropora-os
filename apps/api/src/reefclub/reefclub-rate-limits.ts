@@ -6,7 +6,8 @@ import { IpRateLimiter } from "../common/ip-rate-limit.js";
  * THE CALLER'S ADDRESS, FROM THE HOP OUR OWN PROXY ADDED (barracuda, #1717
  * review, point B).
  *
- * The shared `callerAddress` takes the FIRST `X-Forwarded-For` entry. The
+ * The shared `callerAddress` took the FIRST `X-Forwarded-For` entry until card
+ * 80d19ef1. The
  * client writes that one; each proxy APPENDS the address it saw. So with that
  * reading every request can claim a new address, the per-address limit never
  * fills, and only the shared ceiling is left, which then locks EVERYBODY out:

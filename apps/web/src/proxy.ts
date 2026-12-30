@@ -1,3 +1,4 @@
+import { vouchForVisitor } from "@acropora/types";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { PROXY_BODY_LIMIT_BYTES } from "./lib/proxy-body-limit";
@@ -32,13 +33,20 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     const length = Number(declared);
     return Number.isFinite(length) && length > PROXY_BODY_LIMIT_BYTES
       ? tooLarge()
-      : NextResponse.next();
+      : goOn(request);
   }
   if (request.body !== null) {
     const received = (await request.arrayBuffer()).byteLength;
     if (received >= PROXY_BODY_LIMIT_BYTES) return tooLarge();
   }
-  return NextResponse.next();
+  return goOn(request);
+}
+
+/** To the API, with the visitor's address vouched for. The secret is read per call: a RUNTIME value, never built into the image. */
+function goOn(request: NextRequest): NextResponse {
+  const headers = new Headers(request.headers);
+  vouchForVisitor(headers, process.env.OS_WEB_PROXY_SECRET);
+  return NextResponse.next({ request: { headers } });
 }
 
 function tooLarge(): NextResponse {

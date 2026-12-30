@@ -242,7 +242,11 @@ jelszó ellenőrzése ELŐTT egy közös fékre kérdez (`auth/login-throttle.ts
 
 - Csak a SIKERTELEN próbálkozás számít. Fiókonként (a beírt e-mail cím,
   levágva és kisbetűsítve, akkor is, ha ilyen fiók nincs) 15 percen belül 5
-  hiba zárol; címenként (az `X-Forwarded-For` első eleme) 30 hiba zárol.
+  hiba zárol; címenként 30 hiba zárol. A cím a látogatóé: a web szervere
+  egy közös titokkal (`OS_WEB_PROXY_SECRET`) igazolja az API felé, nélküle a
+  saját proxynk által írt utolsó `X-Forwarded-For` elem számít. Ha a titok az
+  egyik oldalon hiányzik, minden webes látogató EGY címnek számít; az API ezt
+  induláskor és az első ilyen kérésnél kiírja (kártya 80d19ef1).
 - A fék a PÁRHUZAMOS kéréseket is fogja: a jelszó ellenőrzése (scrypt) előtt
   minden kérés FOGLAL egy helyet a fiókon és a címen, és a már számolt hibák
   plusz a folyamatban lévő próbák együtt nem érhetik el a határt. Egy hullámban
@@ -258,9 +262,9 @@ jelszó ellenőrzése ELŐTT egy közös fékre kérdez (`auth/login-throttle.ts
   törli, a címét nem.
 - Az állapot a folyamat memóriájában él: újraindításkor elfelejtődik, és
   csak egy `api` replikán jó (ezt a `DEPLOYMENT.md` amúgy is előírja). A
-  hamisított `X-Forwarded-For` a címenkénti korlátot kijátssza; a fiókonkénti
-  az, ami egy fiók jelszavának találgatása ellen áll. Egy jelszó szétszórása
-  sok fiókon, hamisított címekről, egyikükön sem akad fenn.
+  hamisított fejléc a címenkénti korlátot nem kerüli meg, sok valódi cím viszont
+  igen; a fiókonkénti az, ami egy fiók jelszavának találgatása ellen áll. Egy
+  jelszó szétszórása sok fiókon, sok címről, egyikükön sem akad fenn.
 - Szándékos kárt okozni lehet: valaki a másik fiókját ideiglenesen zárolhatja.
   Ez minden fiókzárolás ára; a zárolás időleges.
 
