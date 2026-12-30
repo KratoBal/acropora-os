@@ -37,10 +37,12 @@ export interface WebshopLoyaltyTakeBack {
   cancelled: boolean;
   /** money given back to the customer that the points do not reflect yet, in the order's currency */
   refunded: number;
+  /** given back before the order was closed: the points were computed without it */
+  refundedBeforeClosing: number;
   withdrawal: boolean;
   /** fewer than `due` may be taken: a withdrawal with no refund to compute a share from */
   adjustable: boolean;
-  /** the refund's date is unknown, so whether the points already reflect it cannot be told */
+  /** whether the points already reflect the refund cannot be told */
   undated: boolean;
 }
 

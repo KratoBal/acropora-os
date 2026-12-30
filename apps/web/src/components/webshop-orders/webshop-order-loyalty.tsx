@@ -175,10 +175,16 @@ function TakeBackNotice({
           : ""}
         , és {causes.join(", ")}.
       </p>
+      {takeBack.refundedBeforeClosing > 0 ? (
+        <p>
+          {number(takeBack.refundedBeforeClosing)} Ft már a lezárás előtt
+          visszament, a pont ezzel kevesebb.
+        </p>
+      ) : null}
       {takeBack.undated ? (
         <p>
-          A visszatérítés időpontja nem ismert, ezért a levonandó pontot a lap
-          nem számolja ki.
+          Nem állapítható meg, hogy a visszatérítésből mennyi tartozik a lezárás
+          utánra, ezért a levonandó pontot a lap nem számolja ki.
         </p>
       ) : takeBack.due === 0 ? (
         <p>A vevő a pontot már elköltötte, nincs mit levonni.</p>

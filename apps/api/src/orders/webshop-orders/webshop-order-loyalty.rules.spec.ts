@@ -11,14 +11,23 @@ const row = (reference: string | null, points: number) =>
     created_at: "2026-12-10T12:00:00.000Z",
   }) as MedusaLoyaltyEntry;
 
-const before = (amount: number) => ({
-  amount,
-  created_at: "2026-12-09T12:00:00.000Z",
+const BEFORE = "2026-12-09T12:00:00.000Z";
+const AFTER = "2026-12-11T12:00:00.000Z";
+const before = (amount: number) => ({ amount, created_at: BEFORE });
+const after = (amount: number) => ({ amount, created_at: AFTER });
+
+/** A confirmed order change, as the shop's history lists it. */
+const change = (at: string, action: string, over: object = {}) => ({
+  status: "confirmed",
+  confirmed_at: at,
+  actions: [{ action, ...over }],
 });
-const after = (amount: number) => ({
-  amount,
-  created_at: "2026-12-11T12:00:00.000Z",
-});
+const credit = (at: string, amount: number) =>
+  change(at, "CREDIT_LINE_ADD", { amount });
+const received = (at: string, quantity: number) =>
+  change(at, "RECEIVE_RETURN_ITEM", {
+    details: { reference_id: "item_1", quantity },
+  });
 
 const of = (over: Partial<Parameters<typeof takeBackOf>[0]> = {}) =>
   takeBackOf({
@@ -31,7 +40,8 @@ const of = (over: Partial<Parameters<typeof takeBackOf>[0]> = {}) =>
     captured: 10_000,
     refunded: 0,
     refunds: [],
-    creditLines: [],
+    items: [{ id: "item_1", unit_price: 10_000, is_tax_inclusive: true }],
+    changes: [],
     ...over,
   });
 
@@ -39,7 +49,7 @@ const of = (over: Partial<Parameters<typeof takeBackOf>[0]> = {}) =>
 const laterRefund = (amount: number) => ({
   refunded: amount,
   refunds: [after(amount)],
-  creditLines: [after(amount)],
+  changes: [credit(AFTER, amount)],
   total: 10_000 - amount,
 });
 
@@ -76,20 +86,24 @@ describe("what is still to be taken back of an order's earned points", () => {
       captured: 20_000,
       refunded: 5_000,
       refunds: [before(5_000)],
-      creditLines: [before(5_000)],
+      changes: [credit(BEFORE, 5_000)],
       total: 15_000,
     };
     assert.equal(of(goodwill), null);
-    assert.equal(of({ ...goodwill, withdrawal: true })?.due, 100);
+    assert.equal(
+      of({ ...goodwill, withdrawal: true })?.refundedBeforeClosing,
+      5_000,
+    );
     // and a second one after it counts against what was left at closing
     const both = of({
       captured: 20_000,
       refunded: 8_000,
       refunds: [before(5_000), after(3_000)],
-      creditLines: [before(5_000), after(3_000)],
+      changes: [credit(BEFORE, 5_000), credit(AFTER, 3_000)],
       total: 12_000,
     });
     assert.equal(both?.refunded, 3_000);
+    assert.equal(both?.refundedBeforeClosing, 5_000);
     assert.equal(both?.due, 20);
   });
 
@@ -106,9 +120,41 @@ describe("what is still to be taken back of an order's earned points", () => {
     );
   });
 
-  it("says a refund of unknown date, and computes no amount from it", () => {
-    for (const refunds of [[], [{ amount: 2_500 }], [after(1_000)]]) {
-      const signal = of({ refunded: 2_500, refunds, total: 7_500 });
+  it("goods that come back after the closing count, though they leave no credit line", () => {
+    const back = of({
+      captured: 20_000,
+      total: 10_000,
+      refunded: 10_000,
+      refunds: [after(10_000)],
+      changes: [received(AFTER, 1)],
+    });
+    assert.equal(back?.refunded, 10_000);
+    assert.equal(back?.due, 50);
+    // received before the closing: already left out
+    assert.equal(
+      of({
+        captured: 20_000,
+        total: 10_000,
+        refunded: 10_000,
+        refunds: [after(10_000)],
+        changes: [received(BEFORE, 1)],
+      }),
+      null,
+    );
+  });
+
+  it("says a refund it cannot place, and computes no amount from it", () => {
+    const base = { refunded: 2_500, total: 7_500 };
+    const unplaced = [
+      { refunds: [] },
+      { refunds: [{ amount: 2_500 }] },
+      { refunds: [after(1_000)] },
+      { refunds: [after(2_500)], changes: null },
+      { refunds: [after(2_500)], changes: [change(AFTER, "ITEM_UPDATE")] },
+      { refunds: [after(2_500)], items: [], changes: [received(AFTER, 1)] },
+    ];
+    for (const over of unplaced) {
+      const signal = of({ ...base, ...over });
       assert.equal(signal?.undated, true);
       assert.equal(signal?.due, 0);
       assert.equal(signal?.adjustable, false);
@@ -130,6 +176,7 @@ describe("what is still to be taken back of an order's earned points", () => {
       due: 25,
       cancelled: false,
       refunded: 5_000,
+      refundedBeforeClosing: 0,
       withdrawal: false,
       adjustable: false,
       undated: false,

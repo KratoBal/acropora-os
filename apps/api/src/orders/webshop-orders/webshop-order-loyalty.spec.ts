@@ -266,7 +266,7 @@ describe("taking back what an order earned", () => {
           customer_id: "cus_1",
           status: "completed",
           total: 10000 - refundedAmount,
-          credit_lines: later,
+          items: [],
           payment_collections: [
             {
               captured_amount: 10000,
@@ -279,6 +279,12 @@ describe("taking back what an order earned", () => {
       }),
       adminClient: async () => ({
         customerLoyalty: async () => ledgerNow(),
+        orderChanges: async () =>
+          later.map((row) => ({
+            status: "confirmed",
+            confirmed_at: row.created_at,
+            actions: [{ action: "CREDIT_LINE_ADD", amount: row.amount }],
+          })),
         adjustCustomerLoyalty: async (input: {
           points: number;
           reference: string;

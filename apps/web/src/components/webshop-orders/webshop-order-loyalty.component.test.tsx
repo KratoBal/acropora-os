@@ -265,6 +265,7 @@ describe("the take-back signal", () => {
     due: 25,
     cancelled: false,
     refunded: 2500,
+    refundedBeforeClosing: 0,
     withdrawal: false,
     adjustable: false,
     undated: false,
@@ -321,6 +322,23 @@ describe("the take-back signal", () => {
     expect(await screen.findByText("Közben megváltozott.")).toBeTruthy();
   });
 
+  it("says what had already gone back before the closing", async () => {
+    show(
+      signalled({
+        load: vi.fn().mockResolvedValue({
+          available: true,
+          balance: 500,
+          entries: [],
+          takeBack: { ...takeBack, refundedBeforeClosing: 4000 },
+        }),
+      }),
+    );
+    const notice = await screen.findByRole("status", {
+      name: "Visszavonandó pont",
+    });
+    expect(notice.textContent).toContain("már a lezárás előtt visszament");
+  });
+
   it("lets a partial withdrawal take fewer, and no more than offered", async () => {
     const offered = {
       ...takeBack,
@@ -368,7 +386,7 @@ describe("the take-back signal", () => {
     const notice = await screen.findByRole("status", {
       name: "Visszavonandó pont",
     });
-    expect(notice.textContent).toContain("időpontja nem ismert");
+    expect(notice.textContent).toContain("Nem állapítható meg");
     expect(screen.queryByRole("button", { name: /pont levonása/ })).toBeNull();
   });
 });

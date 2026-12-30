@@ -1,6 +1,9 @@
 import type { WebshopLoyaltyTakeBack } from "@acropora/types";
 
-import type { MedusaLoyaltyEntry } from "../../integrations/medusa/medusa-admin.client.js";
+import type {
+  MedusaLoyaltyEntry,
+  MedusaOrderChangeRow,
+} from "../../integrations/medusa/medusa-admin.client.js";
 
 /** The shop's own key of the row an order earned (commerce `accrueReference`). */
 const accrualReference = (orderId: string) => `accrue:${orderId}`;
@@ -8,57 +11,105 @@ const accrualReference = (orderId: string) => `accrue:${orderId}`;
 export const takeBackPrefix = (orderId: string) =>
   `os:accrual-back:${orderId}:`;
 
-/** A dated amount of the order: a refund at the payment, or a credit line. */
+/** One refund at the payment: Medusa writes it once, so its date is the day the money went back. */
 export interface DatedAmount {
   amount?: number | string | null;
   created_at?: string | null;
 }
 
 interface Money {
-  /** what the order's row was earned from, as the order stands now (`order.total`, after its credit lines) */
+  /** the order's total as it stands now: after received returns and credit lines */
   total: number;
   captured: number;
   refunded: number;
   refunds: DatedAmount[];
-  creditLines: DatedAmount[];
+  items: {
+    id: string;
+    unit_price: number;
+    is_tax_inclusive?: boolean | null;
+  }[];
+  /** the order's change history; `null` when it could not be read */
+  changes: MedusaOrderChangeRow[] | null;
+}
+
+/** Changes that move the total in ways this rule does not reconstruct. */
+const UNREAD_CHANGES = new Set([
+  "ITEM_ADD",
+  "ITEM_UPDATE",
+  "ITEM_REMOVE",
+  "SHIPPING_ADD",
+  "SHIPPING_UPDATE",
+  "SHIPPING_REMOVE",
+  "PROMOTION_ADD",
+  "PROMOTION_REMOVE",
+]);
+
+/**
+ * How much less the order is worth than at that moment: the credit lines added and the returns received since. Read from
+ * the change history, whose dates stay; a credit line itself is written anew, with a new date, at every order version.
+ */
+function worthGivenUpSince(money: Money, moment: number): number | null {
+  if (!money.changes) return null;
+  let worth = 0;
+  for (const change of money.changes) {
+    if (change.status !== "confirmed") continue;
+    const at = Date.parse(change.confirmed_at ?? "");
+    if (!Number.isFinite(at)) return null;
+    if (at <= moment) continue;
+    for (const row of change.actions ?? []) {
+      if (UNREAD_CHANGES.has(row.action)) return null;
+      if (row.action === "CREDIT_LINE_ADD") worth += Number(row.amount);
+      if (row.action === "RECEIVE_RETURN_ITEM") {
+        const item = money.items.find(
+          (line) => line.id === row.details?.reference_id,
+        );
+        if (!item || item.is_tax_inclusive === false) return null;
+        worth += Number(row.details?.quantity) * item.unit_price;
+      }
+    }
+  }
+  return Number.isFinite(worth) ? worth : null;
 }
 
 /**
  * THE REFUNDS THAT THE EARNED POINTS DO NOT YET REFLECT. The shop computes the points when the order is closed, from the
  * order as it stands then: a line removed or money given back before that is already left out. So only what went back
  * after the row counts, less what the customer was already owed at closing, against what the order was worth then.
- * `null`: a date is missing, so before and after cannot be told apart.
+ * `null`: it cannot be told.
  */
 function refundedSinceEarned(
   money: Money,
   earnedAt: string,
-): { amount: number; share: number } | null {
-  if (!(money.refunded > 0)) return { amount: 0, share: 0 };
+): { amount: number; share: number; before: number } | null {
+  if (!(money.refunded > 0)) return { amount: 0, share: 0, before: 0 };
   const moment = Date.parse(earnedAt);
-  const dated = (rows: DatedAmount[]) =>
-    rows.every(
-      (row) =>
-        Number.isFinite(Number(row.amount)) &&
-        Number.isFinite(Date.parse(row.created_at ?? "")),
-    );
+  const dated = money.refunds.every(
+    (row) =>
+      Number.isFinite(Number(row.amount)) &&
+      Number.isFinite(Date.parse(row.created_at ?? "")),
+  );
   const sum = (rows: DatedAmount[]) =>
     rows.reduce((total, row) => total + Number(row.amount), 0);
-  const later = (row: DatedAmount) => Date.parse(row.created_at!) > moment;
   if (
     !Number.isFinite(moment) ||
     !Number.isFinite(money.total) ||
-    !dated(money.refunds) ||
-    !dated(money.creditLines) ||
+    !dated ||
     Math.abs(sum(money.refunds) - money.refunded) > 0.5
   )
     return null;
-  const after = sum(money.refunds.filter(later));
-  const kept = money.captured - (money.refunded - after);
-  const worth = money.total + sum(money.creditLines.filter(later));
+  const after = sum(
+    money.refunds.filter((row) => Date.parse(row.created_at!) > moment),
+  );
+  const before = money.refunded - after;
+  if (!(after > 0)) return { amount: 0, share: 0, before };
+  const givenUp = worthGivenUpSince(money, moment);
+  if (givenUp === null) return null;
+  const kept = money.captured - before;
+  const worth = money.total + givenUp;
   const amount = Math.max(0, after - Math.max(0, kept - worth));
-  if (!(amount > 0)) return { amount: 0, share: 0 };
+  if (!(amount > 0)) return { amount: 0, share: 0, before };
   const base = Math.min(kept, worth);
-  return { amount, share: base > 0 ? Math.min(1, amount / base) : 1 };
+  return { amount, share: base > 0 ? Math.min(1, amount / base) : 1, before };
 }
 
 /**
@@ -83,7 +134,7 @@ export function takeBackOf(
   const earned = row?.points;
   if (!row || !earned || earned < 1) return null;
   const since = input.cancelled
-    ? { amount: input.refunded, share: 1 }
+    ? { amount: input.refunded, share: 1, before: 0 }
     : refundedSinceEarned(input, row.created_at);
   if (since && !input.cancelled && !since.amount && !input.withdrawal)
     return null;
@@ -101,6 +152,7 @@ export function takeBackOf(
     due: since ? Math.max(0, Math.min(outstanding, input.balance)) : 0,
     cancelled: input.cancelled,
     refunded: since ? since.amount : input.refunded,
+    refundedBeforeClosing: since?.before ?? 0,
     withdrawal: input.withdrawal,
     adjustable: !!since && !input.cancelled && !since.amount,
     undated: !since,

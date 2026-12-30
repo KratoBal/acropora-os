@@ -892,6 +892,21 @@ export interface MedusaWithdrawal {
   pulled_at: string | null;
 }
 
+export interface MedusaOrderChangeRow {
+  status?: string | null;
+  confirmed_at?: string | null;
+  actions?:
+    | {
+        action: string;
+        amount?: number | string | null;
+        details?: {
+          reference_id?: string | null;
+          quantity?: number | string | null;
+        } | null;
+      }[]
+    | null;
+}
+
 export interface MedusaOrderDetailRow {
   id: string;
   /** Medusa's own order state (`pending`, `completed`, `canceled`, ...); an older answer lacks it. */
@@ -922,7 +937,6 @@ export interface MedusaOrderDetailRow {
         reference: string | null;
         reference_id: string | null;
         metadata: Record<string, unknown> | null;
-        created_at?: string | null;
       }[]
     | null;
   shipping_address: MedusaOrderAddressRow | null;
@@ -2266,7 +2280,6 @@ export const ORDER_DETAIL_FIELDS = [
   "credit_lines.reference",
   "credit_lines.reference_id",
   "credit_lines.metadata",
-  "credit_lines.created_at",
   "shipping_address.*",
   "billing_address.*",
   "items.id",
@@ -2933,6 +2946,14 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
       { method: "POST", body: JSON.stringify(input) },
     );
     return body.customer;
+  }
+
+  /** The order's change history: what was added or taken, and when it was confirmed. */
+  async orderChanges(id: string): Promise<MedusaOrderChangeRow[]> {
+    const body = await this.request<{ order_changes: MedusaOrderChangeRow[] }>(
+      `/admin/orders/${encodeURIComponent(id)}/changes`,
+    );
+    return body.order_changes;
   }
 
   async customerLoyalty(

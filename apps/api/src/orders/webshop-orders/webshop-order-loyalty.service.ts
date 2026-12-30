@@ -92,7 +92,12 @@ export class WebshopOrderLoyaltyService {
       refunds: collections.flatMap((row) =>
         (row.payments ?? []).flatMap((payment) => payment.refunds ?? []),
       ),
-      creditLines: order.credit_lines ?? [],
+      items: order.items ?? [],
+      // the history is read only where a refund has to be placed before or after the closing
+      changes:
+        sum("refunded_amount") > 0 && order.status !== "canceled"
+          ? await client.orderChanges(id).catch(() => null)
+          : [],
     };
     // the task lookup only where the order earned something at all
     const takeBack = takeBackOf({ ...facts, withdrawal: true })
