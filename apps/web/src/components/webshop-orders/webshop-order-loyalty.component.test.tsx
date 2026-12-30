@@ -15,6 +15,7 @@ import {
   signedPoints,
   type LoyaltyCardApi,
 } from "./webshop-order-loyalty";
+import { webshopOrdersApi } from "@/lib/api/webshop-orders";
 
 /*
   A HŰSÉGPONTOK KÁRTYÁJA (kártya dfb79916). MI PIROSÍT: egy vendég rendelés nullás egyenleget mutat a „nincs főkönyv”
@@ -254,5 +255,40 @@ describe("the dialog", () => {
       points: 200,
       reason: "Második jóírás",
     });
+  });
+});
+
+describe("a refused booking", () => {
+  it("shows the server's own sentence in the dialog, through the real client", async () => {
+    const sentence = "Egy vevőnek naponta legfeljebb 5000 pontot írhatsz jóvá.";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ message: sentence }), {
+          status: 409,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    show(
+      ready({
+        adjust: (input) =>
+          webshopOrdersApi.adjustLoyalty("t", "order_1", input),
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Pont jóváírása vagy levonása",
+      }),
+    );
+    fireEvent.change(screen.getByLabelText("Pont"), {
+      target: { value: "6000" },
+    });
+    fireEvent.change(screen.getByLabelText("Indok"), {
+      target: { value: "Próba" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    expect(await screen.findByText(sentence)).toBeTruthy();
+    vi.unstubAllGlobals();
   });
 });

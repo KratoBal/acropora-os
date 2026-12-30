@@ -1706,20 +1706,35 @@ export class WebshopOrdersRepository {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
         return run();
       },
-      { maxWait: 10_000, timeout: 30_000 },
+      // longer than the shop call may take (MEDUSA_REQUEST_TIMEOUT_MS)
+      { maxWait: 60_000, timeout: 180_000 },
     );
+  }
+
+  /** Whether this colleague's request already has its confirmed audit row. */
+  async hasLoyaltyBooking(userId: string, requestId: string): Promise<boolean> {
+    const row = await prisma.auditLog.findFirst({
+      where: {
+        userId,
+        action: "webshop-order.loyalty-adjusted",
+        metadata: { path: ["before", "requestId"], equals: requestId },
+      },
+      select: { id: true },
+    });
+    return row !== null;
   }
 
   /**
    * The net points one colleague has booked for one customer since `since`, from the audit rows: one amount per request
    * id (the confirmed row wins over the unconfirmed one), the named request left out so that its retry is not counted.
+   * A row of unknown outcome counts only by what it would add; `unconfirmed` is that part.
    */
   async loyaltyPointsBooked(input: {
     userId: string;
     customerId: string;
     since: Date;
     exceptRequestId: string;
-  }): Promise<number> {
+  }): Promise<{ total: number; unconfirmed: number }> {
     const rows = await prisma.auditLog.findMany({
       where: {
         userId: input.userId,
@@ -1738,18 +1753,26 @@ export class WebshopOrdersRepository {
     rows.sort(
       (a, b) => Number(confirmed(a.action)) - Number(confirmed(b.action)),
     );
-    const byRequest = new Map<string, number>();
+    const byRequest = new Map<string, { points: number; sure: boolean }>();
     for (const row of rows) {
       const before = (row.metadata as { before?: Record<string, unknown> })
         ?.before;
       if (before?.customerId !== input.customerId) continue;
       if (before.requestId === input.exceptRequestId) continue;
+      const sure = confirmed(row.action);
+      const points = Number(before.points) || 0;
       byRequest.set(
         typeof before.requestId === "string" ? before.requestId : row.id,
-        Number(before.points) || 0,
+        { points: sure ? points : Math.max(0, points), sure },
       );
     }
-    return [...byRequest.values()].reduce((sum, points) => sum + points, 0);
+    let total = 0;
+    let unconfirmed = 0;
+    for (const booking of byRequest.values()) {
+      total += booking.points;
+      if (!booking.sure) unconfirmed += booking.points;
+    }
+    return { total, unconfirmed };
   }
 
   /** Van-e mar az OS-ben ilyen rendeles-szerkesztesi naplosor (a keso potlas ebbol dont). */

@@ -75,7 +75,7 @@ describe(
     ) => service.adjust(ORDER, { points, reason: "próba", requestId }, by);
     const refused = (promise: Promise<unknown>) =>
       assert.rejects(promise, (error: { status?: number }) => {
-        assert.equal(error.status, 403);
+        assert.equal(error.status, 409);
         return true;
       });
 
@@ -175,6 +175,31 @@ describe(
       // the same request again is the retry of the lost one
       await credit(LIMIT, seller, "lost");
       await refused(credit(1));
+    });
+
+    it("counts a booking of unknown outcome the cautious way, and says how much of the day it is", async () => {
+      failure = new Error("timeout");
+      await assert.rejects(credit(-LIMIT * 3));
+      await assert.rejects(credit(100));
+      failure = undefined;
+      await assert.rejects(
+        credit(LIMIT),
+        /ma eddig: 100, ebből bizonytalan: 100/,
+      );
+      await credit(LIMIT - 100);
+      await refused(credit(1));
+    });
+
+    it("writes the missing audit row when the retry finds the points already stored", async () => {
+      await credit(LIMIT, seller, "kept");
+      await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
+      assert.equal((await credit(LIMIT, seller, "kept")).created, false);
+      await refused(credit(1));
+      await credit(LIMIT, seller, "kept");
+      assert.equal(
+        await prisma.auditLog.count({ where: { entityId: ORDER } }),
+        1,
+      );
     });
 
     it("counts per customer and per colleague, and not for the settings permission", async () => {

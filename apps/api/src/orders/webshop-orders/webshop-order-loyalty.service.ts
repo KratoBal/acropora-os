@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Injectable,
 } from "@nestjs/common";
 import {
@@ -92,10 +91,15 @@ export class WebshopOrderLoyaltyService {
       exceptRequestId: input.requestId,
     });
     const limit = WEBSHOP_LOYALTY_DAILY_CREDIT_LIMIT;
-    if (input.points > limit || booked + input.points > limit)
-      throw new ForbiddenException(
-        `Egy vevőnek naponta legfeljebb ${limit.toLocaleString("hu-HU")} pontot írhatsz jóvá (ma eddig: ${booked.toLocaleString("hu-HU")}). Efölött beállítás-kezelői jog kell.`,
-      );
+    if (input.points <= limit && booked.total + input.points <= limit) return;
+    const number = (value: number) => value.toLocaleString("hu-HU");
+    const unsure = booked.unconfirmed
+      ? `, ebből bizonytalan: ${number(booked.unconfirmed)}`
+      : "";
+    // 409 and not 403: the web client replaces the text of every 403
+    throw new ConflictException(
+      `Egy vevőnek naponta legfeljebb ${number(limit)} pontot írhatsz jóvá (ma eddig: ${number(booked.total)}${unsure}). Efölött beállítás-kezelői jog kell.`,
+    );
   }
 
   /**
@@ -150,8 +154,12 @@ export class WebshopOrderLoyaltyService {
             });
           throw refusalOf(error, "A hűségpont nem változott");
         }
-        // a retry stores nothing and must not write a second audit row either
-        if (booked.created)
+        // a retry stores nothing and must not write a second audit row either; but a row the first try could not
+        // write (stored in the shop, lost here) is written now
+        if (
+          booked.created ||
+          !(await this.repository.hasLoyaltyBooking(user.id, input.requestId))
+        )
           await this.repository.recordOrderEdit({
             userId: user.id,
             orderId: id,

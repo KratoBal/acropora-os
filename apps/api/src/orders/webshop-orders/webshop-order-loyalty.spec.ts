@@ -84,7 +84,8 @@ function setup(
       audited.push(input);
     },
     withLoyaltyBookingLock: async (_key: string, run: () => unknown) => run(),
-    loyaltyPointsBooked: async () => 0,
+    loyaltyPointsBooked: async () => ({ total: 0, unconfirmed: 0 }),
+    hasLoyaltyBooking: async () => true,
   } as unknown as WebshopOrdersRepository;
   return {
     service: new WebshopOrderLoyaltyService(orders, repository),
