@@ -87,6 +87,7 @@ describe("parseForeignDate", () => {
     assert.equal(parseForeignDate("2026-10-03"), "2026-10-03");
     assert.equal(parseForeignDate("03.10.2026"), "2026-10-03");
     assert.equal(parseForeignDate("October 3, 2026"), "2026-10-03");
+    assert.equal(parseForeignDate("3-Oct-2026"), "2026-10-03");
     assert.equal(parseForeignDate("3. Oktober 2026"), "2026-10-03");
     assert.equal(parseForeignDate("3 oktober 2026"), "2026-10-03");
     assert.equal(parseForeignDate("2026. október 3."), "2026-10-03");
@@ -341,6 +342,73 @@ describe("readForeignInvoice", () => {
     // amit az illesztő nem ad, a szöveg tölti
     assert.equal(values.dueDate, "2026-10-17");
     assert.equal(sources.dueDate, "TEXT");
+  });
+
+  // card 448a20e7. RED when: the day the mail arrived is taken for the issue date, or its absence is not said
+  it("the day of arrival is never the issue date: the field stays empty, and the page says why", () => {
+    const lines = ["Invoice date 03/04/2026", "Amount due 10.00 EUR"];
+    const { values, sources, warnings } = readForeignInvoice({
+      lines,
+      adapter: null,
+      pairing: pairing({ dateIsArrival: true }),
+    });
+    assert.equal(values.issueDate, null);
+    assert.equal(sources.issueDate, undefined);
+    assert.deepEqual(
+      warnings.filter((w) => w.includes("kelte")),
+      [
+        "A számla kelte nem olvasható a PDF-ből (a levél 2026-10-01 napján érkezett, ez nem a kelt): írd be a számláról.",
+      ],
+    );
+    const read = readForeignInvoice({
+      lines: ["Invoice date 2026-09-23", "Amount due 10.00 EUR"],
+      adapter: null,
+      pairing: pairing({ dateIsArrival: true }),
+    });
+    assert.equal(read.values.issueDate, "2026-09-23");
+    assert.ok(!read.warnings.some((w) => w.includes("kelte")));
+  });
+
+  // the layout of a Tesla charging invoice in Hungarian, with invented names and numbers. RED when: the date, the net or the VAT is not read
+  it("a charging invoice in Hungarian words: 23-Dec-2026, Részösszeg, Adó összesen", () => {
+    const { values, sources } = readForeignInvoice({
+      lines: [
+        "Töltő Hrvatska d.o.o.",
+        "Kitalált utca 1 | Számla kelte | 23-Dec-2026",
+        "Esemény | dátuma | Leírás | Egységár (EUR) | Mennyiség | Adó (%) | Összesen (EUR)",
+        "23-Dec-2026 | Töltés | 0.371730 / kWh | 19.0593 kWh | 13 | 7.08",
+        "Részösszeg | 7.08",
+        "Adó összesen | 0.92",
+        "Végösszeg (EUR) | 8.00",
+        "Kód | Teljes adóalap (EUR) | Adó (%) | Adó összege (EUR) | Leírás",
+        "HRRR | 7.08 | 13.00 | 0.92 | Kedvezményes kulcs",
+      ],
+      adapter: null,
+      pairing: pairing({ date: "2026-12-30", dateIsArrival: true }),
+    });
+    assert.deepEqual(
+      [
+        values.issueDate,
+        values.netAmount,
+        values.vatAmount,
+        values.grossAmount,
+      ],
+      ["2026-12-23", "7.08", "0.92", "8.00"],
+    );
+    assert.equal(sources.issueDate, "TEXT");
+  });
+
+  it("a Részösszeg before a delivery cost is not the net of the invoice", () => {
+    const { values } = readForeignInvoice({
+      lines: [
+        "Részösszeg | 100.00",
+        "Szállítás | 10.00",
+        "Végösszeg (EUR) | 110.00",
+      ],
+      adapter: null,
+      pairing: pairing(),
+    });
+    assert.equal(values.netAmount, null);
   });
 
   it("an ambiguous issue date falls back to the pairing's date", () => {

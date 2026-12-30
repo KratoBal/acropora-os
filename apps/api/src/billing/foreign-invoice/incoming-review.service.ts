@@ -939,6 +939,7 @@ export class IncomingReviewService {
           number: document.number,
           supplierName: document.supplierName,
           date: document.date,
+          dateIsArrival: document.dateIsArrival,
           gross: document.gross?.toFixed(2) ?? null,
           currency: document.currency,
           debits: pairing.debits,

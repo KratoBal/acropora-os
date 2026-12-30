@@ -15,6 +15,7 @@ import {
   type InvoiceCollectionBeforeBankData,
   type InvoiceCollectionNotInvoice,
   type InvoiceCollectionSuggestion,
+  type InvoiceCollectionSuggestionDebitPair,
   type InvoiceCollectionSuggestionPairNote,
   type SupplierRuleRefusalCode,
 } from "@acropora/types";
@@ -58,8 +59,23 @@ export const PAIR_NOTE_TEXT: Record<
   NO_OPEN_DEBIT: "Nincs hozzá nyitott terhelés",
   AMOUNT_DIFFERS:
     "Ennek a szállítónak van nyitott terhelése, az összeg nem egyezik",
+  SEVERAL_AMOUNTS:
+    "Több nyitott terhelés összege is egyezik, a szállító nem ismerhető fel",
   NO_AMOUNT: "Az összeg nem olvasható, ezért nem párosítható",
 };
+
+/** An open debit, as a link to its month. */
+function DebitLink({ debit }: { debit: InvoiceCollectionSuggestionDebitPair }) {
+  return (
+    <Link
+      className="underline"
+      href={`${MISSING_INVOICES_PATH}/${debit.month}`}
+    >
+      {debit.partner ?? "terhelés"} {formatDay(debit.bookingDate)},{" "}
+      {formatAmount(debit.amount, debit.currency)}
+    </Link>
+  );
+}
 
 export function ruleRefusalLine(
   refusal: InvoiceCollectionSuggestion["ruleRefusal"],
@@ -366,15 +382,16 @@ export function MissingInvoicesSuggestionsPage() {
               className="text-xs font-semibold text-pilot-green-700"
               data-testid="debit-pair"
             >
-              Párja:{" "}
-              <Link
-                className="underline"
-                href={`${MISSING_INVOICES_PATH}/${item.debitPair.month}`}
-              >
-                {item.debitPair.partner ?? "terhelés"}{" "}
-                {formatDay(item.debitPair.bookingDate)},{" "}
-                {formatAmount(item.debitPair.amount, item.debitPair.currency)}
-              </Link>
+              Párja: <DebitLink debit={item.debitPair} />
+            </span>
+          ) : null}
+          {item.amountPair ? (
+            <span
+              className="text-xs text-pilot-grey-600"
+              data-testid="amount-pair"
+            >
+              Csak az összege egyezik ezzel, a szállítót nézd meg:{" "}
+              <DebitLink debit={item.amountPair} />
             </span>
           ) : null}
           {item.copies.length > 0 || item.receipts.length > 0 ? (
