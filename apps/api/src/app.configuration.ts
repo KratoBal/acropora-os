@@ -2,6 +2,7 @@ import { ValidationPipe, type INestApplication } from "@nestjs/common";
 
 import { applyHttpTimeouts } from "./http-timeouts.js";
 import { applySecurityHeaders } from "./security-headers.js";
+import { holdLegalBodies } from "./webshop-legal/webshop-legal-body.interceptor.js";
 
 /**
  * Everything the running API is configured with, in one callable place.
@@ -16,6 +17,8 @@ export function configureApp(app: INestApplication): void {
   // B22: before everything else, so every answer (also an error or a CORS refusal) carries the headers
   applySecurityHeaders(app);
   app.enableCors({ origin: process.env.WEB_URL ?? "http://localhost:3000" });
+  // a legal text is longer than the default request limit: it is read after the guards, not here
+  holdLegalBodies(app);
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,

@@ -178,6 +178,15 @@ export class WebshopOrdersService {
               }
             : {}),
           ...(item.card_unpaid ? { cardUnpaid: true as const } : {}),
+          ...(item.card_refund
+            ? {
+                cardRefund: {
+                  amount: item.card_refund.amount,
+                  stripeRefundId: item.card_refund.stripe_refund_id,
+                  shared: item.card_refund.shared,
+                },
+              }
+            : {}),
         }),
       );
       return {

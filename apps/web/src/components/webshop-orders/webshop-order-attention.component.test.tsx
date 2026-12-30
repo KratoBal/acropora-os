@@ -229,6 +229,44 @@ describe("WebshopOrderAttention", () => {
     },
   );
 
+  // card 909d3764. RED when: the amount, Stripe's id or the way back is missing; the row, which stands after a transfer too, does not say to look first; a mixed cart is sent to Stripe; two refunds of one order are one row
+  it("a live order's card refund the bank sent back: how much, which one, and what to do", async () => {
+    const row = (stripeRefundId: string, shared: boolean) => ({
+      ...RESPONSE.items[0]!,
+      kind: "card_refund_sent_back" as const,
+      cardRefund: { amount: 3000, stripeRefundId, shared },
+    });
+    api.attention.mockResolvedValue({
+      available: true,
+      count: 3,
+      items: [
+        row("re_1", false),
+        row("re_2", true),
+        { ...RESPONSE.items[0]!, kind: "card_refund_sent_back" },
+      ],
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    render(<WebshopOrderAttention token="t" />);
+    const rows = await screen.findAllByTestId("figyelem-sor");
+    const text = rows.map((item) => item.textContent!.replace(/\s+/g, " "));
+    expect(text[0]).toBe(
+      "#57: a kártyás visszatérítést a bank visszaküldte, a pénz nálunk van, 1 órája. Összeg: 3000 Ft, a Stripe-ban: re_1. Előbb nézd meg a rendelés belső megjegyzését, nem küldte-e már vissza valaki. Ha nem, térítsd vissza a Stripe irányítópultján vagy átutalással. Ha átutaltad, írd be a belső megjegyzésbe: ez a sor utána is itt marad, legfeljebb 30 napig. A webshop adminjából ne térítsd vissza újra: ott ez a pénz már visszatérítettként áll.",
+    );
+    // the only way back on a mixed cart is one the shop does not see
+    expect(text[1]).toContain(
+      "re_2. Előbb nézd meg a rendelés belső megjegyzését, nem küldte-e már vissza valaki. Ha nem, térítsd vissza átutalással (két rendelés",
+    );
+    expect(text[1]).toContain("Ha átutaltad, írd be a belső megjegyzésbe");
+    expect(text[1]).not.toContain("irányítópult");
+    // without the details the row still says what happened
+    expect(text[2]).toBe(
+      "#57: a kártyás visszatérítést a bank visszaküldte, a pénz nálunk van, 1 órája",
+    );
+    // no two rows with the same key
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   it("a stopped order with no readable date or no reason still says it was stopped", async () => {
     api.attention.mockResolvedValue({
       available: true,

@@ -50,10 +50,7 @@ export async function medusaAdminRequest<T>(
     },
   });
   if (!response.ok)
-    throw new MedusaAdminHttpError(
-      response.status,
-      (await response.text()).slice(0, 500),
-    );
+    throw new MedusaAdminHttpError(response.status, await response.text());
   return (await response.json()) as T;
 }
 

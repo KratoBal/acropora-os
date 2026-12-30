@@ -938,6 +938,8 @@ export interface WebshopMailText {
   readonly glsPoint: string;
   readonly glsHome: string;
   readonly mplPoint: string;
+  /** The point's kind as the webshop names it (Hungarian), in the mail's language. */
+  readonly mplPointKind: (kind: string) => string;
   /** The carrier's line of a Foxpost parcel: the data does not say whether it is a locker or a counter. */
   readonly foxpostPoint: string;
   readonly mplHome: string;
@@ -1079,6 +1081,7 @@ const HU_TEXT: WebshopMailText = {
   glsPoint: "GLS csomagpont",
   glsHome: "GLS házhozszállítás",
   mplPoint: "MPL átvételi pont",
+  mplPointKind: (kind) => kind,
   foxpostPoint: "Foxpost átvételi pont",
   mplHome: "MPL házhozszállítás",
   glsLogoLocker: "GLS automata",
@@ -1221,6 +1224,15 @@ const EN_TEXT: WebshopMailText = {
   glsPoint: "GLS parcel point",
   glsHome: "GLS home delivery",
   mplPoint: "MPL parcel point",
+  // the webshop sends the kind in Hungarian in every language (commerce `MPL_POINT_KINDS`); the words are the English checkout's
+  mplPointKind: (kind) =>
+    kind === "MPL csomagautomata"
+      ? "MPL parcel locker"
+      : kind === "MPL Postapont"
+        ? "MPL Postapont pickup point"
+        : kind === "Posta"
+          ? "Post office"
+          : "MPL parcel point",
   foxpostPoint: "Foxpost pickup point",
   mplHome: "MPL home delivery",
   glsLogoLocker: "GLS Parcel Locker",
@@ -1608,7 +1620,9 @@ function templateContent(
           ? t.foxpostPoint
           : s.carrier === "mpl"
             ? s.mpl_point
-              ? (s.mpl_point_type ?? t.mplPoint)
+              ? s.mpl_point_type
+                ? t.mplPointKind(s.mpl_point_type)
+                : t.mplPoint
               : t.mplHome
             : s.gls_point
               ? t.glsPoint

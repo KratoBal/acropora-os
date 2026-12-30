@@ -169,6 +169,36 @@ describe("WebshopOrdersService.attention", () => {
     assert.equal(plain.items[0]!.cardUnpaid, undefined);
   });
 
+  it("carries a live order's card refund the bank sent back, and nothing where the webshop sends none (909d3764)", async () => {
+    const result = await service({
+      body: {
+        generated_at: "x",
+        count: 1,
+        items: [
+          {
+            ...ATTENTION.items[0]!,
+            kind: "card_refund_sent_back",
+            parent_cart_id: null,
+            pickup_cart_id: null,
+            card_refund: {
+              amount: 3000,
+              stripe_refund_id: "re_1",
+              shared: true,
+            },
+          },
+        ],
+      },
+    }).attention();
+    assert.equal(result.items[0]!.kind, "card_refund_sent_back");
+    assert.deepEqual(result.items[0]!.cardRefund, {
+      amount: 3000,
+      stripeRefundId: "re_1",
+      shared: true,
+    });
+    const older = await service({}).attention();
+    assert.equal("cardRefund" in older.items[0]!, false);
+  });
+
   it("an empty list from the webshop is available and empty: nothing needs attention", async () => {
     const result = await service({
       body: { generated_at: "x", count: 0, items: [] },

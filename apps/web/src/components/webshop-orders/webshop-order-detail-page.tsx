@@ -2383,6 +2383,52 @@ function TransferRefundNotice({
 }
 
 /**
+ * A KÉZI VISSZATÉRÍTÉS TEENDŐJE (kártya de520d71). Ha a rendelés NINCS lemondva a webshopban (`shopCancelled === false`: a feladott
+ * csomag miatt nem lehetett), a webshop adminja visszatérít. Ha LE VAN mondva, a webshop elutasítja a visszatérítést, ezért oda nem
+ * küldünk senkit; ugyanez az út megy, ha nem tudjuk, mert az mindkét esetben járható. Vegyes kosárnál (két rendelés, egy fizetés) a
+ * Stripe irányítópultját nem ajánljuk: onnan a webshop nem tudja, melyik rendelésé a pénz.
+ */
+function manualRefundAdvice(
+  refund: NonNullable<WebshopOrderDetail["manualRefund"]>,
+  mixed: boolean,
+): string {
+  const inShop = refund.shopCancelled === false;
+  const cancelled = refund.shopCancelled
+    ? "A rendelés le van mondva a webshopban, ezért a webshop adminjából nem téríthető vissza."
+    : null;
+  const happened = refund.refundReturned
+    ? ["A visszatérítést a bank visszaküldte, a pénz nálunk van.", cancelled]
+    : inShop
+      ? [
+          "A sikertelen lezáráskor a pont és az ajándékkártya visszajárt, de a kártyán rögzített összeget a rendszer nem térítette vissza (a feladott csomag miatt a rendelés nem mondható le).",
+        ]
+      : [cancelled, "A kártyán rögzített összeg nem ment vissza a vevőnek."];
+  // a refund the bank sent back is not tried again from the shop's admin, canceled or not
+  const todo =
+    inShop && !refund.refundReturned
+      ? [
+          "Térítsd vissza a kártyás összeget a webshop adminjában: onnan megy a Stripe-ba, és a jelzés is onnan tűnik el.",
+          mixed
+            ? "Ez a rendelés egy közös fizetés egyik fele, ezért a Stripe irányítópultján ne téríts vissza: onnan a webshop nem tudja, melyik rendelésé a pénz. Ha az adminból nem megy, utald vissza, és rögzítsd a „Visszatérítve” gombbal."
+            : "Ha a Stripe irányítópultján térítetted vissza, azt a webshop nem látja: rögzítsd a „Visszatérítve” gombbal.",
+        ]
+      : [
+          mixed
+            ? "Térítsd vissza átutalással (két rendelés közös fizetése: a Stripe-ban indított visszatérítésből a webshop nem tudja, melyik rendelésé a pénz), utána rögzítsd a „Visszatérítve” gombbal."
+            : "Térítsd vissza a Stripe irányítópultján vagy átutalással, utána rögzítsd a „Visszatérítve” gombbal.",
+        ];
+  return [
+    ...happened,
+    refund.notedBefore
+      ? "Ezt korábban már jeleztük: előbb nézd meg, nem ment-e vissza azóta átutalással. Ha visszament, elég rögzítened a „Visszatérítve” gombbal."
+      : null,
+    ...todo,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/**
  * A KÉZI KÁRTYA-VISSZATÉRÍTÉS JELZÉSE ÉS RENDEZÉSE (kártyák 527ba41e, abf3f8f4). A jelzés eltűnik, ha a visszatérítés a webshopon át
  * megtörtént; a Stripe irányítópultján indítottat a webshop nem látja, ezért a „Visszatérítve” gombbal rögzíti valaki, hogy elvégezte
  * (a webshop a nevét és az időt a rendelés nyomára írja). Rendezve: ki és mikor áll a jelzés helyén, a nyom megmarad.
@@ -2390,10 +2436,12 @@ function TransferRefundNotice({
 function ManualRefundNotice({
   refund,
   money,
+  mixed,
   canManage,
   onSettle,
 }: {
   refund: NonNullable<WebshopOrderDetail["manualRefund"]>;
+  mixed: boolean;
   money: (value: number) => string;
   canManage: boolean;
   onSettle: (note: string) => Promise<void>;
@@ -2402,6 +2450,7 @@ function ManualRefundNotice({
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const inShop = refund.shopCancelled === false;
   if (refund.settled) {
     return (
       <p
@@ -2411,8 +2460,8 @@ function ManualRefundNotice({
         Kézi visszatérítés rendezve ({money(refund.amount)}):{" "}
         {refund.settled.by || "ismeretlen"},{" "}
         {LONG_DATE.format(new Date(refund.settled.at))}
-        {refund.settled.note ? ` (${refund.settled.note})` : ""}. A sikertelen
-        lezárás nyoma megmarad.
+        {refund.settled.note ? ` (${refund.settled.note})` : ""}.{" "}
+        {inShop ? "A sikertelen lezárás nyoma megmarad." : "A nyoma megmarad."}
       </p>
     );
   }
@@ -2440,13 +2489,8 @@ function ManualRefundNotice({
         data-testid="manual-refund-notice"
         className="rounded-lg bg-pilot-red-50 p-3 text-sm text-pilot-red-700"
       >
-        Kézi visszatérítés kell: {money(refund.amount)}. A sikertelen lezáráskor
-        a pont és az ajándékkártya visszajárt, de a kártyán rögzített összeget a
-        rendszer nem térítette vissza (a feladott csomag miatt a rendelés nem
-        mondható le). Térítsd vissza a kártyás összeget a webshop adminjában:
-        onnan megy a Stripe-ba, és a jelzés is onnan tűnik el. Ha a Stripe
-        irányítópultján térítetted vissza, azt a webshop nem látja: rögzítsd a
-        „Visszatérítve” gombbal.
+        Kézi visszatérítés kell: {money(refund.amount)}.{" "}
+        {manualRefundAdvice(refund, mixed)}
       </p>
       {canManage && !open ? (
         <PilotButton
@@ -2460,8 +2504,9 @@ function ManualRefundNotice({
       {canManage && open ? (
         <div className="space-y-2 rounded-lg border border-pilot-grey-200 p-3">
           <p className="text-sm text-pilot-grey-700">
-            Biztosan elvégezted a kártyás visszatérítést? A rögzítés a jelzést
-            lezárja, és a nevedet meg az időt a rendelés nyomára írja.
+            Biztosan elvégezted a {inShop ? "kártyás " : ""}visszatérítést? A
+            rögzítés a jelzést lezárja, és a nevedet meg az időt a rendelés
+            nyomára írja.
           </p>
           <label className="block text-sm">
             Megjegyzés (nem kötelező)
@@ -3890,6 +3935,7 @@ function OrderBody({
                 {order.manualRefund ? (
                   <ManualRefundNotice
                     refund={order.manualRefund}
+                    mixed={Boolean(order.relatedOrder)}
                     money={money}
                     canManage={canManage}
                     onSettle={onSettleManualRefund}
