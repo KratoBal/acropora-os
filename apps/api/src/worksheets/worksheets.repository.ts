@@ -1,4 +1,5 @@
 import { assignedUnitIdsFor } from "../service-jobs/assigned-units.query.js";
+import { serviceJobVisibilityWhere } from "../service-jobs/service-job-visibility.js";
 import { advanceAssetMaintenance } from "../service-assets/asset-maintenance-advance.js";
 import {
   worksheetUnitAllowed,
@@ -734,6 +735,38 @@ export class WorksheetsRepository extends Repository {
    * Ezert nem szur allapotra, korra es atadottsagra. A LEZART lap is
    * csatolhato: a lezaras a dokumentumrol szol, a csatolas a besorolasrol.
    */
+  /**
+   * The ticket of a sheet is named to a partner account only if that account can
+   * open the ticket itself (card 0f13b8b4); the sheet stays as it is.
+   */
+  async ticketsSeenBy<T extends { serviceJob?: { id: string } | null }>(
+    items: T[],
+    scope: PartnerScope,
+  ): Promise<T[]> {
+    const ids = items.flatMap((item) => item.serviceJob?.id ?? []);
+    if (scope.kind === "internal" || ids.length === 0) return items;
+    const userId = scope.kind === "customer" ? (scope.userId ?? "") : "";
+    const seen = await this.database.serviceJob.findMany({
+      where: {
+        AND: [
+          { id: { in: ids } },
+          serviceJobVisibilityWhere({
+            scope,
+            userId,
+            unitIds: userId ? await this.assignedUnitIds(userId) : [],
+          }),
+        ],
+      },
+      select: { id: true },
+    });
+    const open = new Set(seen.map((job) => job.id));
+    return items.map((item) =>
+      item.serviceJob && !open.has(item.serviceJob.id)
+        ? { ...item, serviceJob: null }
+        : item,
+    );
+  }
+
   async attachableWorksheets(customerId: string, scope: PartnerScope) {
     // the units of the caller, as on the list and the detail; without a user nothing is assigned
     const unitIds =
@@ -1045,7 +1078,10 @@ export class WorksheetsRepository extends Repository {
     );
 
     return {
-      items: rows.map((row) => toWorksheetListItem(row, departmentPaths)),
+      items: await this.ticketsSeenBy(
+        rows.map((row) => toWorksheetListItem(row, departmentPaths)),
+        scope,
+      ),
       pagination: {
         page: query.page,
         pageSize: query.pageSize,

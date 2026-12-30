@@ -681,7 +681,10 @@ export class WorksheetsService {
   }
 
   async detail(id: string, scope: PartnerScope): Promise<WorksheetDetail> {
-    return toWorksheetDetail(await this.requireWorksheet(id, scope));
+    const detail = toWorksheetDetail(await this.requireWorksheet(id, scope));
+    if (scope.kind === "internal") return detail;
+    const [seen] = await this.repository.ticketsSeenBy([detail], scope);
+    return seen!;
   }
 
   async departments(

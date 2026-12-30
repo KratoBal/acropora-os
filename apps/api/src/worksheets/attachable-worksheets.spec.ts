@@ -125,3 +125,56 @@ describe("a választó lista a hívó szerint", () => {
     assert.deepEqual(asked, []);
   });
 });
+
+describe("a lap jegy-hivatkozása a hívó szerint", () => {
+  const sheets = () => [
+    { id: "w-1", serviceJob: { id: "j-seen" } },
+    { id: "w-2", serviceJob: { id: "j-other" } },
+    { id: "w-3", serviceJob: null },
+  ];
+  const read = async (scope: {
+    kind: string;
+    customerId?: string;
+    userId?: string;
+  }) => {
+    const where: unknown[] = [];
+    const repository = new WorksheetsRepository();
+    Object.assign(repository, {
+      database: {
+        serviceJob: {
+          findMany: async (q: { where: unknown }) => (
+            where.push(q.where),
+            [{ id: "j-seen" }]
+          ),
+        },
+      },
+      assignedUnitIds: async () => ["e-1"],
+    });
+    const items = await repository.ticketsSeenBy(sheets(), scope as never);
+    return { items, where: JSON.stringify(where) };
+  };
+
+  it("a partner a lapot látja, a nem látható jegy nélkül", async () => {
+    const { items, where } = await read({
+      kind: "customer",
+      customerId: "cust-1",
+      userId: "user-1",
+    });
+    assert.deepEqual(
+      items.map((item) => [item.id, item.serviceJob?.id ?? null]),
+      [
+        ["w-1", "j-seen"],
+        ["w-2", null],
+        ["w-3", null],
+      ],
+    );
+    assert.match(where, /"e-1"/);
+    assert.match(where, /"cust-1"/);
+  });
+
+  it("belső hívónál minden hivatkozás marad, lekérdezés nélkül", async () => {
+    const { items, where } = await read({ kind: "internal" });
+    assert.deepEqual(items, sheets());
+    assert.equal(where, "[]");
+  });
+});
