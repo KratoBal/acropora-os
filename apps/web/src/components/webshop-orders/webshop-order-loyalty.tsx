@@ -1,6 +1,7 @@
 "use client";
 import {
   isLoyaltyPoints,
+  WEBSHOP_LOYALTY_DAILY_CREDIT_LIMIT,
   WEBSHOP_LOYALTY_REASON_MAX,
   type WebshopLoyaltyAdjustmentInput,
   type WebshopLoyaltyAdjustmentResult,
@@ -125,7 +126,9 @@ function AdjustDialog({
       <p className="text-xs text-pilot-grey-500">
         A mozgás azonnal módosítja a vevő egyenlegét. A bejegyzés nem törölhető,
         egy tévedést ellenkező előjelű mozgás javít. Az indokot a vevő nem
-        látja.
+        látja. Beállítás-kezelői jog nélkül egy vevőnek naponta legfeljebb{" "}
+        {WEBSHOP_LOYALTY_DAILY_CREDIT_LIMIT.toLocaleString("hu-HU")} pont írható
+        jóvá.
       </p>
     </Shell>
   );

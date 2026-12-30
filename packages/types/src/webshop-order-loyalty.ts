@@ -10,6 +10,11 @@
  */
 export const WEBSHOP_LOYALTY_REASON_MAX = 500;
 export const WEBSHOP_LOYALTY_POINTS_MAX = 10_000_000;
+/**
+ * What one colleague may credit one customer in a day (Budapest) without the settings permission, net of their own
+ * debits. The one place the number is set.
+ */
+export const WEBSHOP_LOYALTY_DAILY_CREDIT_LIMIT = 5000;
 
 export interface WebshopLoyaltyEntry {
   id: string;

@@ -82,6 +82,8 @@ function setup(
     recordOrderEdit: async (input: unknown) => {
       audited.push(input);
     },
+    withLoyaltyBookingLock: async (_key: string, run: () => unknown) => run(),
+    loyaltyPointsBooked: async () => 0,
   } as unknown as WebshopOrdersRepository;
   return {
     service: new WebshopOrderLoyaltyService(orders, repository),
@@ -155,6 +157,7 @@ describe("a manual credit or debit", () => {
           points: 200,
           reason: "Késedelem miatti jóváírás",
           entryId: "loyent_2",
+          requestId: "r1",
         },
       },
     ]);

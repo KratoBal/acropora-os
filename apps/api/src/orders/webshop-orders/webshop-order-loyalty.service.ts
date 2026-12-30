@@ -1,10 +1,14 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
 } from "@nestjs/common";
 import {
+  hasPermission,
   isLoyaltyPoints,
+  PERMISSIONS,
+  WEBSHOP_LOYALTY_DAILY_CREDIT_LIMIT,
   WEBSHOP_LOYALTY_REASON_MAX,
   type AuthenticatedUser,
   type WebshopLoyaltyAdjustmentInput,
@@ -12,7 +16,11 @@ import {
   type WebshopOrderLoyalty,
 } from "@acropora/types";
 
-import type { MedusaLoyalty } from "../../integrations/medusa/medusa-admin.client.js";
+import { startOfBudapestDay } from "../../dashboard/budapest-day.js";
+import {
+  MedusaAdminHttpError,
+  type MedusaLoyalty,
+} from "../../integrations/medusa/medusa-admin.client.js";
 import { refusalOf } from "./webshop-order-edits.service.js";
 import { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 import { WebshopOrdersService } from "./webshop-orders.service.js";
@@ -71,6 +79,25 @@ export class WebshopOrderLoyaltyService {
     }
   }
 
+  /** Neither one credit nor the day's net for this customer may pass the limit. */
+  private async requireWithinDailyLimit(
+    user: AuthenticatedUser,
+    input: { points: number; requestId: string },
+    customerId: string,
+  ): Promise<void> {
+    const booked = await this.repository.loyaltyPointsBooked({
+      userId: user.id,
+      customerId,
+      since: startOfBudapestDay(new Date()),
+      exceptRequestId: input.requestId,
+    });
+    const limit = WEBSHOP_LOYALTY_DAILY_CREDIT_LIMIT;
+    if (input.points > limit || booked + input.points > limit)
+      throw new ForbiddenException(
+        `Egy vevőnek naponta legfeljebb ${limit.toLocaleString("hu-HU")} pontot írhatsz jóvá (ma eddig: ${booked.toLocaleString("hu-HU")}). Efölött beállítás-kezelői jog kell.`,
+      );
+  }
+
   /**
    * One manual credit or debit. THE REQUEST ID IS THE SHOP'S IDEMPOTENCY KEY: the form makes one per opening of its
    * dialog, so a double click or a retry after a timeout stores one row (`created: false` on the second). The shop
@@ -96,31 +123,49 @@ export class WebshopOrderLoyaltyService {
         "Vendég rendeléshez nincs hűségpont-főkönyv: a pont a regisztrált vevőé.",
       );
     const client = await this.orders.adminClient();
-    let outcome: Awaited<ReturnType<typeof client.adjustCustomerLoyalty>>;
-    try {
-      outcome = await client.adjustCustomerLoyalty({
-        customer_id: customerId,
-        points: input.points,
-        reason,
-        reference: `os:${input.requestId}`,
-      });
-    } catch (error) {
-      throw refusalOf(error, "A hűségpont nem változott");
-    }
-    // a retry stores nothing and must not write a second audit row either
-    if (outcome.created)
-      await this.repository.recordOrderEdit({
-        userId: user.id,
-        orderId: id,
-        action: "loyalty-adjusted",
-        before: {
-          customerId,
-          balance: outcome.adjustment.balance - input.points,
-          points: input.points,
-          reason,
-          entryId: outcome.adjustment.entry.id,
-        },
-      });
+    const booking = { customerId, points: input.points, reason };
+    const limited =
+      input.points > 0 && !hasPermission(user, PERMISSIONS.SETTINGS_MANAGE);
+    const outcome = await this.repository.withLoyaltyBookingLock(
+      `loyalty-booking:${user.id}:${customerId}`,
+      async () => {
+        if (limited)
+          await this.requireWithinDailyLimit(user, input, customerId);
+        let booked: Awaited<ReturnType<typeof client.adjustCustomerLoyalty>>;
+        try {
+          booked = await client.adjustCustomerLoyalty({
+            customer_id: customerId,
+            points: input.points,
+            reason,
+            reference: `os:${input.requestId}`,
+          });
+        } catch (error) {
+          // a timeout or a server fault may have stored the row: it counts for the day until known otherwise
+          if (!(error instanceof MedusaAdminHttpError) || error.status >= 500)
+            await this.repository.recordOrderEdit({
+              userId: user.id,
+              orderId: id,
+              action: "loyalty-adjust-unconfirmed",
+              before: { ...booking, requestId: input.requestId },
+            });
+          throw refusalOf(error, "A hűségpont nem változott");
+        }
+        // a retry stores nothing and must not write a second audit row either
+        if (booked.created)
+          await this.repository.recordOrderEdit({
+            userId: user.id,
+            orderId: id,
+            action: "loyalty-adjusted",
+            before: {
+              ...booking,
+              balance: booked.adjustment.balance - input.points,
+              entryId: booked.adjustment.entry.id,
+              requestId: input.requestId,
+            },
+          });
+        return booked;
+      },
+    );
     return {
       balance: outcome.adjustment.balance,
       created: outcome.created,

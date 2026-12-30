@@ -3032,6 +3032,7 @@ export type {
   WebshopCustomerHit,
 } from "./webshop-customer-discounts.js";
 export {
+  WEBSHOP_LOYALTY_DAILY_CREDIT_LIMIT,
   WEBSHOP_LOYALTY_POINTS_MAX,
   WEBSHOP_LOYALTY_REASON_MAX,
   isLoyaltyPoints,

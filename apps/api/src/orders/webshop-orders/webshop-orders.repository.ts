@@ -1676,6 +1676,7 @@ export class WebshopOrdersRepository {
       | "pickup-point-changed"
       | "notes-edited"
       | "loyalty-adjusted"
+      | "loyalty-adjust-unconfirmed"
       | "manual-refund-settled"
       | "transfer-refund-sent"
       | "split"
@@ -1696,6 +1697,59 @@ export class WebshopOrdersRepository {
         } as Prisma.InputJsonValue,
       },
     });
+  }
+
+  /** One manual point booking at a time per key: the day's sum is read and the new row written without another between. */
+  withLoyaltyBookingLock<T>(key: string, run: () => Promise<T>): Promise<T> {
+    return prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+        return run();
+      },
+      { maxWait: 10_000, timeout: 30_000 },
+    );
+  }
+
+  /**
+   * The net points one colleague has booked for one customer since `since`, from the audit rows: one amount per request
+   * id (the confirmed row wins over the unconfirmed one), the named request left out so that its retry is not counted.
+   */
+  async loyaltyPointsBooked(input: {
+    userId: string;
+    customerId: string;
+    since: Date;
+    exceptRequestId: string;
+  }): Promise<number> {
+    const rows = await prisma.auditLog.findMany({
+      where: {
+        userId: input.userId,
+        entityType: "WebshopOrder",
+        action: {
+          in: [
+            "webshop-order.loyalty-adjusted",
+            "webshop-order.loyalty-adjust-unconfirmed",
+          ],
+        },
+        createdAt: { gte: input.since },
+      },
+      select: { id: true, action: true, metadata: true },
+    });
+    const confirmed = (action: string) => action.endsWith("-adjusted");
+    rows.sort(
+      (a, b) => Number(confirmed(a.action)) - Number(confirmed(b.action)),
+    );
+    const byRequest = new Map<string, number>();
+    for (const row of rows) {
+      const before = (row.metadata as { before?: Record<string, unknown> })
+        ?.before;
+      if (before?.customerId !== input.customerId) continue;
+      if (before.requestId === input.exceptRequestId) continue;
+      byRequest.set(
+        typeof before.requestId === "string" ? before.requestId : row.id,
+        Number(before.points) || 0,
+      );
+    }
+    return [...byRequest.values()].reduce((sum, points) => sum + points, 0);
   }
 
   /** Van-e mar az OS-ben ilyen rendeles-szerkesztesi naplosor (a keso potlas ebbol dont). */
