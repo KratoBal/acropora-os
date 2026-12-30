@@ -85,13 +85,17 @@ describe("Cápasuli Gmail read-only access", () => {
   });
   it("types an attachment by its bytes, not by the declared type", async () => {
     const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]);
-    const webp = Buffer.from("RIFF0000WEBPVP8 ", "latin1");
+    const ftyp = (brand: string) =>
+      Buffer.from(`\0\0\0\x18ftyp${brand}`, "latin1");
+    // only the names this client takes: pictures and videos
     const files: Array<[string, string, Buffer]> = [
       ["a.jpg", "text/html", jpeg],
-      ["b.webp", "image/webp", webp],
-      ["c.html", "text/html", Buffer.from("<p>x</p>")],
-      ["d.svg", "image/svg+xml", Buffer.from("<svg/>")],
-      ["e.pdf", "application/x-other", Buffer.from("%PDF-1.4")],
+      ["b.webp", "image/jpeg", Buffer.from("RIFF0000WEBPVP8 ", "latin1")],
+      ["c.gif", "application/x-other", Buffer.from("GIF89a...")],
+      ["d.png", "image/png", Buffer.from("<p>x</p>")],
+      ["e.jpg", "image/svg+xml", Buffer.from("<svg/>")],
+      ["f.mp4", "application/octet-stream", ftyp("isom")],
+      ["g.mov", "video/mp4", ftyp("qt  ")],
     ];
     const client = new CapasuliGmailClient(async (input) => {
       const url = new URL(String(input));
@@ -116,9 +120,11 @@ describe("Cápasuli Gmail read-only access", () => {
       [
         ["a.jpg", "image/jpeg"],
         ["b.webp", "image/webp"],
-        ["c.html", "application/octet-stream"],
-        ["d.svg", "application/octet-stream"],
-        ["e.pdf", "application/pdf"],
+        ["c.gif", "image/gif"],
+        ["d.png", "application/octet-stream"],
+        ["e.jpg", "application/octet-stream"],
+        ["f.mp4", "video/mp4"],
+        ["g.mov", "video/quicktime"],
       ],
     );
   });

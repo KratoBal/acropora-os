@@ -200,8 +200,8 @@ export function kindForStoredMimetype(
 
 /**
  * THE TYPE A RECEIVED FILE IS STORED AND SERVED AS comes from its bytes, never
- * from the sender's header: a mail may declare anything. Recognised documents and
- * raster pictures keep their type, everything else is a plain download. GIF and
+ * from the sender's header: a mail may declare anything. Recognised documents,
+ * raster pictures and videos keep their type, everything else is a plain download. GIF and
  * WebP are not uploadable here, but a mail carries them and a ticket takes them
  * as photos.
  */
@@ -216,5 +216,8 @@ export function contentTypeFromBytes(bytes: Uint8Array): string {
     return "image/gif";
   if (text.startsWith("RIFF") && text.slice(8, 12) === "WEBP")
     return "image/webp";
+  // the two video containers a phone sends: the brand after `ftyp` tells them apart
+  if (text.slice(4, 8) === "ftyp")
+    return text.slice(8, 12) === "qt  " ? "video/quicktime" : "video/mp4";
   return "application/octet-stream";
 }
