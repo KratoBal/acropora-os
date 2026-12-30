@@ -11,10 +11,12 @@ import {
 
 /*
   WHERE A PRODUCT'S IMAGE IS READ FROM. RED when: an address outside the listed hosts is asked; a redirect is followed; a listed name that leads
-  to an address that is not public is connected to; an answer is read past the size limit or without a time limit; a failure throws.
+  to an address that is not public is connected to; an answer is read past the size limit or without a time limit; an answer that is no image
+  counts as one; a failure throws.
 */
 const HOST = "https://shop.acropora.hu";
 const URL_1 = `${HOST}/img/47679/AI-PUCKPHD/AI-PUCKPHD.jpg`;
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 const reasonOf = (answer: Awaited<ReturnType<typeof readProductImage>>) =>
   answer.ok ? "" : answer.reason;
 
@@ -23,11 +25,11 @@ describe("a product image's source", () => {
     const asked: Parameters<Parameters<typeof readProductImage>[1] & {}>[] = [];
     const answer = await readProductImage(URL_1, (...call) => {
       asked.push(call);
-      return Promise.resolve(new Response("kép"));
+      return Promise.resolve(new Response(JPEG));
     });
     assert.deepEqual(answer, {
       ok: true,
-      bytes: new TextEncoder().encode("kép"),
+      bytes: JPEG,
     });
     assert.equal(asked.length, 1);
     const [url, init] = asked[0]!;
@@ -56,7 +58,7 @@ describe("a product image's source", () => {
     }
   });
 
-  it("a redirect, an error status, an empty and a too large answer are reasons", async () => {
+  it("a redirect, an error status, an empty, a too large and a non-image answer are reasons", async () => {
     const answering = (response: Response) =>
       readProductImage(URL_1, () => Promise.resolve(response)).then(reasonOf);
     assert.equal(
@@ -70,6 +72,13 @@ describe("a product image's source", () => {
       "HTTP 404",
     );
     assert.match(await answering(new Response("")), /üres/);
+    for (const page of ["<!doctype html><title>Acropora</title>", "{}"])
+      assert.match(
+        await answering(
+          new Response(page, { headers: { "content-type": "image/jpeg" } }),
+        ),
+        /nem kép/,
+      );
     let given = 0;
     const endless = new ReadableStream<Uint8Array>({
       pull(controller) {

@@ -4,6 +4,7 @@ import {
   readCapped,
   type PdfFetch,
 } from "../../knowledge-base/extraction/pdf-full-text.js";
+import { detectImageContentType } from "./image-content-type.js";
 
 /**
  * WHERE A PRODUCT'S IMAGE MAY BE READ FROM. The address comes with the product data (the UNAS sync, the XLSX import), so the server asks only the
@@ -55,6 +56,9 @@ export async function readProductImage(
     */
     if (bytes.byteLength === 0)
       return { ok: false, reason: "a válasz üres volt (0 bájt)" };
+    // what is kept is never read again ("already there"): a page answered in the image's place would stand here for good
+    if (!detectImageContentType(bytes))
+      return { ok: false, reason: "a válasz nem kép" };
     return { ok: true, bytes };
   } catch (error) {
     return { ok: false, reason: `a lehívás elhasalt: ${String(error)}` };

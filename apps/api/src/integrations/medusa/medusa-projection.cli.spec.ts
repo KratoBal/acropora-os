@@ -1473,7 +1473,7 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
         return valasz({ shipping_attribute: SZALLITAS_ALAP });
       /** A KEP lehivasa: nyers bajtok, nem JSON. */
       if (cim.startsWith("https://shop.acropora.hu/"))
-        return new Response(Buffer.from(new Uint8Array([1, 2, 3])));
+        return new Response(new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]));
       return valasz({}, kepBajtok ?? new Uint8Array([1, 2, 3]));
     }) as unknown as typeof fetch;
   }

@@ -15,6 +15,9 @@ const KEP: CopyableImage = {
   url: "https://shop.acropora.hu/img/47679/AI-PUCKPHD/AI-PUCKPHD.jpg",
 };
 
+/** Megengedett legkisebb kép: a JPEG fejléce, utána bármi. */
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]);
+
 function deps(valasz: { status?: number; bytes?: Uint8Array; dob?: boolean }) {
   const store = new InMemoryDocumentStore();
   const rogzitett: { imageId: string; storageKey: string }[] = [];
@@ -24,7 +27,7 @@ function deps(valasz: { status?: number; bytes?: Uint8Array; dob?: boolean }) {
     lehivott.push(url);
     if (valasz.dob) return Promise.reject(new Error("halozat"));
     return Promise.resolve(
-      new Response(Buffer.from(valasz.bytes ?? new Uint8Array([1, 2, 3])), {
+      new Response(Buffer.from(valasz.bytes ?? JPEG), {
         status: valasz.status ?? 200,
       }),
     );
@@ -60,7 +63,7 @@ describe("a termékkép másolása a saját tárolónkba", () => {
       ownerId: "prod_1",
       documentId: productImageDocumentId(KEP.url),
     });
-    assert.deepEqual(tarolt, new Uint8Array([1, 2, 3]));
+    assert.deepEqual(tarolt, JPEG);
   });
 
   /**
@@ -155,7 +158,7 @@ describe("a termékkép másolása a saját tárolónkba", () => {
   it("ha a TÁROLÁS hasal el, a mezőt NEM írja vissza", async () => {
     const rogzitett: string[] = [];
     const d: ImageCopyDeps = {
-      fetchImage: () => Promise.resolve(new Response("x")),
+      fetchImage: () => Promise.resolve(new Response(JPEG)),
       store: {
         // eslint-disable-next-line @typescript-eslint/require-await
         get: async () => null,
@@ -195,7 +198,7 @@ describe("a termékkép másolása a saját tárolónkba", () => {
         hivas += 1;
         // A MASODIK hivas bukik el, a harmadik nem.
         return Promise.resolve(
-          new Response("x", { status: hivas === 2 ? 500 : 200 }),
+          new Response(JPEG, { status: hivas === 2 ? 500 : 200 }),
         );
       },
       store,
