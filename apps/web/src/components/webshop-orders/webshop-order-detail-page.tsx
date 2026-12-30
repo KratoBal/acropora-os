@@ -866,6 +866,7 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
   const loyaltyApi: LoyaltyCardApi = {
     load: () => webshopOrdersApi.loyalty(token, id),
     adjust: (input) => webshopOrdersApi.adjustLoyalty(token, id, input),
+    takeBack: (points) => webshopOrdersApi.takeBackLoyalty(token, id, points),
   };
   const searchPoints = (query: string) =>
     webshopOrdersApi.pickupPoints(token, id, query);

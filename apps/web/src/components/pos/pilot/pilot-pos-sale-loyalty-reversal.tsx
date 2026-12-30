@@ -111,12 +111,23 @@ export function PilotPosSaleLoyaltyReversal({
   );
   const anyLeft = summary.lines.some((line) => left(line) > 0);
 
-  const submit = async () => {
+  // what came back at the till and whose points are still with the customer
+  const returned = summary.lines
+    .map((line) => ({
+      lineId: line.lineId,
+      quantity: Math.min(
+        left(line),
+        Number(line.returnedQuantity) - Number(line.reversedQuantity),
+      ),
+    }))
+    .filter((line) => line.quantity > 0);
+
+  const submit = async (lines = requested) => {
     setBusy(true);
     setError(null);
     const input = unanswered ?? {
       key: newPosRequestKey("storno"),
-      lines: requested,
+      lines,
     };
     try {
       await posApi.reverseSaleLoyalty(token, sale.id, input);
@@ -160,6 +171,29 @@ export function PilotPosSaleLoyaltyReversal({
             title="Próbafuttatás"
             description="A jóváírás sem íródott be a UNAS-ba: a visszavonás csak megmutatja, mit írna."
           />
+        ) : null}
+
+        {returned.length > 0 && !unanswered ? (
+          <div
+            role="status"
+            aria-label="Visszáru pontja"
+            className="flex flex-col items-start gap-2 rounded-[10px] bg-pilot-grey-100 p-3 text-pilot-grey-900"
+          >
+            <p>
+              Visszáru volt ennél az eladásnál, és a visszahozott tételek pontja
+              még a vevőnél van.
+            </p>
+            {canManage ? (
+              <PilotButton
+                variant="secondary"
+                size="regular"
+                disabled={busy}
+                onClick={() => void submit(returned)}
+              >
+                A visszahozott tételek pontjának levonása
+              </PilotButton>
+            ) : null}
+          </div>
         ) : null}
 
         {canManage && anyLeft ? (

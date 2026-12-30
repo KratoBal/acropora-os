@@ -44,6 +44,7 @@ const ready = (over: Partial<LoyaltyCardApi> = {}): LoyaltyCardApi => ({
     .fn()
     .mockResolvedValue({ available: true, balance: 1250, entries: [ENTRY] }),
   adjust: vi.fn(),
+  takeBack: vi.fn(),
   ...over,
 });
 
@@ -254,5 +255,67 @@ describe("the dialog", () => {
       points: 200,
       reason: "Második jóírás",
     });
+  });
+});
+
+describe("the take-back signal", () => {
+  const takeBack = {
+    earned: 100,
+    taken: 0,
+    due: 25,
+    cancelled: false,
+    refunded: 2500,
+    withdrawal: false,
+  };
+  const signalled = (over: Partial<LoyaltyCardApi> = {}) =>
+    ready({
+      load: vi.fn().mockResolvedValue({
+        available: true,
+        balance: 500,
+        entries: [ENTRY],
+        takeBack,
+      }),
+      ...over,
+    });
+
+  it("says why, takes the shown points with one click, and goes away", async () => {
+    const api = signalled({
+      takeBack: vi.fn().mockResolvedValue({
+        balance: 475,
+        created: true,
+        loyalty: { available: true, balance: 475, entries: [ENTRY] },
+      }),
+    });
+    show(api);
+    const notice = await screen.findByRole("status", {
+      name: "Visszavonandó pont",
+    });
+    expect(notice.textContent).toContain("100 pontot hozott");
+    expect(notice.textContent).toContain("visszament a kártyára");
+    fireEvent.click(screen.getByRole("button", { name: "25 pont levonása" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("status", { name: "Visszavonandó pont" }),
+      ).toBeNull(),
+    );
+    expect(api.takeBack).toHaveBeenCalledWith(25);
+  });
+
+  it("shows without a button to whom may not manage orders, and shows a refusal", async () => {
+    show(signalled(), false);
+    await screen.findByRole("status", { name: "Visszavonandó pont" });
+    expect(
+      screen.queryByRole("button", { name: "25 pont levonása" }),
+    ).toBeNull();
+    cleanup();
+    show(
+      signalled({
+        takeBack: vi.fn().mockRejectedValue(new Error("Közben megváltozott.")),
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "25 pont levonása" }),
+    );
+    expect(await screen.findByText("Közben megváltozott.")).toBeTruthy();
   });
 });

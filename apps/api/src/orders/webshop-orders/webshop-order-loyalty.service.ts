@@ -14,11 +14,14 @@ import {
 
 import type { MedusaLoyalty } from "../../integrations/medusa/medusa-admin.client.js";
 import { refusalOf } from "./webshop-order-edits.service.js";
+import { takeBackOf, takeBackPrefix } from "./webshop-order-loyalty.rules.js";
 import { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 import { WebshopOrdersService } from "./webshop-orders.service.js";
 
 /** How many of the newest ledger rows the order page lists. */
 export const LOYALTY_ROWS_ON_PAGE = 20;
+/** How far back the order's own row is looked for: the most the shop gives in one read. */
+export const LOYALTY_ROWS_SEARCHED = 100;
 
 /** The shop's ledger as the order page reads it: signed whole points, newest first, camel-cased. */
 export function loyaltyViewOf(ledger: MedusaLoyalty): WebshopOrderLoyalty {
@@ -59,16 +62,90 @@ export class WebshopOrderLoyaltyService {
   }
 
   async read(id: string): Promise<WebshopOrderLoyalty> {
-    const customerId = await this.customerOf(id);
-    if (!customerId) return { available: false };
+    const { order } = await this.orders.source(id);
+    if (!order.customer_id) return { available: false };
     const client = await this.orders.adminClient();
+    let ledger: MedusaLoyalty;
     try {
-      return loyaltyViewOf(
-        await client.customerLoyalty(customerId, LOYALTY_ROWS_ON_PAGE),
+      ledger = await client.customerLoyalty(
+        order.customer_id,
+        LOYALTY_ROWS_SEARCHED,
       );
     } catch (error) {
       throw refusalOf(error, "A hűségpont-egyenleg nem olvasható");
     }
+    const view = loyaltyViewOf({
+      ...ledger,
+      entries: ledger.entries.slice(0, LOYALTY_ROWS_ON_PAGE),
+    });
+    const collections = order.payment_collections ?? [];
+    const sum = (key: "captured_amount" | "refunded_amount") =>
+      collections.reduce((total, row) => total + Number(row[key] ?? 0), 0);
+    const facts = {
+      orderId: id,
+      entries: ledger.entries,
+      balance: ledger.balance,
+      cancelled: order.status === "canceled",
+      captured: sum("captured_amount"),
+      refunded: sum("refunded_amount"),
+    };
+    // the task lookup only where the order earned something at all
+    const takeBack = takeBackOf({ ...facts, withdrawal: true })
+      ? takeBackOf({
+          ...facts,
+          withdrawal: await this.repository.hasWithdrawalDeclaration(id),
+        })
+      : null;
+    return takeBack && view.available ? { ...view, takeBack } : view;
+  }
+
+  /**
+   * Takes back what the signal shows. THE AMOUNT IS COMPUTED HERE, the page only repeats it: a figure that moved in the
+   * meantime is refused. The shop's key names how much is taken in all afterwards, so a double click stores one row.
+   */
+  async takeBack(
+    id: string,
+    points: number,
+    user: AuthenticatedUser,
+  ): Promise<WebshopLoyaltyAdjustmentResult> {
+    const view = await this.read(id);
+    const due = view.available ? view.takeBack : undefined;
+    if (!due || due.due !== points)
+      throw new ConflictException(
+        "A levonandó pont közben megváltozott. Frissítsd a lapot.",
+      );
+    const customerId = (await this.customerOf(id))!;
+    const client = await this.orders.adminClient();
+    const reason = `A rendelés (${id}) visszatérítése vagy lemondása miatt levont gyűjtött pont`;
+    let outcome: Awaited<ReturnType<typeof client.adjustCustomerLoyalty>>;
+    try {
+      outcome = await client.adjustCustomerLoyalty({
+        customer_id: customerId,
+        points: -points,
+        reason,
+        reference: `${takeBackPrefix(id)}${due.taken + points}`,
+      });
+    } catch (error) {
+      throw refusalOf(error, "A hűségpont nem változott");
+    }
+    if (outcome.created)
+      await this.repository.recordOrderEdit({
+        userId: user.id,
+        orderId: id,
+        action: "loyalty-taken-back",
+        before: {
+          customerId,
+          balance: outcome.adjustment.balance + points,
+          points: -points,
+          earned: due.earned,
+          entryId: outcome.adjustment.entry.id,
+        },
+      });
+    return {
+      balance: outcome.adjustment.balance,
+      created: outcome.created,
+      loyalty: await this.read(id),
+    };
   }
 
   /**

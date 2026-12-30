@@ -2,6 +2,7 @@
 import {
   isLoyaltyPoints,
   WEBSHOP_LOYALTY_REASON_MAX,
+  type WebshopLoyaltyTakeBack,
   type WebshopLoyaltyAdjustmentInput,
   type WebshopLoyaltyAdjustmentResult,
   type WebshopLoyaltyEntry,
@@ -21,6 +22,7 @@ import { Shell, useSave } from "./webshop-order-edits";
  */
 export type LoyaltyCardApi = {
   load: () => Promise<WebshopOrderLoyalty>;
+  takeBack: (points: number) => Promise<WebshopLoyaltyAdjustmentResult>;
   adjust: (
     input: WebshopLoyaltyAdjustmentInput & { requestId: string },
   ) => Promise<WebshopLoyaltyAdjustmentResult>;
@@ -131,6 +133,78 @@ function AdjustDialog({
   );
 }
 
+/** The signal that the order's earned points are still with the customer, with the one button that takes them. */
+function TakeBackNotice({
+  takeBack,
+  canManage,
+  onTake,
+}: {
+  takeBack: WebshopLoyaltyTakeBack;
+  canManage: boolean;
+  onTake: (points: number) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const number = (value: number) => value.toLocaleString("hu-HU");
+  const causes = [
+    takeBack.cancelled ? "a rendelést lemondták" : null,
+    takeBack.refunded > 0
+      ? `${number(takeBack.refunded)} Ft visszament a kártyára`
+      : null,
+    takeBack.withdrawal ? "elállási nyilatkozat érkezett" : null,
+  ].filter(Boolean);
+  return (
+    <div
+      role="status"
+      aria-label="Visszavonandó pont"
+      className="space-y-2 rounded-[10px] bg-pilot-grey-100 p-3 text-xs text-pilot-grey-900"
+    >
+      <p>
+        A rendelés {number(takeBack.earned)} pontot hozott
+        {takeBack.taken > 0
+          ? ` (ebből ${number(takeBack.taken)} már visszavonva)`
+          : ""}
+        , és {causes.join(", ")}.
+      </p>
+      {takeBack.due === 0 ? (
+        <p>A vevő a pontot már elköltötte, nincs mit levonni.</p>
+      ) : null}
+      {takeBack.withdrawal && !takeBack.cancelled && !takeBack.refunded ? (
+        <p>
+          Részleges elállásnál ne ezt a gombot használd, hanem a kézi levonást.
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-pilot-red-700">
+          {error}
+        </p>
+      ) : null}
+      {canManage && takeBack.due > 0 ? (
+        <PilotButton
+          size="regular"
+          variant="secondary"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            setError(null);
+            onTake(takeBack.due)
+              .catch((cause: unknown) =>
+                setError(
+                  cause instanceof Error
+                    ? cause.message
+                    : "A pont levonása nem sikerült.",
+                ),
+              )
+              .finally(() => setBusy(false));
+          }}
+        >
+          {number(takeBack.due)} pont levonása
+        </PilotButton>
+      ) : null}
+    </div>
+  );
+}
+
 export function WebshopOrderLoyalty({
   api,
   canManage,
@@ -190,6 +264,16 @@ export function WebshopOrderLoyalty({
           {loyalty.balance.toLocaleString("hu-HU")} pont
         </strong>
       </p>
+      {loyalty.takeBack ? (
+        <TakeBackNotice
+          takeBack={loyalty.takeBack}
+          canManage={canManage}
+          onTake={async (points) => {
+            const result = await apiRef.current.takeBack(points);
+            setState({ phase: "ready", loyalty: result.loyalty });
+          }}
+        />
+      ) : null}
       {loyalty.entries.length ? (
         <ul className="space-y-1" aria-label="Legutóbbi mozgások">
           {loyalty.entries.map((entry) => (

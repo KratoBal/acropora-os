@@ -31,6 +31,7 @@ import {
   WebshopOrderAddressDto,
   WebshopOrderNoteDto,
   WebshopLoyaltyAdjustmentDto,
+  WebshopLoyaltyTakeBackDto,
   WebshopOrderManualRefundSettleDto,
   WebshopTransferRefundDto,
   WebshopOrderNotesDto,
@@ -238,6 +239,18 @@ export class WebshopOrdersController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.loyaltyPoints.adjust(id, body, user);
+  }
+
+  /** A rendelés gyűjtött pontjának visszavétele a jelzés alapján; a pontszámot a szerver számolja. */
+  @Post(":id/loyalty/take-back")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  takeBackLoyalty(
+    @Param("id") id: string,
+    @Body() body: WebshopLoyaltyTakeBackDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.loyaltyPoints.takeBack(id, body.points, user);
   }
 
   /** „Csúszik a szállítás”: a kártyás zárolás feloldása, levél a vevőnek. */

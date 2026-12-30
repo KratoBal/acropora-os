@@ -407,7 +407,13 @@ export interface PosSaleLoyaltyReversals {
   dryRun: boolean;
   /** A levont (vagy levonás alatt álló) pont összesen. */
   reversedPoints: number;
-  lines: { lineId: string; quantity: string; reversedQuantity: string }[];
+  lines: {
+    lineId: string;
+    quantity: string;
+    reversedQuantity: string;
+    /** brought back at the till, sellable or not */
+    returnedQuantity: string;
+  }[];
   /** A legrégebbi elöl. */
   reversals: PosLoyaltyReversalView[];
 }

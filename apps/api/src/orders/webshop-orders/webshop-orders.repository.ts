@@ -1676,6 +1676,7 @@ export class WebshopOrdersRepository {
       | "pickup-point-changed"
       | "notes-edited"
       | "loyalty-adjusted"
+      | "loyalty-taken-back"
       | "manual-refund-settled"
       | "transfer-refund-sent"
       | "split"
@@ -1696,6 +1697,18 @@ export class WebshopOrdersRepository {
         } as Prisma.InputJsonValue,
       },
     });
+  }
+
+  /** A withdrawal declaration of this order, as the pull filed it: a task keyed `withdrawal:…` linking to the order. */
+  async hasWithdrawalDeclaration(orderId: string): Promise<boolean> {
+    const task = await prisma.task.findFirst({
+      where: {
+        sourceRef: { startsWith: "withdrawal:" },
+        linkUrl: `/webshop/rendelesek/${encodeURIComponent(orderId)}`,
+      },
+      select: { id: true },
+    });
+    return task !== null;
   }
 
   /** Van-e mar az OS-ben ilyen rendeles-szerkesztesi naplosor (a keso potlas ebbol dont). */

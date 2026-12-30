@@ -330,6 +330,14 @@ export const webshopOrdersApi = {
       { method: "POST", body: JSON.stringify(input) },
     );
   },
+  /** A rendelés gyűjtött pontjának visszavétele; a szerver csak akkor von, ha ő is ennyit számol. */
+  takeBackLoyalty(token: string, id: string, points: number) {
+    return apiRequest<WebshopLoyaltyAdjustmentResult>(
+      `/webshop-orders/${encodeURIComponent(id)}/loyalty/take-back`,
+      token,
+      { method: "POST", body: JSON.stringify({ points }) },
+    );
+  },
   /** A belső megjegyzés (üres szöveg törli). */
   saveInternalNote(token: string, id: string, text: string) {
     return apiRequest<WebshopOrderDetail>(

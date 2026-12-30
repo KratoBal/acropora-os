@@ -3041,6 +3041,7 @@ export type {
   WebshopLoyaltyAdjustmentResult,
   WebshopLoyaltyEntry,
   WebshopOrderLoyalty,
+  WebshopLoyaltyTakeBack,
 } from "./webshop-order-loyalty.js";
 export {
   impossiblePaymentReason,
