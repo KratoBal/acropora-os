@@ -385,15 +385,6 @@ export function MissingInvoicesSuggestionsPage() {
               Párja: <DebitLink debit={item.debitPair} />
             </span>
           ) : null}
-          {item.amountPair ? (
-            <span
-              className="text-xs text-pilot-grey-600"
-              data-testid="amount-pair"
-            >
-              Csak az összege egyezik ezzel, a szállítót nézd meg:{" "}
-              <DebitLink debit={item.amountPair} />
-            </span>
-          ) : null}
           {item.copies.length > 0 || item.receipts.length > 0 ? (
             <span className="text-xs text-pilot-grey-500">
               {[
@@ -461,6 +452,15 @@ export function MissingInvoicesSuggestionsPage() {
           {item.pairNote ? (
             <span className="text-xs text-pilot-grey-500">
               {PAIR_NOTE_TEXT[item.pairNote]}
+            </span>
+          ) : null}
+          {item.amountPair ? (
+            <span
+              className="text-xs text-pilot-grey-600"
+              data-testid="amount-pair"
+            >
+              Csak az összege egyezik ezzel, a szállítót nézd meg:{" "}
+              <DebitLink debit={item.amountPair} />
             </span>
           ) : null}
         </span>
