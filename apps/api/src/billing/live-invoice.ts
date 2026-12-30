@@ -27,6 +27,18 @@ export const INVOICE_LIVENESS_SELECT = {
   },
 } satisfies Prisma.InvoiceSelect;
 
+/** `isLiveInvoice` as a query filter, for a caller that wants only the live rows. */
+export const LIVE_INVOICE_WHERE = {
+  status: "ISSUED",
+  documentType: { in: [...LIVE_DOCUMENT_TYPES] },
+  correctionInvoices: {
+    none: {
+      documentType: "STORNO",
+      status: { in: ["ISSUED", "ISSUING"] },
+    },
+  },
+} satisfies Prisma.InvoiceWhereInput;
+
 /** By the OS's own rows only; a cancellation known only from Számlázz.hu is not seen here. */
 export function isLiveInvoice(invoice: {
   documentType: string;

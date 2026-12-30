@@ -231,6 +231,8 @@ export interface WebshopOrderResolution {
   referenceCode: string;
   webshopOrderIds: string[];
   invoices: Array<{ id: string; invoiceNumber: string }>;
+  /** The order had an invoice that was left out because it cannot be marked as paid. */
+  unpayable?: boolean;
 }
 
 export interface LocalOrderResolution {
@@ -238,6 +240,8 @@ export interface LocalOrderResolution {
   salesOrderId: string;
   invoiceId: string | null;
   invoiceNumber: string | null;
+  /** The order has an invoice, but none that can be marked as paid. */
+  unpayable?: boolean;
 }
 
 @Injectable()
@@ -461,7 +465,7 @@ export class FoxpostSettlementRepository extends Repository {
   /**
    * Outgoing invoices by their number, from the local mirror. A Foxpost
    * reference is sometimes the invoice number itself (measured on production
-   * 2026-09-29: 2 of the 4 unresolved lines). One cancelled at Számlázz.hu is not found here (b1f3377f).
+   * 2026-09-29: 2 of the 4 unresolved lines). One that cannot be marked as paid is not found here (b1f3377f, 24163916).
    */
   async outboundInvoicesByNumber(
     numbers: readonly string[],
@@ -476,11 +480,11 @@ export class FoxpostSettlementRepository extends Repository {
       },
       select: { id: true, invoiceNumber: true, salesOrderId: true },
     });
-    const cancelled = await cancelledOutside(
+    const unpayable = await this.unpayableInvoiceNumbers(
       invoices.map((invoice) => invoice.invoiceNumber!),
     );
     return invoices
-      .filter((invoice) => !cancelled.has(invoice.invoiceNumber!))
+      .filter((invoice) => !unpayable.has(invoice.invoiceNumber!))
       .map((invoice) => ({
         id: invoice.id,
         invoiceNumber: invoice.invoiceNumber!,
@@ -494,24 +498,44 @@ export class FoxpostSettlementRepository extends Repository {
   }
 
   /**
-   * `true`: the OS knows this number as an outgoing document that cannot be marked as paid (`live-invoice.ts`: stornoed by us,
-   * a storno or proforma, not issued). A number the OS does not know at all answers `false`: it may be typed by hand.
+   * The numbers among these that the OS knows as an outgoing document which cannot be marked as paid (`live-invoice.ts`: stornoed
+   * by us, a storno or proforma, not issued). A number the OS does not know at all is not in the answer: it may be typed by hand.
    */
-  async hasDeadOutboundInvoice(invoiceNumber: string): Promise<boolean> {
+  async deadOutboundInvoiceNumbers(
+    numbers: readonly string[],
+  ): Promise<Set<string>> {
+    if (!numbers.length) return new Set();
     const rows = await prisma.invoice.findMany({
       where: {
         direction: "OUTBOUND",
         // however it was typed: a lower-case or spaced number is still that invoice
-        OR: [invoiceNumber, invoiceNumberKey(invoiceNumber)].map((equals) => ({
-          invoiceNumber: { equals, mode: "insensitive" as const },
-        })),
+        invoiceNumber: {
+          in: [...new Set(numbers.flatMap((n) => [n, invoiceNumberKey(n)]))],
+          mode: "insensitive",
+        },
       },
-      select: INVOICE_LIVENESS_SELECT,
+      select: { invoiceNumber: true, ...INVOICE_LIVENESS_SELECT },
     });
-    return rows.some((row) => !isLiveInvoice(row));
+    const dead = new Set(
+      rows
+        .filter((row) => !isLiveInvoice(row))
+        .map((row) => invoiceNumberKey(row.invoiceNumber!)),
+    );
+    return new Set(numbers.filter((n) => dead.has(invoiceNumberKey(n))));
   }
 
-  /** The order's latest invoice that is not cancelled at Számlázz.hu (b1f3377f); an order without one has nulls. */
+  /** The numbers that may not settle a line by any automatic way: cancelled at Számlázz.hu, or dead by the OS's own rows. */
+  async unpayableInvoiceNumbers(
+    numbers: readonly string[],
+  ): Promise<Set<string>> {
+    const [cancelled, dead] = await Promise.all([
+      cancelledOutside(numbers),
+      this.deadOutboundInvoiceNumbers(numbers),
+    ]);
+    return new Set([...cancelled, ...dead]);
+  }
+
+  /** The order's latest invoice that can be marked as paid (b1f3377f, 24163916); an order without one has nulls. */
   async resolveLocal(
     referenceCodes: readonly string[],
   ): Promise<LocalOrderResolution[]> {
@@ -535,7 +559,7 @@ export class FoxpostSettlementRepository extends Repository {
         },
       },
     });
-    const cancelled = await cancelledOutside(
+    const unpayable = await this.unpayableInvoiceNumbers(
       orders.flatMap((order) =>
         order.invoices.flatMap((invoice) => invoice.invoiceNumber ?? []),
       ),
@@ -546,14 +570,20 @@ export class FoxpostSettlementRepository extends Repository {
       const order = orderById.get(reference.entityId);
       if (!order) return [];
       const live = order.invoices.find(
-        (invoice) => !cancelled.has(invoice.invoiceNumber ?? ""),
+        (invoice) => !unpayable.has(invoice.invoiceNumber ?? ""),
       );
+      const refused =
+        !live?.invoiceNumber &&
+        order.invoices.some((invoice) =>
+          unpayable.has(invoice.invoiceNumber ?? ""),
+        );
       return [
         {
           referenceCode: reference.externalKey,
           salesOrderId: order.id,
           invoiceId: live?.id ?? null,
           invoiceNumber: live?.invoiceNumber ?? null,
+          ...(refused ? { unpayable: true } : {}),
         },
       ];
     });
@@ -566,9 +596,9 @@ export class FoxpostSettlementRepository extends Repository {
    * `WebshopParcel` (any status: a cancelled and re-created parcel keeps the
    * reference), and the order's invoice through the billing source link.
    *
-   * LIVE invoice: an issued, outgoing `INVOICE` of the order that no issued (or
-   * in-flight) storno points at. More than one is returned as is, never picked
-   * from here.
+   * LIVE invoice: an issued, outgoing `INVOICE` of the order that can be marked
+   * as paid (no issued or in-flight storno of ours, not cancelled at
+   * Számlázz.hu). More than one is returned as is, never picked from here.
    */
   async resolveWebshop(
     referenceCodes: readonly string[],
@@ -591,18 +621,15 @@ export class FoxpostSettlementRepository extends Repository {
         documentType: "INVOICE",
         status: "ISSUED",
         invoiceNumber: { not: null },
-        // a storno that is issued, or still being issued (outcome unknown), takes
-        // the invoice out: the line goes to the manual approval, not to a guess
-        correctionInvoices: {
-          none: {
-            documentType: "STORNO",
-            status: { in: ["ISSUED", "ISSUING"] },
-          },
-        },
       },
       select: { id: true, sourceId: true, invoiceNumber: true },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
+    // a storno that is issued, or still being issued (outcome unknown), takes the
+    // invoice out: the line goes to the manual approval with the reason, not to a guess
+    const unpayable = await this.unpayableInvoiceNumbers(
+      invoices.map((invoice) => invoice.invoiceNumber!),
+    );
     const ordersByReference = new Map<string, Set<string>>();
     for (const parcel of parcels) {
       const orders = ordersByReference.get(parcel.reference) ?? new Set();
@@ -613,10 +640,20 @@ export class FoxpostSettlementRepository extends Repository {
       referenceCode,
       webshopOrderIds: [...orders],
       invoices: invoices.flatMap((invoice) =>
-        invoice.sourceId && orders.has(invoice.sourceId)
+        invoice.sourceId &&
+        orders.has(invoice.sourceId) &&
+        !unpayable.has(invoice.invoiceNumber!)
           ? [{ id: invoice.id, invoiceNumber: invoice.invoiceNumber! }]
           : [],
       ),
+      ...(invoices.some(
+        (invoice) =>
+          invoice.sourceId &&
+          orders.has(invoice.sourceId) &&
+          unpayable.has(invoice.invoiceNumber!),
+      )
+        ? { unpayable: true }
+        : {}),
     }));
   }
 

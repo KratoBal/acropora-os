@@ -69,7 +69,7 @@ describe("FoxpostSettlementService", () => {
         createRun: async () => "run-1",
         hasMessage: async () => false,
         createPending: async () => "settlement-1",
-        cancelledInvoiceNumbers: async (numbers: readonly string[]) => {
+        unpayableInvoiceNumbers: async (numbers: readonly string[]) => {
           assert.deepEqual(numbers, ["ACRW-2026/00002"]);
           return new Set(cancelled ? numbers : []);
         },
@@ -184,6 +184,10 @@ describe("FoxpostSettlementService", () => {
         savedLines[1]?.status,
         cancelled ? "INVOICE_NOT_FOUND" : "MATCHED",
       );
+      assert.equal(
+        savedLines[1]?.errorCode,
+        cancelled ? "FOXPOST_INVOICE_NOT_PAYABLE" : null,
+      );
       assert.equal(savedLines[1]?.salesOrderId, "order-2");
       assert.equal(
         savedLines[1]?.invoiceNumber,
@@ -228,8 +232,8 @@ describe("FoxpostSettlementService", () => {
       {} as FoxpostSettlementParser,
       {
         cancelledInvoiceNumbers: async () => new Set<string>(),
-        hasDeadOutboundInvoice: async (number: string) =>
-          number === "ACRW-2026/00484",
+        deadOutboundInvoiceNumbers: async (numbers: readonly string[]) =>
+          new Set(numbers.filter((number) => number === "ACRW-2026/00484")),
         approveLine: async () => assert.fail("the line was approved"),
       } as unknown as FoxpostSettlementRepository,
       {} as FoxpostMonthlyReportXlsx,
@@ -269,7 +273,7 @@ describe("FoxpostSettlementService", () => {
     const repository = {
       outboundInvoicesByNumber: async () => [],
       cancelledInvoiceNumbers: async () => new Set<string>(),
-      hasDeadOutboundInvoice: async () => false,
+      deadOutboundInvoiceNumbers: async () => new Set<string>(),
       approveLine: async (input: Record<string, unknown>) => {
         approvalInput = input;
         return { year: 2026, month: 8 };
@@ -375,6 +379,7 @@ describe("FoxpostSettlementService", () => {
         pdf: Buffer.from("pdf"),
       }),
       cancelledInvoiceNumbers: async () => new Set<string>(),
+      unpayableInvoiceNumbers: async () => new Set<string>(),
       resolveLocal: async () => [],
       resolveWebshop: async () => [],
       manualLineResolutions: async () => [],
@@ -510,6 +515,7 @@ describe("FoxpostSettlementService", () => {
       const asked: string[][] = [];
       const repository = {
         cancelledInvoiceNumbers: async () => new Set<string>(),
+        unpayableInvoiceNumbers: async () => new Set<string>(),
         resolveLocal: async () => [],
         outboundInvoicesByNumber: async () => [],
         resolveWebshop: async (references: readonly string[]) => {
@@ -591,6 +597,56 @@ describe("FoxpostSettlementService", () => {
       assert.deepEqual(unasKeys, []);
     });
 
+    it("says why a line stays open when the invoice found for it cannot be marked as paid", async () => {
+      const dead = "ACRW-2026/00009";
+      const repository = {
+        unpayableInvoiceNumbers: async (numbers: readonly string[]) =>
+          new Set(numbers.filter((number) => number === dead)),
+        resolveLocal: async () => [
+          {
+            referenceCode: "700-1",
+            salesOrderId: "order-700",
+            invoiceId: null,
+            invoiceNumber: null,
+            unpayable: true,
+          },
+        ],
+        outboundInvoicesByNumber: async () => [],
+        resolveWebshop: async () => [
+          {
+            referenceCode: "615",
+            webshopOrderIds: ["order_E"],
+            invoices: [],
+            unpayable: true,
+          },
+        ],
+      } as unknown as FoxpostSettlementRepository;
+      const instance = new FoxpostSettlementService(
+        {} as FoxpostGmailClient,
+        {} as FoxpostSettlementParser,
+        repository,
+        {} as FoxpostMonthlyReportXlsx,
+        { getToken: async () => "unas-token" } as UnasAuthService,
+        { getOrderByKey: async () => null } as unknown as UnasApiClient,
+      );
+      const rows = await (
+        instance as unknown as {
+          resolveLines(
+            lines: unknown[],
+          ): Promise<Array<Record<string, unknown>>>;
+        }
+      ).resolveLines([line("700-1", 1), line("615", 2), line(dead, 3)]);
+      assert.deepEqual(
+        rows.map((row) => [row.status, row.invoiceNumber, row.errorCode]),
+        rows.map(() => [
+          "INVOICE_NOT_FOUND",
+          null,
+          "FOXPOST_INVOICE_NOT_PAYABLE",
+        ]),
+      );
+      assert.equal(rows.length, 3);
+    });
+
     it("does not guess when the reference names two webshop orders or two live invoices", async () => {
       const { resolve } = service([
         {
@@ -651,6 +707,7 @@ describe("FoxpostSettlementService", () => {
     ) {
       const repository = {
         cancelledInvoiceNumbers: async () => new Set<string>(),
+        unpayableInvoiceNumbers: async () => new Set<string>(),
         resolveLocal: async () => [],
         resolveWebshop: async () => [],
         outboundInvoicesByNumber: async (numbers: readonly string[]) =>

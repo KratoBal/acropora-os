@@ -189,7 +189,7 @@ describe(
         referencedInvoiceId: kept.id,
       });
       const dead = async (number: string) =>
-        foxpost.hasDeadOutboundInvoice(number);
+        (await foxpost.deadOutboundInvoiceNumbers([number])).size > 0;
       assert.deepEqual(
         await Promise.all(
           [
@@ -203,6 +203,49 @@ describe(
           ].map(dead),
         ),
         [true, true, true, true, false, false, false],
+      );
+    });
+
+    it("the automatic matching leaves out our own storno, the storno and the proforma too, and says so for the order", async () => {
+      // 5 (stornoed), 6 (the storno) and 7 (the proforma) come from the test above
+      assert.deepEqual(
+        (
+          await foxpost.outboundInvoicesByNumber(
+            ["5", "6", "7", "8", "1"].map(n),
+          )
+        )
+          .map((row) => row.invoiceNumber)
+          .sort(),
+        [n("1"), n("8")],
+      );
+      assert.deepEqual(
+        [...(await gls.existingInvoiceNumbers(["5", "6", "7", "8"].map(n)))],
+        [n("8")],
+      );
+      // the order's mirrored invoice carries the number we stornoed
+      await order("OWN", ["10"]);
+      const issued = await prisma.invoice.create({
+        data: {
+          direction: "OUTBOUND",
+          source: "SZAMLAZZ",
+          invoiceNumber: n("10"),
+          partnerName: "Kitalalt Vevo",
+        },
+      });
+      await prisma.invoice.create({
+        data: {
+          direction: "OUTBOUND",
+          source: "SZAMLAZZ",
+          documentType: "STORNO",
+          invoiceNumber: n("11"),
+          partnerName: "Kitalalt Vevo",
+          referencedInvoiceId: issued.id,
+        },
+      });
+      const [own] = await foxpost.resolveLocal([key("OWN")]);
+      assert.deepEqual(
+        [own?.invoiceNumber, own?.invoiceId, own?.unpayable],
+        [null, null, true],
       );
     });
   },

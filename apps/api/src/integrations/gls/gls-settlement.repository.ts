@@ -21,7 +21,7 @@ import { cancelledOutside } from "../../billing/cancelled-outside.js";
 import {
   INVOICE_LIVENESS_SELECT,
   isLiveInvoice,
-  LIVE_DOCUMENT_TYPES,
+  LIVE_INVOICE_WHERE,
 } from "../../billing/live-invoice.js";
 import type { GlsLineResolution } from "./gls-cod-resolution.js";
 import type { GlsCompensation } from "./gls-compensation.parser.js";
@@ -257,14 +257,7 @@ export class GlsSettlementRepository {
       where: {
         direction: "OUTBOUND",
         invoiceNumber: { in: [...new Set(numbers)] },
-        status: "ISSUED",
-        documentType: { in: [...LIVE_DOCUMENT_TYPES] },
-        correctionInvoices: {
-          none: {
-            documentType: "STORNO",
-            status: { in: ["ISSUED", "ISSUING"] },
-          },
-        },
+        ...LIVE_INVOICE_WHERE,
       },
       select: { invoiceNumber: true },
     });
