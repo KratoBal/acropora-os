@@ -108,7 +108,12 @@ export class WebshopOrderMethodDto implements WebshopOrderMethodInput {
 export class WebshopLoyaltyAdjustmentDto {
   @IsInt() points!: number;
   @IsString() @MinLength(1) @MaxLength(500) reason!: string;
-  @IsString() @MinLength(1) @MaxLength(100) requestId!: string;
+  /** The shape the page makes: letters, digits and hyphens, so it reads the same in the shop and here. */
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
+  @Matches(/^[A-Za-z0-9-]+$/)
+  requestId!: string;
 }
 
 /** The day the transfer was sent back, and the amount the page showed; the "who" is the logged-in user (card 30372fb9). */

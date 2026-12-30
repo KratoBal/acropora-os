@@ -154,11 +154,15 @@ export class WebshopOrderLoyaltyService {
             });
           throw refusalOf(error, "A hűségpont nem változott");
         }
-        // a retry stores nothing and must not write a second audit row either; but a row the first try could not
-        // write (stored in the shop, lost here) is written now
+        // a retry stores nothing and must not write a second audit row either; but the row of a credit the first
+        // try could not write (stored in the shop, lost here) is written now
         if (
           booked.created ||
-          !(await this.repository.hasLoyaltyBooking(user.id, input.requestId))
+          (input.points > 0 &&
+            !(await this.repository.hasLoyaltyBooking(
+              user.id,
+              input.requestId,
+            )))
         )
           await this.repository.recordOrderEdit({
             userId: user.id,

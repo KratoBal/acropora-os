@@ -50,8 +50,10 @@ describe(
         reference: string;
       }) => {
         if (failure) throw failure;
-        const created = !stored.has(input.reference);
-        stored.add(input.reference);
+        // the shop trims the reference before it compares
+        const reference = input.reference.trim();
+        const created = !stored.has(reference);
+        stored.add(reference);
         if (created) sent.push(input);
         // leaves room for a second request to arrive while this one is out
         await new Promise((resolve) => setTimeout(resolve, 50));
@@ -200,6 +202,14 @@ describe(
         await prisma.auditLog.count({ where: { entityId: ORDER } }),
         1,
       );
+    });
+
+    it("counts one stored movement once, however its request is spelled", async () => {
+      await credit(LIMIT, seller, "first");
+      await credit(-LIMIT, seller, "back");
+      assert.equal((await credit(-LIMIT, seller, "back ")).created, false);
+      await credit(LIMIT);
+      await refused(credit(1));
     });
 
     it("counts per customer and per colleague, and not for the settings permission", async () => {

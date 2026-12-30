@@ -1,14 +1,19 @@
+import "reflect-metadata";
+
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import type { AuthenticatedUser } from "@acropora/types";
 import { HttpException } from "@nestjs/common";
+import { plainToInstance } from "class-transformer";
+import { validate } from "class-validator";
 
 import {
   MedusaAdminHttpError,
   type MedusaLoyalty,
   type MedusaLoyaltyAdjustment,
 } from "../../integrations/medusa/medusa-admin.client.js";
+import { WebshopLoyaltyAdjustmentDto } from "./dto/webshop-order-edits.dto.js";
 import {
   WebshopOrderLoyaltyService,
   loyaltyViewOf,
@@ -227,5 +232,26 @@ describe("a manual credit or debit", () => {
       /Nincs ilyen vevő/,
     );
     assert.deepEqual(two.audited, []);
+  });
+});
+
+describe("the request id of a manual booking", () => {
+  const errorsOf = (requestId: string) =>
+    validate(
+      plainToInstance(WebshopLoyaltyAdjustmentDto, {
+        points: 1,
+        reason: "próba",
+        requestId,
+      }),
+    );
+
+  it("takes what the page makes, and nothing with other characters", async () => {
+    for (const good of [
+      "3f2b9c1e-8a4d-4f6b-9c2e-1d7a5b3e9f01",
+      "m1abc2-9zk3q0ab",
+    ])
+      assert.equal((await errorsOf(good)).length, 0);
+    for (const bad of ["abc ", " abc", "a b", "a\tb"])
+      assert.equal((await errorsOf(bad)).length, 1);
   });
 });
