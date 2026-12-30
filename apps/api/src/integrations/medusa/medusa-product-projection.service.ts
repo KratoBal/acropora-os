@@ -13,6 +13,10 @@ import {
   type MedusaProductRow,
   type MedusaSalesChannelRow,
 } from "./medusa-admin.client.js";
+import {
+  DEFAULT_OPTION_TITLE,
+  DEFAULT_OPTION_VALUE,
+} from "./medusa-default-variant.js";
 import { vonalkodAlakjai } from "./medusa-barcode.policy.js";
 import {
   OMNIBUS_METADATA_KEY,
@@ -439,6 +443,8 @@ export type ProjectionOutcome =
       medusaProductId: string;
       publication: ProjectionPublicationReport;
       cim: MedusaHandleParositas | null;
+      /** the default variant's name was brought in step with the product's (or could not be) */
+      variantTitle?: DefaultVariantTitleReport;
       /**
        * A METAADAT SORSA EBBEN A FUTASBAN -- mert a hallgatas itt draga.
        *
@@ -617,17 +623,6 @@ function describeMissingSku(product: ProjectableProduct): string {
     `bemenet, nem termék-állapot: a hívót kell megnézni.`
   );
 }
-
-/**
- * Az egyetlen opció, amit a Medusa megkövetel.
- *
- * A séma szerint csak a cím kötelező, a MUNKAFOLYAMAT viszont megtagadja az
- * opció nélküli terméket. Egy egyváltozatos terméknek is kell legalább egy
- * opció, tehát adunk neki egyet. Ez nem üzleti fogalom, hanem a cél oldali
- * modell kötelező eleme, és a neve is ezt mondja.
- */
-const DEFAULT_OPTION_TITLE = "Kivitel";
-const DEFAULT_OPTION_VALUE = "Alap";
 
 @Injectable()
 export class MedusaProductProjectionService {
@@ -1081,6 +1076,9 @@ export class MedusaProductProjectionService {
             : "skipped",
         metadataRemovedKeys: metadataReadable ? merged.removedKeys : [],
         ...(metadataError ? { metadataError } : {}),
+        ...(valtozatok.kind === "default"
+          ? await this.syncDefaultVariantTitle(medusaProductId, product.name)
+          : {}),
         ...(product.variantBarcodes.length
           ? {
               barcodes: await this.syncVariantBarcodes(
@@ -1504,6 +1502,32 @@ export class MedusaProductProjectionService {
     return report;
   }
 
+  /**
+   * THE DEFAULT VARIANT'S NAME FOLLOWS THE PRODUCT'S. It is set from the product's name when the product is created,
+   * and a later rename changed only the product: the shop, its mails and our invoice line kept printing the old one
+   * under the new title (measured on the test shop 2026-12-29: 140 of 1497, two of them naming another article).
+   * Writes only when the name differs, and only when the product has exactly one variant.
+   */
+  private async syncDefaultVariantTitle(
+    medusaProductId: string,
+    name: string,
+  ): Promise<{ variantTitle?: DefaultVariantTitleReport }> {
+    try {
+      const rows = await this.medusa.listVariantTitles(medusaProductId);
+      const [row, ...more] = rows;
+      if (!row || more.length || row.title === name) return {};
+      await this.medusa.updateVariantTitle(medusaProductId, row.id, name);
+      return { variantTitle: { written: true } };
+    } catch (error) {
+      return {
+        variantTitle: {
+          written: false,
+          error: describeMedusaFailure(error),
+        },
+      };
+    }
+  }
+
   private async syncVariantBarcodes(
     medusaProductId: string,
     wanted: ProjectableProduct["variantBarcodes"],
@@ -1614,6 +1638,10 @@ export interface VariantOmnibusSyncReport {
   /** A cikkszámok, amiknek az ablakában ismeretlen árú rés van: értéket nem kaptak (a kulcsuk üres). */
   gaps: string[];
 }
+
+/** What happened to a default variant's name; absent when it already matched. */
+export type DefaultVariantTitleReport =
+  { written: true } | { written: false; error: string };
 
 /** A frissítés-ág vonalkód-írásának jelentése (SEO P0 PR 4). */
 export interface VariantBarcodeSyncReport {

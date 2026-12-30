@@ -31,6 +31,7 @@
  * (`create`, `update`, `probe` - ott nincs `fields` szűkítés). Ha a keresés
  * egyszer több mezőt kér, ez a típus és a `fields` sor EGYÜTT változik.
  */
+import type { ShopOption } from "./medusa-default-variant.js";
 import type { WebshopStuckMail, WebshopStuckMailList } from "@acropora/types";
 import type { KnowledgeProjection } from "../../products/knowledge/knowledge.policy.js";
 import type { MedusaShippingFlags } from "./medusa-shipping-attributes.policy.js";
@@ -925,6 +926,8 @@ export interface MedusaOrderDetailRow {
     product_title: string | null;
     variant_title: string | null;
     variant_sku: string | null;
+    /** The product's options, to tell a default variant from a chosen one; absent when the variant is gone. */
+    variant?: { product?: { options?: ShopOption[] | null } | null } | null;
     quantity: number;
     unit_price: number;
     /**
@@ -1179,6 +1182,13 @@ export type MedusaTransferSwitch = {
   amount: number;
   collection_id: string | null;
   removed_cod_fee: boolean;
+};
+
+export type ShopVariantNames = {
+  id: string;
+  title: string;
+  options?: ShopOption[] | null;
+  variants?: { id: string; title: string | null }[] | null;
 };
 
 export interface MedusaAdminClient {
@@ -1832,6 +1842,18 @@ export interface MedusaAdminClient {
     variantId: string,
     patch: { ean?: string | null; upc?: string | null },
   ): Promise<void>;
+  listVariantTitles(
+    productId: string,
+  ): Promise<{ id: string; title: string | null }[]>;
+  updateVariantTitle(
+    productId: string,
+    variantId: string,
+    title: string,
+  ): Promise<void>;
+  listProductVariantNames(
+    offset: number,
+    limit: number,
+  ): Promise<{ products: ShopVariantNames[]; count: number }>;
   /** A termék változatai a tömegükkel és méreteikkel (SEO P0 PR 8). */
   listVariantMeasures(productId: string): Promise<MedusaVariantMeasureRow[]>;
   /**
@@ -2232,6 +2254,8 @@ export const ORDER_DETAIL_FIELDS = [
   "items.product_title",
   "items.variant_title",
   "items.variant_sku",
+  "items.variant.product.options.title",
+  "items.variant.product.options.values.value",
   "items.quantity",
   "items.unit_price",
   "items.is_tax_inclusive",
@@ -3298,6 +3322,22 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     });
   }
 
+  /** Every product with its options and variant names, for the one-off rename of default variants. */
+  async listProductVariantNames(
+    offset: number,
+    limit: number,
+  ): Promise<{ products: ShopVariantNames[]; count: number }> {
+    // ordered: without it an offset page may skip a product or return it twice (as for the handles, #1607)
+    const params = new URLSearchParams({
+      fields:
+        "id,title,options.title,options.values.value,variants.id,variants.title",
+      order: "id",
+      offset: String(offset),
+      limit: String(limit),
+    });
+    return this.request(`/admin/products?${params.toString()}`);
+  }
+
   async listProductSkus(
     offset: number,
     limit: number,
@@ -3701,6 +3741,34 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
       `/admin/products/${encodeURIComponent(productId)}` +
         `/variants/${encodeURIComponent(variantId)}`,
       { method: "POST", body: JSON.stringify({ metadata }) },
+    );
+  }
+
+  /** The names of a product's variants, for keeping a default variant's name in step with its product's. */
+  async listVariantTitles(
+    productId: string,
+  ): Promise<{ id: string; title: string | null }[]> {
+    const params = new URLSearchParams({
+      fields: "id,title",
+      limit: String(VARIANT_LOOKUP_LIMIT),
+    });
+    const body = await this.request<{
+      variants?: { id: string; title: string | null }[];
+    }>(
+      `/admin/products/${encodeURIComponent(productId)}/variants?${params.toString()}`,
+    );
+    return body.variants ?? [];
+  }
+
+  async updateVariantTitle(
+    productId: string,
+    variantId: string,
+    title: string,
+  ): Promise<void> {
+    await this.request<unknown>(
+      `/admin/products/${encodeURIComponent(productId)}` +
+        `/variants/${encodeURIComponent(variantId)}`,
+      { method: "POST", body: JSON.stringify({ title }) },
     );
   }
 

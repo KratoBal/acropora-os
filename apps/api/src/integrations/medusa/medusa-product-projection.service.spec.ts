@@ -121,6 +121,8 @@ function fakes(options: {
   const medusa = {
     // SEO P0 PR 8 árva-kezelés: a frissítés mindig lekéri; alapból nincs mérték
     listVariantMeasures: async () => [],
+    // a default variant's name is read on every update; by default the shop has no row to compare
+    listVariantTitles: async () => [],
     findByExternalId: async () => {
       calls.push("search");
       return {
@@ -2521,6 +2523,53 @@ describe("MedusaProductProjectionService -- a valtozatok tomege es meretei (SEO 
       { weight: 250 },
     ]);
     assert.deepEqual(outcome.measures?.written, ["A"]);
+  });
+
+  /*
+    THE DEFAULT VARIANT'S NAME (card d39c4bd0). FAILS IF a renamed product leaves the old name on its variant; if a name
+    that already matches is written again every round; if a product with two variants has one renamed; if a failed
+    write is silent or stops the product.
+  */
+  it("the default variant's name follows the product's, and is written only when it differs", async () => {
+    const run = async (
+      titles: (string | null)[],
+      write: () => Promise<void> = async () => {},
+    ) => {
+      const f = fakes({ link, found: [] });
+      const writes: unknown[] = [];
+      Object.assign(f.medusa, {
+        listVariantTitles: async () =>
+          titles.map((title, i) => ({ id: `v_${i}`, title })),
+        updateVariantTitle: async (p: string, id: string, title: string) => {
+          writes.push([p, id, title]);
+          await write();
+        },
+      });
+      const outcome = await f.service.project(product, now);
+      assert.equal(outcome.action, "updated");
+      return {
+        writes,
+        report: outcome.action === "updated" ? outcome.variantTitle : undefined,
+      };
+    };
+
+    const stale = await run(["Old name"]);
+    assert.deepEqual(stale.writes, [
+      [link.medusaProductId, "v_0", product.name],
+    ]);
+    assert.deepEqual(stale.report, { written: true });
+
+    const same = await run([product.name]);
+    assert.deepEqual(same.writes, []);
+    assert.equal(same.report, undefined);
+
+    const two = await run(["Old name", "Other"]);
+    assert.deepEqual(two.writes, []);
+
+    const failed = await run(["Old name"], async () => {
+      throw new Error("502");
+    });
+    assert.equal(failed.report?.written, false);
   });
 
   it("mertek nelkul is megnezi a valtozatokat, de ures jelentest nem ad", async () => {
