@@ -1447,6 +1447,8 @@ export interface MedusaAdminClient {
     orderId: string,
     input: { point_id: string; source?: "finder" | "fallback"; actor?: string },
   ): Promise<MedusaOrderPointChange>;
+  /** The order's change history: what was added or taken, and when it was confirmed. */
+  orderChanges(id: string): Promise<MedusaOrderChangeRow[]>;
   /** A vevő hűségpont-egyenlege és legújabb sorai (commerce #808). */
   customerLoyalty(customerId: string, limit?: number): Promise<MedusaLoyalty>;
   /**
