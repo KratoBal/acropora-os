@@ -132,6 +132,14 @@ describe("a bejövő számla sora", () => {
     assert.match(row.closedReason ?? "", /weben/);
   });
 
+  it("a levél napját érkezésnek mondja, nem keltnek hagyja", () => {
+    assert.equal(incomingRow(bejovo()).meta, "Számla · 2026. 10. 30.");
+    assert.equal(
+      incomingRow(bejovo({ issueDateIsArrival: true })).meta,
+      "Számla · érkezett 2026. 10. 30.",
+    );
+  });
+
   it("a név és az összeg hiányát kimondja, nem üres", () => {
     const row = incomingRow(bejovo({ supplierName: "", grossAmount: null }));
     assert.equal(row.partner, "név nélkül");

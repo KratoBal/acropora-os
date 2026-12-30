@@ -686,6 +686,8 @@ function mailboxListItem(
     supplierName: document.supplierName,
     supplierTaxNumber: null,
     issueDate: document.date,
+    ...(document.dateIsArrival &&
+      !reading?.issueDate && { issueDateIsArrival: true }),
     fulfillmentDate: null,
     dueDate: null,
     paymentMethod: null,

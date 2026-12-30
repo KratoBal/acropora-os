@@ -47,6 +47,8 @@ export interface CandidateDocument {
   number: string;
   /** ÉÉÉÉ-HH-NN */
   date: string;
+  /** A `date` a fájl beérkezésének (feltöltésének) napja: a számla keltét a dokumentumból nem olvastuk ki (kártya de3192b3). */
+  dateIsArrival?: true;
   /** `null`, ahol a forrás nem ad bruttót (hazai postafiók-számla): ott csak a
    *  számlaszám-szabály párosíthat. */
   gross: Prisma.Decimal | null;

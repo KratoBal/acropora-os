@@ -1212,6 +1212,7 @@ export class MissingInvoicesRepository {
             ? [reading.bankReference]
             : [],
         date,
+        ...(!linked && !result?.invoiceDate ? { dateIsArrival: true } : {}),
         // a Számlázz.hu továbbítás a bruttót is hozza; a postafiók csak nettót
         // olvas ki, ami EU-s (fordítottan adózó) szállítónál a bruttó is; a
         // kártyás vásárlás visszaigazolása a saját összegét hozza

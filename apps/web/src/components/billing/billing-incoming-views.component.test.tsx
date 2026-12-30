@@ -377,6 +377,19 @@ describe("the incoming list", () => {
       }),
     ]);
 
+  it("the day of the letter is not called the invoice's own", async () => {
+    api.incomingList.mockResolvedValue(
+      mailboxPage({ issueDateIsArrival: true }),
+    );
+    urlNavigation.reset("/penzugy/szamlazas", "nezet=bejovo");
+    render(<BillingDocumentListPage />);
+    const cells = within(
+      await screen.findByRole("row", { name: /postafiókos számla F2602896/ }),
+    );
+    expect(cells.getByText(/^Érkezett: 2026/)).toBeInTheDocument();
+    expect(cells.queryByText(/^Kelt:/)).toBeNull();
+  });
+
   it("a mailbox-only paid invoice says where it comes from and that it needs review, and opens its review page", async () => {
     api.incomingList.mockResolvedValue(mailboxPage());
     urlNavigation.reset("/penzugy/szamlazas", "nezet=bejovo");
@@ -388,6 +401,7 @@ describe("the incoming list", () => {
     expect(cells.getByText("Normál · Postafiókból")).toBeInTheDocument();
     expect(cells.getByText("Ellenőrizendő")).toBeInTheDocument();
     expect(cells.getByText("(név nélkül)")).toBeInTheDocument();
+    expect(cells.getByText(/^Kelt: 2026/)).toBeInTheDocument();
     expect(cells.getByText("Nettó —")).toBeInTheDocument();
     expect(cells.getByText("Bruttó —")).toBeInTheDocument();
     expect(cells.getAllByText("Fizetve").length).toBeGreaterThan(0);
