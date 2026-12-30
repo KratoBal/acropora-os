@@ -86,8 +86,13 @@ export class WebshopOrderLoyaltyService {
       entries: ledger.entries,
       balance: ledger.balance,
       cancelled: order.status === "canceled",
+      total: Number(order.total),
       captured: sum("captured_amount"),
       refunded: sum("refunded_amount"),
+      refunds: collections.flatMap((row) =>
+        (row.payments ?? []).flatMap((payment) => payment.refunds ?? []),
+      ),
+      creditLines: order.credit_lines ?? [],
     };
     // the task lookup only where the order earned something at all
     const takeBack = takeBackOf({ ...facts, withdrawal: true })
@@ -100,17 +105,23 @@ export class WebshopOrderLoyaltyService {
   }
 
   /**
-   * Takes back what the signal shows. THE AMOUNT IS COMPUTED HERE, the page only repeats it: a figure that moved in the
-   * meantime is refused. The shop's key names how much is taken in all afterwards, so a double click stores one row.
+   * Takes back what the signal shows. THE AMOUNT IS COMPUTED HERE: the page repeats it, or names fewer where the signal
+   * allows that, and says what it had seen taken; a figure that moved in the meantime is refused. The shop's key names
+   * what had been taken when it was decided, so two requests decided on the same state store one row.
    */
   async takeBack(
     id: string,
     points: number,
+    taken: number,
     user: AuthenticatedUser,
   ): Promise<WebshopLoyaltyAdjustmentResult> {
     const view = await this.read(id);
     const due = view.available ? view.takeBack : undefined;
-    if (!due || due.due !== points)
+    if (
+      !due ||
+      due.taken !== taken ||
+      (due.adjustable ? points > due.due : points !== due.due)
+    )
       throw new ConflictException(
         "A levonandó pont közben megváltozott. Frissítsd a lapot.",
       );
@@ -123,7 +134,7 @@ export class WebshopOrderLoyaltyService {
         customer_id: customerId,
         points: -points,
         reason,
-        reference: `${takeBackPrefix(id)}${due.taken + points}`,
+        reference: `${takeBackPrefix(id)}${due.taken}`,
       });
     } catch (error) {
       throw refusalOf(error, "A hűségpont nem változott");

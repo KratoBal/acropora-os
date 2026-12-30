@@ -331,11 +331,11 @@ export const webshopOrdersApi = {
     );
   },
   /** A rendelés gyűjtött pontjának visszavétele; a szerver csak akkor von, ha ő is ennyit számol. */
-  takeBackLoyalty(token: string, id: string, points: number) {
+  takeBackLoyalty(token: string, id: string, points: number, taken: number) {
     return apiRequest<WebshopLoyaltyAdjustmentResult>(
       `/webshop-orders/${encodeURIComponent(id)}/loyalty/take-back`,
       token,
-      { method: "POST", body: JSON.stringify({ points }) },
+      { method: "POST", body: JSON.stringify({ points, taken }) },
     );
   },
   /** A belső megjegyzés (üres szöveg törli). */

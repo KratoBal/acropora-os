@@ -922,6 +922,7 @@ export interface MedusaOrderDetailRow {
         reference: string | null;
         reference_id: string | null;
         metadata: Record<string, unknown> | null;
+        created_at?: string | null;
       }[]
     | null;
   shipping_address: MedusaOrderAddressRow | null;
@@ -973,6 +974,9 @@ export interface MedusaOrderDetailRow {
       data: Record<string, unknown> | null;
       /** When the money was taken (a sold gift card's advance is fulfilled that day, S5); null or absent until then. */
       captured_at?: string | null;
+      /** What went back from this payment, one row per refund. */
+      refunds?:
+        { amount: number | string | null; created_at: string | null }[] | null;
     }[];
     /**
      * A FÜGGŐ FIZETÉS (utánvét, előre utalás) a leadáskor csak munkamenet: a
@@ -2262,6 +2266,7 @@ export const ORDER_DETAIL_FIELDS = [
   "credit_lines.reference",
   "credit_lines.reference_id",
   "credit_lines.metadata",
+  "credit_lines.created_at",
   "shipping_address.*",
   "billing_address.*",
   "items.id",
@@ -2293,6 +2298,8 @@ export const ORDER_DETAIL_FIELDS = [
   "payment_collections.payments.provider_id",
   "payment_collections.payments.data",
   "payment_collections.payments.captured_at",
+  "payment_collections.payments.refunds.amount",
+  "payment_collections.payments.refunds.created_at",
   // a függő fizetésnek (utánvét, előre utalás) nincs rekordja, csak munkamenete
   "payment_collections.payment_sessions.provider_id",
   "payment_collections.payment_sessions.status",

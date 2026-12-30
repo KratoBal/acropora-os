@@ -32,12 +32,16 @@ export interface WebshopLoyaltyTakeBack {
   earned: number;
   /** already taken back through this signal */
   taken: number;
-  /** what one click takes now; never more than the balance. `0`: the customer has already spent them */
+  /** what one click takes now; never more than the balance. `0`: already spent, or no amount can be computed */
   due: number;
   cancelled: boolean;
-  /** money refunded to the card, in the order's currency */
+  /** money given back to the customer that the points do not reflect yet, in the order's currency */
   refunded: number;
   withdrawal: boolean;
+  /** fewer than `due` may be taken: a withdrawal with no refund to compute a share from */
+  adjustable: boolean;
+  /** the refund's date is unknown, so whether the points already reflect it cannot be told */
+  undated: boolean;
 }
 
 export type WebshopOrderLoyalty =

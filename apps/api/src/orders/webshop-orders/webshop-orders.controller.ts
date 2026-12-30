@@ -250,7 +250,7 @@ export class WebshopOrdersController {
     @Body() body: WebshopLoyaltyTakeBackDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.loyaltyPoints.takeBack(id, body.points, user);
+    return this.loyaltyPoints.takeBack(id, body.points, body.taken, user);
   }
 
   /** „Csúszik a szállítás”: a kártyás zárolás feloldása, levél a vevőnek. */

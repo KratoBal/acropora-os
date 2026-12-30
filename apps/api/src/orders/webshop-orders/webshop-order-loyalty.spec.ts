@@ -237,26 +237,52 @@ describe("taking back what an order earned", () => {
         points: 100,
         order_id: "order_1",
         reference: "accrue:order_1",
+        created_at: "2026-12-10T12:00:00.000Z",
       },
     ],
   };
   function refunded(withdrawal = false, refundedAmount = 2500) {
-    const sent: unknown[] = [];
+    const sent: { points: number; reference: string }[] = [];
+    const later = refundedAmount
+      ? [{ amount: refundedAmount, created_at: "2026-12-11T12:00:00.000Z" }]
+      : [];
+    const ledgerNow = () => ({
+      ...earned,
+      entries: [
+        ...sent.map((row, index) => ({
+          ...earned.entries[0]!,
+          id: `loyent_${index}`,
+          kind: "adjustment",
+          points: row.points,
+          reference: row.reference,
+        })),
+        ...earned.entries,
+      ],
+    });
     const audited: unknown[] = [];
     const orders = {
       source: async () => ({
         order: {
           customer_id: "cus_1",
           status: "completed",
+          total: 10000 - refundedAmount,
+          credit_lines: later,
           payment_collections: [
-            { captured_amount: 10000, refunded_amount: refundedAmount },
+            {
+              captured_amount: 10000,
+              refunded_amount: refundedAmount,
+              payments: [{ refunds: later }],
+            },
           ],
         },
         status: null,
       }),
       adminClient: async () => ({
-        customerLoyalty: async () => earned,
-        adjustCustomerLoyalty: async (input: unknown) => {
+        customerLoyalty: async () => ledgerNow(),
+        adjustCustomerLoyalty: async (input: {
+          points: number;
+          reference: string;
+        }) => {
           sent.push(input);
           return {
             created: true,
@@ -282,14 +308,14 @@ describe("taking back what an order earned", () => {
     const { service, sent, audited } = refunded();
     const view = await service.read("order_1");
     assert.equal(view.available && view.takeBack?.due, 25);
-    await service.takeBack("order_1", 25, USER);
+    await service.takeBack("order_1", 25, 0, USER);
     assert.deepEqual(sent, [
       {
         customer_id: "cus_1",
         points: -25,
         reason:
           "A rendelés (order_1) visszatérítése vagy lemondása miatt levont gyűjtött pont",
-        reference: "os:accrual-back:order_1:25",
+        reference: "os:accrual-back:order_1:0",
       },
     ]);
     assert.deepEqual(audited, [
@@ -311,22 +337,44 @@ describe("taking back what an order earned", () => {
   it("a figure the server does not compute itself is refused, and so is a take without a cause", async () => {
     const stale = refunded();
     await assert.rejects(
-      stale.service.takeBack("order_1", 100, USER),
+      stale.service.takeBack("order_1", 100, 0, USER),
       (error: HttpException) => error.getStatus() === 409,
     );
     const none = refunded(false, 0);
     const view = await none.service.read("order_1");
     assert.equal(view.available && view.takeBack, undefined);
     await assert.rejects(
-      none.service.takeBack("order_1", 100, USER),
+      none.service.takeBack("order_1", 100, 0, USER),
       (error: HttpException) => error.getStatus() === 409,
     );
     assert.deepEqual([...stale.sent, ...none.sent], []);
   });
 
-  it("a withdrawal without a card refund signals the whole amount", async () => {
-    const { service } = refunded(true, 0);
+  it("a withdrawal without a refund signals the whole amount, and fewer may be taken", async () => {
+    const { service, sent } = refunded(true, 0);
     const view = await service.read("order_1");
     assert.equal(view.available && view.takeBack?.due, 100);
+    await assert.rejects(
+      service.takeBack("order_1", 101, 0, USER),
+      (error: HttpException) => error.getStatus() === 409,
+    );
+    await service.takeBack("order_1", 30, 0, USER);
+    assert.deepEqual(
+      sent.map((row) => row.points),
+      [-30],
+    );
+  });
+
+  it("the same request sent again takes nothing more", async () => {
+    const { service, sent } = refunded(true, 0);
+    await service.takeBack("order_1", 30, 0, USER);
+    await assert.rejects(
+      service.takeBack("order_1", 30, 0, USER),
+      (error: HttpException) => error.getStatus() === 409,
+    );
+    assert.deepEqual(
+      sent.map((row) => row.points),
+      [-30],
+    );
   });
 });

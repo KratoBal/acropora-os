@@ -116,6 +116,11 @@ export class WebshopLoyaltyTakeBackDto {
   @IsInt()
   @Min(1)
   points!: number;
+
+  /** what the page showed as already taken back */
+  @IsInt()
+  @Min(0)
+  taken!: number;
 }
 
 /** The day the transfer was sent back, and the amount the page showed; the "who" is the logged-in user (card 30372fb9). */

@@ -22,7 +22,10 @@ import { Shell, useSave } from "./webshop-order-edits";
  */
 export type LoyaltyCardApi = {
   load: () => Promise<WebshopOrderLoyalty>;
-  takeBack: (points: number) => Promise<WebshopLoyaltyAdjustmentResult>;
+  takeBack: (
+    points: number,
+    taken: number,
+  ) => Promise<WebshopLoyaltyAdjustmentResult>;
   adjust: (
     input: WebshopLoyaltyAdjustmentInput & { requestId: string },
   ) => Promise<WebshopLoyaltyAdjustmentResult>;
@@ -141,15 +144,21 @@ function TakeBackNotice({
 }: {
   takeBack: WebshopLoyaltyTakeBack;
   canManage: boolean;
-  onTake: (points: number) => Promise<void>;
+  onTake: (points: number, taken: number) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // what the colleague typed; until then the figure follows what the server offers
+  const [typed, setTyped] = useState<string | null>(null);
   const number = (value: number) => value.toLocaleString("hu-HU");
+  const points =
+    takeBack.adjustable && typed !== null ? Number(typed) : takeBack.due;
+  const valid =
+    Number.isInteger(points) && points >= 1 && points <= takeBack.due;
   const causes = [
     takeBack.cancelled ? "a rendelést lemondták" : null,
     takeBack.refunded > 0
-      ? `${number(takeBack.refunded)} Ft visszament a kártyára`
+      ? `${number(takeBack.refunded)} Ft visszament a vevőnek`
       : null,
     takeBack.withdrawal ? "elállási nyilatkozat érkezett" : null,
   ].filter(Boolean);
@@ -166,13 +175,26 @@ function TakeBackNotice({
           : ""}
         , és {causes.join(", ")}.
       </p>
-      {takeBack.due === 0 ? (
+      {takeBack.undated ? (
+        <p>
+          A visszatérítés időpontja nem ismert, ezért a levonandó pontot a lap
+          nem számolja ki.
+        </p>
+      ) : takeBack.due === 0 ? (
         <p>A vevő a pontot már elköltötte, nincs mit levonni.</p>
       ) : null}
-      {takeBack.withdrawal && !takeBack.cancelled && !takeBack.refunded ? (
-        <p>
-          Részleges elállásnál ne ezt a gombot használd, hanem a kézi levonást.
-        </p>
+      {takeBack.adjustable && canManage && takeBack.due > 0 ? (
+        <label className="block text-pilot-grey-500">
+          Levonandó pont (részleges elállásnál a visszahozott tételekre eső
+          rész)
+          <PilotInput
+            aria-label="Levonandó pont"
+            inputMode="numeric"
+            value={typed ?? String(takeBack.due)}
+            onChange={setTyped}
+            className="mt-1"
+          />
+        </label>
       ) : null}
       {error ? (
         <p role="alert" className="text-pilot-red-700">
@@ -183,11 +205,12 @@ function TakeBackNotice({
         <PilotButton
           size="regular"
           variant="secondary"
-          disabled={busy}
+          disabled={busy || !valid}
           onClick={() => {
             setBusy(true);
             setError(null);
-            onTake(takeBack.due)
+            onTake(points, takeBack.taken)
+              .then(() => setTyped(null))
               .catch((cause: unknown) =>
                 setError(
                   cause instanceof Error
@@ -198,7 +221,7 @@ function TakeBackNotice({
               .finally(() => setBusy(false));
           }}
         >
-          {number(takeBack.due)} pont levonása
+          {valid ? `${number(points)} pont levonása` : "Pont levonása"}
         </PilotButton>
       ) : null}
     </div>
@@ -268,8 +291,8 @@ export function WebshopOrderLoyalty({
         <TakeBackNotice
           takeBack={loyalty.takeBack}
           canManage={canManage}
-          onTake={async (points) => {
-            const result = await apiRef.current.takeBack(points);
+          onTake={async (points, taken) => {
+            const result = await apiRef.current.takeBack(points, taken);
             setState({ phase: "ready", loyalty: result.loyalty });
           }}
         />

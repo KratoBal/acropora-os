@@ -115,10 +115,14 @@ export function PilotPosSaleLoyaltyReversal({
   const returned = summary.lines
     .map((line) => ({
       lineId: line.lineId,
-      quantity: Math.min(
-        left(line),
-        Number(line.returnedQuantity) - Number(line.reversedQuantity),
-      ),
+      // six decimals: 0.3 returned less 0.1 reversed is 0.2, not 0.19999999999999998
+      quantity:
+        Math.round(
+          Math.min(
+            left(line),
+            Number(line.returnedQuantity) - Number(line.reversedQuantity),
+          ) * 1e6,
+        ) / 1e6,
     }))
     .filter((line) => line.quantity > 0);
 
@@ -181,7 +185,7 @@ export function PilotPosSaleLoyaltyReversal({
           >
             <p>
               Visszáru volt ennél az eladásnál, és a visszahozott tételek pontja
-              még a vevőnél van.
+              nincs levonva.
             </p>
             {canManage ? (
               <PilotButton

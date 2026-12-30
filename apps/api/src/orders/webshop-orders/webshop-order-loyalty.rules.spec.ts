@@ -5,7 +5,20 @@ import type { MedusaLoyaltyEntry } from "../../integrations/medusa/medusa-admin.
 import { takeBackOf } from "./webshop-order-loyalty.rules.js";
 
 const row = (reference: string | null, points: number) =>
-  ({ reference, points }) as MedusaLoyaltyEntry;
+  ({
+    reference,
+    points,
+    created_at: "2026-12-10T12:00:00.000Z",
+  }) as MedusaLoyaltyEntry;
+
+const before = (amount: number) => ({
+  amount,
+  created_at: "2026-12-09T12:00:00.000Z",
+});
+const after = (amount: number) => ({
+  amount,
+  created_at: "2026-12-11T12:00:00.000Z",
+});
 
 const of = (over: Partial<Parameters<typeof takeBackOf>[0]> = {}) =>
   takeBackOf({
@@ -13,11 +26,22 @@ const of = (over: Partial<Parameters<typeof takeBackOf>[0]> = {}) =>
     entries: [row("accrue:order_1", 100)],
     balance: 500,
     cancelled: false,
+    withdrawal: false,
+    total: 10_000,
     captured: 10_000,
     refunded: 0,
-    withdrawal: false,
+    refunds: [],
+    creditLines: [],
     ...over,
   });
+
+/** Money given back after the closing: the refund, its credit line, and the total it leaves. */
+const laterRefund = (amount: number) => ({
+  refunded: amount,
+  refunds: [after(amount)],
+  creditLines: [after(amount)],
+  total: 10_000 - amount,
+});
 
 describe("what is still to be taken back of an order's earned points", () => {
   it("nothing without a cause, or without points earned by this order", () => {
@@ -29,29 +53,88 @@ describe("what is still to be taken back of an order's earned points", () => {
     );
   });
 
-  it("all of it for a cancelled order or a withdrawal, the share for a card refund", () => {
+  it("all of it for a cancelled order or a withdrawal, the share for a later refund", () => {
     assert.equal(of({ cancelled: true })?.due, 100);
     assert.equal(of({ withdrawal: true })?.due, 100);
-    assert.equal(of({ refunded: 2_500 })?.due, 25);
-    assert.equal(of({ refunded: 2_500, withdrawal: true })?.due, 25);
-    assert.equal(of({ refunded: 20_000 })?.due, 100);
+    assert.equal(of(laterRefund(2_500))?.due, 25);
+    assert.equal(of({ ...laterRefund(2_500), withdrawal: true })?.due, 25);
+    assert.equal(of(laterRefund(10_000))?.due, 100);
+  });
+
+  it("only a withdrawal without a later refund lets the colleague take less", () => {
+    assert.equal(of({ withdrawal: true })?.adjustable, true);
+    assert.equal(of({ cancelled: true })?.adjustable, false);
+    assert.equal(
+      of({ ...laterRefund(2_500), withdrawal: true })?.adjustable,
+      false,
+    );
+  });
+
+  it("what went back before the closing is already left out of the points", () => {
+    // a goodwill refund, then the closing: the points were computed on what was left
+    const goodwill = {
+      captured: 20_000,
+      refunded: 5_000,
+      refunds: [before(5_000)],
+      creditLines: [before(5_000)],
+      total: 15_000,
+    };
+    assert.equal(of(goodwill), null);
+    assert.equal(of({ ...goodwill, withdrawal: true })?.due, 100);
+    // and a second one after it counts against what was left at closing
+    const both = of({
+      captured: 20_000,
+      refunded: 8_000,
+      refunds: [before(5_000), after(3_000)],
+      creditLines: [before(5_000), after(3_000)],
+      total: 12_000,
+    });
+    assert.equal(both?.refunded, 3_000);
+    assert.equal(both?.due, 20);
+  });
+
+  it("paying back after the closing what was owed at it is not a reason", () => {
+    // a line removed before the closing: the total is lower, no credit line, the money goes back later
+    assert.equal(
+      of({
+        captured: 20_000,
+        total: 15_000,
+        refunded: 5_000,
+        refunds: [after(5_000)],
+      }),
+      null,
+    );
+  });
+
+  it("says a refund of unknown date, and computes no amount from it", () => {
+    for (const refunds of [[], [{ amount: 2_500 }], [after(1_000)]]) {
+      const signal = of({ refunded: 2_500, refunds, total: 7_500 });
+      assert.equal(signal?.undated, true);
+      assert.equal(signal?.due, 0);
+      assert.equal(signal?.adjustable, false);
+      assert.equal(signal?.refunded, 2_500);
+    }
+    // a cancelled order needs no date: all of it
+    assert.equal(of({ cancelled: true, refunded: 2_500 })?.due, 100);
   });
 
   it("only what is not taken back yet, and gone once nothing is left", () => {
     const entries = [
       row("accrue:order_1", 100),
-      row("os:accrual-back:order_1:25", -25),
-      row("os:accrual-back:order_2:10", -10),
+      row("os:accrual-back:order_1:0", -25),
+      row("os:accrual-back:order_2:0", -10),
     ];
-    assert.deepEqual(of({ entries, refunded: 5_000 }), {
+    assert.deepEqual(of({ entries, ...laterRefund(5_000) }), {
       earned: 100,
       taken: 25,
       due: 25,
       cancelled: false,
       refunded: 5_000,
       withdrawal: false,
+      adjustable: false,
+      undated: false,
     });
-    assert.equal(of({ entries, refunded: 2_500 }), null);
+    assert.equal(of({ entries, ...laterRefund(2_500) }), null);
   });
 
   it("never more than the balance holds, and still says so when it holds nothing", () => {
