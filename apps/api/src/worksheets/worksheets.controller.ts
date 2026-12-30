@@ -294,7 +294,7 @@ export class WorksheetsController {
   @Get(":id/entries")
   @RequirePermissions(PERMISSIONS.SERVICE_VIEW)
   entries(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.service.entries(id, user.id);
+    return this.service.entries(id, user);
   }
 
   @Post(":id/entries")

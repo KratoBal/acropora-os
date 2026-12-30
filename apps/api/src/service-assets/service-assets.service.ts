@@ -264,8 +264,9 @@ export class ServiceAssetsService {
    * A NÉV-ÜTKÖZÉS ELLENŐRZÉSE, A MENTÉS ELŐTT. Lásd a vezérlő jegyzetét: ez
    * a MENTÉS ELÉ kerülő, olvasó lépés, nem a létrehozás egy ága.
    */
-  nameMatches(name: string) {
-    return this.repository.matchesByName(name);
+  async nameMatches(name: string, user: AuthenticatedUser) {
+    const { scope, assignedUnitIds } = await this.latasiHatokor(user);
+    return this.repository.matchesByName(name, scope, assignedUnitIds);
   }
 
   /**
