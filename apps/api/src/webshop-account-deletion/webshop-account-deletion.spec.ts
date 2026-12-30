@@ -319,6 +319,8 @@ describe("the calls to the shop", () => {
         })) as typeof fetch,
       20,
     );
-    await assert.rejects(slow.deleteAccount(ID, { email: EMAIL, actor: "u" }));
+    await assert.rejects(slow.deleteAccount(ID, { email: EMAIL, actor: "u" }), {
+      name: "TimeoutError",
+    });
   });
 });
