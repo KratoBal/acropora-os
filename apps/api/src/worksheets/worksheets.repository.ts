@@ -721,21 +721,6 @@ export class WorksheetsRepository extends Repository {
    * there before this write.
    */
   /**
-   * A HIBAJEGY ALA CSATOLHATO MUNKALAPOK.
-   *
-   * A SZUKITES EGYETLEN FELTETELRE EPUL: nincs mogotte hibajegy. SEMMI MAS.
-   *
-   * Kezenfekvo volna a friss vagy nyitott lapokra szukiteni, es az pontosan a
-   * folyamat felet vagna el. A masodik ut lenyege, hogy a lap MAR REGEN
-   * elkeszulhetett - karbantartas kozben derult ki a hiba, a szerelo felvette
-   * a lapot, atadta, es a hibajegy csak HETEKKEL kesobb szuletik meg nalunk.
-   * Egy "csak a mai piszkozatok" valaszto mellett az a lap soha nem kerulne
-   * hibajegy ala, es a felhasznalo nem is ertene, miert nem talalja.
-   *
-   * Ezert nem szur allapotra, korra es atadottsagra. A LEZART lap is
-   * csatolhato: a lezaras a dokumentumrol szol, a csatolas a besorolasrol.
-   */
-  /**
    * The ticket of a sheet is named to a partner account only if that account can
    * open the ticket itself (card 0f13b8b4); the sheet stays as it is.
    */
@@ -767,6 +752,21 @@ export class WorksheetsRepository extends Repository {
     );
   }
 
+  /**
+   * A HIBAJEGY ALA CSATOLHATO MUNKALAPOK.
+   *
+   * A SZUKITES EGYETLEN FELTETELRE EPUL: nincs mogotte hibajegy. SEMMI MAS.
+   *
+   * Kezenfekvo volna a friss vagy nyitott lapokra szukiteni, es az pontosan a
+   * folyamat felet vagna el. A masodik ut lenyege, hogy a lap MAR REGEN
+   * elkeszulhetett - karbantartas kozben derult ki a hiba, a szerelo felvette
+   * a lapot, atadta, es a hibajegy csak HETEKKEL kesobb szuletik meg nalunk.
+   * Egy "csak a mai piszkozatok" valaszto mellett az a lap soha nem kerulne
+   * hibajegy ala, es a felhasznalo nem is ertene, miert nem talalja.
+   *
+   * Ezert nem szur allapotra, korra es atadottsagra. A LEZART lap is
+   * csatolhato: a lezaras a dokumentumrol szol, a csatolas a besorolasrol.
+   */
   async attachableWorksheets(customerId: string, scope: PartnerScope) {
     // the units of the caller, as on the list and the detail; without a user nothing is assigned
     const unitIds =

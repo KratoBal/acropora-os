@@ -1601,7 +1601,8 @@ export class WorksheetsService {
         actorUserId,
       });
 
-    return this.detailAfterWrite(id);
+    // a partner signs too: the answer is what a read of the sheet would give them
+    return this.detail(id, scope);
   }
 
   /**
