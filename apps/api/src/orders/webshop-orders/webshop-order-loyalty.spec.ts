@@ -27,6 +27,7 @@ const USER = {
   id: "user_1",
   email: "k@acropora.hu",
   displayName: "Kiss Márta",
+  role: "SALES",
 } as AuthenticatedUser;
 
 const ledger = (balance: number): MedusaLoyalty => ({
