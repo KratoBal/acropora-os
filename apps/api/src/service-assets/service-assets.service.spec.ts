@@ -1,5 +1,5 @@
 import type { PartnerScope } from "../auth/partner-scope.util.js";
-import { belsosUser } from "../testing/scope-user.fixture.js";
+import { belsosUser, vevoUser } from "../testing/scope-user.fixture.js";
 import assert from "node:assert/strict";
 import { InMemoryDocumentStore } from "./document-store/in-memory-document-store.js";
 import test from "node:test";
@@ -163,7 +163,7 @@ test("rejects a parent asset owned by a different customer", async () => {
           name: "Szivattyú",
         },
         "user-1",
-        { kind: "internal" },
+        belsosUser(),
       ),
     BadRequestException,
   );
@@ -206,7 +206,7 @@ test("rejects creating a customer-owned asset, even when the request never menti
           name: "Szivattyú",
         },
         "user-1",
-        { kind: "internal" },
+        belsosUser(),
       ),
     (error: unknown) => {
       assert.ok(
@@ -509,7 +509,7 @@ test("a belsős felhasználó megtudja, melyik eset áll fenn", async () => {
           labelCode: "V2196",
         },
         "user-1",
-        { kind: "internal" },
+        belsosUser(),
       ),
     (error: unknown) => {
       assert.ok(error instanceof ConflictException);
@@ -705,6 +705,7 @@ test("foglalt kódnál a belsős megtudja, MELYIK eszközön áll, a partner nem
   // matrica elott megall), ugyanugy, mint a szomszed "osszevont" allitasban
   const partnerService = new ServiceAssetsService(
     repository({
+      assignedUnitIds: async () => ["department-1"],
       validationContext: async () => ({
         customer: null,
         supplier: { id: "supplier-1", isActive: true },
@@ -735,7 +736,7 @@ test("foglalt kódnál a belsős megtudja, MELYIK eszközön áll, a partner nem
           labelCode: "V2196",
         },
         "user-1",
-        { kind: "customer", customerId: "customer-1" },
+        vevoUser("customer-1"),
       ),
     (error: unknown) => {
       assert.ok(error instanceof ConflictException);
@@ -753,6 +754,7 @@ test("foglalt kódnál a belsős megtudja, MELYIK eszközön áll, a partner nem
 test("a partner az összevont üzenetet kapja", async () => {
   const service = new ServiceAssetsService(
     repository({
+      assignedUnitIds: async () => ["department-1"],
       // SUPPLIER: az eszköz tulajdonosa, nem a hívó -- a hívó továbbra is
       // partner-scope-ú ("customer" lent), csak az eszköz nem vevő-tulajdonú,
       // mert a mai szigorítás azt mindig elutasítaná a matricakód-üzenet
@@ -789,7 +791,7 @@ test("a partner az összevont üzenetet kapja", async () => {
           labelCode: "V2196",
         },
         "user-1",
-        { kind: "customer", customerId: "customer-1" },
+        vevoUser("customer-1"),
       ),
     (error: unknown) => {
       assert.ok(error instanceof ConflictException);
@@ -854,7 +856,7 @@ test("a fél teljesítmény-pár 400-at ad, és megnevezi a hiányzó felet", as
           performance: "500",
         },
         "user-1",
-        { kind: "internal" },
+        belsosUser(),
       ),
     (error: unknown) => {
       // A VALASZKOD: 400, nem 409 es nem 500.
@@ -913,7 +915,7 @@ test("a másik fél hiányára a MÁSIK mondat jön", async () => {
           performanceUnitId: "uom-1",
         },
         "user-1",
-        { kind: "internal" },
+        belsosUser(),
       ),
     (error: unknown) => {
       assert.ok(error instanceof BadRequestException);
@@ -961,7 +963,7 @@ test("a rossz alakú térfogat 400-at ad", async () => {
           volume: "abc",
         },
         "user-1",
-        { kind: "internal" },
+        belsosUser(),
       ),
     (error: unknown) => {
       assert.ok(
@@ -997,7 +999,7 @@ test("rejects creating a supplier-owned asset without a department", async () =>
           name: "Szivattyú",
         },
         "user-1",
-        { kind: "internal" },
+        belsosUser(),
       ),
     (error: unknown) => {
       assert.ok(
@@ -1133,7 +1135,7 @@ test("a létrehozás után a Jev-javaslat feloldása az új eszköz azonosítój
       labelCode: "V2196",
     },
     "user-1",
-    { kind: "internal" },
+    belsosUser(),
   );
   assert.equal(mentett.id, "uj-eszkoz");
   assert.deepEqual(feloldasok, [
@@ -1167,7 +1169,7 @@ test("a feloldó nélkül (a pilot modul hiányában) a létrehozás változatla
       labelCode: "V2196",
     },
     "user-1",
-    { kind: "internal" },
+    belsosUser(),
   );
   assert.equal(mentett.id, "uj-eszkoz");
 });

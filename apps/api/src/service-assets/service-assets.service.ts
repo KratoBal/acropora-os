@@ -6,6 +6,7 @@ import type {
   PartnerScope,
 } from "../auth/partner-scope.util.js";
 import { partnerScopeOf } from "../auth/partner-scope.util.js";
+import { requireInternalWriter } from "../worksheets/worksheet-internal-write.js";
 import { assetDeletionRefusal } from "./asset-deletion.js";
 import {
   ASSET_DOCUMENT_TEXT_MAX_BYTES,
@@ -111,6 +112,13 @@ const MATRICA_UZENET_BELSOS =
   "Ez a matricakód nincs kiadva, vagy már egy másik eszközön áll. Nézd meg a kiadott kódok listáját, vagy olvass be másik matricát.";
 const MATRICA_UZENET_PARTNER =
   "Ez a matricakód nem köthető ehhez az eszközhöz. Olvass be másik matricát.";
+
+export const REFERENCE_REFUSAL_MESSAGE =
+  "A megadott tulajdonos, helyszín vagy szülőeszköz nem választható.";
+
+function refuseReference(): never {
+  throw new BadRequestException(REFERENCE_REFUSAL_MESSAGE);
+}
 
 @Injectable()
 export class ServiceAssetsService {
@@ -299,6 +307,46 @@ export class ServiceAssetsService {
    * a vegpont `SERVICE_ASSET_DELETE` jog alatt all, amit partner-fiok NEM kap
    * meg (merve ugyanakkor). Ott tehat a jog tenyleg kapu, itt nem volt az.
    */
+  /**
+   * The unit and the parent a partner account may name: a unit it holds (on the
+   * supplier side the company check of `validateReferences` is the limit), a
+   * parent it can see.
+   */
+  private async requireHeldReferences(
+    {
+      scope,
+      assignedUnitIds,
+    }: { scope: PartnerScope; assignedUnitIds: string[] },
+    refs: { departmentId?: string | null; parentAssetId?: string | null },
+  ) {
+    if (
+      scope.kind === "customer" &&
+      refs.departmentId &&
+      !assignedUnitIds.includes(refs.departmentId)
+    )
+      refuseReference();
+    if (
+      refs.parentAssetId &&
+      !(await this.repository.detail(
+        refs.parentAssetId,
+        scope,
+        assignedUnitIds,
+      ))
+    )
+      refuseReference();
+  }
+
+  /** For a partner account every reference refusal is the same one. */
+  private async asCaller(scope: PartnerScope, check: () => Promise<unknown>) {
+    try {
+      await check();
+    } catch (error) {
+      if (scope.kind !== "internal" && error instanceof BadRequestException)
+        refuseReference();
+      throw error;
+    }
+  }
+
   private async requireAssetInScope(id: string, user: AuthenticatedUser) {
     const asset = await this.detail(id, user);
     return asset;
@@ -370,17 +418,14 @@ export class ServiceAssetsService {
     input: CreateAssetDto,
     actorUserId: string,
     /**
-     * A HATOKOR CSAK A HIBAUZENET MIATT KELL, es ezt ki kell mondani, mert
-     * kulonben a kovetkezo olvaso azt hiszi, hogy a letrehozas szur ra.
-     *
-     * Balazs dontese (2026-09-02 20:2x): "a sajat embereinknek mondjuk meg
-     * melyik eset all fenn". A BELSOS felhasznalo megtudja, hogy a kod nincs
-     * kiadva VAGY mar mason all; a PARTNER a mai, osszevont uzenetet kapja --
-     * mert a ket eset kulonvalasztasa nala felterkepezhetove tenne a kiadott
-     * keszletet (ot karakteres kod).
+     * The caller decides what may be referenced (see `requireHeldReferences`) and
+     * which message a refused label code gets (Balázs, 2026-09-02: the detail is
+     * for our own people only).
      */
-    scope: PartnerScope,
+    user: AuthenticatedUser,
   ) {
+    const caller = await this.latasiHatokor(user);
+    const { scope } = caller;
     /**
      * A MATRICA-SZABALY EGY HELYEN ALL, ES ITT KERDEZZUK MEG.
      *
@@ -413,15 +458,30 @@ export class ServiceAssetsService {
     )
       throw new BadRequestException(ASSET_DEPARTMENT_PRESENCE_REFUSAL_MESSAGE);
 
-    await this.validateReferences({
-      ownerType: input.ownerType,
-      ownerId: input.ownerId,
-      customerAddressId: input.customerAddressId,
-      departmentId: input.departmentId,
-      aquariumId: input.aquariumId,
-      parentAssetId: input.parentAssetId,
-      productVariantId: input.productVariantId,
-    });
+    if (scope.kind !== "internal") {
+      if (input.customerAddressId || input.aquariumId)
+        requireInternalWriter(user, "Cím és akvárium megadása");
+      if (
+        (scope.kind === "supplier" &&
+          (input.ownerType !== "SUPPLIER" ||
+            input.ownerId !== scope.supplierId)) ||
+        (scope.kind === "customer" && !input.departmentId)
+      )
+        refuseReference();
+      await this.requireHeldReferences(caller, input);
+    }
+
+    await this.asCaller(scope, () =>
+      this.validateReferences({
+        ownerType: input.ownerType,
+        ownerId: input.ownerId,
+        customerAddressId: input.customerAddressId,
+        departmentId: input.departmentId,
+        aquariumId: input.aquariumId,
+        parentAssetId: input.parentAssetId,
+        productVariantId: input.productVariantId,
+      }),
+    );
     let mentett: Awaited<ReturnType<ServiceAssetsRepository["create"]>>;
     try {
       mentett = await this.repository.create(input, actorUserId, {
@@ -582,6 +642,22 @@ export class ServiceAssetsService {
     await this.requireAssetInScope(id, user);
     const existing = await this.repository.basic(id);
     if (!existing) throw new NotFoundException("Az eszköz nem található.");
+    const caller = await this.latasiHatokor(user);
+    const { scope } = caller;
+    // who owns it and where it stands is ours to say; a partner moves it only between the units it holds
+    if (scope.kind !== "internal") {
+      if (
+        input.ownerType !== undefined ||
+        input.ownerId !== undefined ||
+        input.customerAddressId !== undefined ||
+        input.aquariumId !== undefined
+      )
+        requireInternalWriter(
+          user,
+          "A tulajdonos, a cím és az akvárium módosítása",
+        );
+      await this.requireHeldReferences(caller, input);
+    }
     if ((input.ownerType === undefined) !== (input.ownerId === undefined))
       throw new BadRequestException(
         "A tulajdonos típusa és azonosítója csak együtt módosítható.",
@@ -624,39 +700,35 @@ export class ServiceAssetsService {
     )
       throw new BadRequestException(ASSET_DEPARTMENT_PRESENCE_REFUSAL_MESSAGE);
 
-    await this.validateReferences({
-      ownerType,
-      ownerId,
-      customerAddressId:
-        ownerType === "SUPPLIER"
-          ? null
-          : input.customerAddressId === undefined
-            ? existing.customerAddressId
-            : input.customerAddressId,
-      departmentId: input.departmentId,
-      aquariumId:
-        ownerType === "SUPPLIER"
-          ? null
-          : input.aquariumId === undefined
-            ? existing.aquariumId
-            : input.aquariumId,
-      parentAssetId,
-      productVariantId:
-        input.productVariantId === undefined
-          ? existing.productVariantId
-          : input.productVariantId,
-    });
+    await this.asCaller(scope, () =>
+      this.validateReferences({
+        ownerType,
+        ownerId,
+        customerAddressId:
+          ownerType === "SUPPLIER"
+            ? null
+            : input.customerAddressId === undefined
+              ? existing.customerAddressId
+              : input.customerAddressId,
+        departmentId: input.departmentId,
+        aquariumId:
+          ownerType === "SUPPLIER"
+            ? null
+            : input.aquariumId === undefined
+              ? existing.aquariumId
+              : input.aquariumId,
+        parentAssetId,
+        productVariantId:
+          input.productVariantId === undefined
+            ? existing.productVariantId
+            : input.productVariantId,
+      }),
+    );
     try {
       return await this.repository.update(id, input, actorUserId);
     } catch (error) {
-      /**
-       * A HATOKOR KIMONDVA `internal`, mert a vegpont `SERVICE_MANAGE` jog
-       * alatt all (a kontroller 193. sora). Enelkul a `map` a PARTNER-nek
-       * szant, OSSZEVONT mondatot adna vissza egy belsos kezelonek -- aki
-       * viszont latja a kiadott kodok listajat, tehat neki a ket eset
-       * kulonvalasztasa hasznos es nem szivargas.
-       */
-      this.map(error, { kind: "internal" });
+      // a partner holds `SERVICE_MANAGE` too: the message follows the caller, as on create
+      this.map(error, scope);
     }
   }
 
