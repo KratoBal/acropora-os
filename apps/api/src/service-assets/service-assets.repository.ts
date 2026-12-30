@@ -2088,6 +2088,13 @@ export class ServiceAssetsRepository extends Repository {
          * A TERFOGAT ALAKJA, UGYANITT ES UGYANEZERT -- de par nelkul.
          */
         const volume = volumeValue(input.volume);
+        // an owner sent back unchanged is not a move: only a real one takes the
+        // address and the aquarium of the previous owner off the asset
+        const ownerMoves =
+          input.ownerType !== undefined &&
+          (input.ownerType === "CUSTOMER"
+            ? existing.customerId !== input.ownerId
+            : existing.supplierId !== input.ownerId);
         const data: Prisma.AssetUncheckedUpdateManyInput = {
           customerId:
             input.ownerType === undefined
@@ -2102,8 +2109,13 @@ export class ServiceAssetsRepository extends Repository {
                 ? input.ownerId
                 : null,
           customerAddressId:
-            input.ownerType === "SUPPLIER" ? null : input.customerAddressId,
-          aquariumId: input.ownerType === "SUPPLIER" ? null : input.aquariumId,
+            input.ownerType === "SUPPLIER" && ownerMoves
+              ? null
+              : input.customerAddressId,
+          aquariumId:
+            input.ownerType === "SUPPLIER" && ownerMoves
+              ? null
+              : input.aquariumId,
           /**
            * Vevo tulajdonosra valtaskor az alegyseg TORLODIK, ahogy a cim is
            * torlodik szallitora valtaskor: a ket mezo egymast zarja ki.

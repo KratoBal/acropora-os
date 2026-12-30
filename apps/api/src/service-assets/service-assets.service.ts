@@ -114,7 +114,7 @@ const MATRICA_UZENET_PARTNER =
   "Ez a matricakód nem köthető ehhez az eszközhöz. Olvass be másik matricát.";
 
 export const REFERENCE_REFUSAL_MESSAGE =
-  "A megadott tulajdonos, helyszín, akvárium vagy szülőeszköz nem választható.";
+  "A megadott tulajdonos, helyszín, akvárium, termék vagy szülőeszköz nem választható.";
 
 function refuseReference(): never {
   throw new BadRequestException(REFERENCE_REFUSAL_MESSAGE);
@@ -278,36 +278,6 @@ export class ServiceAssetsService {
   }
 
   /**
-   * AZ ESZKOZ LETEZIK-E, ES A KEROE-E -- A KET IRO UT KOZOS KAPUJA.
-   *
-   * === MIERT KELL, HOLOTT A VEGPONTON MAR ALL EGY JOG ===
-   *
-   * A `PATCH :id` es a `POST :id/qr/rotate` a `SERVICE_MANAGE` jog alatt all,
-   * es ez a jog NEM belsos jelolo: a `PARTNER_SERVICE` szerep MEGKAPJA
-   * (`ROLE_PERMISSIONS`, merve 2026-09-21). Balazs kifejezetten kerte, hogy a
-   * partner tudjon dokumentumot feltolteni az eszkozre es a hibajegyre, es az
-   * UGYANEZEN a jogon all -- tehat a jogot elvenni nem lehet, mert azzal a
-   * feltoltes is elveszne.
-   *
-   * A HATAR EZERT A HATOKOR, NEM A JOG. Es a kerdes, amit ez a sor feltesz,
-   * nem az, hogy a hivonak VAN-E JOGA szerkeszteni, hanem hogy EZT AZ
-   * ESZKOZT kezeli-e. A ketto kulonbsege nem szohasznalat: a partner a SAJAT
-   * eszkozet tovabbra is szerkesztheti, es epp ezert lenne felrevezeto egy
-   * "nincs jogod" alaku elutasitas.
-   *
-   * === MIERT 404, ES NEM 403 ===
-   *
-   * Ugyanaz, mint a `detail` es a `scan` agan: egy idegen hatokorbol nezve az
-   * a sor NEM LETEZIK. Egy 403 elarulna, hogy letezik -- es epp az eszkoz
-   * azonositoja az, amibol egy vegigprobalas indulna.
-   *
-   * === AMIT EZ A KAPU SZANDEKOSAN NEM ERINT ===
-   *
-   * A `remove` tovabbra is BELSOS agon ellenorzi a letezest, es az helyes: az
-   * a vegpont `SERVICE_ASSET_DELETE` jog alatt all, amit partner-fiok NEM kap
-   * meg (merve ugyanakkor). Ott tehat a jog tenyleg kapu, itt nem volt az.
-   */
-  /**
    * The unit and the parent a partner account may name: a unit it holds (on the
    * supplier side the company check of `validateReferences` is the limit), a
    * parent it can see.
@@ -347,6 +317,36 @@ export class ServiceAssetsService {
     }
   }
 
+  /**
+   * AZ ESZKOZ LETEZIK-E, ES A KEROE-E -- A KET IRO UT KOZOS KAPUJA.
+   *
+   * === MIERT KELL, HOLOTT A VEGPONTON MAR ALL EGY JOG ===
+   *
+   * A `PATCH :id` es a `POST :id/qr/rotate` a `SERVICE_MANAGE` jog alatt all,
+   * es ez a jog NEM belsos jelolo: a `PARTNER_SERVICE` szerep MEGKAPJA
+   * (`ROLE_PERMISSIONS`, merve 2026-09-21). Balazs kifejezetten kerte, hogy a
+   * partner tudjon dokumentumot feltolteni az eszkozre es a hibajegyre, es az
+   * UGYANEZEN a jogon all -- tehat a jogot elvenni nem lehet, mert azzal a
+   * feltoltes is elveszne.
+   *
+   * A HATAR EZERT A HATOKOR, NEM A JOG. Es a kerdes, amit ez a sor feltesz,
+   * nem az, hogy a hivonak VAN-E JOGA szerkeszteni, hanem hogy EZT AZ
+   * ESZKOZT kezeli-e. A ketto kulonbsege nem szohasznalat: a partner a SAJAT
+   * eszkozet tovabbra is szerkesztheti, es epp ezert lenne felrevezeto egy
+   * "nincs jogod" alaku elutasitas.
+   *
+   * === MIERT 404, ES NEM 403 ===
+   *
+   * Ugyanaz, mint a `detail` es a `scan` agan: egy idegen hatokorbol nezve az
+   * a sor NEM LETEZIK. Egy 403 elarulna, hogy letezik -- es epp az eszkoz
+   * azonositoja az, amibol egy vegigprobalas indulna.
+   *
+   * === AMIT EZ A KAPU SZANDEKOSAN NEM ERINT ===
+   *
+   * A `remove` tovabbra is BELSOS agon ellenorzi a letezest, es az helyes: az
+   * a vegpont `SERVICE_ASSET_DELETE` jog alatt all, amit partner-fiok NEM kap
+   * meg (merve ugyanakkor). Ott tehat a jog tenyleg kapu, itt nem volt az.
+   */
   private async requireAssetInScope(id: string, user: AuthenticatedUser) {
     const asset = await this.detail(id, user);
     return asset;
@@ -716,11 +716,10 @@ export class ServiceAssetsService {
      *
      * AMIT EZ NEM FED LE, SZÁNDÉKOSAN: ha a hívó CUSTOMER-ről SUPPLIER-re
      * vált ÉS nem küld departmentId-t, a végső érték az `existing` sorból
-     * öröklődne -- de a `repository.basic()` ma nem adja vissza a meglévő
-     * departmentId-t, tehát ez innen nem eldönthető. Ma ez nem kockázat: a
-     * CUSTOMER_OWNER ág mindig elutasítja az ownerType: CUSTOMER-t, tehát
-     * nem is létezhet olyan meglévő sor, aminek CUSTOMER tulajdonosa van (a
-     * mérés szerint 0/124 éles eszköz ilyen).
+     * öröklődne, és ezt itt nem nézzük. Ma ez nem kockázat: a CUSTOMER_OWNER
+     * ág mindig elutasítja az ownerType: CUSTOMER-t, tehát nem is létezhet
+     * olyan meglévő sor, aminek CUSTOMER tulajdonosa van (a mérés szerint
+     * 0/124 éles eszköz ilyen).
      */
     if (
       assetDepartmentPresenceRefusal({
@@ -778,10 +777,10 @@ export class ServiceAssetsService {
    * (staff és partner) által elérhető jogot szűkít tovább egyetlen
    * fiókra.
    *
-   * UTÁNA A MEGLÉVŐ `update()`-ot HÍVJA, VÁLTOZATLANUL -- innentől a
-   * hatókör- (`requireAssetInScope`) és ütközés-védelem
-   * (`asset-field-conflict.ts`) pontosan úgy fut, mint bármely más
-   * hívónál.
+   * UTÁNA AZ ÁLTALÁNOS MÓDOSÍTÁS ÍRÓJÁT (`write`) HÍVJA -- a hatókör-
+   * (`requireAssetInScope`) és ütközés-védelem (`asset-field-conflict.ts`)
+   * ugyanúgy fut, mint a `PATCH :id` útján. Az egyetlen különbség: partnernek
+   * itt szabad akváriumot megnevezni, ha a hívó látja.
    */
   async assignAquarium(
     id: string,

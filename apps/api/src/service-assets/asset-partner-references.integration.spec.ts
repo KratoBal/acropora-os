@@ -414,6 +414,56 @@ describe(
       }
     });
 
+    const moves = (assetId: string) =>
+      prisma.assetEvent.count({
+        where: { assetId, type: "PLACEMENT_CHANGED" },
+      });
+
+    it("keeps the aquarium when the whole form comes back with the same owner", async () => {
+      // the account without the assignment right, and our own web editor, which
+      // sends the owner on every save and never the aquarium
+      for (const by of [plainAccount, internal]) {
+        const asset = await file();
+        await assign(asset.id, heldTank, customerAccount);
+        const before = await moves(asset.id);
+        const name = `${PREFIX} eszköz mentve ${by.id} ${asset.id}`;
+        await change(
+          asset.id,
+          {
+            ownerType: "SUPPLIER",
+            ownerId: own.supplierId,
+            customerAddressId: null,
+            departmentId: heldA,
+            parentAssetId: null,
+            name,
+          },
+          by,
+        );
+        const after = await row(asset.id);
+        assert.equal(after.name, name);
+        assert.equal(after.aquariumId, heldTank);
+        assert.equal(await moves(asset.id), before);
+      }
+    });
+
+    it("drops the aquarium when the asset really changes owner", async () => {
+      const asset = await file();
+      await assign(asset.id, heldTank, customerAccount);
+      await change(
+        asset.id,
+        {
+          ownerType: "SUPPLIER",
+          ownerId: other.supplierId,
+          departmentId: foreignUnit,
+          parentAssetId: null,
+        },
+        internal,
+      );
+      const after = await row(asset.id);
+      assert.equal(after.supplierId, other.supplierId);
+      assert.equal(after.aquariumId, null);
+    });
+
     it("assigns and removes an aquarium of a held unit, as the portal sends it", async () => {
       const asset = await file();
       await assign(asset.id, heldTank, customerAccount);
