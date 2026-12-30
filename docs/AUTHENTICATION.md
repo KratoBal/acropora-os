@@ -286,6 +286,22 @@ auditsor megadja a lezárt munkamenetek számát és hogy a küldő munkamenete
 megmaradt-e (`keptCurrentSession`). A `signing-code` cseréje munkamenetet nem
 zár le.
 
+### Belépések nyoma, és értesítés a hozzáférések változásáról
+
+Az auditnaplóba egy sor kerül minden sikeres jelszavas belépésről
+(`auth.signed-in`: ki, melyik kliens), és egy minden zárolásról
+(`auth.account-locked`, `auth.address-locked`). Egy-egy hibás próbáról nem, és
+nem létező fiókról sem. A hívó címe egyik sorban sincs benne.
+
+A tulajdonosok és az adminok értesítést kapnak az új vagy újra bekapcsolt
+fiókról, a több jogot adó változásról, a más által állított jelszóról, az új
+gépi tokenről és a kapcsolatok kulcsának cseréjéről
+(`apps/api/src/account-changes`). Az értesítés az auditnapló soraiból készül,
+ezért a parancssori változásról is megy; legfeljebb egy perc a késés. Akinek
+van telefonja az OS-ben, push jön, a többieknek e-mail. Ugyanez az út szól, ha
+a webshopnak új admin fiókja vagy titkos kulcsa lett: ezt az OS negyedóránként
+olvassa, az első olvasás mindet felsorolja.
+
 ### Jelszó beállítása egy felhasználónak
 
 A `passwordHash` mezőt a felhasználó-kezelés (`users/users.repository.ts`)
