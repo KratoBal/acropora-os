@@ -2,6 +2,8 @@
  * A SUPPLIER-SCOPED ACCOUNT ON THE SHEET LISTS (real database: the failure was a
  * filter on a column the table does not have, which only the client rejects).
  */
+// the query DTO's decorators need it before the import below
+import "reflect-metadata";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { prisma } from "@acropora/database";
@@ -92,10 +94,12 @@ describe(
       // the sheet is there for our own people: an empty answer below is the scope
       assert.deepEqual(await listed(internal), [sheetId]);
       assert.deepEqual(await listed(supplier), []);
-      assert.deepEqual(
-        await repository.attachableWorksheets(customerId, supplier),
-        [],
-      );
+      const offered = async (scope: PartnerScope) =>
+        (await repository.attachableWorksheets(customerId, scope)).items.map(
+          (item) => item.id,
+        );
+      assert.deepEqual(await offered(internal), [sheetId]);
+      assert.deepEqual(await offered(supplier), []);
       assert.equal(await repository.detail(sheetId, supplier), null);
     });
 
