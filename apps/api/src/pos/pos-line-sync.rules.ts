@@ -20,18 +20,31 @@ export interface PosOutboxRow {
 
 /** The two ways a row is closed because a newer one publishes the stock (`superseded_by:` and `superseded_by_outbox_id:`). */
 export const SUPERSEDED_NOTE_PREFIX = "superseded_by";
-export const PACKAGE_PRODUCT_NOTE = "package_product_not_stock_managed";
+/** Closed because the old shop counts a package itself; the sync and a migration append where it was closed from. */
+export const PACKAGE_PRODUCT_NOTE_PREFIX = "package_product_not_stock_managed";
+/** A row a person put back in the queue keeps this note when it is then published. */
+export const MANUAL_RETRY_NOTE_PREFIX = "manual_retry";
 
 export function isSuperseded(row: Pick<PosOutboxRow, "resolutionNote">) {
   return row.resolutionNote?.startsWith(SUPERSEDED_NOTE_PREFIX) ?? false;
 }
 
-/** `row`: for a superseded row, the first later row of the same variant and warehouse that was not superseded. */
+/**
+ * `row`: for a superseded row, the first later row of the same variant and warehouse that was not superseded.
+ *
+ * `SUCCEEDED` IS NOT BY ITSELF "SENT": rows are also closed without a call to the old shop, and say so in their note. Only a row
+ * with no note (or a manual retry's) counts as sent; any other closing is unknown, so a new one is never green by itself.
+ */
 export function outboxRowState(
   row: Pick<PosOutboxRow, "status" | "resolutionNote">,
 ): PosSaleLineSyncStatus {
-  if (row.resolutionNote === PACKAGE_PRODUCT_NOTE) return "NOT_APPLICABLE";
-  if (row.status === "SUCCEEDED") return "OK";
+  if (row.resolutionNote?.startsWith(PACKAGE_PRODUCT_NOTE_PREFIX))
+    return "NOT_APPLICABLE";
+  if (row.status === "SUCCEEDED")
+    return row.resolutionNote === null ||
+      row.resolutionNote.startsWith(MANUAL_RETRY_NOTE_PREFIX)
+      ? "OK"
+      : "UNKNOWN";
   // FAILED is a row the worker will try again; DEAD_LETTER is the one that waits for a person
   if (row.status === "DEAD_LETTER") return "FAILED";
   return "PENDING";

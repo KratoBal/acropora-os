@@ -144,9 +144,11 @@ export const SALE_LINE_COLUMNS: PilotTableColumn<SaleLine>[] = [
         {line.variantId === null ? (
           <PilotBadge variant="grey">Kézi tétel</PilotBadge>
         ) : (
-          <PilotBadge variant={syncBadgeVariant(line.syncStatus)}>
-            {SYNC_BADGE_LABEL[line.syncStatus]}
-          </PilotBadge>
+          <span className="whitespace-nowrap">
+            <PilotBadge variant={syncBadgeVariant(line.syncStatus)}>
+              {SYNC_BADGE_LABEL[line.syncStatus]}
+            </PilotBadge>
+          </span>
         )}
         {line.syncError ? (
           <p className="mt-1 break-words text-[10px] text-red-500">

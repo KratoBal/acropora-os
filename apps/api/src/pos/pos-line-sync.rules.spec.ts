@@ -50,6 +50,22 @@ describe("a pénztári tétel szinkronállapota", () => {
     );
   });
 
+  it("does not read a row closed without a call as sent", () => {
+    const closed = (resolutionNote: string) =>
+      outboxRowState({ status: "SUCCEEDED", resolutionNote });
+    assert.deepEqual(
+      [
+        closed("package_product_not_stock_managed:product_sync"),
+        closed("package_product_not_stock_managed:migration_20260731110000"),
+        closed("unas_variant_mapping_retired:product_sync"),
+        closed("a_closing_added_later"),
+        closed("manual_retry"),
+        closed("manual_retry_by:user-1"),
+      ],
+      ["NOT_APPLICABLE", "NOT_APPLICABLE", "UNKNOWN", "UNKNOWN", "OK", "OK"],
+    );
+  });
+
   it("says nothing to send only for a product the old shop does not own, and for a typed-in line", () => {
     assert.deepEqual(states([line("taken-over", "a"), line("typed", null)]), {
       "taken-over": "NOT_APPLICABLE",
