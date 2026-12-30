@@ -17,7 +17,7 @@ import {
   type HttpException,
 } from "@nestjs/common";
 import { prisma } from "@acropora/database";
-import type { AuthenticatedUser } from "@acropora/types";
+import { assetEventText, type AuthenticatedUser } from "@acropora/types";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import { InMemoryDocumentStore } from "./document-store/in-memory-document-store.js";
@@ -465,6 +465,16 @@ describe(
         assert.equal(after.departmentId, heldB);
         assert.equal(after.aquariumId, null);
         assert.equal(await moves(asset.id), before + 1);
+        // the removal itself is what that event records
+        const last = await prisma.assetEvent.findFirstOrThrow({
+          where: { assetId: asset.id, type: "PLACEMENT_CHANGED" },
+          orderBy: { occurredAt: "desc" },
+          select: { type: true, payload: true },
+        });
+        assert.equal(
+          assetEventText(last as Parameters<typeof assetEventText>[0]),
+          "Elhelyezés módosítva: lekerült az akváriumról",
+        );
       }
     });
 
