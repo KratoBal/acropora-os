@@ -121,6 +121,16 @@ export function WebshopAccountDeletionPage() {
     });
   };
 
+  // with an account open it stands beside the button: on a phone the top of the page is out of sight there
+  const errorBox = error ? (
+    <p
+      role="alert"
+      className="rounded-lg bg-pilot-red-50 p-3 text-sm text-pilot-red-700"
+    >
+      {error}
+    </p>
+  ) : null;
+
   return (
     <PilotThemeRoot className="space-y-6">
       <PilotPageHeader
@@ -135,14 +145,7 @@ export function WebshopAccountDeletionPage() {
           Nincs hozzáférésed a webshop-fiókok törléséhez
         </p>
       ) : null}
-      {error ? (
-        <p
-          role="alert"
-          className="rounded-lg bg-pilot-red-50 p-3 text-sm text-pilot-red-700"
-        >
-          {error}
-        </p>
-      ) : null}
+      {account ? null : errorBox}
       {done ? (
         <div
           role="status"
@@ -263,6 +266,7 @@ export function WebshopAccountDeletionPage() {
               onChange={setTyped}
             />
           </label>
+          {errorBox}
           <PilotButton
             variant="danger"
             disabled={busy || !asked || !matches}

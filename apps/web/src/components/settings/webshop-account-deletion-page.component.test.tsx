@@ -159,6 +159,10 @@ describe("WebshopAccountDeletionPage", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(
       failure.message,
     );
+    // beside the button, not at the top of the page
+    expect(screen.getByRole("alert").nextElementSibling).toBe(
+      button("Törlés újraindítása"),
+    );
     expect(screen.queryByText(/a fiók törölve/)).toBeNull();
     fireEvent.click(button("Törlés újraindítása"));
     expect(await screen.findByText(/a fiók törölve/)).toBeTruthy();
