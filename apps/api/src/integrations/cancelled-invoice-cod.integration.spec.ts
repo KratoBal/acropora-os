@@ -160,5 +160,50 @@ describe(
         [n("2"), n("4")],
       );
     });
+
+    it("Foxpost by hand: our own storno makes the invoice dead, as at GLS; an unknown number stays acceptable", async () => {
+      const own = (
+        name: string,
+        extra: Partial<Prisma.InvoiceUncheckedCreateInput>,
+      ) =>
+        prisma.invoice.create({
+          data: {
+            direction: "OUTBOUND",
+            source: "SZAMLAZZ",
+            invoiceNumber: n(name),
+            partnerName: "Kitalalt Vevo",
+            ...extra,
+          },
+        });
+      const stornoed = await own("5", {});
+      await own("6", {
+        documentType: "STORNO",
+        referencedInvoiceId: stornoed.id,
+      });
+      await own("7", { documentType: "PROFORMA" });
+      // a storno that did not get through leaves the invoice alive
+      const kept = await own("8", {});
+      await own("9", {
+        documentType: "STORNO",
+        status: "ISSUE_FAILED",
+        referencedInvoiceId: kept.id,
+      });
+      const dead = async (number: string) =>
+        foxpost.hasDeadOutboundInvoice(number);
+      assert.deepEqual(
+        await Promise.all(
+          [
+            n("5"),
+            n("5").toLowerCase().replace("/", "/ "),
+            n("6"),
+            n("7"),
+            n("8"),
+            n("1"),
+            n("nincs-ilyen"),
+          ].map(dead),
+        ),
+        [true, true, true, true, false, false, false],
+      );
+    });
   },
 );

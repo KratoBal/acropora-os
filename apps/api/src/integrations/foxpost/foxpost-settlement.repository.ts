@@ -20,6 +20,11 @@ import type {
 
 import { listOrderBy } from "../../common/list-sort.js";
 import { cancelledOutside } from "../../billing/cancelled-outside.js";
+import { invoiceNumberKey } from "../../billing/external-billing-one-row.js";
+import {
+  INVOICE_LIVENESS_SELECT,
+  isLiveInvoice,
+} from "../../billing/live-invoice.js";
 import type { FoxpostSettlementListQueryDto } from "./dto/foxpost-settlement-list-query.dto.js";
 import { SETTLEMENT_SORT } from "./foxpost-settlement-sort.js";
 import type { BuiltFoxpostMonthlyReport } from "./foxpost-monthly-report.xlsx.js";
@@ -486,6 +491,24 @@ export class FoxpostSettlementRepository extends Repository {
   /** The numbers among these that Számlázz.hu has as cancelled: UNAS itself keeps giving them as billed. */
   cancelledInvoiceNumbers(numbers: readonly string[]): Promise<Set<string>> {
     return cancelledOutside(numbers);
+  }
+
+  /**
+   * `true`: the OS knows this number as an outgoing document that cannot be marked as paid (`live-invoice.ts`: stornoed by us,
+   * a storno or proforma, not issued). A number the OS does not know at all answers `false`: it may be typed by hand.
+   */
+  async hasDeadOutboundInvoice(invoiceNumber: string): Promise<boolean> {
+    const rows = await prisma.invoice.findMany({
+      where: {
+        direction: "OUTBOUND",
+        // however it was typed: a lower-case or spaced number is still that invoice
+        OR: [invoiceNumber, invoiceNumberKey(invoiceNumber)].map((equals) => ({
+          invoiceNumber: { equals, mode: "insensitive" as const },
+        })),
+      },
+      select: INVOICE_LIVENESS_SELECT,
+    });
+    return rows.some((row) => !isLiveInvoice(row));
   }
 
   /** The order's latest invoice that is not cancelled at Számlázz.hu (b1f3377f); an order without one has nulls. */

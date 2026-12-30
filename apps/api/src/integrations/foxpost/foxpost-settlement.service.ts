@@ -259,6 +259,11 @@ export class FoxpostSettlementService {
       throw new BadRequestException(
         `A(z) ${invoiceNumber} számla érvénytelenítve van, ezért nem jelölhető kifizetettnek.`,
       );
+    // our own storno is not in Számlázz.hu's cancelled rows: the same rule as the GLS approval
+    if (await this.repository.hasDeadOutboundInvoice(invoiceNumber))
+      throw new BadRequestException(
+        `A(z) ${invoiceNumber} számla sztornózott vagy nem kiállított számla, ezért nem jelölhető kifizetettnek.`,
+      );
     const period = await this.repository.approveLine({
       settlementId,
       lineId,
