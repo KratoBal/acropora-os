@@ -1241,6 +1241,8 @@ export interface MedusaAdminClient {
   orderOverview(page: {
     limit: number;
     offset: number;
+    /** Only this order's row; a shop that does not know it yet answers 400. */
+    orderId?: string;
   }): Promise<MedusaOrderOverviewPage>;
   /**
    * A FIGYELMET KÉRŐ RENDELÉSEK: a hiányzó bolti rendelés (`GET
@@ -2486,10 +2488,12 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
   async orderOverview(page: {
     limit: number;
     offset: number;
+    orderId?: string;
   }): Promise<MedusaOrderOverviewPage> {
     const params = new URLSearchParams({
       limit: String(page.limit),
       offset: String(page.offset),
+      ...(page.orderId ? { order_id: page.orderId } : {}),
     });
     return this.request<MedusaOrderOverviewPage>(
       `/admin/order-overview?${params.toString()}`,

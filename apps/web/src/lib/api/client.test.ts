@@ -208,7 +208,10 @@ describe("apiRequest", () => {
    * Traefik hibaoldala szoveg, nem JSON, es eddig mindegyikbol ugyanaz a mondat
    * lett, a statusz nelkul.
    */
-  it("names the HTTP status when the error answer is not JSON (proxy / gateway)", async () => {
+  /*
+    A changing request cut by the proxy may still finish behind it (card 52fe30b1): the sentence says so. A read has nothing to finish.
+  */
+  it("names the HTTP status when the error answer is not JSON (proxy / gateway), and says a change may have happened", async () => {
     for (const status of [500, 502, 504]) {
       globalThis.fetch = vi.fn().mockResolvedValue({
         ok: false,
@@ -224,7 +227,10 @@ describe("apiRequest", () => {
           body: "{}",
         }),
       ).rejects.toThrow(
-        new RegExp(`A kérés feldolgozása nem sikerült \\(HTTP ${status}\\)\\.`),
+        `Nem jött rendes válasz a szervertől (HTTP ${status}). A művelet ettől még lefuthatott: töltsd újra az oldalt, és nézd meg, mielőtt újra próbálod.`,
+      );
+      await expect(apiRequest("/x", "")).rejects.toThrow(
+        `A kérés feldolgozása nem sikerült (HTTP ${status}).`,
       );
     }
   });
