@@ -17,6 +17,7 @@ import type {
 } from "./szamlazz-feeds.repository.js";
 import { preferredSameContentSource } from "./szamlazz-feeds.repository.js";
 import { SzamlazzFeedsService } from "./szamlazz-feeds.service.js";
+import { SzamlazzFeedsController } from "./szamlazz-feeds.controller.js";
 
 /*
   A MINTA a szamlabe.xsd szerint (exchange/szamlazz-xsd, 2026-10-01): a `cim`
@@ -556,5 +557,62 @@ describe("preferredSameContentSource", () => {
     );
     assert.equal(preferredSameContentSource([drive, mail])?.id, "drive");
     assert.equal(preferredSameContentSource([]), null);
+  });
+});
+
+/** A request that says whether anybody started reading its body. */
+function countedRequest(text: string) {
+  const seen = { reads: 0, drained: 0 };
+  return {
+    seen,
+    request: {
+      headers: {},
+      ip: "192.0.2.7",
+      resume: () => {
+        seen.drained += 1;
+      },
+      async *[Symbol.asyncIterator]() {
+        seen.reads += 1;
+        yield Buffer.from(text);
+      },
+    },
+  };
+}
+
+function capturedResponse() {
+  const sent = { status: 0, body: "" };
+  const response = {
+    status(code: number) {
+      sent.status = code;
+      return response;
+    },
+    type: () => response,
+    send: (body: string) => {
+      sent.body = body;
+    },
+    end: () => undefined,
+  };
+  return { sent, response };
+}
+
+describe("SzamlazzFeedsController: what answers before the body", () => {
+  it("off or wrong key: the body is never read; the right key reads it", async () => {
+    for (const [env, key, status] of <
+      [Record<string, string>, string, number][]
+    >[
+      [{ ...live, SZAMLAZZ_SZAMLABE_MODE: "off" }, KEY, 404],
+      [live, "rossz", 200],
+      [live, KEY, 200],
+    ]) {
+      const controller = new SzamlazzFeedsController(setup(env).service);
+      const { request, seen } = countedRequest(szamlabe());
+      const { sent, response } = capturedResponse();
+      await controller.szamlabe(request, response, key);
+      const read = key === KEY && status === 200;
+      assert.deepEqual(
+        [sent.status, seen.reads, seen.drained],
+        [status, read ? 1 : 0, read ? 0 : 1],
+      );
+    }
   });
 });
