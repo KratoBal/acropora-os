@@ -96,6 +96,8 @@ describe("Cápasuli Gmail read-only access", () => {
       ["e.jpg", "image/svg+xml", Buffer.from("<svg/>")],
       ["f.mp4", "application/octet-stream", ftyp("isom")],
       ["g.mov", "video/mp4", ftyp("qt  ")],
+      ["h.jpg", "image/jpeg", ftyp("heic")],
+      ["i.jpg", "image/jpeg", ftyp("avif")],
     ];
     const client = new CapasuliGmailClient(async (input) => {
       const url = new URL(String(input));
@@ -125,6 +127,8 @@ describe("Cápasuli Gmail read-only access", () => {
         ["e.jpg", "application/octet-stream"],
         ["f.mp4", "video/mp4"],
         ["g.mov", "video/quicktime"],
+        ["h.jpg", "application/octet-stream"],
+        ["i.jpg", "application/octet-stream"],
       ],
     );
   });

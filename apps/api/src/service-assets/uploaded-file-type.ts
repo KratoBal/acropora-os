@@ -216,8 +216,13 @@ export function contentTypeFromBytes(bytes: Uint8Array): string {
     return "image/gif";
   if (text.startsWith("RIFF") && text.slice(8, 12) === "WEBP")
     return "image/webp";
-  // the two video containers a phone sends: the brand after `ftyp` tells them apart
-  if (text.slice(4, 8) === "ftyp")
-    return text.slice(8, 12) === "qt  " ? "video/quicktime" : "video/mp4";
+  // the two video containers a phone sends. HEIC and AVIF pictures open with `ftyp`
+  // too, so only the known video brands count
+  if (text.slice(4, 8) === "ftyp") {
+    const brand = text.slice(8, 12);
+    if (brand === "qt  ") return "video/quicktime";
+    if (/^(isom|iso[2-9]|mp4[12]|avc1|M4V |MSNV|dash|3gp.)$/.test(brand))
+      return "video/mp4";
+  }
   return "application/octet-stream";
 }
