@@ -23,9 +23,9 @@ const SAYS: Record<Vouching, string> = {
   "secret-missing-here":
     "Visitor address: OS_WEB_PROXY_SECRET is not set here (or not usable: too short, or not plain characters), but a request came with a visitor's address; every web visitor counts as one address",
   "secret-missing-there":
-    "Visitor address: a request came with a visitor's address and no secret; if it was the web's, OS_WEB_PROXY_SECRET is not set there (or not usable: too short, or not plain characters)",
+    "Visitor address: a request came with a visitor's address and no secret; if it was the web's or the partner portal's, OS_WEB_PROXY_SECRET is not set there (or not usable: too short, or not plain characters)",
   mismatch:
-    "Visitor address: a request came with another secret; if it was the web's, OS_WEB_PROXY_SECRET differs in the two apps",
+    "Visitor address: a request came with another secret; if it was the web's or the partner portal's, OS_WEB_PROXY_SECRET differs in the two apps",
 };
 
 const logger = new Logger("VisitorAddress");
