@@ -2016,6 +2016,7 @@ export {
   INCOMING_READING_SOURCE_LABELS,
   INCOMING_REVIEW_LABELS,
   INCOMING_REVIEW_STATES,
+  POSSIBLE_DUPLICATE_CODE,
 } from "./billing-incoming.js";
 export type {
   IncomingBankMatch,
@@ -2030,6 +2031,7 @@ export type {
   IncomingReadingField,
   IncomingReadingSource,
   IncomingReadingValues,
+  IncomingApprovalInput,
   IncomingReviewInput,
   IncomingReviewState,
   IncomingDocumentOrigin,

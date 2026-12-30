@@ -16,6 +16,7 @@ import {
   mailboxOnlyPaidItems,
   toIncomingListItem,
 } from "../incoming-billing-documents.js";
+import { invoiceNumberKey } from "../external-billing-one-row.js";
 import {
   approvalProblems,
   AUTO_APPROVAL_SKIPPED_PREFIX,
@@ -23,6 +24,7 @@ import {
   IncomingReviewService,
   mergedSources,
   normalizedInput,
+  PossibleDuplicateError,
   senderDomain,
 } from "./incoming-review.service.js";
 
@@ -249,9 +251,16 @@ function harness(input: {
       },
     },
     $transaction: async (fn: (tx: unknown) => unknown) => fn(database),
-    // the key lock (pg_advisory_xact_lock) does nothing here; the number lookup gives every row, and the key decides in JS
+    // the key lock (pg_advisory_xact_lock) does nothing here; the number lookup gives the rows with the asked number, and the key decides in JS
     $executeRaw: async () => 0,
-    $queryRaw: async () => feed.map((row) => ({ id: row.id })),
+    $queryRaw: async (_: unknown, ...asked: unknown[]) =>
+      feed
+        .filter(
+          (row) =>
+            asked.includes(invoiceNumberKey(row.documentNumber as string)) &&
+            !asked.includes(row.source),
+        )
+        .map((row) => ({ id: row.id })),
   };
   const map = new Map<string, DocumentPairing>();
   for (const one of input.pairings)
@@ -497,30 +506,84 @@ describe("approval", () => {
     );
   });
 
-  it("another supplier's invoice with the same number is a different invoice: it gets its own row", async () => {
+  /*
+    UGYANAZ A SZÁM, MÁS SZÁLLÍTÓI KULCS (kártya e0424f64). Lehet két külön számla, és lehet ugyanaz a számla két szállítói azonosítóval
+    (az egyik sor az adószámból kapta a kulcsát, a másik a névből). Ha a bruttó és a pénznem is egyezik, a jóváhagyás visszakérdez. MI
+    PIROSÍT: ha a hasonló számla kérdés nélkül bekerül; ha a megerősített nem, vagy a naplóból nem derül ki, mit erősítettek meg; ha
+    más összegnél vagy pénznemnél is kérdez.
+  */
+  const other = {
+    ...COMPLETE,
+    supplierName: "Más Szállító Ltd.",
+    supplierEuTaxNumber: "IE1111111XX",
+  };
+  const withOneIn = async () => {
     const h = harness({
       pairings: [
         pairing(),
-        // the list showed it under the collector's misread number (niceshops: the number was fixed later)
         pairing({ id: "mail-2", number: "KIT-ROSSZUL-OLVASOTT" }),
       ],
       files: {},
     });
     await h.service.approve("mailbox:mail-1", COMPLETE, "user-1");
-    await h.service.approve(
-      "mailbox:mail-2",
-      {
-        ...COMPLETE,
-        supplierName: "Más Szállító Ltd.",
-        supplierEuTaxNumber: "IE1111111XX",
+    return h;
+  };
+  const rowsWritten = (h: Awaited<ReturnType<typeof withOneIn>>) =>
+    h.writes.filter((w) => w === "incomingBillingDocument.create").length;
+
+  it("the same number, gross and currency from another supplier key: 409 with a code, the row already in is named, nothing is written", async () => {
+    const h = await withOneIn();
+    const before = h.writes.length;
+    await assert.rejects(
+      h.service.approve("mailbox:mail-2", other, "user-1"),
+      (error: unknown) => {
+        assert.ok(error instanceof PossibleDuplicateError);
+        const body = error.getResponse() as { code: string; message: string };
+        assert.equal(error.getStatus(), 409);
+        assert.equal(body.code, "possible_duplicate");
+        assert.match(body.message, /Kitalált Előfizetés Inc\., 2026-10-03/);
+        return true;
       },
-      "user-1",
     );
-    assert.equal(
-      h.writes.filter((w) => w === "incomingBillingDocument.create").length,
-      2,
+    assert.equal(rowsWritten(h), 1);
+    assert.ok(
+      !h.writes.slice(before).includes("incomingBillingDocument.create"),
     );
   });
+
+  it("confirmed as another invoice it gets its own row, and the log names the one it was compared with", async () => {
+    const h = await withOneIn();
+    await h.service.approve("mailbox:mail-2", other, "user-1", true);
+    assert.equal(rowsWritten(h), 2);
+    const last = h.audit.at(-1) as { metadata: Record<string, unknown> };
+    assert.equal(last.metadata.confirmedNotDuplicateOf, "ibd-1");
+  });
+
+  it("a confirmation does not let the very same invoice in twice", async () => {
+    const h = await withOneIn();
+    await assert.rejects(
+      h.service.approve("mailbox:mail-2", COMPLETE, "user-1", true),
+      DuplicateIncomingError,
+    );
+    assert.equal(rowsWritten(h), 1);
+  });
+
+  for (const [name, change] of [
+    ["another gross", { netAmount: "81.31", grossAmount: "81.31" }],
+    ["another currency", { currency: "USD" }],
+    ["another number", { documentNumber: "KIT-2026-0043" }],
+  ] as const)
+    it(`${name} is another invoice: no question, and nothing in the log about one`, async () => {
+      const h = await withOneIn();
+      await h.service.approve(
+        "mailbox:mail-2",
+        { ...other, ...change },
+        "user-1",
+      );
+      assert.equal(rowsWritten(h), 2);
+      const last = h.audit.at(-1) as { metadata: Record<string, unknown> };
+      assert.equal("confirmedNotDuplicateOf" in last.metadata, false);
+    });
 
   it("a second approval is 409", async () => {
     const h = harness({ pairings: [pairing()], files: {} });
