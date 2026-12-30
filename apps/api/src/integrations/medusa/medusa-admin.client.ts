@@ -660,11 +660,12 @@ export interface MedusaOrderOverviewRow {
 
 /** Egy figyelmet kérő rendelés (`GET /admin/order-attention`, commerce-audit-p1). */
 export interface MedusaOrderAttentionItem {
-  kind: "pickup_missing" | "closed_pickup_live";
+  kind: "pickup_missing" | "closed_pickup_live" | "card_refund_sent_back";
   order_id: string | null;
   display_id: number | null;
-  parent_cart_id: string;
-  pickup_cart_id: string;
+  /** `card_refund_sent_back`: null. */
+  parent_cart_id: string | null;
+  pickup_cart_id: string | null;
   since: string;
   minutes: number;
   /** Valaki leállította az ismételt megpróbálást (commerce #607); régi webshop: hiányzik. */
@@ -675,6 +676,8 @@ export interface MedusaOrderAttentionItem {
   pickup_order?: { order_id: string; display_id: number | null };
   /** `closed_pickup_live`: a bolti rendelés közös kártyás, és róla nem vontak le semmit. */
   card_unpaid?: boolean;
+  /** `card_refund_sent_back`: a bank által visszaküldött visszatérítés (commerce #1331); régi webshop: ilyen tétel nincs. */
+  card_refund?: { amount: number; stripe_refund_id: string; shared: boolean };
 }
 
 export interface MedusaStockSettlementRequest {
@@ -2267,12 +2270,19 @@ export interface MedusaTransferRefundState {
   } | null;
 }
 
+/** How much of an error body goes into the error's message, which is what gets logged and stored. */
+const LOGGED_BODY_MAX = 500;
+
 export class MedusaAdminHttpError extends Error {
   constructor(
     readonly status: number,
+    /*
+      THE WHOLE BODY. The operator's sentence is read out of its JSON; cut at 500 characters the JSON did not parse, and the page
+      said only „HTTP 400” in place of the shop's advice (t-20261229-bolti-hibavalasz-vagas). Only the message below is cut.
+    */
     readonly body: string,
   ) {
-    super(`MEDUSA_ADMIN_HTTP_${status}: ${body}`);
+    super(`MEDUSA_ADMIN_HTTP_${status}: ${body.slice(0, LOGGED_BODY_MAX)}`);
     this.name = "MedusaAdminHttpError";
   }
 }
@@ -2394,7 +2404,7 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
       // A törzs hasznos: a Medusa a hibát magyarázza (például hiányzó opció).
       // A fejléceket NEM naplózzuk, mert azok viszik a kulcsot.
       const body = await response.text();
-      throw new MedusaAdminHttpError(response.status, body.slice(0, 500));
+      throw new MedusaAdminHttpError(response.status, body);
     }
     return (await response.json()) as T;
   }
@@ -2414,7 +2424,7 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     });
     if (!response.ok) {
       const body = await response.text();
-      throw new MedusaAdminHttpError(response.status, body.slice(0, 500));
+      throw new MedusaAdminHttpError(response.status, body);
     }
     return { status: response.status, body: (await response.json()) as T };
   }
@@ -3916,7 +3926,7 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
 
     if (!response.ok) {
       const body = await response.text();
-      throw new MedusaAdminHttpError(response.status, body.slice(0, 500));
+      throw new MedusaAdminHttpError(response.status, body);
     }
 
     const payload = (await response.json()) as {

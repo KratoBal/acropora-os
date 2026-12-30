@@ -560,6 +560,19 @@ export function manualRefundBesideTransfer(
 }
 
 /**
+ * A JELZÉS MELLÉ: LE VAN-E MONDVA A RENDELÉS A WEBSHOPBAN (kártya de520d71). A lemondott rendelésre a webshop nem térít vissza (a
+ * Medusa elutasítja), ezért az oldal mást mond. Ez a webshop rendelés-státusza, nem az üzleti státusz: a sikertelen lezárás lemondhatja a
+ * rendelést, és maradhat vele pénz (commerce #1327). Ha a státusz nem olvasható, a mező hiányzik.
+ */
+function manualRefundInShop(
+  manual: WebshopOrderDetail["manualRefund"],
+  orderStatus: string | null | undefined,
+): WebshopOrderDetail["manualRefund"] {
+  if (!manual || !orderStatus) return manual;
+  return { ...manual, shopCancelled: orderStatus === "canceled" };
+}
+
+/**
  * A KÉZI KÁRTYA-VISSZATÉRÍTÉS JELZÉSE (kártya 527ba41e). A webshop a sikertelen lezáráskor, ha a rendelést nem tudja lemondani (feladott
  * csomag: nyitott fulfillment), a pontot és az ajándékkártyát közvetlenül adja vissza, és a rendelés metaadatán nyomot hagy
  * (`unsuccessful_close_credits_given_back`: `credit_lines`, `captured_unrefunded`, `at`). A kártyán rögzített összeget ilyenkor senki nem
@@ -580,6 +593,8 @@ export function manualRefundOf(
   creditLines: number;
   at: string | null;
   settled: { by: string; at: string; note: string | null } | null;
+  refundReturned?: true;
+  notedBefore?: true;
 } | null {
   const mark = metadata?.unsuccessful_close_credits_given_back;
   if (!mark || typeof mark !== "object") return null;
@@ -590,6 +605,8 @@ export function manualRefundOf(
     settled_at,
     settled_by,
     settled_note,
+    failed_refunds,
+    noted_before,
   } = mark as Record<string, unknown>;
   const marked = Number(captured_unrefunded);
   if (!Number.isFinite(marked) || marked <= 0) return null;
@@ -597,6 +614,10 @@ export function manualRefundOf(
   const base = {
     creditLines: Number.isFinite(lines) && lines > 0 ? lines : 0,
     at: typeof at === "string" ? at : null,
+    ...(Array.isArray(failed_refunds) && failed_refunds.length
+      ? { refundReturned: true as const }
+      : {}),
+    ...(noted_before === true ? { notedBefore: true as const } : {}),
   };
   /*
     RENDEZVE (kártya abf3f8f4): a nyomra valaki ráírta, hogy a visszatérítést elvégezte (a Stripe irányítópultján, amit a webshop nem lát).
@@ -616,10 +637,25 @@ export function manualRefundOf(
   }
   const amount =
     typeof outstanding === "number" && Number.isFinite(outstanding)
-      ? Math.min(marked, outstanding)
+      ? Math.min(marked, outstanding - settledBeforeOf(mark))
       : marked;
   if (!(amount > 0)) return null;
   return { amount, ...base, settled: null };
+}
+
+/**
+ * AMIT EGY EMBER MÁR VISSZAKÜLDÖTT, MIELŐTT A NYOM ÚJRA KINYÍLT (kártya 909d3764, commerce #1331): egy korábban rendezett nyom újra kér, ha egy
+ * másik visszatérítés elbukik, és a rendezett rész a `settled_before` listába kerül. A webshop fizetése erről a pénzről nem tud, ezért a
+ * maradékában még benne van: enélkül a jelzés azután is állna, hogy a bukott összeg a webshopból visszament (barracuda 85562). Régi webshop
+ * nyomán ez a mező nincs.
+ */
+function settledBeforeOf(mark: object): number {
+  const parts = (mark as { settled_before?: unknown }).settled_before;
+  if (!Array.isArray(parts)) return 0;
+  return parts.reduce((total: number, part: unknown) => {
+    const amount = Number((part as { amount?: unknown } | null)?.amount);
+    return amount > 0 ? total + amount : total;
+  }, 0);
 }
 
 /** A webshop fizetéseinek vissza nem térített, rögzített összege; `null`: nem olvasható (nincs fizetési gyűjtemény). */
@@ -858,9 +894,12 @@ export function toDetail(input: {
     externalInvoice: input.externalInvoice ?? null,
     parcel: facts.parcel,
     cardPayment: cardPaymentOf(input.orderPayment ?? null, code, now),
-    manualRefund: manualRefundOf(
-      order.metadata,
-      outstandingCapturedOf(order.payment_collections),
+    manualRefund: manualRefundInShop(
+      manualRefundOf(
+        order.metadata,
+        outstandingCapturedOf(order.payment_collections),
+      ),
+      order.status,
     ),
     osCustomer: input.osCustomer ?? null,
     internalNote: input.internalNote ?? null,

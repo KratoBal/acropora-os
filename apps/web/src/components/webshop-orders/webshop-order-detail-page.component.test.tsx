@@ -2525,6 +2525,7 @@ describe("WebshopOrderDetailPage", () => {
         amount: 40700,
         creditLines: 1,
         at: "2026-11-24T20:11:59.000Z",
+        shopCancelled: false,
       },
     });
     render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
@@ -2540,7 +2541,93 @@ describe("WebshopOrderDetailPage", () => {
     creditLines: 1,
     at: "2026-11-24T20:11:59.000Z",
     settled: null,
+    shopCancelled: false,
   };
+
+  /*
+    KÉT HELYZET, KÉT SZÖVEG (kártya de520d71). MI PIROSÍT: lemondott (vagy ismeretlen állapotú) rendelésnél a kezelőt a webshop adminjába
+    küldi; vegyes kosárnál a Stripe irányítópultját ajánlja; a korábban már jelzett vagy a bank által visszaküldött eset nincs kimondva.
+  */
+  const noticeText = async (
+    manualRefund: Record<string, unknown>,
+    extra: Record<string, unknown> = {},
+  ) => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      cardPayment: null,
+      // the base fixture is a mixed cart's order; these read a plain one unless a test says otherwise
+      relatedOrder: null,
+      ...extra,
+      manualRefund: {
+        amount: 40700,
+        creditLines: 0,
+        at: null,
+        ...manualRefund,
+      },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const notice = await screen.findByTestId("manual-refund-notice");
+    const text = notice.textContent ?? "";
+    cleanup();
+    return text;
+  };
+
+  it("a canceled order is not sent to the shop's admin; an unknown state gets the same way without the claim", async () => {
+    const canceled = await noticeText({ shopCancelled: true });
+    expect(canceled).toContain("le van mondva a webshopban");
+    expect(canceled).toContain(
+      "Térítsd vissza a Stripe irányítópultján vagy átutalással",
+    );
+    expect(canceled).not.toContain("adminjában");
+    expect(canceled).not.toContain("sikertelen lezáráskor");
+
+    const unknown = await noticeText({});
+    expect(unknown).toContain(
+      "Térítsd vissza a Stripe irányítópultján vagy átutalással",
+    );
+    expect(unknown).not.toContain("le van mondva");
+    expect(unknown).not.toContain("adminjában");
+  });
+
+  it("a mixed cart's order is told to transfer, not to refund at Stripe", async () => {
+    const mixed = {
+      relatedOrder: { id: "order_39", displayId: 39, role: "pickup" },
+    };
+    const canceled = await noticeText({ shopCancelled: true }, mixed);
+    expect(canceled).toContain("Térítsd vissza átutalással");
+    expect(canceled).not.toContain("Stripe irányítópultján vagy");
+    const open = await noticeText({ shopCancelled: false }, mixed);
+    expect(open).toContain("a Stripe irányítópultján ne téríts vissza");
+    expect(open).not.toContain("Ha a Stripe irányítópultján térítetted vissza");
+  });
+
+  it("says the bank sent a refund back, and that it was flagged before", async () => {
+    const text = await noticeText({
+      shopCancelled: true,
+      refundReturned: true,
+      notedBefore: true,
+    });
+    expect(text).toContain("A visszatérítést a bank visszaküldte");
+    expect(text).toContain(
+      "Ezt korábban már jeleztük: előbb nézd meg, nem ment-e vissza azóta átutalással. Ha visszament, elég rögzítened a „Visszatérítve” gombbal.",
+    );
+    expect(text.indexOf("Ezt korábban már jeleztük")).toBeLessThan(
+      text.indexOf("Térítsd vissza"),
+    );
+    expect(await noticeText({ shopCancelled: true })).not.toContain(
+      "korábban már jeleztük",
+    );
+    // a returned refund of an order that is not canceled: not the admin again
+    const open = await noticeText({
+      shopCancelled: false,
+      refundReturned: true,
+    });
+    expect(open).toContain(
+      "Térítsd vissza a Stripe irányítópultján vagy átutalással",
+    );
+    expect(open).not.toContain("adminjában");
+    expect(open).not.toContain("sikertelen lezáráskor");
+  });
 
   it("the Visszatérítve button asks first, sends the optional note, and the notice turns into who and when (card abf3f8f4)", async () => {
     api.detail.mockResolvedValue({
