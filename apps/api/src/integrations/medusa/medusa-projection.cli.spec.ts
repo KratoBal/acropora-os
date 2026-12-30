@@ -1472,7 +1472,7 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
       if (cim.includes("/admin/shipping-attributes/"))
         return valasz({ shipping_attribute: SZALLITAS_ALAP });
       /** Minden mas cim a KEP lehivasa: nyers bajtok, nem JSON. */
-      return valasz({}, kepBajtok ?? new Uint8Array([1, 2, 3]));
+      return new Response(Buffer.from(kepBajtok ?? new Uint8Array([1, 2, 3])));
     }) as unknown as typeof fetch;
   }
 
@@ -3139,7 +3139,7 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
         images: [
           {
             id: "img-1",
-            url: "https://kep.test/1.jpg",
+            url: "https://shop.acropora.hu/img/1.jpg",
             storageKey: null,
             fileName: "1.jpg",
           },
@@ -3185,7 +3185,7 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
 
     /** A kep bajtjai a LEHIVASBOL jonnek, nem a semmibol. */
     assert.equal(
-      keresek.some((k) => k.url === "https://kep.test/1.jpg"),
+      keresek.some((k) => k.url === "https://shop.acropora.hu/img/1.jpg"),
       true,
     );
     /** A zaro sor megnevezi, hogy a mester atkerult. */

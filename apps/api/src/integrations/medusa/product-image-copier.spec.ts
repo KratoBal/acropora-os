@@ -15,29 +15,23 @@ const KEP: CopyableImage = {
   url: "https://shop.acropora.hu/img/47679/AI-PUCKPHD/AI-PUCKPHD.jpg",
 };
 
-function deps(valasz: {
-  ok?: boolean;
-  status?: number;
-  bytes?: Uint8Array;
-  dob?: boolean;
-}) {
+function deps(valasz: { status?: number; bytes?: Uint8Array; dob?: boolean }) {
   const store = new InMemoryDocumentStore();
   const rogzitett: { imageId: string; storageKey: string }[] = [];
   const lehivott: string[] = [];
 
-  const fetchImpl = (async (url: string) => {
-    lehivott.push(String(url));
-    if (valasz.dob) throw new Error("halozat");
-    return {
-      ok: valasz.ok ?? true,
-      status: valasz.status ?? 200,
-      arrayBuffer: async () =>
-        (valasz.bytes ?? new Uint8Array([1, 2, 3])).buffer,
-    } as unknown as Response;
-  }) as unknown as typeof fetch;
+  const fetchImage: ImageCopyDeps["fetchImage"] = (url) => {
+    lehivott.push(url);
+    if (valasz.dob) return Promise.reject(new Error("halozat"));
+    return Promise.resolve(
+      new Response(Buffer.from(valasz.bytes ?? new Uint8Array([1, 2, 3])), {
+        status: valasz.status ?? 200,
+      }),
+    );
+  };
 
   const d: ImageCopyDeps = {
-    fetchImpl,
+    fetchImage,
     store,
     // eslint-disable-next-line @typescript-eslint/require-await
     recordStorageKey: async (imageId: string, storageKey: string) => {
@@ -100,7 +94,7 @@ describe("a termékkép másolása a saját tárolónkba", () => {
    * nalunk van -- es a kesobbi feltoltes egy nem letezo fajlt keresne.
    */
   it("HTTP-hibánál nem tárol és nem rögzít", async () => {
-    const f = deps({ ok: false, status: 404 });
+    const f = deps({ status: 404 });
 
     const outcome = await copyProductImages([KEP], f.deps);
 
@@ -116,6 +110,18 @@ describe("a termékkép másolása a saját tárolónkba", () => {
 
     assert.equal(outcome.copied, 0);
     assert.match(outcome.failed[0]?.reason ?? "", /elhasalt/);
+    assert.equal(f.rogzitett.length, 0);
+  });
+
+  it("más hely képét nem hívja le, a jelentésben az okkal marad", async () => {
+    const f = deps({});
+    const url = "https://masik-bolt.example/1.jpg";
+
+    const outcome = await copyProductImages([{ ...KEP, url }], f.deps);
+
+    assert.deepEqual(f.lehivott, []);
+    assert.equal(outcome.failed[0]?.url, url);
+    assert.match(outcome.failed[0]?.reason ?? "", /engedélyezett/);
     assert.equal(f.rogzitett.length, 0);
   });
 
@@ -149,12 +155,7 @@ describe("a termékkép másolása a saját tárolónkba", () => {
   it("ha a TÁROLÁS hasal el, a mezőt NEM írja vissza", async () => {
     const rogzitett: string[] = [];
     const d: ImageCopyDeps = {
-      fetchImpl: (async () =>
-        ({
-          ok: true,
-          status: 200,
-          arrayBuffer: async () => new Uint8Array([7]).buffer,
-        }) as unknown as Response) as unknown as typeof fetch,
+      fetchImage: () => Promise.resolve(new Response("x")),
       store: {
         // eslint-disable-next-line @typescript-eslint/require-await
         get: async () => null,
@@ -190,15 +191,13 @@ describe("a termékkép másolása a saját tárolónkba", () => {
     const rogzitett: string[] = [];
     let hivas = 0;
     const d: ImageCopyDeps = {
-      fetchImpl: (async () => {
+      fetchImage: () => {
         hivas += 1;
         // A MASODIK hivas bukik el, a harmadik nem.
-        return {
-          ok: hivas !== 2,
-          status: hivas === 2 ? 500 : 200,
-          arrayBuffer: async () => new Uint8Array([9]).buffer,
-        } as unknown as Response;
-      }) as unknown as typeof fetch,
+        return Promise.resolve(
+          new Response("x", { status: hivas === 2 ? 500 : 200 }),
+        );
+      },
       store,
       // eslint-disable-next-line @typescript-eslint/require-await
       recordStorageKey: async (imageId: string) => {
@@ -208,14 +207,15 @@ describe("a termékkép másolása a saját tárolónkba", () => {
 
     const outcome = await copyProductImages(
       [
-        { id: "a", productId: "p", url: "https://kep/1.jpg" },
-        { id: "b", productId: "p", url: "https://kep/2.jpg" },
-        { id: "c", productId: "p", url: "https://kep/3.jpg" },
+        { id: "a", productId: "p", url: "https://shop.acropora.hu/1.jpg" },
+        { id: "b", productId: "p", url: "https://shop.acropora.hu/2.jpg" },
+        { id: "c", productId: "p", url: "https://shop.acropora.hu/3.jpg" },
       ],
       d,
     );
 
     assert.equal(outcome.copied, 2);
+    assert.equal(hivas, 3);
     assert.equal(outcome.failed.length, 1);
     assert.equal(outcome.failed[0]?.imageId, "b");
     assert.deepEqual(rogzitett, ["a", "c"]);

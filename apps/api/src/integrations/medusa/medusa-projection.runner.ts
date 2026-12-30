@@ -1505,14 +1505,10 @@ export async function runProjectionCli(
           })),
           {
             /**
-             * UGYANAZ A PARAMETER, MINT A MEDUSA KLIENSNEL. A masolo `fetch`-e
-             * eddig a GLOBALIS peldany volt, tehat a hatodik parameter idaig
-             * nem ert el -- es a masolo ag halozat nelkul merhetetlen maradt.
-             *
-             * A MAI VISELKEDES VALTOZATLAN: `fetchImpl` hianyaban ugyanaz a
-             * globalis `fetch` all itt, ami eddig.
+             * UGYANAZ A PARAMETER, MINT A MEDUSA KLIENSNEL: a masolo ag igy halozat nelkul merheto. Nelkule a vedett lehivas
+             * megy (`product-image-source.ts`), nem a globalis `fetch`.
              */
-            fetchImpl: fetchImpl ?? fetch,
+            ...(fetchImpl && { fetchImage: fetchImpl }),
             store: createDocumentStore(env),
             recordStorageKey: async (imageId, storageKey) => {
               await db.productImage.update({
