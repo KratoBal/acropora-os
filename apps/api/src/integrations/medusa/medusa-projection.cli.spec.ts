@@ -1471,8 +1471,10 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
         });
       if (cim.includes("/admin/shipping-attributes/"))
         return valasz({ shipping_attribute: SZALLITAS_ALAP });
-      /** Minden mas cim a KEP lehivasa: nyers bajtok, nem JSON. */
-      return new Response(Buffer.from(kepBajtok ?? new Uint8Array([1, 2, 3])));
+      /** A KEP lehivasa: nyers bajtok, nem JSON. */
+      if (cim.startsWith("https://shop.acropora.hu/"))
+        return new Response(Buffer.from(new Uint8Array([1, 2, 3])));
+      return valasz({}, kepBajtok ?? new Uint8Array([1, 2, 3]));
     }) as unknown as typeof fetch;
   }
 
