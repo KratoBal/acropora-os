@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { createHash, scryptSync } from "node:crypto";
 import { describe, it } from "node:test";
 
-import type { MedusaConnectionView } from "./medusa-connection.types.js";
+import type { MedusaConnectionView } from "@acropora/types";
+
+import type { MedusaIntegrationState } from "./medusa-connection.types.js";
 import { newWebshopKey, runKeyCommand } from "./medusa-key.command.js";
 
 /**
@@ -24,14 +26,14 @@ function run(argv: string[], options: { refused?: boolean } = {}) {
   const kept: unknown[][] = [];
   let tests = 0;
   const service = {
-    probe: async () =>
+    probe: async (): Promise<MedusaIntegrationState> =>
       options.refused
         ? {
-            kind: "auth-or-permission-failure" as const,
+            kind: "auth-or-permission-failure",
             status: 401,
             detail: "401",
           }
-        : { kind: "ready" as const, source: "database" as const },
+        : { kind: "ready", source: "database" },
     replaceCredential: async (...args: unknown[]) => {
       kept.push(args);
       return view("auth-or-permission-failure", "FAILED");
