@@ -92,6 +92,7 @@ import {
   pickupMoneyOf,
   pickupUnpaidOf,
   receiptPossible,
+  transferArrived,
   type PickupMoney,
 } from "./webshop-order-pickup-close.rules.js";
 import {
@@ -142,6 +143,8 @@ const chunksOf = <T>(items: readonly T[], size: number): T[][] =>
 /** The shop's own name of the letter that confirms an order, and the most stuck mails it gives at once. */
 const CONFIRMATION_MAIL_TEMPLATE = "order-status-confirmed";
 const STUCK_MAIL_READ = 100;
+/** How many closed pickups are read from the shop at once. */
+const CLOSED_PICKUP_READS = 5;
 
 /**
  * A WEBSHOP RENDELÉSLISTÁJA AZ OS-BEN. A rendelés a webshopé: minden kérés
@@ -176,7 +179,10 @@ export class WebshopOrdersService {
    * naplósor — ez NEM azt jelenti, hogy nincs teendő.
    */
   async attention(): Promise<WebshopOrderAttentionResponse> {
-    const stock = await this.stockAttention();
+    // the OS's own entries: they stand with or without the shop's list
+    const own = (
+      await Promise.all([this.stockAttention(), this.closedPickupAttention()])
+    ).flat();
     try {
       const client = await this.client();
       const body = await client.orderAttention();
@@ -211,8 +217,8 @@ export class WebshopOrdersService {
       );
       return {
         available: true,
-        count: items.length + stock.length,
-        items: [...stock, ...items],
+        count: items.length + own.length,
+        items: [...own, ...items],
       };
     } catch (error) {
       this.logger.warn(
@@ -227,8 +233,8 @@ export class WebshopOrdersService {
           error instanceof MedusaAdminHttpError && error.status === 404
             ? "not_found"
             : "error",
-        count: stock.length,
-        items: stock,
+        count: own.length,
+        items: own,
       };
     }
   }
@@ -281,6 +287,95 @@ export class WebshopOrdersService {
         `stock attention unreadable: ${error instanceof Error ? error.message : String(error)}`,
       );
       return [];
+    }
+  }
+
+  /**
+   * THE STORE PICKUPS CLOSED WITHOUT THEIR MONEY OR THEIR INVOICE, AND STILL SO (card 17b5e4ae). Until now only the order's own page said it,
+   * and a closed order leaves the open list. Whether it is still so, is decided as the page decides it: the invoice and a transfer are in the
+   * OS's own tables, a card is only in the shop. So the shop is asked for the ones the OS cannot settle, order by order; one that cannot be
+   * read stands as it was closed.
+   */
+  private async closedPickupAttention(
+    now = new Date(),
+  ): Promise<WebshopOrderAttentionItem[]> {
+    try {
+      const closed = await this.repository.pickupsClosedUnsettled();
+      if (!closed.length) return [];
+      const ids = closed.map((row) => row.orderId);
+      const [invoices, externals, receipts, balances] = await Promise.all([
+        this.repository.settlingInvoices(ids),
+        this.repository.externalInvoices(ids),
+        this.repository.transferReceipts(ids),
+        this.repository.balanceReceipts(ids),
+      ]);
+      const open = closed.flatMap((row) => {
+        const external = externals.get(row.orderId);
+        const transfer = {
+          receipt: receipts.get(row.orderId),
+          balance: balances.get(row.orderId),
+          external,
+        };
+        const invoiceMissing =
+          row.invoice === "later" &&
+          !factsOf(invoices.get(row.orderId)).invoiceNumber &&
+          !externalSettlingNumber(external);
+        const byTransfer =
+          row.unpaid === "transfer" || row.unpaid === "balance";
+        const unpaid =
+          byTransfer && transferArrived(transfer) ? null : row.unpaid;
+        return unpaid || invoiceMissing
+          ? [{ ...row, transfer, invoiceMissing, unpaid }]
+          : [];
+      });
+      const items: WebshopOrderAttentionItem[] = [];
+      for (const rows of chunksOf(open, CLOSED_PICKUP_READS)) {
+        const orders = await Promise.all(
+          rows.map((row) => this.orderInShop(row.orderId)),
+        );
+        rows.forEach((row, index) => {
+          const order = orders[index];
+          // gone from the shop, or canceled there: nothing is waited for
+          if (order === null || order?.status === "canceled") return;
+          const unpaid = order
+            ? pickupUnpaidOf(pickupMoneyOf(order, row.transfer))
+            : row.unpaid;
+          if (!unpaid && !row.invoiceMissing) return;
+          items.push({
+            kind: "pickup_closed_unsettled",
+            orderId: row.orderId,
+            displayId: order?.display_id ?? null,
+            since: row.at,
+            waiting: Math.floor((now.getTime() - Date.parse(row.at)) / 60_000),
+            retryStopped: null,
+            closedPickup: {
+              ...(unpaid && { unpaid }),
+              ...(row.invoiceMissing && { invoiceMissing: true as const }),
+              by: row.by,
+            },
+          });
+        });
+      }
+      return items;
+    } catch (error) {
+      this.logger.warn(
+        `the pickups closed without money or invoice are unreadable: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return [];
+    }
+  }
+
+  /** `null`: the shop has no such order; `undefined`: it cannot be read now. */
+  private async orderInShop(
+    id: string,
+  ): Promise<MedusaOrderDetailRow | null | undefined> {
+    try {
+      return await (await this.client()).order(id);
+    } catch (error) {
+      this.logger.warn(
+        `order ${id} is unreadable: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return undefined;
     }
   }
 

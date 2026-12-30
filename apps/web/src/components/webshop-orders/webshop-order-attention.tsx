@@ -4,6 +4,7 @@ import {
   formatMoney,
   type WebshopOrderAttentionItem,
   type WebshopOrderAttentionResponse,
+  type WebshopPickupUnpaid,
 } from "@acropora/types";
 import { useEffect, useState } from "react";
 
@@ -34,7 +35,28 @@ const KIND_TEXT: Record<WebshopOrderAttentionItem["kind"], string> = {
   storno_stock_missing: "a sztornó kész, a készlet visszaállítása elmaradt",
   invoice_stock_unplaced:
     "a számla egyes tételei nincsenek meg a rendelésen, a webshop foglalása megmaradt",
+  pickup_closed_unsettled: "a lezárt bolti átvétel még nincs rendezve",
 };
+
+const CLOSED_UNPAID_TEXT: Record<WebshopPickupUnpaid, string> = {
+  transfer: "az átutalás nem érkezett meg",
+  balance: "csak az előleg érkezett meg",
+  shared_card: "a kártyát a kosár másik rendelése terheli meg",
+  card: "a kártyáról nem jött pénz",
+  unknown: "az OS nem látott beérkezett fizetést",
+};
+
+/** What was missing when the pickup was closed (card 17b5e4ae): money, invoice, or both, each in its own words. */
+export function closedPickupText({
+  unpaid,
+  invoiceMissing,
+}: NonNullable<WebshopOrderAttentionItem["closedPickup"]>): string {
+  const money = unpaid && `pénz nélkül (${CLOSED_UNPAID_TEXT[unpaid]})`;
+  const invoice =
+    invoiceMissing &&
+    "számla nélkül (a lezáráskor azt jelölték, hogy később készül)";
+  return `a bolti átvételt ${[money, invoice].filter(Boolean).join(" és ")} zárták le`;
+}
 
 /** A kind a newer webshop sends and this OS does not know yet: the row still says what to do. */
 const UNKNOWN_KIND_TEXT =
@@ -135,7 +157,12 @@ export function WebshopOrderAttention({ token }: { token: string }) {
                 {item.displayId !== null ? `#${item.displayId}` : "Rendelés"}
               </span>
             )}
-            : {KIND_TEXT[item.kind] ?? UNKNOWN_KIND_TEXT}, {waitingText(item)}
+            :{" "}
+            {item.closedPickup
+              ? closedPickupText(item.closedPickup)
+              : (KIND_TEXT[item.kind] ?? UNKNOWN_KIND_TEXT)}
+            , {waitingText(item)}
+            {item.closedPickup?.by ? ` (${item.closedPickup.by})` : null}
             {item.pickupOrder ? (
               <span data-testid="figyelem-bolti-parja">
                 . A bolti rendelés:{" "}
