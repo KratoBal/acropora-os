@@ -145,7 +145,9 @@ el a boltot**, ezért a kettő egymás után, egy ülésben menjen.
    ```
 
    **Amit látni kell:** egy `SECRET_KEY_NEXT=` kezdetű sor. Ez a kulcs lenyomata,
-   nem a kulcs.
+   nem a kulcs. Ha a parancs hibával áll meg, vagy a sor nem látszik, nem tudni,
+   hogy az OS kulcsa új-e már: egy perc múlva újra, a megismétlés mindig
+   biztonságos. Egy szándékosan letiltott Medusa-kapcsolatot ez visszakapcsol;
 
 2. a sor értéke a bolt backendjének `SECRET_KEY_NEXT` beállításába kerül, és ott
    is maradhat: egy későbbi indulás már nem változtat semmin;
@@ -160,9 +162,16 @@ el a boltot**, ezért a kettő egymás után, egy ülésben menjen.
 
    **Amit látni kell:** `a bolt elfogadja a kulcsot`.
 
-**Ami cáfol:** ha a bolt a 3. lépésben nem indul el, a `SECRET_KEY_NEXT` értéke
-hibás: a kiürítése után a bolt elindul, de a régi kulcsok élnek. A csere elölről
-kezdhető, az OS percenként egyszer készít új kulcsot.
+**Ami cáfol:** ha a bolt a 3. lépésben nem indul el, a naplója megmondja, a
+kulcscserénél állt-e meg (hibás érték, adatbázis-hiba vagy időkorlát). A
+`SECRET_KEY_NEXT` kiürítése után elindul, de ilyenkor **az OS-nek nincs élő
+kulcsa**: az övé új, a boltban a régiek élnek. Ezért utána az egész elölről, az 1.
+lépéstől; az OS percenként egyszer készít új kulcsot. Ha másodszor sem megy: a bolt
+admin felületének megnyitása, ott új titkos kulcs, és beírása a Beállítások,
+Medusa kapcsolat oldalon.
+
+A boltnak olyan változattal kell indulnia, amelyik ismeri a `SECRET_KEY_NEXT`-et.
+Egy régebbi szó nélkül átlép rajta: a régi kulcsok élnek tovább, az OS-é nem.
 
 ---
 

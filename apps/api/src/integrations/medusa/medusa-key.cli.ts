@@ -29,7 +29,8 @@ try {
 } catch (error) {
   // the code only: an unexpected error may carry the parameters of the write
   process.stdout.write(
-    `nem ment: ${error instanceof MedusaConnectionError ? error.code : error instanceof Error ? error.name : "ismeretlen"}\n`,
+    // the new key is kept first and tried after: a failure of --new does not say which of the two failed
+    `${process.argv[2] === "--new" ? "nem tudni, hogy az új kulcs el van-e már téve; lehet, hogy a bolt nem fogadja el az OS-t. Egy perc múlva újra: --new" : "nem ment"}: ${error instanceof MedusaConnectionError ? error.code : error instanceof Error ? error.name : "ismeretlen"}\n`,
   );
   code = 1;
 }
