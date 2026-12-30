@@ -74,6 +74,7 @@ function service(options: {
     credentials,
     {} as unknown as WebshopOrdersRepository,
     {} as unknown as WebshopParcelService,
+    {} as never,
     () => client,
   );
 }

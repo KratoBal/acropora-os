@@ -825,6 +825,15 @@ export interface WebshopOrderDetail {
      */
     settled?: { by: string; at: string; note: string | null } | null;
   } | null;
+  /**
+   * LEMONDOTT VAGY SIKERTELENÜL LEZÁRT RENDELÉS ELADOTT AJÁNDÉKKÁRTYÁI, amelyekkel teendő van (kártya b9a62a5c): `spent` a velük kifizetett
+   * összeg (a rendelés pénze közben visszament), `live` az egyenleg, amivel a kártya még mindig fizet. `unknown`: a boltból nem derül ki
+   * minden, `unreadable` most, `unlisted` a lista hossza miatt később sem. Hiányzik: nincs teendő. A kártya kódjából csak az utolsó négy jel jön.
+   */
+  soldGiftCards?: {
+    cards: { last4: string; spent: number; live: number }[];
+    unknown?: "unreadable" | "unlisted";
+  };
   /** A rendelés aktív csomagja az OS-ben (Rendelések, 5. PR), ha van. */
   parcel: WebshopOrderParcel | null;
   /**
