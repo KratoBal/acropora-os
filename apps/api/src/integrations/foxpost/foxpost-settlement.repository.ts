@@ -21,10 +21,7 @@ import type {
 import { listOrderBy } from "../../common/list-sort.js";
 import { cancelledOutside } from "../../billing/cancelled-outside.js";
 import { invoiceNumberKey } from "../../billing/external-billing-one-row.js";
-import {
-  INVOICE_LIVENESS_SELECT,
-  isLiveInvoice,
-} from "../../billing/live-invoice.js";
+import { isLiveInvoice, STANDING_STORNO } from "../../billing/live-invoice.js";
 import type { FoxpostSettlementListQueryDto } from "./dto/foxpost-settlement-list-query.dto.js";
 import { SETTLEMENT_SORT } from "./foxpost-settlement-sort.js";
 import type { BuiltFoxpostMonthlyReport } from "./foxpost-monthly-report.xlsx.js";
@@ -514,7 +511,16 @@ export class FoxpostSettlementRepository extends Repository {
           mode: "insensitive",
         },
       },
-      select: { invoiceNumber: true, ...INVOICE_LIVENESS_SELECT },
+      select: {
+        invoiceNumber: true,
+        documentType: true,
+        status: true,
+        correctionInvoices: {
+          where: STANDING_STORNO,
+          select: { id: true },
+          take: 1,
+        },
+      },
     });
     const dead = new Set(
       rows

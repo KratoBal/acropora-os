@@ -13,30 +13,20 @@ export const LIVE_DOCUMENT_TYPES = [
   "ADVANCE_INVOICE",
 ] as const;
 
-export const INVOICE_LIVENESS_SELECT = {
-  documentType: true,
-  status: true,
-  // a sztornó, ami erre a számlára mutat: kiállított vagy kiállítás alatt álló sztornó kiveszi a számlát (mint a webshop élő számlái)
-  correctionInvoices: {
-    where: {
-      documentType: "STORNO",
-      status: { in: ["ISSUED", "ISSUING"] },
-    },
-    select: { id: true },
-    take: 1,
-  },
-} satisfies Prisma.InvoiceSelect;
+/**
+ * The storno that takes an invoice out, as a filter on its `correctionInvoices`: issued, or still being issued (outcome unknown),
+ * as for the webshop's live invoices. The callers write the fields they read at their own query, where the schema guard sees them.
+ */
+export const STANDING_STORNO = {
+  documentType: "STORNO",
+  status: { in: ["ISSUED", "ISSUING"] },
+} satisfies Prisma.InvoiceWhereInput;
 
 /** `isLiveInvoice` as a query filter, for a caller that wants only the live rows. */
 export const LIVE_INVOICE_WHERE = {
   status: "ISSUED",
   documentType: { in: [...LIVE_DOCUMENT_TYPES] },
-  correctionInvoices: {
-    none: {
-      documentType: "STORNO",
-      status: { in: ["ISSUED", "ISSUING"] },
-    },
-  },
+  correctionInvoices: { none: STANDING_STORNO },
 } satisfies Prisma.InvoiceWhereInput;
 
 /** By the OS's own rows only; a cancellation known only from Számlázz.hu is not seen here. */

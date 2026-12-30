@@ -19,9 +19,9 @@ import { listOrderBy, type SortDirection } from "../../common/list-sort.js";
 import { COD_REPORT_SORT } from "./gls-cod-report-sort.js";
 import { cancelledOutside } from "../../billing/cancelled-outside.js";
 import {
-  INVOICE_LIVENESS_SELECT,
   isLiveInvoice,
   LIVE_INVOICE_WHERE,
+  STANDING_STORNO,
 } from "../../billing/live-invoice.js";
 import type { GlsLineResolution } from "./gls-cod-resolution.js";
 import type { GlsCompensation } from "./gls-compensation.parser.js";
@@ -432,7 +432,14 @@ export class GlsSettlementRepository {
         invoiceNumber: true,
         grossAmount: true,
         currency: true,
-        ...INVOICE_LIVENESS_SELECT,
+        documentType: true,
+        status: true,
+        // a sztornó, ami erre a számlára mutat
+        correctionInvoices: {
+          where: STANDING_STORNO,
+          select: { id: true },
+          take: 1,
+        },
       },
     });
     const cancelled = await cancelledOutside(invoiceNumbers);
