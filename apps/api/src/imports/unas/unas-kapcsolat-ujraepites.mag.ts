@@ -125,12 +125,15 @@ export interface UjraepitesDeps {
    * URES `celProductIdk` MELLETT IS HIVJUK, es az nem ures muvelet: olyankor a
    * TORLES tortenik meg, ujrairas nelkul -- ez a forrasbol eltunt kapcsolatok
    * esete. Ezert ad vissza KET szamot: ami eltunt, es ami a helyere kerult.
+   *
+   * `valtozatlan`: a tarolt lista mar pontosan ez volt, a sorokhoz NEM nyultunk. Egy atlagos ejszakan szinte
+   * minden termek ilyen, tehat az "irt" szam a VALTOZAST meri, nem az allomanyt.
    */
   ir(input: {
     sourceProductId: string;
     fajta: KapcsolatFajta;
     celProductIdk: readonly string[];
-  }): Promise<{ torolt: number; irt: number }>;
+  }): Promise<{ torolt: number; irt: number; valtozatlan: boolean }>;
   /**
    * A FUTAS SORANAK ROGZITESE -- MINDEN AGON, A MEGALLASON IS.
    *
@@ -507,6 +510,7 @@ export async function runKapcsolatUjraepitesCli(
     }
 
     if (apply) {
+      let valtozatlan = 0;
       for (const tetel of terv) {
         /*
           A `meglevoDb` a TERV konyvelese, nem az irase: a varrat csak azt kapja
@@ -518,6 +522,7 @@ export async function runKapcsolatUjraepitesCli(
           fajta: tetel.fajta,
           celProductIdk: tetel.celProductIdk,
         });
+        if (eredmeny.valtozatlan) valtozatlan += 1;
         const szam = szamok[tetel.fajta];
         if (tetel.celProductIdk.length === 0)
           szam.eltavolitottMert += eredmeny.torolt;
@@ -526,7 +531,8 @@ export async function runKapcsolatUjraepitesCli(
       out.stdout(
         `  megírva: ${szamok.SIMILAR.irtMert + szamok.ACCESSORY.irtMert} sor, ` +
           `eltávolítva ${szamok.SIMILAR.eltavolitottMert + szamok.ACCESSORY.eltavolitottMert} sor ` +
-          `(a tároló szerint, nem a terv szerint).\n`,
+          `(a tároló szerint, nem a terv szerint); ` +
+          `változatlan, nem írtuk újra: ${valtozatlan} lista.\n`,
       );
     } else
       out.stdout(
