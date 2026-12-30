@@ -83,6 +83,45 @@ describe("Cápasuli Gmail read-only access", () => {
     assert.equal(m.reporterPersonName, "Szilveszter Roland");
     assert.equal(m.attachments[0]!.buffer.toString(), "image");
   });
+  it("types an attachment by its bytes, not by the declared type", async () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]);
+    const webp = Buffer.from("RIFF0000WEBPVP8 ", "latin1");
+    const files: Array<[string, string, Buffer]> = [
+      ["a.jpg", "text/html", jpeg],
+      ["b.webp", "image/webp", webp],
+      ["c.html", "text/html", Buffer.from("<p>x</p>")],
+      ["d.svg", "image/svg+xml", Buffer.from("<svg/>")],
+      ["e.pdf", "application/x-other", Buffer.from("%PDF-1.4")],
+    ];
+    const client = new CapasuliGmailClient(async (input) => {
+      const url = new URL(String(input));
+      if (url.host === "oauth.test")
+        return Response.json({ access_token: "token", expires_in: 3600 });
+      return Response.json({
+        id: "msg",
+        internalDate: "1791021600000",
+        payload: {
+          headers: [],
+          parts: files.map(([filename, mimeType, bytes]) => ({
+            filename,
+            mimeType,
+            body: { data: bytes.toString("base64url") },
+          })),
+        },
+      });
+    });
+    const message = await client.getMessage("msg");
+    assert.deepEqual(
+      message.attachments.map((a) => [a.fileName, a.contentType]),
+      [
+        ["a.jpg", "image/jpeg"],
+        ["b.webp", "image/webp"],
+        ["c.html", "application/octet-stream"],
+        ["d.svg", "application/octet-stream"],
+        ["e.pdf", "application/pdf"],
+      ],
+    );
+  });
   it("reports auth failures as a safe code", async () => {
     const client = new CapasuliGmailClient(
       async () => new Response("private body", { status: 403 }),

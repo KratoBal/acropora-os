@@ -197,3 +197,24 @@ export function kindForStoredMimetype(
       ?.kind ?? null
   );
 }
+
+/**
+ * THE TYPE A RECEIVED FILE IS STORED AND SERVED AS comes from its bytes, never
+ * from the sender's header: a mail may declare anything. Recognised documents and
+ * raster pictures keep their type, everything else is a plain download. GIF and
+ * WebP are not uploadable here, but a mail carries them and a ticket takes them
+ * as photos.
+ */
+export function contentTypeFromBytes(bytes: Uint8Array): string {
+  const head = Buffer.from(bytes.subarray(0, 12));
+  const signature = SIGNATURES.find((entry) =>
+    head.subarray(0, entry.magic.length).equals(Buffer.from(entry.magic)),
+  );
+  if (signature) return signature.canonicalMimetype;
+  const text = head.toString("latin1");
+  if (text.startsWith("GIF87a") || text.startsWith("GIF89a"))
+    return "image/gif";
+  if (text.startsWith("RIFF") && text.slice(8, 12) === "WEBP")
+    return "image/webp";
+  return "application/octet-stream";
+}
