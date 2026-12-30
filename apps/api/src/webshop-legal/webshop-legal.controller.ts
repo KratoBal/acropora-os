@@ -8,6 +8,7 @@ import {
   Param,
   Post,
   Put,
+  UseInterceptors,
 } from "@nestjs/common";
 import { IsOptional, IsString, MaxLength, MinLength } from "class-validator";
 import {
@@ -22,6 +23,10 @@ import {
 
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../auth/decorators/require-permissions.decorator.js";
+import {
+  LEGAL_TOO_LONG,
+  LegalBodyInterceptor,
+} from "./webshop-legal-body.interceptor.js";
 import { WebshopLegalRepository } from "./webshop-legal.repository.js";
 import {
   LEGAL_VERSION_ID,
@@ -39,7 +44,9 @@ import {
 export const LEGAL_TEXT_MAX = 200_000;
 
 export class SaveWebshopLegalTextDto {
-  @IsString() @MaxLength(LEGAL_TEXT_MAX) text!: string;
+  @IsString()
+  @MaxLength(LEGAL_TEXT_MAX, { message: LEGAL_TOO_LONG })
+  text!: string;
 }
 
 export class CreateWebshopLegalVersionDto {
@@ -64,6 +71,7 @@ const LOCKED =
  * the one the live checkout records, and only a COMPLETE, non-test version can be made active.
  */
 @Controller("settings/webshop-legal")
+@UseInterceptors(LegalBodyInterceptor)
 export class WebshopLegalController {
   constructor(private readonly repository: WebshopLegalRepository) {}
 
