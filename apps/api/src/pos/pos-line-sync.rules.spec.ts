@@ -51,17 +51,16 @@ describe("a pénztári tétel szinkronállapota", () => {
   });
 
   it("says nothing to send only for a product the old shop does not own, and for a typed-in line", () => {
-    assert.deepEqual(
-      states([line("taken-over", "a"), line("typed", null)]),
-      { "taken-over": "NOT_APPLICABLE", typed: "NOT_APPLICABLE" },
-    );
+    assert.deepEqual(states([line("taken-over", "a"), line("typed", null)]), {
+      "taken-over": "NOT_APPLICABLE",
+      typed: "NOT_APPLICABLE",
+    });
   });
 
   it("does not claim nothing to send when the row should be there and is not", () => {
-    assert.deepEqual(
-      states([line("unas", "u", { unasMastered: true })]),
-      { unas: "UNKNOWN" },
-    );
+    assert.deepEqual(states([line("unas", "u", { unasMastered: true })]), {
+      unas: "UNKNOWN",
+    });
   });
 
   it("does not claim nothing to send for a sale older than the outbox, except for a typed-in line", () => {

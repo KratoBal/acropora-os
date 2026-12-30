@@ -235,7 +235,6 @@ export interface PosReturnRowsQuery {
 export interface PosSaleDatabase extends WarehouseLookupDatabase {
   unasStockSyncOutbox: {
     findMany(args: unknown): Promise<PosOutboxRow[]>;
-    findFirst(args: unknown): Promise<PosOutboxRow | null>;
   };
   productVariant: {
     findMany(args: unknown): Promise<
@@ -739,10 +738,10 @@ export class PosSaleRepository extends Repository {
     });
     const states = new Map<string, PosSaleLineSyncStatus[]>();
     for (const row of rows) {
-      let settled: PosOutboxRow | null = row;
+      let settled: PosOutboxRow | undefined = row;
       if (isSuperseded(row))
         // the number goes out with a later row: the first one that was not itself superseded tells how it went
-        settled = await this.saleDatabase.unasStockSyncOutbox.findFirst({
+        [settled] = await this.saleDatabase.unasStockSyncOutbox.findMany({
           where: {
             variantId: row.variantId,
             warehouseId: row.warehouseId,
@@ -758,6 +757,7 @@ export class PosSaleRepository extends Repository {
             ],
           },
           orderBy: { sequence: "asc" },
+          take: 1,
           select: OUTBOX_STATE_SELECT,
         });
       states.set(row.variantId, [
@@ -768,10 +768,13 @@ export class PosSaleRepository extends Repository {
     // a row is written in the sale's own transaction, so a sale without one of its own and with none before it is older than the outbox
     const olderThanOutbox =
       rows.length === 0 &&
-      (await this.saleDatabase.unasStockSyncOutbox.findFirst({
-        where: { createdAt: { lte: order.createdAt } },
-        select: OUTBOX_STATE_SELECT,
-      })) === null;
+      (
+        await this.saleDatabase.unasStockSyncOutbox.findMany({
+          where: { createdAt: { lte: order.createdAt } },
+          take: 1,
+          select: OUTBOX_STATE_SELECT,
+        })
+      ).length === 0;
     return posLineSyncStates(
       order.lines.map((line) => ({
         id: line.id,
