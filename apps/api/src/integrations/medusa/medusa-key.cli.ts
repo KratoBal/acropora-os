@@ -5,18 +5,26 @@ import { MedusaConnectionService } from "./medusa-connection.service.js";
 import { MedusaConnectionError } from "./medusa-connection.types.js";
 import { MedusaCredentialCryptoService } from "./medusa-credential-crypto.service.js";
 import { storedCredentialProvider } from "./medusa-projection.credentials.js";
-import { runKeyCommand } from "./medusa-key.command.js";
+import { redactedKey, runKeyCommand } from "./medusa-key.command.js";
 
+const credentials = storedCredentialProvider();
 const service = new MedusaConnectionService(
   new MedusaConnectionRepository(),
-  storedCredentialProvider(),
+  credentials,
   new MedusaCredentialCryptoService(),
 );
 
 let code: number;
 try {
-  code = await runKeyCommand(process.argv.slice(2), service, (line) =>
-    process.stdout.write(`${line}\n`),
+  code = await runKeyCommand(
+    process.argv.slice(2),
+    service,
+    () =>
+      credentials.resolve().then(
+        ({ apiKey }) => redactedKey(apiKey),
+        () => null,
+      ),
+    (line) => process.stdout.write(`${line}\n`),
   );
 } catch (error) {
   // the code only: an unexpected error may carry the parameters of the write

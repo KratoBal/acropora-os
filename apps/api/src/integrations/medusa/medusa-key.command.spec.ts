@@ -46,6 +46,7 @@ function run(argv: string[], options: { refused?: boolean } = {}) {
   return runKeyCommand(
     argv,
     service,
+    async () => (options.refused ? null : "sk_abc***def"),
     (line) => lines.push(line),
     () => NOW,
   ).then((code) => ({ code, lines, kept, tests }));
@@ -83,10 +84,10 @@ describe("the webshop's key from the command line", () => {
   it("without an argument it only asks, and says when the webshop refuses", async () => {
     const good = await run([]);
     assert.deepEqual([good.code, good.kept, good.tests], [0, [], 0]);
-    assert.match(good.lines[0]!, /elfogadja/);
+    assert.match(good.lines[0]!, /^sk_abc\*{3}def: .*elfogadja/);
     const bad = await run([], { refused: true });
     assert.equal(bad.code, 1);
-    assert.match(bad.lines[0]!, /nem fogadta el/);
+    assert.match(bad.lines[0]!, /^-: .*nem fogadta el/);
   });
 
   it("--test records the trial, and a refused key ends with 1", async () => {

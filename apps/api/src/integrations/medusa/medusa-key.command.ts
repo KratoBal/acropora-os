@@ -6,13 +6,17 @@ import type { MedusaIntegrationState } from "./medusa-connection.types.js";
 /**
  * THE WEBSHOP'S SECRET KEY, REPLACED WITHOUT ITS ADMIN SCREEN (runbook, "Kulcscsere a bolt admin felülete nélkül").
  *
- *   node dist/integrations/medusa/medusa-key.cli.js            the present state and whether the shop accepts the key; writes nothing
+ *   node dist/integrations/medusa/medusa-key.cli.js            which key the OS has, and whether the shop accepts it; writes nothing
  *   node dist/integrations/medusa/medusa-key.cli.js --new      makes a key, keeps it as the settings page does, and prints what the shop is given
  *                                                              of it. Until the shop has started with that line, it refuses the OS
  *   node dist/integrations/medusa/medusa-key.cli.js --test     tries the kept key and records the result on the settings page
  *
  * The key itself is never printed: it is made here, and nobody else has it.
  */
+
+/** How Medusa lists a key: enough to tell which one it is, not enough to use it. */
+export const redactedKey = (key: string) =>
+  `${key.slice(0, 6)}***${key.slice(-3)}`;
 
 /** A key as Medusa makes its own (`generateSecretKey` in its api-key module), and what it stores of one. */
 export function newWebshopKey(random: (size: number) => Buffer = randomBytes) {
@@ -22,7 +26,7 @@ export function newWebshopKey(random: (size: number) => Buffer = randomBytes) {
   return {
     key,
     /** `redacted:salt:hash`: the shop's SECRET_KEY_NEXT. */
-    stored: `${key.slice(0, 6)}***${key.slice(-3)}:${salt}:${hash}`,
+    stored: `${redactedKey(key)}:${salt}:${hash}`,
   };
 }
 
@@ -41,6 +45,8 @@ export async function runKeyCommand(
     MedusaConnectionService,
     "probe" | "replaceCredential" | "testStoredCredential"
   >,
+  /** The key in use, as Medusa lists it; `null` when there is none, or it cannot be read. */
+  inUse: () => Promise<string | null>,
   out: (line: string) => void,
   now: () => Date = () => new Date(),
 ): Promise<number> {
@@ -67,6 +73,6 @@ export async function runKeyCommand(
     return good ? 0 : 1;
   }
   const state = await service.probe();
-  out(said(state));
+  out(`${(await inUse()) ?? "-"}: ${said(state)}`);
   return state.kind === "ready" ? 0 : 1;
 }
