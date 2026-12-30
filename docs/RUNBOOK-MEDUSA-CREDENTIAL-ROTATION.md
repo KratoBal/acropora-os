@@ -144,7 +144,8 @@ el a boltot**, ezért a kettő egymás után, egy ülésben menjen.
    docker exec <API> sh -lc 'node dist/integrations/medusa/medusa-key.cli.js --new'
    ```
 
-   **Amit látni kell:** egy `SECRET_KEY_NEXT=` kezdetű sor. Ez a kulcs lenyomata,
+   **Amit látni kell:** egy `SECRET_KEY_NEXT=` kezdetű sor (alatta ugyanaz csoportokra
+   bontva, a futtatónak). Ez a kulcs lenyomata,
    nem a kulcs. Ha a parancs hibával áll meg, vagy a sor nem látszik, nem tudni,
    hogy az OS kulcsa új-e már: egy perc múlva újra, a megismétlés mindig
    biztonságos. Egy szándékosan letiltott Medusa-kapcsolatot ez visszakapcsol;

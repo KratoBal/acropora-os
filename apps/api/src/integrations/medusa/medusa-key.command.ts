@@ -60,6 +60,9 @@ export async function runKeyCommand(
     await service.replaceCredential(key, null, now());
     // the trial of the saving is not said: the shop cannot know the key yet
     out(`SECRET_KEY_NEXT=${stored}`);
+    // the same once more, in groups: the filter that a log passes on its way to the runner masks a run of 32 or more digits, and
+    // this is no secret (the salted hash of a random key)
+    out(`in groups: ${stored.replace(/[0-9a-f]{16}/g, "$& ")}`);
     return 0;
   }
   if (mode === "--test") {

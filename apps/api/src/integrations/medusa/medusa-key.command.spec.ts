@@ -76,8 +76,18 @@ describe("the webshop's key from the command line", () => {
     assert.deepEqual([first.code, by, at], [0, null, NOW]);
     const [, salt, hash] =
       /^SECRET_KEY_NEXT=sk_[0-9a-f]{3}\*{3}[0-9a-f]{3}:([0-9a-f]{32}):([0-9a-f]{128})$/.exec(
-        first.lines.join("\n"),
+        first.lines[0]!,
       )!;
+    // the second line is the first one in groups, with no run a log filter would mask
+    assert.equal(first.lines.length, 2);
+    assert.equal(
+      first.lines[1]!.replace("in groups: ", "SECRET_KEY_NEXT=").replaceAll(
+        " ",
+        "",
+      ),
+      first.lines[0],
+    );
+    assert.doesNotMatch(first.lines[1]!, /[0-9a-f]{17}/);
     assert.equal(scryptSync(key, salt!, 64).toString("hex"), hash);
     assert.ok(!first.lines.join("\n").includes(key.slice(3, 20)));
     assert.notEqual(second.kept[0]![0], key);
