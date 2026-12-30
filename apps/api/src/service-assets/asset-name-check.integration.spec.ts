@@ -307,6 +307,54 @@ describe(
       assert.deepEqual(result, []);
     });
 
+    it("vevő-fiók a kiosztott helyszínén álló találatot kapja, a többit nem", async () => {
+      const email = `${PREFIX.toLowerCase()}-vevo@example.invalid`;
+      const { customerId } = await prisma.worksheetDepartment.findUniqueOrThrow(
+        {
+          where: { id: departmentId },
+          select: { customerId: true },
+        },
+      );
+      const user = await prisma.user.create({
+        data: {
+          email,
+          displayName: `${PREFIX} vevő-fiók`,
+          role: "PARTNER_SERVICE",
+          customerId,
+          unitAssignments: { create: [{ departmentId }] },
+        },
+        select: { id: true },
+      });
+      const other = await prisma.worksheetDepartment.create({
+        data: { customerId, code: "NKI", name: `${PREFIX} másik helyszín` },
+        select: { id: true },
+      });
+      const extra = await assets.create(
+        {
+          ownerType: "SUPPLIER",
+          ownerId: supplierBId,
+          departmentId: other.id,
+          kind: "EQUIPMENT",
+          name: sharedName,
+        } as never,
+        internalUser,
+      );
+      try {
+        const found = await assets.nameCheck({ name: sharedName } as never, {
+          ...internalUser,
+          id: user.id,
+          role: "PARTNER_SERVICE",
+          customerId,
+        });
+        assert.deepEqual(
+          found.map((item) => item.unit?.name),
+          [`${PREFIX} helyszín`],
+        );
+      } finally {
+        await prisma.asset.delete({ where: { id: extra.id } });
+      }
+    });
+
     it("a találat a hívó saját listáját követi", async () => {
       const linked = await assets.nameCheck({ name: sharedName } as never, {
         ...internalUser,

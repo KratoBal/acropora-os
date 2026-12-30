@@ -735,6 +735,11 @@ export class WorksheetsRepository extends Repository {
    * csatolhato: a lezaras a dokumentumrol szol, a csatolas a besorolasrol.
    */
   async attachableWorksheets(customerId: string, scope: PartnerScope) {
+    // the units of the caller, as on the list and the detail; without a user nothing is assigned
+    const unitIds =
+      scope.kind === "customer" && scope.userId
+        ? await this.assignedUnitIds(scope.userId)
+        : [];
     const rows = await this.database.worksheet.findMany({
       // A JOGOSULTSAGI SZURO `AND` AGKENT, ahogy a lista is teszi: a
       // felhasznaloi feltetel es a hatokor nem keveredhet egy szintre. A ket
@@ -753,6 +758,7 @@ export class WorksheetsRepository extends Repository {
            * hogy a szabaly EGY helyen alljon.
            */
           hiddenRowsWhere(scope, false, false),
+          worksheetUnitWhere(scope, unitIds),
           ...attachableWorksheetFilters(customerId),
         ],
       },
