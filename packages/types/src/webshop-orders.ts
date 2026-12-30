@@ -331,6 +331,11 @@ export interface WebshopOrderListItem {
   cancelled?: true;
   /** `WebshopConfirmationMissing`: a day after it was placed. Missing: nothing to say. */
   confirmationMissing?: WebshopConfirmationMissing;
+  /**
+   * SZÁMLA HIÁNYZIK (kártya 5f3248f4): a rendelés a futárnál vagy a vevőnél van (Kiszállítás, Megrendelés lezárva), és nincs kiállított
+   * számlája. A bolti átvétel, amelyet kimondva nyugtával zártak le, nem ilyen. Hiányzik, ha nincs mit jelezni, vagy régi a webshop.
+   */
+  invoiceOwed?: true;
   /** Melyik számlálóba esik (legfeljebb egybe, plusz az elavult külön). */
   stage: Exclude<WebshopOrderStage, "stale"> | null;
   relatedOrder: { id: string; role: "pickup" | "parent" } | null;
@@ -355,6 +360,8 @@ export interface WebshopOrderListQuery {
   paymentMethod?: string;
   paymentState?: WebshopOrderPaymentState;
   invoice?: "issued" | "missing";
+  /** `due`: the `invoiceOwed` ones; found in either view, the closed ones too (card 5f3248f4). */
+  invoiceOwed?: "due";
   customerType?: "registered" | "guest";
   newCustomer?: boolean;
   /** `active`: csak a nyitott (OPEN vagy AGREED) készlethiányos rendelések (card ac167fc2). */
@@ -377,6 +384,11 @@ export interface WebshopOrderListResponse {
   shortageOrders: number;
   /** A visszautalásra váró lemondott rendelések száma, a nézettől és a többi szűrőtől függetlenül (card 3aa69811). */
   transferRefundDue: number;
+  /**
+   * Hány átadott rendelésnek nincs számlája (`invoiceOwed`), a nézettől és a többi szűrőtől függetlenül. `null`: nem tudjuk (a webshop
+   * még nem adja ki az átadott rendeléseket, vagy most nem olvasható), és ez nem nulla.
+   */
+  invoiceOwed: number | null;
   /** A szűrők választéka: a ténylegesen előforduló módok. */
   shippingMethods: string[];
   paymentMethods: string[];

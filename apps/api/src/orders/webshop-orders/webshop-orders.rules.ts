@@ -479,6 +479,7 @@ export function toListItem(
   thresholds = WEBSHOP_ORDER_STALE_DEFAULTS,
   /** Only where `needsConfirmationLetter`. */
   letter?: ConfirmationLetter,
+  invoiceOwed = false,
 ): WebshopOrderListItem {
   const code = isStatus(row.business_status.code)
     ? row.business_status.code
@@ -537,6 +538,7 @@ export function toListItem(
         },
     ...(cancelled && { cancelled: true as const }),
     ...(confirmationMissing && { confirmationMissing }),
+    ...(invoiceOwed && { invoiceOwed: true as const }),
     stage: cancelled ? null : stageOf(code, storePickup, facts),
     relatedOrder: row.related_order,
   };
@@ -631,6 +633,7 @@ export function applyFilters(
       return false;
     if (query.invoice === "issued" && !item.invoiceNumber) return false;
     if (query.invoice === "missing" && item.invoiceNumber) return false;
+    if (query.invoiceOwed === "due" && !item.invoiceOwed) return false;
     if (query.shortage === "active" && !item.stockShortage) return false;
     if (query.transferRefund === "due" && item.transferRefund !== "due")
       return false;

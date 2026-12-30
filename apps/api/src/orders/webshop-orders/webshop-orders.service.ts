@@ -55,6 +55,7 @@ import {
   type MedusaAdminClient,
   type MedusaOrderBusinessStatus,
   type MedusaOrderDetailRow,
+  type MedusaHandedOverOrders,
   type MedusaOrderOverviewRow,
   ORDER_TRACKING_NUMBER,
   type MedusaShippingNotice,
@@ -129,6 +130,15 @@ const PENDING_SENTENCE = {
 /** How long the attention list carries a settlement that left a reservation in the shop. */
 const UNPLACED_ATTENTION_DAYS = 30;
 
+/** The orders handed over, asked from the shop (id and status only), and how many of them one question to the OS's tables carries. */
+const HANDED_OVER_PAGE_SIZE = 5000;
+const INVOICE_CHUNK = 1000;
+
+const chunksOf = <T>(items: readonly T[], size: number): T[][] =>
+  Array.from({ length: Math.ceil(items.length / size) }, (_, index) =>
+    items.slice(index * size, (index + 1) * size),
+  );
+
 /** The shop's own name of the letter that confirms an order, and the most stuck mails it gives at once. */
 const CONFIRMATION_MAIL_TEMPLATE = "order-status-confirmed";
 const STUCK_MAIL_READ = 100;
@@ -138,9 +148,10 @@ const STUCK_MAIL_READ = 100;
  * onnan olvas (`GET /admin/order-overview`), és itt szűr, rendez és lapoz.
  *
  * MIÉRT AZ OS SZŰR, ÉS NEM A WEBSHOP: a szűrők egy része az OS saját adatán áll
- * (számla, és később a küldemény), a webshop azt nem ismeri. A webshop ma
- * néhány tucat rendelést tart; ha a körönkénti határ (`OVERVIEW_MAX_PAGES` ×
- * `OVERVIEW_PAGE_SIZE`) elé ér, a válasz `truncated` jelzéssel mondja meg.
+ * (számla, és később a küldemény), a webshop azt nem ismeri. A Nyitott nézet
+ * csak a nyitottakat kéri el (`view=current`); az Összes mindet, és ha a
+ * körönkénti határba (`OVERVIEW_MAX_PAGES` × `OVERVIEW_PAGE_SIZE`) ütközik,
+ * a válasz `truncated` jelzéssel mondja meg.
  */
 @Injectable()
 export class WebshopOrdersService {
@@ -308,30 +319,132 @@ export class WebshopOrdersService {
     }
   }
 
-  private async readAll(): Promise<{
+  /** `current`: only the orders that still need somebody. An older shop refuses that question with 400: there the whole list is read. */
+  private async readAll(view?: "current"): Promise<{
     rows: MedusaOrderOverviewRow[];
     truncated: boolean;
   }> {
     const client = await this.client();
-    const rows: MedusaOrderOverviewRow[] = [];
     try {
-      for (let index = 0; index < OVERVIEW_MAX_PAGES; index++) {
-        const page = await client.orderOverview({
-          limit: OVERVIEW_PAGE_SIZE,
-          offset: index * OVERVIEW_PAGE_SIZE,
-        });
-        rows.push(...page.orders);
-        if (rows.length >= page.count || page.orders.length === 0)
-          return { rows, truncated: false };
-      }
+      const first = await this.readRound(client, view);
+      return first.moved ? await this.readRound(client, view) : first;
     } catch (error) {
+      if (view && error instanceof MedusaAdminHttpError && error.status === 400)
+        return this.readAll();
       if (error instanceof MedusaAdminHttpError)
         throw new ServiceUnavailableException(
           `A webshop nem adta ki a rendeléseket (HTTP ${error.status}).`,
         );
       throw error;
     }
-    return { rows, truncated: true };
+  }
+
+  /**
+   * One round of the pages. `moved`: the list changed while it was read. The open view gets SHORTER when an order is closed, so everything
+   * after it slides one place forward and the first row of the next page is never seen; a new order pushes one back, seen twice
+   * (barracuda 85961). Such a round is read once more, and a row counts once.
+   */
+  private async readRound(
+    client: MedusaAdminClient,
+    view?: "current",
+  ): Promise<{
+    rows: MedusaOrderOverviewRow[];
+    truncated: boolean;
+    moved: boolean;
+  }> {
+    const rows = new Map<string, MedusaOrderOverviewRow>();
+    const counts = new Set<number>();
+    let seen = 0;
+    let truncated = true;
+    for (let index = 0; index < OVERVIEW_MAX_PAGES; index++) {
+      const page = await client.orderOverview({
+        limit: OVERVIEW_PAGE_SIZE,
+        offset: index * OVERVIEW_PAGE_SIZE,
+        ...(view && { view }),
+      });
+      for (const row of page.orders) rows.set(row.id, row);
+      counts.add(page.count);
+      seen += page.orders.length;
+      if (seen >= page.count || page.orders.length === 0) {
+        truncated = false;
+        break;
+      }
+    }
+    return {
+      rows: [...rows.values()],
+      truncated,
+      moved: counts.size > 1 || rows.size < seen,
+    };
+  }
+
+  /**
+   * THE ORDERS HANDED OVER WITHOUT AN INVOICE, newest first (card 5f3248f4): with the courier or closed, and neither the OS nor the
+   * Számlázz.hu issued one. Nothing showed them: only the shipping step asks for the invoice, and a closed order leaves the open view.
+   * A store pickup closed on a receipt, in so many words, owes none (one closed to be invoiced later does); a draft is not an invoice.
+   *
+   * The shop gives the ids, the OS takes the invoiced ones off. `null`: unknown (an older shop answers 404, or it cannot be read now);
+   * the list comes without it.
+   */
+  private async ordersOwedAnInvoice(): Promise<string[] | null> {
+    try {
+      const client = await this.client();
+      const handedOver: MedusaHandedOverOrders["orders"] = [];
+      for (let count = 1; handedOver.length < count;) {
+        const page = await client.handedOverOrders({
+          limit: HANDED_OVER_PAGE_SIZE,
+          offset: handedOver.length,
+        });
+        if (!page.orders.length) break;
+        handedOver.push(...page.orders);
+        count = page.count;
+      }
+      const owed: string[] = [];
+      for (const orders of chunksOf(handedOver, INVOICE_CHUNK)) {
+        const invoices = await this.repository.settlingInvoices(
+          orders.map((order) => order.id),
+        );
+        const uninvoiced = orders.filter(
+          (order) => !factsOf(invoices.get(order.id)).invoiceNumber,
+        );
+        const [receipts, externals] = await Promise.all([
+          this.repository.closedOnReceipt(
+            uninvoiced.flatMap((order) =>
+              order.status === "closed" ? order.id : [],
+            ),
+          ),
+          this.repository.externalInvoices(uninvoiced.map((order) => order.id)),
+        ]);
+        for (const { id } of uninvoiced)
+          if (!receipts.has(id) && !externalSettlingNumber(externals.get(id)))
+            owed.push(id);
+      }
+      return owed;
+    } catch (error) {
+      if (!(error instanceof MedusaAdminHttpError && error.status === 404))
+        this.logger.warn(
+          `the orders handed over without an invoice are unknown: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      return null;
+    }
+  }
+
+  /** The rows of these orders, up to the round's limit. */
+  private async rowsOf(ids: string[]): Promise<MedusaOrderOverviewRow[]> {
+    const client = await this.client();
+    const pages = await this.fromWebshop(() =>
+      Promise.all(
+        chunksOf(ids, OVERVIEW_PAGE_SIZE)
+          .slice(0, OVERVIEW_MAX_PAGES)
+          .map((orderIds) =>
+            client.orderOverview({
+              limit: OVERVIEW_PAGE_SIZE,
+              offset: 0,
+              orderIds,
+            }),
+          ),
+      ),
+    );
+    return pages.flatMap((page) => page.orders);
   }
 
   /**
@@ -1219,7 +1332,17 @@ export class WebshopOrdersService {
     query: WebshopOrderListQuery,
     now = new Date(),
   ): Promise<WebshopOrderListResponse> {
-    const { rows, truncated } = await this.readAll();
+    const [read, owed] = await Promise.all([
+      this.readAll(query.view === "all" ? undefined : "current"),
+      this.ordersOwedAnInvoice(),
+    ]);
+    // the closed ones are not among the open: asked for by themselves, only when they are to be shown
+    const have = new Set(read.rows.map((row) => row.id));
+    const missing =
+      query.invoiceOwed && owed ? owed.filter((id) => !have.has(id)) : [];
+    const extra = missing.length ? await this.rowsOf(missing) : [];
+    const rows = [...read.rows, ...extra];
+    const isOwed = new Set(owed);
     const ids = rows.map((row) => row.id);
     const [
       invoices,
@@ -1277,12 +1400,18 @@ export class WebshopOrdersService {
         now,
         hours,
         letters.get(row.id),
+        isOwed.has(row.id),
       ),
     );
-    const viewed = inView(items, query.view);
+    // the counters are of the view alone, whatever was read beside it
+    const viewed = inView(items.slice(0, read.rows.length), query.view);
     const filtered = sortItems(
       // a canceled order is not in the open view: the ones still owing a transfer back are searched among all (card 3aa69811)
-      applyFilters(query.transferRefund ? items : viewed, query),
+      // and so are the ones handed over without an invoice, the closed ones too
+      applyFilters(
+        query.transferRefund || query.invoiceOwed ? items : viewed,
+        query,
+      ),
       query.sort,
       query.direction,
     );
@@ -1297,11 +1426,14 @@ export class WebshopOrdersService {
       shortageOrders: viewed.filter((item) => item.stockShortage).length,
       transferRefundDue: items.filter((item) => item.transferRefund === "due")
         .length,
+      invoiceOwed: owed?.length ?? null,
       shippingMethods: distinctSorted(
         items.map((item) => item.shipping.method),
       ),
       paymentMethods: distinctSorted(items.map((item) => item.payment.method)),
-      truncated,
+      truncated:
+        read.truncated ||
+        missing.length > OVERVIEW_MAX_PAGES * OVERVIEW_PAGE_SIZE,
     };
   }
 }

@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type {
   Session,
   WebshopOrderListItem,
@@ -115,6 +121,7 @@ const response = (
   counters: { processing: 3, invoice: 5, dispatch: 4, pickup: 2, stale: 1 },
   shortageOrders: 0,
   transferRefundDue: 0,
+  invoiceOwed: 0,
   shippingMethods: ["Foxpost csomagpont"],
   paymentMethods: ["Stripe"],
   truncated: false,
@@ -176,8 +183,8 @@ describe("WebshopOrdersListPage", () => {
       name: "Feldolgozási számlálók",
     });
     const chips = within(counters).getAllByRole("button");
-    // five stages, the stock shortage and the refunds still due
-    expect(chips).toHaveLength(7);
+    // five stages, the stock shortage, the missing invoices and the refunds still due
+    expect(chips).toHaveLength(8);
     for (const chip of chips) {
       expect(chip.className).toContain("items-baseline");
       expect(chip.className).not.toContain("py-3");
@@ -382,6 +389,84 @@ describe("WebshopOrdersListPage", () => {
     expect(nav.replace).toHaveBeenLastCalledWith(
       expect.stringMatching(/^\/webshop\/rendelesek\?view=all&stage=[a-z_]+$/),
     );
+  });
+
+  // card 5f3248f4: a closed order without an invoice was shown nowhere
+  it("the tile filters the orders handed over without an invoice, and drops the filters none of them can match", async () => {
+    nav.params = new URLSearchParams("stage=invoice&transferRefund=due");
+    api.list.mockResolvedValue(response([order()], { invoiceOwed: 2 }));
+    const { rerender } = render(createElement(WebshopOrdersListPage));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Számla hiányzik\s*2/ }),
+    );
+    expect(nav.replace).toHaveBeenLastCalledWith(
+      "/webshop/rendelesek?invoiceOwed=due",
+    );
+    nav.params = new URLSearchParams("invoiceOwed=due");
+    rerender(createElement(WebshopOrdersListPage));
+    const active = await screen.findByRole("button", {
+      name: /Számla hiányzik\s*2/,
+    });
+    await waitFor(() =>
+      expect(active.getAttribute("aria-pressed")).toBe("true"),
+    );
+    expect(String(api.list.mock.lastCall?.[1])).toContain("invoiceOwed=due");
+    // it counts as a filter: there is a way out of it beside the tile
+    fireEvent.click(screen.getByText("Szűrők törlése"));
+    expect(nav.replace).toHaveBeenLastCalledWith("/webshop/rendelesek");
+    // the other tiles leave it in turn
+    fireEvent.click(screen.getByRole("button", { name: /Számlára vár\s*5/ }));
+    expect(nav.replace).toHaveBeenLastCalledWith(
+      "/webshop/rendelesek?stage=invoice",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Visszautalandó/ }));
+    expect(nav.replace).toHaveBeenLastCalledWith(
+      "/webshop/rendelesek?transferRefund=due",
+    );
+    fireEvent.click(active);
+    expect(nav.replace).toHaveBeenLastCalledWith("/webshop/rendelesek");
+  });
+
+  it("the row says it, in the table, on the card and to a screen reader; an invoiced one shows its number", async () => {
+    api.list.mockResolvedValue(
+      response([
+        order({ id: "owed", invoiceOwed: true, stage: null }),
+        order({
+          id: "done",
+          displayId: 39,
+          invoiceNumber: "AC-39",
+          stage: null,
+        }),
+      ]),
+    );
+    for (const wide of [true, false]) {
+      viewport(wide);
+      const view = render(createElement(WebshopOrdersListPage));
+      expect(await screen.findAllByTestId("szamla-hianyzik")).toHaveLength(1);
+      expect(screen.getByText("AC-39")).toBeTruthy();
+      expect(
+        screen.getByLabelText("#38 megnyitása, számla hiányzik"),
+      ).toBeTruthy();
+      view.unmount();
+    }
+  });
+
+  it("when the shop did not tell, the tile shows a dash, not a zero, and cannot be pressed", async () => {
+    api.list.mockResolvedValue(response([order()], { invoiceOwed: null }));
+    render(createElement(WebshopOrdersListPage));
+    await screen.findByText("Nagy Emese");
+    const tile = screen.getByRole("button", { name: /Számla hiányzik\s*–/ });
+    expect((tile as HTMLButtonElement).disabled).toBe(true);
+    expect(tile.title).toContain("nem tudjuk");
+  });
+
+  it("a chosen shipping method stays among the choices when none of the orders shown has it", async () => {
+    nav.params = new URLSearchParams("shippingMethod=GLS");
+    api.list.mockResolvedValue(response([]));
+    render(createElement(WebshopOrdersListPage));
+    await screen.findByText("Nincs találat");
+    const select = screen.getByLabelText("Szállítási mód");
+    expect((select as HTMLSelectElement).value).toBe("GLS");
   });
 
   it("an expired proforma is named in the payment column, and only there (bb3a6bd5)", async () => {

@@ -57,6 +57,12 @@ const shortagesNow: {
   map: Map<string, { open: number; agreed: number }>;
   asked: string[][];
 } = { map: new Map(), asked: [] };
+/** The orders' invoices, the ones closed on a receipt, and how the list asked for the invoices. */
+const invoicesNow: {
+  map: Map<string, unknown>;
+  receipts: Set<string>;
+  asked: number[];
+} = { map: new Map(), receipts: new Set(), asked: [] };
 /** Az OS készlete cikkszámonként a hamis repositoryban (a rendelés-adatlap tételjelzőjéhez, task os-webshop-rendeles-keszlet-jelzo). */
 const stockNow: { map: Map<string, number> } = { map: new Map() };
 const NO_AUDIT = {
@@ -68,7 +74,12 @@ const NO_AUDIT = {
   ) {
     return this.invoices(ids);
   },
-  invoices: async () => new Map(),
+  invoices: async (ids: string[]) => {
+    invoicesNow.asked.push(ids.length);
+    return new Map([...invoicesNow.map].filter(([id]) => ids.includes(id)));
+  },
+  closedOnReceipt: async (ids: string[]) =>
+    new Set(ids.filter((id) => invoicesNow.receipts.has(id))),
   cancelledInvoices: async () => new Map(),
   unplacedInvoiceStock: async () => [],
   staleThresholds: async () => thresholdsNow.list,
@@ -127,9 +138,33 @@ function service(
     fail?: "http" | "credential";
     /** The shop's stuck mails, newest first; an error: the list cannot be read. */
     stuck?: { template: string; resource_id: string }[] | Error;
+    /** A shop before card 5f3248f4: it refuses the questions it does not know. */
+    older?: boolean;
+    /** What happens in the shop after the n-th page (from 1) was given out. */
+    after?: (page: number, orders: MedusaOrderOverviewRow[]) => void;
+    /** What it gives as handed over; by default the ones among `orders`. An error: that read fails. */
+    handedOver?: { id: string; status: string }[] | Error;
   } = {},
 ) {
   const asked: { limit: number; offset: number }[] = [];
+  const askedHandedOver: number[] = [];
+  const canceled = (row: MedusaOrderOverviewRow) => row.status === "canceled";
+  // commerce `order-current-ids.ts` and `order-handed-over.ts`
+  const current = () =>
+    orders.filter(
+      (row) =>
+        (!canceled(row) &&
+          !`${row.business_status.code}`.startsWith("closed")) ||
+        row.transfer_refund === "due",
+    );
+  const handedOver =
+    options.handedOver ??
+    orders.flatMap((row) =>
+      !canceled(row) &&
+      ["out_for_delivery", "closed"].includes(`${row.business_status.code}`)
+        ? { id: row.id, status: `${row.business_status.code}` }
+        : [],
+    );
   const askedStuck: number[] = [];
   const client = {
     stuckMails: async (page: { limit: number; offset: number }) => {
@@ -141,16 +176,39 @@ function service(
         count: stuck.length,
       };
     },
-    orderOverview: async (page: { limit: number; offset: number }) => {
+    handedOverOrders: async (page: { limit: number; offset: number }) => {
+      askedHandedOver.push(page.offset);
+      if (options.older) throw new MedusaAdminHttpError(404, "not found");
+      if (handedOver instanceof Error) throw handedOver;
+      const found = handedOver.slice(page.offset, page.offset + page.limit);
+      return { orders: found, count: found.length ? handedOver.length : 0 };
+    },
+    orderOverview: async (page: {
+      limit: number;
+      offset: number;
+      view?: "current";
+      orderIds?: string[];
+    }) => {
       asked.push(page);
       if (options.fail === "http")
         throw new MedusaAdminHttpError(502, "bad gateway");
-      return {
-        orders: orders.slice(page.offset, page.offset + page.limit),
-        count: orders.length,
+      if (options.older && (page.view || page.orderIds))
+        throw new MedusaAdminHttpError(400, "Unrecognized key");
+      const found = page.orderIds
+        ? page.orderIds.flatMap(
+            (id) => orders.find((row) => row.id === id) ?? [],
+          )
+        : page.view
+          ? current()
+          : orders;
+      const answer = {
+        orders: found.slice(page.offset, page.offset + page.limit),
+        count: found.length,
         offset: page.offset,
         limit: page.limit,
       };
+      options.after?.(asked.length, orders);
+      return answer;
     },
   } as unknown as MedusaAdminClient;
   const credentials = {
@@ -171,6 +229,7 @@ function service(
     ),
     asked,
     askedStuck,
+    askedHandedOver,
   };
 }
 
@@ -198,6 +257,51 @@ describe("WebshopOrdersService.list", () => {
     const result = await orders.list({ view: "all" }, NOW);
     assert.equal(asked.length, OVERVIEW_MAX_PAGES);
     assert.equal(result.truncated, true);
+  });
+
+  /*
+    A LISTA OLVASÁS KÖZBEN MOZDUL (barracuda 85961). MI PIROSÍT: ha két lap között valaki lezár egy rendelést az első lapról, és a 101. egyik
+    lapon sincs rajta; ha egy közben érkező rendelés miatt egy sor kétszer szerepel; ha egy mozgó lista végtelen olvasást indít.
+  */
+  describe("an order leaves or comes while the pages are read", () => {
+    const open = () => Array.from({ length: 150 }, (_, n) => order(n + 1));
+    const read = async (
+      after: (page: number, all: MedusaOrderOverviewRow[]) => void,
+    ) => {
+      const { orders, asked } = service(open(), { after });
+      const result = await orders.list({ pageSize: 200 }, NOW);
+      const numbers = result.items
+        .map((item) => item.displayId)
+        .sort((a, b) => a - b);
+      return { result, numbers, offsets: asked.map((page) => page.offset) };
+    };
+
+    it("one is closed on the first page: the 101st is still there", async () => {
+      const { result, numbers, offsets } = await read((page, all) => {
+        if (page === 1) all[4] = order(5, "closed");
+      });
+      assert.deepEqual(offsets, [0, 100, 0, 100]);
+      assert.equal(result.total, 149);
+      assert.ok(numbers.includes(101));
+      assert.ok(!numbers.includes(5));
+    });
+
+    it("a new one comes: no row is there twice, and the new one is in", async () => {
+      const { result, numbers } = await read((page, all) => {
+        if (page === 1) all.unshift(order(999));
+      });
+      assert.equal(new Set(numbers).size, numbers.length);
+      assert.deepEqual([result.total, numbers.at(-1)], [151, 999]);
+    });
+
+    it("a list that never rests is read twice, not for ever, each row once", async () => {
+      let next = 1000;
+      const { numbers, offsets } = await read((_, all) => {
+        all.unshift(order(next++));
+      });
+      assert.deepEqual(offsets, [0, 100, 0, 100]);
+      assert.equal(new Set(numbers).size, numbers.length);
+    });
   });
 
   it("the counters follow the view, not the other filters; the page is the asked slice", async () => {
@@ -258,6 +362,164 @@ describe("WebshopOrdersService.list", () => {
         return true;
       });
     }
+  });
+});
+
+/*
+  THE OPEN VIEW WITHOUT THE WHOLE SHOP (card 5f3248f4). WHAT TURNS THIS RED: the open view reads every order again; an older shop leaves the
+  list empty or broken, or answers otherwise than the new one; the refund tile loses the called-off ones.
+*/
+describe("the open view", () => {
+  const rows = [
+    order(1, "pending_processing"),
+    order(2),
+    order(3, "closed"),
+    order(4, "closed_unsuccessfully"),
+    { ...order(5), status: "canceled" },
+    { ...order(6), status: "canceled", transfer_refund: "due" as const },
+  ];
+
+  it("asks the shop only for the ones that still need somebody; an older shop is read whole, to the same answer", async () => {
+    const now = service(rows);
+    const open = await now.orders.list({}, NOW);
+    assert.deepEqual(now.asked, [{ limit: 100, offset: 0, view: "current" }]);
+    assert.deepEqual(
+      open.items.map((item) => item.id),
+      ["order_2", "order_1"],
+    );
+    assert.equal(open.transferRefundDue, 1);
+
+    const before = service(rows, { older: true });
+    const same = await before.orders.list({}, NOW);
+    assert.deepEqual(before.asked, [
+      { limit: 100, offset: 0, view: "current" },
+      { limit: 100, offset: 0 },
+    ]);
+    assert.deepEqual(
+      [same.items, same.counters, same.transferRefundDue],
+      [open.items, open.counters, open.transferRefundDue],
+    );
+  });
+});
+
+/*
+  HANDED OVER WITHOUT AN INVOICE (card 5f3248f4). WHAT TURNS THIS RED: a closed order without an invoice shown nowhere, as before; one with an
+  invoice, or a pickup closed on a receipt, called missing; a draft or an advance taken for the invoice; the shop's silence read as zero.
+*/
+describe("the orders handed over without an invoice", () => {
+  const rows = [
+    order(1, "out_for_delivery"),
+    order(2, "closed"),
+    order(3, "closed"),
+    order(4, "closed"),
+    order(5, "closed"),
+    order(6, "closed"),
+    order(7, "closed"),
+    order(8, "out_for_delivery"),
+    order(9, "ready_for_pickup"),
+    order(10, "closed_unsuccessfully"),
+    { ...order(11, "closed"), status: "canceled" },
+    order(12),
+  ];
+  const withDocuments = async (check: () => Promise<void>) => {
+    invoicesNow.map = new Map([
+      ["order_3", { id: "a", status: "ISSUED", number: "AC-3" }],
+      ["order_4", { id: "b", status: "DRAFT", number: null }],
+    ]);
+    // the receipt is of a closed pickup: on an order that is out for delivery an old one says nothing
+    invoicesNow.receipts = new Set(["order_5", "order_8"]);
+    externalsNow.map = new Map([
+      ["order_6", { number: "AC-6", kindCode: "SZ", paid: true }],
+      ["order_7", { number: "AC-7", kindCode: "ES", paid: true }],
+    ]);
+    try {
+      await check();
+    } finally {
+      invoicesNow.map = new Map();
+      invoicesNow.receipts = new Set();
+      externalsNow.map = new Map();
+    }
+  };
+  const OWED = ["order_8", "order_7", "order_4", "order_2", "order_1"];
+
+  it("counts them in either view, marks their rows, and no other's", () =>
+    withDocuments(async () => {
+      for (const view of ["open", "all"] as const) {
+        const { orders, asked } = service(rows);
+        const result = await orders.list({ view }, NOW);
+        assert.equal(result.invoiceOwed, OWED.length);
+        assert.deepEqual(
+          result.items
+            .filter((item) => item.invoiceOwed)
+            .map((item) => item.id),
+          view === "all" ? OWED : ["order_8", "order_1"],
+        );
+        // the closed ones' rows are not read for a number
+        assert.equal(asked.length, 1);
+      }
+    }));
+
+  it("the filter finds the closed ones in the open view too; the counters stay the view's, the other filters work beside it", () =>
+    withDocuments(async () => {
+      const { orders, asked } = service(rows);
+      const plain = await service(rows).orders.list({}, NOW);
+      const due = await orders.list({ invoiceOwed: "due" }, NOW);
+      assert.deepEqual(
+        [due.items.map((item) => item.id), due.total],
+        [OWED, OWED.length],
+      );
+      assert.deepEqual(
+        [due.counters, due.shortageOrders, due.truncated],
+        [plain.counters, plain.shortageOrders, false],
+      );
+      // only the ones not read already
+      assert.deepEqual(asked.at(-1), {
+        limit: 100,
+        offset: 0,
+        orderIds: ["order_2", "order_4", "order_7"],
+      });
+      const one = await orders.list({ invoiceOwed: "due", q: "vevo4@" }, NOW);
+      assert.deepEqual(
+        one.items.map((item) => item.id),
+        ["order_4"],
+      );
+    }));
+
+  it("unknown is not zero: an older shop, or a failed read, leaves the list as it was", async () => {
+    // a shop that has no such address yet is no failure; a read that failed is written down
+    for (const [options, warned] of [
+      [{ older: true }, []],
+      [
+        { handedOver: new MedusaAdminHttpError(502, "bad gateway") },
+        [/^the orders handed over without an invoice are unknown: .+/],
+      ],
+    ] as const) {
+      const { orders } = service(rows, options);
+      const warnings: string[] = [];
+      Object.assign((orders as unknown as { logger: object }).logger, {
+        warn: (line: string) => void warnings.push(line),
+      });
+      const result = await orders.list({}, NOW);
+      assert.equal(warnings.length, warned.length);
+      warned.forEach((line, n) => assert.match(warnings[n]!, line));
+      assert.equal(result.invoiceOwed, null);
+      assert.equal(result.items.length, 4);
+      assert.ok(result.items.every((item) => !item.invoiceOwed));
+    }
+  });
+
+  it("reads them to the last one, and asks for the invoices a thousand at a time", async () => {
+    const handedOver = Array.from({ length: 5001 }, (_, n) => ({
+      id: `order_x${n}`,
+      status: "closed",
+    }));
+    invoicesNow.asked = [];
+    const { orders, askedHandedOver } = service([], { handedOver });
+    assert.equal((await orders.list({}, NOW)).invoiceOwed, 5001);
+    assert.deepEqual(askedHandedOver, [0, 5000]);
+    assert.equal(Math.max(...invoicesNow.asked), 1000);
+    const due = await orders.list({ invoiceOwed: "due" }, NOW);
+    assert.equal(due.truncated, true);
   });
 });
 

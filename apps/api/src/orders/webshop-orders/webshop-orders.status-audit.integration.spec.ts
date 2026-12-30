@@ -310,6 +310,41 @@ describe(
         receiptNumber: "2876/00003",
         unpaid: null,
       });
+      // the list asks for many at once (card 5f3248f4): only a receipt whose closing went through
+      const other = (n: number) => `${ORDER}-list-${n}`;
+      try {
+        for (const [n, trace, applied] of [
+          [1, receipt, true],
+          [2, receipt, false],
+          [
+            3,
+            {
+              ...base,
+              pickup: {
+                invoice: "later" as const,
+                receiptNumber: null,
+                unpaid: null,
+              },
+            },
+            true,
+          ],
+          [4, personal, true],
+        ] as const) {
+          const input = { ...trace, orderId: other(n) };
+          const rowId = await repository.requestShippingOverride(input);
+          if (applied)
+            await repository.markShippingOverrideApplied(rowId, input);
+        }
+        assert.deepEqual(
+          [...(await repository.closedOnReceipt([1, 2, 3, 4].map(other)))],
+          [other(1)],
+        );
+        assert.equal((await repository.closedOnReceipt([])).size, 0);
+      } finally {
+        await prisma.auditLog.deleteMany({
+          where: { entityId: { in: [1, 2, 3, 4].map(other) } },
+        });
+      }
     });
 
     // kártya b0720d6d: a lista a visszaigazoló levél sorsát innen olvassa
