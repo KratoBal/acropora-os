@@ -38,6 +38,10 @@ const KIND_TEXT: Record<WebshopOrderAttentionItem["kind"], string> = {
   pickup_closed_unsettled: "a lezárt bolti átvétel még nincs rendezve",
 };
 
+/** Money sent back by hand hides it: that the money is here would not be known (card a8daad20). */
+const COVERED_REFUND_TEXT =
+  "a bank visszaküldött egy kártyás visszatérítést, és nem látszik, megvan-e a vevőnek";
+
 const CLOSED_UNPAID_TEXT: Record<WebshopPickupUnpaid, string> = {
   transfer: "az átutalás nem érkezett meg",
   balance: "csak az előleg érkezett meg",
@@ -160,7 +164,9 @@ export function WebshopOrderAttention({ token }: { token: string }) {
             :{" "}
             {item.closedPickup
               ? closedPickupText(item.closedPickup)
-              : (KIND_TEXT[item.kind] ?? UNKNOWN_KIND_TEXT)}
+              : item.cardRefund?.covered
+                ? COVERED_REFUND_TEXT
+                : (KIND_TEXT[item.kind] ?? UNKNOWN_KIND_TEXT)}
             , {waitingText(item)}
             {item.closedPickup?.by ? ` (${item.closedPickup.by})` : null}
             {item.pickupOrder ? (
@@ -180,10 +186,19 @@ export function WebshopOrderAttention({ token }: { token: string }) {
               </span>
             ) : null}
             {/*
-              The same to-do as the order page says on a called-off order (de520d71). A bank transfer is not seen by the shop, and a live order
-              has no "Visszatérítve" button yet (a8daad20), so the row stands after it too: whoever reads it next has to look first (barracuda 85577).
+              What to do is on the order's page only: there it shows if somebody has sent the money once already (barracuda 87480). Settled
+              there it leaves the list (a8daad20); a shop release that does not know the settling yet sends no `covered`, and there the row stands
+              after a bank transfer too: look first (barracuda 85577).
             */}
-            {item.cardRefund ? (
+            {item.cardRefund?.covered !== undefined ? (
+              <span data-testid="figyelem-visszakuldott">
+                . Összeg: {formatMoney(item.cardRefund.amount, "HUF")}, a
+                Stripe-ban: {item.cardRefund.stripeRefundId}. Mielőtt bármit
+                küldenél, nyisd meg a rendelést: ott áll a teendő, és az is, ha
+                egyszer már elküldték. Ha kész, ott jelöld rendezettnek.
+              </span>
+            ) : null}
+            {item.cardRefund && item.cardRefund.covered === undefined ? (
               <span data-testid="figyelem-visszakuldott">
                 . Összeg: {formatMoney(item.cardRefund.amount, "HUF")}, a
                 Stripe-ban: {item.cardRefund.stripeRefundId}. Előbb nézd meg a

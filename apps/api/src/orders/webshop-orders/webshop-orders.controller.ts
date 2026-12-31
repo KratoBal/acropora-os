@@ -19,6 +19,10 @@ import {
 import { CurrentUser } from "../../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../../auth/decorators/require-permissions.decorator.js";
 import {
+  WebshopSentBackRefDto,
+  WebshopSentBackSettleDto,
+} from "./dto/webshop-order-sent-back.dto.js";
+import {
   WebshopOrderSignalRefDto,
   WebshopOrderSignalSettleDto,
 } from "./dto/webshop-order-signal-settle.dto.js";
@@ -212,6 +216,29 @@ export class WebshopOrdersController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.edits.settleManualRefund(id, body, user);
+  }
+
+  /** A card refund the bank sent back was put right by a person (card a8daad20): the shop keeps it on the order; no money moves. */
+  @Post(":id/sent-back-refunds/settle")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  settleSentBackRefund(
+    @Param("id") id: string,
+    @Body() body: WebshopSentBackSettleDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.edits.settleSentBackRefund(id, body, user);
+  }
+
+  @Post(":id/sent-back-refunds/reopen")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  reopenSentBackRefund(
+    @Param("id") id: string,
+    @Body() body: WebshopSentBackRefDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.edits.reopenSentBackRefund(id, body, user);
   }
 
   /** „Rendezve” (card 95d0169f): a signal settled by hand, with the reason; nothing else changes on the order. */

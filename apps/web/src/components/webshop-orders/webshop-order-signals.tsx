@@ -72,6 +72,61 @@ export function SignalsSection({
   );
 }
 
+/** One call at a time, and its refusal in the server's own words. */
+export function useAct() {
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const act = async (job: () => Promise<void>) => {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await job();
+    } catch (error) {
+      setFailure(
+        error instanceof Error && error.message
+          ? error.message
+          : "A művelet nem sikerült.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, failure, act };
+}
+
+export function Refusal({ children }: { children: string | null }) {
+  return children ? (
+    <p role="alert" className="text-pilot-red-700">
+      {children}
+    </p>
+  ) : null;
+}
+
+/** Why and how it was settled: a sentence, not a word. */
+export function ReasonField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="block text-xs text-pilot-grey-600">
+      {label} (legalább {WEBSHOP_SIGNAL_REASON_MIN} karakter)
+      <textarea
+        aria-label={label}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        maxLength={WEBSHOP_SIGNAL_REASON_MAX}
+        rows={2}
+        className="mt-1 w-full rounded-lg border border-pilot-grey-500 p-2 text-sm"
+      />
+    </label>
+  );
+}
+
 function SignalRow({
   signal: { signal, basis, settled },
   canManage,
@@ -85,33 +140,17 @@ function SignalRow({
 }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const { busy, failure, act } = useAct();
   const { says, settling } = SIGNAL_TEXT[signal];
   // two signals under each other have the same two buttons: which one is meant is said by its sentence
   const sentence = useId();
-  const run = async (act: () => Promise<void>) => {
-    setBusy(true);
-    setFailure(null);
-    try {
-      await act();
+  const run = (job: () => Promise<void>) =>
+    act(async () => {
+      await job();
       setOpen(false);
       setReason("");
-    } catch (error) {
-      setFailure(
-        error instanceof Error && error.message
-          ? error.message
-          : "A művelet nem sikerült.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-  const refusal = failure ? (
-    <p role="alert" className="text-pilot-red-700">
-      {failure}
-    </p>
-  ) : null;
+    });
+  const refusal = <Refusal>{failure}</Refusal>;
   if (settled)
     return (
       <div data-testid={`jel-rendezve-${signal}`} className="space-y-2">
@@ -157,16 +196,11 @@ function SignalRow({
           <p className="text-pilot-grey-700">
             {settling} A neved, az idő és az indok a rendelésen marad.
           </p>
-          <label className="block text-xs text-pilot-grey-600">
-            Hogyan rendeződött? (legalább {WEBSHOP_SIGNAL_REASON_MIN} karakter)
-            <textarea
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              maxLength={WEBSHOP_SIGNAL_REASON_MAX}
-              rows={2}
-              className="mt-1 w-full rounded-lg border border-pilot-grey-500 p-2 text-sm"
-            />
-          </label>
+          <ReasonField
+            label="Hogyan rendeződött?"
+            value={reason}
+            onChange={setReason}
+          />
           {refusal}
           <div className="flex gap-2">
             <PilotButton
