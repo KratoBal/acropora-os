@@ -1,5 +1,11 @@
 import { HttpException, HttpStatus } from "@nestjs/common";
 
+import {
+  type AddressedRequest,
+  plainAddress,
+  vouchedVisitor,
+} from "./visitor-address.js";
+
 /**
  * A FIXED-WINDOW LIMIT PER CALLER, IN MEMORY (#1582 P4b: the first page the
  * house serves without a login). It bounds one caller's requests per window
@@ -8,9 +14,8 @@ import { HttpException, HttpStatus } from "@nestjs/common";
  *
  * WHAT IT DOES NOT DO, said rather than hidden: it is per API process (a
  * restart or a second replica starts from zero), and the caller's address
- * comes from `X-Forwarded-For` when present, because the API sits behind the
- * web's rewrite and sees only that hop otherwise. A forged header can spread
- * one caller over many keys; the shared ceiling is what still holds then.
+ * comes from our own servers (`callerAddress`): a caller who writes the
+ * headers does not get a new key.
  */
 export class IpRateLimiter {
   private readonly counts = new Map<string, number>();
@@ -57,14 +62,30 @@ export class IpRateLimiter {
   }
 }
 
-/** The caller's address: the first `X-Forwarded-For` hop, else the socket's. */
-export function callerAddress(request: {
-  headers: Record<string, string | string[] | undefined>;
-  ip?: string;
-}): string {
+/**
+ * The address a forged header cannot move: the LAST `X-Forwarded-For` hop, which our own proxy wrote (what stands before it the caller may have
+ * written), else the socket's.
+ */
+export function lastHopAddress(request: AddressedRequest): string {
   const forwarded = request.headers["x-forwarded-for"];
-  const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)
-    ?.split(",")[0]
-    ?.trim();
-  return first || request.ip || "unknown";
+  const hops = (
+    Array.isArray(forwarded) ? forwarded.join(",") : (forwarded ?? "")
+  )
+    .split(",")
+    .map((hop) => hop.trim())
+    .filter(Boolean);
+  return hops.at(-1) || request.ip || "unknown";
+}
+
+/**
+ * The caller's address, plain, so a visitor has one key whether they come through the web or straight here: the visitor our web server vouches
+ * for (`visitor-address.ts`), else the last hop.
+ */
+export function callerAddress(
+  request: AddressedRequest,
+  secret?: string,
+): string {
+  return (
+    vouchedVisitor(request, secret) ?? plainAddress(lastHopAddress(request))
+  );
 }

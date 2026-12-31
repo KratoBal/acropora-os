@@ -3333,3 +3333,10 @@ export type {
   SourcingTurn,
   SourcingTurnCounts,
 } from "./sourcing-requests.js";
+export {
+  VISITOR_ADDRESS_HEADER,
+  vouchForVisitor,
+  WEB_PROXY_SECRET_HEADER,
+  WEB_PROXY_SECRET_MIN,
+  webProxySecretOf,
+} from "./visitor-address.js";

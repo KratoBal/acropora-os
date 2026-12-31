@@ -29,9 +29,10 @@ The tag is `sha-<the full 40-character commit>`, never `latest`. A deploy names 
 
 1. **Push the workflow file** `images.yml` (the fleet's key cannot push a workflow file).
 2. **Set two repository variables** (Settings, Secrets and variables, Actions, Variables; they are not secrets): `STAGE_API_URL` and
-   `PROD_API_URL`. Each is the **same value as the `API_URL` of that environment's `web` application in Coolify** (the internal address of its
-   `api`, not the public domain). The values are not in the repository on purpose: nobody can read them from the Coolify side, and a public address
-   typed in place of the internal one would be a new fault. **An empty variable stops the web and partner jobs before the build.**
+   `PROD_API_URL`. Each is the **same value as the `API_URL` of that environment's `web` application in Coolify**. The values are not in
+   the repository on purpose. In production it is the PUBLIC address of the API (measured 2026-12-25), and that is not a fault to put right: the
+   web vouches for its visitor's address itself (`OS_WEB_PROXY_SECRET`, card 80d19ef1), and an internal name would send requests to a container
+   that is only starting during a deploy. **An empty variable stops the web and partner jobs before the build.**
 3. **After the first publication, check the package visibility** (a package page under the owner's packages, Package settings). The images hold no
    secret, so a **public** package needs no pull credential in Coolify. The default may be private: making it public is the owner's step.
 
