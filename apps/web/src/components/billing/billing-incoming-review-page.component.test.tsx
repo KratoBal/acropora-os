@@ -259,7 +259,7 @@ describe("the review page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Jóváhagyás" }));
     const close = { name: "Ugyanaz a számla, lezárom" };
     expect((await screen.findByRole("alert")).textContent).toContain(
-      "A hozzá párosított banki terhelés újra számlát keres magának.",
+      "A hozzá párosított banki terhelés a bent lévő számlához kerül; ha nem köthető hozzá, a Hiányzó számlák között lesz.",
     );
     fireEvent.click(await screen.findByRole("button", close));
     expect(await screen.findByText("Közben más döntött.")).toBeInTheDocument();
