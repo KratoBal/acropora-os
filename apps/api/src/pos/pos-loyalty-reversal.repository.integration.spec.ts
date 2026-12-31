@@ -19,6 +19,10 @@ const PREFIX = "POS-STORNO-IT-";
 
 async function removeLeftovers() {
   const sales = { salesOrder: { orderNumber: { startsWith: PREFIX } } };
+  await prisma.posReturn.deleteMany({ where: sales });
+  await prisma.user.deleteMany({
+    where: { email: { startsWith: PREFIX.toLowerCase() } },
+  });
   await prisma.posLoyaltyReversal.deleteMany({ where: sales });
   await prisma.posLoyaltyAccrual.deleteMany({ where: sales });
   await prisma.salesOrder.deleteMany({
@@ -116,6 +120,47 @@ describe("the point reversal rows", { skip: gate.mode === "skip" }, () => {
         state: "PENDING" as const,
       };
     };
+
+  it("sums what came back at the till per line, sellable or not", async () => {
+    const sale = await makeSale("RET");
+    assert.equal((await repository.returnedBySale(sale.id)).size, 0);
+    const clerk = await prisma.user.create({
+      data: {
+        email: `${PREFIX.toLowerCase()}clerk@pos-storno.invalid`,
+        displayName: "Sztornó Pénztáros",
+        role: "OWNER",
+        isActive: true,
+      },
+    });
+    for (const [n, restock] of [
+      [1, true],
+      [2, false],
+    ] as const)
+      await prisma.posReturn.create({
+        data: {
+          number: `${PREFIX}R${n}`,
+          requestKey: `${PREFIX}ret${n}`,
+          salesOrderId: sale.id,
+          performedById: clerk.id,
+          occurredAt: new Date(),
+          refundMethod: "CASH",
+          totalGross: "500",
+          lines: {
+            create: [
+              {
+                salesOrderLineId: sale.lineId,
+                quantity: "0.5",
+                gross: "500",
+                restock,
+              },
+            ],
+          },
+        },
+      });
+    const returned = await repository.returnedBySale(sale.id);
+    assert.equal(returned.get(sale.lineId)?.toString(), "1");
+    await prisma.posReturn.deleteMany({ where: { salesOrderId: sale.id } });
+  });
 
   it("reads the sale with its live lines and its accrual", async () => {
     const sale = await makeSale("R");

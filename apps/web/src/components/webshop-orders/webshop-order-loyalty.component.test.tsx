@@ -44,6 +44,7 @@ const ready = (over: Partial<LoyaltyCardApi> = {}): LoyaltyCardApi => ({
     .fn()
     .mockResolvedValue({ available: true, balance: 1250, entries: [ENTRY] }),
   adjust: vi.fn(),
+  takeBack: vi.fn(),
   ...over,
 });
 
@@ -254,5 +255,138 @@ describe("the dialog", () => {
       points: 200,
       reason: "Második jóírás",
     });
+  });
+});
+
+describe("the take-back signal", () => {
+  const takeBack = {
+    earned: 100,
+    taken: 0,
+    due: 25,
+    cancelled: false,
+    refunded: 2500,
+    refundedBeforeClosing: 0,
+    withdrawal: false,
+    adjustable: false,
+    undated: false,
+  };
+  const signalled = (over: Partial<LoyaltyCardApi> = {}) =>
+    ready({
+      load: vi.fn().mockResolvedValue({
+        available: true,
+        balance: 500,
+        entries: [ENTRY],
+        takeBack,
+      }),
+      ...over,
+    });
+
+  it("says why, takes the shown points with one click, and goes away", async () => {
+    const api = signalled({
+      takeBack: vi.fn().mockResolvedValue({
+        balance: 475,
+        created: true,
+        loyalty: { available: true, balance: 475, entries: [ENTRY] },
+      }),
+    });
+    show(api);
+    const notice = await screen.findByRole("status", {
+      name: "Visszavonandó pont",
+    });
+    expect(notice.textContent).toContain("100 pontot hozott");
+    expect(notice.textContent).toContain("visszament a vevőnek");
+    fireEvent.click(screen.getByRole("button", { name: "25 pont levonása" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("status", { name: "Visszavonandó pont" }),
+      ).toBeNull(),
+    );
+    expect(api.takeBack).toHaveBeenCalledWith(25, 0);
+  });
+
+  it("shows without a button to whom may not manage orders, and shows a refusal", async () => {
+    show(signalled(), false);
+    await screen.findByRole("status", { name: "Visszavonandó pont" });
+    expect(
+      screen.queryByRole("button", { name: "25 pont levonása" }),
+    ).toBeNull();
+    cleanup();
+    show(
+      signalled({
+        takeBack: vi.fn().mockRejectedValue(new Error("Közben megváltozott.")),
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "25 pont levonása" }),
+    );
+    expect(await screen.findByText("Közben megváltozott.")).toBeTruthy();
+  });
+
+  it("says what had already gone back before the closing", async () => {
+    show(
+      signalled({
+        load: vi.fn().mockResolvedValue({
+          available: true,
+          balance: 500,
+          entries: [],
+          takeBack: { ...takeBack, refundedBeforeClosing: 4000 },
+        }),
+      }),
+    );
+    const notice = await screen.findByRole("status", {
+      name: "Visszavonandó pont",
+    });
+    expect(notice.textContent).toContain("már a lezárás előtt visszament");
+  });
+
+  it("lets a partial withdrawal take fewer, and no more than offered", async () => {
+    const offered = {
+      ...takeBack,
+      taken: 10,
+      due: 90,
+      refunded: 0,
+      withdrawal: true,
+      adjustable: true,
+    };
+    const api = signalled({
+      load: vi.fn().mockResolvedValue({
+        available: true,
+        balance: 500,
+        entries: [],
+        takeBack: offered,
+      }),
+      takeBack: vi.fn().mockRejectedValue(new Error("Közben megváltozott.")),
+    });
+    show(api);
+    const field = await screen.findByRole("textbox", {
+      name: "Levonandó pont",
+    });
+    for (const wrong of ["91", "0", "1,5", ""]) {
+      fireEvent.change(field, { target: { value: wrong } });
+      expect(
+        screen.getByRole("button", { name: "Pont levonása" }),
+      ).toHaveProperty("disabled", true);
+    }
+    fireEvent.change(field, { target: { value: "30" } });
+    fireEvent.click(screen.getByRole("button", { name: "30 pont levonása" }));
+    expect(api.takeBack).toHaveBeenCalledWith(30, 10);
+  });
+
+  it("states a refund of unknown date with no amount and no button", async () => {
+    show(
+      signalled({
+        load: vi.fn().mockResolvedValue({
+          available: true,
+          balance: 500,
+          entries: [],
+          takeBack: { ...takeBack, due: 0, undated: true },
+        }),
+      }),
+    );
+    const notice = await screen.findByRole("status", {
+      name: "Visszavonandó pont",
+    });
+    expect(notice.textContent).toContain("Nem állapítható meg");
+    expect(screen.queryByRole("button", { name: /pont levonása/ })).toBeNull();
   });
 });

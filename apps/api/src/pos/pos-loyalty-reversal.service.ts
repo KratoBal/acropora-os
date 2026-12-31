@@ -198,6 +198,7 @@ export class PosLoyaltyReversalService {
     const reversals = await this.rows.bySale(saleId);
     const reserving = reversals.filter((row) => reservesReversal(row.state));
     const reversed = reversedQuantities(reserving.map(asEarlier));
+    const returned = await this.rows.returnedBySale(saleId);
     return {
       mode: accrual?.mode ?? null,
       accruedPoints: accrual?.points ?? 0,
@@ -208,6 +209,9 @@ export class PosLoyaltyReversalService {
         quantity: line.quantity.toString(),
         reversedQuantity: (
           reversed.get(line.id) ?? new Prisma.Decimal(0)
+        ).toString(),
+        returnedQuantity: (
+          returned.get(line.id) ?? new Prisma.Decimal(0)
         ).toString(),
       })),
       reversals: reversals.map(reversalView),

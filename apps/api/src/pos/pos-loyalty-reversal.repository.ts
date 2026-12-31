@@ -72,6 +72,21 @@ export class PosLoyaltyReversalRepository {
     return row?.orderNumber ?? null;
   }
 
+  /** How much of each sale line came back at the till, sellable or not. */
+  async returnedBySale(saleId: string): Promise<Map<string, Prisma.Decimal>> {
+    const rows = await prisma.posReturnLine.groupBy({
+      by: ["salesOrderLineId"],
+      where: { return: { salesOrderId: saleId } },
+      _sum: { quantity: true },
+    });
+    return new Map(
+      rows.map((row) => [
+        row.salesOrderLineId,
+        row._sum.quantity ?? new Prisma.Decimal(0),
+      ]),
+    );
+  }
+
   bySale(salesOrderId: string): Promise<PosLoyaltyReversal[]> {
     return prisma.posLoyaltyReversal.findMany({
       where: { salesOrderId },

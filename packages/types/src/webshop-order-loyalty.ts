@@ -23,9 +23,38 @@ export interface WebshopLoyaltyEntry {
   createdAt: string;
 }
 
+/**
+ * Points an order earned that the customer still holds although the order was cancelled, money went back to their card,
+ * or a withdrawal declaration arrived. A signal and one button: nothing is taken without a colleague.
+ */
+export interface WebshopLoyaltyTakeBack {
+  /** what the order earned */
+  earned: number;
+  /** already taken back through this signal */
+  taken: number;
+  /** what one click takes now; never more than the balance. `0`: already spent, or no amount can be computed */
+  due: number;
+  cancelled: boolean;
+  /** money given back to the customer that the points do not reflect yet, in the order's currency */
+  refunded: number;
+  /** given back before the order was closed: the points were computed without it */
+  refundedBeforeClosing: number;
+  withdrawal: boolean;
+  /** fewer than `due` may be taken: a withdrawal with no refund to compute a share from */
+  adjustable: boolean;
+  /** whether the points already reflect the refund cannot be told */
+  undated: boolean;
+}
+
 export type WebshopOrderLoyalty =
   | { available: false }
-  | { available: true; balance: number; entries: WebshopLoyaltyEntry[] };
+  | {
+      available: true;
+      balance: number;
+      entries: WebshopLoyaltyEntry[];
+      /** missing: nothing to take back */
+      takeBack?: WebshopLoyaltyTakeBack;
+    };
 
 /** A manual credit (positive) or debit (negative). The reason is required: a movement nobody can explain gets disputed. */
 export interface WebshopLoyaltyAdjustmentInput {

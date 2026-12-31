@@ -912,6 +912,21 @@ export interface MedusaWithdrawal {
   pulled_at: string | null;
 }
 
+export interface MedusaOrderChangeRow {
+  status?: string | null;
+  confirmed_at?: string | null;
+  actions?:
+    | {
+        action: string;
+        amount?: number | string | null;
+        details?: {
+          reference_id?: string | null;
+          quantity?: number | string | null;
+        } | null;
+      }[]
+    | null;
+}
+
 export interface MedusaOrderDetailRow {
   id: string;
   /** Medusa's own order state (`pending`, `completed`, `canceled`, ...); an older answer lacks it. */
@@ -993,6 +1008,9 @@ export interface MedusaOrderDetailRow {
       data: Record<string, unknown> | null;
       /** When the money was taken (a sold gift card's advance is fulfilled that day, S5); null or absent until then. */
       captured_at?: string | null;
+      /** What went back from this payment, one row per refund. */
+      refunds?:
+        { amount: number | string | null; created_at: string | null }[] | null;
     }[];
     /**
      * A FÜGGŐ FIZETÉS (utánvét, előre utalás) a leadáskor csak munkamenet: a
@@ -1480,6 +1498,8 @@ export interface MedusaAdminClient {
     orderId: string,
     input: { point_id: string; source?: "finder" | "fallback"; actor?: string },
   ): Promise<MedusaOrderPointChange>;
+  /** The order's change history: what was added or taken, and when it was confirmed. */
+  orderChanges(id: string): Promise<MedusaOrderChangeRow[]>;
   /** A vevő hűségpont-egyenlege és legújabb sorai (commerce #808). */
   customerLoyalty(customerId: string, limit?: number): Promise<MedusaLoyalty>;
   /**
@@ -2360,6 +2380,8 @@ export const ORDER_DETAIL_FIELDS = [
   "payment_collections.payments.provider_id",
   "payment_collections.payments.data",
   "payment_collections.payments.captured_at",
+  "payment_collections.payments.refunds.amount",
+  "payment_collections.payments.refunds.created_at",
   // a függő fizetésnek (utánvét, előre utalás) nincs rekordja, csak munkamenete
   "payment_collections.payment_sessions.provider_id",
   "payment_collections.payment_sessions.status",
@@ -3037,6 +3059,14 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
       { method: "POST", body: JSON.stringify(input) },
     );
     return body.customer;
+  }
+
+  /** The order's change history: what was added or taken, and when it was confirmed. */
+  async orderChanges(id: string): Promise<MedusaOrderChangeRow[]> {
+    const body = await this.request<{ order_changes: MedusaOrderChangeRow[] }>(
+      `/admin/orders/${encodeURIComponent(id)}/changes`,
+    );
+    return body.order_changes;
   }
 
   async customerLoyalty(

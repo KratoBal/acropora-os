@@ -109,7 +109,7 @@ describe("reading the points of an order", () => {
   it("a registered customer's balance and rows come camel-cased, newest first as the shop gave them", async () => {
     const { service, calls } = setup({ balanceAfter: 500 });
     const view = await service.read("order_1");
-    assert.deepEqual(calls[0], ["read", "cus_1", 20]);
+    assert.deepEqual(calls[0], ["read", "cus_1", 100]);
     assert.deepEqual(view, loyaltyViewOf(ledger(500)));
     assert.equal(view.available && view.entries[0]!.orderId, null);
     assert.equal(
@@ -222,5 +222,165 @@ describe("a manual credit or debit", () => {
       /Nincs ilyen vevő/,
     );
     assert.deepEqual(two.audited, []);
+  });
+});
+
+describe("taking back what an order earned", () => {
+  const earned: MedusaLoyalty = {
+    customer_id: "cus_1",
+    balance: 500,
+    entries: [
+      {
+        ...ledger(0).entries[0]!,
+        id: "loyent_a",
+        kind: "accrual",
+        points: 100,
+        order_id: "order_1",
+        reference: "accrue:order_1",
+        created_at: "2026-12-10T12:00:00.000Z",
+      },
+    ],
+  };
+  function refunded(withdrawal = false, refundedAmount = 2500) {
+    const sent: { points: number; reference: string }[] = [];
+    const later = refundedAmount
+      ? [{ amount: refundedAmount, created_at: "2026-12-11T12:00:00.000Z" }]
+      : [];
+    const ledgerNow = () => ({
+      ...earned,
+      entries: [
+        ...sent.map((row, index) => ({
+          ...earned.entries[0]!,
+          id: `loyent_${index}`,
+          kind: "adjustment",
+          points: row.points,
+          reference: row.reference,
+        })),
+        ...earned.entries,
+      ],
+    });
+    const audited: unknown[] = [];
+    const orders = {
+      source: async () => ({
+        order: {
+          customer_id: "cus_1",
+          status: "completed",
+          total: 10000 - refundedAmount,
+          items: [],
+          payment_collections: [
+            {
+              captured_amount: 10000,
+              refunded_amount: refundedAmount,
+              payments: [{ refunds: later }],
+            },
+          ],
+        },
+        status: null,
+      }),
+      adminClient: async () => ({
+        customerLoyalty: async () => ledgerNow(),
+        orderChanges: async () =>
+          later.map((row) => ({
+            status: "confirmed",
+            confirmed_at: row.created_at,
+            actions: [{ action: "CREDIT_LINE_ADD", amount: row.amount }],
+          })),
+        adjustCustomerLoyalty: async (input: {
+          points: number;
+          reference: string;
+        }) => {
+          sent.push(input);
+          return {
+            created: true,
+            adjustment: { balance: 475, entry: { id: "loyent_b" } },
+          };
+        },
+      }),
+    } as unknown as WebshopOrdersService;
+    const repository = {
+      hasWithdrawalDeclaration: async () => withdrawal,
+      recordOrderEdit: async (input: unknown) => {
+        audited.push(input);
+      },
+    } as unknown as WebshopOrdersRepository;
+    return {
+      service: new WebshopOrderLoyaltyService(orders, repository),
+      sent,
+      audited,
+    };
+  }
+
+  it("the page gets the signal, and one click takes the computed share under a repeatable key", async () => {
+    const { service, sent, audited } = refunded();
+    const view = await service.read("order_1");
+    assert.equal(view.available && view.takeBack?.due, 25);
+    await service.takeBack("order_1", 25, 0, USER);
+    assert.deepEqual(sent, [
+      {
+        customer_id: "cus_1",
+        points: -25,
+        reason:
+          "A rendelés (order_1) visszatérítése vagy lemondása miatt levont gyűjtött pont",
+        reference: "os:accrual-back:order_1:0",
+      },
+    ]);
+    assert.deepEqual(audited, [
+      {
+        userId: "user_1",
+        orderId: "order_1",
+        action: "loyalty-taken-back",
+        before: {
+          customerId: "cus_1",
+          balance: 500,
+          points: -25,
+          earned: 100,
+          entryId: "loyent_b",
+        },
+      },
+    ]);
+  });
+
+  it("a figure the server does not compute itself is refused, and so is a take without a cause", async () => {
+    const stale = refunded();
+    await assert.rejects(
+      stale.service.takeBack("order_1", 100, 0, USER),
+      (error: HttpException) => error.getStatus() === 409,
+    );
+    const none = refunded(false, 0);
+    const view = await none.service.read("order_1");
+    assert.equal(view.available && view.takeBack, undefined);
+    await assert.rejects(
+      none.service.takeBack("order_1", 100, 0, USER),
+      (error: HttpException) => error.getStatus() === 409,
+    );
+    assert.deepEqual([...stale.sent, ...none.sent], []);
+  });
+
+  it("a withdrawal without a refund signals the whole amount, and fewer may be taken", async () => {
+    const { service, sent } = refunded(true, 0);
+    const view = await service.read("order_1");
+    assert.equal(view.available && view.takeBack?.due, 100);
+    await assert.rejects(
+      service.takeBack("order_1", 101, 0, USER),
+      (error: HttpException) => error.getStatus() === 409,
+    );
+    await service.takeBack("order_1", 30, 0, USER);
+    assert.deepEqual(
+      sent.map((row) => row.points),
+      [-30],
+    );
+  });
+
+  it("the same request sent again takes nothing more", async () => {
+    const { service, sent } = refunded(true, 0);
+    await service.takeBack("order_1", 30, 0, USER);
+    await assert.rejects(
+      service.takeBack("order_1", 30, 0, USER),
+      (error: HttpException) => error.getStatus() === 409,
+    );
+    assert.deepEqual(
+      sent.map((row) => row.points),
+      [-30],
+    );
   });
 });

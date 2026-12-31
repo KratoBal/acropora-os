@@ -40,8 +40,18 @@ const summary = (
   dryRun: false,
   reversedPoints: 0,
   lines: [
-    { lineId: "l1", quantity: "2", reversedQuantity: "1" },
-    { lineId: "l2", quantity: "1", reversedQuantity: "0" },
+    {
+      lineId: "l1",
+      quantity: "2",
+      reversedQuantity: "1",
+      returnedQuantity: "0",
+    },
+    {
+      lineId: "l2",
+      quantity: "1",
+      reversedQuantity: "0",
+      returnedQuantity: "0",
+    },
   ],
   reversals: [],
   ...over,
@@ -217,5 +227,49 @@ describe("PilotPosSaleLoyaltyReversal", () => {
     mount();
     expect(await screen.findByText("Próbafuttatás")).toBeInTheDocument();
     expect(screen.getByText(/UNAS-egyenlegről/)).toBeInTheDocument();
+  });
+});
+
+describe("a till return whose points are still with the customer", () => {
+  const returned = () =>
+    summary({
+      lines: [
+        {
+          lineId: "l1",
+          quantity: "2",
+          reversedQuantity: "1",
+          returnedQuantity: "1",
+        },
+        {
+          lineId: "l2",
+          quantity: "1",
+          reversedQuantity: "0",
+          returnedQuantity: "1",
+        },
+      ],
+    });
+
+  it("says so, and one click reverses exactly the returned pieces not yet reversed", async () => {
+    api.saleLoyaltyReversals.mockResolvedValue(returned());
+    api.reverseSaleLoyalty.mockResolvedValue({ id: "r1" });
+    mount();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "A visszahozott tételek pontjának levonása",
+      }),
+    );
+    await waitFor(() => expect(api.reverseSaleLoyalty).toHaveBeenCalled());
+    expect(api.reverseSaleLoyalty.mock.calls[0]![2].lines).toEqual([
+      { lineId: "l2", quantity: 1 },
+    ]);
+  });
+
+  it("stays quiet without a return", async () => {
+    api.saleLoyaltyReversals.mockResolvedValue(summary());
+    mount();
+    await screen.findByRole("form", { name: "Pont visszavonása" });
+    expect(
+      screen.queryByRole("status", { name: "Visszáru pontja" }),
+    ).toBeNull();
   });
 });

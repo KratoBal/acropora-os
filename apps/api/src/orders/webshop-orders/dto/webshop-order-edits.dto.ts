@@ -111,6 +111,18 @@ export class WebshopLoyaltyAdjustmentDto {
   @IsString() @MinLength(1) @MaxLength(100) requestId!: string;
 }
 
+/** The points the page showed as due; the server takes only if it still computes the same. */
+export class WebshopLoyaltyTakeBackDto {
+  @IsInt()
+  @Min(1)
+  points!: number;
+
+  /** what the page showed as already taken back */
+  @IsInt()
+  @Min(0)
+  taken!: number;
+}
+
 /** The day the transfer was sent back, and the amount the page showed; the "who" is the logged-in user (card 30372fb9). */
 export class WebshopTransferRefundDto implements WebshopTransferRefundInput {
   @Matches(/^\d{4}-\d{2}-\d{2}$/)

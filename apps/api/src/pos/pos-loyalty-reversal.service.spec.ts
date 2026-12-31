@@ -104,6 +104,7 @@ function memoryReversals(sale: ReversalSale, locking = true) {
     orderNumber: async () => sale.orderNumber,
     bySale: async (id: string) =>
       [...rows.values()].filter((row) => row.salesOrderId === id),
+    returnedBySale: async () => new Map<string, never>(),
     byKey: async (key: string) =>
       [...rows.values()].find((row) => row.requestKey === key) ?? null,
     find: async (id: string) => rows.get(id) ?? null,
