@@ -43,7 +43,10 @@ describe("the portal vouches for its visitor", () => {
     assert.equal(handed(answer, "x-os-web-proxy-secret"), "s".repeat(32));
   });
 
-  it("only the sign-in calls pass here", () => {
-    assert.equal(config.matcher, "/api/auth/:path*");
+  it("the sign-in and the settings page's calls pass here, nothing else", () => {
+    assert.deepEqual(config.matcher, [
+      "/api/auth/:path*",
+      "/api/account/:path*",
+    ]);
   });
 });
