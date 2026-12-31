@@ -56,6 +56,19 @@ day this change exists for was two builds at once).
 **Rollback, one step:** set the previous `sha-` tag and deploy, or write the recorded build settings back (the file above) to return to a Coolify
 build; add the `RELEASE_COMMIT_SHA=${SOURCE_COMMIT}` variable back in that case.
 
+## When a publish job fails
+
+The workflow can run twice for one commit, and the later result of a job is the one that counts. The production release
+reads every check of the commit, so one red publish job stops it, even if the same image went out in the earlier run.
+
+Read the job's log first:
+
+- `failed to push …: unknown: blob unknown to registry`: a fault of the registry, not of the code (2026-12-31,
+  `acropora-os-partner-stage` on `c4c2fb7b`, 10 minutes after the same job had passed). Run the failed job again in the Actions
+  tab. The fleet's key may not start a run again; without the owner, the next commit on `main` gets its own checks.
+- `The repository variable for … is empty`: the variables of step 2 above.
+- Anything else: treat it as a real failure.
+
 ## Not measured when this was written
 
 - The workflow itself: it can run only after it is on `main`. The shell steps (the empty-variable guard, the image name in lower case, the build
