@@ -317,7 +317,10 @@ describe("the controller's list and pass endpoints", () => {
     );
   });
 
-  it("the device log has its own, narrower limit", () => {
+  it("the device log has its own, narrower limit", (t) => {
+    // the limiter counts in wall-clock minutes (IpRateLimiter, fixed window): the clock stands still, so the count
+    // cannot start again between two calls
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
     assert.ok(
       AppleWebServiceController.logs !== AppleWebServiceController.calls,
     );
@@ -331,7 +334,10 @@ describe("the controller's list and pass endpoints", () => {
     );
   });
 
-  it("a registration has its own, narrower limit, checked before the service is asked (barracuda, 2026-12-03, point 7)", async () => {
+  it("a registration has its own, narrower limit, checked before the service is asked (barracuda, 2026-12-03, point 7)", async (t) => {
+    // the limiter counts in wall-clock minutes (IpRateLimiter, fixed window): the clock stands still, so the count
+    // cannot start again between two calls
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
     const limiter = AppleWebServiceController.registrations;
     assert.ok(limiter !== AppleWebServiceController.calls);
     const caller = "203.0.113.77";

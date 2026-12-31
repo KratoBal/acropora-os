@@ -286,7 +286,10 @@ describe("SzamlazzBanktranzController: what answers before the body", () => {
     }
   });
 
-  it("repeated wrong keys from one caller end in 429, and the right key still gets through", async () => {
+  it("repeated wrong keys from one caller end in 429, and the right key still gets through", async (t) => {
+    // the limiter counts in wall-clock minutes (IpRateLimiter, fixed window): the clock stands still, so the count
+    // cannot start again between two calls
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
     const controller = new SzamlazzBanktranzController(setup().service);
     const statuses: number[] = [];
     for (let i = 0; i < 11; i += 1) {
