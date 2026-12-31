@@ -22,6 +22,8 @@ describe("incoming invoice review rights", () => {
     "saveReview",
     "approveReview",
     "correctNumber",
+    "closeReviewAsCopy",
+    "reopenClosedCopy",
   ] as const)
     it(`${handler} asks for finance.manage, not billing.create`, () => {
       const required = Reflect.getMetadata(

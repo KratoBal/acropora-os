@@ -9,6 +9,7 @@ import type {
   BillingDocumentEmailInput,
   BillingDocumentListResponse,
   BillingExternalDocumentDetail,
+  IncomingClosedAsCopy,
   IncomingDocumentDetail,
   IncomingDocumentListResponse,
   IncomingDocumentReview,
@@ -331,6 +332,34 @@ export const billingDocumentsApi = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
       },
+    );
+  },
+  /** A sor egy bent lévő számla másolata: lezárja, és megmondja, melyiké. */
+  closeIncomingReviewAsCopy(token: string, id: string) {
+    return apiRequest<IncomingClosedAsCopy>(
+      `/billing/incoming-documents/${encodeURIComponent(id)}/review/close-as-copy`,
+      token,
+      { method: "POST" },
+    );
+  },
+  /** Egy lezárt másolat saját PDF-je. */
+  async incomingCopyPdf(
+    token: string,
+    id: string,
+    documentId: string,
+  ): Promise<Blob> {
+    const response = await fetch(
+      `${API_PREFIX}/billing/incoming-documents/${encodeURIComponent(id)}/copies/${encodeURIComponent(documentId)}/pdf`,
+      { credentials: "same-origin", headers: apiAuthHeaders(token) },
+    );
+    return pdfBlob(response, "A másolat PDF-je nem tölthető le.");
+  },
+  /** A lezárt másolat újra átnézésre vár. */
+  reopenIncomingCopy(token: string, id: string, documentId: string) {
+    return apiRequest<IncomingDocumentDetail>(
+      `/billing/incoming-documents/${encodeURIComponent(id)}/copies/${encodeURIComponent(documentId)}/reopen`,
+      token,
+      { method: "POST" },
     );
   },
   /** A nyugták: a C szeletig csak a beérkezett darabszám. */

@@ -473,7 +473,7 @@ describe("approval", () => {
       (error: unknown) =>
         error instanceof DuplicateIncomingError &&
         error instanceof ConflictException &&
-        /már egy bent lévő számláé/.test(error.message),
+        /Ez a számla már bent van/.test(error.message),
     );
     assert.equal(
       h.writes.filter((w) => w === "incomingBillingDocument.create").length,

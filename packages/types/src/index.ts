@@ -2017,12 +2017,15 @@ export {
   INCOMING_REVIEW_LABELS,
   INCOMING_REVIEW_STATES,
   POSSIBLE_DUPLICATE_CODE,
+  SAME_INVOICE_CODE,
 } from "./billing-incoming.js";
 export type {
   IncomingBankMatch,
   IncomingBankMatchState,
   IncomingDateBasis,
   IncomingNotToPairReason,
+  IncomingClosedAsCopy,
+  IncomingClosedCopy,
   IncomingDocumentDetail,
   IncomingRelatedDocument,
   IncomingDocumentLine,
