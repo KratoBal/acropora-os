@@ -530,6 +530,24 @@ export interface MedusaProjectionSchedulerDeps {
 }
 
 /**
+ * A TARTÓSAN MEGÁLLÓ TERMÉK NE FOGLALJA A HÁTTÉRFORRÁS HELYÉT (barracuda, #3842). Ami megáll, annak a `lastSyncedAt`-je nem lép, tehát
+ * minden körben a listán van; rögzített sorrendnél a lista elején állók vinnék a fenntartott hely egészét. A lista azonosító szerint
+ * rendezett, és az előző körben utoljára vitt UTÁN kezd: mindenki sorra kerül, akkor is, ha közben a lista fogy vagy nő.
+ */
+function forgatva(ids: string[], utolso: string | null): string[] {
+  const sor = [...ids].sort();
+  const kezdet = utolso === null ? 0 : sor.findIndex((id) => id > utolso);
+  return kezdet <= 0 ? sor : [...sor.slice(kezdet), ...sor.slice(0, kezdet)];
+}
+
+/** A lista elejéről megszakítás nélkül elvitt termékek közül az utolsó; `null`, ha a kör egyet sem vitt. */
+function utolsoVitt(sor: string[], vitt: readonly string[]): string | null {
+  const benne = new Set(vitt);
+  const megall = sor.findIndex((id) => !benne.has(id));
+  return (megall === -1 ? sor : sor.slice(0, megall)).at(-1) ?? null;
+}
+
+/**
  * MINDEN HANYADIK URES KOR KAPJON SORT.
  *
  * Az ELSO ures kor MINDIG naplozodik (az mondja meg, hogy az utemezo el es nem
@@ -578,6 +596,9 @@ export class MedusaProjectionScheduler
   private egymasUtaniUresKorok = 0;
   /** Az inaktivált lista forgó kezdete (`inaktivaltAzonositok`): ahányat egy kör ténylegesen vitt, annyit lép. */
   private inaktivEltolas = 0;
+  /** A tények és a márka listájának az utoljára vitt terméke: a következő kör utána kezd (`forgatva`). */
+  private tenyUtolso: string | null = null;
+  private markaUtolso: string | null = null;
   /**
    * A forgasbol mar kivalasztott termek -> a `lastSyncedAt` (ms) a kivalasztaskor. Ha a termek legkozelebb UGYANAZZAL
    * az ertekkel jelentkezik, a vetitese nem lepteti a kotest (megallt, vagy nem sikerult): a sor vegere kerul, hogy
@@ -950,8 +971,14 @@ export class MedusaProjectionScheduler
     allapot.orphanedLinks = arvak ? arvak.size : null;
     const nemArva = (id: string) => !arvak?.has(id);
     const akcio = (await this.akcioHatarAzonositok()).filter(nemArva);
-    const teny = (await this.tenyValtozasAzonositok()).filter(nemArva);
-    const marka = (await this.markaValtozasAzonositok()).filter(nemArva);
+    const teny = forgatva(
+      (await this.tenyValtozasAzonositok()).filter(nemArva),
+      this.tenyUtolso,
+    );
+    const marka = forgatva(
+      (await this.markaValtozasAzonositok()).filter(nemArva),
+      this.markaUtolso,
+    );
     const bevetelezes = (await this.bevetelezesAzonositok()).filter(nemArva);
     /*
       AZ INAKTIVÁLT TERMÉK A SOR VÉGÉN (ca422e92): a kifutott lap késése kisebb
@@ -1019,6 +1046,8 @@ export class MedusaProjectionScheduler
       const mikor = this.frissitesValasztott.get(id);
       if (mikor !== undefined) this.frissitesProbalt.set(id, mikor);
     }
+    this.tenyUtolso = utolsoVitt(teny, esedekes) ?? this.tenyUtolso;
+    this.markaUtolso = utolsoVitt(marka, esedekes) ?? this.markaUtolso;
     // a forgás annyit lép, ahány inaktivált termék ebben a körben ténylegesen sorra került
     const elotte = new Set([
       ...akcio,
@@ -1620,6 +1649,8 @@ export class MedusaProjectionScheduler
         updatedAt: { gt: new Date(most.getTime() - AKCIO_ABLAK_MS), lte: most },
         // egy automatikus tény nem megy ki, tehát vetítést sem indít
         acceptedByRule: null,
+        // a kihagyott terméket a futtató megtagadja: minden körben itt állna
+        product: { webshopExcluded: false },
         ...(nativ ? { field: { in: [...nativ] } } : {}),
       },
       select: { productId: true, updatedAt: true },

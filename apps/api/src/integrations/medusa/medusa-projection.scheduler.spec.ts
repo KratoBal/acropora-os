@@ -2249,6 +2249,73 @@ describe("a márka változása és a termékei (t11, 5f75af52)", () => {
     assert.deepEqual(await eset(3, 40, 0), [3, 17, 0, 40]);
   });
 
+  /*
+    A MEGÁLLÓ TERMÉKEK (barracuda, #3842). MI PIROSÍT: ha a tények vagy a márka listája minden körben ugyanonnan kezd, tele általános sor
+    mellett az elején megálló termékek viszik a helyet, és a mögöttük állók nem jutnak sorra; ha a kezdet darabszámmal lép és nem az utoljára
+    vitt terméktől, a közben elfogyó listából kimaradnának; ha a kihagyott termék ténye is helyet kér.
+  */
+  it("a megálló termékek nem foglalják le a tények és a márka helyét: a következő kör az utoljára vitt után kezd", async () => {
+    const sor = (betu: string, db: number, updatedAt: Date) =>
+      Array.from({ length: db }, (_, i) =>
+        termek({ id: `${betu}-${i}`, updatedAt }),
+      );
+    const valtozott = sor("v", 30, MOST);
+    const tenyes = sor("t", 9, REGEN);
+    const markae = sor("m", 5, REGEN);
+    const mind = [...valtozott, ...tenyes, ...markae];
+    // the database gives them in any order
+    const kotesek = [...mind]
+      .reverse()
+      .map((t) => ({ entityId: t.id, lastSyncedAt: ELOTTE }));
+    const { db, hivasok } = adatbazis(
+      mind,
+      kotesek,
+      undefined,
+      [],
+      [],
+      tenyes.map((t) => ({ productId: t.id, updatedAt: MOST })),
+      [esemeny("brand.archived")],
+    );
+    (db.product as unknown as { findMany: unknown }).findMany = async (args: {
+      where: { brandId?: unknown };
+    }) =>
+      args.where.brandId
+        ? markae.map((t) => ({ ...t, brandId: "b1" }))
+        : valtozott;
+    const { run, kapott } = futtato(1);
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: run,
+      runPricing: arFuttato().run,
+      runBrandPages: async () => ({ updated: 0, waiting: 0 }) as never,
+      environment: {
+        ...BEKAPCSOLVA,
+        MEDUSA_PROJECT_KNOWLEDGE: "true",
+        MEDUSA_PROJECTION_SCHEDULE_BATCH_SIZE: "20",
+      } as NodeJS.ProcessEnv,
+      logger: naplo().logger,
+      now: () => new Date(MOST.getTime() + 1_000),
+    });
+    const kore = async () => {
+      await scheduler.runOnce();
+      return kapott.at(-1)!.filter((id) => !id.startsWith("v-"));
+    };
+    assert.deepEqual(await kore(), ["t-0", "t-1", "m-0", "m-1"]);
+    // the first two went out, the brand's stand still
+    for (const k of kotesek)
+      if (["t-0", "t-1"].includes(k.entityId))
+        k.lastSyncedAt = new Date(MOST.getTime() + 1_000);
+    assert.deepEqual(await kore(), ["t-2", "t-3", "m-2", "m-3"]);
+    assert.deepEqual(await kore(), ["t-4", "t-5", "m-4", "m-0"]);
+    assert.deepEqual(await kore(), ["t-6", "t-7", "m-1", "m-2"]);
+    assert.deepEqual(await kore(), ["t-8", "t-2", "m-3", "m-4"]);
+
+    const kerdes = hivasok.find(
+      (h) => h.metodus === "productKnowledgeFact.findMany",
+    )!.args as { where: { product?: unknown } };
+    assert.deepEqual(kerdes.where.product, { webshopExcluded: false });
+  });
+
   it("a várakozó márkaoldalak a termékek előtt mennek, és a számuk az állapotban áll", async () => {
     const sorrend: string[] = [];
     const { db } = vilag([termek({ updatedAt: MOST })], []);
