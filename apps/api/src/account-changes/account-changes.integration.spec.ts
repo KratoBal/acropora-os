@@ -482,6 +482,25 @@ describe(
       );
     });
 
+    it("no empty letter about the history of a left-out account, at an address it had before", async () => {
+      await prisma.auditLog.create({
+        data: {
+          action: "user.updated",
+          entityType: "User",
+          entityId: admin,
+          metadata: {
+            adminEmail: email("Regi"),
+            email: { from: email("Regi"), to: email("Admin") },
+          },
+        },
+      });
+      const { mails, pushes } = await run("reaches", {
+        started: new Date(Date.now() + 60_000),
+        skip: email("Admin"),
+      });
+      assert.deepEqual([mails, pushes], [[], []]);
+    });
+
     it("the watch's start is written once, before the first reading", async () => {
       const first = await log.accessWatchStartedAt(today(12));
       try {

@@ -40,7 +40,8 @@ const line = ({ kind, id, name }: MedusaAdminAccess) =>
  * THE BASELINE IS WHAT WAS TOLD: the notification log keeps every account and key somebody has been told about. When it knows none of today's,
  * this is the first look, and the notice lists all of them: a stranger who is there already must be seen too.
  *
- * AT NIGHT (`night.ts`) a new account or key is told at once; the first list, and that the shop cannot be read or can be again, wait for eight.
+ * AT NIGHT (`night.ts`) a new account or key is told at once, and so is an hour of the shop refusing our key: somebody may have revoked it, and
+ * from then on we see nothing. The first list, any other failure to read the shop, and that it can be read again, wait for eight.
  *
  * OUR OWN KEY REPLACEMENT is told like any other new key, on purpose.
  */
@@ -51,6 +52,8 @@ export class WebshopAccessScheduler implements OnModuleInit, OnModuleDestroy {
   private stopped = false;
   private blindSince: number | null = null;
   private blindTold = false;
+  /** since when every failure has been the shop refusing our key; `blindSince` starts anew when it could be read */
+  private refusedSince: number | null = null;
   now: () => Date = () => new Date();
 
   constructor(
@@ -133,10 +136,13 @@ export class WebshopAccessScheduler implements OnModuleInit, OnModuleDestroy {
   private async unreadable(error: unknown): Promise<WebshopAccessRun> {
     const now = this.now().getTime();
     this.blindSince ??= now;
-    const status =
-      error instanceof Error && "status" in error
-        ? ` ${String(error.status)}`
-        : "";
+    const code =
+      error instanceof Error && "status" in error ? error.status : null;
+    this.refusedSince = code === 401 ? (this.refusedSince ?? now) : null;
+    const refused =
+      this.refusedSince !== null &&
+      now - this.refusedSince >= WEBSHOP_ACCESS_BLIND_MS;
+    const status = code === null ? "" : ` ${String(code)}`;
     this.logger.warn(
       `Webshop access not readable: ${error instanceof Error ? error.name : "UNKNOWN"}${status}`,
     );
@@ -144,12 +150,16 @@ export class WebshopAccessScheduler implements OnModuleInit, OnModuleDestroy {
     if (
       !this.blindTold &&
       now - this.blindSince >= WEBSHOP_ACCESS_BLIND_MS &&
-      !isNight(this.now())
+      (refused || !isNight(this.now()))
     ) {
       ({ reached } = await this.admins.tell({
         subjects: [],
         title: "A webshop hozzáférései nem ellenőrizhetők",
-        body: "Az OS legalább egy órája nem tudja elolvasni a webshop admin fiókjait és titkos kulcsait. Amíg ez így van, egy új fiókról vagy kulcsról nem jön értesítés. Ellenőrizd a Beállítások, Medusa kapcsolat lapot.",
+        body: `${
+          refused
+            ? "A webshop legalább egy órája elutasítja az OS kulcsát: lehet, hogy valaki visszavonta."
+            : "Az OS legalább egy órája nem tudja elolvasni a webshop admin fiókjait és titkos kulcsait."
+        } Amíg ez így van, egy új fiókról vagy kulcsról nem jön értesítés. Ellenőrizd a Beállítások, Medusa kapcsolat lapot.`,
       }));
       this.blindTold = reached > 0;
     }

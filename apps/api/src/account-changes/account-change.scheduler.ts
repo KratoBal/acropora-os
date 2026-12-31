@@ -147,10 +147,12 @@ export class AccountChangeScheduler implements OnModuleInit, OnModuleDestroy {
       );
       for (const row of concerned) {
         const email = concernedEmail(row);
-        if (told.has(row.id) || !email || !row.entityId) continue;
+        const change = this.change(row, people);
+        if (told.has(row.id) || !email || !row.entityId || !change.length)
+          continue;
         const delivered = await this.admins.tellConcerned(
           {
-            ...accountChangeNotice(this.change(row, people)),
+            ...accountChangeNotice(change),
             subjects: [{ type: "AuditLogConcerned", id: row.id }],
           },
           { userId: row.entityId, email },

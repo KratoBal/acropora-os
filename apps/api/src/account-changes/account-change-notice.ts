@@ -152,6 +152,9 @@ const MOMENT = new Intl.DateTimeFormat("hu-HU", {
   minute: "2-digit",
 });
 
+/** Month, day, hour and minute, by the Budapest clock. */
+export const momentOf = (at: Date): string => MOMENT.format(at);
+
 /** Lines of one push; the rest is a number, and an e-mail has them all. */
 export const LINES_IN_A_PUSH = 4;
 
@@ -165,30 +168,56 @@ export interface AccountChange {
   alarm: boolean;
 }
 
-/** All the changes, and `short` when a push cannot hold them. */
-export function accountChangeNotice(
-  changes: readonly Omit<AccountChange, "alarm">[],
+/** One line of a notice, and the rows of the audit log it tells about. */
+export interface NoticeLine {
+  text: string;
+  ids: readonly string[];
+}
+
+/** The whole list, and `short` when a push cannot hold it. `closing`: a last sentence, in both. */
+export function noticeOf(
+  title: string,
+  lines: readonly NoticeLine[],
+  closing?: string,
 ): AccessNotice {
-  const lines = changes.map(
-    ({ text, actor, at }) =>
-      `${text}. ${actor ?? "Szerverparancs"}, ${MOMENT.format(at)}`,
-  );
-  const subjects = changes.map(({ id }) => ({ type: "AuditLog" as const, id }));
+  const subjects = (of: readonly NoticeLine[]) =>
+    of.flatMap(({ ids }) =>
+      ids.map((id) => ({ type: "AuditLog" as const, id })),
+    );
+  const body = (of: readonly NoticeLine[], ...more: string[]) =>
+    [
+      ...of.map(({ text }) => text),
+      ...more,
+      ...(closing ? [closing] : []),
+    ].join("\n");
+  const shown = lines.slice(0, LINES_IN_A_PUSH);
   return {
-    subjects,
-    title:
-      changes.length === 1
-        ? "Változás a hozzáférésekben"
-        : `${changes.length} változás a hozzáférésekben`,
-    body: lines.join("\n"),
-    ...(changes.length > LINES_IN_A_PUSH && {
+    subjects: subjects(lines),
+    title,
+    body: body(lines),
+    ...(lines.length > shown.length && {
       short: {
-        subjects: subjects.slice(0, LINES_IN_A_PUSH),
-        body: [
-          ...lines.slice(0, LINES_IN_A_PUSH),
-          `és még ${changes.length - LINES_IN_A_PUSH}, a teljes lista e-mailben`,
-        ].join("\n"),
+        subjects: subjects(shown),
+        body: body(
+          shown,
+          `és még ${lines.length - shown.length}, a teljes lista e-mailben`,
+        ),
       },
     }),
   };
+}
+
+/** All the changes, one line each. */
+export function accountChangeNotice(
+  changes: readonly Omit<AccountChange, "alarm">[],
+): AccessNotice {
+  return noticeOf(
+    changes.length === 1
+      ? "Változás a hozzáférésekben"
+      : `${changes.length} változás a hozzáférésekben`,
+    changes.map(({ id, text, actor, at }) => ({
+      ids: [id],
+      text: `${text}. ${actor ?? "Szerverparancs"}, ${momentOf(at)}`,
+    })),
+  );
 }

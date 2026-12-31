@@ -301,12 +301,15 @@ szerepek, a gépi tokenek és a kapcsolat-kulcsok változásáról
 (`apps/api/src/account-changes`), az auditnapló soraiból, tehát a parancssori
 változásról is. Tulajdonos vagy admin fiókjának változásáról maga az érintett
 is kap levelet. Ugyanez az út szól a webshop admin fiókjairól és titkos
-kulcsairól. Az `ACCESS_NOTICE_SKIP_EMAILS` listáján a gépi fiókok állnak,
+kulcsairól, és a belépési zárolásokról is, óránként legfeljebb egyszer
+összesítve. Az `ACCESS_NOTICE_SKIP_EMAILS` listáján a gépi fiókok állnak,
 amelyeknek nem kell értesítés.
 
 Este tíz és reggel nyolc között (Budapest) csak a valódi riasztás megy ki:
 tulajdonos vagy admin fiókjának változása, neki szóló gépi token, a webshop új
-adminja vagy titkos kulcsa. A többi reggel nyolckor, egy értesítésben. A
+adminja vagy titkos kulcsa, és ha a webshop egy órája elutasítja az OS
+kulcsát. A többi reggel nyolckor, egy értesítésben, a
+belépési zárolások az egész éjszakáról. A
 figyelés indulásának idejét a `DomainEvent` őrzi (`access.watch.started`):
 ami előtte történt, éjjel nem szól, és onnan csak az emberek fiókjai
 számítanak, a kulcsok, a gépi tokenek és a gépi fiókok nem.

@@ -5,6 +5,7 @@ import { NotificationsModule } from "../notifications/notifications.module.js";
 import { AccountChangeRepository } from "./account-change.repository.js";
 import { AccountChangeScheduler } from "./account-change.scheduler.js";
 import { AdminNoticeService } from "./admin-notice.service.js";
+import { SignInLockScheduler } from "./sign-in-lock.scheduler.js";
 import { WebshopAccessScheduler } from "./webshop-access.scheduler.js";
 
 @Module({
@@ -13,6 +14,7 @@ import { WebshopAccessScheduler } from "./webshop-access.scheduler.js";
     AccountChangeRepository,
     AccountChangeScheduler,
     AdminNoticeService,
+    SignInLockScheduler,
     WebshopAccessScheduler,
   ],
 })
