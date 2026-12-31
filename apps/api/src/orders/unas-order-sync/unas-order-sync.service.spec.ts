@@ -122,6 +122,100 @@ function fixture(input?: {
   };
 }
 
+/** The old shop answers by what it was asked: the changed-since list, or the orders placed since a day. */
+function catchUpFixture(input: {
+  changed: UnasApiOrder[];
+  placed: UnasApiOrder[] | Error;
+  known: string[];
+  cursor?: Date | null;
+}) {
+  const asked: Array<Record<string, unknown>> = [];
+  const lookedUp: string[] = [];
+  const applied: string[] = [];
+  const api = {
+    getOrderPage: async (_token: string, request: Record<string, unknown>) => {
+      asked.push(request);
+      if (request.dateStart === undefined) return input.changed;
+      if (input.placed instanceof Error) throw input.placed;
+      return input.placed;
+    },
+  } as unknown as UnasApiClient;
+  const repository = {
+    getCursor: async () =>
+      input.cursor === undefined
+        ? new Date("2026-12-31T12:55:00.000Z")
+        : input.cursor,
+    createRun: async () => "run-1",
+    unknownOrders: async (orders: UnasApiOrder[]) => {
+      lookedUp.push(...orders.map((row) => row.key));
+      return orders.filter((row) => !input.known.includes(row.key));
+    },
+    apply: async (_runId: string, orders: UnasApiOrder[]) => {
+      applied.push(...orders.map((row) => row.key));
+      return { runId: "run-1", ordersSeen: orders.length };
+    },
+    findStockDiscrepancies: async () => ({ mismatches: [] }),
+    recordStockMismatchCount: async () => {},
+    markFailed: async () => {},
+  } as unknown as UnasOrderSyncRepository;
+  return {
+    service: new UnasOrderSyncService(
+      api,
+      repository,
+      {} as unknown as UnasStockSyncOutboxService,
+    ),
+    asked,
+    lookedUp,
+    applied,
+  };
+}
+
+describe("UnasOrderSyncService: the catch-up by the day of placing (card 0177b19d)", () => {
+  // 00:30 on January 1 in Budapest: seven days back is December 25 there, still the 24th in UTC
+  const at = new Date("2026-12-31T23:30:00.000Z");
+
+  it("takes in the order the changed-since list never showed, and leaves the known ones out", async () => {
+    const run = catchUpFixture({
+      changed: [order("NEW")],
+      placed: [order("NEW"), order("KNOWN"), order("MISSED")],
+      known: ["KNOWN"],
+    });
+    await run.service.runIncremental("token", at, 500, true);
+    assert.deepEqual(run.applied, ["NEW", "MISSED"]);
+    assert.deepEqual(run.lookedUp, ["KNOWN", "MISSED"]);
+    assert.deepEqual(run.asked[1], {
+      dateStart: "2026.12.25",
+      limitStart: 0,
+      limitNum: 500,
+    });
+  });
+
+  it("asks nothing more when it is not its turn, or when the first run asks for everything", async () => {
+    const quiet = catchUpFixture({ changed: [], placed: [], known: [] });
+    await quiet.service.runIncremental("token", at, 500);
+    assert.equal(quiet.asked.length, 1);
+    const first = catchUpFixture({
+      changed: [],
+      placed: [],
+      known: [],
+      cursor: null,
+    });
+    await first.service.runIncremental("token", at, 500, true);
+    assert.equal(first.asked.length, 1);
+  });
+
+  it("goes on with the ordinary run when the second question fails", async () => {
+    const run = catchUpFixture({
+      changed: [order("NEW")],
+      placed: new Error("UNAS_DOWN"),
+      known: [],
+    });
+    await run.service.runIncremental("token", at, 500, true);
+    assert.equal(run.asked.length, 2);
+    assert.deepEqual(run.applied, ["NEW"]);
+  });
+});
+
 describe("UnasOrderSyncService.runIncremental", () => {
   it("uses an overlapped cursor window, paginates until a short page, and records the reconciliation count", async () => {
     const cursor = new Date("2026-07-21T12:00:00.000Z");

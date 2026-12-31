@@ -369,6 +369,17 @@ Minden rendelésimport/frissítés/sztornó a `postInventoryMovement`-en
 keresztül könyvel - nincs többé közvetlen `StockItem`/`StockMovement`/
 `StockMovementLine` írás vagy UNAS `setStock` hívás ebben a fájlban.
 
+### Az utánpótló kör: a rendelés, amit a módosítás-lista nem mutatott
+
+A szinkron 5 percenként az utolsó sikeres kör óta MÓDOSULT rendeléseket kéri
+(`TimeModStart`, két perc átfedéssel). Néhány új rendelés ebben a listában csak
+akkor jelenik meg, amikor a régi boltban valaki hozzányúl, addig sem a készlete
+nem vonódik le, sem mi nem látjuk. Ezért óránként egy kör a FELADÁS napja
+szerint is lekéri az utolsó 7 napot (`DateStart`), és ami nálunk nincs meg, azt
+ugyanabban a futásban új rendelésként veszi fel. A meglévő rendeléshez nem nyúl.
+Ha ez a lekérés hibázik, a rendes kör attól lefut; a talált rendelésszámok a
+naplóban „UNAS order catch-up” sorral állnak.
+
 ### A könyvelt mennyiség forrása: a ledger, nem egy tárolt mező
 
 Ahelyett, hogy egy új Prisma-mezőben tárolnánk "ennyi lett eddig levonva

@@ -490,6 +490,18 @@ export interface UnasOrderSyncDatabase {
   ): Promise<T>;
 }
 
+/** What telling a known order from a new one reads. */
+interface ReferenceReader {
+  externalReference: {
+    findUnique(args: unknown): Promise<ExternalReferenceRow | null>;
+  };
+  salesOrder: {
+    findUnique(
+      args: unknown,
+    ): Promise<{ id: string; unasDeletedAt: Date | null } | null>;
+  };
+}
+
 export const UNAS_ORDER_SYNC_DATABASE = Symbol("UNAS_ORDER_SYNC_DATABASE");
 
 function toRunView(run: {
@@ -985,6 +997,35 @@ export class UnasOrderSyncRepository extends Repository {
     transaction: UnasOrderSyncTransaction,
     order: UnasApiOrder,
   ): Promise<ExternalReferenceRow | null> {
+    const reference = await this.readReference(transaction, order);
+    if (!reference || !order.id || reference.externalId === order.id)
+      return reference;
+    // Lazy backfill: from now on this SAME order is found via the fast,
+    // primary Id-based lookup. Never touches unasDeletedAt/status/any other
+    // field - purely a key-convention migration for this one row.
+    await transaction.externalReference.update({
+      where: { id: reference.id },
+      data: { externalId: order.id },
+    });
+    return { ...reference, externalId: order.id };
+  }
+
+  /** Of these orders, the ones we do not have, by the same rule as a sync run; writes nothing (the catch-up, card 0177b19d). */
+  async unknownOrders(
+    orders: readonly UnasApiOrder[],
+  ): Promise<UnasApiOrder[]> {
+    const unknown: UnasApiOrder[] = [];
+    for (const order of orders)
+      if (!(await this.readReference(this.syncDatabase, order)))
+        unknown.push(order);
+    return unknown;
+  }
+
+  /** The reading half of `findExternalReferenceForOrder`, whose comment holds the rule. */
+  private async readReference(
+    transaction: ReferenceReader,
+    order: UnasApiOrder,
+  ): Promise<ExternalReferenceRow | null> {
     if (order.id) {
       const byId = await transaction.externalReference.findUnique({
         where: {
@@ -1022,18 +1063,6 @@ export class UnasOrderSyncRepository extends Repository {
       // treated as a brand-new, distinct order (apply()'s !reference
       // branch), never as this old row.
       return null;
-    }
-
-    if (order.id) {
-      // Lazy backfill: from now on this SAME order is found via the fast,
-      // primary Id-based lookup above. Never touches unasDeletedAt/status/
-      // any other field - purely a key-convention migration for this one
-      // row.
-      await transaction.externalReference.update({
-        where: { id: byLegacyKey.id },
-        data: { externalId: order.id },
-      });
-      return { ...byLegacyKey, externalId: order.id };
     }
     return byLegacyKey;
   }

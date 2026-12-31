@@ -583,6 +583,26 @@ describe("UNAS getOrder contract", () => {
     assert.doesNotMatch(secondPage, /<TimeModStart>/);
   });
 
+  it("asks by the day of placing, and refuses a day in any other form", () => {
+    const xml = buildUnasGetOrderXml({
+      dateStart: "2026.12.24",
+      limitStart: 0,
+      limitNum: 500,
+    });
+    assert.match(xml, /<DateStart>2026\.12\.24<\/DateStart>/);
+    assert.doesNotMatch(xml, /<TimeMod/);
+    assert.throws(
+      () =>
+        buildUnasGetOrderXml({
+          dateStart: "2026-12-24",
+          limitStart: 0,
+          limitNum: 500,
+        }),
+      (error) =>
+        error instanceof UnasApiError && error.code === "REQUEST_INVALID",
+    );
+  });
+
   it("rejects an out-of-range page size", () => {
     assert.throws(
       () => buildUnasGetOrderXml({ limitStart: 0, limitNum: 501 }),

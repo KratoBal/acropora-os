@@ -57,6 +57,8 @@ export interface UnasGetOrderRequest {
   /** Only orders whose last status/content change is at or after this unix timestamp. Omit for a first, full pull. */
   timeModStart?: number;
   timeModEnd?: number;
+  /** Only orders PLACED on this day or later, whatever happened to them since: a day of the shop's own calendar, `YYYY.MM.DD`. */
+  dateStart?: string;
   limitStart: number;
   /** Max 500 per UNAS's own documented cap. */
   limitNum: number;
@@ -855,7 +857,13 @@ export function buildUnasGetOrderXml(request: UnasGetOrderRequest) {
     request.limitNum > 500
   )
     throw new UnasApiError("REQUEST_INVALID");
+  if (
+    request.dateStart !== undefined &&
+    !/^\d{4}\.\d{2}\.\d{2}$/.test(request.dateStart)
+  )
+    throw new UnasApiError("REQUEST_INVALID");
   return paramsXml({
+    DateStart: request.dateStart,
     TimeModStart: request.timeModStart,
     TimeModEnd: request.timeModEnd,
     LimitStart: request.limitStart === 0 ? undefined : request.limitStart,
