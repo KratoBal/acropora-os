@@ -13,6 +13,7 @@ import {
   parseBanktranz,
 } from "./szamlazz-banktranz.js";
 import { SzamlazzBanktranzService } from "./szamlazz-banktranz.service.js";
+import { SzamlazzBanktranzController } from "./szamlazz-banktranz.controller.js";
 
 /* A minta a banktranz.xsd szerint (nyers bajtkent merve 2026-10-01). */
 const xml = (
@@ -226,5 +227,76 @@ describe("SzamlazzBanktranzService", () => {
     assert.equal(row.sourceValueDate?.toISOString().slice(0, 10), "2026-09-25");
     assert.equal(row.counterpartyAccount, "11773016-00000000");
     assert.equal(row.narrative, "KS26/08132 & KS26/08382");
+  });
+});
+
+/** A request that says whether anybody started reading its body. */
+function countedRequest(text: string) {
+  const seen = { reads: 0, drained: 0 };
+  return {
+    seen,
+    request: {
+      headers: {},
+      ip: "192.0.2.7",
+      resume: () => {
+        seen.drained += 1;
+      },
+      async *[Symbol.asyncIterator]() {
+        seen.reads += 1;
+        yield Buffer.from(text);
+      },
+    },
+  };
+}
+
+function capturedResponse() {
+  const sent = { status: 0, body: "" };
+  const response = {
+    status(code: number) {
+      sent.status = code;
+      return response;
+    },
+    type: () => response,
+    send: (body: string) => {
+      sent.body = body;
+    },
+    end: () => undefined,
+  };
+  return { sent, response };
+}
+
+describe("SzamlazzBanktranzController: what answers before the body", () => {
+  it("off or wrong key: the body is never read; the right key reads it", async () => {
+    for (const [env, key, status] of <
+      [Record<string, string>, string, number][]
+    >[
+      [{ SZAMLAZZ_BANKTRANZ_MODE: "off" }, KEY, 404],
+      [{}, "rossz", 200],
+      [{}, KEY, 200],
+    ]) {
+      const controller = new SzamlazzBanktranzController(setup(env).service);
+      const { request, seen } = countedRequest(FULL);
+      const { sent, response } = capturedResponse();
+      await controller.receive(request, response, key);
+      const read = key === KEY && status === 200;
+      assert.deepEqual(
+        [sent.status, seen.reads, seen.drained],
+        [status, read ? 1 : 0, read ? 0 : 1],
+      );
+    }
+  });
+
+  it("repeated wrong keys from one caller end in 429, and the right key still gets through", async () => {
+    const controller = new SzamlazzBanktranzController(setup().service);
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i += 1) {
+      const { sent, response } = capturedResponse();
+      await controller.receive(countedRequest(FULL).request, response, "rossz");
+      statuses.push(sent.status);
+    }
+    assert.deepEqual(statuses.slice(-2), [200, 429]);
+    const { sent, response } = capturedResponse();
+    await controller.receive(countedRequest(FULL).request, response, KEY);
+    assert.equal(sent.status, 200);
   });
 });
