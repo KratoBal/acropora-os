@@ -13,6 +13,7 @@ import {
   confirmationLetterOf,
   confirmationMissingOf,
   needsConfirmationLetter,
+  placementLetterUnsent,
   queuedLetterOf,
   shortageCountsOf,
   countersOf,
@@ -1053,5 +1054,61 @@ describe("an order canceled in the shop, on the list", () => {
     });
     assert.equal(closed.cancelled, undefined);
     assert.equal(closed.status.label, "Sikertelenül lezárt rendelés");
+  });
+});
+
+/*
+  A LEADÁSKOR MENŐ LEVÉL (kártya fbc6ccc7). MI PIROSÍT: a hetven perc előtt szól, amikor a levél még úton lehet; a kiment vagy a teszt bolt
+  gyűjtőjében álló levélről is szól; az elbukottról, a küldés alatt ragadtról vagy a nyomtalanról nem; a sikertelenül lezárt rendelésnél is
+  szól; a leadás sora nélküli (ismeretlen) történetből állít valamit.
+*/
+describe("the letter sent at placing has not gone out", () => {
+  const now = new Date("2026-12-30T12:00:00.000Z");
+  const unsent = (
+    letter: string | null,
+    over: Partial<Parameters<typeof placementLetterUnsent>[0]> = {},
+  ) =>
+    placementLetterUnsent(
+      {
+        code: "confirmed",
+        createdAt: "2026-12-30T10:50:00.000Z",
+        cancelled: false,
+        withoutOwnLetter: false,
+        history: [
+          {
+            from_status: null,
+            notification: letter === null ? null : { status: letter },
+          },
+          {
+            from_status: "pending_processing",
+            notification: { status: "sent" },
+          },
+        ],
+        ...over,
+      },
+      now,
+    );
+
+  it("is said seventy minutes after the placing, by that row's own letter", () => {
+    assert.deepEqual(
+      [null, "failed", "pending", "sent", "collected"].map((letter) =>
+        unsent(letter),
+      ),
+      [true, true, true, false, false],
+    );
+    assert.equal(
+      unsent(null, { createdAt: "2026-12-30T10:50:00.001Z" }),
+      false,
+    );
+  });
+
+  it("stands until the order is called off, also after the parcel went", () => {
+    for (const code of ["pending_processing", "out_for_delivery", "closed"])
+      assert.equal(unsent(null, { code }), true, code);
+    assert.equal(unsent(null, { code: "closed_unsuccessfully" }), false);
+    assert.equal(unsent(null, { code: null }), false);
+    assert.equal(unsent(null, { cancelled: true }), false);
+    assert.equal(unsent(null, { withoutOwnLetter: true }), false);
+    assert.equal(unsent(null, { history: [] }), false);
   });
 });

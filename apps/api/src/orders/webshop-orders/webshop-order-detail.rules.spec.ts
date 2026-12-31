@@ -1365,11 +1365,19 @@ describe("Kiszállítás straight from Visszaigazolva", () => {
     );
   });
 
-  it("leaves every other status's list as the webshop sent it", () => {
-    const fromStocking = [
-      { status: "out_for_delivery" as const, label: "Kiszállítás" },
-      { status: "ready_for_pickup" as const, label: "Átvehető" },
-    ];
+  const fromStocking = [
+    { status: "out_for_delivery" as const, label: "Kiszállítás" },
+    { status: "ready_for_pickup" as const, label: "Átvehető" },
+  ];
+  it("a store pickup is never offered the shipping, whatever it has: Átvehető is the first after stocking", () => {
+    for (const facts of [ready, { invoiceNumber: null, hasParcel: false }])
+      assert.deepEqual(
+        codes(offeredNextStatuses("stocking", fromStocking, true, facts)),
+        ["ready_for_pickup"],
+      );
+  });
+
+  it("leaves every other status's list of a delivery as the webshop sent it", () => {
     assert.deepEqual(
       offeredNextStatuses("stocking", fromStocking, false, {
         invoiceNumber: null,

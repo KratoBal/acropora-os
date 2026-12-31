@@ -39,7 +39,18 @@ export interface BrandSummary {
   updatedAt: string;
 }
 
+/**
+ * Where the brand's own page in the webshop stands (card 5f75af52). `carried`: the shop holds what is saved here; `waiting`: a run is on its way;
+ * `failed`: the shop did not take it, the next round tries again; `archived` and `no-product`: the shop shows no page of it; `off`: this
+ * environment sends nothing to the shop.
+ */
+export type BrandShopPage =
+  | { state: "off" | "archived" | "no-product" | "waiting" }
+  | { state: "carried"; carriedAt?: string }
+  | { state: "failed"; failedAt: string };
+
 export interface BrandDetail extends BrandSummary {
+  shopPage?: BrandShopPage;
   description?: string;
   websiteUrl?: string;
   logoUrl?: string;

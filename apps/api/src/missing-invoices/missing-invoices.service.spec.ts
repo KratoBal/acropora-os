@@ -110,17 +110,17 @@ function service(input: {
     ownOutgoingDocuments: async () => input.ownDocuments ?? [],
     statementCoverage: async () => new Set(input.coverage),
     manualMatches: async () => input.manual ?? new Map(),
+    decidedDocuments: async () => new Map(),
     manualMatchRows: async () => [],
     pendingSuggestionDocuments: async () => input.pending ?? [],
-    candidates: async (from: string, to: string) => {
-      ranges.push([from, to]);
-      return input.documents ?? [];
-    },
     idKind: async (id: string) => input.idKinds?.get(id) ?? { kind: "unknown" },
-    candidatesWithExclusions: async () => ({
-      documents: input.documents ?? [],
-      excluded: input.excluded ?? new Map(),
-    }),
+    candidatesWithExclusions: async (from: string, to: string) => {
+      ranges.push([from, to]);
+      return {
+        documents: input.documents ?? [],
+        excluded: input.excluded ?? new Map(),
+      };
+    },
     queryFields: async (id: string) => input.queryFields?.get(id) ?? null,
     documentHashes: async (ids: string[]) =>
       (input.hashes ?? []).filter((h) => ids.includes(h.id)),

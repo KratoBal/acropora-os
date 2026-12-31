@@ -91,6 +91,10 @@ import {
 import type { ShippingAttributesCliDatabase } from "./medusa-shipping-attributes.cli.js";
 import { MedusaShippingAttributesService } from "./medusa-shipping-attributes.service.js";
 import {
+  carryBrandPage,
+  type BrandPagesDatabase,
+} from "./medusa-brand-pages.js";
+import {
   describeBrandLink,
   MedusaBrandModuleService,
 } from "./medusa-brand-module.service.js";
@@ -823,7 +827,14 @@ export async function runProjectionCli(
         ),
       );
       knowledge = new MedusaProductKnowledgeService(productLinks, imageClient);
-      brandModule = new MedusaBrandModuleService(imageClient);
+      const shopClient = imageClient;
+      brandModule = new MedusaBrandModuleService(shopClient, (brandId) =>
+        carryBrandPage(
+          db as unknown as BrandPagesDatabase,
+          shopClient,
+          brandId,
+        ),
+      );
     } catch (error) {
       /**
        * A KÉT HIÁNY KÜLÖN SORT KAP, mert a teendő is más: a kulcs a
