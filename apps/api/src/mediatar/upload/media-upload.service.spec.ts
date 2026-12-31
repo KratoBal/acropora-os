@@ -315,7 +315,10 @@ describe("MediaUploadService.upload", () => {
     assert.equal(busy.running, 0);
   });
 
-  it("the gate counts per person: past the hour's limit, 429", () => {
+  it("the gate counts per person: past the hour's limit, 429", (t) => {
+    // the limiter counts in wall-clock hours (IpRateLimiter, fixed window): the clock stands still, so the count
+    // cannot start again between two calls
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
     const { repository } = fakeRepository();
     const service = new MediaUploadService(
       new FakeUploader(),

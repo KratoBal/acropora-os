@@ -1,7 +1,15 @@
 import "reflect-metadata";
 
 import assert from "node:assert/strict";
-import { after, before, beforeEach, describe, it } from "node:test";
+import {
+  after,
+  afterEach,
+  before,
+  beforeEach,
+  describe,
+  it,
+  mock,
+} from "node:test";
 
 import { Module, UnauthorizedException } from "@nestjs/common";
 import { APP_GUARD, NestFactory, Reflector } from "@nestjs/core";
@@ -80,6 +88,9 @@ describe("the studio routes over HTTP", () => {
     await app.close();
   });
   beforeEach(() => {
+    // the limiter counts in wall-clock minutes (IpRateLimiter, fixed window): the clock stands still, so the calls of one
+    // test cannot fall into two windows and lose the count (a red CI run, 2026-12-31)
+    mock.timers.enable({ apis: ["Date"], now: Date.now() });
     process.env.GAME_STUDIO_DRAW_ENABLED = "true";
     GameStudioKeyGuard.reads = new IpRateLimiter(60, 600);
     GameStudioKeyGuard.starts = new IpRateLimiter(6, 30);
@@ -88,6 +99,7 @@ describe("the studio routes over HTTP", () => {
     calls.length = 0;
     looked.length = 0;
   });
+  afterEach(() => mock.timers.reset());
 
   const call = (
     path: string,
