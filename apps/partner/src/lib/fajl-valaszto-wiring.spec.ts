@@ -48,6 +48,15 @@ describe("P3: nincs látható natív fájlválasztó", () => {
     }
   });
 
+  it("a FilePick a túl nagy fájlt nem adja tovább, és megnevezi", () => {
+    const source = read("file-pick.tsx");
+    assert.match(
+      source,
+      /const \{ fit, message \} = bySize\([^;]+\);\s+setTooLarge\(message\);\s+onChange\(fit\);/,
+    );
+    assert.match(source, /role="alert"[^>]*>\s*\{tooLarge\}/);
+  });
+
   it("a FilePick üríti a rejtett mezőt, ha a választás üres (feltöltés után)", () => {
     assert.match(
       read("file-pick.tsx"),

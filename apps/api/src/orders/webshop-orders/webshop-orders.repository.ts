@@ -131,8 +131,8 @@ export const SHIPPING_OVERRIDE_ACTION =
 export const PERSONAL_DELIVERY_ACTION = "webshop-order.personal-delivery";
 
 /**
- * Bolti átvétel lezárása számla vagy pénz nélkül, a kezelő kimondott választásával (acrobot 85698, 85963). Három külön `action`, mert csak a
- * nyugtás nem tartozik számlával; hogy a pénz hiányzott-e, a sor `unpaid` mezője mondja.
+ * Bolti átvétel lezárása számla vagy pénz nélkül, a kezelő kimondott választásával (acrobot 85698, 85963). Külön `action`-ök; hogy a pénz
+ * hiányzott-e, a sor `unpaid` mezője mondja. Nyugtával 2026-12-31 óta nem zárható (Balázs): azt a sort csak olvassuk, és nem tartozik számlával.
  */
 export const CLOSED_ON_RECEIPT_ACTION = "webshop-order.closed-on-receipt";
 export const CLOSED_INVOICE_LATER_ACTION = "webshop-order.closed-invoice-later";
@@ -143,14 +143,9 @@ export const SIGNAL_REOPENED_ACTION = "webshop-order.signal-reopened";
 
 export type PickupCloseTrace = {
   invoice: WebshopPickupCloseChoice | null;
-  receiptNumber: string | null;
   unpaid: WebshopPickupUnpaid | null;
 };
 const PICKUP_CLOSES = {
-  receipt: {
-    action: CLOSED_ON_RECEIPT_ACTION,
-    reason: "A vevő nyugtát kapott a pénztárgépből",
-  },
   later: {
     action: CLOSED_INVOICE_LATER_ACTION,
     reason: "A számla később készül",
@@ -160,6 +155,11 @@ const PICKUP_CLOSES = {
     reason: "A pénz megérkezése előtt lezárva",
   },
 } as const;
+const PICKUP_CLOSE_ACTIONS = [
+  CLOSED_ON_RECEIPT_ACTION,
+  CLOSED_INVOICE_LATER_ACTION,
+  CLOSED_UNPAID_ACTION,
+];
 const pickupCloseOf = (pickup: PickupCloseTrace) =>
   PICKUP_CLOSES[pickup.invoice ?? "unpaid"];
 export const pickupCloseReason = (pickup: PickupCloseTrace): string =>
@@ -179,7 +179,9 @@ const pickupClosedOf = (row: {
   metadata: unknown;
   user: { displayName: string } | null;
 }): PickupClosed => {
-  const kept = row.metadata as Partial<PickupCloseTrace> | null;
+  const kept = row.metadata as Partial<
+    Pick<PickupClosed, "receiptNumber" | "unpaid">
+  > | null;
   return {
     at: row.createdAt.toISOString(),
     by: row.user?.displayName ?? null,
@@ -223,10 +225,7 @@ const shippingOverrideMetadata = (
   to: input.to,
   reason: input.reason,
   missing: input.missing,
-  ...(input.pickup && {
-    receiptNumber: input.pickup.receiptNumber,
-    unpaid: input.pickup.unpaid,
-  }),
+  ...(input.pickup && { unpaid: input.pickup.unpaid }),
 });
 
 /**
@@ -303,9 +302,7 @@ export class WebshopOrdersRepository {
       where: {
         entityType: "WebshopOrder",
         entityId: orderId,
-        action: {
-          in: Object.values(PICKUP_CLOSES).map((close) => close.action),
-        },
+        action: { in: PICKUP_CLOSE_ACTIONS },
         metadata: { path: ["status"], equals: "applied" },
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -320,9 +317,7 @@ export class WebshopOrdersRepository {
       where: {
         entityType: "WebshopOrder",
         entityId: { not: null },
-        action: {
-          in: Object.values(PICKUP_CLOSES).map((close) => close.action),
-        },
+        action: { in: PICKUP_CLOSE_ACTIONS },
         metadata: { path: ["status"], equals: "applied" },
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],

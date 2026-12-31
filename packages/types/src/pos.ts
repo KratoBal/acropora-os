@@ -2,6 +2,10 @@ export type PosPaymentMethod = "CASH" | "CARD" | "TRANSFER" | "CASH_DESK";
 
 export type SalesOrderLineSyncStatus = "PENDING" | "OK" | "FAILED";
 
+/** A till line as it is read: `NOT_APPLICABLE` had nothing to send to the old shop, `UNKNOWN` cannot be told either way. */
+export type PosSaleLineSyncStatus =
+  SalesOrderLineSyncStatus | "NOT_APPLICABLE" | "UNKNOWN";
+
 /** A single product match returned by the POS search-as-you-type box. */
 export interface PosProductSearchResult {
   variantId: string;
@@ -94,7 +98,7 @@ export interface PosSaleLineDetail {
   taxRate: string;
   lineGross: string;
   discountPercent: string | null;
-  syncStatus: SalesOrderLineSyncStatus;
+  syncStatus: PosSaleLineSyncStatus;
   syncError: string | null;
 }
 

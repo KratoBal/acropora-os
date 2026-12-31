@@ -31,6 +31,14 @@ export interface OutboxDoubleRow {
   resolutionNote: string | null;
 }
 
+type NoteFilter = { resolutionNote: null | { not: string } };
+
+/// As the database answers it: `not` never matches a NULL, so a row without a note needs its own branch.
+function matchesNote(note: string | null, { resolutionNote }: NoteFilter) {
+  if (resolutionNote === null) return note === null;
+  return note !== null && note !== resolutionNote.not;
+}
+
 /// Builds the double over a caller-owned array, so a spec keeps asserting on
 /// its own `db.outbox` exactly as before.
 export function createOutboxDouble(
@@ -83,6 +91,7 @@ export function createOutboxDouble(
           idempotencyKey?: string;
           status?: { in: string[] };
           resolutionNote?: { not: string };
+          OR?: NoteFilter[];
         };
         data: {
           status?: string;
@@ -111,9 +120,16 @@ export function createOutboxDouble(
         /// A baseline-unknown row is deliberately NOT superseded - see the
         /// movement writer. No hand-written double modelled this, so the
         /// exclusion was never exercised by these specs.
+        // both forms of the filter are answered, so a bare `not` shows here as it does in the database
         const noteExcluded =
-          where.resolutionNote !== undefined &&
-          row.resolutionNote === where.resolutionNote.not;
+          (where.resolutionNote !== undefined &&
+            !matchesNote(row.resolutionNote, {
+              resolutionNote: where.resolutionNote,
+            })) ||
+          (where.OR !== undefined &&
+            !where.OR.some((filter) =>
+              matchesNote(row.resolutionNote, filter),
+            ));
 
         if ((matchesKey || matchesPair) && !noteExcluded) {
           if (data.status !== undefined) row.status = data.status;

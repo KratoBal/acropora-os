@@ -17,6 +17,7 @@ import {
   hasPermission,
   PERMISSIONS,
   type PosSaleDetail,
+  type PosSaleLineSyncStatus,
 } from "@acropora/types";
 import { useEffect, useState } from "react";
 
@@ -37,19 +38,20 @@ import { POS_PAYMENT_METHOD_LABEL as PAYMENT_METHOD_LABEL } from "./pilot-pos-sh
 
 /** Canonical Figma sale detail 434:797; API and sync state semantics retained. */
 
-function syncBadgeVariant(
-  status: "OK" | "FAILED" | "PENDING",
-): PilotBadgeVariant {
+function syncBadgeVariant(status: PosSaleLineSyncStatus): PilotBadgeVariant {
   if (status === "OK") return "success";
   if (status === "FAILED") return "danger";
-  return "amber";
+  if (status === "PENDING") return "amber";
+  return "grey";
 }
 
-function syncBadgeLabel(status: "OK" | "FAILED" | "PENDING"): string {
-  if (status === "OK") return "OK";
-  if (status === "FAILED") return "Hiba";
-  return "Függőben";
-}
+const SYNC_BADGE_LABEL: Record<PosSaleLineSyncStatus, string> = {
+  OK: "OK",
+  FAILED: "Hiba",
+  PENDING: "Függőben",
+  NOT_APPLICABLE: "Nincs küldendő",
+  UNKNOWN: "Nem ismert",
+};
 
 type SaleLine = PosSaleDetail["lines"][number];
 
@@ -142,9 +144,11 @@ export const SALE_LINE_COLUMNS: PilotTableColumn<SaleLine>[] = [
         {line.variantId === null ? (
           <PilotBadge variant="grey">Kézi tétel</PilotBadge>
         ) : (
-          <PilotBadge variant={syncBadgeVariant(line.syncStatus)}>
-            {syncBadgeLabel(line.syncStatus)}
-          </PilotBadge>
+          <span className="whitespace-nowrap">
+            <PilotBadge variant={syncBadgeVariant(line.syncStatus)}>
+              {SYNC_BADGE_LABEL[line.syncStatus]}
+            </PilotBadge>
+          </span>
         )}
         {line.syncError ? (
           <p className="mt-1 break-words text-[10px] text-red-500">
@@ -222,7 +226,7 @@ export function PilotPosSaleDetailPage({ saleId }: { saleId: string }) {
       counts[line.syncStatus] += 1;
       return counts;
     },
-    { OK: 0, PENDING: 0, FAILED: 0 },
+    { OK: 0, PENDING: 0, FAILED: 0, NOT_APPLICABLE: 0, UNKNOWN: 0 },
   );
 
   return (
@@ -358,8 +362,14 @@ export function PilotPosSaleDetailPage({ saleId }: { saleId: string }) {
                   <p className="mt-1 text-[10px] text-pilot-grey-600">
                     {syncCounts?.OK ?? 0} tétel szinkronizálva ·{" "}
                     {syncCounts?.PENDING ?? 0} függőben ·{" "}
-                    {syncCounts?.FAILED ?? 0} hiba. A POS eladás ettől
-                    függetlenül érvényes.
+                    {syncCounts?.FAILED ?? 0} hiba
+                    {syncCounts?.NOT_APPLICABLE
+                      ? ` · ${syncCounts.NOT_APPLICABLE} tételnél nincs küldendő`
+                      : ""}
+                    {syncCounts?.UNKNOWN
+                      ? ` · ${syncCounts.UNKNOWN} tétel állapota nem ismert`
+                      : ""}
+                    . A POS eladás ettől függetlenül érvényes.
                   </p>
                 </div>
               </div>

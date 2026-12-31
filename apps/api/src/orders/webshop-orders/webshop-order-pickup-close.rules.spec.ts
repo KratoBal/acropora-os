@@ -5,12 +5,11 @@ import {
   pickupCloseDecision,
   pickupMoneyOf,
   pickupUnpaidOf,
-  receiptPossible,
 } from "./webshop-order-pickup-close.rules.js";
 
 /*
   A BOLTI ÁTVÉTEL LEZÁRÁSA (acrobot 85698, 85963; barracuda 85961, 85969). MI PIROSÍT: ha számla vagy pénz nélkül kérdés nélkül lezár; ha tilt a
-  kimondott választás ellenére; ha a nyugta ott is választható, ahol a pénz nem a pénztárgépen megy át; ha rendezett rendelésnél is kérdez.
+  kimondott választás ellenére; ha a nyugta bárhol szóba kerül; ha rendezett rendelésnél is kérdez.
 */
 const asked = {
   to: "closed" as const,
@@ -27,75 +26,24 @@ const sentence = (input: Parameters<typeof pickupCloseDecision>[0]) => {
 };
 
 describe("closing a store pickup", () => {
-  it("asks when there is no invoice; the receipt is offered only where it was paid at the counter", () => {
-    assert.match(
-      sentence(asked),
-      /^Ehhez a rendeléshez nincs kiállított számla\. Állítsd ki a számlát, vagy jelöld, hogy a vevő nyugtát kapott/,
-    );
-    assert.match(
-      sentence({ ...asked, money: "settled" }),
-      /Nyugta csak a boltban fizetett rendelésnél választható/,
-    );
+  it("asks when there is no invoice, wherever it was paid: the invoice now or later, never a receipt", () => {
+    for (const money of ["at_counter", "settled"] as const)
+      assert.equal(
+        sentence({ ...asked, money }),
+        "Ehhez a rendeléshez nincs kiállított számla. Állítsd ki a számlát, vagy jelöld, hogy a számla később készül.",
+      );
     assert.match(
       sentence({ ...asked, issuing: true }),
       /A kiállítása folyamatban van, vagy az eredménye bizonytalan/,
     );
   });
 
-  it("goes with the operator's choice, the receipt's number trimmed or left out", () => {
-    for (const [given, kept] of [
-      [" 2876/00003 ", "2876/00003"],
-      ["  ", null],
-      [undefined, null],
-    ] as const)
+  it("goes when the operator said that the invoice comes later, beside one on its way too", () => {
+    for (const issuing of [false, true])
       assert.deepEqual(
-        pickupCloseDecision({
-          ...asked,
-          choice: "receipt",
-          receiptNumber: given,
-        }),
-        {
-          kind: "trace",
-          invoice: "receipt",
-          receiptNumber: kept,
-          unpaid: null,
-        },
+        pickupCloseDecision({ ...asked, issuing, choice: "later" }),
+        { kind: "trace", invoice: "later", unpaid: null },
       );
-    // a number typed before the other choice is not a receipt
-    assert.deepEqual(
-      pickupCloseDecision({
-        ...asked,
-        choice: "later",
-        receiptNumber: "2876/00003",
-      }),
-      { kind: "trace", invoice: "later", receiptNumber: null, unpaid: null },
-    );
-  });
-
-  it("refuses the receipt where the money did not go through the till, and beside an invoice on its way", () => {
-    for (const other of [
-      { money: "settled" as const },
-      { money: "transfer" as const, closeUnpaid: true },
-      { issuing: true },
-    ]) {
-      assert.match(
-        sentence({ ...asked, ...other, choice: "receipt" }),
-        /^Ehhez a rendeléshez nincs kiállított számla/,
-      );
-      assert.equal(
-        pickupCloseDecision({ ...asked, ...other, choice: "later" }).kind,
-        "trace",
-      );
-    }
-    assert.deepEqual(
-      [
-        receiptPossible("at_counter", false),
-        receiptPossible("at_counter", true),
-        receiptPossible("settled", false),
-        receiptPossible("transfer", false),
-      ],
-      [true, false, false, false],
-    );
   });
 
   it("the money that is not in is asked by itself, with an invoice too, and the invoice's choice does not answer it", () => {
@@ -108,7 +56,6 @@ describe("closing a store pickup", () => {
     assert.deepEqual(pickupCloseDecision({ ...invoiced, closeUnpaid: true }), {
       kind: "trace",
       invoice: null,
-      receiptNumber: null,
       unpaid: "shared_card",
     });
     // both missing: both sentences, the money first; answering one leaves the other
@@ -126,7 +73,6 @@ describe("closing a store pickup", () => {
       {
         kind: "trace",
         invoice: "later",
-        receiptNumber: null,
         unpaid: "shared_card",
       },
     );
@@ -140,7 +86,7 @@ describe("closing a store pickup", () => {
       { to: "ready_for_pickup" as const },
       { storePickup: false, money: "transfer" as const },
     ])
-      for (const choice of [undefined, "receipt", "later"] as const)
+      for (const choice of [undefined, "later"] as const)
         for (const closeUnpaid of [false, true])
           assert.deepEqual(
             pickupCloseDecision({ ...asked, ...other, choice, closeUnpaid }),

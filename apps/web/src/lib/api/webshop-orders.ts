@@ -82,7 +82,6 @@ const advanceBody = (advance: WebshopProformaAdvance) =>
 /** A bolti átvétel lezárásának kimondott választásai: a számla helyett mi van, és hogy a pénz nélkül is zárható. */
 export interface PickupCloseInput {
   withoutInvoice?: WebshopPickupCloseChoice;
-  receiptNumber?: string;
   closeUnpaid?: true;
 }
 

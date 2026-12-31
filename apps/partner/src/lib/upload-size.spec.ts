@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { tooLargeMessage } from "./upload-size.js";
+import { bySize, tooLargeMessage } from "./upload-size.js";
 
 /*
   RED when: a file over the API's limit is sent (it comes back half a minute later as an error that says nothing); the message does not name the
@@ -31,6 +31,20 @@ describe("the size of an upload", () => {
     assert.equal(tooLargeMessage(form(LIMIT)), null);
     assert.equal(tooLargeMessage("{}"), null);
     assert.equal(tooLargeMessage(undefined), null);
+  });
+
+  it("when chosen: the good ones stay, and the sentence names each that is too large", () => {
+    const files = form(LIMIT, LIMIT + 1, 3, LIMIT + 2).getAll("file") as File[];
+    const { fit, message } = bySize(files);
+    assert.deepEqual(
+      fit.map(({ name }) => name),
+      ["kep-1.jpg", "kep-3.jpg"],
+    );
+    assert.equal(
+      message,
+      "A fájl túl nagy (kep-2.jpg, kep-4.jpg): egy fájl legfeljebb 10 MB lehet.",
+    );
+    assert.equal(bySize(fit).message, null);
   });
 
   // the client cannot be imported here (this build has no browser types): read, that every call asks first

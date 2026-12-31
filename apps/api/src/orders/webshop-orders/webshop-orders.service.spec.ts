@@ -2595,13 +2595,12 @@ describe("WebshopOrdersService.changeStatus", () => {
     payment: paidBy("pp_acropora_transfer", "awaiting"),
   };
   const trace = (
-    invoice: "receipt" | "later" | null,
+    invoice: "later" | null,
     reason: string,
     missing: string[],
     unpaid: string | null = null,
-    receiptNumber: string | null = null,
   ) => ({
-    pickup: { invoice, receiptNumber, unpaid },
+    pickup: { invoice, unpaid },
     userId: "user_1",
     orderId: "order_38",
     from: "ready_for_pickup",
@@ -2612,8 +2611,7 @@ describe("WebshopOrdersService.changeStatus", () => {
   const close = (
     made: ReturnType<typeof statusService>,
     choice: {
-      withoutInvoice?: "receipt" | "later";
-      receiptNumber?: string;
+      withoutInvoice?: "later";
       closeUnpaid?: boolean;
     } = {},
   ) =>
@@ -2635,30 +2633,23 @@ describe("WebshopOrdersService.changeStatus", () => {
   it("closing a store pickup without an invoice asks: nothing reaches the shop or the audit", () =>
     refused(PICKUP, {}, /^Ehhez a rendeléshez nincs kiállított számla/));
 
-  it("with the receipt it closes: requested before the shop's call, applied after, and the order says who and when", async () => {
+  it("said that the invoice comes later it closes: requested before the shop's call, applied after, and the order says who and when", async () => {
     const kept = {
       at: "2026-12-29T17:00:00.000Z",
       by: "Luca",
-      invoice: "receipt",
-      receiptNumber: "2876/00003",
+      invoice: "later",
+      receiptNumber: null,
       unpaid: null,
     };
     const made = statusService({ ...PICKUP, pickupClosed: kept });
-    const result = await close(made, {
-      withoutInvoice: "receipt",
-      receiptNumber: "2876/00003",
-    });
-    const RECEIPT = trace(
-      "receipt",
-      "A vevő nyugtát kapott a pénztárgépből",
-      ["kiállított számla"],
-      null,
-      "2876/00003",
-    );
+    const result = await close(made, { withoutInvoice: "later" });
+    const LATER = trace("later", "A számla később készül", [
+      "kiállított számla",
+    ]);
     assert.equal(made.sent.length, 1);
     assert.deepEqual(made.audited.slice(0, 2), [
-      { requested: RECEIPT },
-      { applied: "audit_row_1", trace: RECEIPT },
+      { requested: LATER },
+      { applied: "audit_row_1", trace: LATER },
     ]);
     assert.equal(made.audited.length, 3);
     assert.deepEqual(
@@ -2811,23 +2802,19 @@ describe("WebshopOrdersService.changeStatus", () => {
             unpaid: null,
           },
         },
-        { withoutInvoice: "receipt" },
+        { withoutInvoice: "later" },
       ),
       undefined,
     );
   });
 
-  it("the receipt is refused for a prepaid order and beside an invoice on its way; the invoice can come later", async () => {
+  it("a prepaid order, and one whose invoice is on its way, can be closed for a later invoice too", async () => {
     const paid = {
       ...PICKUP,
       payment: paidBy("pp_stripe_stripe", "completed", 1000),
     };
     for (const options of [paid, { ...PICKUP, issuing: true }]) {
-      await refused(
-        options,
-        { withoutInvoice: "receipt" },
-        /nincs kiállított számla/,
-      );
+      await refused(options, {}, /nincs kiállított számla/);
       const made = statusService(options);
       await close(made, { withoutInvoice: "later" });
       assert.deepEqual(made.audited[0], {
@@ -2901,7 +2888,7 @@ describe("WebshopOrdersService.changeStatus", () => {
   it("if the choice cannot be written down, the order is not closed", async () => {
     const made = statusService({ ...PICKUP, requestError: true });
     await assert.rejects(
-      close(made, { withoutInvoice: "receipt" }),
+      close(made, { withoutInvoice: "later" }),
       /audit write failed/,
     );
     assert.deepEqual([made.sent, made.audited], [[], []]);
@@ -2914,7 +2901,7 @@ describe("WebshopOrdersService.changeStatus", () => {
       pickupClosed: { at: "x", by: null },
     });
     const result = await close(made, {
-      withoutInvoice: "receipt",
+      withoutInvoice: "later",
       closeUnpaid: true,
     });
     assert.equal(made.audited.length, 1);
@@ -2935,15 +2922,15 @@ describe("WebshopOrdersService.changeStatus", () => {
     };
     const none = [undefined, undefined];
     assert.deepEqual(await said(PICKUP), [
-      { stockByInvoice: false, receipt: true },
+      { stockByInvoice: false },
       undefined,
     ]);
     assert.deepEqual(await said({ ...PICKUP, issuing: true }), [
-      { stockByInvoice: false, receipt: false, issuing: true },
+      { stockByInvoice: false, issuing: true },
       undefined,
     ]);
     assert.deepEqual(await said(TRANSFER), [
-      { stockByInvoice: false, receipt: false },
+      { stockByInvoice: false },
       "transfer",
     ]);
     assert.deepEqual(await said({ ...TRANSFER, storePickup: false }), none);

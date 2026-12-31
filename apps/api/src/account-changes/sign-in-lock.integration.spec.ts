@@ -64,7 +64,7 @@ describe("the words about the locked sign-ins", () => {
     const notice = signInLockNotice(locks)!;
     assert.deepEqual(notice.body.split("\n"), [
       "Zárolt belépés: Kitalált Cili (admin), 2 alkalommal, utoljára 12. 31. 00:05",
-      "Egy címről túl sok hibás belépés, 1 alkalommal, utoljára 12. 31. 00:05",
+      "Címek zárolása túl sok hibás belépés miatt, 1 alkalommal, utoljára 12. 31. 00:05",
       "Zárolt belépés: Kitalált Anna, 1 alkalommal, utoljára 12. 31. 00:05",
       "A zárolás magától feloldódik. Kérdezd meg az érintettet, ő próbálkozott-e.",
     ]);
@@ -221,7 +221,10 @@ describe(
         data: { metadata: { test: PREFIX }, createdAt: new Date(NOON) },
       });
       assert.equal((await scheduler.runOnce()).outcome, "RAN");
-      assert.match(told[0]!.body, /^Egy címről túl sok hibás belépés, 1 /);
+      assert.match(
+        told[0]!.body,
+        /^Címek zárolása túl sok hibás belépés miatt, 1 .*\nA zárolás magától feloldódik\.$/,
+      );
     });
 
     it("not at night: the morning tells of all of it, the afternoon of the last two hours", async () => {

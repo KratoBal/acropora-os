@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
+import { type BadRequestException, ValidationPipe } from "@nestjs/common";
 
 import { REQUIRED_PERMISSIONS_KEY } from "../../auth/decorators/require-permissions.decorator.js";
+import { WebshopOrderStatusChangeDto } from "./dto/webshop-order-status-change.dto.js";
 import { WebshopOrdersController } from "./webshop-orders.controller.js";
 
 const required = (handler: keyof WebshopOrdersController) =>
@@ -64,7 +66,6 @@ describe("webshop order status change: the shipping gate override", () => {
     personalDelivery?: boolean,
     pickup: {
       withoutInvoice?: string;
-      receiptNumber?: string;
       closeUnpaid?: boolean;
     } = {},
   ) => {
@@ -131,23 +132,54 @@ describe("webshop order status change: the shipping gate override", () => {
 
   it("the pickup's closing reaches the service as it was chosen; the missing money counts only when it was said", () => {
     const choice = (pickup?: Parameters<typeof call>[3]) => {
-      const { withoutInvoice, receiptNumber, closeUnpaid } = call(
+      const { withoutInvoice, closeUnpaid } = call(
         user("SALES"),
         undefined,
         undefined,
         pickup,
       )[5] as Record<string, unknown>;
-      return [withoutInvoice, receiptNumber, closeUnpaid];
+      return [withoutInvoice, closeUnpaid];
     };
     assert.deepEqual(
       choice({
-        withoutInvoice: "receipt",
-        receiptNumber: "2876/00003",
+        withoutInvoice: "later",
         closeUnpaid: true,
       }),
-      ["receipt", "2876/00003", true],
+      ["later", true],
     );
-    assert.deepEqual(choice(), [undefined, undefined, false]);
+    assert.deepEqual(choice(), [undefined, false]);
+  });
+
+  // RED when: a page open since before the decision can still close on a receipt, or is refused without a word about why
+  it("a receipt is refused before the service: a collected order is always invoiced (Balázs, 2026-12-31)", async () => {
+    const pipe = new ValidationPipe({
+      transform: true,
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    });
+    const body = (more: object) =>
+      pipe.transform(
+        { status: "closed", ...more },
+        { type: "body", metatype: WebshopOrderStatusChangeDto },
+      );
+    assert.equal(
+      (await body({ withoutInvoice: "later" })).withoutInvoice,
+      "later",
+    );
+    const said = async (more: object) => {
+      try {
+        await body(more);
+      } catch (error) {
+        return (error as BadRequestException).getResponse() as {
+          message: string[];
+        };
+      }
+      return assert.fail("it went through");
+    };
+    assert.deepEqual((await said({ withoutInvoice: "receipt" })).message, [
+      "Boltban átvett rendeléshez mindig számla kell, nyugtával nem zárható le. Frissítsd az oldalt.",
+    ]);
+    await said({ withoutInvoice: "later", receiptNumber: "2876/00003" });
   });
 
   it("the reason reaches the service as the caller wrote it", () => {

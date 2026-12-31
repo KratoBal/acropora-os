@@ -48,12 +48,16 @@ export function signInLockNotice(
         ids: group.map(({ id }) => id),
         text: account
           ? `Zárolt belépés: ${account.name}${isAdminRole(account.role) ? " (admin)" : ""}, ${group.length} alkalommal, utoljára ${last}`
-          : `Egy címről túl sok hibás belépés, ${group.length} alkalommal, utoljára ${last}`,
+          : `Címek zárolása túl sok hibás belépés miatt, ${group.length} alkalommal, utoljára ${last}`,
       };
     });
   return noticeOf(
     "Sok hibás belépési próba",
     lines,
-    "A zárolás magától feloldódik. Kérdezd meg az érintettet, ő próbálkozott-e.",
+    `A zárolás magától feloldódik.${
+      locks.some(({ account }) => account)
+        ? " Kérdezd meg az érintettet, ő próbálkozott-e."
+        : ""
+    }`,
   );
 }

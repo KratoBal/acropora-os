@@ -238,6 +238,8 @@ describe(
         { discountPercent: 15 },
       );
       const summaryBefore = await sales.paymentSummary({ from: day, to: day });
+      // read before the returns, the way the detail page reads it (its sync state is derived, unlike the answer of the sale)
+      const recorded = await sales.getDetail(sale.id);
       const views: Awaited<ReturnType<typeof give>>[] = [];
       assert.deepEqual(
         await moved(async () => {
@@ -261,7 +263,7 @@ describe(
         /már minden darabot visszavettek/,
       );
 
-      assert.deepEqual(await sales.getDetail(sale.id), sale.detail);
+      assert.deepEqual(await sales.getDetail(sale.id), recorded);
       const summary = await sales.paymentSummary({ from: day, to: day });
       assert.deepEqual(
         [summary.days[0]!.byMethod, summary.days[0]!.total],
