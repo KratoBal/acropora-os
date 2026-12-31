@@ -340,10 +340,10 @@ describe("PurchaseInvoiceEuEditorPage NAV bevételezés", () => {
   });
 
   /** 5ec62e35 (Luca): a kép a rögzítés után a szerkesztőben is csatolható. */
-  it("a leltár utáni kérdés: „előtt” piszkozatként ment, „után” a válasszal bevételez", async () => {
+  it("a leltár utáni kérdés: „megszámoltuk” piszkozatként ment", async () => {
     render(createElement(PurchaseInvoiceEuEditorPage));
     fireEvent.click(await screen.findByText(supplier.name));
-    const question = "Ez az áru a leltár előtt vagy után érkezett?";
+    const question = "Megszámoltátok ezt az árut a leltárban?";
     const asked = new ApiError(question, 409, "ARRIVAL_AFTER_COUNT_REQUIRED");
     purchasingApiMock.create
       .mockRejectedValueOnce(asked)
@@ -361,7 +361,7 @@ describe("PurchaseInvoiceEuEditorPage NAV bevételezés", () => {
 
     await waitFor(main);
     fireEvent.click(
-      await screen.findByRole("button", { name: "A leltár előtt" }),
+      await screen.findByRole("button", { name: "Igen, megszámoltuk" }),
     );
     await waitFor(() =>
       expect(purchasingApiMock.create).toHaveBeenCalledTimes(3),
@@ -371,7 +371,7 @@ describe("PurchaseInvoiceEuEditorPage NAV bevételezés", () => {
     expect(draft).not.toHaveProperty("arrivedAfterCount");
   });
 
-  it("a leltár utáni kérdésre az „után” válasz a rögzítéssel megy, piszkozat nélkül", async () => {
+  it("a leltár utáni kérdésre a „nincs benne” válasz a rögzítéssel megy, piszkozat nélkül", async () => {
     render(createElement(PurchaseInvoiceEuEditorPage));
     fireEvent.click(await screen.findByText(supplier.name));
     purchasingApiMock.create.mockRejectedValueOnce(
@@ -383,7 +383,7 @@ describe("PurchaseInvoiceEuEditorPage NAV bevételezés", () => {
       }),
     );
     fireEvent.click(
-      await screen.findByRole("button", { name: "A leltár után" }),
+      await screen.findByRole("button", { name: "Nem, nincs benne" }),
     );
     await waitFor(() =>
       expect(purchasingApiMock.create).toHaveBeenCalledTimes(2),

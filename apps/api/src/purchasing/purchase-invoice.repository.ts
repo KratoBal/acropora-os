@@ -159,7 +159,7 @@ export interface CreatePurchaseInvoiceParams {
   navIncomingInvoiceId?: string;
   /** Ha a számla egy várható beérkezés bevételezése: a mentés RECEIVED-re állítja és összeköti. */
   expectedArrivalId?: string;
-  /** az áru a legutóbbi leltár után érkezett (`arrival-after-count.ts`) */
+  /** az áru nincs benne a legutóbbi leltárban (`arrival-after-count.ts`) */
   arrivedAfterCount?: boolean;
   /**
    * PISZKOZAT (2026-12-10): a számla és a sorai megvannak, de a készlet, a termék utolsó ára és a UNAS-küldés NEM mozdul, amíg a „Bevételezés lezárása” meg nem történik

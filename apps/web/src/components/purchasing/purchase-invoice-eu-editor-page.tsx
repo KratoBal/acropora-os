@@ -2579,12 +2579,12 @@ export function PurchaseInvoiceEuEditorPage() {
       </form>
       <ArrivalAfterCountDialog
         question={arrivalQuestion}
-        beforeHint="Ha előtte érkezett, a számlát piszkozatként mentjük: megvan, lekerül a várható beérkezésekről, és a készlet nem változik."
-        onBefore={() => {
+        countedHint="Ha megszámoltátok, a számlát piszkozatként mentjük: megvan, lekerül a várható beérkezésekről, és a készlet nem változik."
+        onCounted={() => {
           saveAsDraft.current = true;
           void submit();
         }}
-        onAfter={() => void submit(undefined, true)}
+        onNotCounted={() => void submit(undefined, true)}
         onClose={() => setArrivalQuestion(null)}
       />
     </PilotThemeRoot>

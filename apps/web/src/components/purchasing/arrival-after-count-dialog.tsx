@@ -11,22 +11,22 @@ export const arrivalQuestionOf = (cause: unknown): string | null =>
     : null;
 
 /**
- * A LELTÁR UTÁNI KÉRDÉS (Balázs leltára, 2027. január; acrobot 87733): az áru a leltár előtt vagy után érkezett. A kérdés szövegét és azt,
+ * A LELTÁR UTÁNI KÉRDÉS (Balázs leltára, 2027. január; acrobot 87733): benne volt-e az áru a számolásban. A kérdés szövegét és azt,
  * hogy fel kell-e tenni, a szerver mondja meg; itt csak a két válasz áll. Előre kiválasztott válasz nincs, és egyik gomb sem az elsődleges:
  * a rossz válasz a készletet rontja el, tehát ne lehessen átkattintani rajta.
  */
 export function ArrivalAfterCountDialog({
   question,
-  beforeHint,
-  onBefore,
-  onAfter,
+  countedHint,
+  onCounted,
+  onNotCounted,
   onClose,
 }: {
   question: string | null;
-  /** mi történik, ha előtte érkezett */
-  beforeHint: string;
-  onBefore: () => void;
-  onAfter: () => void;
+  /** mi történik, ha már megszámolták */
+  countedHint: string;
+  onCounted: () => void;
+  onNotCounted: () => void;
   onClose: () => void;
 }) {
   if (!question) return null;
@@ -34,23 +34,23 @@ export function ArrivalAfterCountDialog({
     <PilotDialog open onClose={onClose}>
       <div
         role="dialog"
-        aria-label="Mikor érkezett az áru?"
+        aria-label="Benne volt az áru a leltárban?"
         className="space-y-4 p-5"
       >
         <h2 className="text-base font-semibold text-pilot-grey-900">
-          Mikor érkezett az áru?
+          Benne volt az áru a leltárban?
         </h2>
         <p className="text-sm text-pilot-grey-900">{question}</p>
-        <p className="text-sm text-pilot-grey-600">{beforeHint}</p>
+        <p className="text-sm text-pilot-grey-600">{countedHint}</p>
         <div className="flex flex-wrap justify-end gap-2">
           <PilotButton type="button" variant="ghost" onClick={onClose}>
             Mégse
           </PilotButton>
-          <PilotButton type="button" variant="secondary" onClick={onBefore}>
-            A leltár előtt
+          <PilotButton type="button" variant="secondary" onClick={onCounted}>
+            Igen, megszámoltuk
           </PilotButton>
-          <PilotButton type="button" variant="secondary" onClick={onAfter}>
-            A leltár után
+          <PilotButton type="button" variant="secondary" onClick={onNotCounted}>
+            Nem, nincs benne
           </PilotButton>
         </div>
       </div>

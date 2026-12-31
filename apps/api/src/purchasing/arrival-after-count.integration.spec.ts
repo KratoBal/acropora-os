@@ -6,6 +6,7 @@ import { ConflictException } from "@nestjs/common";
 import { Prisma, prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
+import { startOfBudapestDay } from "../dashboard/budapest-day.js";
 import { ARRIVAL_QUESTION_CODE } from "./arrival-after-count.js";
 import { PurchaseInvoiceCloseService } from "./purchase-invoice-close.service.js";
 import { PurchaseInvoiceCorrectionService } from "./purchase-invoice-correction.service.js";
@@ -103,7 +104,7 @@ describe(
         assert.equal(body.code, ARRIVAL_QUESTION_CODE);
         assert.match(
           body.message,
-          words ?? /leltár előtt vagy után érkezett\?/,
+          words ?? /^Megszámoltátok ezt az árut a [\d. ]+ leltárban\?/,
         );
         return true;
       });
@@ -198,13 +199,26 @@ describe(
       );
     });
 
-    it("says when the invoice is dated before the count, and only then", async () => {
-      await count("CORRECTED", daysAgo(3));
+    it("says when the invoice is dated on a day before the count, not on the day itself or after", async () => {
+      const closed = daysAgo(3);
+      await count("CORRECTED", closed);
       await asks(
         record({ invoiceDate: daysAgo(10) }),
-        /A számla a leltár előtt kelt\.$/,
+        /A számla a leltár előtti napokban kelt\.$/,
       );
-      await asks(record({ invoiceDate: daysAgo(1) }), /kétszer számítana\.$/);
+      // the goods put aside while it ran: the invoice is of the count's day, and the form stores the start of that day
+      await asks(
+        record({ invoiceDate: startOfBudapestDay(closed) }),
+        /azt nem számoltátok meg\.$/,
+      );
+      await asks(
+        record({ invoiceDate: startOfBudapestDay(closed, -1) }),
+        /A számla a leltár előtti napokban kelt\.$/,
+      );
+      await asks(
+        record({ invoiceDate: daysAgo(1) }),
+        /azt nem számoltátok meg\.$/,
+      );
     });
 
     it("a draft is saved without the question; its close asks, also long after the count", async () => {

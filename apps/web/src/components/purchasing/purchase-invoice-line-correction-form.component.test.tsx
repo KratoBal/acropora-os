@@ -293,9 +293,9 @@ describe("A rögzített számla tételeinek utólagos javítása", () => {
 });
 
 describe("A leltár utáni kérdés a tételek javításánál", () => {
-  it("a javítás csak a „leltár után” válasszal mentődik", async () => {
+  it("a javítás csak a „nincs benne” válasszal mentődik", async () => {
     api.correctLines.mockReset();
-    const question = "Ez az áru a leltár előtt vagy után érkezett?";
+    const question = "Megszámoltátok ezt az árut a leltárban?";
     api.correctLines
       .mockRejectedValueOnce(
         new ApiError(question, 409, "ARRIVAL_AFTER_COUNT_REQUIRED"),
@@ -316,7 +316,7 @@ describe("A leltár utáni kérdés a tételek javításánál", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Javítás mentése/ }));
     expect(await screen.findByText(question)).toBeTruthy();
     expect(onSaved).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "A leltár után" }));
+    fireEvent.click(screen.getByRole("button", { name: "Nem, nincs benne" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(api.correctLines.mock.calls.at(-1)![2]).toMatchObject({
       arrivedAfterCount: true,

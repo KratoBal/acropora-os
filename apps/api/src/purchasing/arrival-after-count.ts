@@ -1,5 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 
+import { budapestDayKey } from "../dashboard/budapest-day.js";
+
 /** What the question reads: the last closed stock count of the warehouse. */
 export interface ArrivalCountDatabase {
   inventoryCount: {
@@ -22,9 +24,12 @@ const day = (at: Date) =>
 
 /**
  * GOODS THAT WERE THERE AT THE COUNT ARE ALREADY IN THE STOCK (Balázs's count of January 2027, acrobot 87733). The count takes everything
- * in the shop, unopened boxes too, and what arrived before it is never booked in afterwards. No date in our data says when the goods
- * arrived: a supplier's invoice may be dated before the count for goods that come after it, and the other way round. So a person says it,
+ * in the shop, unopened boxes too, and what is in it is never booked in afterwards. Goods that come WHILE it runs are put aside, not counted,
+ * and booked in after it closes: so the question is whether the goods were COUNTED, not whether they came before or after the day. None of our
+ * data says it (a supplier's invoice may be dated before the count for goods that come after it, and the other way round), so a person does,
  * and nothing is moved without the answer: this is the server's gate for every road that puts an invoice's goods on the stock.
+ *
+ * `arrivedAfterCount: true` means the goods are not in the count: they came after it, or while it ran and were put aside.
  *
  * An invoice recorded more than `ARRIVAL_QUESTION_DAYS` after the count is not asked about. A draft and a recorded invoice are asked by the
  * day they were RECORDED, not by today: a draft kept since the count must not slip through when the days have passed.
@@ -57,9 +62,10 @@ export async function assertArrivedAfterCount(
     return;
   throw new ConflictException({
     code: ARRIVAL_QUESTION_CODE,
-    message: `Ez az áru a ${day(countedAt)} leltár előtt vagy után érkezett? Ami előtte, azt már megszámoltátok: ha most a készletre kerülne, kétszer számítana.${
-      receipt.invoiceDate.getTime() <= countedAt.getTime()
-        ? " A számla a leltár előtt kelt."
+    message: `Megszámoltátok ezt az árut a ${day(countedAt)} leltárban? Ha igen, és most a készletre kerülne, kétszer számítana. Ami a leltár alatt jött, és félretettétek, azt nem számoltátok meg.${
+      // a day before the count's day: on the day itself the invoice is most likely that of the goods put aside
+      budapestDayKey(receipt.invoiceDate) < budapestDayKey(countedAt)
+        ? " A számla a leltár előtti napokban kelt."
         : ""
     }`,
   });

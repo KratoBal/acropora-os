@@ -57,8 +57,8 @@ describe("A piszkozat számla sávja és a Bevételezés lezárása", () => {
     });
   });
 
-  it("a leltár utáni kérdésre csak a „leltár után” válasz vételez be", async () => {
-    const question = "Ez az áru a leltár előtt vagy után érkezett?";
+  it("a leltár utáni kérdésre csak a „nincs benne” válasz vételez be", async () => {
+    const question = "Megszámoltátok ezt az árut a leltárban?";
     const closed = { ...detail(), status: "POSTED" } as PurchaseInvoiceDetail;
     api.closeReceiving
       .mockRejectedValueOnce(
@@ -84,14 +84,14 @@ describe("A piszkozat számla sávja és a Bevételezés lezárása", () => {
     start();
     expect(await screen.findByText(question)).toBeTruthy();
     expect(screen.queryByText("Hiba történt")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "A leltár előtt" }));
+    fireEvent.click(screen.getByRole("button", { name: "Igen, megszámoltuk" }));
     expect(screen.queryByText(question)).toBeNull();
     expect(api.closeReceiving).toHaveBeenCalledTimes(1);
     expect(onClosed).not.toHaveBeenCalled();
 
     start();
     await screen.findByText(question);
-    fireEvent.click(screen.getByRole("button", { name: "A leltár után" }));
+    fireEvent.click(screen.getByRole("button", { name: "Nem, nincs benne" }));
     await waitFor(() => expect(onClosed).toHaveBeenCalledWith(closed));
     expect(api.closeReceiving).toHaveBeenLastCalledWith("t", "pi-1", {
       expectedUpdatedAt: "2026-12-10T10:00:00.000Z",

@@ -77,9 +77,9 @@ export function PurchaseInvoiceDraftBanner({
       ) : null}
       <ArrivalAfterCountDialog
         question={question}
-        beforeHint="Ha előtte érkezett, a számla piszkozat marad, és a készlet nem változik."
-        onBefore={() => setQuestion(null)}
-        onAfter={() => void close(true)}
+        countedHint="Ha megszámoltátok, a számla piszkozat marad, és a készlet nem változik."
+        onCounted={() => setQuestion(null)}
+        onNotCounted={() => void close(true)}
         onClose={() => setQuestion(null)}
       />
     </div>

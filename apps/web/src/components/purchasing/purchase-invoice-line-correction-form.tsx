@@ -272,9 +272,9 @@ export function PurchaseInvoiceLineCorrectionForm({
       </div>
       <ArrivalAfterCountDialog
         question={question}
-        beforeHint="Ha előtte érkezett, a javítás nem mentődik: a készlet a leltár óta jó. Az eltérést a termék lapján, a Készlet javításánál lehet rendezni."
-        onBefore={() => setQuestion(null)}
-        onAfter={() => void save(true)}
+        countedHint="Ha megszámoltátok, a javítás nem mentődik: a készlet a leltár óta jó. Az eltérést a termék lapján, a Készlet javításánál lehet rendezni."
+        onCounted={() => setQuestion(null)}
+        onNotCounted={() => void save(true)}
         onClose={() => setQuestion(null)}
       />
     </PilotCard>
