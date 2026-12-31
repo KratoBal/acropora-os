@@ -118,7 +118,8 @@ export default function AssetListScreen() {
     pulled.current = true;
     void (async () => {
       const result = await syncAssetsForOffline({
-        fetchPage: (page) => listAssets(page, PAGE_SIZE),
+        // IN_PLACE, like the list tab it stands in for when offline
+        fetchPage: (page) => listAssets(page, PAGE_SIZE, "", "", "IN_PLACE"),
         remember: rememberAssets,
       });
       /*

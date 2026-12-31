@@ -50,6 +50,7 @@ export function describeBrandPlan(plan: {
   staleMapping: string[];
   conflict: { ourId: string }[];
   skipArchived: string[];
+  relabel?: unknown[];
 }): string {
   const sorok = [
     `Létrehozandó: ${plan.create.length}`,
@@ -59,6 +60,10 @@ export function describeBrandPlan(plan: {
     `Ütközés (érintetlen marad): ${plan.conflict.length}`,
     `Archivált vagy inaktív, ezért kimarad: ${plan.skipArchived.length}`,
   ];
+  if (plan.relabel?.length)
+    sorok.push(
+      `Átcímkézendő (a leképezett gyűjtemény a márkaoldalnak elérhetetlen): ${plan.relabel.length}`,
+    );
   if (plan.conflict.length)
     sorok.push(
       `Az ütköző márkák: ${plan.conflict.map((c) => c.ourId).join(", ")}`,

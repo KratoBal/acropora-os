@@ -567,6 +567,38 @@ function invoiceDifference(
     : { amount: gap, currency };
 }
 
+/**
+ * DO SEVERAL PAYMENTS TOGETHER PAY ONE INVOICE (barracuda on #3387, task os-kezi-parositas-elteres)? An invoice paid in two instalments, each
+ * paired (by hand or by a rule) with the same invoice, is paid in full when the instalments ADD UP to its gross: each instalment alone shows
+ * its own difference on its row, but the invoice's "paid" state is the sum's. The same tolerance and currency rule as `invoiceDifference`
+ * (a foreign-currency payment by its original amount); `false` when a gross is missing or a payment's currency does not compare.
+ */
+export function paymentsCoverDocument(
+  document: Pick<CandidateDocument, "gross" | "currency">,
+  payments: readonly {
+    amount: Prisma.Decimal;
+    currency: string;
+    original: { amount: Prisma.Decimal; currency: string } | null;
+  }[],
+): boolean {
+  if (document.gross === null || payments.length === 0) return false;
+  let paid = new Prisma.Decimal(0);
+  for (const payment of payments) {
+    const amount =
+      payment.currency === document.currency
+        ? payment.amount
+        : payment.original?.currency === document.currency
+          ? payment.original.amount
+          : null;
+    if (!amount) return false;
+    paid = paid.plus(amount.abs());
+  }
+  return paid
+    .minus(document.gross)
+    .abs()
+    .lte(document.currency === "HUF" ? 5 : 0.05);
+}
+
 function stateOf(documents: CandidateDocument[]): ItemState {
   if (documents.some((d) => d.kind === "PROFORMA")) return "PROFORMA_ONLY";
   // ugyanannak a számlának a cégre szóló eredetije mellett egy másik
@@ -885,12 +917,19 @@ export function matchMonth(input: MatchMonthInput): Map<string, MatchOutcome> {
     if (!ids?.length) continue;
     const documents = [...new Set(ids.flatMap((id) => byId.get(id) ?? []))];
     documents.forEach((d) => used.add(d.id));
+    // A KÉZI PÁR IS MONDJA MEG, HA AZ ÖSSZEG NEM STIMMEL (task os-kezi-parositas-elteres, acrobot 69899): a 2026-10-08-i 1 979 Ft-os
+    // Díjnet-fizetés kézzel a 27 329 Ft-os 168987SZC26-hoz volt kötve, a tételen mégis „eltérés: -” állt, és a Bejövő számlák lap a
+    // számlát fizetettnek mutatta (`paidInFull`). Ugyanaz az összevetés, mint a szabálynál; a párt nem bontja, csak megmutatja.
+    const difference = documents.length
+      ? invoiceDifference(debit, documents)
+      : null;
     outcomes.set(debit.id, {
       state: stateOf(documents),
       documents,
       matchedBy: "MANUAL",
       reason: "kézzel párosítva",
       candidates: [],
+      ...(difference ? { amountDifference: difference } : {}),
     });
   }
 
@@ -1567,6 +1606,89 @@ export function matchMonth(input: MatchMonthInput): Map<string, MatchOutcome> {
       amountDifference: { amount: difference, currency: debit.currency },
     });
   }
+  // 4c. A RÉSZBEN FIZETETT SZÁMLA HIÁNYZÓ RÉSZE (acrobot 70407, a 11-13-i és a 12-11-i FCSM eset: a 168987SZC26 27 329 Ft, ebből 1 979 Ft
+  // dijnet-kártyás fizetés kézzel a számlához kötve, a maradék 25 350 Ft külön átutalás, közlemény nélkül, sosem párosult, mert a
+  // számla a kézi páré már, és egy dokumentum csak egy terheléshez köthető kézzel). A terhelés a számlához köt, ha: a számlát EGY
+  // fizetés fizeti (Megvan, csak ezt a számlát), a számla INVOICE (nem díjbekérő), a partner neve egyezik, a számla az ablakban van,
+  // és a két fizetés összege pontosan a bruttó (ugyanaz a tűrés és deviza-szabály, mint `paymentsCoverDocument`), a maradék
+  // nélkül pedig nem. EGYÉRTELMŰEN: egy számlához pontosan egy ilyen terhelés, egy terheléshez pontosan egy ilyen számla;
+  // különben kézi döntés. A két fizetés EGY párosítás (`pairing`), tehát nem kettős fizetés; a tétel saját eltérése megmarad.
+  {
+    const debitsById = new Map(input.debits.map((d) => [d.id, d]));
+    const payersOf = new Map<
+      string,
+      { debit: MatchableDebit; outcome: MatchOutcome }[]
+    >();
+    for (const [debitId, outcome] of outcomes) {
+      const payer = debitsById.get(debitId);
+      if (
+        !payer ||
+        outcome.documents.length !== 1 ||
+        outcome.pairing !== undefined ||
+        (outcome.state !== "FOUND" && outcome.state !== "ORIGINAL_MISSING")
+      )
+        continue;
+      const id = outcome.documents[0]!.id;
+      payersOf.set(id, [
+        ...(payersOf.get(id) ?? []),
+        { debit: payer, outcome },
+      ]);
+    }
+    const asPayment = (d: MatchableDebit) => ({
+      amount: d.amount,
+      currency: d.currency,
+      original: d.original,
+    });
+    const completions = new Map<string, Map<string, CandidateDocument>>();
+    for (const debit of open) {
+      if (outcomes.has(debit.id) || !debit.counterpartyName) continue;
+      for (const document of input.documents) {
+        const payers = payersOf.get(document.id);
+        if (
+          payers?.length !== 1 ||
+          document.kind !== "INVOICE" ||
+          document.gross === null ||
+          zeroTotal(document) ||
+          !inWindow(debit.bookingDate, document.date) ||
+          !samePartner(document.supplierName, debit.counterpartyName, 0.5)
+        )
+          continue;
+        const before = [asPayment(payers[0]!.debit)];
+        if (
+          paymentsCoverDocument(document, before) ||
+          !paymentsCoverDocument(document, [...before, asPayment(debit)])
+        )
+          continue;
+        const forDebit = completions.get(debit.id) ?? new Map();
+        forDebit.set(document.id, document);
+        completions.set(debit.id, forDebit);
+      }
+    }
+    const takers = new Map<string, string[]>();
+    for (const [debitId, documents] of completions)
+      for (const documentId of documents.keys())
+        takers.set(documentId, [...(takers.get(documentId) ?? []), debitId]);
+    for (const [debitId, documents] of completions) {
+      if (documents.size !== 1) continue;
+      const [document] = [...documents.values()];
+      if (takers.get(document!.id)!.length !== 1) continue;
+      const debit = debitsById.get(debitId)!;
+      const first = payersOf.get(document!.id)![0]!;
+      found(
+        debit,
+        [document!],
+        `a ${shownNumber(document!)} számla hiányzó része: a korábbi ${first.debit.amount.toFixed(0)} ${first.debit.currency} fizetéssel együtt pontosan a bruttó`,
+        first.debit.id,
+      );
+      // a tétel saját eltérés-sora marad (mint a kézi párnál): a számla fizetettsége a részletek összegéből jön
+      const difference = invoiceDifference(debit, [document!]);
+      if (difference)
+        outcomes.set(debit.id, {
+          ...outcomes.get(debit.id)!,
+          amountDifference: difference,
+        });
+    }
+  }
   for (const debit of open) {
     if (outcomes.has(debit.id)) continue;
     const candidates = partnerDocs(debit, CANDIDATE_NAME_THRESHOLD).filter(
@@ -1972,4 +2094,98 @@ function markDoublePaid(
       reason: `${outcome.reason}; ugyanez a számla egy másik terheléshez is párosítva`,
     });
   }
+}
+
+/** A TÖBBLETTEL FIZETETT SZÁMLA SZABÁLYA (Balázs, 2026-12-16 12:02 UTC, kártya 74aae2d1): ennyi százalékig fizetett a nagyobb terhelés. */
+export const OVERPAYMENT_TOLERANCE_PERCENT = 2;
+/** Ahány számlán kell UGYANAZT a többletet fizetni egy szállítónak, hogy az állandó szállítói díj legyen (az Euroleasing 540 Ft-ja: három számla). */
+export const CONSTANT_FEE_MIN_INVOICES = 3;
+/**
+ * AZ ÁLLANDÓ DÍJ PLAFONJA (barracuda a #3544-en, acrobot döntése 2026-12-16): a díj legfeljebb ennyi forint (forintos számlán), ÉS legfeljebb a bruttó
+ * ennyi százaléka. Balázs 12:02-es igenje az állandó szállítói DÍJRA szólt: egy ismétlődő, elírt nagy többlet (háromszor ugyanaz a rossz összeg) nem díj, és
+ * nem látszhat fizetettnek. Devizás számlán csak a százalékos plafon áll.
+ */
+export const CONSTANT_FEE_MAX_HUF = 2000;
+export const CONSTANT_FEE_MAX_PERCENT = 10;
+
+/** A szállító azonossága a díj-egyezéshez: az adószám nyolc számjegye, ennek hiányában a név. */
+export function supplierFeeKey(
+  document: Pick<CandidateDocument, "supplierName" | "supplierTaxNumber">,
+): string {
+  const digits = (document.supplierTaxNumber ?? "").replace(/\D/g, "");
+  return digits.length >= 8
+    ? `tax:${digits.slice(0, 8)}`
+    : `name:${document.supplierName.trim().toLowerCase()}`;
+}
+
+/**
+ * AZ ÁLLANDÓ SZÁLLÍTÓI DÍJAK: szállítónként azok a pozitív többletek, amelyek legalább `CONSTANT_FEE_MIN_INVOICES` KÜLÖNBÖZŐ számlán
+ * pontosan ugyanannyi (azonos pénznemben). Csak az egy számlát fizető, tűrésen túli eltérések kerülnek ide.
+ */
+export function constantSupplierFees(
+  entries: readonly {
+    document: Pick<
+      CandidateDocument,
+      "id" | "supplierName" | "supplierTaxNumber"
+    >;
+    gap: { amount: Prisma.Decimal; currency: string };
+  }[],
+): Map<string, Set<string>> {
+  const invoicesBy = new Map<string, Set<string>>();
+  for (const { document, gap } of entries) {
+    if (!gap.amount.gt(0)) continue;
+    const key = `${supplierFeeKey(document)}|${gap.currency}|${gap.amount.toFixed(2)}`;
+    const ids = invoicesBy.get(key) ?? new Set<string>();
+    ids.add(document.id);
+    invoicesBy.set(key, ids);
+  }
+  const fees = new Map<string, Set<string>>();
+  for (const [key, ids] of invoicesBy) {
+    if (ids.size < CONSTANT_FEE_MIN_INVOICES) continue;
+    const [supplier, currency, amount] = key.split("|") as [
+      string,
+      string,
+      string,
+    ];
+    const set = fees.get(supplier) ?? new Set<string>();
+    set.add(`${currency}|${amount}`);
+    fees.set(supplier, set);
+  }
+  return fees;
+}
+
+/**
+ * A TERHELÉS NAGYOBB A SZÁMLÁNÁL, DE FIZETETTNEK SZÁMÍT (Balázs, 2026-12-16): a többlet legfeljebb `OVERPAYMENT_TOLERANCE_PERCENT` százaléka
+ * a számla bruttójának, VAGY a szállító állandó díja (`constantSupplierFees`), a plafonon belül (`CONSTANT_FEE_MAX_HUF`, `CONSTANT_FEE_MAX_PERCENT`). Csak a TÖBBLET: a kevesebb (részfizetés), a kétszer fizetett és a
+ * sztornózott vásárlás nem ide tartozik, azok maradnak nyitva. Az eltérés a számla saját pénznemében áll (`invoiceDifference`).
+ */
+export function acceptedOverpayment(
+  document: Pick<
+    CandidateDocument,
+    "gross" | "currency" | "supplierName" | "supplierTaxNumber"
+  >,
+  gap: { amount: Prisma.Decimal; currency: string },
+  fees: ReadonlyMap<string, ReadonlySet<string>>,
+): boolean {
+  if (document.gross === null || !gap.amount.gt(0)) return false;
+  if (gap.currency !== document.currency) return false;
+  if (
+    gap.amount.lte(
+      document.gross.abs().times(OVERPAYMENT_TOLERANCE_PERCENT).dividedBy(100),
+    )
+  )
+    return true;
+  // a plafon: a díj nem lehet egy ismétlődő, elírt nagy többlet
+  if (
+    gap.amount.gt(
+      document.gross.abs().times(CONSTANT_FEE_MAX_PERCENT).dividedBy(100),
+    ) ||
+    (gap.currency === "HUF" && gap.amount.gt(CONSTANT_FEE_MAX_HUF))
+  )
+    return false;
+  return (
+    fees
+      .get(supplierFeeKey(document))
+      ?.has(`${gap.currency}|${gap.amount.toFixed(2)}`) ?? false
+  );
 }

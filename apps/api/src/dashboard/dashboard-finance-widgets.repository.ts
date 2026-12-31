@@ -57,7 +57,7 @@ export class DashboardFinanceWidgetsRepository extends Repository {
       number,
     ];
     const lastDay = new Date(Date.UTC(y, m - 1, d + windowDays));
-    return this.database.externalBillingDocument.findMany({
+    const rows = await this.database.externalBillingDocument.findMany({
       where: {
         cancelled: false,
         kindCode: { in: [...OVERDUE_COUNTED_KIND_CODES] },
@@ -71,6 +71,8 @@ export class DashboardFinanceWidgetsRepository extends Repository {
       },
       select: {
         kindCode: true,
+        // a díjbekérő száma: az élő OS-előleggel bíró díjbekérő kimarad (lent)
+        documentNumber: true,
         dueDate: true,
         grossAmount: true,
         paidAmount: true,
@@ -82,6 +84,39 @@ export class DashboardFinanceWidgetsRepository extends Repository {
         cancelled: true,
       },
     });
+    /*
+      A DÍJBEKÉRŐ ÉS AZ ELŐLEGE NEM KÉTSZER (Balázs, 2026-12-16 16:05 UTC: „csak az ne legyen, hogy kétszer kifizetettnek vesszük”;
+      acrobot 75379): a nyitott díjbekérő (D) a #1379 döntése szerint lejárhat, de ha az OS-ben már ÉLŐ előleg áll belőle (kiállítva
+      vagy kiállítás alatt, sztornó nélkül, mint az L6-nál), a követelést az előleg viseli, és a díjbekérő kimarad. A kérdés csak a
+      jelöltek díjbekérő-számaira megy (barracuda, #3557: nem a valaha előleget kapott összes díjbekérőre, ami évek alatt ezres lista).
+    */
+    const proformaNumbers = rows.flatMap((row) =>
+      row.kindCode === "D" ? [row.documentNumber] : [],
+    );
+    if (proformaNumbers.length === 0) return rows;
+    const settled = new Set(
+      (
+        await this.database.invoice.findMany({
+          where: {
+            documentType: "PROFORMA",
+            invoiceNumber: { in: proformaNumbers },
+            invoicesFromProforma: {
+              some: {
+                documentType: "ADVANCE_INVOICE",
+                status: { in: ["ISSUING", "ISSUED"] },
+                correctionInvoices: {
+                  none: { documentType: "STORNO", status: "ISSUED" },
+                },
+              },
+            },
+          },
+          select: { invoiceNumber: true },
+        })
+      ).flatMap((row) => (row.invoiceNumber ? [row.invoiceNumber] : [])),
+    );
+    return rows.filter(
+      (row) => !(row.kindCode === "D" && settled.has(row.documentNumber)),
+    );
   }
 
   /** Bejövő számlák: the same filters the expected-arrivals list uses. */

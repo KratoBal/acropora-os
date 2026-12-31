@@ -1,8 +1,11 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { Prisma, Repository, prisma } from "@acropora/database";
 
-import { isUnasMasteredVariant } from "../../products/catalog-authority.js";
 import { sumOrderBookedOut } from "../../common/stock-ledger.util.js";
+import {
+  resolvePackageStock,
+  withPackageFacts,
+} from "../../common/package-stock.js";
 import { parseUnasPackageComponents } from "../../common/unas-package-product.util.js";
 import type { UnasOrderAuditRiskFlag } from "./unas-order-stock-audit.types.js";
 
@@ -179,6 +182,8 @@ export class UnasOrderStockAuditRepository extends Repository {
               product: {
                 select: {
                   catalogAuthority: true,
+                  stockTracked: true,
+                  type: true,
                   unasSnapshot: {
                     select: {
                       isPackageProduct: true,
@@ -194,13 +199,7 @@ export class UnasOrderStockAuditRepository extends Repository {
       lineVariants.map((variant) => [variant.id, variant]),
     );
     const componentVariantBySku = new Map(
-      componentVariants
-        .filter(
-          (variant) =>
-            isUnasMasteredVariant(variant) &&
-            !variant.product.unasSnapshot?.isPackageProduct,
-        )
-        .map((variant) => [variant.sku, variant]),
+      componentVariants.map((variant) => [variant.sku, variant]),
     );
     const targetOutByOrderId = new Map(
       orders.map((order) => [
@@ -365,19 +364,18 @@ export function computeCurrentTargetOut(
     if (!line.variantId) continue;
     const variant = variantById.get(line.variantId);
     if (variant?.product.unasSnapshot?.isPackageProduct) {
-      const components = parseUnasPackageComponents(
+      const bundle = resolvePackageStock(
         variant.product.unasSnapshot.packageComponents,
+        new Map(
+          [...componentVariantBySku].map(([sku, row]) => [
+            sku,
+            withPackageFacts(row),
+          ]),
+        ),
       );
-      const resolved = components.flatMap((component) => {
-        const componentVariant = componentVariantBySku.get(component.sku);
-        return componentVariant
-          ? [{ variantId: componentVariant.id, qty: component.qty }]
-          : [];
-      });
-      if (components.length > 0 && resolved.length === components.length) {
-        for (const component of resolved) {
-          add(component.variantId, line.quantity.times(component.qty));
-        }
+      if (bundle.kind === "resolved") {
+        for (const part of bundle.parts)
+          add(part.variant.id, line.quantity.times(part.quantityPerSale));
         continue;
       }
       // Preserve the old package target as a visible anomaly when package

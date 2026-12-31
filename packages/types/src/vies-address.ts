@@ -151,3 +151,47 @@ export function viesFill(
   }
   return { fill, conflicts };
 }
+
+/**
+ * THE NAV TAXPAYER ANSWER AS FORM FIELDS (the partner form, 2026-12-16): the same rule as `viesFill`, for a Hungarian tax number. The NAV already
+ * answers in separate fields (name, postal code, city, street and number), so nothing is split. An EMPTY field is filled, a field already holding
+ * the same value is left, a field holding ANOTHER value is a conflict and is never overwritten unasked. The country is not proposed: the NAV
+ * answers only for a Hungarian number, and the form's country is the one that decides which lookup is offered.
+ */
+export function navFill(
+  current: Partial<Record<ViesFillField, string>>,
+  answer: {
+    name?: string;
+    address?: { postalCode: string; city: string; line1: string } | null;
+  },
+): {
+  fill: Partial<Record<ViesFillField, string>>;
+  conflicts: Array<{ field: ViesFillField; current: string; vies: string }>;
+} {
+  const proposed: Partial<Record<ViesFillField, string>> = {};
+  if (answer.name?.trim()) proposed.name = clean(answer.name);
+  if (answer.address) {
+    for (const [field, value] of [
+      ["addressLine1", answer.address.line1],
+      ["postalCode", answer.address.postalCode],
+      ["city", answer.address.city],
+    ] as const)
+      if (value?.trim()) proposed[field] = clean(value);
+  }
+  const fill: Partial<Record<ViesFillField, string>> = {};
+  const conflicts: Array<{
+    field: ViesFillField;
+    current: string;
+    vies: string;
+  }> = [];
+  for (const [field, proposal] of Object.entries(proposed) as Array<
+    [ViesFillField, string]
+  >) {
+    if (!(field in current)) continue;
+    const now = clean(current[field] ?? "");
+    if (!now) fill[field] = proposal;
+    else if (now.toLocaleLowerCase("hu") !== proposal.toLocaleLowerCase("hu"))
+      conflicts.push({ field, current: now, vies: proposal });
+  }
+  return { fill, conflicts };
+}

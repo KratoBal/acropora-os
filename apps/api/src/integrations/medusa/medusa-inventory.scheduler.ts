@@ -13,6 +13,7 @@ import {
   projectTargetInventory,
   type InventoryCliDatabase,
 } from "./medusa-inventory.cli.js";
+import { gatedTimeoutMs } from "./webshop-stock-gate.js";
 import { MedusaInventoryProjectionService } from "./medusa-inventory-projection.service.js";
 import {
   inventoryDueProducts,
@@ -166,10 +167,16 @@ export class MedusaInventoryScheduler implements OnModuleInit, OnModuleDestroy {
       (async () =>
         new MedusaInventoryProjectionService(
           new MedusaProductLinkRepository(),
-          await medusaClientForProjection(storedCredentialProvider(), {
-            stdout: () => undefined,
-            stderr: (value) => this.naplo.warn(value.trim()),
-          }),
+          await medusaClientForProjection(
+            storedCredentialProvider(),
+            {
+              stdout: () => undefined,
+              stderr: (value) => this.naplo.warn(value.trim()),
+            },
+            process.env,
+            undefined,
+            gatedTimeoutMs(this.environment),
+          ),
           storefrontSalesChannelId(this.environment),
         ));
   }
@@ -244,6 +251,7 @@ export class MedusaInventoryScheduler implements OnModuleInit, OnModuleDestroy {
           { stdout: () => undefined, stderr: () => undefined },
         );
         failures = result.failures;
+        for (const warning of result.warnings) this.naplo.warn(warning);
         for (const action of result.actions) variants[action] += 1;
       } catch (error) {
         failures = [error instanceof Error ? error.message : String(error)];

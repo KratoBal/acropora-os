@@ -26,7 +26,12 @@ import {
   SetProductImageOrderDto,
 } from "./dto/product-image.dto.js";
 import { ProductListQueryDto } from "./dto/product-list-query.dto.js";
+import { SetProductStockTrackedDto } from "./dto/set-product-stock-tracked.dto.js";
+import { SetProductWebshopExcludedDto } from "./dto/set-product-webshop-excluded.dto.js";
+import { SetProductOrderLimitsDto } from "./dto/set-product-order-limits.dto.js";
+import { SetProductWebshopHiddenDto } from "./dto/set-product-webshop-hidden.dto.js";
 import { SetVariantPriceDto } from "./dto/set-variant-price.dto.js";
+import { SetVariantUnitDto } from "./dto/set-variant-unit.dto.js";
 import { SetVariantVatRateDto } from "./dto/set-variant-vat-rate.dto.js";
 import { SetVariantSaleDto } from "./dto/set-variant-sale.dto.js";
 import { UpdateProductDto } from "./dto/update-product.dto.js";
@@ -41,6 +46,13 @@ export class ProductController {
   @RequirePermissions(PERMISSIONS.PRODUCTS_VIEW)
   listProducts(@Query() query: ProductListQueryDto) {
     return this.products.listProducts(query);
+  }
+
+  /** A bolti termékek QR-lapja (Balázs 2026-12-12): `?ids=a,b,c`. Az `:id` út ELŐTT áll, különben az `pos-qr-sheet` azonosítónak olvasódna. */
+  @Get("pos-qr-sheet")
+  @RequirePermissions(PERMISSIONS.PRODUCTS_VIEW)
+  posQrSheet(@Query("ids") ids: string | undefined) {
+    return this.products.posQrSheet((ids ?? "").split(","));
   }
 
   @Get(":id")
@@ -86,6 +98,75 @@ export class ProductController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.products.setVariantPrice(id, variantId, input, user.id);
+  }
+
+  /** Az OS-ben felvett termék készletkezelése (kártya 94f8e5d0, acrobot 71040): ha a készlet vagy a mozgás miatt nem egyértelmű, 409 és az ok. */
+  @Put(":id/stock-tracked")
+  @RequirePermissions(PERMISSIONS.PRODUCTS_MANAGE)
+  setStockTracked(
+    @Param("id") id: string,
+    @Body() input: SetProductStockTrackedDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.products.setStockTracked(id, input.stockTracked, user.id);
+  }
+
+  /** Az OS-ben felvett termék webshopra felvétele vagy kizárása (kártya 94f8e5d0, S1, acrobot 71091): kizárni nem lehet a vásárolható vagy már kivetített terméket, 409 és az ok. */
+  @Put(":id/webshop-excluded")
+  @RequirePermissions(PERMISSIONS.PRODUCTS_MANAGE)
+  setWebshopExcluded(
+    @Param("id") id: string,
+    @Body() input: SetProductWebshopExcludedDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.products.setWebshopExcluded(id, input.excluded, user.id);
+  }
+
+  /**
+   * Az OS elrejti a terméket a webshopból, BÁRMELY gazdájú terméken, köztük a UNAS-gazdájún is (task os-webshop-kategoria-felulir, acrobot 74679): külön Acropora-tulajdonú mező, amit a UNAS-szinkron és
+   * a "Vásárolható" jelölés újraszámolása nem ír, a vetítés ezt nézi elsőként. A teljes szerkesztés UNAS-terméken 409, ez a szűk út csak ezt az egy jelölést írja.
+   */
+  @Put(":id/webshop-hidden")
+  @RequirePermissions(PERMISSIONS.PRODUCTS_MANAGE)
+  setWebshopHidden(
+    @Param("id") id: string,
+    @Body() input: SetProductWebshopHiddenDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.products.setWebshopHidden(id, input.hidden, user.id);
+  }
+
+  /**
+   * Az OS saját rendelési korlátja (minimum, lépésköz), BÁRMELY gazdájú terméken (acrobot 77810): a vetítés mezőnként ezt nézi előbb, a `null` a
+   * UNAS-tükröt hagyja. A UNAS-szinkron nem írja, ezért a T7 után is megmarad.
+   */
+  @Put(":id/order-limits")
+  @RequirePermissions(PERMISSIONS.PRODUCTS_MANAGE)
+  setOrderLimits(
+    @Param("id") id: string,
+    @Body() input: SetProductOrderLimitsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.products.setOrderLimits(
+      id,
+      {
+        minimumOrderQuantity: input.minimumOrderQuantity,
+        orderQuantityStep: input.orderQuantityStep,
+      },
+      user.id,
+    );
+  }
+
+  /** Az OS-ben felvett termék változatának mértékegysége (kártya 94f8e5d0): csak készlet nélkül. */
+  @Put(":id/variants/:variantId/unit")
+  @RequirePermissions(PERMISSIONS.PRODUCTS_MANAGE)
+  setVariantUnit(
+    @Param("id") id: string,
+    @Param("variantId") variantId: string,
+    @Body() input: SetVariantUnitDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.products.setVariantUnit(id, variantId, input.unit, user.id);
   }
 
   /** A változat ÁFA-kulcsa (kártya f95615b5); csak OS-gazdájú terméknél, a pénztár kulcsai közül, vagy törlés. */

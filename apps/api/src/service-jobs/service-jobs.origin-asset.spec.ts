@@ -90,7 +90,7 @@ describe("a jegy az eredet-eszközből veszi az elhelyezését", () => {
       contractId: null,
       /*
         A HELYSZINI BEJELENTES KULCSA, ITT `null`: ez a fixture nem kuld ilyet
-        (a webes felvitel sem kuld). A mezo MEGIS itt all, mert a teljes
+        (a kulcs elhagyhato). A mezo MEGIS itt all, mert a teljes
         objektum-egyezes a lenyeg -- a tarolo ezt az erteket irja a jegyre, es
         egy kihagyott mezo eppen azt a fajta csuszast engedne at, amit a
         `mobile-request-body.spec.ts` ma este megfogott.
@@ -111,7 +111,10 @@ describe("a jegy az eredet-eszközből veszi az elhelyezését", () => {
       placement: { customerId: "mirror-customer", departmentId: null },
     });
 
-    await service.create(torzs({ originAssetId: "asset-2" }), BELSOS.id);
+    await service.create(
+      torzs({ originAssetId: "asset-2", departmentId: "dep-1" }),
+      BELSOS.id,
+    );
 
     assert.equal(
       (created[0] as { customerId: string | null }).customerId,
@@ -119,32 +122,20 @@ describe("a jegy az eredet-eszközből veszi az elhelyezését", () => {
     );
   });
 
-  /**
-   * EZ AZ AZ ALLITAS, AMI A LEGTOBBET ERI A HELYSZINEN.
-   *
-   * A `departmentId: null` ITT SZANDEKOSAN SZINTETIKUS FIXTURA, NEM VALODI
-   * ADAT-ALLAPOT: az `Asset.departmentId` a #1043 (department_required)
-   * migracio ota KOTELEZO a semaban (ez a komment korabban meg
-   * "OPCIONALIS"-nak irta, az avult el). Ez a teszt tehat a `placementOfAsset`
-   * TIPUSANAK vedelmi hatarat meri (`departmentId: string | null` a
-   * visszateresi tipusban), nem egy elofordulo valos esetet -- a szolgaltatas
-   * a hianyzo helyszint akkor is helyesen kell kezelje, ha a mai adatbazis
-   * ezt mar soha nem adna vissza.
-   */
-  it("helyszín NÉLKÜLI eszközről is nyílik jegy, és az eszköz FELKERÜL", async () => {
+  /*
+    A `departmentId: null` itt szintetikus fixtúra (az eszköz helyszíne a sémában kötelező): a `placementOfAsset` típusának határát
+    méri. Helyszín nélkül a jegy nem nyílik meg (barracuda, #3679): kimondott elutasítás, nem a `NOT NULL` 500-asa.
+  */
+  it("helyszín NÉLKÜLI eszközről kimondott elutasítás jön, és nem ír", async () => {
     const { service, created } = serviceWith({
       placement: { customerId: "customer-1", departmentId: null },
     });
 
-    await service.create(torzs({ originAssetId: "asset-3" }), BELSOS.id);
-
-    const sor = created[0] as {
-      departmentId: string | null;
-      assetIds: string[];
-    };
-    assert.equal(sor.departmentId, null);
-    // A LENYEG A MASODIK SOR: a jegy NEM csendben felejti el az eszkozt.
-    assert.deepEqual(sor.assetIds, ["asset-3"]);
+    await assert.rejects(
+      () => service.create(torzs({ originAssetId: "asset-3" }), BELSOS.id),
+      /csak helyszínnel lehet nyitni/,
+    );
+    assert.equal(created.length, 0);
   });
 
   /**
@@ -260,7 +251,11 @@ describe("a jegy az eredet-eszközből veszi az elhelyezését", () => {
     });
 
     await service.create(
-      torzs({ originAssetId: "asset-6", customerId: "partner-A" }),
+      torzs({
+        originAssetId: "asset-6",
+        customerId: "partner-A",
+        departmentId: "dep-1",
+      }),
       BELSOS.id,
     );
 

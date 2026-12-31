@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ServiceUnavailableException } from "@nestjs/common";
 import { describe, it } from "node:test";
 
 import type {
@@ -15,6 +16,10 @@ import type {
   MedusaOrderBusinessStatus,
   MedusaOrderDetailRow,
 } from "../../integrations/medusa/medusa-admin.client.js";
+import type {
+  MedusaGiftCardClient,
+  MedusaGiftCardRow,
+} from "../../webshop-gift-cards/webshop-gift-cards.client.js";
 import { WebshopOrderInvoiceService } from "./webshop-order-invoice.service.js";
 import type {
   WebshopOrderInvoiceRow,
@@ -98,12 +103,17 @@ function setup(
     /** A rendelés (alapból a magánszemélyes ORDER). */
     orderOverride?: MedusaOrderDetailRow;
     buyer?: typeof SAME_BUYER;
+    /** The issue's partner carries company data (a tax number or a company name; barracuda 75994). */
+    companyData?: boolean;
+    /** The partner after the silent fill of its empty fields (75969); absent: the same `buyer`. */
+    buyerAfterFill?: typeof SAME_BUYER;
     /** A rendelés fizetési munkamenetének szolgáltatója (függő fizetés). */
     provider?: string;
     /** The summary's send address (card 7ba97e0d, S2); null: the partner has none. */
     buyerEmail?: string | null;
     /** The mail service throws (a closed gate, a provider error). */
     sendFails?: boolean;
+    sendError?: Error;
     /** The NAV check of the order's tax number (c977aed2, P2); alapból NONE. */
     taxCheck?: WebshopOrderTaxCheck;
     /** The prepaid order's recorded transfer (d31a66a3, S1); absent: none recorded. */
@@ -125,15 +135,29 @@ function setup(
     draftLines?: { vatRatePercent: string; unitNet: string }[];
     /** Medusa's own order state (barracuda N3a). */
     orderStatus?: string;
+    /** The gift card sale's advance invoice on the order's invoice id (S5); absent: none. */
+    giftCardSale?: WebshopOrderInvoiceRow;
+    /** The shop's gift cards by id (S5 redemption); absent: none. */
+    giftCards?: Record<string, MedusaGiftCardRow>;
+    /** The order the `giftCardSale` belongs to (S5 redemption); absent: any order asked. */
+    giftCardSaleOrder?: string;
+    /** The sale document's gross (S5), alapból 5000.00, and whether it was cancelled. */
+    saleGross?: string;
+    saleCancelled?: boolean;
+    /** The order's storno'd invoice (card 24a40d20); absent: none. */
+    cancelled?: { id: string; number: string | null; feedOnly: boolean };
+    /** Its stock and reservation are not yet restored. */
+    restorePending?: boolean;
   } = {},
 ) {
   const calls: string[] = [];
+  let filled = false;
   const orders = {
     source: async () => {
       calls.push("source");
       const order = over.provider
         ? {
-            ...ORDER,
+            ...(over.orderOverride ?? ORDER),
             payment_collections: [
               {
                 payments: [],
@@ -175,6 +199,28 @@ function setup(
         : type === "FINAL_INVOICE"
           ? new Map(over.finalInvoice ? [[ids[0]!, over.finalInvoice]] : [])
           : new Map(over.invoice ? [[ids[0]!, over.invoice]] : []),
+    unitsBySku: async (skus: string[]) => {
+      // only what the goods of the order ask for
+      const known = new Map([["RSP-20", "kg"]]);
+      return new Map(
+        skus.flatMap((sku) =>
+          known.has(sku) ? [[sku, known.get(sku)!] as const] : [],
+        ),
+      );
+    },
+    cancelledInvoices: async (ids: string[]) =>
+      new Map(over.cancelled ? [[ids[0]!, over.cancelled]] : []),
+    pendingInvoiceStock: async () =>
+      over.restorePending ? [{ id: "inv-1", missing: "restore" }] : [],
+    nextInvoiceDraftId: async (orderId: string) => `webshop-${orderId}-2`,
+    // keyed by the sale's order when the test names it (S5 redemption: the redeeming order has no sale of its own)
+    giftCardSaleInvoices: async (ids: string[]) =>
+      new Map(
+        over.giftCardSale &&
+          (!over.giftCardSaleOrder || ids[0] === over.giftCardSaleOrder)
+          ? [[ids[0]!, over.giftCardSale]]
+          : [],
+      ),
     balanceReceipts: async (ids: string[]) =>
       new Map(
         over.balance
@@ -212,7 +258,46 @@ function setup(
       calls.push(`link ${customerId} ${key}`);
       return customerId;
     },
-    customerBuyer: async () => over.buyer ?? SAME_BUYER,
+    customerBuyer: async () =>
+      filled && over.buyerAfterFill
+        ? over.buyerAfterFill
+        : (over.buyer ?? SAME_BUYER),
+    fillCustomerBuyer: async (
+      customerId: string,
+      fill: {
+        address?: { postalCode: string; city: string; line1: string };
+        taxNumber?: string;
+      },
+    ) => {
+      filled = true;
+      calls.push(
+        `fill ${customerId}${fill.address ? ` cim ${fill.address.postalCode} ${fill.address.city} ${fill.address.line1}` : ""}${fill.taxNumber ? ` adoszam ${fill.taxNumber}` : ""}`,
+      );
+    },
+    customerHasCompanyData: async () => over.companyData ?? false,
+    moveCustomerKey: async (
+      key: string,
+      from: string,
+      to: string,
+      _meta: unknown,
+      tx?: unknown,
+    ) => {
+      calls.push(`move key ${key} ${from} -> ${to}${tx ? " in tx" : ""}`);
+    },
+    syncCustomerBuyer: async (
+      customerId: string,
+      wanted: {
+        type: string;
+        displayName: string;
+        companyName?: string;
+        taxNumber?: string;
+        address: { postalCode: string; line1: string };
+      },
+    ) => {
+      calls.push(
+        `sync ${customerId} ${wanted.type} ${wanted.companyName ?? wanted.displayName} ${wanted.taxNumber ?? "-"} ${wanted.address.postalCode} ${wanted.address.line1}`,
+      );
+    },
     transferReceipts: async (ids: string[]) => {
       calls.push("transferReceipts");
       return new Map(
@@ -257,9 +342,15 @@ function setup(
     },
   } as unknown as WebshopOrdersRepository;
   const customers = {
-    create: async (input: { displayName: string }) => {
+    create: async (
+      input: { displayName: string },
+      _actorId: string,
+      within?: (tx: unknown, customerId: string) => Promise<void>,
+    ) => {
       await new Promise((resolve) => setTimeout(resolve, 5));
       calls.push(`create customer ${input.displayName}`);
+      // the in-transaction step runs inside the create (barracuda 76076)
+      if (within) await within("tx", "cust_new");
       return { id: "cust_new" };
     },
   } as unknown as CustomersRepository;
@@ -285,7 +376,15 @@ function setup(
         grossAmount: over.gross ?? "18900.00",
       },
     }) as BillingDocumentDetail;
-  const drafts: { fulfillmentDate: string; dueDate: string }[] = [];
+  const createdLines: string[] = [];
+  const createdUnits: (string | undefined)[] = [];
+  /** The created drafts' payment methods (the pay-at-store pick, 2026-12-17). */
+  const methods: string[] = [];
+  const drafts: {
+    fulfillmentDate: string;
+    dueDate: string;
+    documentType?: string;
+  }[] = [];
   const documents = {
     advanceFromProforma: async (proformaId: string) => {
       calls.push(`advance from ${proformaId}`);
@@ -295,30 +394,51 @@ function setup(
       id: string;
       customerId: string;
       sourceId: string;
+      paymentMethod?: string;
       fulfillmentDate: string;
       dueDate: string;
+      documentType: string;
+      lines?: { description: string }[];
     }) => {
       calls.push(
         `create draft ${input.id} for ${input.customerId} from ${input.sourceId}`,
       );
+      createdLines.push(...(input.lines ?? []).map((row) => row.description));
+      createdUnits.push(
+        ...(input.lines ?? []).map((row) => (row as { unit?: string }).unit),
+      );
+      methods.push(input.paymentMethod ?? "");
       drafts.push({
         fulfillmentDate: input.fulfillmentDate,
         dueDate: input.dueDate,
+        // only a gift card sale's type is recorded (S5): every other draft is an invoice, and the old expectations stay as they were
+        ...(input.documentType === "INVOICE"
+          ? {}
+          : { documentType: input.documentType }),
       });
       return doc(input.id);
     },
     // the advance invoice (S4) has its own gross; every other document the draft's
     detail: async (id: string) =>
-      id.startsWith("adv-")
+      id === over.giftCardSale?.id && over.giftCardSaleOrder
         ? {
             ...doc(id),
-            customer: { id: "cust_adv" },
             totals: {
               ...doc(id).totals,
-              grossAmount: over.advanceGross ?? "4800.00",
+              grossAmount: over.saleGross ?? "5000.00",
             },
+            cancellation: over.saleCancelled ? { number: "S-1" } : null,
           }
-        : doc(id),
+        : id.startsWith("adv-")
+          ? {
+              ...doc(id),
+              customer: { id: "cust_adv" },
+              totals: {
+                ...doc(id).totals,
+                grossAmount: over.advanceGross ?? "4800.00",
+              },
+            }
+          : doc(id),
     finalFromAdvance: async (
       advanceId: string,
       _user: unknown,
@@ -363,6 +483,7 @@ function setup(
   const email = {
     send: async (id: string, input: unknown) => {
       calls.push(`send ${id}`);
+      if (over.sendError) throw over.sendError;
       if (over.sendFails)
         throw new Error("A levelezés ezen a szerveren ki van kapcsolva.");
       sent.push(input);
@@ -380,6 +501,9 @@ function setup(
     confirmations,
     sent,
     drafts,
+    createdLines,
+    createdUnits,
+    methods,
     service: new WebshopOrderInvoiceService(
       orders,
       repository,
@@ -400,6 +524,17 @@ function setup(
           );
         },
       } as never,
+      // the shop's gift cards behind a redemption (S5), by id; an unknown id fails as the shop's 404 would
+      // only `get` is asked for a redemption; the rest of the client is the gift card page's
+      async () =>
+        ({
+          get: async (id: string) => {
+            calls.push(`card ${id}`);
+            const card = over.giftCards?.[id];
+            if (!card) throw new Error(`no gift card ${id}`);
+            return { ...card, transactions: [] };
+          },
+        }) as unknown as MedusaGiftCardClient,
     ),
   };
 }
@@ -450,6 +585,15 @@ describe("WebshopOrderInvoiceService: the tax number check", () => {
 });
 
 describe("WebshopOrderInvoiceService", () => {
+  it("a canceled order gets no invoice: no partner, no draft", async () => {
+    const { calls, service } = setup({ orderStatus: "canceled" });
+    await assert.rejects(service.issue("order_38", USER, NOW), {
+      status: 409,
+      message: /le van mondva a webshopban/,
+    });
+    assert.deepEqual(calls, ["source"]);
+  });
+
   it("a guest gets a partner and a link, then one draft and one issue", async () => {
     const { calls, service } = setup();
     await service.issue("order_38", USER, NOW);
@@ -463,6 +607,12 @@ describe("WebshopOrderInvoiceService", () => {
       "issue webshop-order_38 2026-10-05T12:00:01.000Z",
       "detail order_38",
     ]);
+  });
+
+  it("the draft's goods lines say their OS unit, with the stock switch off", async () => {
+    const { service, createdUnits } = setup();
+    await service.issue("order_38", USER, NOW);
+    assert.deepEqual(createdUnits, ["kg"]);
   });
 
   it("with issuing off or contradictory, nothing is created", async () => {
@@ -493,6 +643,48 @@ describe("WebshopOrderInvoiceService", () => {
     }
   });
 
+  const CANCELLED = {
+    id: "webshop-order_38",
+    number: "E-1",
+    feedOnly: false,
+  };
+
+  it("a storno'd invoice is followed by a new one, on the next id", async () => {
+    const { calls, service } = setup({
+      cancelled: CANCELLED,
+      linked: "cust_7",
+    });
+    await service.issue("order_38", USER, NOW);
+    assert.deepEqual(
+      calls.filter((call) => /^(create draft|issue)/.test(call)),
+      [
+        "create draft webshop-order_38-2 for cust_7 from order_38",
+        "issue webshop-order_38-2 2026-10-05T12:00:01.000Z",
+      ],
+    );
+  });
+
+  it("no new invoice while the storno'd one's stock is not restored, only with the switch on", async () => {
+    const owed = () =>
+      setup({ cancelled: CANCELLED, restorePending: true, linked: "cust_7" });
+    process.env["WEBSHOP_STOCK_SETTLE"] = "on";
+    process.env["WEBSHOP_STOCK_SETTLE_SINCE"] = "2026-01-01T00:00:00Z";
+    try {
+      const { calls, service } = owed();
+      await assert.rejects(service.issue("order_38", USER, NOW), {
+        status: 409,
+        message: /nincs visszaállítva/,
+      });
+      assert.deepEqual(calls, []);
+    } finally {
+      delete process.env["WEBSHOP_STOCK_SETTLE"];
+      delete process.env["WEBSHOP_STOCK_SETTLE_SINCE"];
+    }
+    const off = owed();
+    await off.service.issue("order_38", USER, NOW);
+    assert.ok(off.calls.some((call) => call.startsWith("create draft")));
+  });
+
   it("an earlier draft is refreshed from the order and issued, not doubled", async () => {
     const { calls, service } = setup({
       invoice: { id: "webshop-order_38", status: "DRAFT", number: null },
@@ -520,6 +712,25 @@ describe("WebshopOrderInvoiceService", () => {
       message: /beérkezése után állítható ki/,
     });
     assert.deepEqual(calls, ["source", "transferReceipts"]);
+  });
+
+  // MI PIROSÍT: a teljesen fedezett (0 Ft) előre utalásos rendelés számlája utalásra vár (kártya 50df4bfe)
+  it("a prepaid order with nothing left to pay does not wait for a transfer", async () => {
+    const { calls, service } = setup({
+      provider: TRANSFER,
+      orderOverride: {
+        ...ORDER,
+        total: 0,
+        discount_total: 26390,
+        items: ORDER.items.map((item) => ({ ...item, total: 0 })),
+        shipping_methods: [],
+      },
+    });
+    await service.issue("order_38", USER, NOW);
+    assert.ok(
+      calls.some((call) => call.startsWith("issue webshop-order_38")),
+      calls.join(),
+    );
   });
 
   it("an advance transfer is not invoiced as the whole order", async () => {
@@ -588,6 +799,24 @@ describe("WebshopOrderInvoiceService", () => {
       status: 409,
       message: /teljes összeg érkezett/,
     });
+  });
+
+  // kártya cc4a8ccb. MI PIROSÍT: lemondott rendelésre előlegszámla készül (a gomb eltűnt, a szerver nem nézte)
+  it("no advance invoice for a canceled order", async () => {
+    const { calls, service } = setup({
+      provider: TRANSFER,
+      orderStatus: "canceled",
+      receipt: {
+        amount: "18900.0000",
+        advance: true,
+        receivedOn: "2026-10-03",
+      },
+    });
+    await assert.rejects(service.issueAdvance("order_38", USER, NOW), {
+      status: 409,
+      message: /le van mondva a webshopban: előlegszámla nem állítható ki/,
+    });
+    assert.ok(!calls.some((c) => c.startsWith("issue")), calls.join(" | "));
   });
 
   it("the advance is invoiced from its proforma, on its day, also before the order is confirmed", async () => {
@@ -712,6 +941,166 @@ describe("WebshopOrderInvoiceService", () => {
       company: "Fővárosi Állat- és Növénykert",
       metadata: { tax_id: taxId },
     },
+  });
+
+  /*
+    AZ ÜRES PARTNER-MEZŐ HIÁNYZÓ ADAT, NEM ELTÉRÉS (Balázs 2026-12-17, acrobot 75969-75971; a teszt #210-es rendelése: a kulcs egy cím
+    nélküli "Acropora Kft." partnerhez kötötte). MI PIROSÍT: az üres cím vagy adószám eltérésként tiltja a kiállítást; a kitöltés egy
+    meglévő, más értéket felülír; egy céges rendelés a kulcs szerinti MAGÁN-partnerre megy, ha annak más (vagy nincs) adószáma; a
+    "Partner frissítése" nem a rendelés adatait írja a kiállítás partnerére.
+  */
+  it("a partner without an address and tax number: both filled from the order, the invoice goes on", async () => {
+    const { calls, service } = setup({
+      orderOverride: COMPANY_ORDER("15509246-2-41"),
+      linked: "cust_acropora",
+      byTax: [
+        {
+          id: "cust_acropora",
+          displayName: "Fővárosi Állat- és Növénykert",
+          linked: true,
+        },
+      ],
+      buyer: {
+        name: "Fővárosi Állat- és Növénykert",
+        taxNumber: null,
+        postalCode: null,
+        city: null,
+        line: null,
+      } as never,
+      buyerAfterFill: {
+        ...SAME_BUYER,
+        name: "Fővárosi Állat- és Növénykert",
+        taxNumber: "15509246-2-41",
+      },
+    });
+    await service.issue("order_38", USER, NOW);
+    assert.ok(
+      calls.includes(
+        "fill cust_acropora cim 1117 Budapest Fehérvári út 24. adoszam 15509246-2-41",
+      ),
+      calls.join(" | "),
+    );
+    assert.ok(
+      calls.some(
+        (c) => c.startsWith("create draft") && c.includes("for cust_acropora"),
+      ),
+    );
+  });
+
+  it("a partner with an OTHER address: nothing overwritten, the mismatch stays (409)", async () => {
+    const { calls, service } = setup({
+      buyer: {
+        ...SAME_BUYER,
+        postalCode: "1106",
+        city: "Budapest",
+        line: "Pesti Gábor utca 35",
+      },
+    });
+    await assert.rejects(service.invoiceSummary("order_38", USER, NOW), {
+      status: 409,
+      message: /Az OS-partner adatai eltérnek a rendelés számlázási adataitól/,
+    });
+    assert.equal(
+      calls.some((c) => c.startsWith("fill")),
+      false,
+    );
+  });
+
+  it("a company order whose key holds a partner with another tax number: the tax number decides, the key is not relinked", async () => {
+    const { calls, service } = setup({
+      orderOverride: COMPANY_ORDER("15509246-2-41"),
+      linked: "cust_privat",
+      byTax: [
+        {
+          id: "cust_fank",
+          displayName: "Fővárosi Állat- és Növénykert",
+          linked: false,
+        },
+      ],
+      buyer: {
+        ...SAME_BUYER,
+        name: "Fővárosi Állat- és Növénykert",
+        taxNumber: "15509246-2-41",
+      },
+    });
+    await service.issue("order_38", USER, NOW);
+    assert.ok(
+      calls.some(
+        (c) => c.startsWith("create draft") && c.includes("for cust_fank"),
+      ),
+      calls.join(" | "),
+    );
+    assert.equal(
+      calls.some((c) => c.startsWith("link ")),
+      false,
+    );
+  });
+
+  it("Partner frissítése a rendelés adataival: the issue's partner takes the order's name, tax number and billing address", async () => {
+    const { calls, service } = setup({
+      orderOverride: COMPANY_ORDER("15509246-2-41"),
+      linked: "cust_fank",
+      byTax: [{ id: "cust_fank", displayName: "Régi név", linked: true }],
+    });
+    assert.deepEqual(await service.syncBuyer("order_38", USER), {
+      customerId: "cust_fank",
+    });
+    assert.ok(
+      calls.includes(
+        "sync cust_fank COMPANY Fővárosi Állat- és Növénykert 15509246-2-41 1117 Fehérvári út 24.",
+      ),
+      calls.join(" | "),
+    );
+  });
+
+  /*
+    MAGÁNSZEMÉLY RENDELÉSE CÉGADATOS PARTNEREN (barracuda 75994). MI PIROSÍT: ha a gomb a céges partnert írja át (a cég adószáma
+    elveszne, és a cégnév miatt a név-eltérés meg is maradna); ha az új partner nem jön létre, vagy a rendelés kulcsa nem kerül rá.
+  */
+  it("Partner frissítése on a person's order whose partner is a company: a person partner of its own, the key moves, the company stays", async () => {
+    const { calls, service } = setup({
+      byEmail: [
+        { id: "cust_ceg", displayName: "Valódi Cég Kft.", linked: true },
+      ],
+      companyData: true,
+    });
+    assert.deepEqual(await service.syncBuyer("order_38", USER), {
+      customerId: "cust_new",
+    });
+    assert.ok(
+      calls.some((c) => c.startsWith("create customer ")),
+      calls.join(" | "),
+    );
+    assert.ok(
+      // inside the new partner's transaction (barracuda 76076): a failed move leaves no key-less partner
+      calls.includes(
+        "move key guest:emese@example.hu cust_ceg -> cust_new in tx",
+      ),
+      calls.join(" | "),
+    );
+    assert.equal(
+      calls.some((c) => c.startsWith("sync ")),
+      false,
+    );
+  });
+
+  it("Partner frissítése on a person's order whose partner is a person: the partner itself is updated, no new one", async () => {
+    const { calls, service } = setup({
+      byEmail: [{ id: "cust_emese", displayName: "Régi Emese", linked: true }],
+    });
+    assert.deepEqual(await service.syncBuyer("order_38", USER), {
+      customerId: "cust_emese",
+    });
+    assert.ok(
+      calls.some((c) => c.startsWith("sync cust_emese PERSON ")),
+      calls.join(" | "),
+    );
+    assert.equal(
+      calls.some(
+        (c) => c.startsWith("create customer ") || c.startsWith("move key "),
+      ),
+      false,
+    );
   });
 
   it("an Állatkert-shaped order: a different e-mail, the SAME tax number: the existing customer row, no new one", async () => {
@@ -951,10 +1340,19 @@ describe("WebshopOrderInvoiceService", () => {
     assert.ok(calls.includes("link cust_emese guest:emese@example.hu"));
   });
 
-  it("an already linked order key still wins over everything: no tax lookup, no e-mail lookup", async () => {
+  // narrowed on 2026-12-17 (75970, 1b): the linked key wins when its partner has the order's tax number; no e-mail lookup, no new
+  // partner, no relink. Before, it won over everything, also with another (or no) tax number.
+  it("an already linked order key wins when its partner carries the order's tax number: no e-mail lookup, no new partner", async () => {
     const { calls, service } = setup({
       orderOverride: COMPANY_ORDER("15509246-2-41"),
       linked: "cust_7",
+      byTax: [
+        {
+          id: "cust_7",
+          displayName: "Fővárosi Állat- és Növénykert",
+          linked: true,
+        },
+      ],
       buyer: {
         ...SAME_BUYER,
         name: "Fővárosi Állat- és Növénykert",
@@ -962,9 +1360,17 @@ describe("WebshopOrderInvoiceService", () => {
       },
     });
     await service.issue("order_38", USER, NOW);
+    assert.equal(calls.includes("customersByEmail"), false);
     assert.equal(
-      calls.some((c) => c.startsWith("customersBy")),
+      calls.some(
+        (c) => c.startsWith("link ") || c.startsWith("create customer"),
+      ),
       false,
+    );
+    assert.ok(
+      calls.some(
+        (c) => c.startsWith("create draft") && c.includes("for cust_7"),
+      ),
     );
   });
 
@@ -1005,6 +1411,49 @@ describe("WebshopOrderInvoiceService, the confirmation window (card 7ba97e0d)", 
     dueDate: "2026-10-13",
     fingerprint: "f".repeat(64),
   };
+
+  /*
+    A PAY-AT-STORE ORDER'S PAYMENT METHOD (Balázs, 2026-12-17 08:12:52 UTC): Készpénz by default, Bankkártya when picked in the
+    window; the summary offers the two, and the issue makes its draft with the same pick. WHAT TURNS RED: the pick lost on the way
+    to the draft (summary or issue); the choices not offered; a pick accepted on an order that offers none (it would change a
+    card or a cash-on-delivery invoice), or a pick that is not offered.
+  */
+  it("a pay-at-store order: the summary offers Készpénz and Bankkártya, the pick reaches the draft in summary and issue", async () => {
+    const plain = setup({ provider: "pp_system_default" });
+    const summary = await plain.service.invoiceSummary("order_38", USER, NOW);
+    assert.deepEqual(summary.paymentMethodChoices, ["Készpénz", "Bankkártya"]);
+    assert.deepEqual(plain.methods, ["Készpénz"]);
+    const picked = setup({ provider: "pp_system_default" });
+    await picked.service.invoiceSummary("order_38", USER, NOW, "Bankkártya");
+    await picked.service.issue("order_38", USER, NOW, {
+      ...CONFIRMED,
+      send: false,
+      paymentMethod: "Bankkártya",
+    });
+    assert.deepEqual(picked.methods, ["Bankkártya", "Bankkártya"]);
+  });
+
+  it("a pick on an order that offers none, or one not offered: 400, before any partner or draft", async () => {
+    for (const [provider, pick] of [
+      ["pp_stripe_stripe", "Készpénz"],
+      [undefined, "Bankkártya"],
+      ["pp_system_default", "Átutalás"],
+    ] as const) {
+      const { calls, service } = setup(provider ? { provider } : {});
+      await assert.rejects(
+        service.invoiceSummary("order_38", USER, NOW, pick),
+        { status: 400 },
+        `${provider} ${pick}`,
+      );
+      assert.deepEqual(calls, ["source"], `${provider} ${pick}`);
+    }
+    const card = setup({ provider: "pp_stripe_stripe" });
+    assert.equal(
+      (await card.service.invoiceSummary("order_38", USER, NOW))
+        .paymentMethodChoices,
+      null,
+    );
+  });
 
   it("the summary is the issue's own draft, saved, and the shared summary of it, with the draft's id", async () => {
     const { calls, service } = setup();
@@ -1092,6 +1541,25 @@ describe("WebshopOrderInvoiceService, the confirmation window (card 7ba97e0d)", 
     assert.ok(
       calls.includes("issue webshop-order_38 2026-10-05T12:00:01.000Z"),
     );
+  });
+
+  it("an unanswered send after the issue is marked so beside the order", async () => {
+    const { service } = setup({
+      sendError: new ServiceUnavailableException({
+        code: "MAIL_OUTCOME_UNKNOWN",
+        message: "Nem jött válasz.",
+      }),
+    });
+    const result = await service.issue("order_38", USER, NOW, {
+      ...CONFIRMED,
+      send: true,
+    });
+    assert.deepEqual(result.mail, {
+      to: "emese@example.hu",
+      sent: false,
+      error: "Nem jött válasz.",
+      unanswered: true,
+    });
   });
 
   it("a sent invoice says so beside the order; unasked, the mail outcome is null", async () => {
@@ -1221,5 +1689,304 @@ describe("the final invoice on the balance (S4)", () => {
     await service.issueFinal("order_38", USER, NOW);
     assert.ok(!calls.some((call) => call.startsWith("issue ")));
     assert.ok(!calls.some((call) => call.startsWith("final from")));
+  });
+});
+
+/*
+  THE STOCK OF THE INVOICE (card 24a40d20). WHAT TURNS IT RED: with the switch off a line names a product (the invoice
+  would take stock while the shop's reservation stays: twice); with it on the line names none, an existing final draft
+  keeps its old lines, or the window says nothing about goods the invoice will not take.
+*/
+describe("WebshopOrderInvoiceService: the invoice's stock (WEBSHOP_STOCK_SETTLE)", () => {
+  const rigged = (over: Parameters<typeof setup>[0] = {}) => {
+    const rig = setup(over);
+    const inner = rig.service as unknown as {
+      repository: WebshopOrdersRepository;
+      documents: BillingDocumentsService;
+    };
+    const skus: string[][] = [];
+    Object.assign(inner.repository, {
+      webshopStockProducts: async (wanted: string[]) => {
+        skus.push(wanted);
+        return new Map([["RSP-20", { productId: "p1", variantId: "v1" }]]);
+      },
+      webshopStockWarnings: async () => ["warned"],
+    });
+    const written: { productId: string | null; variantId?: string | null }[] =
+      [];
+    for (const name of ["create", "update"] as const) {
+      const original = inner.documents[name] as (
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      Object.assign(inner.documents, {
+        [name]: async (...args: unknown[]) => {
+          const input = args[name === "create" ? 0 : 1] as {
+            lines?: { productId: string | null; variantId?: string | null }[];
+          };
+          written.push(...(input.lines ?? []));
+          return original.apply(inner.documents, args);
+        },
+      });
+    }
+    return { ...rig, skus, written };
+  };
+  const on = async (work: () => Promise<void>) => {
+    process.env["WEBSHOP_STOCK_SETTLE"] = "on";
+    try {
+      await work();
+    } finally {
+      delete process.env["WEBSHOP_STOCK_SETTLE"];
+    }
+  };
+  const ready = {
+    receipt: { amount: "4800.0000", advance: true },
+    balance: { amount: "14100.0000", receivedOn: "2026-10-09" },
+    advanceInvoice: { id: "adv-1", status: "ISSUED", number: "E-1" },
+    provider: "pp_acropora_transfer",
+    finalInvoice: { id: "final-adv-1", status: "DRAFT", number: null },
+  } as const;
+
+  it("off: no line names a product, no SKU is looked up, the window says nothing", async () => {
+    const { service, written, skus } = rigged();
+    const summary = await service.invoiceSummary("order_38", USER, NOW);
+    assert.ok(written.length > 0);
+    assert.ok(written.every((line) => line.productId === null));
+    assert.deepEqual(skus, []);
+    assert.equal(summary.stockWarnings, undefined);
+  });
+
+  it("on: the goods line names its product and variant, and the window warns", async () => {
+    await on(async () => {
+      const { service, written, skus } = rigged();
+      const summary = await service.invoiceSummary("order_38", USER, NOW);
+      assert.deepEqual(skus, [["RSP-20"]]);
+      assert.deepEqual(
+        written.map((line) => [line.productId, line.variantId ?? null])[0],
+        ["p1", "v1"],
+      );
+      assert.deepEqual(summary.stockWarnings, ["warned"]);
+    });
+  });
+
+  it("on: after a storno made only on the Számlázz.hu site the window says the stock is taken again", async () => {
+    await on(async () => {
+      const { service } = rigged({
+        cancelled: { id: "old", number: "E-7", feedOnly: true },
+      } as never);
+      const summary = await service.invoiceSummary("order_38", USER, NOW);
+      assert.match(summary.stockWarnings?.[0] ?? "", /E-7 .*újra levonja/);
+    });
+  });
+
+  it("on: an existing final draft is rewritten with the products; off: it is left as it is", async () => {
+    const off = rigged({ ...ready } as never);
+    await off.service.finalSummary("order_38", USER, NOW);
+    assert.ok(!off.calls.some((call) => call.startsWith("update draft")));
+    await on(async () => {
+      const { service, calls, written } = rigged({ ...ready } as never);
+      await service.finalSummary("order_38", USER, NOW);
+      assert.ok(
+        calls.some((call) => call.startsWith("update draft final-adv-1")),
+        calls.join(" | "),
+      );
+      assert.equal(written[0]?.productId, "p1");
+    });
+  });
+});
+
+/*
+  A KÁRTYA ELADÁSÁNAK BIZONYLATA (kártya fc2b3d19, S5; az A változat, acrobot 72148). MI PIROSÍT: a kártya-rendelésre rendes számla
+  vázlata készül; egy kiállított eladási előlegszámla mellé új vázlat jön (a számla-lekérdezés nem látja); egy utalásos kártya-rendelés
+  partnert vagy vázlatot hoz létre.
+*/
+describe("WebshopOrderInvoiceService: a gift card sale (S5)", () => {
+  const CARD_ORDER = {
+    ...ORDER,
+    id: "order_175",
+    display_id: 175,
+    total: 5000,
+    subtotal: 5000,
+    items: [
+      {
+        id: "gc1",
+        title: "Ajándékkártya",
+        product_title: "Ajándékkártya",
+        variant_title: null,
+        variant_sku: null,
+        quantity: 1,
+        unit_price: 5000,
+        is_tax_inclusive: true,
+        total: 5000,
+        metadata: { acropora_line_item_kind: "gift_card" },
+        tax_lines: [{ rate: 27 }],
+      },
+    ],
+    // the card's money is taken at its purchase (barracuda on #3489): the document is fulfilled that day
+    payment_collections: [
+      {
+        status: "captured",
+        amount: 5000,
+        authorized_amount: 5000,
+        captured_amount: 5000,
+        refunded_amount: 0,
+        payments: [
+          {
+            id: "pay_s",
+            provider_id: "pp_stripe_stripe",
+            data: null,
+            captured_at: "2026-10-03T08:00:00.000Z",
+          },
+        ],
+      },
+    ],
+  } as MedusaOrderDetailRow;
+
+  it("a cancelled sale document is not followed by a second one", async () => {
+    const { calls, service } = setup({
+      orderOverride: CARD_ORDER as never,
+      linked: "cust_7",
+      cancelled: { id: "webshop-order_175", number: "E-9", feedOnly: false },
+    });
+    await assert.rejects(service.issue("order_175", USER, NOW), {
+      status: 409,
+      message: /kézzel kell rendezni/,
+    });
+    assert.ok(!calls.some((call) => call.startsWith("create")));
+  });
+
+  it("a card order gets one advance invoice draft on the order's invoice id, and it is issued", async () => {
+    const { calls, drafts, service } = setup({ orderOverride: CARD_ORDER });
+    await service.issue("order_175", USER, NOW);
+    assert.deepEqual(drafts, [
+      {
+        fulfillmentDate: "2026-10-03",
+        dueDate: "2026-10-03",
+        documentType: "ADVANCE_INVOICE",
+      },
+    ]);
+    assert.deepEqual(calls.slice(-3), [
+      "create draft webshop-order_175 for cust_new from order_175",
+      "issue webshop-order_175 2026-10-05T12:00:01.000Z",
+      "detail order_175",
+    ]);
+  });
+
+  it("an issued sale advance invoice is the order's invoice: returned, not issued again", async () => {
+    const { calls, service } = setup({
+      orderOverride: CARD_ORDER,
+      giftCardSale: {
+        id: "webshop-order_175",
+        status: "ISSUED",
+        number: "E-ELO-1",
+      },
+    });
+    await service.issue("order_175", USER, NOW);
+    assert.deepEqual(calls, ["detail order_175"]);
+  });
+
+  it("a card order paid by transfer is refused before any partner or draft", async () => {
+    const { calls, service } = setup({
+      orderOverride: CARD_ORDER,
+      provider: "pp_acropora_transfer",
+      receipt: { amount: "5000.0000" },
+    });
+    await assert.rejects(service.issue("order_175", USER, NOW), {
+      status: 409,
+      message: /csak bankkártyával/,
+    });
+    assert.ok(
+      calls.every((call) => !call.startsWith("create")),
+      calls.join(", "),
+    );
+  });
+});
+
+/*
+  A KÁRTYA BEVÁLTÁSA (kártya fc2b3d19, S5 2. PR; az A változat, acrobot 72148). MI PIROSÍT: a beváltás a régi 0%-os fizetési sorral
+  megy (az áru ÁFA-ja a kártyás részre újra felszámolódik); a levonás nem a kártya eladásának bizonylatát nevezi; ki nem állított vagy
+  sztornózott eladás mellett mégis készül vázlat; egy OS-ből kiadott (ajándékba adott) kártya levonási sort kap.
+*/
+describe("WebshopOrderInvoiceService: a sold gift card's redemption (S5)", () => {
+  const REDEEM = {
+    ...ORDER,
+    total: 13900,
+    credit_lines: [
+      {
+        id: "cl_1",
+        amount: 5000,
+        reference: "gift_card",
+        reference_id: "gcard_1",
+        metadata: null,
+      },
+    ],
+  } as MedusaOrderDetailRow;
+  const SOLD: MedusaGiftCardRow = {
+    id: "gcard_1",
+    code_last4: "9Q71",
+    initial_amount: 5000,
+    balance: 0,
+    status: "active",
+    source: "sale",
+    order_id: "order_175",
+  };
+  const SALE = {
+    id: "webshop-order_175",
+    status: "ISSUED" as const,
+    number: "E-ELO-175",
+  };
+
+  it("the card part comes off at the sale's rate, naming the sale's document", async () => {
+    const { calls, createdLines, service } = setup({
+      orderOverride: REDEEM,
+      giftCards: { gcard_1: SOLD },
+      giftCardSale: SALE,
+      giftCardSaleOrder: "order_175",
+    });
+    await service.issue("order_38", USER, NOW);
+    assert.ok(calls.includes("card gcard_1"), calls.join(", "));
+    assert.deepEqual(createdLines, [
+      "Reef Salt Pro 20 kg",
+      "Levont előleg: E-ELO-175 (ajándékkártya …9Q71)",
+    ]);
+    assert.ok(
+      calls.includes("issue webshop-order_38 2026-10-05T12:00:01.000Z"),
+    );
+  });
+
+  it("an unissued or cancelled sale stops it, naming the card, before any draft", async () => {
+    for (const [over, pattern] of [
+      [
+        { giftCardSale: { ...SALE, status: "DRAFT" as const, number: null } },
+        /még nincs kiállítva/,
+      ],
+      [{ giftCardSale: SALE, saleCancelled: true }, /sztornózták/],
+    ] as const) {
+      const { calls, service } = setup({
+        orderOverride: REDEEM,
+        giftCards: { gcard_1: SOLD },
+        giftCardSaleOrder: "order_175",
+        ...over,
+      });
+      await assert.rejects(service.issue("order_38", USER, NOW), {
+        status: 409,
+        message: pattern,
+      });
+      assert.ok(
+        calls.every((call) => !call.startsWith("create draft")),
+        calls.join(", "),
+      );
+    }
+  });
+
+  it("a card issued from the OS (no sale) keeps the 0% payment line", async () => {
+    const { createdLines, service } = setup({
+      orderOverride: REDEEM,
+      giftCards: { gcard_1: { ...SOLD, source: null, order_id: null } },
+    });
+    await service.issue("order_38", USER, NOW);
+    assert.deepEqual(createdLines, [
+      "Reef Salt Pro 20 kg",
+      "Ajándékkártyával kifizetve",
+    ]);
   });
 });

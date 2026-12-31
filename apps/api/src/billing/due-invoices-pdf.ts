@@ -1,6 +1,7 @@
 import PDFKitDocument from "pdfkit";
 import {
   DUE_INVOICE_ACCOUNT_SOURCE_NOTES,
+  dueInvoiceCreditNotes,
   probablyNotTransferNote,
   type DueInvoiceItem,
   type DueInvoicesResponse,
@@ -249,6 +250,7 @@ function cellsOf(
       text: [
         item.supplierName,
         item.missing.paymentMethod ? `fizetési mód: ${NO_DATA}` : null,
+        ...dueInvoiceCreditNotes(item),
         note,
       ]
         .filter((line) => line !== null)

@@ -24,11 +24,15 @@ export function lineEditRefusal(input: {
   status: WebshopOrderStatus | null;
   invoice: WebshopOrderDetail["invoice"];
   parcel: WebshopOrderDetail["parcel"];
+  /** The order's invoice was storno'd: the next one is made from the same lines. */
+  cancelledInvoice?: WebshopOrderDetail["cancelledInvoice"];
 }): string | null {
   if (!input.status || !EDITABLE.includes(input.status))
     return "A tételek a Kiszállítás előtt módosíthatók.";
   if (input.invoice?.status === "ISSUED" || input.invoice?.status === "ISSUING")
-    return "A számla már ki van állítva: a tétel csak a számla sztornója után módosítható.";
+    return "A számla már ki van állítva: a tétel nem módosítható.";
+  if (input.cancelledInvoice)
+    return "A rendelés korábbi számláját sztornózták. A tételek ettől nem módosíthatók: az új számla ugyanezekkel a tételekkel készül.";
   if (input.parcel)
     return "A csomag már fel van adva: a tétel csak a csomag lemondása után módosítható.";
   return null;

@@ -4,10 +4,12 @@ import {
 } from "@acropora/types";
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsIn,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
   IsUrl,
@@ -49,6 +51,19 @@ export class UpdateBrandDto {
   @IsString() @MaxLength(320) @IsOptional() metaDescription?: string | null;
   @IsString() @IsOptional() intro?: string | null;
   @IsString() @MaxLength(120) @IsOptional() merchantBrandName?: string | null;
+  /*
+    THE BRAND PAGE TEMPLATE (card 15b5ad54): absent = unchanged, `null` = cleared. The DECORATORS only say "the right kind of value" (the whitelist needs each key);
+    every RULE (the colour's 4.5:1, https and the webshop's own image address, the alt texts, the caps) is `brandTemplateErrors` in `@acropora/types`, run by the
+    service, so the editor and the API say the same Hungarian sentence.
+  */
+  @IsString() @MaxLength(20) @IsOptional() accentColor?: string | null;
+  @IsString() @MaxLength(2000) @IsOptional() heroImageUrl?: string | null;
+  @IsString() @MaxLength(2000) @IsOptional() heroImageMobileUrl?: string | null;
+  @IsString() @MaxLength(400) @IsOptional() tagline?: string | null;
+  @IsArray() @ArrayMaxSize(10) @IsOptional() facts?: unknown[] | null;
+  @IsArray() @ArrayMaxSize(10) @IsOptional() gallery?: unknown[] | null;
+  @IsObject() @IsOptional() categoryImages?: Record<string, unknown> | null;
+  @IsBoolean() @IsOptional() showTileSection?: boolean;
   @IsString() expectedUpdatedAt!: string;
 }
 

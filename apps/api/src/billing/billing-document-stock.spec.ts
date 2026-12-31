@@ -32,6 +32,16 @@ const PRODUCTS = new Map<string, StockProduct>([
     }),
   ],
   ["p-service", product({ id: "p-service", type: "SERVICE" })],
+  // fizikai, de készlet nélküli (ozmózisvíz): a számlán nem mozgat készletet
+  [
+    "p-untracked",
+    product({
+      id: "p-untracked",
+      catalogAuthority: "ACROPORA",
+      stockTracked: false,
+      variants: [{ id: "v-untracked", sku: "ACR-L-000200", unit: "l" }],
+    }),
+  ],
   [
     "p-multi",
     product({
@@ -124,6 +134,27 @@ describe("planInvoiceStock", () => {
     assert.deepEqual([...result.outcomes.values()], ["MOVED", "MOVED"]);
   });
 
+  // card 243c26b7: the invoice line's unit ("10 ml") is text; the stock moves by the line's count of the variant
+  it("moves the line's count, whatever unit the variant is sold in", () => {
+    const products = new Map(PRODUCTS);
+    const single = products.get("p-unas")!;
+    products.set("p-unas", {
+      ...single,
+      variants: single.variants.map((v) => ({ ...v, unit: "10 ml" })),
+    });
+    const result = planInvoiceStock({
+      documentType: "INVOICE",
+      sourceType: "WEBSHOP_ORDER",
+      lines: [line("a", "p-unas", "3")],
+      products,
+      componentsBySku: COMPONENTS,
+    });
+    assert.deepEqual(
+      result.movement.map((m) => [m.unit, m.quantityDelta.toString()]),
+      [["10 ml", "-3"]],
+    );
+  });
+
   it("merges two lines of the same variant into one movement line", () => {
     assert.deepEqual(
       moves(plan([line("a", "p-unas", "2"), line("b", "p-unas", "3")])),
@@ -136,6 +167,7 @@ describe("planInvoiceStock", () => {
       line("custom", null),
       line("discount", "p-unas", "1", "DISCOUNT"),
       line("service", "p-service"),
+      line("untracked", "p-untracked"),
       line("multi", "p-multi"),
       line("none", "p-none"),
     ]);
@@ -143,6 +175,7 @@ describe("planInvoiceStock", () => {
       custom: "NOT_STOCKED",
       discount: "NOT_STOCKED",
       service: "NOT_STOCKED",
+      untracked: "NOT_STOCKED",
       multi: "VARIANT_NOT_CHOSEN",
       none: "NO_VARIANT",
     });
@@ -236,5 +269,39 @@ describe("planInvoiceStock", () => {
     );
     assert.deepEqual(partial.movement, []);
     assert.equal(partial.outcomes.get("a"), "PACKAGE_UNRESOLVED");
+  });
+
+  // Kártya 1010c2ee: az átvétel után minden összetevő Acropora-gazdájú. MI PIROSÍT: ha akkor a csomag nem mozgatná a
+  // készletet; ha az ilyen összetevőről szám menne a régi boltba; ha a "nincs mit mozgatni" "fel nem oldott"-nak látszana.
+  it("moves Acropora-mastered components too, and syncs only the UNAS-mastered ones", () => {
+    const mixed = new Map(COMPONENTS);
+    mixed.set("C-2", {
+      ...COMPONENTS.get("C-2")!,
+      catalogAuthority: "ACROPORA",
+    });
+    assert.deepEqual(moves(plan([line("a", "p-package", "3")], {}, mixed)), [
+      ["C-1", "-6", true],
+      ["C-2", "-3", false],
+    ]);
+
+    const stockless = new Map(
+      [...COMPONENTS].map(([sku, row]) => [
+        sku,
+        { ...row, stockTracked: false },
+      ]),
+    );
+    const nothing = plan([line("a", "p-package", "3")], {}, stockless);
+    assert.deepEqual(nothing.movement, []);
+    assert.equal(nothing.outcomes.get("a"), "NOT_STOCKED");
+    // named apart from a line that could not be booked: the webshop says nothing and releases its reservation
+    assert.deepEqual([...nothing.nothingToMove], ["a"]);
+    assert.deepEqual(
+      [...plan([line("a", "p-package", "3")], {}, mixed).nothingToMove],
+      [],
+    );
+    assert.deepEqual(
+      [...plan([line("a", "p-package", "3")], {}, new Map()).nothingToMove],
+      [],
+    );
   });
 });

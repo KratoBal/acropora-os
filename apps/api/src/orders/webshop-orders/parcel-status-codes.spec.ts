@@ -8,7 +8,10 @@ import {
   type CarrierClient,
   type TrackingEvent,
 } from "../../integrations/carriers/carrier.types.js";
-import { observeParcelStatusCodes } from "./parcel-status-codes.js";
+import {
+  observeDeliveredCodes,
+  observeParcelStatusCodes,
+} from "./parcel-status-codes.js";
 import { ParcelStatusCodesService } from "./parcel-status-codes.service.js";
 
 /*
@@ -62,10 +65,125 @@ describe("observeParcelStatusCodes", () => {
         { code: "CREATE", description: "", parcels: 1 },
         { code: "RECEIVE", description: "", parcels: 1 },
       ],
+      deliveredCodes: [],
+      deliveredParcels: 0,
+      noTimeParcels: 4,
+      afterDelivered: [],
     });
     const shown = JSON.stringify(result);
     for (const secret of ["Kiss Anna", "P1", "ECONNREFUSED", "10.0.0.1"])
       assert.ok(!shown.includes(secret), secret);
+  });
+});
+
+/*
+  THE CODES AFTER A DELIVERY (task os-gls-zaras-legutobbi-esemeny, acrobot 70260). RED when: a code BEFORE the delivery is counted as after
+  it; the carrier's list order is used although every event has a time; a parcel repeating a code counts it twice; a parcel without the
+  delivered code adds anything; a text, parcel number or name leaves; the GLS default 05 is lost on an empty setting.
+*/
+describe("the codes after a delivery", () => {
+  const at = (
+    status: string,
+    iso: string,
+    statusText = status,
+  ): TrackingEvent => ({
+    status,
+    statusText,
+    at: new Date(iso),
+  });
+
+  it("counts, once per parcel, the codes after the first delivered event in time; code and count only", async () => {
+    const answers: Record<string, TrackingEvent[]> = {
+      R1: [
+        at("23", "2026-12-03T08:00:00Z", "Visszaküldve Kiss Annának"),
+        at("01", "2026-12-01T08:00:00Z"),
+        at("05", "2026-12-02T08:00:00Z"),
+        at("23", "2026-12-04T08:00:00Z", "Visszaküldve Kiss Annának"),
+        at("55", "2026-12-05T08:00:00Z"),
+      ],
+      R2: [
+        at("01", "2026-12-01T08:00:00Z"),
+        at("05", "2026-12-02T08:00:00Z"),
+        at("23", "2026-12-03T08:00:00Z"),
+      ],
+      R3: [at("01", "2026-12-01T08:00:00Z"), at("05", "2026-12-02T08:00:00Z")],
+      R4: [at("01", "2026-12-01T08:00:00Z"), at("23", "2026-12-02T08:00:00Z")],
+      // a delivery and a return, one time unparsable: counted apart, its codes not read as "after"
+      R5: [
+        at("05", "2026-12-02T08:00:00Z"),
+        { status: "46", statusText: "46", at: new Date("not a date") },
+      ],
+    };
+    const result = await observeParcelStatusCodes(
+      "gls",
+      "live-read",
+      Object.keys(answers),
+      async (n) => answers[n]!,
+      new Set(["05"]),
+    );
+    assert.deepEqual(result.deliveredCodes, ["05"]);
+    assert.equal(result.deliveredParcels, 3);
+    assert.equal(result.noTimeParcels, 1);
+    assert.deepEqual(result.afterDelivered, [
+      { code: "23", parcels: 2 },
+      { code: "55", parcels: 1 },
+    ]);
+    const shown = JSON.stringify(result.afterDelivered);
+    for (const secret of ["Kiss", "R1", "Visszak"])
+      assert.ok(!shown.includes(secret), secret);
+  });
+
+  it("the delivered codes it looks for: GLS 05 when unset or empty, Foxpost none, a setting replaces them", () => {
+    assert.deepEqual([...observeDeliveredCodes({}, "gls")], ["05"]);
+    assert.deepEqual(
+      [...observeDeliveredCodes({ GLS_OBSERVE_DELIVERED_CODES: " " }, "gls")],
+      ["05"],
+    );
+    assert.deepEqual(
+      [
+        ...observeDeliveredCodes(
+          { GLS_OBSERVE_DELIVERED_CODES: "05, 54" },
+          "gls",
+        ),
+      ],
+      ["05", "54"],
+    );
+    assert.deepEqual([...observeDeliveredCodes({}, "foxpost")], []);
+    assert.deepEqual(
+      [
+        ...observeDeliveredCodes(
+          {
+            FOXPOST_OBSERVE_DELIVERED_CODES: "RECEIVE",
+            GLS_OBSERVE_DELIVERED_CODES: "99",
+          },
+          "foxpost",
+        ),
+      ],
+      ["RECEIVE"],
+    );
+  });
+
+  it("the service passes the environment's codes to the observation", async () => {
+    const service = new ParcelStatusCodesService();
+    service.parcelNumbers = async () => ["1"];
+    service.clientFor = () =>
+      ({
+        carrier: "gls",
+        tracking: async () => [
+          at("05", "2026-12-02T08:00:00Z"),
+          at("23", "2026-12-03T08:00:00Z"),
+        ],
+      }) as unknown as CarrierClient;
+    const byDefault = await service.observe("gls", 5, {
+      GLS_API_MODE: "live-read",
+    });
+    assert.deepEqual(byDefault.afterDelivered, [{ code: "23", parcels: 1 }]);
+    const other = await service.observe("gls", 5, {
+      GLS_API_MODE: "live-read",
+      GLS_OBSERVE_DELIVERED_CODES: "23",
+    });
+    assert.deepEqual(other.afterDelivered, []);
+    assert.equal(other.deliveredParcels, 1);
   });
 });
 
@@ -95,6 +213,34 @@ describe("ParcelStatusCodesService", () => {
     assert.deepEqual(result.observed, [
       { code: "05", description: "Kézbesítve", parcels: 3 },
     ]);
+  });
+
+  it("reports the setting's own word: live-read (tracking only) is not shown as live (acrobot 70256)", async () => {
+    const readOnly = new ParcelStatusCodesService();
+    readOnly.parcelNumbers = async () => ["1"];
+    readOnly.clientFor = () => client([event("05", "Kézbesítve")]);
+    assert.equal(
+      (await readOnly.observe("gls", 5, { GLS_API_MODE: "live-read" })).mode,
+      "live-read",
+    );
+    assert.equal(
+      (await readOnly.observe("gls", 5, { GLS_API_MODE: "live" })).mode,
+      "live",
+    );
+    assert.equal(
+      (await readOnly.observe("gls", 5, { GLS_API_MODE: "test" })).mode,
+      "test",
+    );
+    // the Foxpost setting is read from its own variable
+    assert.equal(
+      (
+        await readOnly.observe("foxpost", 5, {
+          FOXPOST_API_MODE: "live-read",
+          GLS_API_MODE: "live",
+        })
+      ).mode,
+      "live-read",
+    );
   });
 
   it("refuses the stub: its codes look like an answer and are not one", async () => {
@@ -144,5 +290,51 @@ describe("ParcelStatusCodesService", () => {
     await assert.rejects(service.observe("gls", 1, env), /db down/);
     service.parcelNumbers = async () => ["9"];
     assert.equal((await service.observe("gls", 1, env)).asked, 1);
+  });
+});
+
+/*
+  MPL (card 0588e52b). MI PIROSÍT: az MPL a GLS alapértelmezett "05"-jét vagy a GLS beállítását nézi kézbesítettnek; a megfigyelő az
+  MPL-csomagot a GLS módjával (GLS_API_MODE) követi, vagy stub módban is a szállítót kérdezi.
+*/
+describe("the MPL observer", () => {
+  it("delivered codes: none by default, its own setting, never the GLS ones", () => {
+    assert.deepEqual([...observeDeliveredCodes({}, "mpl")], []);
+    assert.deepEqual(
+      [...observeDeliveredCodes({ GLS_OBSERVE_DELIVERED_CODES: "05" }, "mpl")],
+      [],
+    );
+    assert.deepEqual(
+      [
+        ...observeDeliveredCodes(
+          { MPL_OBSERVE_DELIVERED_CODES: "KEZB" },
+          "mpl",
+        ),
+      ],
+      ["KEZB"],
+    );
+  });
+
+  it("tracks with MPL_API_MODE, and refuses the stub without asking", async () => {
+    const service = new ParcelStatusCodesService();
+    const asked: string[] = [];
+    service.parcelNumbers = async () => ["JJH1"];
+    service.clientFor = () => {
+      asked.push("client");
+      return {
+        carrier: "mpl",
+        tracking: async () => [event("KEZB", "Kézbesítve")],
+      } as unknown as CarrierClient;
+    };
+    const result = await service.observe("mpl", 5, {
+      MPL_API_MODE: "live-read",
+      GLS_API_MODE: "stub",
+    });
+    assert.equal(result.mode, "live-read");
+    await assert.rejects(
+      service.observe("mpl", 5, { MPL_API_MODE: "stub", GLS_API_MODE: "live" }),
+      /stub/,
+    );
+    assert.deepEqual(asked, ["client"]);
   });
 });

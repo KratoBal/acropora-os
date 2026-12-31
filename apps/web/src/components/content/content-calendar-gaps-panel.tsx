@@ -11,7 +11,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { contentCalendarApi } from "@/lib/api/content-calendar";
-import { shortDayLabel } from "./content-calendar-days";
+import { shortDayLabelWithYear } from "./content-calendar-days";
 import { CHANNEL_LABELS } from "./content-history";
 
 type BadgeTone = "neutral" | "success" | "warning" | "danger" | "info";
@@ -37,9 +37,12 @@ export function daysLeftLabel(daysLeft: number): string {
 function SlotLine({
   slot,
   omnibus,
+  today,
 }: {
   slot: ContentCalendarGapSlot;
   omnibus: number;
+  /** The answer's own first day (the server's Budapest today), so the year rule does not read the browser's clock. */
+  today: string;
 }) {
   const status = STATUS[slot.status];
   const blocked = slot.status === "APPROVED" && omnibus > 0;
@@ -59,7 +62,8 @@ function SlotLine({
         <span className="font-medium text-dusk-900">{slot.label}</span>
       )}
       <span className="text-dusk-700">
-        {CHANNEL_LABELS[slot.channel]} · {shortDayLabel(slot.plannedOn)} ·{" "}
+        {CHANNEL_LABELS[slot.channel]} ·{" "}
+        {shortDayLabelWithYear(slot.plannedOn, today)} ·{" "}
         <span
           className={slot.daysLeft < 0 && !slot.done ? "text-rose-700" : ""}
         >
@@ -142,6 +146,7 @@ export function ContentCalendarGapsPanel({
                     key={slot.ruleId}
                     slot={slot}
                     omnibus={event.omnibusUnknown}
+                    today={gaps.from}
                   />
                 ))}
               </ul>
@@ -154,8 +159,9 @@ export function ContentCalendarGapsPanel({
           key={`${collision.day}|${collision.channel}`}
           className="text-sm text-amber-800"
         >
-          Ütközés {shortDayLabel(collision.day)}: {collision.items.length} tétel
-          a(z) {CHANNEL_LABELS[collision.channel]} csatornán (
+          Ütközés {shortDayLabelWithYear(collision.day, gaps.from)}:{" "}
+          {collision.items.length} tétel a(z){" "}
+          {CHANNEL_LABELS[collision.channel]} csatornán (
           {collision.items.map((item) => item.title).join(", ")}).
         </p>
       ))}
@@ -171,9 +177,10 @@ export function ContentCalendarGapsPanel({
             className="text-sm text-amber-800"
           >
             Túl sűrű hírlevél: „{pair.first.title}” (
-            {shortDayLabel(pair.first.day)}) és „{pair.second.title}” (
-            {shortDayLabel(pair.second.day)}) között {pair.days} nap, a
-            beállítás legalább {letters.minDaysBetween}.
+            {shortDayLabelWithYear(pair.first.day, gaps.from)}) és „
+            {pair.second.title}” (
+            {shortDayLabelWithYear(pair.second.day, gaps.from)}) között{" "}
+            {pair.days} nap, a beállítás legalább {letters.minDaysBetween}.
           </p>
         ))
       )}

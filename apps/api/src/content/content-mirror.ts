@@ -45,6 +45,11 @@ export interface MirrorPostInput {
   body: string | null;
   state: MirrorInputState;
   at: Date;
+  /**
+   * A poszt képe (os-friss-a-boltbol, `content-mirror-image.ts`): `undefined`, ha a beküldő nem küldte (a kapcsolója ki van kapcsolva), és
+   * akkor semmi nem változik; `null`, ha a postnak nincs használható képe.
+   */
+  imageUrl?: string | null;
 }
 
 /** Egy azonosító nélküli SAJÁT tétel három dátuma: az iker-szabály ezeket nézi. */
@@ -108,6 +113,9 @@ export interface ExistingMirrorRow {
   plannedFor: Date | null;
   scheduledFor: Date | null;
   sentAt: Date | null;
+  /** A poszt képe az OS tárában és a forrásának kulcsa (os-friss-a-boltbol); a régi hívók nem adják. */
+  mirrorImageId?: string | null;
+  mirrorImageSource?: string | null;
 }
 
 export interface MirrorFields {

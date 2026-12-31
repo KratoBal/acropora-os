@@ -190,7 +190,12 @@ describe("the Google endpoint", () => {
         new Date(Date.now() - 400 * 86_400_000),
       ))!.google!,
     );
-    for (const token of [valid.slice(0, -2) + "xx", old, "x.y", ""]) {
+    // the signature's FIRST character: the last one holds two bits that are not read, so a new ending can be the same signature
+    const forged = valid.replace(
+      /\.(.)/,
+      (_, first) => `.${first === "A" ? "B" : "A"}`,
+    );
+    for (const token of [forged, old, "x.y", ""]) {
       await assert.rejects(
         () => controller.google(token, request),
         NotFoundException,

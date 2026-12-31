@@ -1,6 +1,8 @@
 import type {
   AuthenticatedUser,
+  InvoiceCollectionBeforeBankData,
   InvoiceCollectionNotInvoiceResponse,
+  InvoiceCollectionRejectBeforeResult,
   InvoiceCollectionSuggestion,
   InvoiceCollectionSuggestionAttachment,
   InvoiceCollectionSuggestionDebitPair,
@@ -10,6 +12,7 @@ import type {
   SupplierRuleRefusalCode,
 } from "@acropora/types";
 import {
+  BadRequestException,
   ConflictException,
   Inject,
   Injectable,
@@ -72,9 +75,10 @@ export function toSuggestion(
   return {
     documentId: row.id,
     state: row.reviewState === "UNASSIGNED" ? "UNASSIGNED" : "SUGGESTED",
+    // from the day the file ARRIVED, not the day it was stored: a re-read stores an old file again (task os-javaslat-elavult-beerkezes)
     stale:
       row.reviewState === "UNASSIGNED" &&
-      now.getTime() - row.createdAt.getTime() >
+      now.getTime() - (row.receivedAt ?? row.createdAt).getTime() >
         UNASSIGNED_STALE_AFTER_DAYS * DAY_MS,
     fileName: row.fileName,
     sender: row.sender,
@@ -113,6 +117,30 @@ export function toSuggestion(
  * javaslat addig nem jelölt a Hiányzó számlák között; elfogadva jelölt lesz,
  * elvetve a dokumentum törlődik.
  */
+/** The Budapest calendar day of an instant, `YYYY-MM-DD` (compared as text with a day). */
+const BUDAPEST_DAY = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Budapest",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** The copies of each main row, as the list groups them: one invoice number one row. */
+function copiesOfRows(rows: readonly SuggestionRow[]): Map<string, string[]> {
+  return groupCopies(
+    rows.map((row) => ({
+      id: row.id,
+      fileName: row.fileName,
+      subject: row.subject,
+      sender: row.sender,
+      sha256: row.sha256,
+      kind: null,
+      receivedAt: row.receivedAt,
+      textReading: row.textReading,
+    })),
+  );
+}
+
 @Injectable()
 export class InvoiceCollectionSuggestionsService {
   constructor(
@@ -120,29 +148,22 @@ export class InvoiceCollectionSuggestionsService {
     @Optional()
     @Inject(INVOICE_COLLECTION_ENV)
     private readonly environment: NodeJS.ProcessEnv = process.env,
+    // the token said explicitly (task os-javaslat-terhelespar-di): a Pick<> type emits an `Object` token, which Nest cannot resolve, and
+    // with @Optional() the debit pair was silently never computed in live (2026-12-02 .. 12-10)
     @Optional()
+    @Inject(MissingInvoicesService)
     private readonly missing?: Pick<
       MissingInvoicesService,
       "openDebitsForSuggestions"
     >,
   ) {}
 
-  /** Az ugyanazon számlaszámú másolatok azonosítói egy főlaphoz (a döntés mindet viszi: egy számlaszám egy sor). */
+  /**
+   * Az ugyanazon számlaszámú másolatok azonosítói egy főlaphoz (a döntés mindet viszi: egy számlaszám egy sor). Ugyanaz a csoportosítás,
+   * mint a listáé (a tartalom-hash-sel együtt): a döntés azt a másolat-kört viszi, amit a lap mutat (task os-javaslat-hatar-es-masolatkor).
+   */
   private async copyIdsOf(id: string): Promise<string[]> {
-    const rows = await this.repository.list();
-    return (
-      groupCopies(
-        rows.map((row) => ({
-          id: row.id,
-          fileName: row.fileName,
-          subject: row.subject,
-          sender: row.sender,
-          kind: null,
-          receivedAt: row.receivedAt,
-          textReading: row.textReading,
-        })),
-      ).get(id) ?? []
-    );
+    return copiesOfRows(await this.repository.list()).get(id) ?? [];
   }
 
   /**
@@ -154,18 +175,7 @@ export class InvoiceCollectionSuggestionsService {
     now: Date = new Date(),
   ): Promise<InvoiceCollectionSuggestionsResponse> {
     const rows = await this.repository.list();
-    const copiesOf = groupCopies(
-      rows.map((row) => ({
-        id: row.id,
-        fileName: row.fileName,
-        subject: row.subject,
-        sender: row.sender,
-        sha256: row.sha256,
-        kind: null,
-        receivedAt: row.receivedAt,
-        textReading: row.textReading,
-      })),
-    );
+    const copiesOf = copiesOfRows(rows);
     const copyIds = new Set([...copiesOf.values()].flat());
     const byId = new Map(rows.map((row) => [row.id, row]));
     const mains = rows.filter((row) => !copyIds.has(row.id));
@@ -282,6 +292,76 @@ export class InvoiceCollectionSuggestionsService {
       throw new ConflictException(
         "Erről a javaslatról már döntöttek, vagy nem létezik.",
       );
+  }
+
+  /** Az első banki terhelés hónapjának első napja (`YYYY-MM-DD`), vagy `null`, ha nincs banki adat. */
+  private async bankDataStart(): Promise<string | null> {
+    const first = await this.repository.firstDebitDate();
+    return first ? `${first.toISOString().slice(0, 7)}-01` : null;
+  }
+
+  /**
+   * A döntésre váró (`UNASSIGNED`) főlapok, amelyek a dátum ELŐTT érkeztek (a beérkezés, annak hiányában a tárolás napja), a másolataikkal,
+   * ugyanabban a csoportosításban, mint a lista (egy számlaszám egy sor). A Jev javaslata (`SUGGESTED`) nem kerül ide: arról ember dönt.
+   */
+  private async unassignedBefore(
+    before: string,
+  ): Promise<{ id: string; copyIds: string[] }[]> {
+    const rows = await this.repository.list();
+    const copiesOf = copiesOfRows(rows);
+    const copyIds = new Set([...copiesOf.values()].flat());
+    // the Budapest calendar day of the arrival, as text: the bank data's month is a Budapest month (barracuda 70092)
+    return rows
+      .filter(
+        (row) =>
+          !copyIds.has(row.id) &&
+          row.reviewState === "UNASSIGNED" &&
+          BUDAPEST_DAY.format(row.receivedAt ?? row.createdAt) < before,
+      )
+      .map((row) => ({ id: row.id, copyIds: copiesOf.get(row.id) ?? [] }));
+  }
+
+  /** A banki adat előtt érkezett javaslatok száma, a gombhoz (task os-javaslat-tomeges-elvetes). Csak olvas. */
+  async beforeBankData(): Promise<InvoiceCollectionBeforeBankData> {
+    const before = await this.bankDataStart();
+    return {
+      before,
+      count: before ? (await this.unassignedBefore(before)).length : 0,
+    };
+  }
+
+  /**
+   * A DÁTUM ELŐTT ÉRKEZETT JAVASLATOK ELVETÉSE EGYSZERRE (task os-javaslat-tomeges-elvetes, acrobot 70057): soronként ugyanaz az elvetés,
+   * mint a lap gombján (a „Nem számla” kupacba, REJECTED okkal, egyenként visszaállítható, a saját naplósorával), és egy összesítő naplósor.
+   * A dátum nem lehet későbbi, mint a banki adat első hónapja: így csak olyan javaslat vethető el, amihez terhelés soha nem párosodhat.
+   */
+  async rejectBefore(
+    before: string,
+    user: AuthenticatedUser,
+  ): Promise<InvoiceCollectionRejectBeforeResult> {
+    const start = await this.bankDataStart();
+    if (!start)
+      throw new BadRequestException(
+        "Nincs banki adat, ezért nincs olyan javaslat, amihez biztosan nem jöhet terhelés.",
+      );
+    if (before > start)
+      throw new BadRequestException(
+        `A dátum nem lehet későbbi, mint a banki adat első hónapja (${start}).`,
+      );
+    const result: InvoiceCollectionRejectBeforeResult = {
+      rejected: 0,
+      skipped: 0,
+    };
+    const rejected: string[] = [];
+    for (const { id, copyIds } of await this.unassignedBefore(before)) {
+      if (await this.repository.reject(id, user.id, copyIds)) {
+        result.rejected += 1;
+        rejected.push(id);
+      } else result.skipped += 1;
+    }
+    if (rejected.length)
+      await this.repository.recordRejectedBefore(user.id, before, rejected);
+    return result;
   }
 
   async reject(id: string, user: AuthenticatedUser): Promise<void> {

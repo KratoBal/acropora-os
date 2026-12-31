@@ -112,6 +112,15 @@ const ruleRefusalData = (refusal: RuleRefusalRecord | null | undefined) => ({
 /** A dokumentum állapota, amíg a gyűjtő egy ember döntésére hagyja (`IncomingSupplierDocument.reviewState`). */
 export const UNASSIGNED = "UNASSIGNED";
 
+/** A stored copy of a collected file's bytes, as the duplicate check weighs it. */
+export interface ContentCopy {
+  id: string;
+  reviewState: string | null;
+  status: string;
+  kind: string | null;
+  origin: string;
+}
+
 /**
  * A SZÁMLA-BEGYŰJTÉS ADATBÁZIS-OLDALA.
  *
@@ -147,15 +156,32 @@ export class InvoiceCollectionRepository {
     source: InvoiceCollectionSource,
     externalIds: readonly string[],
     retryUnmatched: boolean,
+    /**
+     * Also read again a file dropped as the SAME CONTENT with no document of its own (task os-begyujtes-ujrafeldolgozas): the duplicate
+     * rule changed in #3386, and a silent mailbox copy no longer drops it. Only when the rules version changed (`rulesChanged`).
+     */
+    retrySameContent = false,
   ): Promise<Set<string>> {
     if (externalIds.length === 0) return new Set();
     const rows = await this.database.invoiceCollectionItem.findMany({
       where: { source, externalId: { in: [...externalIds] } },
-      select: { externalId: true, verdict: true },
+      select: {
+        externalId: true,
+        verdict: true,
+        reason: true,
+        documentId: true,
+      },
     });
     const retry = new Set(
       rows
-        .filter((row) => retryUnmatched && row.verdict === "UNMATCHED")
+        .filter(
+          (row) =>
+            (retryUnmatched && row.verdict === "UNMATCHED") ||
+            (retrySameContent &&
+              row.verdict === "DUPLICATE" &&
+              row.reason === "SAME_CONTENT" &&
+              row.documentId === null),
+        )
         .map((row) => row.externalId),
     );
     return new Set(
@@ -172,6 +198,22 @@ export class InvoiceCollectionRepository {
    * 26752, U26/03861-SZ) vagy javított szabálytól. Ezért: naponta egyszer, és
    * ha az utolsó TELJES futás óta új terhelés, NAV-sor vagy feed-sor jött.
    */
+  /**
+   * Did the rules version change since the last complete run (task os-begyujtes-ujrafeldolgozas)? Then the files a rule may now judge
+   * otherwise are read again once: the unmatched ones (as `unmatchedRetryDue` does) and the same-content drops with no document. No run
+   * yet: false (everything is new then anyway).
+   */
+  async rulesChanged(): Promise<boolean> {
+    const last = await this.database.invoiceCollectionRun.findFirst({
+      where: { status: "APPLIED", errorCode: null },
+      orderBy: { startedAt: "desc" },
+      select: { rulesVersion: true },
+    });
+    return (
+      last !== null && last.rulesVersion !== INVOICE_COLLECTION_RULES_VERSION
+    );
+  }
+
   async unmatchedRetryDue(now: Date): Promise<boolean> {
     const last = await this.database.invoiceCollectionRun.findFirst({
       where: { status: "APPLIED", errorCode: null },
@@ -242,7 +284,7 @@ export class InvoiceCollectionRepository {
       */
       this.database.purchaseInvoice.findMany({
         where: {
-          status: "POSTED",
+          status: { in: ["POSTED", "DRAFT"] },
           supplier: { taxNumber: { startsWith: supplierTaxBase } },
         },
         select: { supplierInvoiceNumber: true },
@@ -278,7 +320,10 @@ export class InvoiceCollectionRepository {
       }),
       // a rögzített beszerzések is (kártya 83f31a95), a beszállító adószámával
       this.database.purchaseInvoice.findMany({
-        where: { status: "POSTED", supplier: { taxNumber: { not: null } } },
+        where: {
+          status: { in: ["POSTED", "DRAFT"] },
+          supplier: { taxNumber: { not: null } },
+        },
         select: {
           supplierInvoiceNumber: true,
           supplier: { select: { taxNumber: true } },
@@ -336,7 +381,7 @@ export class InvoiceCollectionRepository {
       }),
       this.database.purchaseInvoice.findMany({
         where: {
-          status: "POSTED",
+          status: { in: ["POSTED", "DRAFT"] },
           supplierInvoiceNumber: number,
           supplier: { taxNumber: { startsWith: supplierTaxBase } },
         },
@@ -613,13 +658,21 @@ export class InvoiceCollectionRepository {
    * egy DUPLICATE (tárolt, döntött) vagy egy még nem párosodott (`UNASSIGNED`)
    * fájlt lát újra.
    */
-  async documentByContent(
-    sha256: string,
-  ): Promise<{ id: string; reviewState: string | null } | null> {
-    return this.database.incomingSupplierDocument.findFirst({
+  /**
+   * EVERY stored copy of the same bytes, the oldest first, with what decides whether it is a candidate (`queryExclusion` in
+   * missing-invoices.repository.ts): the collector's duplicate check weighs each (`sameContentVerdict`), not only the first.
+   */
+  async documentsByContent(sha256: string): Promise<ContentCopy[]> {
+    return this.database.incomingSupplierDocument.findMany({
       where: { sha256 },
       orderBy: { createdAt: "asc" },
-      select: { id: true, reviewState: true },
+      select: {
+        id: true,
+        reviewState: true,
+        status: true,
+        kind: true,
+        origin: true,
+      },
     });
   }
 

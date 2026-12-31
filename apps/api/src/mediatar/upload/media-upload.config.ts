@@ -16,6 +16,9 @@ import { MEDIA_TAGGING_ALBUM_ENV } from "../tags/media-tagging.config.js";
  * THE TAGGING ALBUM IS REFUSED BY THE CODE (barracuda 68789): an upload album that is the same as MEDIA_TAGGING_ALBUM_ID would send every
  * uploaded picture, people on it or not, to the AI provider. That album is the person's statement that a picture has no people on it,
  * so an upload must never land there by a setting. The same id turns the upload off, and the module says so at the start, loudly.
+ * SINCE 2026-12-11 (task os-mediatar-cimkezes-albumok; Balázs, OS thread, msg 1580890284081021019 and 1580890462011531275) the upload album
+ * CAN be tagged, but only by its own switch in the Mediatár settings: a logged decision with a reason (`media.tagging-album.set`), never
+ * by an env value that happens to equal the default tagging album. This refusal keeps exactly that difference.
  */
 export const IMMICH_UPLOAD_API_KEY_ENV = "IMMICH_UPLOAD_API_KEY";
 export const IMMICH_UPLOAD_ALBUM_ENV = "IMMICH_UPLOAD_ALBUM_ID";

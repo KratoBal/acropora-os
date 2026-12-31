@@ -10,6 +10,7 @@ import {
   Optional,
   ServiceUnavailableException,
 } from "@nestjs/common";
+import type { Prisma } from "@acropora/database";
 import type { OwnedDocumentSummary } from "@acropora/types";
 
 import {
@@ -135,6 +136,13 @@ export class OwnedDocumentsService {
     return this.repository.list(owner);
   }
 
+  listMany(
+    ownerType: OwnedDocumentOwner["ownerType"],
+    ownerIds: readonly string[],
+  ): Promise<(OwnedDocumentSummary & { ownerId: string })[]> {
+    return this.repository.listMany(ownerType, ownerIds);
+  }
+
   async bytes(owner: OwnedDocumentOwner, documentId: string, variant?: string) {
     if (wantsThumbnail(variant)) {
       const small = await this.repository.thumbnail(owner, documentId);
@@ -188,8 +196,14 @@ export class OwnedDocumentsService {
   async unlink(
     owner: OwnedDocumentOwner,
     documentId: string,
+    inTransaction?: (tx: Prisma.TransactionClient) => Promise<void>,
   ): Promise<{ removed: true; documentDeleted: boolean }> {
-    const result = await this.repository.unlink(owner, documentId);
+    const result = await this.repository.unlink(
+      owner,
+      documentId,
+      {},
+      inTransaction,
+    );
     if (!result.found)
       throw new NotFoundException("A dokumentum nem található.");
     /*

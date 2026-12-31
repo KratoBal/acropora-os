@@ -33,6 +33,8 @@ interface FakeStockItem {
 interface FakeMovementLine {
   variantId: string;
   quantity: Prisma.Decimal;
+  /// the signed effect (stock-take review point 17); absent = a line written before, as the real query's null
+  signedQuantity?: Prisma.Decimal;
   type: string;
   sourceWarehouseId: string;
 }
@@ -174,6 +176,7 @@ class FakeDb {
         .map((line) => ({
           variantId: line.variantId,
           quantity: line.quantity,
+          signedQuantity: line.signedQuantity ?? null,
           movement: {
             type: line.type,
             sourceWarehouseId: line.sourceWarehouseId,

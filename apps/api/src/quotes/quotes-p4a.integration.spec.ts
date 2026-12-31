@@ -346,7 +346,7 @@ describe(
       assert.equal(future.status, 400);
     });
 
-    it("after an acceptance no new version is published until it is revoked", async () => {
+    it("after an acceptance a new version is an amendment: published, and the acceptance follows it (2026-12-15)", async () => {
       const q = await publishedQuote("P4a publish");
       const accepted = await request(
         `/quotes/${q.quoteId}/acceptances`,
@@ -354,42 +354,39 @@ describe(
         acceptBody(q.versionId),
       );
       assert.equal(accepted.status, 200);
-      const v2 = await addVersion(q.quoteId, 2, "DRAFT");
-      const blocked = await request(
-        `/quotes/${q.quoteId}/versions/${v2.versionId}/publish`,
+      const opened = await request(`/quotes/${q.quoteId}/versions`, "POST");
+      assert.equal(opened.status, 201, "AMEND-DRAFT");
+      const v2 = await prisma.quoteVersion.findFirstOrThrow({
+        where: { quoteId: q.quoteId, versionNumber: 2 },
+        select: { id: true, status: true },
+      });
+      assert.equal(v2.status, "DRAFT");
+      const published = await request(
+        `/quotes/${q.quoteId}/versions/${v2.id}/publish`,
         "POST",
       );
-      assert.equal(blocked.status, 409, "PUBLISH-AFTER-ACCEPT");
+      assert.equal(published.status, 200, "PUBLISH-AFTER-ACCEPT");
+      assert.equal(published.body!.status, "ACCEPTED");
+      assert.equal(published.body!.acceptedVersionId, v2.id);
+      // newest first: the carried acceptance on v2, and the customer's yes on v1, revoked
+      const [carried, original] = published.body!.acceptances as Json[];
+      assert.equal(carried!.source, "AMENDMENT");
+      assert.equal(carried!.versionId, v2.id);
+      assert.equal(carried!.revokedAt, null);
+      assert.equal(carried!.acceptedByName, "Kovács Anna");
+      assert.equal(original!.versionId, q.versionId);
+      assert.ok(original!.revokedAt);
+      assert.equal(original!.revokeReason, "Módosítva: v2");
 
-      const acceptanceId = accepted.body!.acceptances[0].id as string;
-      const noReason = await request(
-        `/quotes/${q.quoteId}/acceptances/${acceptanceId}/revoke`,
-        "POST",
-        {},
-      );
-      assert.equal(noReason.status, 400);
+      // the carried acceptance is revoked like any other, back to before the yes
       const revoked = await request(
-        `/quotes/${q.quoteId}/acceptances/${acceptanceId}/revoke`,
+        `/quotes/${q.quoteId}/acceptances/${carried!.id as string}/revoke`,
         "POST",
-        { reason: "Az ügyfél módosítást kért." },
+        { reason: "Az ügyfél mégsem kéri." },
       );
       assert.equal(revoked.status, 200);
       assert.equal(revoked.body!.status, "DRAFT", "REVOKE-STATUS");
       assert.equal(revoked.body!.acceptedVersionId, null);
-      assert.ok(revoked.body!.acceptances[0].revokedAt);
-      const published = await request(
-        `/quotes/${q.quoteId}/versions/${v2.versionId}/publish`,
-        "POST",
-      );
-      assert.equal(published.status, 200);
-      // the revoked one stays as history; a new yes is a second row
-      const again = await request(
-        `/quotes/${q.quoteId}/acceptances`,
-        "POST",
-        acceptBody(v2.versionId),
-      );
-      assert.equal(again.status, 200, "ACCEPT-AFTER-REVOKE");
-      assert.equal(again.body!.acceptances.length, 2);
     });
 
     it("an acceptance while the new version's PDF renders stops its publish", async () => {

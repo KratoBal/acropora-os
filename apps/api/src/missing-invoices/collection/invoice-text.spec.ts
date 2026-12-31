@@ -24,6 +24,7 @@ import {
   sellerName,
   withSellerName,
   type KnownInvoiceNumber,
+  reminderSender,
 } from "./invoice-text.js";
 
 /**
@@ -136,6 +137,43 @@ describe("readInvoiceText", () => {
     helyesbített, sztornózott, hivatkozott és korrigált szót ismerte. MI PIROSIT: ha az „Előző havi számla száma” vagy a „Korábbi számla”
     utáni szám a dokumentum saját számává válik (a párosító a PDF-et a ROSSZ sorhoz kötné).
   */
+  /*
+    A CÍMKE SZAVAI A CELLA-ELVÁLASZTÓVAL (kártya 4bdac1e0, mérve 2026-12-22 az ECAMM-számla PDF-jén a kód saját olvasójával; a
+    sorok alakja a mért, a tartalom kitalált). A PDF tokenjei „ | ”-vel kapcsolódnak, és az „Invoice # 964086” sor egy cím
+    mögött, darabokban jött; az „invoice #” címke nem illeszkedett, és a szám a fájlnévből lett. MI PIROSÍT: a darabolt címke
+    nem ad számot; vagy a „Previous | Invoice | #” sor a hivatkozott számot adja a dokumentuménak.
+  */
+  it("reads a label split by the cell separator (the ECAMM invoice), and still refuses a referenced one so split", () => {
+    const lines = [
+      "Acme | Network | Invoice",
+      "1 | Main | St | Invoice | # | 123456",
+      "United | States | Terms | On-Receipt",
+      "Total | $10.00",
+    ];
+    assert.deepEqual(
+      [readInvoiceText(lines).invoiceNumber, readInvoiceText(lines).numberFrom],
+      ["123456", "LABEL"],
+    );
+    assert.equal(
+      readInvoiceText(["Invoice | Number | AB-2026-77", "Total | $10.00"])
+        .invoiceNumber,
+      "AB-2026-77",
+    );
+    // the referenced one, split the same way: not the document's (a plain own label stays the positive control)
+    assert.equal(
+      readInvoiceText(["Previous | Invoice | # | 999999", "Total | $10.00"])
+        .invoiceNumber,
+      null,
+    );
+    assert.equal(
+      readInvoiceText([
+        "Invoice | # | 123456",
+        "Previous | Invoice | # | 999999",
+      ]).invoiceNumber,
+      "123456",
+    );
+  });
+
   it("never takes the previous or an earlier invoice's number for the document's own", () => {
     for (const label of [
       "Előző havi számla száma: DN26/00041",
@@ -301,6 +339,42 @@ describe("readInvoiceText", () => {
       ]).supplierTaxNumber,
       "DE152405660",
     );
+  });
+
+  // task os-adoszam-orszagkod (acrobot 70349, murena): two letters are a country code only when they are a real VAT prefix
+  it("does not take a letter-and-digits invoice number for a VAT number when it stands before the real one (Aquarioom)", () => {
+    const reading = readInvoiceText([
+      "Facture n° FA00009423",
+      "AQUARIOOM SAS TVA FR67529301244",
+    ]);
+    assert.equal(reading.supplierTaxNumber, "FR67529301244");
+    assert.equal(reading.invoiceNumber, "FA00009423");
+  });
+
+  it("a number with a made-up prefix is no VAT number at all; a real EU or UK prefix still is", () => {
+    for (const number of [
+      "FA00009423",
+      "FX01015386",
+      "HX2026000123",
+      "GS2026000777",
+    ])
+      assert.equal(
+        readInvoiceText(["számla", number]).supplierTaxNumber,
+        null,
+        number,
+      );
+    for (const vat of [
+      "DE152405660",
+      "IT12345678901",
+      "GB123456789",
+      "XI123456789",
+      "EL123456789",
+    ])
+      assert.equal(
+        readInvoiceText(["számla", `VAT ${vat}`]).supplierTaxNumber,
+        vat,
+        vat,
+      );
   });
 });
 
@@ -2258,5 +2332,25 @@ describe("sellerName", () => {
       ).sellerName,
       "EPODEX GmbH",
     );
+  });
+});
+
+describe("reminderSender (card 67fb09ca)", () => {
+  it("reads the local part of the address only, in any form", () => {
+    for (const sender of [
+      "dunning@gls-hungary.com",
+      "GLS Hungary <dunning@gls-hungary.com>",
+      "payment.reminder@example.com",
+      "Mahnung@lieferant.de",
+    ])
+      assert.equal(reminderSender(sender), true, sender);
+    for (const sender of [
+      "szamlamelleklet@gls-hungary.com",
+      "szamla@dunning-tools.hu",
+      "dunning",
+      null,
+      "",
+    ])
+      assert.equal(reminderSender(sender), false, String(sender));
   });
 });

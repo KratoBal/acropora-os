@@ -1374,7 +1374,8 @@ describe("pairingOfRow: the invoice identity as the second key", () => {
     // no tax number: the lower-case name is the key
     assert.equal(
       invoiceIdentity("SZ-1", null, " Korall Kft. "),
-      "inv:sz-1|korall kft.",
+      // the name part is blind to punctuation since task os-bejovo-szallitonev-kulcs ("Korall Kft." -> "korall kft")
+      "inv:sz-1|korall kft",
     );
   });
 

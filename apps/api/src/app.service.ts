@@ -3,6 +3,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import type { DoseProjectionHealth, HealthResponse } from "@acropora/types";
 
 import { releaseCommitSources } from "./common/release-info.util.js";
+import { videoUploadTempHealth } from "./mediatar/video-upload/media-video-upload.health.js";
 import { toDoseProjectionHealth } from "./products/dose-effects/dose-projection.rules.js";
 import { readDoseProjectionStatus } from "./products/dose-effects/dose-projection.service.js";
 import { checkRedisHealth } from "./health/redis-health.js";
@@ -95,6 +96,7 @@ export class AppService {
       uptime: Math.round(process.uptime()),
       timestamp: new Date().toISOString(),
       doseProjection,
+      videoUploadTemp: videoUploadTempHealth(),
     };
   }
 }

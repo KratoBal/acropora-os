@@ -71,10 +71,12 @@ export class SessionRepository extends Repository {
     userId: string,
     token: string,
     ttlMs: number,
+    kind: "USER" | "ONDEMAND" = "USER",
   ): Promise<StoredSession> {
     const session = await this.database.session.create({
       data: {
         userId,
+        kind,
         tokenHash: hashSessionToken(token),
         expiresAt: new Date(Date.now() + ttlMs),
       },
@@ -156,11 +158,16 @@ export class SessionRepository extends Repository {
     };
   }
 
-  /** A read without expiry/sliding side effects, including expired assistants. */
-  async findAssistant(token: string): Promise<StoredSession | null> {
+  /** Every kind but a person's own (`USER`): a read without expiry/sliding side effects, including expired ones. */
+  async findRestricted(token: string): Promise<StoredSession | null> {
     const session = await this.database.session.findUnique({
       where: { tokenHash: hashSessionToken(token) },
     });
+    return session && session.kind !== "USER" ? session : null;
+  }
+
+  async findAssistant(token: string): Promise<StoredSession | null> {
+    const session = await this.findRestricted(token);
     return session?.kind === "ASSISTANT_READONLY" ? session : null;
   }
 

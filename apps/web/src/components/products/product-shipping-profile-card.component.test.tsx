@@ -64,6 +64,31 @@ describe("ProductShippingProfileCard", () => {
    * IGENIS negy "nem"-et mutat. Enelkul az elozo allitas ures: egy olyan lap is
    * kielegitene, ami soha semmit nem rajzol ki.
    */
+  // AZ OS-BEN FELVETT TERMÉK (kártya 94f8e5d0, acrobot 71030). MI PIROSÍT: ha a helyi terméknél is "A UNAS-ból töltődik" állna; ha a UNAS-termék felirata megváltozna.
+  it("az OS-ben felvett terméknél nem azt mondja, hogy a UNAS-ból töltődik", async () => {
+    api.getShippingProfile.mockReturnValue(kesobb(null));
+    const { unmount } = render(
+      <ProductShippingProfileCard
+        token="token-1"
+        productId="product-1"
+        canManage
+        local
+      />,
+    );
+    expect(await screen.findByText(/nincs UNAS-adata/)).toBeTruthy();
+    expect(screen.queryByText(/A UNAS-ból töltődik/)).toBeNull();
+    unmount();
+    api.getShippingProfile.mockReturnValue(kesobb(null));
+    render(
+      <ProductShippingProfileCard
+        token="token-1"
+        productId="product-1"
+        canManage
+      />,
+    );
+    expect(await screen.findByText(/A UNAS-ból töltődik/)).toBeTruthy();
+  });
+
   it("megvizsgált terméknél a csupa nem IS látszik", async () => {
     api.getShippingProfile.mockReturnValue(kesobb(profil()));
 

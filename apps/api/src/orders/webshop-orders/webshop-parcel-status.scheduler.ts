@@ -28,6 +28,7 @@ import {
 const PREFIX: Record<ParcelSyncCarrier, string> = {
   gls: "GLS",
   foxpost: "FOXPOST",
+  mpl: "MPL",
 };
 export interface GlsStatusSyncConfig {
   enabled: boolean;
@@ -58,7 +59,9 @@ export function parcelStatusSyncConfig(
   const enabled =
     carrier === "foxpost"
       ? env.FOXPOST_STATUS_SYNC_ENABLED
-      : env.GLS_STATUS_SYNC_ENABLED;
+      : carrier === "mpl"
+        ? env.MPL_STATUS_SYNC_ENABLED
+        : env.GLS_STATUS_SYNC_ENABLED;
   if (enabled !== "true")
     return { enabled: false, intervalMs: 0, startupDelayMs: 0 };
   return {
@@ -67,7 +70,9 @@ export function parcelStatusSyncConfig(
       boundedMinutes(
         carrier === "foxpost"
           ? env.FOXPOST_STATUS_SYNC_INTERVAL_MINUTES
-          : env.GLS_STATUS_SYNC_INTERVAL_MINUTES,
+          : carrier === "mpl"
+            ? env.MPL_STATUS_SYNC_INTERVAL_MINUTES
+            : env.GLS_STATUS_SYNC_INTERVAL_MINUTES,
         360,
         15,
         1440,
@@ -77,7 +82,9 @@ export function parcelStatusSyncConfig(
       boundedMinutes(
         carrier === "foxpost"
           ? env.FOXPOST_STATUS_SYNC_STARTUP_DELAY_MINUTES
-          : env.GLS_STATUS_SYNC_STARTUP_DELAY_MINUTES,
+          : carrier === "mpl"
+            ? env.MPL_STATUS_SYNC_STARTUP_DELAY_MINUTES
+            : env.GLS_STATUS_SYNC_STARTUP_DELAY_MINUTES,
         10,
         0,
         240,
@@ -173,7 +180,7 @@ export class WebshopParcelStatusScheduler
   ) {}
 
   onModuleInit(): void {
-    for (const carrier of ["gls", "foxpost"] as const) {
+    for (const carrier of ["gls", "foxpost", "mpl"] as const) {
       const config = parcelStatusSyncConfig(process.env, carrier);
       if (config.enabled)
         this.schedule(carrier, config.startupDelayMs, config.intervalMs);
@@ -261,7 +268,7 @@ export class WebshopParcelStatusScheduler
       };
     };
     return {
-      carriers: { gls: one("gls"), foxpost: one("foxpost") },
+      carriers: { gls: one("gls"), foxpost: one("foxpost"), mpl: one("mpl") },
       notifyCustomer: notifyOnClose(env),
     };
   }

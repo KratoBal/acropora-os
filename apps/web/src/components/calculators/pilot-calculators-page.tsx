@@ -99,26 +99,20 @@ export function PilotCalculatorsPage() {
         setSuggested({ KALCIUM: null, MAGNEZIUM: null, KH: null });
         return;
       }
+      // each parameter's most recent value from the server (task os-meresnaplo-lapozas): a paged list of AquaWiz KH and pH rows
+      // would hide the calcium and the magnesium
       void aquariumsApi
-        .listMeasurements(token, aquariumId)
+        .latestMeasurements(token, aquariumId)
         .then((response) => {
           const latestFor = (
             parameterCode: "KALCIUM" | "MAGNEZIUM" | "KH",
           ): CalculatorSuggestedCurrent | null => {
-            let latest: CalculatorSuggestedCurrent | null = null;
-            for (const occasion of response.occasions) {
-              const found = occasion.values.find(
-                (value) => value.parameterCode === parameterCode,
-              );
-              if (!found) continue;
-              if (!latest || occasion.measuredAt > latest.measuredAt) {
-                latest = {
-                  value: found.value,
-                  measuredAt: occasion.measuredAt,
-                };
-              }
-            }
-            return latest;
+            const found = response.values.find(
+              (value) => value.parameterCode === parameterCode,
+            );
+            return found
+              ? { value: found.value, measuredAt: found.measuredAt }
+              : null;
           };
           setSuggested({
             KALCIUM: latestFor("KALCIUM"),

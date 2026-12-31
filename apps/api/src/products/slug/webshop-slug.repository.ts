@@ -32,6 +32,7 @@ export class PrismaWebshopSlugStore implements WebshopSlugStore {
       where: { id: productId },
       select: {
         name: true,
+        webshopExcluded: true,
         // a vetítés sorrendje: az első aktív változat
         variants: {
           where: { isActive: true },
@@ -42,7 +43,11 @@ export class PrismaWebshopSlugStore implements WebshopSlugStore {
       },
     });
     if (!product) return null;
-    return { name: product.name, primarySku: product.variants[0]?.sku ?? null };
+    return {
+      name: product.name,
+      primarySku: product.variants[0]?.sku ?? null,
+      webshopExcluded: product.webshopExcluded,
+    };
   }
 
   async takenWithPrefix(prefix: string): Promise<Set<string>> {

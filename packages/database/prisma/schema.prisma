@@ -239,6 +239,9 @@ enum OutgoingPaymentMarkSource {
   /// egy banki jóváírás, amelynek közleménye több saját számlát nevez meg (kártya aeddb2c3, Balázs
   /// 2026-11-04 16:36 UTC: „2026/00083,86,85,84”); a `sourceRef` a jóváírás (`BankTransaction.id`)
   BANK_TRANSFER
+  /// a webshop kártyás fizetése a Stripe-elszámolás feloldott sorából (E8, acrobot 77664); a `sourceRef` a Stripe
+  /// tranzakció (`StripeTransactionLine.stripeTransactionId`)
+  STRIPE
 }
 
 enum GlsSyncRunStatus {
@@ -304,10 +307,12 @@ enum StockMovementStatus {
 /// DRAFT: az Excel sablon kiment, számlálásra vár.
 /// UPLOADED: a leltározott mennyiségek visszatöltve, korrekcióra várnak.
 /// CORRECTED: a korrekció lefutott (StockItem frissült, UNAS push megtörtént).
+/// DISCARDED: lezárás nélkül elvetve (leltár-átnézés, acrobot 75691): a készlethez és a mozgásokhoz nem nyúlt, a tételek maradnak.
 enum InventoryCountStatus {
   DRAFT
   UPLOADED
   CORRECTED
+  DISCARDED
 }
 
 /// Soronkénti UNAS setStock push kimenetele a korrekció során.
@@ -964,6 +969,7 @@ model User {
   /// A gépi tokenek, amik ennek a felhasználónak a nevében járnak el.
   serviceTokens          ServiceToken[]                @relation("ServiceTokenUser")
   assistantThreads       AssistantConversationThread[]
+  mplDayCloses           MplDayClose[]                 @relation("MplDayCloseClosedBy")
   /// A menüből kedvencnek jelölt oldalai (csillag gomb, "Kedvencekbe").
   favorites              UserFavorite[]
   teleprompterScripts    TeleprompterScript[]
@@ -1081,11 +1087,15 @@ model User {
   auditLogs                           AuditLog[]
   domainEvents                        DomainEvent[]
   stockMovements                      StockMovement[]
-  startedInventoryCounts              InventoryCount[]
+  startedInventoryCounts              InventoryCount[]                    @relation("InventoryCountStartedBy")
+  discardedInventoryCounts            InventoryCount[]                    @relation("InventoryCountDiscardedBy")
+  countedInventoryCountLines          InventoryCountLine[]                @relation("InventoryCountLineCountedBy")
+  addedInventoryCountLines            InventoryCountLine[]                @relation("InventoryCountLineAddedBy")
   posSales                            SalesOrder[]
   createdPurchaseInvoices             PurchaseInvoice[]
   unasCredentialsUpdated              UnasConnectionSetting[]             @relation("UnasCredentialUpdatedBy")
   navCredentialsUpdated               NavConnectionSetting[]              @relation("NavCredentialUpdatedBy")
+  aquawizCredentialsUpdated           AquaWizConnectionSetting[]          @relation("AquaWizCredentialUpdatedBy")
   szamlazzCredentialsUpdated          SzamlazzConnectionSetting[]         @relation("SzamlazzCredentialUpdatedBy")
   medusaCredentialsUpdated            MedusaConnectionSetting[]           @relation("MedusaCredentialUpdatedBy")
   stockReconciliationRepairs          StockReconciliationRepair[]
@@ -1147,6 +1157,10 @@ model User {
   receivedRequestItems                MaterialRequestItem[]               @relation("MaterialRequestItemReceivedBy")
   materialRequestEvents               MaterialRequestEvent[]              @relation("MaterialRequestEventActor")
   materialRequestComments             MaterialRequestComment[]            @relation("MaterialRequestCommentAuthor")
+  /// Beszerzéstámogatás (beszerzes-s1): the requests a colleague owns or created, and the log rows they wrote
+  sourcingRequestsOwned               SourcingRequest[]                   @relation("SourcingRequestOwner")
+  sourcingRequestsCreated             SourcingRequest[]                   @relation("SourcingRequestCreatedBy")
+  sourcingRequestLogs                 SourcingRequestLog[]                @relation("SourcingRequestLogActor")
   deviceTokens                        DeviceToken[]
   /// Az Üzenetek modul (1. fázis, kártya 51d7aba0): az általa indított
   /// beszélgetések, a tagságai, az elküldött és az általa törölt üzenetek.
@@ -1168,6 +1182,8 @@ model User {
   customer                            Customer?                           @relation("CustomerPortalUser", fields: [customerId], references: [id], onDelete: Restrict)
   supplier                            Supplier?                           @relation("SupplierPortalUser", fields: [supplierId], references: [id], onDelete: Restrict)
   ticketMailTemplates                 TicketMailTemplate[]                @relation("TicketMailTemplateUpdatedBy")
+  webshopLegalTexts                   WebshopLegalText[]                  @relation("WebshopLegalTextUpdatedBy")
+  webshopLegalVersions                WebshopLegalVersion[]               @relation("WebshopLegalVersionCreatedBy")
   mailImages                          MailImage[]                         @relation("MailImageUploadedBy")
   invoicesCreated                     Invoice[]                           @relation("InvoiceCreatedBy")
   invoicesIssued                      Invoice[]                           @relation("InvoiceIssuedBy")
@@ -1176,6 +1192,7 @@ model User {
   stripeLinesApproved                 StripeTransactionLine[]             @relation("StripeLineManualApprovedBy")
   mortalityRecordsRecorded            MortalityRecord[]                   @relation("MortalityRecordRecordedBy")
   posInternalUses                     PosInternalUse[]                    @relation("PosInternalUsePerformedBy")
+  posReturns                          PosReturn[]                         @relation("PosReturnPerformedBy")
   operationsLogEntriesRecorded        OperationsLogEntry[]                @relation("OperationsLogEntryRecordedBy")
   operationsLogEntryParticipations    OperationsLogEntryParticipant[]
   operationsLogDocumentsUploaded      OperationsLogEntryDocument[]        @relation("OperationsLogEntryDocumentUploadedBy")
@@ -1199,6 +1216,8 @@ model User {
   incomingReadingsReviewed            IncomingDocumentReading[]           @relation("IncomingDocumentReadingReviewedBy")
   measurementRecommendationsRequested AquariumMeasurementRecommendation[] @relation("MeasurementRecommendationRequestedBy")
   measurementRecommendationsApproved  AquariumMeasurementRecommendation[] @relation("MeasurementRecommendationApprovedBy")
+  icpLabLettersRequested              IcpLabLetter[]                      @relation("IcpLabLetterRequestedBy")
+  icpLabLettersApproved               IcpLabLetter[]                      @relation("IcpLabLetterApprovedBy")
   recordedDoseEffects                 ProductDoseEffect[]                 @relation("DoseEffectRecordedBy")
   verifiedDoseEffects                 ProductDoseEffect[]                 @relation("DoseEffectVerifiedBy")
   doseEffectVersions                  ProductDoseEffectVersion[]          @relation("DoseEffectVersionBy")
@@ -1263,6 +1282,8 @@ enum DevicePlatform {
 enum SessionKind {
   USER
   ASSISTANT_READONLY
+  /// Az Acropora OnDemand belepese: csak a videoprojektek utvonalait nyitja (`auth/ondemand-session.policy.ts`).
+  ONDEMAND
 }
 
 /// A session token maga sosem kerül adatbázisba - kizárólag a SHA-256
@@ -1516,6 +1537,20 @@ model Product {
   /// piszkozatkent), ha a felvevo kifejezetten kerte. Alapertek hamis, tehat a
   /// meglevo termekek vetitese nem valtozik.
   webshopExcluded  Boolean                  @default(false)
+  /// AZ OS ELREJTETTE A WEBSHOPBOL (task os-webshop-kategoria-felulir, acrobot 74679): Acropora-tulajdonu FELULIRAS, amit a UNAS-szinkron es a `webshopSellable` ujraszamolasa (reconcile)
+  /// SOHA nem ir. Igaz: a termek a UNAS szerint vasarolhato akar, a vetites nem teszi ki (piszkozat, nincs ertekesitesi csatorna). Alapertek hamis: a termek koveti a UNAS-t.
+  webshopHiddenByOs Boolean                 @default(false)
+  /// AZ OS SAJAT RENDELESI KORLATA (acrobot 77810, kartya 53e6be68): a legkisebb rendelheto mennyiseg es a lepeskoz, amit az OS ir, a UNAS-szinkron
+  /// SOHA. A vetites mezonkent ezt nezi eloszor, es csak ures ertek mellett a UNAS-tukret (`UnasProductSnapshot.minimumOrderQuantity`, `orderQuantityStep`).
+  /// A T7 utan a tukor befagy, tehat ez az egyetlen javitasi ut (a Triton "kimert" termekek egysege). Ures: a termek koveti a tukret, ahogy eddig.
+  ownMinimumOrderQuantity Decimal?          @db.Decimal(19, 6)
+  ownOrderQuantityStep    Decimal?          @db.Decimal(19, 6)
+  /// KESZLETKEZELT-E A TERMEK (Balazs, 2026-12-12 12:27 UTC, az OS "Uj termek" urlap: "Nem kell ra keszlet"; acrobot 70958).
+  /// Hamis: a termek eladasa nem ir keszletmozgast, a leltar nem veszi fel, a keszlet-kijelzes nem allit nullat. Egy vizmeres
+  /// (szolgaltatas) vagy az ozmoviz (fizikai, de keszlet nelkul) ezt hasznalja; a `type` SERVICE ERTEKE NEM ELEG, mert az ozmoviz
+  /// fizikai. Alapertek IGAZ, tehat minden mai termek valtozatlan marad. A POS-kapu (kovetkezo PR) csak a hamis erteku,
+  /// Acropora-gazdaju termeket engedi eladni.
+  stockTracked     Boolean                  @default(true)
   /// Acropora-owned manual decision. UNAS does not calculate or overwrite it.
   advisorKind      ProductAdvisorKind?
   archivedAt       DateTime?
@@ -1595,6 +1630,7 @@ model Product {
   articleLinks               ArticleProduct[]
   /// the live animal arrivals that name this product (card f4e4832b, V2.6 S2)
   livestockArrivals          LivestockArrival[]
+  sourcingRequestItems       SourcingRequestItem[]
 
   @@index([brandId])
   @@index([categoryId])
@@ -1720,6 +1756,8 @@ model ProductVariant {
   quoteCreatedBomItems       QuoteBomItem[]                @relation("QuoteCreatedVariant")
   knowledgeFacts             ProductKnowledgeFact[]
   posInternalUseLines        PosInternalUseLine[]
+  posSaleLineStocks          PosSaleLineStock[]
+  posReturnStocks            PosReturnStock[]
   materialRequestItems       MaterialRequestItem[]         @relation("MaterialRequestItemVariant")
 
   @@unique([productId, unasVariantKey])
@@ -1745,6 +1783,16 @@ model Brand {
   intro             String?             @db.Text
   /// The brand name the Merchant feed sends when it differs from `name`.
   merchantBrandName String?
+  /// The brand page template (card 15b5ad54): all optional, an empty one is not drawn. The about text is `intro`. The accent colour carries white text at
+  /// 4.5:1 (checked on save), the pictures are https, under the webshop's own image address (`BRAND_IMAGE_URL_PREFIX`) when it is set.
+  accentColor        String?
+  heroImageUrl       String?
+  heroImageMobileUrl String?
+  tagline            String?
+  facts              Json?
+  gallery            Json?
+  categoryImages     Json?
+  showTileSection    Boolean             @default(true)
   createdAt         DateTime            @default(now())
   updatedAt         DateTime            @updatedAt
   products          Product[]
@@ -1828,6 +1876,12 @@ model StoreCategory {
   imageUrl        String?
   sortOrder       Int      @default(0)
   isActive        Boolean  @default(true)
+  /// A termeklista ALATTI szoveg (a lista feletti az `intro`); kategoria-kezelo, kartya adf9ee85.
+  descriptionBottom String?
+  /// Megjelenik a kirakat fejlec-menujeben (alapbol igen).
+  showInMenu        Boolean  @default(true)
+  /// A nyitooldal bal oszlopaban (Balazs 2026-12-13); alapbol nem.
+  showOnHomepage    Boolean  @default(false)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
@@ -2099,6 +2153,9 @@ enum ProductBarcodeSource {
   /// Ember által jóváhagyott névpár beszállítói árlista-sorából pótolt vonalkód
   /// (task vonalkod-forras-ertek): a commerce újraindítása előtt külön kezelendő.
   SUPPLIER_PRICE_LIST
+  /// Leltár közben felvett vonalkód (os-leltar-s4, acrobot 75490): csak hozzáadás, a
+  /// felvevő a `verifiedBy`; forrás szerint visszavonható.
+  INVENTORY_COUNT
 }
 
 model CatalogImportBatch {
@@ -2290,6 +2347,7 @@ model Supplier {
   portalUsers           User[]                    @relation("SupplierPortalUser")
   mortalityRecords      MortalityRecord[]
   quoteBomItems         QuoteBomItem[]
+  sourcingRequestItems  SourcingRequestItem[]
 
   @@index([country, isActive])
 }
@@ -2988,12 +3046,15 @@ model StockMovement {
 }
 
 model StockMovementLine {
-  id               String  @id @default(cuid())
+  id               String   @id @default(cuid())
   movementId       String
   variantId        String
   sourceLocationId String?
   targetLocationId String?
-  quantity         Decimal @db.Decimal(19, 6)
+  quantity         Decimal  @db.Decimal(19, 6)
+  /// Az előjeles hatás az onHand-re (leltár-átnézés 17. pont): a `quantity` abszolút, az ADJUSTMENT iránya ezért eddig nem volt
+  /// visszafejthető. A közös író minden új sorba kitölti; a régi sorokon NULL (nincs visszatöltés), ott a típus szerinti szabály marad.
+  signedQuantity   Decimal? @db.Decimal(19, 6)
   unit             String
   lotId            String?
   serialNumberId   String?
@@ -3025,6 +3086,8 @@ enum UnasStockSyncSourceProcess {
   POS_SALE
   /// a POS „Belső felhasználás” (kártya ec51e614)
   POS_INTERNAL_USE
+  /// Pénztári visszavétel (kártya 0beddccf): a visszahozott áru a készletre.
+  POS_RETURN
   UNAS_ORDER_IMPORT
   UNAS_ORDER_UPDATE
   UNAS_ORDER_CANCEL
@@ -3115,19 +3178,23 @@ model UnasStockSyncOutbox {
 /// kitöltött, majd visszatöltött darabszám-számlálás, amiből egy StockMovement
 /// (ADJUSTMENT) korrekció és UNAS setStock push készül.
 model InventoryCount {
-  id          String               @id @default(cuid())
-  countNumber String               @unique
-  warehouseId String
-  status      InventoryCountStatus @default(DRAFT)
-  startedById String?
-  uploadedAt  DateTime?
-  correctedAt DateTime?
-  createdAt   DateTime             @default(now())
-  updatedAt   DateTime             @updatedAt
+  id            String               @id @default(cuid())
+  countNumber   String               @unique
+  warehouseId   String
+  status        InventoryCountStatus @default(DRAFT)
+  startedById   String?
+  uploadedAt    DateTime?
+  correctedAt   DateTime?
+  /// Ki és mikor vetette el lezárás nélkül (DISCARDED).
+  discardedAt   DateTime?
+  discardedById String?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
 
-  warehouse Warehouse            @relation(fields: [warehouseId], references: [id])
-  startedBy User?                @relation(fields: [startedById], references: [id], onDelete: SetNull)
-  lines     InventoryCountLine[]
+  warehouse   Warehouse            @relation(fields: [warehouseId], references: [id])
+  startedBy   User?                @relation("InventoryCountStartedBy", fields: [startedById], references: [id], onDelete: SetNull)
+  discardedBy User?                @relation("InventoryCountDiscardedBy", fields: [discardedById], references: [id], onDelete: SetNull)
+  lines       InventoryCountLine[]
 
   @@index([status, createdAt])
 }
@@ -3140,9 +3207,18 @@ model InventoryCountLine {
   countedQty       Decimal?                     @db.Decimal(19, 6)
   syncStatus       InventoryCountLineSyncStatus @default(PENDING)
   syncError        String?
+  /// Ki és mikor írta be a számolt mennyiséget utoljára (a felületen vagy egy lap feltöltésével; leltár-átnézés 7. pont).
+  countedById      String?
+  countedAt        DateTime?
+  /// Leltár közben felvett tétel (leltár-átnézés 18. pont): ki és mikor vette fel; az `expectedQty` ilyenkor a felvételkori
+  /// készlet, nem az indításkori. NULL az indításkor létrejött tételeken.
+  addedById        String?
+  addedAt          DateTime?
 
   inventoryCount InventoryCount @relation(fields: [inventoryCountId], references: [id], onDelete: Cascade)
   variant        ProductVariant @relation(fields: [variantId], references: [id])
+  countedBy      User?          @relation("InventoryCountLineCountedBy", fields: [countedById], references: [id], onDelete: SetNull)
+  addedBy        User?          @relation("InventoryCountLineAddedBy", fields: [addedById], references: [id], onDelete: SetNull)
 
   @@unique([inventoryCountId, variantId])
   @@index([inventoryCountId])
@@ -3244,6 +3320,7 @@ model Customer {
   reefClubLinks        ReefClubCustomerLink[]
   reefClubLinkCodes    ReefClubLinkCode[]
   rentals              Rental[]
+  sourcingRequests     SourcingRequest[]
 
   @@index([displayName])
   @@index([email])
@@ -3401,6 +3478,8 @@ model SalesOrder {
   /// a `paymentMethod` a MARADÉK kiegyenlítésének módja, tehát a fizetési összesítő `totalGross - loyaltyRedeemedHuf`-ot számol.
   loyaltyRedeemedPoints            Int?
   loyaltyRedeemedHuf               Decimal?            @db.Decimal(19, 4)
+  /// A pénztár egy kérésének azonosítója: az ismétlés ugyanazt az eladást adja (53db2255). Null: nem pénztári, vagy a kulcs előtti eladás.
+  posRequestKey                    String?             @unique
   /// A UNAS-oldali Invoice.Status (getOrder API) legutóbb szinkronizált,
   /// read-only tükrözése - lásd UnasInvoiceStatus doc-comment. Null = nem
   /// UNAS-eredetű rendelés, vagy még nem érkezett hozzá UNAS-szinkron. Az
@@ -3479,6 +3558,7 @@ model SalesOrder {
   posLoyaltyUnasAccrual  PosLoyaltyUnasAccrual?
   posLoyaltyRedemption   PosLoyaltyRedemption?
   posLoyaltyReversals    PosLoyaltyReversal[]
+  posReturns             PosReturn[]
 
   @@index([status, createdAt])
   @@index([businessStatus, createdAt])
@@ -3552,8 +3632,10 @@ model SalesOrderLine {
   /// így a korábbi eltávolítás története nem íródik felül.
   unasRemovedAt   DateTime?
 
-  order   SalesOrder      @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  order          SalesOrder         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variant        ProductVariant?    @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  posStock       PosSaleLineStock[]
+  posReturnLines PosReturnLine[]
 
   @@index([orderId])
   @@index([orderId, unasRemovedAt])
@@ -4006,6 +4088,10 @@ model Invoice {
   /// A díjbekérő, amelyből ez a számla vagy előlegszámla készült. A
   /// Számlázz.hu-nak a `dijbekeroSzamlaszam` mezőben megy.
   proformaInvoiceId       String?
+  /// Végszámla-vázlatnál: az ajánlat-verzió, amelyből a tételei készültek (2026-12-15). Ha azóta az ajánlatot
+  /// módosították (új verzió), a vázlat elavult: a felület jelzi, és a kiállítás a tételek frissítéséig nem indul.
+  /// Nincs idegen kulcs: nyom, mint a `QuoteItem.copiedFromItemId`; NULL a régebbi és a nem ajánlathoz kötött soron.
+  linesFromQuoteVersionId String?
   /// A fizetési mód szövege, ahogy a bizonylaton áll ("Átutalás").
   paymentMethod           String?
   /// A bizonylat nyelve (ISO 639-1); NULL = magyar.
@@ -4046,6 +4132,8 @@ model Invoice {
 
   /// #1582 P7: the quote milestone this proforma was prepared from
   quoteMilestone QuotePaymentMilestone? @relation("QuoteMilestoneProforma")
+  /// A kifizetett díjbekérő automatikus előlegszámlája (kártya ac1ac9b8): a próbálkozás jelölése.
+  autoAdvance    ProformaAutoAdvance?
 
   @@unique([source, szamlazzInvoiceId])
   /// Idempotencia-kulcs a UNAS read-only számlatükör upsertjéhez (és
@@ -4840,6 +4928,7 @@ model Aquarium {
   ownerAccount            ReefClubAccount?                    @relation(fields: [ownerAccountId], references: [id], onDelete: Cascade)
   department              WorksheetDepartment?                @relation(fields: [departmentId], references: [id], onDelete: Restrict)
   measurements            AquariumMeasurement[]
+  aquawizConnections      AquaWizConnectionSetting[]
   serviceJobs             ServiceJob[]
   assets                  Asset[]
   /// A FELSZERELT BERENDEZÉSEK, SAJÁT TÁBLÁBAN -- NEM az `Asset` (eszköz-
@@ -5907,6 +5996,8 @@ model Document {
 
   @@index([sha256])
   @@index([mirrored])
+  icpReport      IcpReport?
+  icpRead        IcpDocumentRead?
 }
 
 /// WHAT A DOCUMENT BELONGS TO. No foreign key to the owner (the owner can be any table); for the three mirrored owners the
@@ -5946,6 +6037,8 @@ enum DocumentOwnerType {
   ORDER
   PARTNER
   SUPPLIER
+  /// a sourcing request's item: the photos of what the customer asked for (beszerzes-kep)
+  SOURCING_REQUEST_ITEM
 }
 
 model AssetEvent {
@@ -7078,6 +7171,148 @@ model MaterialRequestComment {
   @@index([materialRequestId, createdAt])
 }
 
+/// BESZERZÉSTÁMOGATÁS (beszerzes-s1, card 7fdeb4bb; Balázs 2026-12-14, plan exchange/beszerzestamogatas/terv-2026-12-14.md):
+/// where a customer's request reached us. Messenger is two channels on purpose: the company page and Luca's own account.
+enum SourcingRequestChannel {
+  EMAIL
+  MESSENGER_COMPANY
+  MESSENGER_PRIVATE
+  IN_STORE
+  PHONE
+  OTHER
+}
+
+/// One item's way from the customer's question to the hand-over. The status is PER ITEM: one request can ask for three
+/// things, and one of them may be lost while the others arrive. HANDED_OVER and LOST close an item; the request is open
+/// while any of its items is open. The allowed steps are the API's (`sourcing-request-workflow.ts`), not the database's.
+enum SourcingItemStatus {
+  NEW
+  RESEARCHING
+  PRICE_GIVEN
+  ACCEPTED
+  ORDERED
+  ARRIVED
+  CUSTOMER_NOTIFIED
+  HANDED_OVER
+  LOST
+}
+
+/// Why an item was lost; a LOST item always has one (DB CHECK `SourcingRequestItem_lost_has_reason`).
+enum SourcingLostReason {
+  TOO_EXPENSIVE
+  UNAVAILABLE
+  CHANGED_MIND
+  NO_ANSWER
+  OTHER
+  BOUGHT_ELSEWHERE
+}
+
+/// What one log row records. The log is append-only: nothing updates or deletes a row.
+enum SourcingRequestLogKind {
+  CREATED
+  ITEM_ADDED
+  ITEM_UPDATED
+  STATUS_CHANGED
+  NOTE
+}
+
+/// A customer's request for something we do not have now. A light tracker, not a sale: no quote document, no order, no
+/// deposit (Balázs, 2026-12-14 18:02 UTC); the price is a field on the item and the acceptance is a status step. Entries
+/// are manual (no Messenger or e-mail integration).
+///
+/// THE CUSTOMER IS AN EXISTING `Customer` OR WRITTEN IN: most of these people are not in the customer register, and
+/// creating one for a question would be more work than the question. The name is always there: with a linked customer
+/// it is the customer's name at entry, so the request still says who asked if the customer leaves the register. The
+/// name, phone and e-mail are personal data (anonymization register).
+model SourcingRequest {
+  id            String                 @id @default(cuid())
+  customerId    String?
+  contactName   String
+  contactPhone  String?
+  contactEmail  String?
+  channel       SourcingRequestChannel
+  /// when the customer asked (it may be earlier than the entry)
+  receivedAt    DateTime               @default(now())
+  /// who follows it up; the creator by default
+  ownerId       String?
+  createdById   String?
+  note          String?
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+
+  /// `SetNull`: a customer removed from the register does not take the request with it; the written-in contact stays
+  customer  Customer?             @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  owner     User?                 @relation("SourcingRequestOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  createdBy User?                 @relation("SourcingRequestCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  items     SourcingRequestItem[]
+  log       SourcingRequestLog[]
+
+  @@index([receivedAt])
+  @@index([ownerId, receivedAt])
+  @@index([customerId])
+}
+
+/// One thing the customer asked for: a catalogue product, or free text; livestock as species and size text (there is no
+/// species model, plan decision). A description or a species is always there (DB CHECK `SourcingRequestItem_has_subject`):
+/// for a catalogue product the description is the product's name at entry, so the item still says what was asked if the
+/// product goes. Prices are gross HUF, whole forints, not negative.
+model SourcingRequestItem {
+  id                String              @id @default(cuid())
+  sourcingRequestId String
+  position          Int
+  productId         String?
+  description       String?
+  species           String?
+  size              String?
+  /// a positive count (DB CHECK `SourcingRequestItem_quantity_positive`)
+  quantity          Int                 @default(1)
+  supplierId        String?
+  /// the supplier when it is not in the register
+  supplierName      String?
+  purchasePrice     Decimal?            @db.Decimal(12, 0)
+  quotedPrice       Decimal?            @db.Decimal(12, 0)
+  expectedArrivalOn DateTime?           @db.Date
+  status            SourcingItemStatus  @default(NEW)
+  /// when the status last changed: the "price given, no answer for N days" reminder (S4) reads it
+  statusChangedAt   DateTime            @default(now())
+  lostReason        SourcingLostReason?
+  lostNote          String?
+
+  sourcingRequest SourcingRequest      @relation(fields: [sourcingRequestId], references: [id], onDelete: Cascade)
+  product         Product?             @relation(fields: [productId], references: [id], onDelete: SetNull)
+  supplier        Supplier?            @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  log             SourcingRequestLog[]
+
+  @@unique([sourcingRequestId, position])
+  @@index([status, expectedArrivalOn])
+  @@index([productId])
+}
+
+/// The request's dated history: who, through which channel, what. Status changes write a row in the same transaction as
+/// the change (`fromStatus`, `toStatus`, the item; DB CHECK `SourcingRequestLog_status_change_has_to_status`); a NOTE is
+/// a contact with the customer or a remark.
+model SourcingRequestLog {
+  id                String                  @id @default(cuid())
+  sourcingRequestId String
+  /// the item a status change or an item edit is about; `SetNull` keeps the row if an item ever goes
+  itemId            String?
+  kind              SourcingRequestLogKind
+  fromStatus        SourcingItemStatus?
+  toStatus          SourcingItemStatus?
+  channel           SourcingRequestChannel?
+  text              String?
+  /// ITEM_UPDATED: the names of the changed fields (not their values)
+  payload           Json?
+  actorUserId       String?
+  createdAt         DateTime                @default(now())
+
+  sourcingRequest SourcingRequest      @relation(fields: [sourcingRequestId], references: [id], onDelete: Cascade)
+  item            SourcingRequestItem? @relation(fields: [itemId], references: [id], onDelete: SetNull)
+  actor           User?                @relation("SourcingRequestLogActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([sourcingRequestId, createdAt])
+}
+
 /// Az aláírás a VERZIÓHOZ tartozik, nem a munkalaphoz. Ha egy már aláírt lap
 /// módosul, a régi aláírás az előző verziót igazolja, és az újra nem
 /// érvényes: az új verzió állapota "aláírásra vár". Enélkül előállna az az
@@ -7303,36 +7538,162 @@ model AquariumMeasurementRecommendation {
   @@index([status, approvedAt])
 }
 
+/// WHICH SAMPLE OF A LAB REPORT A RESULT BELONGS TO: the aquarium's own water, or the reverse-osmosis water the report measures
+/// next to it. The same element code appears in both, so the kind is part of a result's identity.
+enum IcpSampleKind {
+  TANK
+  RO_WATER
+}
+
+/// WHAT BECAME OF AN ICP_RESULT DOCUMENT WHEN IT WAS READ (task os-icp-faunamarin).
+///   READ        its values are in an IcpReport
+///   UNREADABLE  the document is kept, its values are not read: `reasonCode` says why (the list is the reader's, never free text)
+///   CONFLICT    the same lab report already belongs to ANOTHER aquarium; nothing was written
+///   SUPERSEDED  the same report was uploaded again for the same aquarium; the newer document holds the values
+enum IcpReadStatus {
+  READ
+  UNREADABLE
+  CONFLICT
+  SUPERSEDED
+}
+
 model IcpReport {
   id             String      @id @default(cuid())
-  reportNumber   String      @unique
+  /// THE LAB'S ANALYSIS NUMBER (Fauna Marin: 341202), NOT the sample number: a re-analysis of the same sample gets another analysis
+  /// number and is rightly another report. Unique per laboratory (two labs' numbering can collide).
+  reportNumber   String
+  /// The lab's sample number (Fauna Marin: 21600340).
+  sampleNumber   String?
   aquariumId     String?
   laboratoryCode String
+  /// An ORGANIC report has no element results: its rows are `organicResults` and `screeningHits`. Whatever picks "the ICP report"
+  /// of an aquarium for element values must ask for INORGANIC.
+  kind           IcpReportKind @default(INORGANIC)
+  /// rows of an organic report the laboratory did not measure ("n.b"): they are not stored, only counted
+  unmeasuredRows Int?
   sampledAt      DateTime?
   reportedAt     DateTime?
   sourceFileUrl  String?
   sourceFileHash String?
+  /// THE STORED DOCUMENT THE VALUES WERE READ FROM. The document's deletion takes the report (and its results) with it, so a
+  /// deleted document leaves no values behind. Null on a report that was not read from a document.
+  documentId     String?     @unique
+  document       Document?   @relation(fields: [documentId], references: [id], onDelete: Cascade)
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
   results        IcpResult[]
+  organicResults IcpOrganicResult[]
+  screeningHits  IcpScreeningHit[]
+  letter         IcpLabLetter?
+  reads          IcpDocumentRead[]
 
+  @@unique([laboratoryCode, reportNumber])
   @@index([aquariumId, reportedAt])
   @@index([laboratoryCode, reportedAt])
 }
 
-model IcpResult {
-  id          String    @id @default(cuid())
-  reportId    String
-  elementCode String
-  value       Decimal   @db.Decimal(19, 8)
-  unit        String
-  minimum     Decimal?  @db.Decimal(19, 8)
-  maximum     Decimal?  @db.Decimal(19, 8)
-  target      Decimal?  @db.Decimal(19, 8)
-  trend       String?
-  report      IcpReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+enum IcpReportKind {
+  INORGANIC
+  ORGANIC
+}
 
-  @@unique([reportId, elementCode])
+/// One substance of a targeted organic analysis. Kept apart from `IcpResult` (elements with limits), so nothing that draws or grades
+/// elements can take it in.
+model IcpOrganicResult {
+  id               String        @id @default(cuid())
+  reportId         String
+  /// a code of `ICP_ORGANIC_GROUPS`
+  groupCode        String
+  /// the laboratory's own name of the substance
+  name             String
+  /// NULL ONLY WHEN NOT DETECTED, as on `IcpResult` (a CHECK says the same)
+  value            Decimal?      @db.Decimal(19, 8)
+  notDetected      Boolean       @default(false)
+  unit             String
+  /// the laboratory's ideal amount; null where it prints none, or where the ideal is "not detected"
+  ideal            Decimal?      @db.Decimal(19, 8)
+  idealNotDetected Boolean       @default(false)
+  labRating        IcpLabRating?
+  report           IcpReport     @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@unique([reportId, name])
+}
+
+/// One substance of the wider, non-targeted search: a SIGNAL STRENGTH, not an amount. No unit, no limit, so it cannot be graded.
+model IcpScreeningHit {
+  id       String    @id @default(cuid())
+  reportId String
+  name     String
+  category String?
+  signal   Decimal   @db.Decimal(19, 3)
+  report   IcpReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@unique([reportId, name])
+}
+
+/// THE LABORATORY'S LETTER of an organic report, and its Hungarian summary (an AI draft until a person approves it).
+model IcpLabLetter {
+  reportId      String    @id
+  /// the English letter without salutation and signature, the report's known names masked
+  text          String
+  /// exactly what the model was given (`text` with the OS's own names masked as well)
+  aiInput       String?
+  aiDraft       String?
+  aiModel       String?
+  aiRequestedAt DateTime?
+  draftText     String?
+  approvedText  String?
+  requestedById String?
+  approvedById  String?
+  approvedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  report      IcpReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  requestedBy User?     @relation("IcpLabLetterRequestedBy", fields: [requestedById], references: [id], onDelete: SetNull)
+  approvedBy  User?     @relation("IcpLabLetterApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+}
+
+/// The laboratory's own colour mark beside a result, kept apart from the range.
+enum IcpLabRating {
+  GREEN
+  YELLOW
+  RED
+}
+
+model IcpResult {
+  id          String        @id @default(cuid())
+  reportId    String
+  sampleKind  IcpSampleKind @default(TANK)
+  elementCode String
+  /// NULL ONLY WHEN NOT DETECTED (`notDetected`): a zero would be a claim (good news for a heavy metal, a depleted nutrient). A
+  /// CHECK (`IcpResult_value_or_not_detected`) allows exactly one of the two.
+  value       Decimal?      @db.Decimal(19, 8)
+  notDetected Boolean       @default(false)
+  unit        String
+  minimum     Decimal?      @db.Decimal(19, 8)
+  maximum     Decimal?      @db.Decimal(19, 8)
+  target      Decimal?      @db.Decimal(19, 8)
+  trend       String?
+  labRating   IcpLabRating?
+  report      IcpReport     @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@unique([reportId, sampleKind, elementCode])
+}
+
+model IcpDocumentRead {
+  documentId String        @id
+  document   Document      @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  aquariumId String
+  status     IcpReadStatus
+  /// A CODE of the reader's closed list (NO_TEXT_LAYER, UNKNOWN_LAB, ...), null when READ, SUPERSEDED or CONFLICT.
+  reasonCode String?       @db.VarChar(40)
+  readAt     DateTime      @default(now())
+  reportId   String?
+  report     IcpReport?    @relation(fields: [reportId], references: [id], onDelete: SetNull)
+
+  @@index([aquariumId])
+  @@index([reportId])
 }
 
 model ExternalReference {
@@ -7426,6 +7787,35 @@ model NavConnectionSetting {
 
   credentialUpdatedBy User? @relation("NavCredentialUpdatedBy", fields: [credentialUpdatedByUserId], references: [id], onDelete: SetNull)
 
+  @@index([credentialUpdatedByUserId])
+}
+
+/// Az AquaWiz KH Controller felhő-fiókjának kapcsolatbeállítása (kártya af1c6852). A NAV-kapcsolat (NavConnectionSetting)
+/// titkosítási mintáját követi (aes-256-gcm borítékban, verziózott mesterkulccsal), de EGY titkot tárol, a jelszót; a felhasználónév,
+/// a gyári sorszám és az akvárium-leképezés sima oszlop. A jelszó SOHA nem jön vissza az API-n: a nézet csak azt mondja meg, hogy be
+/// van-e állítva. Egy sor van (`id = 'aquawiz'`), és a sor a migrációban jön létre, tehát a PATCH mindig létező sort módosít.
+model AquaWizConnectionSetting {
+  id                        String    @id
+  /// A gyártó felhő-fiókjának felhasználóneve (nem titkosított, a beállítási oldal mutatja).
+  username                  String?
+  /// A KH Controller gyári sorszáma (`KH…-…`); a gyártó végpontjának útvonalába kerül.
+  serialNumber              String?
+  /// Az OS akvárium, amelynek mérési naplójába a szinkron ír.
+  aquariumId                String?
+  encryptedCredentials      Bytes?
+  encryptionIv              Bytes?
+  authenticationTag         Bytes?
+  keyVersion                String?
+  credentialRevision        Int       @default(0)
+  credentialUpdatedAt       DateTime?
+  credentialUpdatedByUserId String?
+  createdAt                 DateTime  @default(now())
+  updatedAt                 DateTime  @updatedAt
+
+  aquarium            Aquarium? @relation(fields: [aquariumId], references: [id], onDelete: SetNull)
+  credentialUpdatedBy User?     @relation("AquaWizCredentialUpdatedBy", fields: [credentialUpdatedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([aquariumId])
   @@index([credentialUpdatedByUserId])
 }
 
@@ -8188,6 +8578,34 @@ model SzamlazzFeedBackfillNumber {
 /// kétszer jóváír), ezért az idempotencia itt áll: egy forrás egy kifizetése
 /// (a forrás-oldali azonosítója szerint) egy számlára egyszer, akárhány futás
 /// után is (acrobot 26001).
+/// A KIFIZETETT DÍJBEKÉRŐ AUTOMATIKUS ELŐLEGSZÁMLÁJA (kártya ac1ac9b8, Balázs döntése 2026-12-16 12:13 UTC): díjbekérőnként
+/// EGY próbálkozás. A pásztázó a kiállítás ELŐTT foglalja (a `proformaId` az elsődleges kulcs, tehát két futás közül csak az egyik
+/// foglalhat), és a kimenetet ide írja. A FAILED sort a pásztázó többé nem veszi fel ("ne próbálja végtelenül"); újra a kézi gomb
+/// vagy a sor törlése után próbál.
+model ProformaAutoAdvance {
+  proformaId String                   @id
+  state      ProformaAutoAdvanceState
+  /// Az elkészült (vagy elbukott) előlegszámla; a foglaláskor még nincs.
+  advanceId  String?
+  /// A fizetés napja a Számlázz.hu feedje szerint: ez az előleg teljesítése.
+  paidOn     DateTime                 @db.Date
+  /// A hiba, ahogy a díjbekérő lapján látszik (magyar mondat, ügyféladat nélkül).
+  error      String?
+  createdAt  DateTime                 @default(now())
+  updatedAt  DateTime                 @updatedAt
+
+  proforma Invoice @relation(fields: [proformaId], references: [id], onDelete: Cascade)
+
+  @@index([state])
+}
+
+enum ProformaAutoAdvanceState {
+  /// Foglalva, a kiállítás fut (vagy egy leállás megszakította).
+  CLAIMED
+  ISSUED
+  FAILED
+}
+
 model OutgoingPaymentMark {
   id              String                    @id @default(cuid())
   source          OutgoingPaymentMarkSource
@@ -8304,6 +8722,8 @@ model DomainEvent {
   @@index([aggregateType, aggregateId, occurredAt])
   @@index([publishedAt, occurredAt])
   @@index([correlationId])
+  /// the own-sale events by type and time, for the Medusa projection's sale boundary (card 25155727)
+  @@index([eventType, occurredAt])
 }
 
 enum TaskStatus {
@@ -8931,6 +9351,13 @@ model ContentItem {
   externalUrl    String?
   sentAt         DateTime?
 
+  /// Egy tükrözött poszt képe az OS SAJÁT tárában (`ArticleImage.id`), a
+  /// kirakat "Friss a boltból" sorához (os-friss-a-boltbol): a külső cím lejár.
+  mirrorImageId     String?
+  /// A kép forrásának kulcsa: a külső cím hostja és útvonala, a lejáró
+  /// aláírás (query) nélkül. Ha ez változik, a képet újra átmásoljuk.
+  mirrorImageSource String?
+
   /// Az elvetés oka KÖTELEZŐ, ha a tétel elvetett. Ezt az alkalmazás őrzi:
   /// egy adatbázis-szintű megkötés itt az állapotgép egészét kívánná a
   /// táblába, és a két hely külön romlana el.
@@ -9423,6 +9850,57 @@ model TicketMailDelivery {
   @@index([serviceJobId, createdAt])
 }
 
+/// A VISSZAIGAZOLO LEVEL JOGI SZOVEGEI, a Beallitasok / Webshop jogi szovegek lapon szerkesztve (acrobot 77757, 2026-12-22): egy sor egy
+/// jogi verzio (a vevo a kasszan ezt fogadta el: `legal_version`) egy dokumentumanak szovege. A kodban allo alapertelmezes a megjelolt
+/// helyorzo; amig egy verzio barmelyik blokkjanak nincs szovege, az ELES verzioju visszaigazolo NEM megy ki (`webshopLegalSendRefusal`).
+/// Az atallas napja ezert egy mentes, nem kodkiadas. Egy sor csak a mentesig ures: az uresre mentett szoveg a sort torli.
+/// A JOGI VERZIOK (acrobot 77794 / 77796, 2026-12-22): a vevo a kasszan egy VERZIOT fogad el (`legal_version`), es a visszaigazolo ennek a verzionak a szoveget viszi.
+/// Egy verzio, amellyel mar kiment ELES visszaigazolo (`firstUsedAt`), ZAROLT: a szovege nem valtozhat, a valtozas uj verzio. Az OS tartja, melyik az AKTIV
+/// (amelyiket a kassza ma rogzit); a kassza onnan olvassa, tehat egy uj verzio aktivalasa egy mentes, nem telepites. A kodban allo harom verzio
+/// (`WEBSHOP_LEGAL_VERSIONS`) a migracioval kerul ide; az uj verziot az OS szerkesztoje hozza letre.
+model WebshopLegalVersion {
+  /// A kassza altal rogzitett azonosito (`unas-shop-2026-09-29`, `fogyasztobarat-<bolt>`, `teszt-mod`, vagy egy uj).
+  id String @id
+
+  label String
+
+  /// Az a verzio, amelyet a kassza MOST rogzit. Legfeljebb egy; a teszt verzio sosem (a kodban allitja: egy tranzakcioban).
+  active Boolean @default(false)
+
+  /// Az elso ELES (nem teszt) visszaigazolo renderelese: innen zarolt. A render-vegpont allitja be, a sort zarolva.
+  firstUsedAt DateTime?
+
+  createdByUserId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  createdBy User? @relation("WebshopLegalVersionCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([createdByUserId])
+}
+
+model WebshopLegalText {
+  id String @id @default(cuid())
+
+  /// A jogi verzio azonositoja, ahogy a kassza rogziti (`unas-shop-2026-09-29`, `fogyasztobarat-<bolt>`, `teszt-mod`).
+  version String
+
+  /// A dokumentum: `aszf`, `elallasi-tajekoztato`, `elallasi-nyilatkozat`, `adatkezeles`.
+  blockId String
+
+  /// A szoveg: sima szoveg, a bekezdesek ures sorral elvalasztva. A level kimenete kiescapeli, ezert nem hordozhat jelolest a vevo levelebe.
+  text String
+
+  updatedByUserId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  updatedBy User? @relation("WebshopLegalTextUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([version, blockId])
+  @@index([updatedByUserId])
+}
+
 model TicketMailTemplate {
   /// Az esemény neve, például `WORKSHEET_SIGNED`.
   id String @id
@@ -9491,6 +9969,26 @@ model MailImage {
   gamePrizes GameQuestion[] @relation("GamePrizeImage")
 
   @@index([uploadedById])
+}
+
+/// A TEST MAIL, KEPT INSTEAD OF SENT (acrobot 76650, 76657; task teszt-levelgyujto-os). On the test site (`TICKET_MAIL_REDIRECT_TO`
+/// an address, `TICKET_MAIL_SINK` not `redirect`) every mail through `MAIL_SENDER` lands here and goes to nobody. Production runs with
+/// the redirect off and never writes a row. The body may carry customer data copied from production: read only by an admin
+/// (`notifications/test-mails`), the list without the body. Attachments and inline images: name, type and size only, no bytes.
+model TestMailCapture {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+  fromAddress String?
+  to          String[]
+  cc          String[]
+  bcc         String[]
+  subject     String
+  text        String
+  html        String?
+  /// [{ filename, contentType, sizeBytes, inline }]
+  attachments Json     @default("[]")
+
+  @@index([createdAt])
 }
 
 /// A JEV-DONTES AUDIT- ES MERESI REKORDJA (V1, eszkoz-kategoria elotoltes).
@@ -11215,6 +11713,53 @@ model WebshopParcel {
   @@index([carrier, parcelNumber])
 }
 
+/// AZ MPL NAPI ZÁRÁSA (card 0588e52b): a Posta által lezárt nap, ahogy a válaszában állt. A zárás a Postánál történik és nem ismételhető,
+/// ezért ez a sor a zárás UTÁN készül, és a hiánya nem jelenti, hogy nem volt zárás (a mentés hibázhat; a lap ilyenkor kiírja).
+model MplDayClose {
+  id             String   @id @default(cuid())
+  closedAt       DateTime
+  closedByUserId String?
+  /// Ennyi hibát nevezett meg a Posta a lezárt csomagok mellett (részleges zárás).
+  refused        Int      @default(0)
+  /// Ennyi feladójegyzéket adott a Posta: ha kevesebb sor áll a `manifests`-ben, valamelyik mentése nem sikerült.
+  manifestCount  Int
+  createdAt      DateTime @default(now())
+
+  closedBy  User?                 @relation("MplDayCloseClosedBy", fields: [closedByUserId], references: [id], onDelete: SetNull)
+  parcels   MplDayCloseParcel[]
+  manifests MplDayCloseManifest[]
+
+  @@index([closedAt])
+}
+
+/// Egy lezárt csomag: a küldemény száma (13 karakter, ahogy a `WebshopParcel.parcelNumber`), és a Posta TÁJÉKOZTATÓ ára.
+model MplDayCloseParcel {
+  id             String   @id @default(cuid())
+  dayCloseId     String
+  trackingNumber String
+  priceHuf       Decimal? @db.Decimal(12, 2)
+
+  dayClose MplDayClose @relation(fields: [dayCloseId], references: [id], onDelete: Cascade)
+
+  @@index([dayCloseId])
+  @@index([trackingNumber])
+}
+
+/// A zárás feladójegyzéke (PDF, a dokumentumtárban, `mpl-day-close` gazda, az `ownerId` a zárás): a csomagokkal együtt megy a postára.
+model MplDayCloseManifest {
+  id         String   @id @default(cuid())
+  dayCloseId String
+  position   Int
+  sizeBytes  Int
+  storageKey String
+  createdAt  DateTime @default(now())
+
+  /// Restrict: a zárás törlése a fájl árváját hagyná a tárolóban.
+  dayClose MplDayClose @relation(fields: [dayCloseId], references: [id], onDelete: Restrict)
+
+  @@unique([dayCloseId, position])
+}
+
 /// KITŰZÖTT ÜZENET (Üzenetek 3. fázis, prompt 14. pont). Bármelyik tag kitűzhet
 /// és levehet, és mindkettő auditálva (Balázs, 2026-10-05). Egy üzenet egy
 /// beszélgetésben egyszer kitűzött. A törölt üzenet kitűzését a lekérdezés
@@ -11318,6 +11863,8 @@ model PosInternalUse {
   id            String   @id @default(cuid())
   /// ember olvasta azonosító (BFH-...)
   number        String   @unique
+  /// a pénztár egy kérésének azonosítója: az ismétlés ugyanazt a rögzítést adja; null a kulcs előtti sorokon
+  requestKey    String?  @unique
   /// miért vették ki (kötelező, a szolgáltatás őrzi, hogy ne legyen üres)
   note          String   @db.VarChar(500)
   warehouseId   String
@@ -11351,6 +11898,92 @@ model PosInternalUseLine {
   variant     ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
 
   @@index([internalUseId])
+  @@index([variantId])
+}
+
+/// Mit vont le a készletből EGY pénztári tétel (kártya 0beddccf). A mozgás változatonként összevont, ezért egy részleges visszavétel
+/// abból nem tudná, melyik tétel mit vitt el (csomag és külön az összetevője egy nyugtán). Az eladással egy tranzakcióban íródik. Ha
+/// az eladásnak van készletmozgása, de ilyen sora nincs, az eladás a tábla előtti: `pos-return.rules.ts` a szűkebb szabállyal számol.
+model PosSaleLineStock {
+  id               String  @id @default(cuid())
+  salesOrderLineId String
+  variantId        String
+  /// a levont darab, pozitív számként
+  quantity         Decimal @db.Decimal(19, 6)
+  unit             String
+
+  salesOrderLine SalesOrderLine @relation(fields: [salesOrderLineId], references: [id], onDelete: Cascade)
+  variant        ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  @@unique([salesOrderLineId, variantId])
+  @@index([variantId])
+}
+
+/// PÉNZTÁRI VISSZAVÉTEL (kártya 0beddccf): egy eladás tételei, vagy azok egy része jön vissza. Külön rekord a saját napján, az eladás
+/// COMPLETED marad. Vevőt nem tárol: a vevő az eladásé (a partner-összevonás csak a `SalesOrder` sorait viszi át).
+model PosReturn {
+  id            String           @id @default(cuid())
+  /// ember olvasta azonosító (VISSZ-...)
+  number        String           @unique
+  /// a pénztár egy kérésének azonosítója: az ismétlés ugyanazt a visszavételt adja
+  requestKey    String           @unique
+  salesOrderId  String
+  performedById String
+  occurredAt    DateTime
+  /// hogyan kapta vissza a pénzt; eltérhet az eladás fizetési módjától
+  refundMethod  PosPaymentMethod
+  /// a visszaadott pénz, egész forint
+  totalGross    Decimal          @db.Decimal(19, 4)
+  /// szabad szöveg; „nem adható el” tételnél kötelező (a szolgáltatás őrzi)
+  note          String?          @db.VarChar(500)
+  createdAt     DateTime         @default(now())
+
+  salesOrder  SalesOrder       @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+  performedBy User             @relation("PosReturnPerformedBy", fields: [performedById], references: [id], onDelete: Restrict)
+  lines       PosReturnLine[]
+  stock       PosReturnStock[]
+
+  @@index([salesOrderId])
+  @@index([occurredAt])
+  @@index([performedById])
+}
+
+model PosReturnLine {
+  id               String  @id @default(cuid())
+  returnId         String
+  salesOrderLineId String
+  quantity         Decimal @db.Decimal(19, 6)
+  /// a tételre visszaadott pénz, egész forint
+  gross            Decimal @db.Decimal(19, 4)
+  /// hamis: „nem adható el”, a készletre nem került vissza
+  restock          Boolean
+
+  return         PosReturn        @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  salesOrderLine SalesOrderLine   @relation(fields: [salesOrderLineId], references: [id], onDelete: Restrict)
+  stock          PosReturnStock[]
+
+  @@unique([returnId, salesOrderLineId])
+  @@index([salesOrderLineId])
+}
+
+/// Melyik változatból mennyit számolt el a visszavétel, a „nem adható el” darabnál is (`restocked` hamis). A felső határ és egy régi
+/// eladás maradéka ebből számol, különben egy sérülten visszahozott tétel később mégis a készletre kerülne.
+model PosReturnStock {
+  id           String  @id @default(cuid())
+  returnId     String
+  /// üres, ha az eladás maradéka csak egyben jöhetett vissza (régi, csomagos eladás): ott a darab nem köthető tételhez
+  returnLineId String?
+  variantId    String
+  quantity     Decimal @db.Decimal(19, 6)
+  unit         String
+  restocked    Boolean
+
+  return     PosReturn      @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  returnLine PosReturnLine? @relation(fields: [returnLineId], references: [id], onDelete: Cascade)
+  variant    ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  @@index([returnId])
+  @@index([returnLineId])
   @@index([variantId])
 }
 
@@ -11473,6 +12106,10 @@ enum QuoteAcceptanceSource {
   OTHER_MANUAL
   /// P4b: the customer accepted on the public link
   PUBLIC_LINK
+  /// The quote was amended after its acceptance (Balázs, 2026-12-15): the
+  /// acceptance carries over to the new version without a new yes from the
+  /// customer. The earlier acceptance stays, revoked, as the record of the yes.
+  AMENDMENT
 }
 
 enum QuoteSnippetKind {
@@ -11595,6 +12232,11 @@ model QuoteItem {
   /// kiválthat (Luca 2026-11-27: alternatívák); ezek kizárják egymást: az elfogadásnál közülük legfeljebb egy lehet kiválasztva (az alkalmazás őrzi).
   /// Hogy a kiváltott nem opcionális, azt is az alkalmazás őrzi.
   replacesItemId String?
+  /// The item of the earlier version this one was copied from (a new version's
+  /// deep copy). An amendment of an accepted quote carries the customer's
+  /// chosen optional items over by it. No foreign key: a plain trace, never
+  /// read across quotes.
+  copiedFromItemId String?
   replacesItem   QuoteItem?      @relation("QuoteItemReplaces", fields: [replacesItemId, versionId], references: [id, versionId], onDelete: Restrict)
   replacedBy     QuoteItem[]     @relation("QuoteItemReplaces")
   version        QuoteVersion    @relation(fields: [versionId], references: [id], onDelete: Restrict)
@@ -13667,6 +14309,20 @@ model GameDraw {
   @@index([kind, createdAt])
 }
 
+/// The Live Studio's key for the three draw operations only (GameStudioKeyGuard). Not a session and not a ServiceToken:
+/// only its SHA-256 is kept, it always expires, and it is refused once its issuer is inactive or may no longer draw.
+model GameStudioKey {
+  id          String    @id @default(cuid())
+  name        String
+  tokenHash   String    @unique
+  /// who issued it; the draw started with it is recorded in their name
+  createdById String
+  expiresAt   DateTime
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+}
+
 /// A NYEREMÉNYJÁTÉK LEVELEINEK NAPI SZÁMLÁLÓJA (acrobot, 2026-11-05 22:57): egy budapesti napra hány megerősítő levél ment.
 /// A növelés atomi (upsert increment); a plafon fölötti beküldés levele sorba áll (`GameEntry.mailPendingSince`).
 model GameMailDay {
@@ -14607,6 +15263,21 @@ model MediaTaggingBatch {
   @@index([day])
 }
 
+/// WHICH ALBUMS THE TAGGING MAY TAKE PICTURES FROM (task os-mediatar-cimkezes-albumok; Balázs 2026-12-11 10:14:17 UTC, OS thread, msg
+/// 1580890462011531275: a switch per album, set by him). One row per album a person switched; the album of `MEDIA_TAGGING_ALBUM_ID` counts
+/// as ON while it has no row. Every change writes an audit row (`media.tagging-album.set`) with the person's reason, in the same transaction.
+model MediaTaggingAlbum {
+  /// The Immich album id (a UUID, lower case).
+  albumId     String   @id
+  enabled     Boolean
+  /// The album's name when it was last switched (the library's album can be renamed): for the log and the screen when the library is away.
+  albumName   String?
+  /// Who switched it last (a User id, no relation: the row outlives the user), and why (required, 3 to 500 characters).
+  changedById String?
+  reason      String
+  changedAt   DateTime @default(now())
+}
+
 /// The paid tagging calls of one Budapest day, all users together: the daily ceiling is checked against `calls` before every call.
 model MediaTaggingDailyUsage {
   /// YYYY-MM-DD, Europe/Budapest.
@@ -14641,7 +15312,9 @@ model MediaDownloadEvent {
   variant MediaDownloadVariant
   /// Which size was handed out: `original` today; the column is there so a later size is one more value, not one more table.
   size    String               @default("original")
-  bytes   Int
+  /// BIGINT, not INT: a video's playback start logs the video's whole size, and an original over 2 GiB (the video upload takes up to 4 GiB) did not fit a 32-bit column:
+  /// the row could not be written and the playback, which stops when its log cannot be written, answered 500 (stage measurement 2026-12-09, task os-mediatar-video-feltoltes).
+  bytes   BigInt
   actorId String?
   actor   User?                @relation("MediaDownloadActor", fields: [actorId], references: [id], onDelete: SetNull)
   at      DateTime             @default(now())

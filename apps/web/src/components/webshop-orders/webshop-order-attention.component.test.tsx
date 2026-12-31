@@ -61,6 +61,24 @@ describe("WebshopOrderAttention", () => {
     expect(within(rows[1]!).queryByRole("link")).toBeNull();
   });
 
+  // card 24a40d20: the OS's own entries stay visible when the webshop cannot be read
+  it("lists the OS's missing stock entries even when the webshop list is unreadable", async () => {
+    api.attention.mockResolvedValue({
+      available: false,
+      reason: "error",
+      count: 1,
+      items: [{ ...RESPONSE.items[0]!, kind: "invoice_stock_missing" }],
+    });
+    render(<WebshopOrderAttention token="t" />);
+    const panel = await screen.findByTestId("figyelem-panel");
+    expect(panel.textContent).toContain(
+      "a számla kész, a készlet könyvelése vagy a bolti elszámolás elmaradt",
+    );
+    expect(panel.textContent).toContain(
+      "A webshop listája most nem olvasható.",
+    );
+  });
+
   it("shows nothing when nothing needs attention", async () => {
     api.attention.mockResolvedValue({ available: true, count: 0, items: [] });
     const { container } = render(<WebshopOrderAttention token="t" />);
@@ -134,6 +152,119 @@ describe("WebshopOrderAttention", () => {
     // the running one carries no such line
     expect(within(rows[1]!).queryByTestId("figyelem-leallitva")).toBeNull();
     expect(rows[1]!.getAttribute("data-retry-stopped")).toBeNull();
+  });
+
+  // card c550937d
+  it("says that the shipped order of an entry is closed, once, even with a stopped retry", async () => {
+    api.attention.mockResolvedValue({
+      available: true,
+      count: 2,
+      items: [
+        {
+          ...RESPONSE.items[0]!,
+          calledOff: true,
+          retryStopped: { at: "", reason: "", by: null },
+        },
+        RESPONSE.items[1]!,
+      ],
+    });
+    render(<WebshopOrderAttention token="t" />);
+    const rows = await screen.findAllByTestId("figyelem-sor");
+    expect(
+      within(rows[0]!).getByTestId("figyelem-lezarva").textContent,
+    ).toMatch(/le van zárva, bolti rendelés nem\s+készül/);
+    expect(within(rows[0]!).queryByTestId("figyelem-leallitva")).toBeNull();
+    expect(within(rows[1]!).queryByTestId("figyelem-lezarva")).toBeNull();
+  });
+
+  it("a kind this OS does not know yet still says to open the order and look", async () => {
+    api.attention.mockResolvedValue({
+      available: true,
+      count: 1,
+      items: [{ ...RESPONSE.items[0]!, kind: "something_new" }],
+    });
+    render(<WebshopOrderAttention token="t" />);
+    const row = await screen.findByTestId("figyelem-sor");
+    expect(row.textContent).toContain(
+      "a webshop figyelmet kér ehhez a rendeléshez, nyisd meg és nézd át",
+    );
+  });
+
+  // card 04d5ffc8
+  it.each([
+    ["nothing was taken", true],
+    ["the money is in", undefined],
+  ])(
+    "names both orders of a closed shipped order with a live pickup order: %s",
+    async (_name, cardUnpaid) => {
+      api.attention.mockResolvedValue({
+        available: true,
+        count: 1,
+        items: [
+          {
+            ...RESPONSE.items[0]!,
+            kind: "closed_pickup_live",
+            // as the webshop sends it: the pair's row is marked called off too
+            calledOff: true,
+            pickupOrder: { orderId: "order_p", displayId: 61 },
+            ...(cardUnpaid ? { cardUnpaid } : {}),
+          },
+        ],
+      });
+      render(<WebshopOrderAttention token="t" />);
+      const row = await screen.findByTestId("figyelem-sor");
+      expect(row.textContent).toContain("sikertelenül lezárult");
+      const pair = within(row).getByTestId("figyelem-bolti-parja");
+      expect(
+        within(pair).getByRole("link", { name: "#61" }).getAttribute("href"),
+      ).toBe("/webshop/rendelesek/order_p");
+      expect(pair.textContent?.includes("a pénztárnál kell fizetni")).toBe(
+        !!cardUnpaid,
+      );
+      expect(pair.textContent?.includes("kérdezd meg a vevőt")).toBe(
+        !cardUnpaid,
+      );
+      // no "no pickup order will be made" beside a live one
+      expect(within(row).queryByTestId("figyelem-lezarva")).toBeNull();
+    },
+  );
+
+  // card 909d3764. RED when: the amount, Stripe's id or the way back is missing; the row, which stands after a transfer too, does not say to look first; a mixed cart is sent to Stripe; two refunds of one order are one row
+  it("a live order's card refund the bank sent back: how much, which one, and what to do", async () => {
+    const row = (stripeRefundId: string, shared: boolean) => ({
+      ...RESPONSE.items[0]!,
+      kind: "card_refund_sent_back" as const,
+      cardRefund: { amount: 3000, stripeRefundId, shared },
+    });
+    api.attention.mockResolvedValue({
+      available: true,
+      count: 3,
+      items: [
+        row("re_1", false),
+        row("re_2", true),
+        { ...RESPONSE.items[0]!, kind: "card_refund_sent_back" },
+      ],
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    render(<WebshopOrderAttention token="t" />);
+    const rows = await screen.findAllByTestId("figyelem-sor");
+    const text = rows.map((item) => item.textContent!.replace(/\s+/g, " "));
+    expect(text[0]).toBe(
+      "#57: a kártyás visszatérítést a bank visszaküldte, a pénz nálunk van, 1 órája. Összeg: 3000 Ft, a Stripe-ban: re_1. Előbb nézd meg a rendelés belső megjegyzését, nem küldte-e már vissza valaki. Ha nem, térítsd vissza a Stripe irányítópultján vagy átutalással. Ha átutaltad, írd be a belső megjegyzésbe: ez a sor utána is itt marad, legfeljebb 30 napig. A webshop adminjából ne térítsd vissza újra: ott ez a pénz már visszatérítettként áll.",
+    );
+    // the only way back on a mixed cart is one the shop does not see
+    expect(text[1]).toContain(
+      "re_2. Előbb nézd meg a rendelés belső megjegyzését, nem küldte-e már vissza valaki. Ha nem, térítsd vissza átutalással (két rendelés",
+    );
+    expect(text[1]).toContain("Ha átutaltad, írd be a belső megjegyzésbe");
+    expect(text[1]).not.toContain("irányítópult");
+    // without the details the row still says what happened
+    expect(text[2]).toBe(
+      "#57: a kártyás visszatérítést a bank visszaküldte, a pénz nálunk van, 1 órája",
+    );
+    // no two rows with the same key
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
   });
 
   it("a stopped order with no readable date or no reason still says it was stopped", async () => {

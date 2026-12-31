@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { Prisma, PrismaClient } from "@acropora/database";
 
+import { MEDUSA_PRODUCT_REFERENCE } from "../../integrations/medusa/medusa-product-link.repository.js";
 import { MemoryRedirectStore } from "./redirect-memory-store.js";
 import { normalizeRedirectPath, redirectPathLower } from "./redirect-path.js";
 import {
@@ -10,11 +11,25 @@ import {
   type RedirectBackfillReport,
 } from "./redirect-backfill.js";
 import type { RedirectRule } from "./redirect-writer.js";
+import {
+  categoryHandles,
+  type MedusaCategoryRef,
+} from "./category-redirect-backfill.js";
 
 export type ProductBackfillDb = Pick<
   PrismaClient | Prisma.TransactionClient,
-  "product" | "urlRedirect"
+  "product" | "urlRedirect" | "category" | "externalReference"
 >;
+
+/**
+ * A NEM VETÍTETT TERMÉK TARTALÉKA (acrobot 72720, B): ha `medusa` (a kirakat tényleges kategóriái) meg van adva, a UNAS `Inquire=1` / `base 3`
+ * termék (nem `webshopSellable`, tehát a kirakaton nincs termékoldala) régi címe a termék ELSŐDLEGES kategóriájának kirakat-oldalára mutat, nem a
+ * nem létező termékoldalra. A kategória a `medusa` képlettel párosul (név és szülő-útvonal); ami nem párosítható, a jelentésben látszik. Hiányzó
+ * `medusa`: a régi terv, változatlanul.
+ */
+export interface ProductBackfillOptions {
+  medusa?: readonly MedusaCategoryRef[];
+}
 
 /** Egy régi cím vizsgálata (a kérés `inspect` listájából): miért van vagy nincs rajta szabály. */
 export interface RedirectInspection {
@@ -50,12 +65,21 @@ export interface ProductBackfillPlan {
 export async function planProductRedirectsFromDb(
   db: ProductBackfillDb,
   inspect: readonly string[] = [],
+  options: ProductBackfillOptions = {},
 ): Promise<ProductBackfillPlan> {
-  const [termekek, meglevo] = await Promise.all([
+  const tartalek = options.medusa !== undefined;
+  const [termekek, meglevo, kategoriak, kotesek] = await Promise.all([
     db.product.findMany({
       orderBy: { id: "asc" },
       select: {
         id: true,
+        webshopSellable: true,
+        webshopHiddenByOs: true,
+        discontinuation: { select: { id: true } },
+        categories: {
+          where: { isPrimary: true },
+          select: { categoryId: true },
+        },
         channelListings: {
           where: { channel: { in: ["UNAS", "WEBSHOP"] } },
           select: { channel: true, productUrl: true, slug: true },
@@ -75,13 +99,50 @@ export async function planProductRedirectsFromDb(
         entityId: true,
       },
     }),
+    tartalek
+      ? db.category.findMany({
+          orderBy: { id: "asc" },
+          select: { id: true, name: true, parentId: true },
+        })
+      : Promise.resolve([]),
+    // a Medusa-kötés: a vetített (akár piszkozat) termék oldalának LAPJA van; csak a tartalékhoz kell
+    tartalek
+      ? db.externalReference.findMany({
+          where: { ...MEDUSA_PRODUCT_REFERENCE },
+          select: { entityId: true },
+        })
+      : Promise.resolve([]),
   ]);
+  const kotott = new Set(kotesek.map((k) => k.entityId));
+  const kategoriaHandle = tartalek
+    ? categoryHandles(
+        // a `medusa` párosítás név- és szülő-útvonalon megy: az UNAS-azonosító nem kell hozzá
+        kategoriak.map((k) => ({ ...k, unasId: null })),
+        "medusa",
+        options.medusa,
+      )
+    : new Map<string, string>();
   const products = termekek.map((t) => ({
     id: t.id,
     unasUrl:
       t.channelListings.find((c) => c.channel === "UNAS")?.productUrl ?? null,
     webshopSlug:
       t.channelListings.find((c) => c.channel === "WEBSHOP")?.slug ?? null,
+    // csak a tartalékkal: különben a termék a régi terv szerint megy (a mezők hiányoznak)
+    ...(tartalek
+      ? {
+          // egy elrejtett termeknek nincs bolti lapja, tehat a regi cime nem erteke (a hidden-by-os dontes)
+          webshopSellable: t.webshopSellable && !t.webshopHiddenByOs,
+          discontinued: t.discontinuation !== null,
+          linked: kotott.has(t.id),
+          categoryPath: (() => {
+            const handle = kategoriaHandle.get(
+              t.categories[0]?.categoryId ?? "",
+            );
+            return handle ? `/hu/categories/${handle}` : null;
+          })(),
+        }
+      : {}),
   }));
   const rules: RedirectRule[] = meglevo.map((r) => ({
     id: r.id,
@@ -90,6 +151,9 @@ export async function planProductRedirectsFromDb(
     isActive: r.isActive,
     reason: r.reason,
     createdAt: r.createdAt,
+    // the "own rule" test (`replace` of this product's earlier rule) reads these two: selected above, so they must reach the store
+    entityType: r.entityType,
+    entityId: r.entityId,
   }));
   const { store, report } = await planRedirectBackfill(products, rules);
   const byOldPath = new Map<string, typeof products>();

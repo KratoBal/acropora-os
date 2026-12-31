@@ -671,7 +671,9 @@ export interface InvoiceCollectionSuggestion {
   receivedAt: string | null;
   /**
    * Igaz, ha a `UNASSIGNED` fájl a figyelmeztetési határnál régebben vár
-   * döntésre (acrobot 35565). A Jev javaslata nem lehet régi ebben az értelemben.
+   * döntésre (acrobot 35565). A kor a fájl BEÉRKEZÉSÉTŐL számít (`receivedAt`),
+   * és csak annak hiányában a tárolástól: egy újraolvasás a régi fájlt újra
+   * tárolja. A Jev javaslata nem lehet régi ebben az értelemben.
    */
   stale: boolean;
   /** A Jev bizonyossága, 0..1, két tizedesre kerekítve. */
@@ -886,6 +888,8 @@ export interface AutoAcceptedView {
   invoiceNumber: string | null;
   gross: string | null;
   currency: string | null;
+  /** true: the collector accepted it by itself (no user); false: a person confirmed it in a rule's batch (task os-gyujto-di-szabalyok). */
+  automatic: boolean;
 }
 
 /** A visszavonás eredménye: UNDONE, vagy IN_USE (közben párosult/csatolták: előbb azt kell visszavonni). */
@@ -893,6 +897,28 @@ export type AutoAcceptUndoResult = "UNDONE" | "IN_USE";
 
 /** A javaslat sorsa: elfogadva jelölt lesz, elvetve a dokumentum törlődik. */
 export type InvoiceCollectionSuggestionDecision = "ACCEPT" | "REJECT";
+
+/**
+ * A BANKI ADAT ELŐTT ÉRKEZETT JAVASLATOK (task os-javaslat-tomeges-elvetes, acrobot 70057): az első banki terhelés hónapjának első napja
+ * (`YYYY-MM-DD`, vagy `null`, ha nincs banki adat), és hány döntésre váró (`UNASSIGNED`) javaslat érkezett előtte. Azokhoz terhelés soha nem
+ * párosodhat: Balázs a 2026-08-ig tartó hónapokat lezártnak mondta (2026-10-01).
+ */
+export interface InvoiceCollectionBeforeBankData {
+  before: string | null;
+  count: number;
+}
+
+/** Az elvetés dátuma: az ennél korábban érkezett javaslatok mennek a „Nem számla” kupacba. */
+export interface InvoiceCollectionRejectBeforeInput {
+  before: string;
+}
+
+export interface InvoiceCollectionRejectBeforeResult {
+  /** ennyi került a kupacba (egyenként visszaállítható) */
+  rejected: number;
+  /** ennyiről közben már döntöttek: kimaradt */
+  skipped: number;
+}
 
 /**
  * A GYŰJTŐ ÍTÉLETEI (acrobot 35522, J55388): amit a levélgyűjtő egy fájlra
@@ -1017,4 +1043,6 @@ export interface InvoiceCollectionItemsResponse {
   limit: number;
   /** Igaz, ha több sor van, mint amennyit a `limit` enged. */
   truncated: boolean;
+  /** A következő oldal kezdete (`before=<ez>`), csonka listánál; `null` az utolsó oldalon. */
+  nextBefore?: string | null;
 }

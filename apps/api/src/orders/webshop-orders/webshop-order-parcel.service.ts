@@ -11,10 +11,15 @@ import {
   WEBSHOP_ORDER_STATUSES,
   type AuthenticatedUser,
   type WebshopOrderDetail,
+  type WebshopOrderParcelCancelResult,
   type WebshopOrderParcelResult,
   type WebshopOrderStatus,
-  type WebshopParcelSize,
+  type WebshopOrderParcelCreate,
   type WebshopShippingNoticeOutcome,
+  type WebshopMplDayCloseResult,
+  WEBSHOP_MPL_PARCEL_SIZES,
+  WEBSHOP_MPL_WEIGHT_MAX_KG,
+  WEBSHOP_MPL_WEIGHT_MIN_KG,
   type WebshopParcelTracking,
 } from "@acropora/types";
 
@@ -22,6 +27,7 @@ import {
   CarrierError,
   type CarrierErrorCode,
 } from "../../integrations/carriers/carrier.types.js";
+import { MplNothingToCloseError } from "../../integrations/carriers/mpl-api.client.js";
 import { WebshopParcelService } from "../../integrations/carriers/webshop-parcel.service.js";
 import {
   cardPaymentOf,
@@ -39,6 +45,8 @@ import {
   primaryPaymentCollection,
   externalSettlingNumber,
 } from "./webshop-orders.rules.js";
+import { cancelledOrderRefusal } from "./webshop-order-invoice.rules.js";
+import { MplDayClosesService } from "./mpl-day-closes.service.js";
 import { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 import { WebshopOrdersService } from "./webshop-orders.service.js";
 
@@ -48,6 +56,16 @@ const statusOf = (
   code && (WEBSHOP_ORDER_STATUSES as readonly string[]).includes(code)
     ? (code as WebshopOrderStatus)
     : null;
+
+const MPL_CLOSED =
+  "Ezt a csomagot az MPL napi zárása már lezárta, nem törölhető. Ha hibás, a Postán kell rendezni.";
+
+/** With the Posta's last close beside it: a close whose answer was lost shows here, and nowhere else in the OS. */
+const nothingToClose = (last: MplNothingToCloseError["lastClose"]) =>
+  "Nincs nyitott MPL-csomag, nincs mit lezárni." +
+  (last
+    ? ` A Posta szerint az utolsó sikeres zárás ${last.day} ${last.time}-kor volt, ${last.parcels} csomaggal. Ha ez nincs a Korábbi MPL-zárások között, a feladójegyzékét a Posta felületén keresd.`
+    : "");
 
 /** A táblába írt részlet felső határa: a kliens szerződése szerint csak kulcsnevek, de a hossz ettől független. */
 const AUDIT_DETAIL_LIMIT = 500;
@@ -78,6 +96,16 @@ const HTTP_OF: Record<CarrierErrorCode, number> = {
  * TESZT-CSOMAGSZÁMRÓL NEM MEGY LEVÉL. Az alszolgáltató (`STUB-`) csomagszáma
  * nem valódi; a webshop nem szűri, tehát itt nem hívjuk (murena 26397).
  */
+/**
+ * A STUB CSOMAGSZÁM LEVELE A TESZT OS-EN (nautilus B6, acrobot 76051: "teszt-kapcsoló a stub csomagszám levelére, alapból ki, a teszten be, élesen nem
+ * létezik vagy ki"). A stub szállító (`STUB-...` csomagszám) nem valódi csomag: a vevőnek menő "Feladtuk" levél csomagszámmal és követési linkkel ezért
+ * alapból NEM megy rá, hogy egy kitalált számot senki ne kapjon meg. A teszt OS-en, ahol a szállítók stubok, ez a kapcsoló (`WEBSHOP_PARCEL_NOTICE_STUB=true`)
+ * engedi, hogy a teljes út (címke, csomagszám, levél a követési linkkel) kipróbálható legyen. Pontosan a `true` érték kapcsol; éles OS-en nincs ilyen változó.
+ */
+export const stubNoticeAllowed = (
+  env: Record<string, string | undefined> = process.env,
+): boolean => env.WEBSHOP_PARCEL_NOTICE_STUB === "true";
+
 @Injectable()
 export class WebshopOrderParcelService {
   private readonly logger = new Logger(WebshopOrderParcelService.name);
@@ -86,6 +114,7 @@ export class WebshopOrderParcelService {
     private readonly orders: WebshopOrdersService,
     private readonly repository: WebshopOrdersRepository,
     private readonly parcels: WebshopParcelService,
+    private readonly dayCloses: MplDayClosesService,
   ) {}
 
   /** A szállító hibája a felületnek; minden más változatlanul megy tovább. */
@@ -93,6 +122,8 @@ export class WebshopOrderParcelService {
     work: () => Promise<T>,
     /** Ha megvan, a szállító VÁRATLAN válasza táblába is kerül (a napló egy újraindítással elvész). */
     audit?: { orderId: string; operation: string; userId: string | null },
+    /** The sentence where the shared one speaks of making a parcel, and this step is another one. */
+    say: Partial<Record<CarrierErrorCode, string>> = {},
   ): Promise<T> {
     try {
       return await work();
@@ -116,7 +147,10 @@ export class WebshopOrderParcelService {
                 `carrier answer audit failed: ${auditError instanceof Error ? auditError.name : "UNKNOWN"}`,
               ),
             );
-        throw new HttpException(error.userMessage, HTTP_OF[error.code]);
+        throw new HttpException(
+          say[error.code] ?? error.userMessage,
+          HTTP_OF[error.code],
+        );
       }
       throw error;
     }
@@ -124,11 +158,15 @@ export class WebshopOrderParcelService {
 
   async create(
     orderId: string,
-    size: WebshopParcelSize | undefined,
+    request: WebshopOrderParcelCreate,
     user: AuthenticatedUser,
     now = new Date(),
   ): Promise<WebshopOrderParcelResult> {
     const { order, status } = await this.orders.source(orderId);
+    if (order.status === "canceled")
+      throw new ConflictException(
+        cancelledOrderRefusal("canceled", "csomag nem adható fel"),
+      );
     // the invoice, or after an advance the issued final invoice (S4): either releases the parcel
     const invoice = (await this.repository.settlingInvoices([orderId])).get(
       orderId,
@@ -165,6 +203,21 @@ export class WebshopOrderParcelService {
     const input = parcelInputOf(order);
     if (!input.ok) throw new UnprocessableEntityException(input.message);
 
+    const { size, weightKg } = request;
+    // MPL (card 0588e52b): the Posta needs the weight and an MPL size (S, M, L); asked here, before the carrier is called
+    if (
+      input.carrier === "mpl" &&
+      (!size ||
+        !(WEBSHOP_MPL_PARCEL_SIZES as readonly string[]).includes(size) ||
+        typeof weightKg !== "number" ||
+        !(
+          weightKg >= WEBSHOP_MPL_WEIGHT_MIN_KG &&
+          weightKg <= WEBSHOP_MPL_WEIGHT_MAX_KG
+        ))
+    )
+      throw new UnprocessableEntityException(
+        `MPL-csomaghoz add meg a súlyt (${WEBSHOP_MPL_WEIGHT_MIN_KG}–${WEBSHOP_MPL_WEIGHT_MAX_KG} kg) és a méretet (XS–L).`,
+      );
     const parcelSize = sizeFor(input.carrier, size);
     const courierNote = notesOf(order.metadata).carrier ?? undefined;
     const parcel = await this.carrier(
@@ -176,6 +229,9 @@ export class WebshopOrderParcelService {
           recipient: input.recipient,
           destination: input.destination,
           ...(parcelSize ? { size: parcelSize } : {}),
+          ...(input.carrier === "mpl" && weightKg !== undefined
+            ? { weightKg }
+            : {}),
           ...(input.codHuf ? { codHuf: input.codHuf } : {}),
           // az utánvét hivatkozása a számla sorszáma, a címkén a rendelésszám (Balázs, emlék 2109)
           ...(input.codHuf && invoice?.number
@@ -197,13 +253,14 @@ export class WebshopOrderParcelService {
     );
 
     let notice: WebshopShippingNoticeOutcome;
-    if (parcel.stub || !parcel.parcelNumber) {
+    const carrier = input.carrier;
+    if ((parcel.stub && !stubNoticeAllowed()) || !parcel.parcelNumber) {
       notice = { sent: false, reason: "stub" };
     } else {
       try {
-        const trackingUrl = trackingUrlFor(input.carrier, parcel.parcelNumber);
+        const trackingUrl = trackingUrlFor(carrier, parcel.parcelNumber);
         notice = await this.orders.sendShippingNotice(order.id, {
-          carrier: input.carrier,
+          carrier,
           tracking_number: parcel.parcelNumber,
           ...(trackingUrl ? { tracking_url: trackingUrl } : {}),
           parcel_id: parcel.id,
@@ -250,6 +307,61 @@ export class WebshopOrderParcelService {
   }
 
   /**
+   * AN MPL PARCEL CANCELLED AT THE POSTA (card 0588e52b; acrobot 84897), so that the order can get a new one. Only until the day's close,
+   * the Posta's own rule; what we know to be closed is not even asked. GLS and Foxpost are left out on purpose, a separate decision.
+   */
+  async cancel(
+    orderId: string,
+    user: AuthenticatedUser,
+    now = new Date(),
+  ): Promise<WebshopOrderParcelCancelResult> {
+    const parcel = (await this.parcels.activeParcelsFor([orderId]))[orderId];
+    if (parcel && parcel.carrier !== "mpl")
+      throw new ConflictException(
+        "Csomagot az OS-ből ma csak MPL-nél lehet törölni, a többit a szállító felületén.",
+      );
+    if (parcel?.parcelNumber) {
+      const closedAt = await this.repository.mplDayClosedAt(
+        parcel.parcelNumber,
+      );
+      if (closedAt) throw new ConflictException(MPL_CLOSED);
+    }
+    const refused =
+      "A Posta nem törölte a csomagot: vagy már lezárták a napját, vagy a Postánál már törölve van. Nézd meg a Posta felületén.";
+    await this.carrier(() => this.parcels.cancelParcel(orderId), undefined, {
+      REJECTED: refused,
+      // our parcel is there, so this is the Posta's own „not found”, not an order without a parcel
+      ...(parcel?.parcelNumber ? { NO_PARCEL: refused } : {}),
+      SERVICE_UNAVAILABLE:
+        "A Posta rendszere hibát jelzett, vagy megszakadt a kapcsolat. A csomag nála már törölve lehet: nézd meg a Posta felületén, mielőtt újra próbálod.",
+      UNEXPECTED_RESPONSE:
+        "A Posta válasza nem értelmezhető, a csomag nála már törölve lehet. Nézd meg a Posta felületén, mielőtt újra próbálod.",
+      TIMEOUT:
+        "A Posta nem válaszolt időben, a csomag nála már törölve lehet. Nézd meg a Posta felületén, mielőtt újra próbálod.",
+    });
+    const parcelNumber = parcel!.parcelNumber!;
+    await this.repository.recordParcelCancelled({
+      userId: user.id,
+      orderId,
+      parcelNumber,
+    });
+    // the parcel is gone at the Posta whatever the shop answers: a failure here is said beside the result, not as a failed cancel
+    const trackingLeft = await this.orders
+      .forgetParcelNumber(orderId, parcelNumber)
+      .then(() => false)
+      .catch((error: unknown) => {
+        this.logger.warn(
+          `the cancelled parcel's number stays on ${orderId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return true;
+      });
+    return {
+      order: await this.orders.detail(orderId, now),
+      ...(trackingLeft ? { trackingLeft } : {}),
+    };
+  }
+
+  /**
    * A BIZONYTALAN FOGLALÁS FELOLDÁSA, kifejezett kezelői lépésként, miután a
    * szállító felületén megnézték, hogy nem jött létre csomag. Ki tette, az
    * auditnaplóba kerül.
@@ -262,5 +374,53 @@ export class WebshopOrderParcelService {
     await this.carrier(() => this.parcels.releaseUnconfirmed(orderId));
     await this.repository.recordParcelReleased({ userId: user.id, orderId });
     return this.orders.detail(orderId, now);
+  }
+
+  /**
+   * THE MPL DAY'S CLOSE (card 0588e52b, slice d2; Balázs 2026-12-12 17:29 UTC: "mi megnyomjuk", the parcels go to the post office): the
+   * Posta closes the day's MPL parcels and gives the handover list, to be taken with them. Pressed by a person, never automatically.
+   * Only on the Posta's own connection; otherwise said why, and nothing is called.
+   *
+   * The close and its lists are then saved. A failed save is NOT a failed close: the day is closed at the Posta and cannot be closed
+   * again, so the lists still go to the page, with the save's problem said beside them.
+   */
+  async closeMplDay(
+    user: AuthenticatedUser,
+    now = new Date(),
+  ): Promise<WebshopMplDayCloseResult> {
+    const closed = await this.carrier(
+      () =>
+        this.parcels.closeMplDay().catch((error: unknown) => {
+          throw error instanceof MplNothingToCloseError
+            ? new UnprocessableEntityException(nothingToClose(error.lastClose))
+            : error;
+        }),
+      undefined,
+      {
+        REJECTED:
+          "A Posta nem zárta le a napot. Nézd meg a Posta felületén, mi az oka.",
+        SERVICE_UNAVAILABLE:
+          "A Posta rendszere hibát jelzett, vagy megszakadt a kapcsolat. A nap nála már lezárva lehet: nézd meg a Posta felületén, mielőtt újra próbálod.",
+        UNEXPECTED_RESPONSE:
+          "A Posta válasza nem értelmezhető, a nap nála már lezárva lehet. Nézd meg a Posta felületén, mielőtt újra próbálod.",
+        TIMEOUT:
+          "A Posta nem válaszolt időben, a nap nála már lezárva lehet. Nézd meg a Posta felületén, mielőtt újra próbálod.",
+      },
+    );
+    if (!closed)
+      throw new ConflictException(
+        "Az MPL napi zárása csak a Posta-kapcsolattal működik (MPL_CARRIER_SOURCE=posta, nem csonk és nem csak olvasó mód).",
+      );
+    this.logger.log(
+      `MPL day closed by ${user.id}: ${closed.parcels.length} parcels, ${closed.manifests.length} handover lists`,
+    );
+    const saveError = await this.dayCloses.save(closed, user.id, now);
+    return {
+      manifests: closed.manifests.map((pdf) => pdf.toString("base64")),
+      parcels: closed.parcels,
+      ...(closed.refused ? { refused: closed.refused } : {}),
+      closedAt: now.toISOString(),
+      ...(saveError ? { saveError } : {}),
+    };
   }
 }

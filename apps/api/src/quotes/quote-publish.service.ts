@@ -25,6 +25,7 @@ import type {
   DocumentKey,
   DocumentStore,
 } from "../service-assets/document-store/document-store.js";
+import { assertAmendable, carryAcceptance } from "./quote-amendment.js";
 import type { QuotePdfInput } from "./pdf/quote-pdf-layout.js";
 import { renderQuotePdf } from "./pdf/quote-pdf.renderer.js";
 
@@ -57,7 +58,13 @@ type Tx = Prisma.TransactionClient;
  */
 export const QUOTE_DOCUMENT_ENV = Symbol("QUOTE_DOCUMENT_ENV");
 
-const EDITABLE_QUOTE_STATUSES = new Set(["DRAFT", "SENT", "POSTPONED"]);
+/** An ACCEPTED quote publishes too: an amendment, until its invoice (`quote-amendment.ts`). */
+const EDITABLE_QUOTE_STATUSES = new Set([
+  "DRAFT",
+  "SENT",
+  "POSTPONED",
+  "ACCEPTED",
+]);
 
 const VERSION_TREE = {
   quote: {
@@ -225,14 +232,11 @@ export async function customerSnapshot(
   return snapshot;
 }
 
-/** An accepted or closed quote publishes no new version. */
-function assertPublishable(quoteStatus: string) {
-  if (quoteStatus === "ACCEPTED")
-    throw new ConflictException(
-      "Elfogadott ajánlat új verziója nem publikálható: előbb vond vissza az elfogadást.",
-    );
+/** A closed quote publishes no new version; an accepted one only until its invoice. */
+async function assertPublishable(tx: Tx, quoteId: string, quoteStatus: string) {
   if (!EDITABLE_QUOTE_STATUSES.has(quoteStatus))
     throw new ConflictException("Lezárt ajánlat nem publikálható.");
+  await assertAmendable(tx, quoteId);
 }
 
 async function lockVersion(tx: Tx, quoteId: string, versionId: string) {
@@ -295,7 +299,7 @@ export class QuotePublishService {
       if (locked.versionStatus === "PUBLISHED") return null;
       if (locked.versionStatus !== "DRAFT")
         throw new ConflictException("Felülírt verzió nem publikálható.");
-      assertPublishable(locked.quoteStatus);
+      await assertPublishable(tx, quoteId, locked.quoteStatus);
       const current = await this.tree(tx, versionId);
       if (!current.blocks.some((b) => b.items.some((i) => !i.isOptional)))
         throw new BadRequestException(
@@ -316,7 +320,12 @@ export class QuotePublishService {
         },
       });
       const tree = await this.tree(tx, versionId);
-      return { tree, requestedAt, hash: versionContentHash(tree) };
+      return {
+        tree,
+        requestedAt,
+        hash: versionContentHash(tree),
+        quoteStatus: locked.quoteStatus,
+      };
     });
     if (!prepared) return;
 
@@ -346,7 +355,20 @@ export class QuotePublishService {
           was rendering, someone may have accepted v1, or rejected or
           cancelled the quote. Step 1's answer is old by now.
         */
-        assertPublishable(locked.quoteStatus);
+        await assertPublishable(tx, quoteId, locked.quoteStatus);
+        /*
+          AN ACCEPTANCE WHILE THE PDF RENDERED stops the publish, as before:
+          an amendment carries the acceptance over, and the customer's yes to
+          the earlier version must not pass silently to a version the person
+          publishing did not know would be accepted.
+        */
+        if (
+          locked.quoteStatus === "ACCEPTED" &&
+          prepared.quoteStatus !== "ACCEPTED"
+        )
+          throw new ConflictException(
+            "Az ajánlatot a publikálás közben elfogadták. Nézd át, és publikáld újra.",
+          );
         const now = await this.tree(tx, versionId);
         if (versionContentHash(now) !== prepared.hash)
           throw new ConflictException(
@@ -405,13 +427,33 @@ export class QuotePublishService {
             publishedById: user.id,
           },
         });
+        // AN AMENDMENT OF AN ACCEPTED QUOTE: the acceptance follows it
+        const amendment =
+          locked.quoteStatus === "ACCEPTED"
+            ? await carryAcceptance(tx, {
+                quoteId,
+                versionId,
+                versionNumber: now.versionNumber,
+                userId: user.id,
+              })
+            : null;
         await tx.quoteEvent.create({
           data: {
             quoteId,
             versionId,
             kind: "PUBLISHED",
             actorUserId: user.id,
-            payload: { versionNumber: now.versionNumber },
+            payload: {
+              versionNumber: now.versionNumber,
+              ...(amendment
+                ? {
+                    amendment: {
+                      acceptanceId: amendment.acceptanceId,
+                      fromVersionNumber: amendment.fromVersionNumber,
+                    },
+                  }
+                : {}),
+            },
           },
         });
         await tx.auditLog.create({
@@ -424,6 +466,12 @@ export class QuotePublishService {
               quoteId,
               versionNumber: now.versionNumber,
               pageCount: pdf.pageCount,
+              ...(amendment
+                ? {
+                    amendedAcceptanceId: amendment.acceptanceId,
+                    amendedFromVersionNumber: amendment.fromVersionNumber,
+                  }
+                : {}),
             },
           },
         });

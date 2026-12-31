@@ -1,4 +1,5 @@
 import {
+  WEBSHOP_CONFIRMATION_MISSING_AFTER_HOURS,
   WEBSHOP_ORDER_CLOSED_STATUSES,
   WEBSHOP_ORDER_STAGES,
   WEBSHOP_ORDER_STALE_DEFAULTS,
@@ -6,6 +7,7 @@ import {
   WEBSHOP_ORDER_STATUS_LABELS,
   WEBSHOP_PROFORMA_MISSING_AFTER_DAYS,
   pointKindOf,
+  type WebshopConfirmationMissing,
   type WebshopOrderDetail,
   type WebshopOrderListItem,
   type WebshopOrderListQuery,
@@ -15,6 +17,7 @@ import {
 } from "@acropora/types";
 
 import { holdWarningOf } from "./webshop-order-card-payment.rules.js";
+import { creditCoverOf } from "./webshop-order-credits.rules.js";
 import type { MedusaOrderOverviewRow } from "../../integrations/medusa/medusa-admin.client.js";
 
 /**
@@ -125,14 +128,22 @@ export function orderPaymentProviderId(
 /**
  * A RENDELÉS FIZETÉSI GYŰJTŐJE: az első, ami nincs lemondva. Egy előre utalásra átállított rendelés (kártya d31a66a3) megtartja
  * az első, lemondott kártyás vagy utánvétes gyűjtőjét, és az új, átutalásos utána jön; az első gyűjtő olvasása a régi módot
- * mutatná, és a díjbekérő gomb meg sem jelenne. Ha minden gyűjtő le van mondva (egy feloldott kártya-zárolás a link előtt), az
- * első, ahogy eddig. A webshop ugyanígy olvassa (commerce `orderPaymentRoleOf`, `order-query-projection`).
+ * mutatná, és a díjbekérő gomb meg sem jelenne. Egy lemondott rendelésen minden gyűjtő le van mondva: akkor az, amelyikre pénz
+ * érkezett (kártya 75f31f5b: az átállított rendelés „Utánvét”-nek látszott, pedig az utalás beérkezett), ha ilyen nincs
+ * (feloldott kártya-zárolás), az első. A webshop listája ugyanígy olvassa (commerce `order-query-projection`).
  */
 export function primaryPaymentCollection<
-  T extends { status?: string | null } | null | undefined,
+  T extends
+    | { status?: string | null; captured_amount?: number | null }
+    | null
+    | undefined,
 >(collections: readonly T[] | null | undefined): T | undefined {
   const list = collections ?? [];
-  return list.find((c) => c?.status !== "canceled") ?? list[0];
+  return (
+    list.find((c) => c?.status !== "canceled") ??
+    list.find((c) => Number(c?.captured_amount ?? 0) > 0) ??
+    list[0]
+  );
 }
 
 /** A fizetés állapota a fizetési gyűjtő összegeiből és állapotából. */
@@ -203,6 +214,101 @@ export interface WebshopOrderFacts {
   proformaMissing: boolean;
   /** Az aktív (OPEN vagy AGREED) készlethiányok darabszáma; `null`, ha nincs (card ac167fc2). */
   stockShortage: { open: number; agreed: number } | null;
+}
+
+/** A sor a rendelés naplójából, amennyi a visszaigazoló levélhez kell belőle. */
+export type ConfirmationTrace = { action: string; metadata: unknown };
+
+/**
+ * MI LETT A VISSZAIGAZOLÓ LEVÉLLEL.
+ *
+ * - `gone`: kiment;
+ * - `queued`: a webshop sorába került. Az OS által készített leveleknél minden bukás ez, a végleges is: hogy kiment-e, azt a webshop elakadt
+ *   levelei és az elvetettek döntik el (`queuedLetterOf`);
+ * - `missing`: nem ment ki, vagy a rendelés visszaigazolás nélkül lépett tovább;
+ * - `null`: nem tudjuk, és amit nem tudunk, azt nem jelezzük: a rendelést nem az OS léptette, vagy a sor még a levél sorsa nélkül íródott.
+ */
+export type ConfirmationLetter = "gone" | "queued" | "stuck" | "missing" | null;
+
+/** A levél sorsa a rendelés naplósoraiból (régebbi elöl). */
+export function confirmationLetterOf(
+  traces: readonly ConfirmationTrace[],
+): ConfirmationLetter {
+  let moved = false;
+  let confirmed = false;
+  let letter: ConfirmationLetter = null;
+  for (const { action, metadata } of traces) {
+    const row = (metadata ?? {}) as {
+      from?: unknown;
+      to?: unknown;
+      mail?: { sent?: unknown; reason?: unknown };
+      sent?: unknown;
+      reason?: unknown;
+      status?: unknown;
+    };
+    if (action === STATUS_CHANGED_ACTION) {
+      moved = true;
+      // it was confirmed, though the OS has no row of that step (the shop's answer or the audit write was lost): not a skipped step
+      if (row.from === "confirmed") confirmed = true;
+      if (row.to !== "confirmed") continue;
+      confirmed = true;
+      if (row.mail) letter = letterOf(row.mail);
+    } else if (action === STATUS_MAIL_RESENT_ACTION)
+      // a resend that failed does not undo a letter that went or waits
+      if (row.status === "confirmed" && letterOf(row) !== "missing")
+        letter = letter === "gone" ? "gone" : letterOf(row);
+  }
+  return moved && !confirmed ? "missing" : letter;
+}
+const letterOf = (mail: {
+  sent?: unknown;
+  reason?: unknown;
+}): "gone" | "queued" | "missing" =>
+  mail.sent === true || mail.reason === "already_sent"
+    ? "gone"
+    : mail.reason === "queued"
+      ? "queued"
+      : "missing";
+
+/** A letter that went into the shop's queue: stuck there, thrown away, or gone since. */
+export function queuedLetterOf(
+  orderId: string,
+  stuck: ReadonlySet<string>,
+  discarded: ReadonlySet<string>,
+): ConfirmationLetter {
+  if (stuck.has(orderId)) return "stuck";
+  return discarded.has(orderId) ? "missing" : "gone";
+}
+
+export const STATUS_CHANGED_ACTION = "webshop-order.status-changed";
+export const STATUS_MAIL_RESENT_ACTION = "webshop-order.status-mail-resent";
+
+/** Whose letter has to be looked up: the order moved on, has not left the shop, and a day has passed since it was placed. */
+export function needsConfirmationLetter(
+  code: string | null,
+  createdAt: string,
+  now: Date,
+): boolean {
+  return (
+    (code === "confirmed" || code === "stocking") && isDayOld(createdAt, now)
+  );
+}
+const isDayOld = (createdAt: string, now: Date) =>
+  now.getTime() - Date.parse(createdAt) >=
+  WEBSHOP_CONFIRMATION_MISSING_AFTER_HOURS * 3_600_000;
+
+/** `WebshopConfirmationMissing`; once the order has left the shop, it is no longer a question whether it was accepted. */
+export function confirmationMissingOf(
+  order: { code: string | null; createdAt: string; cancelled: boolean },
+  letter: ConfirmationLetter | undefined,
+  now: Date,
+): WebshopConfirmationMissing | null {
+  if (order.cancelled) return null;
+  if (order.code === "pending_processing")
+    return isDayOld(order.createdAt, now) ? "status" : null;
+  if (!needsConfirmationLetter(order.code, order.createdAt, now)) return null;
+  if (letter === "stuck") return "queue";
+  return letter === "missing" ? "letter" : null;
 }
 export const NO_FACTS: WebshopOrderFacts = {
   invoiceNumber: null,
@@ -314,11 +420,66 @@ export function stageOf(
   return null;
 }
 
+/**
+ * A fizetés a listán; a jóváírásokkal teljesen fedezett rendelés fizetett (`creditCoverOf`). A lista kevesebbet lát, mint az
+ * adatlap: ismeretlen jóváírásról nem tud. Ha a rendelésen kártya-zárolás lejárata áll, a zárolás marad (a figyelmeztetés nem tűnhet
+ * el), és a lemondott vagy sikertelenül lezárt rendelés nem fizetett.
+ */
+function listPaymentOf(
+  row: MedusaOrderOverviewRow,
+  code: WebshopOrderStatus | null,
+  now: Date,
+): WebshopOrderListItem["payment"] {
+  const cover =
+    code !== "closed_unsuccessfully" &&
+    row.status !== "canceled" &&
+    !row.payment?.hold_expires_at &&
+    !(row.payment?.captured_amount || row.payment?.refunded_amount)
+      ? creditCoverOf(Number(row.total), {
+          giftCard: Number(row.gift_card_total ?? 0),
+          loyalty: Number(row.loyalty_total ?? 0),
+        })
+      : null;
+  if (cover)
+    return {
+      method: cover.method,
+      state: "CAPTURED",
+      holdExpiresAt: null,
+      holdWarning: null,
+    };
+  const state = paymentStateOf(row.payment);
+  // the shop books a refund on cancel for a bank transfer too, though no money moved, and the row does not say whether a
+  // person has sent it since (card ec19e178): a called-off transfer row names the method alone
+  const unsentRefundUnknown =
+    (row.status === "canceled" || code === "closed_unsuccessfully") &&
+    row.payment?.provider_id === BANK_TRANSFER_PROVIDER_ID &&
+    (state === "REFUNDED" || state === "PARTIALLY_REFUNDED");
+  return {
+    method: paymentMethodLabel(row.payment?.provider_id ?? null),
+    state: unsentRefundUnknown ? null : state,
+    holdExpiresAt: row.payment?.hold_expires_at ?? null,
+    holdWarning: holdWarningOf(row.payment?.hold_expires_at, code, now),
+  };
+}
+
+/**
+ * LEMONDVA, AMIT AZ ÜZLETI STÁTUSZ NEM MOND (kártya cc4a8ccb). A „Sikertelenül lezárt” maga mondja le a rendelést a
+ * webshopban (commerce `cancel-on-unsuccessful-close`), az a saját szavát tartja meg. Minden más státusz mellett a lemondás
+ * az erősebb: a lezárt rendelés utána is lemondható, és a lemondott utána is lezárható.
+ */
+export const cancelledInShop = (
+  medusaCancelled: boolean,
+  code: WebshopOrderStatus | null,
+): boolean => medusaCancelled && code !== "closed_unsuccessfully";
+
 export function toListItem(
   row: MedusaOrderOverviewRow,
   facts: WebshopOrderFacts,
   now: Date,
   thresholds = WEBSHOP_ORDER_STALE_DEFAULTS,
+  /** Only where `needsConfirmationLetter`. */
+  letter?: ConfirmationLetter,
+  invoiceOwed = false,
 ): WebshopOrderListItem {
   const code = isStatus(row.business_status.code)
     ? row.business_status.code
@@ -327,6 +488,13 @@ export function toListItem(
     shippingOptionId: row.shipping_option_id,
     name: row.shipping_method,
   });
+  // canceled in the shop (card cc4a8ccb): nothing waits for this order; the stored business status is not rewritten
+  const cancelled = cancelledInShop(row.status === "canceled", code);
+  const confirmationMissing = confirmationMissingOf(
+    { code, createdAt: row.created_at, cancelled },
+    letter,
+    now,
+  );
   return {
     id: row.id,
     displayId: row.display_id,
@@ -349,32 +517,37 @@ export function toListItem(
       pointKind: pointKindOf(row.pickup_point?.type),
       storePickup,
     },
-    payment: {
-      method: paymentMethodLabel(row.payment?.provider_id ?? null),
-      state: paymentStateOf(row.payment),
-      holdExpiresAt: row.payment?.hold_expires_at ?? null,
-      holdWarning: holdWarningOf(row.payment?.hold_expires_at, code, now),
-    },
+    payment: listPaymentOf(row, code, now),
     invoiceNumber: facts.invoiceNumber,
     parcelNumber: facts.parcel?.parcelNumber ?? null,
-    proformaExpired: facts.proformaExpired,
-    proformaMissing: facts.proformaMissing,
+    proformaExpired: !cancelled && facts.proformaExpired,
+    proformaMissing: !cancelled && facts.proformaMissing,
     transferReceived: facts.transferReceived,
+    ...(row.transfer_refund && { transferRefund: row.transfer_refund }),
+    ...(row.transfer_refund && row.transfer_refund_amount
+      ? { transferRefundAmount: row.transfer_refund_amount }
+      : {}),
     stockShortage: facts.stockShortage,
-    status: {
-      code,
-      label: code ? WEBSHOP_ORDER_STATUS_LABELS[code] : null,
-      changedAt: row.business_status.changed_at,
-      stale: isStale(code, row.business_status.changed_at, now, thresholds),
-    },
-    stage: stageOf(code, storePickup, facts),
+    status: cancelled
+      ? { code, label: "Lemondva", changedAt: null, stale: false }
+      : {
+          code,
+          label: code ? WEBSHOP_ORDER_STATUS_LABELS[code] : null,
+          changedAt: row.business_status.changed_at,
+          stale: isStale(code, row.business_status.changed_at, now, thresholds),
+        },
+    ...(cancelled && { cancelled: true as const }),
+    ...(confirmationMissing && { confirmationMissing }),
+    ...(invoiceOwed && { invoiceOwed: true as const }),
+    stage: cancelled ? null : stageOf(code, storePickup, facts),
     relatedOrder: row.related_order,
   };
 }
 
 const isOpen = (item: WebshopOrderListItem) =>
-  !item.status.code ||
-  !WEBSHOP_ORDER_CLOSED_STATUSES.includes(item.status.code);
+  !item.cancelled &&
+  (!item.status.code ||
+    !WEBSHOP_ORDER_CLOSED_STATUSES.includes(item.status.code));
 
 /** A számlálók a nézet halmazán (Nyitott/Összes), a többi szűrőtől függetlenül. */
 export function countersOf(
@@ -444,7 +617,14 @@ export function applyFilters(
     const day = budapestDay(item.createdAt);
     if (query.from && day < query.from) return false;
     if (query.to && day > query.to) return false;
-    if (query.status && item.status.code !== query.status) return false;
+    // a canceled order reads „Lemondva”: found under that filter only, not under the status it was left in
+    if (
+      query.status &&
+      (query.status === "cancelled"
+        ? !item.cancelled
+        : item.cancelled || item.status.code !== query.status)
+    )
+      return false;
     if (query.shippingMethod && item.shipping.method !== query.shippingMethod)
       return false;
     if (query.paymentMethod && item.payment.method !== query.paymentMethod)
@@ -453,7 +633,10 @@ export function applyFilters(
       return false;
     if (query.invoice === "issued" && !item.invoiceNumber) return false;
     if (query.invoice === "missing" && item.invoiceNumber) return false;
+    if (query.invoiceOwed === "due" && !item.invoiceOwed) return false;
     if (query.shortage === "active" && !item.stockShortage) return false;
+    if (query.transferRefund === "due" && item.transferRefund !== "due")
+      return false;
     if (query.customerType === "guest" && !item.customer.guest) return false;
     if (query.customerType === "registered" && item.customer.guest)
       return false;
@@ -479,6 +662,11 @@ export function sortItems(
 ): WebshopOrderListItem[] {
   const sign = direction === "asc" ? 1 : -1;
   const key = (a: WebshopOrderListItem, b: WebshopOrderListItem): number => {
+    // a canceled order sorts where the unsuccessful ones do, not under the status it was left in
+    const rank = (item: WebshopOrderListItem) =>
+      STATUS_ORDER.get(
+        item.cancelled ? "closed_unsuccessfully" : item.status.code!,
+      ) ?? 99;
     switch (sort) {
       case "displayId":
         return a.displayId - b.displayId;
@@ -487,10 +675,7 @@ export function sortItems(
       case "total":
         return a.total - b.total;
       case "status":
-        return (
-          (STATUS_ORDER.get(a.status.code!) ?? 99) -
-          (STATUS_ORDER.get(b.status.code!) ?? 99)
-        );
+        return rank(a) - rank(b);
       default:
         return a.createdAt.localeCompare(b.createdAt);
     }

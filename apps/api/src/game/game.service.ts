@@ -29,7 +29,7 @@ import { GAME_PRIVACY_VERSION, GAME_RULES_VERSION } from "./game-consent.js";
 import {
   mailGate,
   mailModeOf,
-  mailRedirect,
+  mailDestination,
 } from "../notifications/mail/ticket-mail.rules.js";
 import {
   gameEraseAfterDays,
@@ -687,7 +687,7 @@ export class GameService implements OnModuleInit {
   testLinksOn(): boolean {
     return (
       this.environment.JATEK_TEST_LINKS?.trim() === "on" &&
-      mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO).kind === "on"
+      mailDestination(this.environment).kind === "on"
     );
   }
 
@@ -712,7 +712,7 @@ export class GameService implements OnModuleInit {
     const gate = mailGate({
       mode: mailModeOf(this.environment.TICKET_MAIL_MODE),
       pathMode: mailModeOf(this.environment.TICKET_MAIL_GAME),
-      redirect: mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+      redirect: mailDestination(this.environment),
     });
     if (gate.kind === "closed") return gate.reason;
     if (!this.sender) return this.noSenderReason();
@@ -761,7 +761,7 @@ export class GameService implements OnModuleInit {
     const gate = mailGate({
       mode: mailModeOf(this.environment.TICKET_MAIL_MODE),
       pathMode: mailModeOf(this.environment.TICKET_MAIL_GAME),
-      redirect: mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+      redirect: mailDestination(this.environment),
     });
     const base = this.environment.JATEK_PUBLIC_URL?.trim().replace(/\/+$/, "");
     if (gate.kind === "closed" || !this.sender || !base) {

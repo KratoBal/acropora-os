@@ -56,6 +56,9 @@ export interface BrandPlanCounts {
   handleOtherBrand: number;
   handleStaleMapping: number;
   handleUnchecked: number;
+  /** A lekepezett, de a markaoldal szamara elerhetetlen gyujtemenyek, amiket a lepes atcimkez (K22), es amelyeket nem (a handle foglalt). */
+  relabel: number;
+  handleMappedTaken: number;
 }
 
 export const brandPlanCounts = (plan: BrandImportPlan): BrandPlanCounts => ({
@@ -76,6 +79,10 @@ export const brandPlanCounts = (plan: BrandImportPlan): BrandPlanCounts => ({
   ).length,
   handleUnchecked: plan.handleTaken.filter(
     (h) => h.reason === "content-unchecked",
+  ).length,
+  relabel: plan.relabel.length,
+  handleMappedTaken: plan.handleTaken.filter(
+    (h) => h.reason === "mapped-handle-taken",
   ).length,
 });
 
@@ -117,6 +124,7 @@ const changedBrandIds = (plan: BrandImportPlan): string[] => [
   ...new Set([
     ...plan.create.map((c) => c.ourId),
     ...plan.mapOnly.map((m) => m.ourId),
+    ...plan.relabel.map((r) => r.ourId),
     ...plan.staleMapping,
   ]),
 ];
@@ -195,6 +203,10 @@ export const describeBrandCollections = (
     `${outcome.touched} márka megérintve (a termékeik esedékesek)`,
     `handle szerint összekötve ${outcome.planned.linkedByHandle}, handle foglalt (válogatás) ${outcome.planned.handleCurated}, ütközés (más márka azonosítója) ${outcome.planned.handleOtherBrand}`,
   ];
+  if (outcome.planned.relabel || outcome.planned.handleMappedTaken)
+    sorok.push(
+      `átcímkézendő gyűjtemény ${outcome.planned.relabel}, átnevezhetetlen (a handle foglalt) ${outcome.planned.handleMappedTaken}`,
+    );
   if (outcome.conflicts.length)
     sorok.push(`ÜTKÖZÉS, érintetlen marad: ${outcome.conflicts.join(", ")}`);
   if (outcome.handleTaken.length)

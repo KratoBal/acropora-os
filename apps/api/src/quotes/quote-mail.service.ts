@@ -11,11 +11,12 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { prisma } from "@acropora/database";
-import type {
-  AuthenticatedUser,
-  QuoteDetailDto,
-  QuoteSendDraftDto,
-  QuoteSendInput,
+import {
+  QUOTE_SEND_COLLECTED,
+  type AuthenticatedUser,
+  type QuoteDetailDto,
+  type QuoteSendDraftDto,
+  type QuoteSendInput,
 } from "@acropora/types";
 
 import { billingEmailRecipients } from "../billing/billing-document-email.js";
@@ -35,7 +36,7 @@ import {
 import {
   mailGate,
   mailModeOf,
-  mailRedirect,
+  mailDestination,
 } from "../notifications/mail/ticket-mail.rules.js";
 import { TicketMailRepository } from "../notifications/mail/ticket-mail.repository.js";
 import { DOCUMENT_STORE } from "../service-assets/document-store/document-store.provider.js";
@@ -55,10 +56,14 @@ const GATE_SENTENCE = {
   "no-sender": "A levélküldő (Gmail) nincs beállítva ebben a környezetben.",
 } as const;
 
-/** The test address every mail goes to instead, or null (acrobot, #1610). */
+/**
+ * The test address every mail goes to instead, or null (acrobot, #1610). A collecting test site sends it to nobody: the log says so
+ * with `QUOTE_SEND_COLLECTED`, not with the redirect address (barracuda 76674).
+ */
 function redirectedTo(environment: NodeJS.ProcessEnv): string | null {
-  const redirect = mailRedirect(environment.TICKET_MAIL_REDIRECT_TO);
-  return redirect.kind === "on" ? redirect.to : null;
+  const redirect = mailDestination(environment);
+  if (redirect.kind !== "on") return null;
+  return redirect.sink === "collect" ? QUOTE_SEND_COLLECTED : redirect.to;
 }
 
 /** A quote that is still in play may be sent; a closed one may not. */
@@ -124,7 +129,7 @@ export class QuoteMailService {
     const gate = mailGate({
       mode: mailModeOf(this.environment.TICKET_MAIL_MODE),
       pathMode: mailModeOf(this.environment.TICKET_MAIL_QUOTE),
-      redirect: mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+      redirect: mailDestination(this.environment),
     });
     if (gate.kind === "closed") return GATE_SENTENCE[gate.reason];
     if (!this.sender) return GATE_SENTENCE["no-sender"];

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Session } from "@acropora/types";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PilotContractDetailPage } from "./pilot-contract-detail-page";
 import { readContractInvoiceHandoff } from "@/components/billing/contract-invoice-handoff";
@@ -25,7 +25,9 @@ const api = vi.hoisted(() => ({
 const orderApi = vi.hoisted(() => ({
   list: vi.fn(),
   createContractJob: vi.fn(),
+  createMissingSheet: vi.fn(),
   uploadCustomerForm: vi.fn(),
+  uploadSignedDocument: vi.fn(),
 }));
 const worksheetsApi = vi.hoisted(() => ({ departments: vi.fn() }));
 const assetsApi = vi.hoisted(() => ({ list: vi.fn(), scanLabel: vi.fn() }));
@@ -189,6 +191,80 @@ describe("PilotContractDetailPage -- tétel helyszíne és eszközei", () => {
     expect(
       await screen.findByRole("option", { name: "Cápasuli (CAP)" }),
     ).toBeTruthy();
+  });
+
+  it("a tétel archivált helyszíne névvel és (archivált) jelzéssel látszik, nem választható, más archivált nincs a listában", async () => {
+    const archived = { ...DEPARTMENT, id: "old-1", code: "OLD", name: "Régi" };
+    worksheetsApi.departments.mockResolvedValue({
+      items: [
+        DEPARTMENT,
+        { ...archived, isActive: false },
+        { ...archived, id: "old-2", code: "OL2", isActive: false },
+      ],
+    });
+    const stored = contractWithItem();
+    stored.items[0]!.departmentId = "old-1";
+    api.detail.mockResolvedValue(stored);
+
+    render(<PilotContractDetailPage contractId="contract-1" />);
+    const option = (await screen.findByRole("option", {
+      name: "Régi (OLD) (archivált)",
+    })) as HTMLOptionElement;
+
+    expect(option.disabled).toBe(true);
+    expect(option.selected).toBe(true);
+    expect(screen.queryByRole("option", { name: /OL2/ })).toBeNull();
+  });
+
+  it("ha a partnernek csak archivált helyszíne van, a lap kimondja, hogy nincs választható", async () => {
+    worksheetsApi.departments.mockResolvedValue({
+      items: [{ ...DEPARTMENT, isActive: false }],
+    });
+    api.detail.mockResolvedValue(contractWithItem());
+
+    render(<PilotContractDetailPage contractId="contract-1" />);
+
+    expect(
+      await screen.findByText("Ehhez a partnerhez nincs felvéve helyszín."),
+    ).toBeTruthy();
+  });
+
+  it("az aláírt PDF feltöltésének elutasítása után a lista újra betöltődik", async () => {
+    const issued = {
+      id: "order-1",
+      number: "MR-1",
+      status: "ISSUED",
+      source: "GENERATED",
+      serviceJobId: null,
+      missingSheetReason: null,
+      occasionYear: 2026,
+      contract: { id: "contract-1", number: "SZ", title: "T" },
+      items: [],
+      documents: [],
+    };
+    orderApi.list
+      .mockResolvedValueOnce([issued])
+      .mockResolvedValue([{ ...issued, status: "REVOKED" }]);
+    orderApi.uploadSignedDocument
+      .mockReset()
+      .mockRejectedValue(new ApiError("Közben visszavonták.", 409));
+    api.detail.mockResolvedValue(contractWithItem());
+
+    render(<PilotContractDetailPage contractId="contract-1" />);
+    const input = (
+      await screen.findByText("Aláírt PDF feltöltése")
+    ).querySelector("input") as HTMLInputElement;
+    fireEvent.change(input, {
+      target: {
+        files: [new File(["x"], "a.pdf", { type: "application/pdf" })],
+      },
+    });
+
+    expect(await screen.findByText("Közben visszavonták.")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByText("Aláírt PDF feltöltése")).toBeNull(),
+    );
+    expect(orderApi.list).toHaveBeenCalledTimes(2);
   });
 
   it("a kiválasztott helyszínt elküldi a mentéskor, a tétel többi adatával együtt", async () => {
@@ -399,6 +475,43 @@ describe("PilotContractDetailPage -- tétel törlése", () => {
     expect(items.map((sent) => sent.id)).toEqual(["item-1"]);
     await waitFor(() => expect(screen.queryByText(/2000 Ft/)).toBeNull());
     expect(screen.getByText(/1000 Ft × 1 db/)).toBeTruthy();
+  });
+
+  it("WEB-CONTRACT-ORDER-NO-SHEET: az aláírt, lap nélküli megrendelőlap megmondja, miért, és a gombbal pótolható", async () => {
+    const signed = {
+      id: "order-1",
+      number: "MR-1",
+      status: "SIGNED",
+      source: "GENERATED",
+      serviceJobId: null,
+      missingSheetReason: "Archivált helyszínre nem nyitható munkalap: „A”.",
+      occasionYear: 2026,
+      contract: { id: "contract-1", number: "SZ", title: "T" },
+      items: [],
+      documents: [],
+    };
+    orderApi.list
+      .mockResolvedValueOnce([signed])
+      .mockResolvedValue([{ ...signed, serviceJobId: "job-9" }]);
+    orderApi.createMissingSheet.mockReset().mockResolvedValue({});
+    render(<PilotContractDetailPage contractId="contract-1" />);
+
+    expect(
+      await screen.findByText(/A karbantartási lap nem készült el/),
+    ).toBeTruthy();
+    expect(screen.getByText(/Archivált helyszínre nem nyitható/)).toBeTruthy();
+    const button = screen.getByRole("button", {
+      name: "Karbantartási lap elkészítése",
+    });
+    fireEvent.click(button);
+    expect(button.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(button);
+
+    expect(
+      await screen.findByRole("link", { name: "Karbantartási lap" }),
+    ).toBeTruthy();
+    expect(orderApi.createMissingSheet).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/nem készült el/)).toBeNull();
   });
 
   it("megrendelőlapban szereplő tétel nem törölhető, és ki van írva, miért", async () => {
@@ -1087,6 +1200,7 @@ describe("PilotContractDetailPage -- lap megrendelőlap nélkül és vevői megr
     ...overrides,
   });
 
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
     auth.session = session("dev-token");
     api.detail.mockReset().mockResolvedValue(twoItems());
@@ -1101,6 +1215,81 @@ describe("PilotContractDetailPage -- lap megrendelőlap nélkül és vevői megr
 
   const createContractJob = () => orderApi.createContractJob;
   const uploadCustomerForm = () => orderApi.uploadCustomerForm;
+
+  it("WEB-CONTRACT-JOB-SEPARATE-RETRY: a külön lapok sikeres újrapróbálása után nem marad figyelmeztetés és zár", async () => {
+    const real = await vi.importActual<
+      typeof import("@/lib/api/maintenance-orders")
+    >("@/lib/api/maintenance-orders");
+    createContractJob()
+      .mockReset()
+      .mockImplementation(real.maintenanceOrdersApi.createContractJob);
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              serviceJobId: "job-1",
+              serviceJobIds: ["job-1", "job-2"],
+            }),
+            { status: 201 },
+          ),
+        ),
+    );
+    render(<PilotContractDetailPage contractId="contract-1" />);
+    fireEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Tételenként külön lap és munkalap",
+      }),
+    );
+    const press = () =>
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Karbantartási lap megrendelőlap nélkül/,
+        }),
+      );
+    press();
+    expect(
+      await screen.findByText(/Az előző kérés eredménye ismeretlen/),
+    ).toBeTruthy();
+
+    press();
+    expect(await screen.findByText(/önálló lap/)).toBeTruthy();
+    expect(screen.queryByText(/eredménye ismeretlen/)).toBeNull();
+    expect(
+      screen
+        .getByRole("checkbox", { name: /2\. Vízcsere/ })
+        .hasAttribute("disabled"),
+    ).toBe(false);
+  });
+
+  it("WEB-CONTRACT-JOB-SEPARATE-CLEARS: a külön lapok megnyitása után a kijelölés törlődik", async () => {
+    createContractJob()
+      .mockReset()
+      .mockResolvedValue({
+        serviceJobId: "job-1",
+        serviceJobIds: ["job-1", "job-2"],
+      });
+    render(<PilotContractDetailPage contractId="contract-1" />);
+    fireEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Tételenként külön lap és munkalap",
+      }),
+    );
+    const button = () =>
+      screen.getByRole("button", {
+        name: /Karbantartási lap megrendelőlap nélkül/,
+      });
+    fireEvent.click(button());
+    expect(await screen.findByText(/önálló lap/)).toBeTruthy();
+    for (const name of [/1\. Szűrőcsere/, /2\. Vízcsere/])
+      expect(
+        (screen.getByRole("checkbox", { name }) as HTMLInputElement).checked,
+      ).toBe(false);
+    expect(button().hasAttribute("disabled")).toBe(true);
+  });
 
   it("WEB-CONTRACT-JOB: a kijelölt tételekből lapot nyit, és a lapra visz", async () => {
     createContractJob().mockResolvedValue({ serviceJobId: "job-9" });
@@ -1153,9 +1342,24 @@ describe("PilotContractDetailPage -- lap megrendelőlap nélkül és vevői megr
   });
 
   it("WEB-CONTRACT-JOB-UNRESOLVED: válasz nélküli hiba után a kijelölés zárolva; egy mentés sem írja át, az újrapróba ugyanazt a kulcsot és tételeket küldi", async () => {
-    createContractJob()
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
-      .mockResolvedValueOnce({ serviceJobId: "job-9" });
+    // through the REAL client: a broken connection is an ApiError with status 0 there, not a TypeError
+    const real = await vi.importActual<
+      typeof import("@/lib/api/maintenance-orders")
+    >("@/lib/api/maintenance-orders");
+    createContractJob().mockImplementation(
+      real.maintenanceOrdersApi.createContractJob,
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ serviceJobId: "job-9" }), {
+            status: 201,
+          }),
+        ),
+    );
     api.update.mockResolvedValue(twoItems());
     render(<PilotContractDetailPage contractId="contract-1" />);
     await screen.findByText(/Karbantartási lap megrendelőlap nélkül/);
@@ -1196,6 +1400,70 @@ describe("PilotContractDetailPage -- lap megrendelőlap nélkül és vevői megr
     expect(second?.clientOperationId).toBe(first?.clientOperationId);
     expect(first?.itemIds).toEqual(["item-1"]);
     expect(second?.itemIds).toEqual(["item-1"]);
+  });
+
+  it("WEB-CONTRACT-JOB-PARTLY-DONE: részben kész válasznál nincs 'ismeretlen' és 'ne frissítsd', a kulcs és a zár marad; kód nélküli 503-nál a figyelmeztetés visszajön", async () => {
+    // through the REAL client: the code has to get here from the response body
+    const real = await vi.importActual<
+      typeof import("@/lib/api/maintenance-orders")
+    >("@/lib/api/maintenance-orders");
+    createContractJob()
+      .mockReset()
+      .mockImplementation(real.maintenanceOrdersApi.createContractJob);
+    const message =
+      "Félbemaradt, tétel nélkül áll: KT-2026-001 („Szűrőcsere”).";
+    const answers = [
+      [503, { code: "CONTRACT_JOB_PARTLY_DONE", message }],
+      [503, { message: "A szolgáltatás nem érhető el." }],
+      [201, { serviceJobId: "job-9" }],
+    ] as const;
+    const fetchMock = vi.fn();
+    for (const [status, body] of answers)
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify(body), { status }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<PilotContractDetailPage contractId="contract-1" />);
+    await screen.findByText(/Karbantartási lap megrendelőlap nélkül/);
+    const press = () =>
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Karbantartási lap megrendelőlap nélkül/,
+        }),
+      );
+    const locked = () =>
+      screen
+        .getByRole("checkbox", { name: /2\. Vízcsere/ })
+        .hasAttribute("disabled");
+    press();
+
+    await screen.findByText(message);
+    expect(
+      screen.getByText(/a részletek és a teendő a hibaüzenetben/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/eredménye ismeretlen/)).toBeNull();
+    expect(screen.queryByText(/ne frissítsd/)).toBeNull();
+    expect(locked()).toBe(true);
+
+    press();
+    await screen.findByText(/eredménye ismeretlen/);
+    expect(screen.getByText(/ne frissítsd az oldalt/)).toBeTruthy();
+    expect(
+      screen.queryByText(/a részletek és a teendő a hibaüzenetben/),
+    ).toBeNull();
+    expect(locked()).toBe(true);
+
+    press();
+    await waitFor(() =>
+      expect(navigation.push).toHaveBeenCalledWith(
+        "/szerviz/karbantartas/job-9",
+      ),
+    );
+    const keys = createContractJob().mock.calls.map(
+      (sent) => (sent[1] as { clientOperationId: string }).clientOperationId,
+    );
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(1);
   });
 
   it("WEB-CONTRACT-JOB-REPAIR: javítási szerződésen nincs megrendelőlap nélküli lap", async () => {

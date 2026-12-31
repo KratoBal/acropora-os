@@ -126,7 +126,10 @@ export class MediaUploadService {
     }
   }
 
-  /** The uploader, refusing the tagging album here too, at every call: a setting cannot put uploads into it (barracuda 68789). */
+  /**
+   * The uploader, refusing the DEFAULT tagging album here too, at every call: an env value cannot put uploads into it (barracuda 68789).
+   * Tagging the upload album is the logged per-album switch's (task os-mediatar-cimkezes-albumok), not this.
+   */
   private target(): ImmichUploader {
     if (!this.uploader)
       throw new ServiceUnavailableException({

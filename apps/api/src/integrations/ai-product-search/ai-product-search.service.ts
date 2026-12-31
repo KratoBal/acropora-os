@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 
 import {
+  AI_PRODUCT_SEARCH_DEFAULT_HITS,
   AI_PRODUCT_SEARCH_MAX_HITS,
   AI_PRODUCT_SEARCH_PROJECTION_VERSION,
 } from "./ai-product-search.config.js";
@@ -17,6 +18,7 @@ import {
   stripExternalLinksDeep,
   stripLinksEnabled,
 } from "./ai-product-search.links.js";
+import { ownPrice, ownStock } from "./ai-product-search.own-offer.js";
 import { plainText } from "./ai-product-search.text.js";
 import type {
   AiProductSearchHit,
@@ -42,13 +44,14 @@ export class AiProductSearchService {
   }): Promise<AiProductSearchResult> {
     const query = input.query.trim();
     const limit = Math.min(
-      Math.max(input.limit ?? AI_PRODUCT_SEARCH_MAX_HITS, 1),
+      Math.max(input.limit ?? AI_PRODUCT_SEARCH_DEFAULT_HITS, 1),
       AI_PRODUCT_SEARCH_MAX_HITS,
     );
 
     const { rows, totalMatched } = await this.repository.search(query, limit);
     const strip = stripLinksEnabled();
-    const hits = rows.map((row) => this.project(row, strip));
+    const now = new Date();
+    const hits = rows.map((row) => this.project(row, now, strip));
 
     return {
       query,
@@ -69,8 +72,17 @@ export class AiProductSearchService {
    * the rule that price and stock stay structured, which is exactly the kind
    * of rule that erodes quietly.
    */
-  private project(row: ProductSearchRow, strip = false): AiProductSearchHit {
+  private project(
+    row: ProductSearchRow,
+    now: Date,
+    strip = false,
+  ): AiProductSearchHit {
     const snapshot = row.unasSnapshot;
+    /**
+     * WE OWN IT: its price and stock are ours, and its mirror is frozen (T7a), so nothing the mirror says about the
+     * present (price, stock, sync time, MISSING) goes on as current.
+     */
+    const ours = row.catalogAuthority === "ACROPORA";
     const chosen = chooseDescription(row);
     const parameters = chooseParameters(row);
     /**
@@ -116,23 +128,26 @@ export class AiProductSearchService {
       /**
        * HONNAN JONNEK A PARAMETEREK -- ES MIERT NEM ELEG, HOGY URESEK.
        *
-       * ACROPORA-ra atvett terméknel a valasz "none": nem azert nincs
-       * parameter, mert a termeknek nincsenek, hanem mert a sajat oldalon MA
-       * NINCS forras, amibol epulhetne. A ket allitasbol mas kovetkezik, es
-       * jeloles nelkul a hivo a rosszabbikat hiszi el a termekrol.
+       * Atvett terméknel "unas_frozen" (a befagyott tukor nem avulo nevei)
+       * vagy "none": nem azert nincs parameter, mert a termeknek nincsenek,
+       * hanem mert nincs mibol epitenunk. A ket allitasbol mas kovetkezik.
        */
       parametersSource: parameters.source,
       variants: row.variants.map((variant) => ({
         sku: variant.sku,
         name: variant.name,
+        ...(ours
+          ? { manufacturerPartNumber: variant.manufacturerPartNumber }
+          : {}),
       })),
       /**
        * Null when the snapshot carries no price at all, which is a different
        * statement from "it costs zero" - and the only one of the two that is
        * honest when we simply do not know.
        */
-      price:
-        net === null && gross === null
+      price: ours
+        ? ownPrice(row.variants, now)
+        : net === null && gross === null
           ? null
           : {
               net,
@@ -142,11 +157,9 @@ export class AiProductSearchService {
               at: snapshot?.updatedAt?.toISOString() ?? null,
             },
       /**
-       * Today only the UNAS-reported quantity is available here, and the
-       * projection SAYS so rather than presenting it as ours. The POS answers
-       * "which number counts" in a fixed order - our own stock first, then
-       * this one - and when that order is wired in, only the `source` field
-       * changes, not the shape.
+       * Our own stock for a product we own; the UNAS-reported quantity for
+       * the rest, and the projection SAYS so rather than presenting it as
+       * ours.
        *
        * THE TIME IS THE SNAPSHOT'S OWN STOCK TIME, not the row's. Those are
        * two different moments: a sync can rewrite the row while the reported
@@ -154,17 +167,25 @@ export class AiProductSearchService {
        * precisely because the schema already made that distinction. Reading
        * `lastSyncedAt` here would quietly report the newer of the two.
        */
-      stock:
-        reported === null
+      stock: ours
+        ? ownStock(
+            {
+              stockTracked: row.stockTracked,
+              isPackage: snapshot?.isPackageProduct ?? false,
+            },
+            row.variants,
+            now,
+          )
+        : reported === null
           ? null
           : {
               quantity: reported,
               source: "unas" as const,
               at: snapshot?.reportedStockSyncedAt?.toISOString() ?? null,
             },
-      lastSyncedAt: row.lastSyncedAt?.toISOString() ?? null,
-      mirrorState: row.mirrorState,
-      missingSince: row.missingSince?.toISOString() ?? null,
+      lastSyncedAt: ours ? null : (row.lastSyncedAt?.toISOString() ?? null),
+      mirrorState: ours ? null : row.mirrorState,
+      missingSince: ours ? null : (row.missingSince?.toISOString() ?? null),
       knowledge: (row.knowledgeFacts ?? []).flatMap((fact) => {
         // cleaned like a description, and no address written in it either
         const cleaned = plainText(fact.value)

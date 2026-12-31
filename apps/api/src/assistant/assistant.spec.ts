@@ -37,17 +37,16 @@ let gatewayCalls = 0;
 let budgetTimes: Date[] = [];
 const gatewayBodies: Record<string, any>[] = [];
 const token = "server-only-assistant-token";
-const sessions = {
-  findAssistant: async (raw: string) =>
-    raw === token
-      ? {
-          id: "assistant",
-          userId: user.id,
-          kind: "ASSISTANT_READONLY",
-          expiresAt: new Date(Date.now() + 600_000),
-        }
-      : null,
-};
+const findAssistant = async (raw: string) =>
+  raw === token
+    ? {
+        id: "assistant",
+        userId: user.id,
+        kind: "ASSISTANT_READONLY",
+        expiresAt: new Date(Date.now() + 600_000),
+      }
+    : null;
+const sessions = { findAssistant, findRestricted: findAssistant };
 const auth = {
   resolveToken: async (raw: string) => ({
     user: raw === "partner" ? { ...user, customerId: "customer-1" } : user,

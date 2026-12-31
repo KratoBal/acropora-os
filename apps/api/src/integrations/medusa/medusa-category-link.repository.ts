@@ -1,6 +1,8 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { prisma } from "@acropora/database";
 
+import { lockStoreCategoryTree } from "../../products/store-category/store-category-tree-lock.js";
+
 import {
   MEDUSA_CATEGORY_REFERENCE,
   MEDUSA_STORE_CATEGORY_REFERENCE,
@@ -87,7 +89,7 @@ function toLink(row: ExternalReferenceRow): MedusaCategoryLink {
 
 @Injectable()
 export class MedusaCategoryLinkRepository {
-  private readonly database: MedusaCategoryLinkDatabase;
+  protected readonly database: MedusaCategoryLinkDatabase;
   /** Which tree's links: the UNAS tree here, the Acropora tree in the subclass. */
   protected readonly reference: {
     system: string;
@@ -248,4 +250,114 @@ export class MedusaCategoryLinkRepository {
 @Injectable()
 export class MedusaStoreCategoryLinkRepository extends MedusaCategoryLinkRepository {
   protected override readonly reference = MEDUSA_STORE_CATEGORY_REFERENCE;
+
+  /**
+   * THE LINK, UNDER THE STORE TREE'S WRITE LOCK (barracuda, #3479 review 71746; card adf9ee85).
+   *
+   * The manager's delete refuses a category that has this link (`PROJECTED`), and reads it under the same lock. Without the
+   * lock here the projection could create the Medusa category, the delete could see no link yet and remove our row, and the
+   * link would then be written for a row that is gone, leaving an active category in the shop. So the write is a short
+   * transaction: the lock, our row still there, then the link. The Medusa call stays OUTSIDE it, so the lock is never held
+   * across the network. `false` means our row was deleted in between and nothing was written: the caller switches the Medusa
+   * category off.
+   */
+  async linkUnderTreeLock(
+    kind: "link" | "relink",
+    categoryId: string,
+    medusaCategoryId: string,
+    syncedAt: Date,
+  ): Promise<boolean> {
+    const database = this.database as unknown as StoreCategoryLinkTxDatabase;
+    return database.$transaction(async (tx) => {
+      await lockStoreCategoryTree(tx);
+      const row = await tx.storeCategory.findUnique({
+        where: { id: categoryId },
+        select: { id: true },
+      });
+      if (!row) return false;
+      const inTx = new MedusaStoreCategoryLinkRepository(tx);
+      if (kind === "link")
+        await inTx.link(categoryId, medusaCategoryId, syncedAt);
+      else await inTx.relink(categoryId, medusaCategoryId, syncedAt);
+      return true;
+    });
+  }
+
+  /**
+   * THE PLAN'S `adopt` BRANCH, THE DATABASE HALF, FIRST (card adf9ee85; barracuda, #3486 review). Under the tree lock: our row still
+   * exists, and OUR link row for the shop category names a row of ours that is gone (or already names our row: a take-over whose shop
+   * write failed last time). Then the link row moves to our row and the answer is `claimed`; only then does the run write our id into
+   * the shop category. The link row is the proof the category was ours: a holder with no link row of ours, one linked to a row that
+   * still exists, or our row linked to another shop category is `refused`, and the shop category is not touched at all. `gone`: our
+   * row was deleted meanwhile, nothing written.
+   */
+  async claimOrphanUnderTreeLock(
+    categoryId: string,
+    medusaCategoryId: string,
+    syncedAt: Date,
+  ): Promise<"claimed" | "refused" | "gone"> {
+    const database = this.database as unknown as StoreCategoryLinkTxDatabase;
+    return database.$transaction(async (tx) => {
+      await lockStoreCategoryTree(tx);
+      const exists = async (id: string) =>
+        (await tx.storeCategory.findUnique({
+          where: { id },
+          select: { id: true },
+        })) !== null;
+      if (!(await exists(categoryId))) return "gone";
+      return new MedusaStoreCategoryLinkRepository(tx).claimOrphan(
+        categoryId,
+        medusaCategoryId,
+        syncedAt,
+        exists,
+      );
+    });
+  }
+
+  /** The rule of `claimOrphanUnderTreeLock` on its own, for the transaction's repository (and the unit test). */
+  async claimOrphan(
+    categoryId: string,
+    medusaCategoryId: string,
+    syncedAt: Date,
+    rowExists: (id: string) => Promise<boolean>,
+  ): Promise<"claimed" | "refused"> {
+    const [byCategory, byMedusa] = await Promise.all([
+      this.findByCategoryId(categoryId),
+      this.findByMedusaCategoryId(medusaCategoryId),
+    ]);
+    if (!byMedusa) return "refused";
+    if (byCategory && byCategory.medusaCategoryId !== medusaCategoryId)
+      return "refused";
+    if (byMedusa.categoryId !== categoryId) {
+      if (await rowExists(byMedusa.categoryId)) return "refused";
+    }
+    await this.database.externalReference.update({
+      where: {
+        system_entityType_externalId: {
+          system: this.reference.system,
+          entityType: this.reference.entityType,
+          externalId: medusaCategoryId,
+        },
+      },
+      data: { entityId: categoryId, lastSyncedAt: syncedAt },
+    });
+    return "claimed";
+  }
+}
+
+type StoreCategoryLinkTx = MedusaCategoryLinkDatabase & {
+  $executeRaw(
+    query: TemplateStringsArray,
+    ...values: unknown[]
+  ): Promise<number>;
+  storeCategory: {
+    findUnique(args: {
+      where: { id: string };
+      select: { id: true };
+    }): Promise<{ id: string } | null>;
+  };
+};
+
+interface StoreCategoryLinkTxDatabase {
+  $transaction<T>(fn: (tx: StoreCategoryLinkTx) => Promise<T>): Promise<T>;
 }

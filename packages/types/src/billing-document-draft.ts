@@ -13,6 +13,7 @@ import type {
 } from "./billing-document-amounts.js";
 import type {
   BillingCustomerSource,
+  BillingDocumentListItem,
   BillingLineStockOutcome,
   BillingDocumentDeliveryInfo,
   BillingDocumentPdfInfo,
@@ -175,9 +176,21 @@ export interface BillingDocumentAdvanceLink {
   status: BillingDocumentStatus;
 }
 
+/**
+ * A KIFIZETETT DÍJBEKÉRŐ AUTOMATIKUS ELŐLEGSZÁMLÁJA (kártya ac1ac9b8): a díjbekérőn a próbálkozás. `error` FAILED-nél a kiállítás
+ * oka, ISSUED mellett a kiküldésé (a számla kész, a levél nem ment ki); a kézi gomb mindkét esetben marad.
+ */
+export interface BillingDocumentAutoAdvance {
+  state: "CLAIMED" | "ISSUED" | "FAILED";
+  error: string | null;
+  /** az utolsó állapot ideje (ISO) */
+  at: string;
+}
+
 /** A végszámla-vázlat figyelmeztetése a több előleg-mérföldkőről (`BillingDocumentDetail.finalInvoiceNotice`). */
 export interface BillingDocumentFinalInvoiceNotice {
-  code: "MULTIPLE_ADVANCES";
+  /** QUOTE_AMENDED: the quote was amended since the draft's lines were made (2026-12-15); the issue waits for a refresh. */
+  code: "MULTIPLE_ADVANCES" | "QUOTE_AMENDED";
   message: string;
 }
 
@@ -186,6 +199,25 @@ export interface BillingDocumentFinalInvoiceNotice {
  * előlegszámla, amelyet a Számlázz.hu levon (`elolegSzamlaszam`); a bruttó
  * összege a levonás mértéke, ahogy az előleg kiállításakor rögzült.
  */
+/**
+ * A VÉGSZÁMLA ELŐLEG-LEVONÁSA (2026-12-16; Balázs 09:20 UTC: a végszámlán az ajánlat tételei, az utolsó sor a levonás). A kiállítás
+ * kulcsonként egy negatív sort küld (az előleg saját összegével); a felület ezt tételsorként mutatja, nem szerkeszthetően, és az
+ * összesítő a fizetendőt. Kiállított végszámlán csak akkor van, ha a levonó sor kiment (a 2026-12-16 előtti végszámlán nem).
+ */
+export interface BillingDocumentAdvanceDeduction {
+  lines: {
+    /** "Előleg levonása (<előlegszám>, <kulcs>% ÁFA)", ahogy a számlán áll. */
+    description: string;
+    vatRatePercent: DecimalText;
+    /** Negatív összegek. */
+    netAmount: DecimalText;
+    vatAmount: DecimalText;
+    grossAmount: DecimalText;
+  }[];
+  /** A fizetendő: a tételek összege és a levonás együtt (kiállítottnál a Számlázz.hu végösszege). */
+  payable: BillingAmounts;
+}
+
 export interface BillingDocumentDeductedAdvance {
   id: string;
   number: string | null;
@@ -277,8 +309,20 @@ export interface BillingDocumentDetail {
   proforma?: BillingDocumentProformaLink | null;
   /** Díjbekérőn a belőle készült előlegszámla; máshol `null`. */
   advance?: BillingDocumentAdvanceLink | null;
+  /**
+   * A kiállított bizonylat fizetettsége, a számlalista feed-ikréből (acrobot 75381): ugyanaz, amit a lista sora mutat. `null`: a feed
+   * még nem hozta (vagy az ikre sztornózott); hiányzik: nem kiállított bizonylat.
+   */
+  payment?: Pick<
+    BillingDocumentListItem,
+    "paymentState" | "paidAmount" | "lastPaymentDate" | "paymentSource"
+  > | null;
+  /** Díjbekérőn az automatikus előlegszámla próbálkozása; máshol, vagy próbálkozás nélkül `null`. */
+  autoAdvance?: BillingDocumentAutoAdvance | null;
   /** Végszámlán a levont előlegszámla; máshol `null`. */
   deductedAdvance?: BillingDocumentDeductedAdvance | null;
+  /** Végszámlán az előleg levonó sorai és a fizetendő; máshol `null`. */
+  advanceDeduction?: BillingDocumentAdvanceDeduction | null;
   /**
    * VÉGSZÁMLA-VÁZLATON A FIGYELMEZTETÉS, ha az ajánlatnak TÖBB előleg-mérföldköve van díjbekérővel (kártya 02fc4b7f, barracuda #2639): a végszámlára
    * csak a még nem kiszámlázott rész kerülhet. Olvasáskor számított, nem tárolt, és NEM a számlán nyomtatott megjegyzés; a szövege a tényt és a

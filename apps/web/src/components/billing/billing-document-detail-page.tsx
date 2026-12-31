@@ -19,6 +19,8 @@ import {
   billingEmailDelivery,
   getDocumentCapabilities,
   billingEmailModeFor,
+  BILLING_MAIL_OUTCOME_UNKNOWN,
+  billingEmailUnanswered,
   hasAnyPermission,
   hasPermission,
   INVOICE_FORMAT_LABELS,
@@ -33,8 +35,10 @@ import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useMailImages } from "@/components/settings/mail-image-picker";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
+import { ApiError } from "@/lib/api/client";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
 import { BillingDocumentActions } from "./billing-document-actions";
+import { PaymentBadge } from "./billing-payment";
 import { ManualPaymentForm, openAmountInput } from "./manual-payment-form";
 import { PendingPaymentMarks } from "./pending-payment-marks";
 import {
@@ -67,7 +71,7 @@ import { useBillingDocumentPdf } from "./use-billing-document-pdf";
 const SOURCE_LABELS: Record<string, string> = {
   PROJECT: "Projekt",
   SALES_ORDER: "Webshop rendelés",
-  POS_TRANSACTION: "POS tranzakció",
+  POS_TRANSACTION: "Pénztári eladás",
   WEBSHOP_ORDER: "Webshop rendelés",
   SERVICE_JOB: "Szerviz munka",
   COMPLETION_CERTIFICATE: "Teljesítési igazolás",
@@ -235,8 +239,17 @@ export function BillingDocumentDetailPage({
         detail.customer?.email ??
         "",
     );
+  const unanswered = billingEmailUnanswered(
+    detail.delivery?.status ?? detail.emailStatus,
+    detail.delivery?.lastAttempt?.outcome,
+  );
   const title = detail.documentNumber ?? "Piszkozat";
-  const gross = formatMoney(detail.totals.grossAmount, detail.currency);
+  // végszámlán a fizetendő (a tételek és az előleg levonása együtt, 2026-12-16): ezt kéri a számla, ez megy a levélbe is
+  const deduction = detail.advanceDeduction ?? null;
+  const gross = formatMoney(
+    deduction?.payable.grossAmount ?? detail.totals.grossAmount,
+    detail.currency,
+  );
 
   /**
    * A FIÓK A LEVELEZÉS OLDAL SABLONJÁVAL NYÍLIK (nautilus #1293): amíg a levélhez
@@ -286,6 +299,18 @@ export function BillingDocumentDetailPage({
       setSendError(
         cause instanceof Error ? cause.message : "A levél nem ment ki.",
       );
+      // KIVÉVE, ha a szerver azt mondja, nem tudja (abe56bac): ugyanarra a kérésre csak felelne, küldés nélkül. A címzett
+      // megkérdezése utáni nyomás új kérés, a bizonylat mostani állapotának módjával.
+      if (
+        cause instanceof ApiError &&
+        cause.code === BILLING_MAIL_OUTCOME_UNKNOWN
+      ) {
+        setRequestId(crypto.randomUUID());
+        await billingDocumentsApi
+          .detail(token, detail.id)
+          .then(setDetail)
+          .catch(() => undefined);
+      }
     } finally {
       setSending(false);
     }
@@ -328,7 +353,14 @@ export function BillingDocumentDetailPage({
           detail.customer?.name,
           detail.sourceType
             ? `Forrás: ${SOURCE_LABELS[detail.sourceType] ?? detail.sourceType}${
-                detail.sourceId ? ` · ${detail.sourceId}` : ""
+                detail.sourceType === "POS_TRANSACTION"
+                  ? // its number is the reference; the id says nothing to a person
+                    detail.reference
+                    ? ` · ${detail.reference}`
+                    : ""
+                  : detail.sourceId
+                    ? ` · ${detail.sourceId}`
+                    : ""
               }`
             : null,
         ]
@@ -339,6 +371,7 @@ export function BillingDocumentDetailPage({
             <BillingDocumentStatus
               status={detail.status}
               emailStatus={detail.delivery?.status ?? detail.emailStatus}
+              emailUnanswered={unanswered}
             />
             <PaperOriginalPill marked={detail.paperOriginal ?? false} />
           </>
@@ -372,6 +405,16 @@ export function BillingDocumentDetailPage({
         more={
           copyOffered || stornoShown || paperShown ? (
             <>
+              {copyOffered &&
+              detail.sourceType === "WEBSHOP_ORDER" &&
+              (detail.cancellation ||
+                detail.lines.some((line) => line.productId)) ? (
+                <p className="text-sm text-pilot-grey-700">
+                  {detail.cancellation
+                    ? "Ez egy sztornózott webshop-számla: az új számlát a rendelés lapjáról állítsd ki, ne másolattal."
+                    : "Ez egy webshop-rendelés számlája: a másolata újra levonja a készletet, a bolt foglalását pedig nem oldja fel."}
+                </p>
+              ) : null}
               {copyOffered ? (
                 <PilotButton
                   variant="secondary"
@@ -591,6 +634,24 @@ export function BillingDocumentDetailPage({
                   </PilotDataItem>
                 </>
               ) : null}
+              {detail.payment !== undefined ? (
+                // a kiállított bizonylat fizetettsége, ugyanabból, amit a lista sora mutat (acrobot 75381)
+                <PilotDataItem label="Fizetés">
+                  {detail.payment ? (
+                    <PaymentBadge
+                      paymentState={detail.payment.paymentState}
+                      paidAmount={detail.payment.paidAmount}
+                      lastPaymentDate={detail.payment.lastPaymentDate}
+                      paymentSource={detail.payment.paymentSource}
+                      currency={detail.currency}
+                    />
+                  ) : (
+                    <span className="text-sm text-pilot-grey-500">
+                      a Számlázz.hu adata még nem érkezett meg
+                    </span>
+                  )}
+                </PilotDataItem>
+              ) : null}
               <PilotDataItem label="Pénznem">
                 {currencyLabel(detail.currency)}
               </PilotDataItem>
@@ -690,6 +751,29 @@ export function BillingDocumentDetailPage({
                   </p>
                 </li>
               ))}
+              {/* A VÉGSZÁMLA LEVONÓ SORAI (2026-12-16): az utolsó sorok, ahogy a számlán állnak; a kiállítás küldi, nem szerkeszthetők */}
+              {deduction?.lines.map((line) => (
+                <li
+                  key={`levonas-${line.vatRatePercent}`}
+                  className="flex items-start justify-between gap-4 py-3"
+                  data-testid="billing-advance-deduction-line"
+                >
+                  <div className="min-w-0 text-sm">
+                    <p className="font-medium text-pilot-grey-900">
+                      {line.description}
+                    </p>
+                    <p className="text-xs text-pilot-grey-500">
+                      Az előleg levonása, ÁFA {trimDecimal(line.vatRatePercent)}
+                      %
+                    </p>
+                  </div>
+                  <p className="shrink-0 text-sm font-semibold tabular-nums text-pilot-grey-900">
+                    {formatMoney(line.grossAmount, detail.currency, {
+                      fractionDigits: 2,
+                    })}
+                  </p>
+                </li>
+              ))}
             </ul>
           </PilotSection>
         </div>
@@ -704,17 +788,42 @@ export function BillingDocumentDetailPage({
             }
           >
             <PilotTotals
-              rows={[
-                {
-                  label: "Nettó",
-                  value: formatMoney(detail.totals.netAmount, detail.currency),
-                },
-                ...detail.totals.byVatRate.map((rate) => ({
-                  label: `ÁFA (${trimDecimal(rate.vatRatePercent)}%)`,
-                  value: formatMoney(rate.vatAmount, detail.currency),
-                })),
-                { label: "Bruttó", value: gross, emphasis: true },
-              ]}
+              rows={
+                deduction
+                  ? [
+                      {
+                        label: "Tételek bruttó",
+                        value: formatMoney(
+                          deduction.lines
+                            .reduce(
+                              (sum, line) => sum - Number(line.grossAmount),
+                              Number(deduction.payable.grossAmount),
+                            )
+                            .toString(),
+                          detail.currency,
+                        ),
+                      },
+                      ...deduction.lines.map((line) => ({
+                        label: `Előleg levonása (${trimDecimal(line.vatRatePercent)}%)`,
+                        value: formatMoney(line.grossAmount, detail.currency),
+                      })),
+                      { label: "Fizetendő", value: gross, emphasis: true },
+                    ]
+                  : [
+                      {
+                        label: "Nettó",
+                        value: formatMoney(
+                          detail.totals.netAmount,
+                          detail.currency,
+                        ),
+                      },
+                      ...detail.totals.byVatRate.map((rate) => ({
+                        label: `ÁFA (${trimDecimal(rate.vatRatePercent)}%)`,
+                        value: formatMoney(rate.vatAmount, detail.currency),
+                      })),
+                      { label: "Bruttó", value: gross, emphasis: true },
+                    ]
+              }
             />
           </PilotSection>
 
@@ -757,11 +866,13 @@ export function BillingDocumentDetailPage({
                     "—"}
                 </PilotDataItem>
                 <PilotDataItem label="Státusz">
-                  {(detail.delivery?.status ?? detail.emailStatus)
-                    ? BILLING_EMAIL_STATUS_LABELS[
-                        (detail.delivery?.status ?? detail.emailStatus)!
-                      ]
-                    : "—"}
+                  {unanswered
+                    ? "Nem tudni, kiment-e"
+                    : (detail.delivery?.status ?? detail.emailStatus)
+                      ? BILLING_EMAIL_STATUS_LABELS[
+                          (detail.delivery?.status ?? detail.emailStatus)!
+                        ]
+                      : "—"}
                 </PilotDataItem>
                 <PilotDataItem label="Küldve">
                   {detail.delivery?.lastAttempt?.at
@@ -776,8 +887,18 @@ export function BillingDocumentDetailPage({
                   role="alert"
                   className="mt-3 rounded-lg bg-pilot-red-50 px-4 py-3 text-xs text-pilot-red-700"
                 >
-                  <p className="font-semibold">A levél nem ment ki</p>
+                  <p className="font-semibold">
+                    {unanswered
+                      ? "Nem tudni, kiment-e a levél"
+                      : "A levél nem ment ki"}
+                  </p>
                   <p className="mt-1">{detail.delivery.lastAttempt.error}</p>
+                  {unanswered ? (
+                    <p className="mt-1">
+                      Mielőtt újra küldöd, kérdezd meg a címzettet, hogy
+                      megkapta-e.
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
               <p className="mt-3 rounded-lg bg-pilot-aqua-50 px-4 py-3 text-xs text-pilot-aqua-700">
@@ -827,6 +948,7 @@ export function BillingDocumentDetailPage({
       {detail.documentNumber ? (
         <BillingStornoDialog
           number={detail.documentNumber}
+          fromPosSale={detail.sourceType === "POS_TRANSACTION"}
           open={storno.open}
           busy={storno.busy}
           onConfirm={() => void storno.confirm(detail.id)}
@@ -894,7 +1016,7 @@ function FinalInvoiceBar({
       title="Végszámla"
       description={
         error ??
-        "A végszámla a teljes ellenértékről szól; ezt az előleget a Számlázz.hu vonja le rajta."
+        "A végszámla a teljes ellenértékről szól; ezt az előleget kiállításkor egy levonó sor vonja le rajta."
       }
       action={
         <PilotButton size="action" disabled={busy} onClick={onCreate}>
@@ -910,6 +1032,9 @@ function FinalInvoiceBar({
  * megnyitása; ha nincs, az „Előlegszámla készítése” gomb. Az Autokassza
  * (emlék 2141): egy kifizetett díjbekérőből a Számlázz.hu maga is kiállíthatott
  * bizonylatot; nem tiltunk és nem automatizálunk, a gomb mellett kimondjuk.
+ *
+ * AZ AUTOMATIKUS ELŐLEG (kártya ac1ac9b8): ha a pásztázó a kifizetett díjbekérőből kiállította, ezt kimondja (mikor), és ha a levél
+ * nem ment ki, az okát; ha nem tudta kiállítani, az okát, és a kézi gomb marad.
  */
 function AdvanceBar({
   detail,
@@ -925,18 +1050,25 @@ function AdvanceBar({
   onCreate: () => void;
 }) {
   const advance = detail.advance ?? null;
+  const auto = detail.autoAdvance ?? null;
+  const autoAt = auto ? new Date(auto.at).toLocaleString("hu-HU") : "";
   if (advance) {
     const editable =
       advance.status === "DRAFT" || advance.status === "ISSUE_FAILED";
+    const base = editable
+      ? "Ehhez a díjbekérőhöz már van előlegszámla-piszkozat."
+      : `Ehhez a díjbekérőhöz a(z) ${advance.number ?? "kiállítás alatt álló"} előlegszámla tartozik.`;
+    const autoNote =
+      auto?.state === "ISSUED"
+        ? ` Automatikusan kiállítva a fizetés után (${autoAt}).${auto.error ? ` ${auto.error}` : ""}`
+        : auto?.state === "FAILED"
+          ? ` Az automatikus kiállítás nem sikerült (${autoAt}): ${auto.error ?? "ismeretlen ok"}`
+          : "";
     return (
       <Alert
-        variant="info"
+        variant={auto?.error ? "danger" : "info"}
         title="Előlegszámla"
-        description={
-          editable
-            ? "Ehhez a díjbekérőhöz már van előlegszámla-piszkozat."
-            : `Ehhez a díjbekérőhöz a(z) ${advance.number ?? "kiállítás alatt álló"} előlegszámla tartozik.`
-        }
+        description={`${base}${autoNote}`}
         action={
           <Link
             href={`${BILLING_LIST_PATH}/${advance.id}${editable ? "/szerkesztes" : ""}`}
@@ -949,12 +1081,19 @@ function AdvanceBar({
     );
   }
   if (!canCreate) return null;
+  const autoFailed =
+    auto?.state === "FAILED"
+      ? `Az automatikus előlegszámla nem készült el (${autoAt}): ${auto.error ?? "ismeretlen ok"} Kézzel elkészítheted.`
+      : auto?.state === "CLAIMED"
+        ? `Az automatikus előlegszámla kiállítása elindult (${autoAt}), de nem zárult le: nézd meg a Számlázz.hu-n, mielőtt kézzel készíted.`
+        : null;
   return (
     <Alert
-      variant={error ? "danger" : "info"}
+      variant={error || autoFailed ? "danger" : "info"}
       title="Előlegszámla"
       description={
         error ??
+        autoFailed ??
         "Ha a díjbekérőt már kifizették, a Számlázz.hu Autokasszája kiállíthatott belőle bizonylatot: kiállítás előtt nézd meg a Számlázz.hu-n."
       }
       action={

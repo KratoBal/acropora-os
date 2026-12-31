@@ -58,6 +58,8 @@ export type InventoryMovementSourceProcess =
   | "POS_SALE"
   /** A POS „Belső felhasználás”: saját célra levett termék, nem eladás (kártya ec51e614). */
   | "POS_INTERNAL_USE"
+  /** A pénztári visszavétel: az eladás tételei, vagy egy részük vissza a készletre (kártya 0beddccf). */
+  | "POS_RETURN"
   | "UNAS_ORDER_IMPORT"
   | "UNAS_ORDER_UPDATE"
   | "UNAS_ORDER_CANCEL"
@@ -346,6 +348,8 @@ export async function postInventoryMovement(
         movementId: movement.id,
         variantId: line.variantId,
         quantity: line.quantityDelta.abs(),
+        // the signed effect on onHand (stock-take review point 17): the absolute quantity above loses an ADJUSTMENT's direction
+        signedQuantity: line.quantityDelta,
         unit: line.unit,
         sourceLocationId: line.sourceLocationId ?? null,
         targetLocationId: line.targetLocationId ?? null,

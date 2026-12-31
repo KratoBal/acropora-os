@@ -214,6 +214,13 @@ describe("az ismert szállító szabályai", { skip: gate.mode === "skip" }, () 
       [afterPerson.acceptedCount, afterPerson.grossCeilings],
       [2, { EUR: 7000 }],
     );
+    // the list tells the two apart: the machine's row is automatic, the person's is not (task os-gyujto-di-szabalyok)
+    const listed = new Map(
+      (await rules.autoAcceptedSince(new Date(Date.now() - 60_000))).map(
+        (row) => [row.id, row.automatic],
+      ),
+    );
+    assert.deepEqual([listed.get(machine), listed.get(person)], [true, false]);
     // a document still waiting for a decision (UNASSIGNED) is not accepted by a machine acceptance
     const waiting = await unassigned("ceil-3");
     assert.equal(
@@ -284,8 +291,9 @@ describe("az ismert szállító szabályai", { skip: gate.mode === "skip" }, () 
       [rule.id, true, null],
     );
     assert.equal(
+      // the collector accepted it: no user, so the row says automatic (task os-gyujto-di-szabalyok)
       (await rules.autoAcceptedSince(new Date(Date.now() - 60_000))).some(
-        (row) => row.id === documentId,
+        (row) => row.id === documentId && row.automatic,
       ),
       true,
     );

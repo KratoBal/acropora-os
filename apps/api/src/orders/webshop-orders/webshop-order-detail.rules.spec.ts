@@ -10,6 +10,7 @@ import {
   historyOf,
   linesOf,
   manualRefundOf,
+  offeredNextStatuses,
   outstandingCapturedOf,
   shippingOf,
   stepsOf,
@@ -20,6 +21,7 @@ import {
   balanceDueOf,
 } from "./webshop-order-detail.rules.js";
 import { NO_FACTS } from "./webshop-orders.rules.js";
+import { pointEditOf } from "./webshop-order-address.rules.js";
 
 /*
   A WEBSHOP RENDELÉS ADATLAPJA. MI PIROSÍT: a Stripe `client_secret` vagy a
@@ -179,6 +181,32 @@ const detail = (over: Partial<MedusaOrderDetailRow> = {}, code = "confirmed") =>
   });
 
 describe("the detail", () => {
+  // card c550937d: said only when the webshop says it
+  it("carries a mixed cart's missing pickup order, and claims none without it", () => {
+    const of = (pickup_missing: unknown, over = {}) =>
+      toDetail({
+        order: order(over),
+        status: status("confirmed", {
+          pickup_missing,
+        } as Partial<MedusaOrderBusinessStatus>),
+        facts: NO_FACTS,
+        customerOrderCount: 1,
+        relatedDisplayId: null,
+        now: NOW,
+      }).pickupMissing;
+    assert.deepEqual(of({ card_held: true, close_cancels: false }), {
+      cardHeld: true,
+      closeCancels: false,
+    });
+    assert.equal(of(null), undefined);
+    assert.equal(detail().pickupMissing, undefined);
+    // a canceled order has nothing left to close
+    assert.equal(
+      of({ card_held: true, close_cancels: true }, { status: "canceled" }),
+      undefined,
+    );
+  });
+
   // a jelző a sávig is eljut: egy előre utalásos rendelés lépése a kifizetést nevezi meg
   it("a prepaid order's processing bar comes from the order's own payment", () => {
     const result = detail({
@@ -279,6 +307,30 @@ describe("the detail", () => {
       ],
     } as unknown as Partial<MedusaOrderDetailRow>);
     assert.equal(released.payment?.method, "Stripe");
+    // card 75f31f5b: canceled after the switch, every collection canceled: the one money came in on is the order's
+    const paidThenCanceled = detail({
+      status: "canceled",
+      payment_collections: [
+        {
+          status: "canceled",
+          captured_amount: 0,
+          payments: [],
+          payment_sessions: [
+            { provider_id: "pp_acropora_cod", status: "canceled" },
+          ],
+        },
+        {
+          status: "canceled",
+          amount: 16500,
+          captured_amount: 16500,
+          refunded_amount: 16500,
+          payments: [{ provider_id: "pp_acropora_transfer" }],
+          payment_sessions: [],
+        },
+      ],
+    } as unknown as Partial<MedusaOrderDetailRow>);
+    assert.equal(paidThenCanceled.payment?.method, "Előre utalás");
+    assert.equal(paidThenCanceled.payment?.captured, 16500);
   });
 
   /*
@@ -344,6 +396,7 @@ describe("the detail", () => {
       [{ bankTransfer: true }, /már előre utalásos/],
       [{ status: "out_for_delivery" }, /úton van vagy lezárult/],
       [{ status: "closed_unsuccessfully" }, /úton van vagy lezárult/],
+      [{ cancelled: true }, /le van mondva a webshopban: előre utalásra/],
       [{ related: true }, /Vegyes kosár/],
       [{ invoice: { number: "ACR-1" } }, /már van számla/],
       [{ paymentState: "CAPTURED" }, /már kifizették/],
@@ -507,11 +560,12 @@ describe("the detail", () => {
 });
 
 describe("the processing bar", () => {
+  const OPEN = { cancelled: false, passed: [] };
   const states = (steps: ReturnType<typeof stepsOf>) =>
     steps.map((step) => `${step.key}:${step.state}`);
 
   it("delivery: invoice before parcel, and the parcel says why it waits", () => {
-    const steps = stepsOf("confirmed", false, NO_FACTS, true, false);
+    const steps = stepsOf("confirmed", false, NO_FACTS, true, false, OPEN);
     assert.deepEqual(states(steps), [
       "confirm:done",
       "invoice:current",
@@ -541,6 +595,7 @@ describe("the processing bar", () => {
           },
           false,
           false,
+          OPEN,
         ),
       ),
       [
@@ -551,6 +606,7 @@ describe("the processing bar", () => {
         "closed:todo",
       ],
     );
+    // all five, by name: "every step is done" would hold for a bar that lost them
     assert.deepEqual(
       states(
         stepsOf(
@@ -568,9 +624,16 @@ describe("the processing bar", () => {
           },
           true,
           false,
+          OPEN,
         ),
-      ).every((s) => s.endsWith(":done")),
-      true,
+      ),
+      [
+        "confirm:done",
+        "invoice:done",
+        "parcel:done",
+        "delivery:done",
+        "closed:done",
+      ],
     );
   });
 
@@ -592,12 +655,13 @@ describe("the processing bar", () => {
           },
           false,
           false,
+          OPEN,
         ),
       ),
       ["confirm:done", "invoice:done", "pickup:done", "closed:current"],
     );
     assert.equal(
-      stepsOf("closed_unsuccessfully", false, NO_FACTS, true, false).some(
+      stepsOf("closed_unsuccessfully", false, NO_FACTS, true, false, OPEN).some(
         (step) => step.state === "current",
       ),
       false,
@@ -611,7 +675,7 @@ describe("the processing bar", () => {
     jelző nem jut el a sávig, vagy a régi „kiállítás” szöveg marad.
   */
   it("prepayment: the invoice step and the parcel name the payment, not issuing", () => {
-    const steps = stepsOf("confirmed", false, NO_FACTS, false, true);
+    const steps = stepsOf("confirmed", false, NO_FACTS, false, true, OPEN);
     assert.deepEqual(states(steps), [
       "confirm:done",
       "invoice:current",
@@ -634,10 +698,181 @@ describe("the processing bar", () => {
       { ...NO_FACTS, invoiceNumber: "E-ACR-2026-1" },
       false,
       true,
+      OPEN,
     );
     assert.equal(steps[1]!.detail, "E-ACR-2026-1");
     assert.equal(steps[1]!.state, "done");
     assert.equal(steps[2]!.state, "current");
+  });
+
+  /*
+    VÉGÁLLAPOT (t-20261225-lepes-sor-vegallapot; a teszt bolt #336-ja: a
+    sikertelenül lezárt rendelésen „Visszaigazolásra vár” állt). A sáv a
+    ténylegesen megtett lépéseket és magát a végállapotot mutatja. MI PIROSÍT:
+    egy lezárt, sikertelen vagy lemondott rendelésen függő lépés marad, vagy
+    egy megtett lépés eltűnik.
+  */
+  const labels = (steps: ReturnType<typeof stepsOf>) =>
+    steps.map((step) => `${step.label}: ${step.detail}`);
+
+  it("a closed order with no invoice and no parcel offers neither", () => {
+    assert.deepEqual(
+      states(stepsOf("closed", false, NO_FACTS, false, false, OPEN)),
+      ["confirm:done", "delivery:done", "closed:done"],
+    );
+    assert.deepEqual(
+      states(stepsOf("closed", true, NO_FACTS, false, true, OPEN)),
+      ["confirm:done", "pickup:done", "closed:done"],
+    );
+  });
+
+  it("an unsuccessfully closed order that went nowhere shows its end alone", () => {
+    const steps = stepsOf(
+      "closed_unsuccessfully",
+      true,
+      NO_FACTS,
+      false,
+      false,
+      {
+        cancelled: false,
+        passed: ["pending_processing", "closed_unsuccessfully"],
+      },
+    );
+    assert.deepEqual(states(steps), ["closed:done"]);
+    assert.deepEqual(labels(steps), ["Sikertelenül lezárva: Végállapot"]);
+  });
+
+  it("an unsuccessfully closed order keeps the steps it went through", () => {
+    assert.deepEqual(
+      states(
+        stepsOf(
+          "closed_unsuccessfully",
+          false,
+          { ...NO_FACTS, invoiceNumber: "ACR-1", hasParcel: true },
+          true,
+          false,
+          {
+            cancelled: false,
+            passed: ["confirmed", "stocking", "out_for_delivery"],
+          },
+        ),
+      ),
+      [
+        "confirm:done",
+        "invoice:done",
+        "parcel:done",
+        "delivery:done",
+        "closed:done",
+      ],
+    );
+    assert.deepEqual(
+      states(
+        stepsOf("closed_unsuccessfully", true, NO_FACTS, false, false, {
+          cancelled: false,
+          passed: ["confirmed", "ready_for_pickup"],
+        }),
+      ),
+      ["confirm:done", "pickup:done", "closed:done"],
+    );
+  });
+
+  const marks = (steps: ReturnType<typeof stepsOf>) =>
+    steps.filter((step) => step.unsuccessful).map((step) => step.label);
+
+  it("a cancelled order shows what was done and that it was cancelled", () => {
+    const steps = stepsOf("confirmed", false, NO_FACTS, true, false, {
+      cancelled: true,
+      passed: ["pending_processing", "confirmed"],
+    });
+    assert.deepEqual(states(steps), ["confirm:done", "closed:done"]);
+    assert.equal(steps[1]!.label, "Lemondva");
+  });
+
+  /*
+    A LEMONDOTT ÉS A SIKERTELEN VÉG JELE (kártya cc4a8ccb). MI PIROSÍT: a sikertelen vég jelzés nélkül áll (a web zöld pipát
+    rajzol rá); a sikeres vég jelzést kap; a webshopban lemondott, üzletileg lezárt rendelés „Átvéve” marad.
+  */
+  it("the end of an order that did not succeed is marked, a successful one is not", () => {
+    const end = (
+      code: "closed" | "closed_unsuccessfully" | "confirmed",
+      cancelled: boolean,
+    ) =>
+      marks(
+        stepsOf(code, false, NO_FACTS, false, false, { cancelled, passed: [] }),
+      );
+    assert.deepEqual(end("closed", false), []);
+    assert.deepEqual(end("closed_unsuccessfully", false), [
+      "Sikertelenül lezárva",
+    ]);
+    assert.deepEqual(end("confirmed", true), ["Lemondva"]);
+    assert.deepEqual(end("closed", true), ["Lemondva"]);
+    // the unsuccessful close cancels the order itself: it keeps its own words
+    assert.deepEqual(end("closed_unsuccessfully", true), [
+      "Sikertelenül lezárva",
+    ]);
+    assert.deepEqual(end("confirmed", false), []);
+  });
+
+  it("the order's own cancellation and history reach the bar", () => {
+    assert.deepEqual(states(detail({ status: "canceled" }).steps), [
+      "confirm:done",
+      "closed:done",
+    ]);
+    // the status's history says it had been confirmed before it failed
+    assert.deepEqual(states(detail({}, "closed_unsuccessfully").steps), [
+      "confirm:done",
+      "closed:done",
+    ]);
+  });
+
+  /*
+    A FEJLÉC ÉS A LÉPTETÉS (kártya cc4a8ccb). MI PIROSÍT: a webshopban lemondott rendelés fejléce a régi üzleti státuszt írja,
+    vagy léptethető marad; a tárolt státusz átíródik; a sikertelenül lezárt (a lezárás maga mondja le) „Lemondva” lesz.
+  */
+  it("an order canceled in the shop reads Lemondva and offers no step", () => {
+    const result = detail({ status: "canceled" });
+    assert.equal(result.cancelled, true);
+    assert.deepEqual(result.status, {
+      code: "confirmed",
+      label: "Lemondva",
+      changedAt: null,
+      stale: false,
+    });
+    assert.deepEqual(result.nextStatuses, []);
+  });
+
+  // the line edit and the split services refuse on these two fields, with the reason
+  it("an order canceled in the shop offers no line change", () => {
+    const refusal = {
+      allowed: false,
+      reason: /le van mondva a webshopban/,
+    };
+    for (const edit of [
+      detail({ status: "canceled" }).lineEdit,
+      detail({ status: "canceled" }).splitEdit,
+    ]) {
+      assert.equal(edit.allowed, refusal.allowed);
+      assert.match(edit.reason!, refusal.reason);
+    }
+    // card 30372fb9: the money sentence is the payment box's, not repeated under the cards
+    const page = detail({ status: "canceled" });
+    // the whole answer: the reasons under the cards and on the pencils alike
+    assert.doesNotMatch(JSON.stringify(page), /visszautalni/);
+    assert.equal(detail().lineEdit.allowed, true);
+    assert.equal(detail().splitEdit.allowed, true);
+  });
+
+  it("an open order and an unsuccessful close keep their own status words", () => {
+    const open = detail();
+    assert.equal(open.cancelled, undefined);
+    assert.equal(open.status.label, "Visszaigazolva");
+    assert.equal(open.nextStatuses.length, 1);
+    const unsuccessful = detail(
+      { status: "canceled" },
+      "closed_unsuccessfully",
+    );
+    assert.equal(unsuccessful.cancelled, undefined);
+    assert.equal(unsuccessful.status.label, "Sikertelenül lezárt rendelés");
   });
 });
 
@@ -808,6 +1043,53 @@ describe("the manual refund notice", () => {
     });
   });
 
+  /*
+    LEMONDOTT-E A RENDELÉS A WEBSHOPBAN (kártya de520d71). MI PIROSÍT: a sikertelenül lezárt ÉS lemondott rendelés jelzése a webshop
+    adminjába küldene (a `cancelled` jelző ott sosem áll, a `shopCancelled` igen); ismeretlen státusz „nincs lemondva”-ként megy.
+  */
+  it("says whether the shop canceled the order, also under closed_unsuccessfully, and says nothing when it cannot tell", () => {
+    const of = (orderStatus: string | undefined) =>
+      toDetail({
+        // a captured, unrefunded card payment: without it there is no notice at all
+        order: order({
+          metadata: mark(),
+          status: orderStatus,
+          payment_collections: [
+            {
+              status: "captured",
+              amount: 40700,
+              authorized_amount: 40700,
+              captured_amount: 40700,
+              refunded_amount: null,
+              payments: [],
+            },
+          ],
+        } as never),
+        status: status("closed_unsuccessfully"),
+        facts: NO_FACTS,
+        customerOrderCount: 1,
+        relatedDisplayId: null,
+        now: NOW,
+      });
+    assert.equal(of("canceled").manualRefund?.shopCancelled, true);
+    assert.equal(of("canceled").cancelled, undefined);
+    assert.equal(of("pending").manualRefund?.shopCancelled, false);
+    assert.equal("shopCancelled" in of(undefined).manualRefund!, false);
+  });
+
+  it("carries the bank's returned refund and the earlier notice from the mark, only when they are there", () => {
+    const both = manualRefundOf(
+      mark({ failed_refunds: ["ref_1"], noted_before: true }),
+    );
+    assert.equal(both?.refundReturned, true);
+    assert.equal(both?.notedBefore, true);
+    const neither = manualRefundOf(
+      mark({ failed_refunds: [], noted_before: "true" }),
+    )!;
+    assert.equal("refundReturned" in neither, false);
+    assert.equal("notedBefore" in neither, false);
+  });
+
   it("is null without a trace, with a zero or a broken amount: nothing to refund by hand", () => {
     assert.equal(manualRefundOf(null), null);
     assert.equal(manualRefundOf(undefined), null);
@@ -927,6 +1209,37 @@ describe("the manual refund notice", () => {
       null,
     );
   });
+
+  /*
+    barracuda 85562: 10000 taken, 2000 sent back by the shop, the other 8000 by a person; the 2000 fails, and the mark asks again. RED when:
+    after the 2000 went back from the shop, and the customer has all of the 10000, the page still asks for it.
+  */
+  it("an amount a person sent before the mark was opened again is not asked for a second time", () => {
+    const opened = mark({
+      captured_unrefunded: 2000,
+      settled_before: [
+        { amount: 8000, settled_at: "2026-12-28T10:00:00.000Z" },
+      ],
+    });
+    // the 2000 is with us: the shop shows all of the 10000 as kept
+    assert.equal(manualRefundOf(opened, 10000)?.amount, 2000);
+    // 500 of it went back from the shop, then all of it
+    assert.equal(manualRefundOf(opened, 9500)?.amount, 1500);
+    assert.equal(manualRefundOf(opened, 8000), null);
+    // the shop's figure is not readable: the mark's own amount
+    assert.equal(manualRefundOf(opened, null)?.amount, 2000);
+    // a broken list is no settlement
+    assert.equal(
+      manualRefundOf(
+        mark({
+          captured_unrefunded: 2000,
+          settled_before: [null, { amount: "x" }],
+        }),
+        2000,
+      )?.amount,
+      2000,
+    );
+  });
 });
 
 /*
@@ -948,5 +1261,357 @@ describe("balanceDueOf (S3)", () => {
     );
     assert.equal(balanceDueOf(4800, advance, null), null);
     assert.equal(balanceDueOf(4000, advance, null), null);
+  });
+});
+
+/*
+  MPL ON THE ORDER PAGE (card 0588e52b, slice d1). MI PIROSÍT: egy MPL-pontos vagy MPL-házhoz rendelés nem MPL-ként látszik; az MPL-pont
+  GLS-fajtát kap (az a GLS-feliratot írná ki); a pont fajtája nem a Posta-típusból jön; az MPL-pont cserélhetőnek látszik, holott a
+  webshop pontcseréje csak Foxpostot és GLS-t ismer.
+*/
+describe("an MPL order", () => {
+  it("a point is MPL, with its kind from the Posta's type and no GLS kind; the home delivery is MPL by its method", () => {
+    const point = (servicePointType: string | undefined, kind?: string) =>
+      shippingOf([
+        {
+          name: "MPL Postapont",
+          data: {
+            mpl_pickup_point: {
+              id: "PP-77",
+              name: "MOL Teréz krt.",
+              address: "1062 Budapest, Teréz krt. 51.",
+              service_point_type: servicePointType,
+              kind,
+            },
+          },
+        },
+      ]);
+    const pp = point("PP", "postapont");
+    assert.equal(pp.carrier, "MPL");
+    assert.deepEqual(pp.pickupPoint, {
+      id: "PP-77",
+      name: "MOL Teréz krt.",
+      address: "1062 Budapest, Teréz krt. 51.",
+      kind: null,
+      type: "MPL Postapont",
+    });
+    assert.equal(point("PM", "postapont").pickupPoint?.type, "Posta");
+    assert.equal(point("CS", "locker").pickupPoint?.type, "MPL csomagautomata");
+    assert.equal(
+      point(undefined, "locker").pickupPoint?.type,
+      "MPL csomagautomata",
+    );
+    const home = shippingOf([{ name: "MPL házhozszállítás", data: {} }]);
+    assert.deepEqual([home.carrier, home.pickupPoint], ["MPL", null]);
+    // a name that only starts with the letters is not MPL (the nearest miss: no word boundary after them)
+    assert.equal(shippingOf([{ name: "MPLX futár", data: {} }]).carrier, null);
+  });
+
+  it("its point cannot be changed from the OS", () => {
+    assert.deepEqual(
+      pointEditOf({
+        status: "confirmed",
+        parcel: null,
+        hasPoint: true,
+        mpl: true,
+      }),
+      {
+        allowed: false,
+        reason:
+          "Az MPL-pont cseréje még nincs bekötve: a webshop pontcseréje Foxpostot és GLS-t ismer.",
+      },
+    );
+    assert.deepEqual(
+      pointEditOf({ status: "confirmed", parcel: null, hasPoint: true }),
+      { allowed: true, reason: null },
+    );
+  });
+});
+
+/*
+  KISZÁLLÍTÁS RÖGTÖN A VISSZAIGAZOLVA ÁLLAPOTBÓL (Balázs, 2026-12-17 21:04 UTC; commerce #1158). MI PIROSÍT: a lista Visszaigazolva
+  állapotban számla vagy csomag nélkül is kínálja a Kiszállítást; számlával és csomaggal sem kínálja; bolti átvételnél kínálja; a
+  Készletezés alatt vagy a lezárás eltűnik a listából; egy másik állapot listája megváltozik (a szűrő csak a Visszaigazolvára szól).
+*/
+describe("Kiszállítás straight from Visszaigazolva", () => {
+  const all = [
+    { status: "stocking" as const, label: "Készletezés alatt" },
+    { status: "out_for_delivery" as const, label: "Kiszállítás" },
+    { status: "closed_unsuccessfully" as const, label: "Sikertelenül lezárt" },
+  ];
+  const codes = (list: { status: string }[]) => list.map((n) => n.status);
+  const ready = { invoiceNumber: "ACR-2026-0042", hasParcel: true };
+
+  it("is offered once the invoice and the parcel stand, next to Készletezés alatt", () => {
+    assert.deepEqual(
+      codes(offeredNextStatuses("confirmed", all, false, ready)),
+      ["stocking", "out_for_delivery", "closed_unsuccessfully"],
+    );
+  });
+
+  it("is not offered without the invoice, without the parcel, or for a store pickup", () => {
+    for (const facts of [
+      { invoiceNumber: null, hasParcel: true },
+      { invoiceNumber: "ACR-2026-0042", hasParcel: false },
+      { invoiceNumber: null, hasParcel: false },
+    ])
+      assert.deepEqual(
+        codes(offeredNextStatuses("confirmed", all, false, facts)),
+        ["stocking", "closed_unsuccessfully"],
+      );
+    assert.deepEqual(
+      codes(offeredNextStatuses("confirmed", all, true, ready)),
+      ["stocking", "closed_unsuccessfully"],
+    );
+  });
+
+  it("leaves every other status's list as the webshop sent it", () => {
+    const fromStocking = [
+      { status: "out_for_delivery" as const, label: "Kiszállítás" },
+      { status: "ready_for_pickup" as const, label: "Átvehető" },
+    ];
+    assert.deepEqual(
+      offeredNextStatuses("stocking", fromStocking, false, {
+        invoiceNumber: null,
+        hasParcel: false,
+      }),
+      fromStocking,
+    );
+  });
+
+  it("the detail page's list goes through the filter", () => {
+    const withShipping = (facts: typeof NO_FACTS) =>
+      toDetail({
+        order: order(),
+        status: status("confirmed", { next_statuses: all }),
+        facts,
+        customerOrderCount: 1,
+        relatedDisplayId: 39,
+        now: NOW,
+      }).nextStatuses.map((n) => n.status);
+    assert.deepEqual(withShipping(NO_FACTS), [
+      "stocking",
+      "closed_unsuccessfully",
+    ]);
+    assert.deepEqual(withShipping({ ...NO_FACTS, ...ready }), [
+      "stocking",
+      "out_for_delivery",
+      "closed_unsuccessfully",
+    ]);
+  });
+});
+
+/*
+  KUPON ÉS TELJES FEDEZET (kártya 50df4bfe). MI PIROSÍT: a részösszeg a kedvezmény utáni összeg; az ingyenes szállítás kuponja
+  kétszer vonódik le; a jóváírással teljesen fedezett rendelés fizetésre vár; a lemondott, a részben fedezett, a pénzt tartó vagy
+  ismeretlen jóváírású rendelés fizetettnek látszik.
+*/
+describe("the order's sums and a fully covered order", () => {
+  const NOW_AT = NOW;
+  const read = (over: Partial<MedusaOrderDetailRow>, status?: string) =>
+    toDetail({
+      order: order({ metadata: null, ...over }),
+      status: status
+        ? ({ status } as unknown as MedusaOrderBusinessStatus)
+        : null,
+      facts: NO_FACTS,
+      customerOrderCount: null,
+      relatedDisplayId: null,
+      now: NOW_AT,
+    });
+  const goods = (total: number) =>
+    [
+      {
+        id: "i1",
+        title: "Salt",
+        product_title: "Salt",
+        variant_title: null,
+        variant_sku: "S",
+        quantity: 1,
+        unit_price: 8000,
+        total,
+        metadata: null,
+      },
+    ] as unknown as MedusaOrderDetailRow["items"];
+  const card = (amount: number, reference = "gift_card") => [
+    {
+      id: "ordcl_1",
+      amount,
+      reference,
+      reference_id: null,
+      metadata: null,
+    },
+  ];
+  const emptyCollection = (over: Record<string, unknown> = {}) =>
+    [
+      {
+        status: "not_paid",
+        amount: 0,
+        authorized_amount: 0,
+        captured_amount: 0,
+        refunded_amount: 0,
+        payments: [],
+        ...over,
+      },
+    ] as unknown as MedusaOrderDetailRow["payment_collections"];
+  const covered = {
+    total: 0,
+    items: goods(7200),
+    credit_lines: card(10700),
+    payment_collections: [] as MedusaOrderDetailRow["payment_collections"],
+  };
+
+  it("a coupon order's lines add up from the subtotal before the discount", () => {
+    const { totals } = read({
+      total: 7200,
+      items: goods(7200),
+      shipping_methods: [],
+      discount_total: 800,
+      shipping_total: 0,
+      original_item_total: 8000,
+      original_shipping_total: 0,
+    });
+    assert.deepEqual(
+      [totals.subtotal, totals.discount, totals.total],
+      [8000, 800, 7200],
+    );
+  });
+
+  it("a free-shipping coupon is taken off once, and the fee stays out of the subtotal", () => {
+    const { totals } = read({
+      total: 8450,
+      items: [
+        ...goods(8000),
+        ...order().items.filter((item) => item.id === "fee"),
+      ],
+      discount_total: 1490,
+      shipping_total: 0,
+      original_item_total: 8450,
+      original_shipping_total: 1490,
+    });
+    assert.equal(
+      totals.subtotal - totals.discount + totals.shipping + totals.codFee,
+      totals.total,
+    );
+    assert.deepEqual([totals.subtotal, totals.shipping], [8000, 1490]);
+  });
+
+  it("a gift card that pays all is a paid order, with no payment collection or an empty one", () => {
+    for (const payment_collections of [[], emptyCollection()]) {
+      const { payment } = read({ ...covered, payment_collections });
+      assert.equal(payment?.method, "Ajándékkártya");
+      assert.equal(payment?.state, "CAPTURED");
+      assert.equal(payment?.paidByCredits, 10700);
+    }
+    // points alone say so
+    assert.equal(
+      read({ ...covered, credit_lines: card(10700, "loyalty_points") }).payment
+        ?.method,
+      "Hűségpont",
+    );
+  });
+
+  it("is not paid by credits when called off, partly covered, holding money, or with an unknown credit", () => {
+    assert.equal(read(covered, "closed_unsuccessfully").payment, null);
+    assert.equal(read({ ...covered, status: "canceled" }).payment, null);
+    assert.equal(read({ ...covered, total: 500 }).payment, null);
+    assert.equal(
+      read({ ...covered, credit_lines: card(10700, "mystery") }).payment,
+      null,
+    );
+    for (const held of [{ captured_amount: 100 }, { authorized_amount: 100 }])
+      assert.equal(
+        read({ ...covered, payment_collections: emptyCollection(held) }).payment
+          ?.paidByCredits,
+        undefined,
+      );
+  });
+});
+
+// a prepaid order covered in full later waits for no transfer (card 50df4bfe)
+describe("a fully covered prepaid order", () => {
+  const prepaid = (over: Partial<MedusaOrderDetailRow>) =>
+    toDetail({
+      order: order({
+        metadata: null,
+        payment_collections: [
+          {
+            status: "not_paid",
+            amount: 26390,
+            payment_sessions: [
+              { provider_id: "pp_acropora_transfer", status: "pending" },
+            ],
+          },
+        ],
+        ...over,
+      } as unknown as Partial<MedusaOrderDetailRow>),
+      status: { status: "confirmed" } as unknown as MedusaOrderBusinessStatus,
+      facts: NO_FACTS,
+      customerOrderCount: null,
+      relatedDisplayId: null,
+      now: NOW,
+    });
+
+  it("is paid, offers no pro forma, and its invoice step does not wait", () => {
+    const result = prepaid({
+      total: 0,
+      credit_lines: [
+        {
+          id: "cl",
+          amount: 26390,
+          reference: "gift_card",
+          reference_id: null,
+          metadata: null,
+        },
+      ],
+    });
+    assert.equal(result.payment?.paidByCredits, 26390);
+    assert.equal(result.bankTransfer, false);
+    assert.equal(result.steps[1]!.detail, "Számla kiállítása");
+    // the control: with something to pay it waits as before
+    assert.equal(prepaid({}).steps[1]!.detail, TRANSFER_INVOICE_STEP);
+  });
+});
+
+// kártya cc4a8ccb. MI PIROSÍT: az előzményekből nem derül ki, hogy és mikor mondták le a rendelést
+describe("the cancellation in the history", () => {
+  // after the status rows of the helper, so it has to come last
+  const at = "2026-10-05T11:45:00.000Z";
+  it("a canceled order has its own row, with the shop's time", () => {
+    const history = detail({ status: "canceled", canceled_at: at }).history;
+    assert.deepEqual(history.at(-1), {
+      at,
+      text: "Lemondva a webshopban",
+      mail: null,
+    });
+  });
+
+  it("neither the addresses, the method nor the point can be changed", () => {
+    const gone = detail({ status: "canceled", canceled_at: at });
+    for (const rule of [
+      gone.addressEdit.billing,
+      gone.addressEdit.shipping,
+      gone.methodEdit,
+      gone.pointEdit,
+    ]) {
+      assert.equal(rule.allowed, false);
+      assert.match(rule.reason ?? "", /le van mondva a webshopban/);
+    }
+    assert.equal(detail({}).addressEdit.shipping.allowed, true);
+  });
+
+  it("and the switch to bank transfer is not offered", () => {
+    assert.equal(
+      detail({ status: "canceled", canceled_at: at }).transferSwitch.allowed,
+      false,
+    );
+  });
+
+  it("an open order has none, and an unsuccessful close says it with its own status row", () => {
+    const rows = [
+      detail({}),
+      detail({ status: "canceled", canceled_at: at }, "closed_unsuccessfully"),
+    ].flatMap((result) => result.history.map((entry) => entry.text));
+    assert.ok(!rows.includes("Lemondva a webshopban"), rows.join(" | "));
   });
 });

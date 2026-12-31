@@ -332,12 +332,13 @@ export interface AssetListResponse {
 export type AssetListStatusFilter = "ALL" | "IN_PLACE" | AssetStatus;
 
 /**
- * AZ ALAPERTELMEZES `ACTIVE`, NEM `IN_PLACE` -- ES EZ SZANDEKOS ELTERES A
- * WEBTOL. A hivok tobbsege (szuloeszkoz-valaszto, hibajegy eredet-eszkoz,
- * helyszini elotoltes) egy MUKODO eszkozt keres kivalasztasra, nem a teljes
- * allomanyt -- egy kivezetett vagy javitas alatt allo eszkoz felajanlasa
- * ott felrevezetne. Csak a SAJAT LISTA KEPERNYO (`app/assets/index.tsx`)
- * ad at explicit erteket, a fulsor valasztasa szerint.
+ * AZ ALAPERTELMEZES `ACTIVE`, DE MA MINDEN HIVO EXPLICIT ERTEKET AD AT.
+ * A hibajegy- es munkalap-valasztok, a helyszini elotoltes es a teljes
+ * offline lehuzas `IN_PLACE`-t kernek: a javitas alatt allo es az uzemen
+ * kivuli eszkoz pont az, amire jegy es munkalap keszul (Balazs, 2026-12-14,
+ * #3488). Csak a szuloeszkoz-valaszto ker `ACTIVE`-ot, a lista kepernyo
+ * pedig a fulsor valasztasat adja at. Uj hivo NE az alapertelmezesre
+ * tamaszkodjon: egy hianyzo gep ugyanugy nez ki, mint egy nem letezo.
  */
 export function listAssets(
   page = 1,

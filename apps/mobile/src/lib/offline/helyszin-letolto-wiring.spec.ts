@@ -44,7 +44,7 @@ describe("a helyszín-letöltő bekötése", () => {
    */
   it("az eszköz- és a munkalap-lista a helyszínre szűrve kérdez", () => {
     const s = kod(KEPERNYO);
-    assert.match(s, /listAssets\(oldal, 50, "", departmentId\)/);
+    assert.match(s, /listAssets\(oldal, 50, "", departmentId, "IN_PLACE"\)/);
     assert.match(
       s,
       /listWorksheets\(\{\s*page: oldal,\s*pageSize: 100,\s*departmentId,?\s*\}\)/,

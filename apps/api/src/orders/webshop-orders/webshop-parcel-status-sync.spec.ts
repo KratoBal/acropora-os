@@ -4,6 +4,10 @@ import { describe, it } from "node:test";
 import type { TrackingEvent } from "../../integrations/carriers/carrier.types.js";
 import {
   deliveredCodes,
+  deliveredNow,
+  harmlessAfterDeliveredCodes,
+  OBSERVED_DESCRIPTION_MAX,
+  orderedEvents,
   describeSyncReport,
   syncParcelStatuses,
   type ParcelStatusSyncDeps,
@@ -22,10 +26,12 @@ import {
   scheduler on without the exact switch value; an interval outside its bounds accepted.
 */
 const NOW = new Date("2026-11-04T10:00:00Z");
+// each event a minute after the previous one, so a list reads in time order (a closing needs a time on every event, #3413)
+let clock = Date.parse("2026-11-01T08:00:00Z");
 const event = (status: string, statusText = status): TrackingEvent => ({
   status,
   statusText,
-  at: null,
+  at: new Date((clock += 60_000)),
 });
 
 function fake(
@@ -383,6 +389,41 @@ describe("the batch and the observed text", () => {
     assert.equal(two.observed[0]!.parcels, 2);
   });
 
+  it("a long general description shows past the old 40 characters (up to 120), and only where it repeats", async () => {
+    const text =
+      "Csomagod (vissza)kézbesítve lett, a címzett vagy a feladó átvette a csomagot a csomagautomatából.";
+    assert.ok(text.length > 40 && text.length < 120);
+    const three = await syncParcelStatuses(
+      fake({
+        o1: [event("RECEIVE", text)],
+        o2: [event("RECEIVE", text)],
+        o3: [event("RECEIVE", text)],
+      }),
+      {},
+      NOW,
+    );
+    assert.equal(three.observed[0]!.description, text);
+    // one parcel with the same long text: still hidden, however long the cap
+    const one = await syncParcelStatuses(
+      fake({ o1: [event("RECEIVE", text)] }),
+      {},
+      NOW,
+    );
+    assert.equal(one.observed[0]!.description, "");
+    // and the cap itself holds: nothing past 120 characters
+    const long = "x".repeat(300);
+    const cut = await syncParcelStatuses(
+      fake({
+        o1: [event("RECEIVE", long)],
+        o2: [event("RECEIVE", long)],
+        o3: [event("RECEIVE", long)],
+      }),
+      {},
+      NOW,
+    );
+    assert.equal(cut.observed[0]!.description.length, 120);
+  });
+
   it("the same parcel repeating a description does not count three times", async () => {
     const report = await syncParcelStatuses(
       fake({
@@ -404,7 +445,11 @@ describe("the batch and the observed text", () => {
     };
     const report = await syncParcelStatuses(fake(ids), {}, NOW);
     const description = report.observed[0]!.description;
-    assert.ok(description.length > 0 && description.length <= 40, description);
+    // the cap was 40 and is 120 now (acrobot 70256): the text here is longer than 40 and still one clean line
+    assert.ok(
+      description.length > 0 && description.length <= OBSERVED_DESCRIPTION_MAX,
+      description,
+    );
     assert.doesNotMatch(description, /[\u0000-\u001f\u007f]/);
     assert.doesNotMatch(describeSyncReport(report), /^Hamis sor/m);
   });
@@ -547,5 +592,278 @@ describe("the schedule", () => {
     assert.equal(calls, 1);
     release();
     await first;
+  });
+});
+
+/*
+  THE LATEST EVENT DECIDES (task os-gls-zaras-legutobbi-esemeny; nautilus 70259, acrobot 70260). RED when: a delivered code followed by
+  a return or a failed event still closes (the 2026-12-10 rule, events.some); the events are judged in the carrier's order although every
+  one has a time; a harmless code after the delivery blocks the closing; a harmless code standing ALONE (no delivery before it) closes;
+  an empty delivered list closes anything.
+*/
+describe("the latest event decides the closing", () => {
+  const at = (status: string, iso: string): TrackingEvent => ({
+    status,
+    statusText: status,
+    at: new Date(iso),
+  });
+  const delivered = new Set(["05"]);
+  const closable = { status: "out_for_delivery", next: ["closed"] };
+
+  it("a return after the delivery does not close the order", async () => {
+    const deps = fake(
+      {
+        returned: [
+          at("01", "2026-12-01T08:00:00Z"),
+          at("05", "2026-12-02T08:00:00Z"),
+          at("23", "2026-12-03T08:00:00Z"),
+        ],
+        kept: [
+          at("01", "2026-12-01T08:00:00Z"),
+          at("05", "2026-12-02T08:00:00Z"),
+        ],
+      },
+      { returned: closable, kept: closable },
+    );
+    const report = await syncParcelStatuses(
+      deps,
+      { GLS_DELIVERED_STATUS_CODES: "05" },
+      NOW,
+    );
+    assert.deepEqual(deps.transitions, [["kept", "closed"]]);
+    assert.equal(report.waiting, 1);
+  });
+
+  it("the time orders the events, not the carrier's list: a delivery listed first but latest in time closes", () => {
+    const events = [
+      at("05", "2026-12-03T08:00:00Z"),
+      at("23", "2026-12-02T08:00:00Z"),
+    ];
+    assert.equal(deliveredNow(events, delivered), true);
+    assert.deepEqual(
+      orderedEvents(events)!.map((e) => e.status),
+      ["23", "05"],
+    );
+  });
+
+  it("FAILS CLOSED without a usable time on every event: missing or unparsable, whatever the list order", async () => {
+    const noTime = (status: string): TrackingEvent => ({
+      status,
+      statusText: status,
+      at: null,
+    });
+    const invalid = (status: string): TrackingEvent => ({
+      status,
+      statusText: status,
+      at: new Date("not a date"),
+    });
+    // a delivery then a return, with no times: neither list order may close it
+    assert.equal(deliveredNow([noTime("05"), noTime("23")], delivered), false);
+    assert.equal(deliveredNow([noTime("23"), noTime("05")], delivered), false);
+    // one unparsable time among good ones is enough to stop it
+    assert.equal(
+      deliveredNow(
+        [
+          at("01", "2026-12-01T08:00:00Z"),
+          invalid("23"),
+          at("05", "2026-12-02T08:00:00Z"),
+        ],
+        delivered,
+      ),
+      false,
+    );
+    assert.equal(
+      orderedEvents([at("05", "2026-12-02T08:00:00Z"), invalid("23")]),
+      null,
+    );
+    const deps = fake({ o1: [noTime("01"), noTime("05")] }, { o1: closable });
+    const report = await syncParcelStatuses(
+      deps,
+      { GLS_DELIVERED_STATUS_CODES: "05" },
+      NOW,
+    );
+    assert.deepEqual(deps.transitions, []);
+    assert.equal(report.waiting, 1);
+  });
+
+  it("equal times keep the carrier's order", () => {
+    const same = "2026-12-02T08:00:00Z";
+    assert.deepEqual(
+      orderedEvents([at("05", same), at("99", same)])!.map((e) => e.status),
+      ["05", "99"],
+    );
+  });
+
+  it("a harmless code after the delivery is skipped; alone it never closes", () => {
+    const harmless = new Set(["92"]);
+    const after = [
+      at("05", "2026-12-02T08:00:00Z"),
+      at("92", "2026-12-02T09:00:00Z"),
+    ];
+    assert.equal(deliveredNow(after, delivered, harmless), true);
+    assert.equal(deliveredNow(after, delivered), false);
+    assert.equal(
+      deliveredNow([at("92", "2026-12-02T09:00:00Z")], delivered, harmless),
+      false,
+    );
+    assert.equal(
+      deliveredNow(
+        [...after, at("23", "2026-12-03T08:00:00Z")],
+        delivered,
+        harmless,
+      ),
+      false,
+    );
+  });
+
+  it("the harmless list reaches the sync from the environment, per carrier", async () => {
+    const parcels = {
+      o1: [at("05", "2026-12-02T08:00:00Z"), at("92", "2026-12-02T09:00:00Z")],
+    };
+    const without = fake(parcels, { o1: closable });
+    await syncParcelStatuses(
+      without,
+      { GLS_DELIVERED_STATUS_CODES: "05" },
+      NOW,
+    );
+    assert.deepEqual(without.transitions, []);
+    const withList = fake(parcels, { o1: closable });
+    await syncParcelStatuses(
+      withList,
+      {
+        GLS_DELIVERED_STATUS_CODES: "05",
+        GLS_HARMLESS_AFTER_DELIVERED_CODES: " 92 ,",
+      },
+      NOW,
+    );
+    assert.deepEqual(withList.transitions, [["o1", "closed"]]);
+    assert.deepEqual(
+      [
+        ...harmlessAfterDeliveredCodes(
+          { FOXPOST_HARMLESS_AFTER_DELIVERED_CODES: "X" },
+          "foxpost",
+        ),
+      ],
+      ["X"],
+    );
+    assert.deepEqual(
+      [
+        ...harmlessAfterDeliveredCodes(
+          { FOXPOST_HARMLESS_AFTER_DELIVERED_CODES: "X" },
+          "gls",
+        ),
+      ],
+      [],
+    );
+  });
+
+  it("with no delivered code nothing is delivered, whatever the events", () => {
+    assert.equal(
+      deliveredNow([at("05", "2026-12-02T08:00:00Z")], new Set()),
+      false,
+    );
+    assert.equal(deliveredNow([], delivered), false);
+  });
+});
+
+/*
+  THE MPL PARCEL (card 0588e52b). MI PIROSÍT: az MPL a GLS vagy a Foxpost kézbesített vagy ártalmatlan kódjait, kapcsolóját vagy idejét
+  olvassa (a kétirányú elágazás csendben a GLS-ére esik); a saját listája nem zárja le a rendelést.
+*/
+describe("the MPL parcel status", () => {
+  const closable = { status: "out_for_delivery", next: ["closed"] };
+  it("MPL has its own delivered and harmless codes; neither the GLS nor the Foxpost list closes an MPL order", async () => {
+    assert.deepEqual(
+      [
+        ...deliveredCodes(
+          { MPL_DELIVERED_STATUS_CODES: " KEZB, ATVETT " },
+          "mpl",
+        ),
+      ].sort(),
+      ["ATVETT", "KEZB"],
+    );
+    assert.equal(
+      deliveredCodes(
+        {
+          GLS_DELIVERED_STATUS_CODES: "KEZB",
+          FOXPOST_DELIVERED_STATUS_CODES: "KEZB",
+        },
+        "mpl",
+      ).size,
+      0,
+    );
+    assert.deepEqual(
+      [
+        ...harmlessAfterDeliveredCodes(
+          { MPL_HARMLESS_AFTER_DELIVERED_CODES: "UTO" },
+          "mpl",
+        ),
+      ],
+      ["UTO"],
+    );
+    assert.equal(
+      harmlessAfterDeliveredCodes(
+        { GLS_HARMLESS_AFTER_DELIVERED_CODES: "UTO" },
+        "mpl",
+      ).size,
+      0,
+    );
+    const others = fake({ o1: [event("KEZB")] }, { o1: closable });
+    const observed = await syncParcelStatuses(
+      others,
+      { GLS_DELIVERED_STATUS_CODES: "KEZB" },
+      NOW,
+      "mpl",
+    );
+    assert.deepEqual(
+      [others.transitions, observed.carrier, observed.configuredCodes],
+      [[], "mpl", []],
+    );
+    const own = fake({ o1: [event("KEZB")] }, { o1: closable });
+    const closed = await syncParcelStatuses(
+      own,
+      { MPL_DELIVERED_STATUS_CODES: "KEZB" },
+      NOW,
+      "mpl",
+    );
+    assert.equal(own.transitions.length, 1);
+    assert.deepEqual(closed.configuredCodes, ["KEZB"]);
+  });
+
+  it("MPL has its own switch and timing; the GLS and Foxpost switches do not turn it on", () => {
+    assert.equal(
+      parcelStatusSyncConfig(
+        {
+          GLS_STATUS_SYNC_ENABLED: "true",
+          FOXPOST_STATUS_SYNC_ENABLED: "true",
+        },
+        "mpl",
+      ).enabled,
+      false,
+    );
+    const on = parcelStatusSyncConfig(
+      {
+        MPL_STATUS_SYNC_ENABLED: "true",
+        MPL_STATUS_SYNC_INTERVAL_MINUTES: "120",
+        MPL_STATUS_SYNC_STARTUP_DELAY_MINUTES: "3",
+        GLS_STATUS_SYNC_INTERVAL_MINUTES: "720",
+      },
+      "mpl",
+    );
+    assert.deepEqual(
+      [on.enabled, on.intervalMs, on.startupDelayMs],
+      [true, 120 * 60_000, 3 * 60_000],
+    );
+    assert.throws(
+      () =>
+        parcelStatusSyncConfig(
+          {
+            MPL_STATUS_SYNC_ENABLED: "true",
+            MPL_STATUS_SYNC_INTERVAL_MINUTES: "5",
+          },
+          "mpl",
+        ),
+      /MPL_STATUS_SYNC_INTERVAL_INVALID/,
+    );
   });
 });

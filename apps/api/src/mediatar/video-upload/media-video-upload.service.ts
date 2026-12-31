@@ -196,12 +196,16 @@ export class MediaVideoUploadService {
       chunkBytes: MEDIA_VIDEO_UPLOAD_LIMITS.chunkBytes,
       dailyBytes: MEDIA_VIDEO_UPLOAD_LIMITS.dailyBytes,
     };
-    if (!this.parts) return { enabled: false, ...base, current: null };
+    if (!this.parts)
+      return { enabled: false, ...base, current: null, failed: null };
     const active = await this.store.findActiveOf(userId);
+    // a FAILED upload whose chunks are kept is shown only when nothing is running (a new upload was started: the failed one is no longer what the person is looking at)
+    const kept = active ? null : await this.store.findKeptFailedOf(userId);
     return {
       enabled: true,
       ...base,
       current: active ? await this.view(active) : null,
+      failed: kept ? await this.view(kept) : null,
     };
   }
 
@@ -228,6 +232,12 @@ export class MediaVideoUploadService {
         code: "kind_not_allowed",
       });
     const now = this.now();
+    // the person's OLDER kept FAILED uploads go before the reservation: the panel shows (and, on a new upload, discards) only the newest, and an older one's chunks would hold
+    // the disk next to the new upload until the sweeper's 24 hours (barracuda on #3383). The newest stays: it is what the person may still restart.
+    const [, ...older] = await this.store.listKeptFailedOf(userId);
+    for (const stale of older)
+      if (await this.store.abort(userId, stale.id, now))
+        await parts.storage.remove(stale.id);
     try {
       const row = await this.store.reserve({
         userId,

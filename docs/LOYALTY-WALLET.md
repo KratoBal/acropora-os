@@ -24,6 +24,20 @@ Hamis, lejárt, kikapcsolt, nem beállított vagy megszűnt vevőhöz tartozó l
 
 **Az egyenleg nincs a pass-on**, a pont a bolt és a webshop közös főkönyvében él. Az Apple pass szövegei és képe a **kiadás után is frissülhet**, lásd az _Az Apple pass frissítése_ szakaszt (csak azokon a kártyákon, amelyek ezzel a bekötéssel készültek).
 
+## A webshop-fiók linkje (kártya cbbf69e9)
+
+A regisztrált vevő a webshop fiókjában is megkapja a saját kártya-linkjét (Balázs kérése, 2026-12-15). A webshop háttere (commerce) a BEJELENTKEZETT vevő saját azonosítóját küldi az OS-nek, az OS megkeresi a hozzá kötött OS-vevőt (`CustomerExternalAccount`, MEDUSA), és ugyanazokat a linkeket adja, mint a kártya-levél (`LoyaltyWalletLinks.forCustomer`): aláírt, lejáró, vevőhöz és platformhoz kötött, tehát ez nem új út a kártyához, csak új hely a linkhez.
+
+`GET /api/integrations/webshop-wallet/customers/:medusaCustomerId`, szolgáltatás-tokennel (`Authorization: Bearer`), **saját rekordon**: `ACROPORA_WEBSHOP_WALLET_TOKEN_ID` (üres: semmit nem enged; a levél-token és a többi szolgáltatás-token ezt nem nyitja). Válasz:
+
+- `{ "card": true, "apple": "<https link>|null", "google": "<https link>|null" }`
+- `{ "card": false }`: MINDENRE, ami nem kártya: a kártya kapcsolója ki van (`LOYALTY_CARD` nem `on`), a Wallet ki van, a webshop-vevő nincs OS-vevőhöz kötve (a vevő sosem kérte a kártyát), az OS-vevő archivált vagy nincs száma, egyik platform sincs beállítva. A webshop erre egy mondatot mutat, nem hibát, és az okokat nem is tudja megkülönböztetni.
+- `400`: nem Medusa-azonosító alakú érték (betű, számjegy, `_`, `-`, legfeljebb 64). `401`: a token.
+
+Csak olvas, nem tárol, és vevőadatot nem naplóz. A teszt környezet tokenjét a flotta hozza létre (`pnpm --filter @acropora/api service-token`), az élesét az éles kiadás listája. **A webshop oldalán** a hívás `ACROPORA_OS_WALLET_URL` és `ACROPORA_OS_WALLET_TOKEN` változókat kér (commerce).
+
+**Amit ez nem igazol:** a teszt környezet tanúsítvány nélkül csak annyit bizonyít, hogy az OS végpont elérhető és a link megnyílik; hogy a kártya egy valódi telefonon a Wallet-be kerül, az a valódi Apple Pass Type ID tanúsítvánnyal és a Google szolgáltatásfiókkal (éles) igazolható.
+
 ## A kártya szövegei (Vevői szövegek lap)
 
 A kártya levelének és a telefonos kártyának (Apple Wallet, Google Wallet) minden vevőnek látszó szövege a **Webshop beállítások, Vevői szövegek** lap **Törzskártya** csoportjában szerkeszthető (tárgy, üdvözlés, bevezető, a gombok és a hátoldal szövege, mezőcímkék; összesen 18 szöveg, köztük az újraküldött levél egy sora, csak magyarul). **Ahol nincs átírva, a korábbi szöveg érvényes, betűre** (a kulcsok és az alapértékek: `packages/types/src/loyalty-card-texts.ts`; a megegyezést a `loyalty-card-texts.golden.spec.ts` méri a régi kód kimenetéhez). A felülírást az OS tárolja (`LoyaltyCardText` tábla, mentésenként naplósor), a webshop nem ismeri.

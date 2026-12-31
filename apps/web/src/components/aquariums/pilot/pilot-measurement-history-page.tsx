@@ -14,12 +14,18 @@ import {
   aquariumMeasurementParametersFor,
   AQUARIUM_MEASUREMENT_PARAMETER_COLOR,
   hasPermission,
+  isAquaWizMeasurement,
+  matchesMeasurementSource,
+  MEASUREMENT_SOURCE_FILTERS,
   PERMISSIONS,
   type AquariumDetail,
   type AquariumMeasurementOccasion,
   type AquariumMeasurementParameterCode,
   type AquariumMeasurementParameterDefinition,
   type AquariumMeasurementTarget,
+  type MeasurementSourceFilter,
+  AQUARIUM_MEASUREMENT_LIST_MAX_LIMIT,
+  type AquariumMeasurementListQuery,
 } from "@acropora/types";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -43,6 +49,7 @@ import {
   WATER_BODY_LABEL,
   WATER_TYPE_LABEL,
 } from "../aquarium-labels";
+import { customRangeIso } from "./measurement-custom-range";
 import { PilotEmailDialog } from "./pilot-aquarium-water-values";
 import {
   PilotBadge,
@@ -146,6 +153,9 @@ export function PilotMeasurementHistoryPage({
   const [exporting, setExporting] = useState(false);
 
   const [timeRange, setTimeRange] = useState<TimeRange>("90");
+  // the source filter (task os-aquawiz-meresnaplo-szuro): the AquaWiz controller's 24 rows a day would bury the measurements a person made
+  const [sourceFilter, setSourceFilter] =
+    useState<MeasurementSourceFilter>("all");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
   const [selectedParams, setSelectedParams] = useState<
@@ -160,26 +170,80 @@ export function PilotMeasurementHistoryPage({
   );
   const [emailBusy, setEmailBusy] = useState(false);
 
+  // the aquarium once, and whether it has ANY measurement (the latest values): the empty page is for an aquarium with none, not for an
+  // empty time window or source, where the filter bar has to stay to switch back (task os-meresnaplo-lapozas)
+  const [hasAny, setHasAny] = useState(false);
+  const [truncated, setTruncated] = useState(false);
   useEffect(() => {
     if (!canView) return;
     let active = true;
-    setLoading(true);
     Promise.all([
       aquariumsApi.detail(token, aquariumId),
-      aquariumsApi.listMeasurements(token, aquariumId),
+      aquariumsApi.latestMeasurements(token, aquariumId),
     ])
-      .then(([detail, measurements]) => {
+      .then(([detail, latest]) => {
         if (!active) return;
         setAquarium(detail);
-        setOccasions(measurements.occasions);
+        setHasAny(latest.values.length > 0);
         const waterKey = detail.waterType ?? "TENGERI";
         setSelectedParams(DEFAULT_PARAMS[waterKey]);
-        if (measurements.occasions.length >= 2) {
-          setCompFrom(
-            measurements.occasions[measurements.occasions.length - 1]!.id,
-          );
-          setCompTo(measurements.occasions[0]!.id);
-        }
+      })
+      .catch((cause) =>
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "A mérési előzmények nem tölthetők be.",
+        ),
+      );
+    return () => {
+      active = false;
+    };
+  }, [aquariumId, token, canView]);
+
+  // the window and the source go to the SERVER (task os-meresnaplo-lapozas): the AquaWiz import writes an occasion every hour, and the
+  // full list grew by about 8700 a year; at most 5000 occasions a window, said on the page when cut
+  const listQuery = useMemo<AquariumMeasurementListQuery>(() => {
+    const query: AquariumMeasurementListQuery = {
+      limit: AQUARIUM_MEASUREMENT_LIST_MAX_LIMIT,
+    };
+    if (sourceFilter !== "all") query.source = sourceFilter;
+    if (timeRange === "egyeni") {
+      // whole Budapest days, the to day included (card d4eb349f)
+      Object.assign(query, customRangeIso(customFrom, customTo));
+    } else if (timeRange !== "all") {
+      const days = timeRange === "30" ? 30 : timeRange === "90" ? 90 : 365;
+      query.from = new Date(
+        Date.now() - days * 24 * 60 * 60 * 1000,
+      ).toISOString();
+    }
+    return query;
+  }, [sourceFilter, timeRange, customFrom, customTo]);
+
+  useEffect(() => {
+    if (!canView) return;
+    let active = true;
+    aquariumsApi
+      .listMeasurements(token, aquariumId, undefined, listQuery)
+      .then((measurements) => {
+        if (!active) return;
+        const list = measurements.occasions;
+        setOccasions(list);
+        setTruncated(Boolean(measurements.nextBefore));
+        // the comparison keeps its choice while both ends are still in the window; otherwise the window's oldest and newest
+        setCompFrom((current) =>
+          list.some((o) => o.id === current)
+            ? current
+            : list.length >= 2
+              ? list[list.length - 1]!.id
+              : "",
+        );
+        setCompTo((current) =>
+          list.some((o) => o.id === current)
+            ? current
+            : list.length >= 2
+              ? list[0]!.id
+              : "",
+        );
       })
       .catch((cause) =>
         setError(
@@ -194,7 +258,7 @@ export function PilotMeasurementHistoryPage({
     return () => {
       active = false;
     };
-  }, [aquariumId, token, canView]);
+  }, [aquariumId, token, canView, listQuery]);
 
   const parameters = useMemo(
     () => aquariumMeasurementParametersFor(aquarium?.waterType ?? null),
@@ -202,19 +266,23 @@ export function PilotMeasurementHistoryPage({
   );
 
   const filteredOccasions = useMemo(() => {
+    const bySource = occasions.filter((o) =>
+      matchesMeasurementSource(o.source, sourceFilter),
+    );
     if (timeRange === "egyeni") {
-      const from = customFrom ? new Date(customFrom) : null;
-      const to = customTo ? new Date(customTo) : null;
-      return occasions.filter((o) => {
+      const range = customRangeIso(customFrom, customTo);
+      const from = range.from ? new Date(range.from) : null;
+      const to = range.to ? new Date(range.to) : null;
+      return bySource.filter((o) => {
         const at = new Date(o.measuredAt);
         return (!from || at >= from) && (!to || at <= to);
       });
     }
-    if (timeRange === "all") return occasions;
+    if (timeRange === "all") return bySource;
     const days = timeRange === "30" ? 30 : timeRange === "90" ? 90 : 365;
     const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
-    return occasions.filter((o) => new Date(o.measuredAt).getTime() >= cutoff);
-  }, [occasions, timeRange, customFrom, customTo]);
+    return bySource.filter((o) => new Date(o.measuredAt).getTime() >= cutoff);
+  }, [occasions, sourceFilter, timeRange, customFrom, customTo]);
 
   // Idősoros sorrend a grafikonhoz -- az occasions API-válasz legújabb-elsőre rendezett.
   const chartRows = useMemo(() => {
@@ -359,15 +427,51 @@ export function PilotMeasurementHistoryPage({
           <Alert variant="info" title="Kész" description={notice} />
         ) : null}
 
-        {occasions.length === 0 ? (
+        {!hasAny && occasions.length === 0 ? (
           <PilotCard className="p-5">
             <HistoryEmptyState aquariumId={aquariumId} />
           </PilotCard>
         ) : (
           <>
+            {truncated ? (
+              <Alert
+                variant="info"
+                title="Csak a legutóbbi 5000 alkalom látszik"
+                description="A régebbi kézi mérésekhez válaszd a Kézi forrást."
+              />
+            ) : null}
             {/* Szűrősáv */}
             <PilotCard>
               <div className="flex flex-wrap items-start gap-5 px-5 py-4">
+                <div className="flex flex-col gap-2">
+                  <p className="text-xs font-medium uppercase tracking-wide text-pilot-grey-400">
+                    Forrás
+                  </p>
+                  <div
+                    className="flex flex-wrap items-center gap-1"
+                    role="group"
+                    aria-label="Forrás"
+                  >
+                    {MEASUREMENT_SOURCE_FILTERS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={sourceFilter === opt.value}
+                        onClick={() => {
+                          setSourceFilter(opt.value);
+                          setPage(0);
+                        }}
+                        className={`cursor-pointer rounded-md border px-3 py-1 text-xs font-medium transition-all ${
+                          sourceFilter === opt.value
+                            ? "border-pilot-grey-900 bg-pilot-grey-900 text-white"
+                            : "border-pilot-grey-200 bg-white text-pilot-grey-600 hover:bg-pilot-grey-50"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="flex flex-col gap-2">
                   <p className="text-xs font-medium uppercase tracking-wide text-pilot-grey-400">
                     Időszak
@@ -654,6 +758,11 @@ export function PilotMeasurementHistoryPage({
                             }`}
                           >
                             {formatDateTime(occasion.measuredAt)}
+                            {isAquaWizMeasurement(occasion.source) ? (
+                              <span className="ml-2">
+                                <PilotBadge variant="grey">AquaWiz</PilotBadge>
+                              </span>
+                            ) : null}
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 text-pilot-grey-500">
                             {occasion.measuredByName ?? "—"}

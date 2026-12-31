@@ -6,13 +6,19 @@ import { useEffect, useState } from "react";
 
 import { customersApi } from "@/lib/api/customers";
 
+import { BillingNewCustomerForm } from "@/components/billing/billing-new-customer-form";
+
 import { errorText, isAbort } from "./quote-format";
 import { QuoteNewPerson } from "./quote-new-person";
 
 /**
  * THE QUOTE'S PARTNER PICKER (extracted from the "new quote" page so the quote detail page changes a draft's partner with the SAME
  * search; Luca 2026-11-20). A search box over the one customer register (the partners' customer mirrors included), the answer list,
- * and "Új magánszemély" for who may create one. It only PICKS: the caller decides what a pick does.
+ * and "Új magánszemély" and "Új cég" for who may create one. It only PICKS: the caller decides what a pick does.
+ *
+ * "ÚJ CÉG" (Balázs, 2026-12-16): the SAME form as the invoice's "Új vevő felvétele" (`BillingNewCustomerForm`): the NAV fill for a
+ * Hungarian tax number, the VIES check for an EU one, and the offer of a customer already on that tax number before a new one
+ * is made. One form, so the two places cannot drift apart.
  */
 export function QuotePartnerPicker({
   token,
@@ -24,6 +30,7 @@ export function QuotePartnerPicker({
   onSelect: (customer: CustomerSummary) => void;
 }) {
   const [creatingPerson, setCreatingPerson] = useState(false);
+  const [creatingCompany, setCreatingCompany] = useState(false);
   const [search, setSearch] = useState("");
   const [results, setResults] = useState<CustomerSummary[]>([]);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -68,6 +75,26 @@ export function QuotePartnerPicker({
       window.clearTimeout(timer);
     };
   }, [search, token]);
+
+  if (creatingCompany)
+    return (
+      <BillingNewCustomerForm
+        token={token}
+        initialSearch={search}
+        onSaved={(created) => {
+          setCreatingCompany(false);
+          setResults([]);
+          onSelect(created);
+        }}
+        // the customer already on that tax number: quote for it instead of making a second
+        onPickExisting={(existing) => {
+          setCreatingCompany(false);
+          setResults([]);
+          onSelect(existing);
+        }}
+        onClose={() => setCreatingCompany(false)}
+      />
+    );
 
   return (
     <div className="space-y-2">
@@ -129,12 +156,20 @@ export function QuotePartnerPicker({
         </ul>
       ) : null}
       {canCreateCustomer && !creatingPerson ? (
-        <PilotButton
-          variant="secondary"
-          onClick={() => setCreatingPerson(true)}
-        >
-          Új magánszemély
-        </PilotButton>
+        <div className="flex flex-wrap gap-2">
+          <PilotButton
+            variant="secondary"
+            onClick={() => setCreatingPerson(true)}
+          >
+            Új magánszemély
+          </PilotButton>
+          <PilotButton
+            variant="secondary"
+            onClick={() => setCreatingCompany(true)}
+          >
+            Új cég
+          </PilotButton>
+        </div>
       ) : null}
     </div>
   );

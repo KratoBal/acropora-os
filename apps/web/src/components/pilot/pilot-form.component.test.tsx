@@ -190,7 +190,7 @@ describe("PilotFormLayout és a kártya", () => {
 
 describe("a súgó stílusa és a gombsor szélessége (a stage-képről, acrobot 2026-11-25)", () => {
   it("the field help and the dependent-field sentence share one small grey class", () => {
-    expect(PILOT_FIELD_HINT_CLASS).toBe("text-xs text-pilot-grey-400");
+    expect(PILOT_FIELD_HINT_CLASS).toBe("text-xs text-pilot-grey-600");
     render(
       <PilotField
         label="Partner"

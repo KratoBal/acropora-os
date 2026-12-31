@@ -134,6 +134,7 @@ describe("the measurement report rows", () => {
         unit: "mg/l",
         minimum: 7,
         maximum: 9,
+        target: null,
         trend: null,
       },
       {
@@ -142,12 +143,89 @@ describe("the measurement report rows", () => {
         unit: "mg/l",
         minimum: null,
         maximum: null,
+        target: null,
         trend: null,
       },
     ]);
     assert.equal(rows[0]!.status, "WARN");
     assert.equal(rows[0]!.target, "7–9 mg/l");
     assert.equal(rows[1]!.status, null);
+  });
+
+  /*
+    A "NOT DETECTED" RESULT IS NOT A ZERO ON PAPER (barracuda, plan review 70482): it reads "n.d.", never "0". But where the laboratory
+    asks for a lower limit above zero it IS low (acrobot 80479: no mark there was a false reassurance). MI PIROSÍT: ha a n.d. sor
+    "0 mg/l"-t ír (a `Number(null)` nulla), ha az alsó határos n.d. sor jelzés nélkül marad vagy nem számít az eltérések közé, ha a
+    határ nélküli n.d. sor jelzést kap.
+  */
+  it("a not-detected ICP result reads n.d.; only one the laboratory asks more than zero of is low", () => {
+    const rows = icpRows([
+      {
+        elementCode: "Pb",
+        value: null,
+        unit: "µg/l",
+        minimum: null,
+        maximum: 0.5,
+        target: null,
+        trend: null,
+      },
+      {
+        elementCode: "K",
+        value: null,
+        unit: "mg/l",
+        minimum: 380,
+        maximum: 420,
+        target: null,
+        trend: null,
+      },
+    ]);
+    assert.deepEqual(
+      rows.map((r) => [r.measured, r.status, r.direction]),
+      [
+        // the deviating row first
+        ["n.d.", "ALERT", "LOW"],
+        ["n.d.", null, null],
+      ],
+    );
+    assert.equal(rows[0]!.label, "K");
+    assert.equal(rows[0]!.target, "380–420 mg/l");
+    assert.equal(deviationCount(rows), 1);
+  });
+
+  // WHAT TURNS IT RED: a green row counted as a deviation on paper, or a flagged one inside the limits printed as fine or sunk
+  it("the laboratory's mark is not contradicted on paper either", () => {
+    const row = (
+      elementCode: string,
+      value: number | null,
+      minimum: number,
+      maximum: number,
+      labRating: "GREEN" | "RED" | null,
+    ) => ({
+      elementCode,
+      value,
+      unit: "µg/l",
+      minimum,
+      maximum,
+      target: null,
+      trend: null,
+      labRating,
+    });
+    const rows = icpRows([
+      row("Ca", 420, 400, 440, "GREEN"),
+      row("Cu", null, 1, 3, "GREEN"),
+      row("Li", 168, 50, 150, "GREEN"),
+      row("Mo", 12, 10, 15, "RED"),
+    ]);
+    assert.deepEqual(
+      rows.map((r) => [r.label, r.status, r.direction]),
+      [
+        ["Mo", null, null],
+        ["Ca", "OK", null],
+        ["Cu", "OK", null],
+        ["Li", "OK", null],
+      ],
+    );
+    assert.equal(deviationCount(rows), 0);
   });
 
   it("D3: the latest report in the window, by its sampling day or else its upload day", () => {
@@ -185,5 +263,40 @@ describe("the measurement report rows", () => {
       formatReportMoment("2026-10-08T08:45:00.000Z"),
       "2026. október 8. 10:45",
     );
+  });
+});
+
+describe("the order and the detected mark of the ICP rows", () => {
+  const input = (
+    elementCode: string,
+    value: number,
+    limits: { minimum?: number; maximum?: number; target?: number },
+  ) => ({
+    elementCode,
+    value,
+    unit: "µg/l",
+    minimum: limits.minimum ?? null,
+    maximum: limits.maximum ?? null,
+    target: limits.target ?? null,
+    trend: null,
+  });
+
+  it("puts the deviating first, then the detected pollutants, and counts only the deviating", () => {
+    const rows = icpRows([
+      input("Ca", 420, { minimum: 400, maximum: 440 }),
+      input("Sn", 3.12, { target: 0 }),
+      input("Ba", 4, {}),
+      input("Zn", 9, { minimum: 1, maximum: 4 }),
+    ]);
+    assert.deepEqual(
+      rows.map((r) => [r.label, r.status === null, r.detected ?? false]),
+      [
+        ["Zn", false, false],
+        ["Sn", true, true],
+        ["Ca", false, false],
+        ["Ba", true, false],
+      ],
+    );
+    assert.equal(deviationCount(rows), 1);
   });
 });

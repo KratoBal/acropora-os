@@ -1,10 +1,11 @@
-import type {
-  ContentCalendarEntry,
-  ContentCalendarGapEvent,
-  ContentCalendarGaps,
-  ContentCalendarSlotStatus,
-  ContentState,
-  ContentTemplateRule,
+import {
+  CONTENT_CALENDAR_UNKNOWN,
+  type ContentCalendarEntry,
+  type ContentCalendarGapEvent,
+  type ContentCalendarGaps,
+  type ContentCalendarSlotStatus,
+  type ContentState,
+  type ContentTemplateRule,
 } from "@acropora/types";
 
 import { expectedSlots, templateKindOf } from "./calendar-slots.plan.js";
@@ -17,7 +18,13 @@ import { expectedSlots, templateKindOf } from "./calendar-slots.plan.js";
  * passed) forgiven instead of missing; an approved announcement of a sale with an unknown Omnibus value shown as done
  * (a sale price cannot go out without it); two items on one channel and day flagged (the rule is MORE than two); the
  * newsletter rule firing while the frequency is not set.
+ *
+ * A LATE SLOT IS NEWS ONLY WHILE IT IS RECENT (korall on 669545aa, comment 8441; card b0fd7165). A sale running since January
+ * put "Bejelentés, 334 napja késik" at the top of the list, above the one slot that still lay ahead and the Omnibus warning.
+ * So a slot whose day passed more than `LATE_WINDOW_DAYS` ago is left out, once its event has started: nothing can be done
+ * about it any more. Before the event starts, a late slot stays, however old (the announcement can still go out).
  */
+export const LATE_WINDOW_DAYS = 14;
 
 export interface SlotRow {
   id: string;
@@ -75,6 +82,12 @@ export function computeGaps(input: {
   const events = new Map<string, ContentCalendarGapEvent>();
   for (const slot of expectedSlots(input.entries, input.rules).slots) {
     const { entry } = slot;
+    const daysLeft = between(input.today, slot.plannedOn);
+    // an unknown start is a sale already running (its source does not say since when)
+    const started =
+      entry.startsOn === CONTENT_CALENDAR_UNKNOWN ||
+      entry.startsOn <= input.today;
+    if (started && daysLeft < -LATE_WINDOW_DAYS) continue;
     const omnibusUnknown = input.omnibusUnknown.get(entry.key) ?? 0;
     const event =
       events.get(entry.key) ??
@@ -99,7 +112,7 @@ export function computeGaps(input: {
       label: slot.rule.label,
       channel: slot.channel,
       plannedOn: slot.plannedOn,
-      daysLeft: between(input.today, slot.plannedOn),
+      daysLeft,
       status,
       contentId: row?.id ?? null,
       done,

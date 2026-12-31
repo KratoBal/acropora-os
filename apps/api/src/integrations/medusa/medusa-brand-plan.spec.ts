@@ -425,3 +425,51 @@ describe("planBrandImport", () => {
     assert.deepEqual(tartalommal.handleTaken, []);
   });
 });
+
+/*
+  A LEKEPEZETT, DE A MARKAOLDAL SZAMARA ELERHETETLEN GYUJTEMENY (K22). MI PIROSIT: a regi koteg gyujtemenye `skip` marad (a markaoldal 404);
+  az atcimkezes olyan gyujtemenyt is erint, amit a markaoldal megtalal; egy mas gyujtemeny altal foglalt handle-t atneveznenk.
+*/
+describe("planBrandImport: atcimkezes", () => {
+  const redSea = brand({ id: "brand-rs", name: "Red Sea", slug: "red-sea" });
+  const map = [{ ourId: "brand-rs", medusaId: "pcol_regi" }];
+
+  it("a regi handle-u, halott azonositoju gyujtemeny atcimkezendo, nem skip", () => {
+    const terv = planBrandImport(
+      [redSea],
+      [{ id: "pcol_regi", handle: "redsea", externalId: "halott" }],
+      map,
+    );
+    assert.deepEqual(terv.relabel, [
+      { ourId: "brand-rs", medusaId: "pcol_regi", handle: "red-sea" },
+    ]);
+    assert.deepEqual(terv.skip, []);
+  });
+
+  it("azonos handle-lel vagy a mi kulso azonositonkkal a markaoldal megtalalja: skip", () => {
+    for (const col of [
+      { id: "pcol_regi", handle: "red-sea", externalId: null },
+      { id: "pcol_regi", handle: "redsea", externalId: "brand-rs" },
+    ]) {
+      const terv = planBrandImport([redSea], [col], map);
+      assert.deepEqual(terv.relabel, []);
+      assert.deepEqual(terv.skip, ["brand-rs"]);
+    }
+  });
+
+  it("ha a marka handle-jet mas gyujtemeny viseli, nem nevezunk at: foglalt handle", () => {
+    const terv = planBrandImport(
+      [redSea],
+      [
+        { id: "pcol_regi", handle: "redsea", externalId: "halott" },
+        { id: "pcol_mas", handle: "red-sea", externalId: null },
+      ],
+      map,
+    );
+    assert.deepEqual(terv.relabel, []);
+    assert.deepEqual(
+      terv.handleTaken.map((h) => [h.ourId, h.medusaId, h.reason]),
+      [["brand-rs", "pcol_mas", "mapped-handle-taken"]],
+    );
+  });
+});

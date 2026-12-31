@@ -352,7 +352,26 @@ export function ticketMailDecision(input: {
 export type MailRedirect =
   | { readonly kind: "block" }
   | { readonly kind: "off" }
-  | { readonly kind: "on"; readonly to: string };
+  | { readonly kind: "on"; readonly to: string; readonly sink: TestMailSink };
+
+/**
+ * WHERE A TEST MAIL ENDS UP (acrobot 76650, 76657; task teszt-levelgyujto-os). With the redirect on, a mail used to go to the redirect
+ * address, a human inbox: one walkthrough sent it about 150 mails, and the fleet could not read any of them. `collect` keeps it in
+ * the collector table (`TestMailCaptureRepository`), sent to nobody, readable by an admin, forwardable to the redirect address.
+ *
+ * READ ONLY INSIDE THE REDIRECT: `mailRedirect` asks for it only when the redirect is an address. Production runs with the redirect
+ * `off`, so there the value is never read, whatever it is set to.
+ *
+ * THE DEFAULT IS `collect`, and anything but exactly `redirect` is `collect`: a missing or mistyped value must not send a mail
+ * (acrobot 76657, "a teszt levelei ne menjenek senkinek"). The old behaviour is the explicit `redirect`.
+ */
+export type TestMailSink = "collect" | "redirect";
+
+export const TEST_MAIL_SINK_ENV = "TICKET_MAIL_SINK";
+
+export function testMailSink(raw: string | undefined | null): TestMailSink {
+  return raw?.trim().toLowerCase() === "redirect" ? "redirect" : "collect";
+}
 
 /**
  * HAROM ALLAPOT, ES A HIANYZO ERTEK A HARMADIK -- NEM AZ "off".
@@ -379,12 +398,24 @@ export type MailRedirect =
  * es az "elfelejtettem beallitani" meg a "szandekosan a vevonek megy" allapot
  * nem nez ki egyformanak.
  */
-export function mailRedirect(raw: string | undefined | null): MailRedirect {
+export function mailRedirect(
+  raw: string | undefined | null,
+  /** `TICKET_MAIL_SINK`: required, so a caller cannot leave the sink out by accident; read only when the redirect is an address. */
+  sinkRaw: string | undefined | null,
+): MailRedirect {
   const ertek = raw?.trim() ?? "";
   if (ertek.length === 0) return { kind: "block" };
   const kicsi = ertek.toLowerCase();
   if (kicsi === "off" || kicsi === "none") return { kind: "off" };
-  return { kind: "on", to: ertek };
+  return { kind: "on", to: ertek, sink: testMailSink(sinkRaw) };
+}
+
+/** The redirect and the sink of an environment: what every sending path asks. */
+export function mailDestination(environment: NodeJS.ProcessEnv): MailRedirect {
+  return mailRedirect(
+    environment.TICKET_MAIL_REDIRECT_TO,
+    environment.TICKET_MAIL_SINK,
+  );
 }
 
 /**
@@ -399,9 +430,10 @@ export function mailRedirect(raw: string | undefined | null): MailRedirect {
  * vevo megkapta".
  */
 export function redirectAuditSuffix(redirect: MailRedirect): string {
-  return redirect.kind === "on"
-    ? " ÁTIRÁNYÍTVA egy próbacímre, a valódi címzett NEM kapta meg."
-    : "";
+  if (redirect.kind !== "on") return "";
+  return redirect.sink === "collect"
+    ? " A TESZT-GYŰJTŐBE került, senkinek nem ment ki, a valódi címzett NEM kapta meg."
+    : " ÁTIRÁNYÍTVA egy próbacímre, a valódi címzett NEM kapta meg.";
 }
 
 /**

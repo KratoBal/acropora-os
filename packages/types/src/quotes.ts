@@ -9,9 +9,13 @@ export type QuotePriceDisplay = "NET" | "GROSS" | "BOTH";
 /** #1582 P4a: how the customer's yes reached us (the public link is P4b). */
 export type QuoteAcceptanceSourceValue =
   "PHONE" | "EMAIL" | "IN_PERSON" | "OTHER_MANUAL";
-/** Where a recorded acceptance came from: by hand, or the public link (P4b). */
+/**
+ * Where a recorded acceptance came from: by hand, the public link (P4b), or an
+ * amendment of an accepted quote, which carries the acceptance over without a
+ * new yes from the customer (2026-12-15).
+ */
 export type QuoteAcceptanceRecordedSource =
-  QuoteAcceptanceSourceValue | "PUBLIC_LINK";
+  QuoteAcceptanceSourceValue | "PUBLIC_LINK" | "AMENDMENT";
 export type QuoteCloseReasonValue =
   | "PRICE"
   | "COMPETITOR"
@@ -183,7 +187,10 @@ export interface QuoteMailDeliveryDto {
   outcome: "SENT" | "FAILED" | "INDETERMINATE";
   error: string | null;
   isResend: boolean;
-  /** the test address it went to instead of the recipients (stage) */
+  /**
+   * the test address it went to instead of the recipients (stage); `QUOTE_SEND_COLLECTED` when the test site kept it in its
+   * collector and it went to nobody (task teszt-levelgyujto-os)
+   */
   redirectedTo: string | null;
   initiatedByName: string | null;
   createdAt: string;
@@ -259,6 +266,11 @@ export interface QuoteInternalDto {
   isExpired: boolean;
   /** P6: the project started from this quote, or null */
   handoff: QuoteHandoffSummaryDto | null;
+  /**
+   * Why an ACCEPTED quote can no longer be amended (an issued invoice, a partner order), in a sentence; null when it can, and
+   * absent on a quote that is not accepted (2026-12-15, `quote-amendment.ts`).
+   */
+  amendmentBlock?: string | null;
   /** The quotes made as a copy of this one, newest first; filled for a CANCELLED quote only (the page's "Visszavonva, helyette" band). */
   replacedBy?: QuoteReplacementDto[];
   /** The quote this one was copied from, or null when it was made from a template or from scratch. */
@@ -639,3 +651,6 @@ export interface PublicQuoteAcceptInput {
   /** a retry with the same id is the same acceptance */
   requestId?: string;
 }
+
+/** A quote send log's `redirectedTo` when the test site collected the mail: it reached nobody (task teszt-levelgyujto-os). */
+export const QUOTE_SEND_COLLECTED = "teszt-gyujto";

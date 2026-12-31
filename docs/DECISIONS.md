@@ -1051,3 +1051,31 @@ esemény nélkül, a Medusa óráján áll vissza a rendes árra. Az OS teljes-l
 **Nem döntöttük el / nincs lemérve.** Az OS-féle árlista-lekérdezés (`GET /admin/price-lists?q=...&fields=...*prices`) és az árlista módosító útjai (`POST /admin/price-lists/:id`, `.../prices/batch`) a
 telepített Medusa 2.22.4 validátoraiból vannak véve, a stage-en még nem futottak. A kirakat gyorsítótára az árlista határain csak a commerce határ-jobbal ürül (commerce #810);
 amíg a stage `STOREFRONT_REVALIDATE_URL`-je nincs beállítva, a lap késhet.
+
+## ADR-021 – A végszámla maga viszi az előleg levonását: kulcsonként egy negatív sor, mert a Számlázz.hu nem von le
+
+**Dátum:** 2026-12-16 (éles hiba, Balázs 08:52 UTC; acrobot 75004, 75010, 75022)
+
+**Kontextus.** Az első éles végszámla (E-CRPR-2026-37, egy 60%-os ajánlat-előleg, E-CRPR-2026-24 után) a teljes 1 906 824 Ft-ot kérte:
+a kiállított PDF-en nincs levonás. A végszámla útja a számlázási brief (2026-10-12) 3. pontjára épült: a `vegszamla` + `elolegSzamlaszam`
+mezőkből a Számlázz.hu maga vonja le az előleget, negatív sor nélkül. Ezt soha nem mérte valódi fiók (a teszt-szerver álszámlázóval fut).
+Az XSD szerint az `elolegSzamlaszam` csak AZONOSÍTJA az előleget („ha … nem azonosítható a rendelésszámmal”), tételszintű előleg-mező
+nincs, és a dokumentáció sehol nem mondja, hogy a levonás automatikus. Az ADR-018 „a Számlázz.hu levonta a 60 százalékos előleget, és a
+végszámla nulla lett” mondata nem mérésen alapult; ezzel az ADR-rel érvényét veszti.
+
+**Döntés.**
+
+1. **A kiállítás kulcsonként egy negatív sort küld** (`advanceDeductionLines`): az előleg saját, kiállított sorainak összegét azon a
+   kulcson, a Számlázz.hu dokumentum-kerekítésével, „Előleg levonása (<előlegszám>, <kulcs>% ÁFA)” megnevezéssel, a tételek után. A
+   `vegszamla` és az `elolegSzamlaszam` marad. Ha a kulcsonkénti összegek nem adják ki fillérre a kiállított előleg végösszegét, a
+   végszámla nem megy ki.
+2. **A vázlat tételei a teljes ellenérték maradnak**; a levonó sor csak a kiállításkor jön. A végszámla saját ellenőrzései (a bruttó nem
+   kisebb az előlegnél, a webshop-hátralék, az N3b kulcsonkénti fedezet) a tételek összegét (`totals`) olvassák, a tárolt és a
+   Számlázz.hu válaszával összevetett végösszeg a levonás utáni (`sentTotals`).
+3. **Egy sztornózott végszámla helyére új készülhet** ugyanabból az előlegből, a következő szabad azonosítón (`<előleg>-vegszamla-2`, …);
+   élő végszámla mellé másik nem.
+4. **Valódi kiállításnál a végszámla a saját kapcsolójára vár** (`BILLING_FINAL_INVOICE_ISSUE_ENABLED`, #3531), amíg a levonó sort a
+   Számlázz.hu tesztfiókja egy előnézettel vagy kiállítással el nem fogadta.
+
+**Nem döntöttük el / nincs lemérve.** Hogy a Számlázz.hu a negatív sort a végszámlán elfogadja-e, és a NAV-adatban előleg-levonásként
+jelöli-e; és hogy egy sztornózott végszámla után ugyanarra az előlegre enged-e újat. Mindkettőt csak a tesztfiók méri.

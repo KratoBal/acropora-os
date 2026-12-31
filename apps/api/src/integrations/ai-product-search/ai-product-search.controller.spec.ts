@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { BadRequestException } from "@nestjs/common";
 
-import { AI_PRODUCT_SEARCH_MAX_HITS } from "./ai-product-search.config.js";
+import {
+  AI_PRODUCT_SEARCH_DEFAULT_HITS,
+  AI_PRODUCT_SEARCH_MAX_HITS,
+} from "./ai-product-search.config.js";
 import { AiProductSearchController } from "./ai-product-search.controller.js";
 import type { AiProductSearchService } from "./ai-product-search.service.js";
 
@@ -76,10 +79,59 @@ describe("AiProductSearchController", () => {
       calls.map((call) => call.limit),
       [
         AI_PRODUCT_SEARCH_MAX_HITS,
-        AI_PRODUCT_SEARCH_MAX_HITS,
-        AI_PRODUCT_SEARCH_MAX_HITS,
+        AI_PRODUCT_SEARCH_DEFAULT_HITS,
+        AI_PRODUCT_SEARCH_DEFAULT_HITS,
         3,
       ],
     );
+    // a caller that says nothing gets what it got before
+    assert.deepEqual(
+      [AI_PRODUCT_SEARCH_DEFAULT_HITS, AI_PRODUCT_SEARCH_MAX_HITS],
+      [10, 30],
+    );
+  });
+
+  it("answers a question sent in the body with the same search", async () => {
+    const { controller, calls } = controllerWith();
+
+    await controller.searchFromBody({ q: "  fauna marin  ", limit: 3 });
+    await controller.searchFromBody({ q: "fauna marin", limit: "3" });
+    await controller.searchFromBody({ q: "fauna marin" });
+
+    assert.deepEqual(calls, [
+      { query: "fauna marin", limit: 3 },
+      { query: "fauna marin", limit: 3 },
+      { query: "fauna marin", limit: AI_PRODUCT_SEARCH_DEFAULT_HITS },
+    ]);
+  });
+
+  it("refuses the same questions in the body as in the address", async () => {
+    const { controller, calls } = controllerWith();
+
+    for (const body of [
+      undefined,
+      null,
+      {},
+      { q: "   " },
+      { q: 42 },
+      { q: ["fauna"] },
+      { q: "x".repeat(201) },
+    ]) {
+      await assert.rejects(
+        async () => controller.searchFromBody(body),
+        BadRequestException,
+        JSON.stringify(body),
+      );
+    }
+
+    assert.deepEqual(calls, []);
+  });
+
+  it("caps the limit of a question in the body", async () => {
+    const { controller, calls } = controllerWith();
+
+    await controller.searchFromBody({ q: "x", limit: 999 });
+
+    assert.equal(calls[0]?.limit, AI_PRODUCT_SEARCH_MAX_HITS);
   });
 });

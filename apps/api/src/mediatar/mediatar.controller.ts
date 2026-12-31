@@ -28,6 +28,7 @@ import {
   RequirePermissions,
 } from "../auth/decorators/require-permissions.decorator.js";
 import { requireInternalWriter } from "../worksheets/worksheet-internal-write.js";
+import { refuseMachineWriter } from "./machine-role-write.js";
 import { LIBRARY } from "./media-link-access.js";
 import { MediaLinkService } from "./media-link.service.js";
 import {
@@ -211,6 +212,7 @@ export class MediatarController {
     @Body() input: MediaLinkCreateDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    refuseMachineWriter(user, LIBRARY);
     requireInternalWriter(user, LIBRARY);
     const { view, created } = await this.links.create(user, input);
     return { link: view, created };
@@ -223,6 +225,7 @@ export class MediatarController {
     @Param("id") id: string,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    refuseMachineWriter(user, LIBRARY);
     await this.links.remove(user, id);
     return { ok: true };
   }

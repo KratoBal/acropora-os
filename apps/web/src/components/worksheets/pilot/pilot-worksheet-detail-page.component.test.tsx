@@ -54,7 +54,9 @@ vi.mock("../worksheet-assignee-editor", () => ({
   ),
 }));
 vi.mock("../worksheet-documents", () => ({
-  WorksheetDocuments: () => <div data-testid="documents-stub" />,
+  WorksheetDocuments: ({ canUpload }: { canUpload?: boolean }) => (
+    <div data-testid="documents-stub" data-can-upload={String(canUpload)} />
+  ),
 }));
 
 const api = vi.hoisted(() => ({
@@ -429,6 +431,49 @@ describe("PilotWorksheetDetailPage -- redesign", () => {
     render(<PilotWorksheetDetailPage worksheetId="ws-1" />);
     await screen.findByRole("region", { name: "Következő lépés" });
     expect(await writes()).toEqual(["false", "false", "false", "false"]);
+  });
+
+  /*
+    A WEBES FELTÖLTÉS JOGA (Luca, 2026-12-11). MI PIROSÍT: ha a kezelő nem kapja meg a canUpload-ot (a gomb sosem jelenne meg); ha a csak olvasó megkapja;
+    ha az aláírt lapon eltűnik (a szerver ott is fogad, és Luca épp egy folytatott lapon kereste).
+  */
+  it("gives the documents card the upload right to a manager, on a draft and a signed sheet alike, and not to a reader", async () => {
+    api.detail.mockResolvedValue(sheet());
+    const draft = render(<PilotWorksheetDetailPage worksheetId="ws-1" />);
+    expect(
+      (await screen.findByTestId("documents-stub")).getAttribute(
+        "data-can-upload",
+      ),
+    ).toBe("true");
+    draft.unmount();
+
+    api.detail.mockResolvedValue(
+      sheet({
+        number: "ML-2026-00001",
+        currentVersion: {
+          ...sheet().currentVersion,
+          label: "ML-2026-00001/1",
+          status: "SIGNED",
+        },
+      }),
+    );
+    const signed = render(<PilotWorksheetDetailPage worksheetId="ws-1" />);
+    await screen.findByRole("region", { name: "Következő lépés" });
+    expect(
+      (await screen.findByTestId("documents-stub")).getAttribute(
+        "data-can-upload",
+      ),
+    ).toBe("true");
+    signed.unmount();
+
+    auth.session = sessionAs("VIEWER");
+    api.detail.mockResolvedValue(sheet());
+    render(<PilotWorksheetDetailPage worksheetId="ws-1" />);
+    expect(
+      (await screen.findByTestId("documents-stub")).getAttribute(
+        "data-can-upload",
+      ),
+    ).toBe("false");
   });
 
   it("shows no closing panel to a reader without the manage permission", async () => {

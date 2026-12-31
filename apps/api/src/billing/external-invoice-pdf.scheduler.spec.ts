@@ -34,7 +34,7 @@ const row = (n: number, month = "2026-10"): ExternalPdfCandidate => ({
 
 function fixture(
   byMonth: Record<string, ExternalPdfCandidate[]>,
-  options: { reject?: string[] } = {},
+  options: { reject?: string[]; unknown?: string[] } = {},
 ) {
   const asked: string[] = [];
   const monthsAsked: (string | null)[] = [];
@@ -44,6 +44,8 @@ function fixture(
     downloadInvoicePdf: async (xml: string) => {
       const number = /<szamlaszam>([^<]*)<\/szamlaszam>/.exec(xml)?.[1] ?? "";
       asked.push(number);
+      if (options.unknown?.includes(number))
+        return { successful: false, errorCode: "7" };
       return options.reject?.includes(number)
         ? { successful: false, errorCode: "9" }
         : { successful: true, pdf: PDF };
@@ -166,6 +168,27 @@ describe("a run", () => {
     );
   });
 
+  it("error 7 (a webshop number Számlázz.hu does not know) is counted apart, not as a failure, and still marked", async () => {
+    const f = fixture(
+      { "2026-10": [row(1), row(2), row(3)] },
+      { unknown: ["ACRW-2026/00501", "ACRW-2026/00502"] },
+    );
+    const summary = await runExternalInvoicePdfFill(f.deps);
+    assert.deepEqual(
+      [summary.stored, summary.failed, summary.unknownNumber],
+      [1, 0, 2],
+    );
+    // the mark stays: the next run leaves these rows out
+    assert.deepEqual(
+      f.marks.filter(([, , reason]) => reason !== null).map(([, , r]) => r),
+      ["SZAMLAZZ_PDF_REJECTED_7", "SZAMLAZZ_PDF_REJECTED_7"],
+    );
+    assert.equal(
+      externalPdfRunLine(summary),
+      "Külső számla PDF-pótlás (2026-09, 2026-10): vizsgált 3, pótolt 1, közben már volt 0, hiba 0, a Számlázz.hu nem ismeri (webshop, a levélből jön) 2",
+    );
+  });
+
   it("a PDF that arrives for a row that got one in the meantime is counted apart, not as stored", async () => {
     const f = fixture({ "2026-10": [row(1), row(2), row(3)] });
     f.deps.store = {
@@ -253,6 +276,33 @@ describe("the scheduler", () => {
     const summary = await scheduler({}).runOnce(NOW, rest);
     assert.equal(summary.skipped, "DOCUMENT_STORE_NOT_SET");
     assert.equal(f.asked.length, 0);
+  });
+
+  it("logs an ERROR only for a real failure: error 7 alone is a plain line (2026-12-12 live log)", async () => {
+    const levels = async (options: {
+      reject?: string[];
+      unknown?: string[];
+    }) => {
+      const f = fixture({ "2026-10": [row(1), row(2)] }, options);
+      const s = scheduler({ DOCUMENT_STORE_ROOT: "/tmp/nem-hasznalt" });
+      const seen: string[] = [];
+      (s as unknown as { logger: unknown }).logger = {
+        log: () => seen.push("log"),
+        error: () => seen.push("error"),
+      };
+      await s.runOnce(NOW, f.deps);
+      return seen;
+    };
+    assert.deepEqual(await levels({ unknown: ["ACRW-2026/00501"] }), ["log"]);
+    assert.deepEqual(await levels({ reject: ["ACRW-2026/00501"] }), ["error"]);
+    assert.deepEqual(
+      await levels({
+        unknown: ["ACRW-2026/00501"],
+        reject: ["ACRW-2026/00502"],
+      }),
+      ["error"],
+    );
+    assert.deepEqual(await levels({}), ["log"]);
   });
 
   it("with a DOCUMENT_STORE_ROOT it runs through the given deps", async () => {

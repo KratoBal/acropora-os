@@ -9,7 +9,10 @@ import {
 } from "@acropora/types";
 
 import { BillingDocumentEmailDraftService } from "../billing/billing-document-email-draft.service.js";
-import { BillingDocumentEmailService } from "../billing/billing-document-email.service.js";
+import {
+  BillingDocumentEmailService,
+  isUnansweredLetter,
+} from "../billing/billing-document-email.service.js";
 import { BillingDocumentsService } from "../billing/billing-documents.service.js";
 import { MaintenanceInvoiceDraftService } from "./maintenance-invoice-draft.service.js";
 
@@ -94,6 +97,7 @@ export class MaintenanceInvoiceIssueService {
           error instanceof Error && error.message
             ? error.message
             : "A levél nem ment ki.",
+        ...(isUnansweredLetter(error) ? { unanswered: true as const } : {}),
       };
     }
   }

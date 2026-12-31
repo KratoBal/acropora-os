@@ -18,6 +18,7 @@ import {
   PilotButton,
 } from "@acropora/ui";
 import {
+  brandTemplateErrors,
   hasPermission,
   PERMISSIONS,
   servedNavigationFeatures,
@@ -30,8 +31,33 @@ import { useReturnTo } from "@/components/navigation-history";
 import { ApiError } from "@/lib/api/client";
 import { brandsApi } from "@/lib/api/brands";
 import { homepageContentApi } from "@/lib/api/homepage-content";
+import {
+  BrandTemplateCard,
+  brandTemplateFormOf,
+  brandTemplateInputOf,
+  emptyBrandTemplateForm,
+} from "./brand-template-card";
 
 /** The alias source in words: the stored values are `MANUAL` and `UNAS`, any other value shows as it is. */
+/**
+ * The webshop reads a light (white) logo from the END of its address: `#logo-vilagos` makes the brand page put it on a chip in the brand's colour. The flag is part of
+ * the stored address, so a re-upload or a retyped address silently drops it (the white logo is then invisible on the white chip).
+ */
+const LIGHT_LOGO_FLAG = "#logo-vilagos";
+
+export function lightLogoHint(
+  savedLogoUrl: string | null | undefined,
+  logoUrl: string,
+): string | null {
+  if (logoUrl.endsWith(LIGHT_LOGO_FLAG)) {
+    return `A cím végén álló ${LIGHT_LOGO_FLAG} jelzi a webshopnak, hogy a logó világos (fehér): a márkaoldalon a márka színén áll. Logócsere után a jelzőt vissza kell tenni a cím végére.`;
+  }
+  if (savedLogoUrl?.endsWith(LIGHT_LOGO_FLAG)) {
+    return `A mentett logó világos jelzővel (${LIGHT_LOGO_FLAG}) állt, a cím végéről ez elveszett. Ha az új logó is világos (fehér), tedd vissza, különben a márkaoldalon láthatatlan lesz.`;
+  }
+  return null;
+}
+
 export function aliasSourceLabel(source: string): string {
   return source === "MANUAL" ? "Kézi" : source;
 }
@@ -54,10 +80,12 @@ export function BrandEditorPage({ brandId }: { brandId?: string }) {
   const [description, setDescription] = useState("");
   const [websiteUrl, setWebsiteUrl] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
+  const logoHint = lightLogoHint(brand?.logoUrl, logoUrl);
   const [seoTitle, setSeoTitle] = useState("");
   const [metaDescription, setMetaDescription] = useState("");
   const [intro, setIntro] = useState("");
   const [merchantBrandName, setMerchantBrandName] = useState("");
+  const [template, setTemplate] = useState(emptyBrandTemplateForm());
   const [alias, setAlias] = useState(searchParams.get("sourceName") ?? "");
   const [aliasSource, setAliasSource] = useState(
     searchParams.get("source") ?? "MANUAL",
@@ -92,6 +120,21 @@ export function BrandEditorPage({ brandId }: { brandId?: string }) {
       setUploading(false);
     }
   };
+  /** A sablon képe is a webshop tárhelyére megy (ugyanaz a végpont, mint a logóé); a hibát a lap hibasora mondja. */
+  const uploadTemplateImage = async (file: File): Promise<string | null> => {
+    setUploading(true);
+    setError(null);
+    try {
+      return (await homepageContentApi.uploadImage(token, file)).url;
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "A kép feltöltése sikertelen.",
+      );
+      return null;
+    } finally {
+      setUploading(false);
+    }
+  };
   const load = async () => {
     if (!brandId || !session) return;
     setLoading(true);
@@ -106,6 +149,7 @@ export function BrandEditorPage({ brandId }: { brandId?: string }) {
       setMetaDescription(next.metaDescription ?? "");
       setIntro(next.intro ?? "");
       setMerchantBrandName(next.merchantBrandName ?? "");
+      setTemplate(brandTemplateFormOf(next));
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "A márka nem tölthető be.",
@@ -131,6 +175,14 @@ export function BrandEditorPage({ brandId }: { brandId?: string }) {
       setError("A kanonikus név kötelező.");
       return;
     }
+    // the template's rules are said here, before the request (the card lists them all; the server says the same sentences)
+    const templateProblems = brand
+      ? brandTemplateErrors(brandTemplateInputOf(template))
+      : [];
+    if (templateProblems.length > 0) {
+      setError(`A márkaoldal sablonja nem menthető: ${templateProblems[0]}`);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -145,6 +197,7 @@ export function BrandEditorPage({ brandId }: { brandId?: string }) {
             metaDescription: metaDescription || null,
             intro: intro || null,
             merchantBrandName: merchantBrandName || null,
+            ...brandTemplateInputOf(template),
             expectedUpdatedAt: brand.updatedAt,
           }),
         );
@@ -290,6 +343,14 @@ export function BrandEditorPage({ brandId }: { brandId?: string }) {
                 <PilotInput type="url" value={logoUrl} onChange={setLogoUrl} />
               </PilotFormField>
             </div>
+            {logoHint ? (
+              <p
+                className="text-xs text-dusk-500"
+                data-testid="brand-logo-hint"
+              >
+                {logoHint}
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center gap-4">
               {logoUrl ? (
                 <img
@@ -365,6 +426,15 @@ export function BrandEditorPage({ brandId }: { brandId?: string }) {
               </PilotFormField>
             </div>
           </PilotCard>
+        ) : null}
+        {brand ? (
+          <BrandTemplateCard
+            form={template}
+            onChange={setTemplate}
+            canUpload={canUpload}
+            uploading={uploading}
+            onUpload={uploadTemplateImage}
+          />
         ) : null}
         {/*
           A MENTÉS HATÓKÖRE EGY MONDATBAN (picasso leltár 3.23, 2026-11-26): a gomb a lap közepén áll, alatta még az Aliasok, a Használat

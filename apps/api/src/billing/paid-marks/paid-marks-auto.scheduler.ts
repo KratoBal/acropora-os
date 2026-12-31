@@ -41,6 +41,7 @@ import {
   bankTransferPaidMarkPlan,
   runBankTransferMarks,
 } from "../bank-transfer-paid-marks.js";
+import { stripePaidMarkPlan } from "../../integrations/stripe-settlement/stripe-paid-marks.js";
 
 /** The sources, their switches and their dry-run plans. */
 export const PAID_MARK_SOURCES: readonly {
@@ -67,6 +68,12 @@ export const PAID_MARK_SOURCES: readonly {
     source: "SIMPLEPAY",
     switchName: "SIMPLEPAY_MARK_PAID",
     plan: simplePayPaidMarkPlan,
+  },
+  // the webshop's card payments, from the resolved Stripe settlement lines (E8, acrobot 77664)
+  {
+    source: "STRIPE",
+    switchName: "STRIPE_MARK_PAID",
+    plan: stripePaidMarkPlan,
   },
   // one transfer, several of our invoices (card aeddb2c3): automatic only on one customer and an exact amount
   {

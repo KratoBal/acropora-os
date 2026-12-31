@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type {
   Session,
   WebshopOrderListItem,
@@ -20,6 +26,9 @@ import { WebshopOrdersListPage } from "./webshop-orders-list-page";
 const api = vi.hoisted(() => ({
   list: vi.fn(),
   attention: vi.fn(),
+  closeMplDay: vi.fn(),
+  mplDayCloses: vi.fn(),
+  mplManifest: vi.fn(),
 }));
 const nav = vi.hoisted(() => ({
   push: vi.fn(),
@@ -41,7 +50,7 @@ vi.mock("next/font/local", () => ({
   default: () => ({ className: "font-pilot" }),
 }));
 
-const session = (role: "OWNER" | "SERVICE"): Session => ({
+const session = (role: "OWNER" | "SERVICE" | "VIEWER"): Session => ({
   id: "s",
   token: "token",
   expiresAt: "2099-01-01T00:00:00.000Z",
@@ -111,6 +120,8 @@ const response = (
   pageSize: 50,
   counters: { processing: 3, invoice: 5, dispatch: 4, pickup: 2, stale: 1 },
   shortageOrders: 0,
+  transferRefundDue: 0,
+  invoiceOwed: 0,
   shippingMethods: ["Foxpost csomagpont"],
   paymentMethods: ["Stripe"],
   truncated: false,
@@ -144,6 +155,7 @@ beforeEach(() => {
   // nincs figyelmet kérő rendelés: a panel nem jelenik meg
   api.attention.mockReset();
   api.attention.mockResolvedValue({ available: true, count: 0, items: [] });
+  api.closeMplDay.mockReset();
 });
 
 const row = async (name: RegExp) => screen.findByRole("row", { name });
@@ -171,7 +183,8 @@ describe("WebshopOrdersListPage", () => {
       name: "Feldolgozási számlálók",
     });
     const chips = within(counters).getAllByRole("button");
-    expect(chips).toHaveLength(6);
+    // five stages, the stock shortage, the missing invoices and the refunds still due
+    expect(chips).toHaveLength(8);
     for (const chip of chips) {
       expect(chip.className).toContain("items-baseline");
       expect(chip.className).not.toContain("py-3");
@@ -186,6 +199,42 @@ describe("WebshopOrdersListPage", () => {
     expect((await row(/#38 megnyitása$/)).className).not.toContain(
       "md:h-[72px]",
     );
+  });
+
+  // kártya b0720d6d. MI PIROSÍT: a vissza nem igazolt rendelés jele nem látszik, vagy elavultnak olvasódik; a rendben lévőn is áll
+  it("marks the order without a confirmation, in the row and in its name", async () => {
+    const day = new Date(Date.now() - 26 * 3_600_000).toISOString();
+    api.list.mockResolvedValue(
+      response([
+        order({
+          id: "waiting",
+          displayId: 41,
+          createdAt: day,
+          confirmationMissing: "status",
+          status: {
+            code: "pending_processing",
+            label: "Feldolgozásra vár",
+            changedAt: day,
+            stale: true,
+          },
+        }),
+        order({ id: "quiet", displayId: 42, confirmationMissing: "letter" }),
+        order({ id: "fine", displayId: 43 }),
+      ]),
+    );
+    render(createElement(WebshopOrdersListPage));
+    const waiting = await row(/#41 megnyitása, nincs visszaigazolva, elavult/);
+    expect(
+      within(waiting).getByText("1 napja nincs visszaigazolva"),
+    ).toBeTruthy();
+    expect(within(waiting).queryByText(/· elavult/)).toBeNull();
+    const quiet = await row(/#42 megnyitása, nincs visszaigazolva$/);
+    expect(
+      within(quiet).getByText("Nem ment visszaigazoló levél"),
+    ).toBeTruthy();
+    expect(within(quiet).getByText("4 órája")).toBeTruthy();
+    const fine = await row(/#43 megnyitása$/);
+    expect(within(fine).queryByTestId("nincs-visszaigazolva")).toBeNull();
   });
 
   it("shows a row the way the design does, and marks the stale one", async () => {
@@ -252,6 +301,172 @@ describe("WebshopOrdersListPage", () => {
     render(createElement(WebshopOrdersListPage));
     expect(await screen.findByText("Kifizetve")).toBeTruthy();
     expect(screen.queryByText("Lejárt díjbekérő")).toBeNull();
+  });
+
+  // card 3aa69811: which canceled order still owes a transfer back, and a filter so none is forgotten
+  it("says Visszautalandó or Visszautaltuk on a canceled transfer row instead of Kifizetve, and the tile filters the due ones", async () => {
+    api.list.mockResolvedValue(
+      response(
+        [
+          order({
+            id: "due",
+            transferRefund: "due",
+            transferRefundAmount: 11199,
+            transferReceived: true,
+          }),
+          order({ id: "sent", transferRefund: "sent", transferReceived: true }),
+        ],
+        { transferRefundDue: 1 },
+      ),
+    );
+    const { rerender } = render(createElement(WebshopOrdersListPage));
+    const counters = await screen.findByRole("group", {
+      name: "Feldolgozási számlálók",
+    });
+    const tile = await within(counters).findByRole("button", {
+      name: /Visszautalandó\s*1/,
+    });
+    const table = screen.getByRole("table");
+    // the amount stands with the mark (the order's own total reads 0 once canceled); an older shop sends none
+    expect(
+      within(table).getByText(/^Visszautalandó: 11\s199\sFt$/),
+    ).toBeTruthy();
+    expect(within(table).getByText("Visszautaltuk")).toBeTruthy();
+    expect(within(table).queryByText("Kifizetve")).toBeNull();
+    fireEvent.click(tile);
+    expect(nav.replace).toHaveBeenLastCalledWith(
+      "/webshop/rendelesek?transferRefund=due",
+    );
+    nav.params = new URLSearchParams("transferRefund=due");
+    rerender(createElement(WebshopOrdersListPage));
+    const active = await screen.findByRole("button", {
+      name: /Visszautalandó\s*1/,
+    });
+    expect(active.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(active);
+    expect(nav.replace).toHaveBeenLastCalledWith("/webshop/rendelesek");
+  });
+
+  it("below the table's width the cards say the same about the money as the rows (card 3aa69811)", async () => {
+    viewport(false);
+    api.list.mockResolvedValue(
+      response([
+        order({ id: "due", transferRefund: "due" }),
+        order({ id: "paid", transferReceived: true }),
+        order({ id: "late", proformaExpired: true }),
+      ]),
+    );
+    render(createElement(WebshopOrdersListPage));
+    const cards = (await screen.findAllByRole("listitem")).map(
+      (card) => card.textContent ?? "",
+    );
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(cards.some((text) => text.includes("Visszautalandó"))).toBe(true);
+    expect(cards.some((text) => text.includes("Kifizetve"))).toBe(true);
+    expect(cards.some((text) => text.includes("Lejárt díjbekérő"))).toBe(true);
+  });
+
+  it("the refund tile drops a stage filter, which no canceled order can match (card 3aa69811)", async () => {
+    nav.params = new URLSearchParams("stage=invoice&view=all");
+    api.list.mockResolvedValue(response([order()], { transferRefundDue: 1 }));
+    render(createElement(WebshopOrdersListPage));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Visszautalandó\s*1/ }),
+    );
+    expect(nav.replace).toHaveBeenLastCalledWith(
+      "/webshop/rendelesek?view=all&transferRefund=due",
+    );
+  });
+
+  it("a stage tile drops the refund filter, which its orders cannot match (card 33b57a00)", async () => {
+    nav.params = new URLSearchParams("transferRefund=due&view=all");
+    api.list.mockResolvedValue(response([order()], { transferRefundDue: 1 }));
+    render(createElement(WebshopOrdersListPage));
+    const tiles = await screen.findByRole("group", {
+      name: "Feldolgozási számlálók",
+    });
+    fireEvent.click(within(tiles).getAllByRole("button")[0]!);
+    expect(nav.replace).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^\/webshop\/rendelesek\?view=all&stage=[a-z_]+$/),
+    );
+  });
+
+  // card 5f3248f4: a closed order without an invoice was shown nowhere
+  it("the tile filters the orders handed over without an invoice, and drops the filters none of them can match", async () => {
+    nav.params = new URLSearchParams("stage=invoice&transferRefund=due");
+    api.list.mockResolvedValue(response([order()], { invoiceOwed: 2 }));
+    const { rerender } = render(createElement(WebshopOrdersListPage));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Számla hiányzik\s*2/ }),
+    );
+    expect(nav.replace).toHaveBeenLastCalledWith(
+      "/webshop/rendelesek?invoiceOwed=due",
+    );
+    nav.params = new URLSearchParams("invoiceOwed=due");
+    rerender(createElement(WebshopOrdersListPage));
+    const active = await screen.findByRole("button", {
+      name: /Számla hiányzik\s*2/,
+    });
+    await waitFor(() =>
+      expect(active.getAttribute("aria-pressed")).toBe("true"),
+    );
+    expect(String(api.list.mock.lastCall?.[1])).toContain("invoiceOwed=due");
+    // it counts as a filter: there is a way out of it beside the tile
+    fireEvent.click(screen.getByText("Szűrők törlése"));
+    expect(nav.replace).toHaveBeenLastCalledWith("/webshop/rendelesek");
+    // the other tiles leave it in turn
+    fireEvent.click(screen.getByRole("button", { name: /Számlára vár\s*5/ }));
+    expect(nav.replace).toHaveBeenLastCalledWith(
+      "/webshop/rendelesek?stage=invoice",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Visszautalandó/ }));
+    expect(nav.replace).toHaveBeenLastCalledWith(
+      "/webshop/rendelesek?transferRefund=due",
+    );
+    fireEvent.click(active);
+    expect(nav.replace).toHaveBeenLastCalledWith("/webshop/rendelesek");
+  });
+
+  it("the row says it, in the table, on the card and to a screen reader; an invoiced one shows its number", async () => {
+    api.list.mockResolvedValue(
+      response([
+        order({ id: "owed", invoiceOwed: true, stage: null }),
+        order({
+          id: "done",
+          displayId: 39,
+          invoiceNumber: "AC-39",
+          stage: null,
+        }),
+      ]),
+    );
+    for (const wide of [true, false]) {
+      viewport(wide);
+      const view = render(createElement(WebshopOrdersListPage));
+      expect(await screen.findAllByTestId("szamla-hianyzik")).toHaveLength(1);
+      expect(screen.getByText("AC-39")).toBeTruthy();
+      expect(
+        screen.getByLabelText("#38 megnyitása, számla hiányzik"),
+      ).toBeTruthy();
+      view.unmount();
+    }
+  });
+
+  it("when the shop did not tell, the tile shows a dash, not a zero, and cannot be pressed", async () => {
+    api.list.mockResolvedValue(response([order()], { invoiceOwed: null }));
+    render(createElement(WebshopOrdersListPage));
+    await screen.findByText("Nagy Emese");
+    const tile = screen.getByRole("button", { name: /Számla hiányzik\s*–/ });
+    expect((tile as HTMLButtonElement).disabled).toBe(true);
+    expect(tile.title).toContain("nem tudjuk");
+  });
+
+  it("a chosen shipping method stays among the choices when none of the orders shown has it", async () => {
+    nav.params = new URLSearchParams("shippingMethod=GLS");
+    api.list.mockResolvedValue(response([]));
+    render(createElement(WebshopOrdersListPage));
+    await screen.findByText("Nincs találat");
+    const select = screen.getByLabelText("Szállítási mód");
+    expect((select as HTMLSelectElement).value).toBe("GLS");
   });
 
   it("an expired proforma is named in the payment column, and only there (bb3a6bd5)", async () => {
@@ -606,5 +821,270 @@ describe("WebshopOrdersListPage", () => {
     expect(link.getAttribute("href")).toBe("/webshop/rendelesek/order_39");
     fireEvent.click(link);
     expect(nav.push).not.toHaveBeenCalled();
+  });
+});
+
+/*
+  THE MPL DAY'S CLOSE (card 0588e52b, d2; Balázs: "mi megnyomjuk"). MI PIROSÍT: a zárás megerősítés nélkül indul; jog nélkül is
+  látszik a gomb; a feladójegyzék nem PDF-ként nyílik meg, vagy letiltott felugró ablaknál elvész; a Posta vagy a kapcsolat hibája nem látszik.
+*/
+describe("the MPL day's close", () => {
+  const listed = () => api.list.mockResolvedValue(response([order()]));
+
+  it("asks before it closes, then opens every handover list as a PDF and says how many", async () => {
+    listed();
+    api.closeMplDay.mockResolvedValue({
+      manifests: [btoa("%PDF-1.4 a"), btoa("%PDF-1.4 b")],
+      parcels: [{ trackingNumber: "PB1", price: 1250 }],
+      closedAt: "x",
+    });
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const blobs: Blob[] = [];
+    Object.defineProperty(URL, "createObjectURL", {
+      value: vi.fn((blob: Blob) => `blob:jegyzek-${blobs.push(blob)}`),
+      configurable: true,
+    });
+    render(createElement(WebshopOrdersListPage));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "MPL napi zárás" }),
+    );
+    expect(api.closeMplDay).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toMatch(/feladójegyzéket/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lezárás" }));
+    expect(
+      await screen.findByText("MPL-zárás kész: 1 csomag, 2 feladójegyzék."),
+    ).toBeTruthy();
+    expect(api.closeMplDay).toHaveBeenCalledWith("token");
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(blobs.map((b) => b.type)).toEqual([
+      "application/pdf",
+      "application/pdf",
+    ]);
+    // the browser blocked the popups (open gave null): both lists are still on the page
+    expect(
+      screen
+        .getAllByRole("link", { name: /^Feladójegyzék \d \(PDF\)$/ })
+        .map((a) => a.getAttribute("href")),
+    ).toEqual(["blob:jegyzek-1", "blob:jegyzek-2"]);
+    // it was saved: the page says where it can be found again, and does not press for printing it now
+    expect(screen.getByText(/Korábbi MPL-zárások között/)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    open.mockRestore();
+  });
+
+  it("a close in part is not said to be done, and its handover list still opens", async () => {
+    listed();
+    api.closeMplDay.mockResolvedValue({
+      manifests: [btoa("%PDF-1.4 a")],
+      parcels: [{ trackingNumber: "PB1", price: 1250 }],
+      refused: 2,
+      closedAt: "x",
+    });
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    Object.defineProperty(URL, "createObjectURL", {
+      value: vi.fn(() => "blob:jegyzek"),
+      configurable: true,
+    });
+    render(createElement(WebshopOrdersListPage));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "MPL napi zárás" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Lezárás",
+      }),
+    );
+    expect(
+      await screen.findByText(/csak részben ment át.*a Posta 2 hibát jelzett/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/MPL-zárás kész/)).toBeNull();
+    expect(open).toHaveBeenCalledTimes(1);
+    open.mockRestore();
+  });
+
+  it("a close whose saving failed still gives its list, and says that this is the only copy", async () => {
+    listed();
+    api.closeMplDay.mockResolvedValue({
+      manifests: [btoa("%PDF-1.4 a")],
+      parcels: [{ trackingNumber: "PB1", price: 1250 }],
+      closedAt: "x",
+      saveError: "1 feladójegyzék mentése nem sikerült.",
+    });
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    Object.defineProperty(URL, "createObjectURL", {
+      value: vi.fn(() => "blob:jegyzek"),
+      configurable: true,
+    });
+    render(createElement(WebshopOrdersListPage));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "MPL napi zárás" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Lezárás",
+      }),
+    );
+    const alert = (await screen.findByRole("alert")).textContent;
+    expect(alert).toMatch(/A zárás megtörtént, de a mentése nem sikerült/);
+    expect(alert).toMatch(/1 feladójegyzék mentése nem sikerült\..*mentsd el/);
+    expect(
+      screen.getByRole("link", { name: "Feladójegyzék 1 (PDF): mentsd el" }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Később a Korábbi MPL-zárások/)).toBeNull();
+    open.mockRestore();
+  });
+
+  it.each([
+    ["refused", new Error("A Posta nem zárta le a napot.")],
+    ["clean", { manifests: [btoa("%PDF-1.4 b")], parcels: [], closedAt: "y" }],
+  ])(
+    "an unsaved list's warning outlives the next close (%s): its link is still the only copy",
+    async (_, second) => {
+      listed();
+      api.closeMplDay.mockResolvedValueOnce({
+        manifests: [btoa("%PDF-1.4 a")],
+        parcels: [{ trackingNumber: "PB1", price: 1250 }],
+        closedAt: "x",
+        saveError: "1 feladójegyzék mentése nem sikerült.",
+      });
+      if (second instanceof Error)
+        api.closeMplDay.mockRejectedValueOnce(second);
+      else api.closeMplDay.mockResolvedValueOnce(second);
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+      let n = 0;
+      Object.defineProperty(URL, "createObjectURL", {
+        value: vi.fn(() => `blob:jegyzek-${(n += 1)}`),
+        configurable: true,
+      });
+      render(createElement(WebshopOrdersListPage));
+      const press = async () => {
+        fireEvent.click(
+          await screen.findByRole("button", { name: "MPL napi zárás" }),
+        );
+        fireEvent.click(
+          within(await screen.findByRole("dialog")).getByRole("button", {
+            name: "Lezárás",
+          }),
+        );
+      };
+      await press();
+      await screen.findByText(/a mentése nem sikerült/);
+      await press();
+      await screen.findByText(
+        second instanceof Error
+          ? "A Posta nem zárta le a napot."
+          : "Feladójegyzék 2 (PDF)",
+      );
+      expect(
+        screen.getByRole("link", { name: "Feladójegyzék 1 (PDF): mentsd el" }),
+      ).toBeTruthy();
+      expect(screen.getByText(/a mentése nem sikerült/)).toBeTruthy();
+      expect(screen.queryByText(/Később a Korábbi MPL-zárások/)).toBeNull();
+      open.mockRestore();
+    },
+  );
+
+  it("the earlier closes are read only when asked for", async () => {
+    listed();
+    api.mplDayCloses.mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: 10,
+    });
+    render(createElement(WebshopOrdersListPage));
+    const button = await screen.findByRole("button", {
+      name: "Korábbi MPL-zárások",
+    });
+    expect(api.mplDayCloses).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(
+      await screen.findByText("Még nem volt elmentett MPL-zárás."),
+    ).toBeTruthy();
+  });
+
+  it("a refusal shows its reason", async () => {
+    listed();
+    api.closeMplDay.mockRejectedValue(
+      new Error("Az MPL napi zárása csak a Posta-kapcsolattal működik."),
+    );
+    render(createElement(WebshopOrdersListPage));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "MPL napi zárás" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Lezárás",
+      }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /csak a Posta-kapcsolattal/,
+    );
+  });
+
+  // the nearest miss: a viewer sees the list (orders.view) but may not close the day (no orders.manage)
+  it("without orders.manage there is no button", async () => {
+    auth.session = session("VIEWER");
+    listed();
+    render(createElement(WebshopOrdersListPage));
+    // the page is loaded (its row is there), and still no button
+    await screen.findAllByText("Nagy Emese");
+    expect(screen.queryByRole("button", { name: "MPL napi zárás" })).toBeNull();
+  });
+});
+
+// kártya cc4a8ccb. MI PIROSÍT: a lemondott sor a tárolt státusza jelét kapja, vagy „ismeretlen idejű” státuszváltást ír
+describe("an order canceled in the shop", () => {
+  it("shows Lemondva with the unsuccessful tile and no status age", async () => {
+    api.list.mockResolvedValue(
+      response([
+        order({
+          cancelled: true,
+          status: {
+            code: "confirmed",
+            label: "Lemondva",
+            changedAt: null,
+            stale: false,
+          },
+        }),
+      ]),
+    );
+    render(createElement(WebshopOrdersListPage));
+    const line = await row(/#38 megnyitása$/);
+    expect(line.textContent).toContain("Lemondva");
+    expect(line.textContent).toContain("✕");
+    expect(line.textContent).not.toContain("Státuszváltás ideje ismeretlen");
+  });
+
+  it("without a business status it still reads Lemondva", async () => {
+    api.list.mockResolvedValue(
+      response([
+        order({
+          cancelled: true,
+          status: {
+            code: null,
+            label: "Lemondva",
+            changedAt: null,
+            stale: false,
+          },
+        }),
+      ]),
+    );
+    render(createElement(WebshopOrdersListPage));
+    const line = await row(/#38 megnyitása$/);
+    expect(line.textContent).toContain("Lemondva");
+    expect(line.textContent).not.toContain("Nincs státusz");
+  });
+
+  it("the status filter offers Lemondva, which opens the all view with it", async () => {
+    api.list.mockResolvedValue(response([order()]));
+    render(createElement(WebshopOrdersListPage));
+    await row(/#38 megnyitása$/);
+    const select = screen.getByRole("combobox", { name: "Státusz" });
+    fireEvent.change(select, { target: { value: "cancelled" } });
+    const url = String(nav.replace.mock.calls.at(-1)?.[0]);
+    expect(url).toContain("status=cancelled");
+    expect(url).toContain("view=all");
   });
 });

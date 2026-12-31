@@ -4,7 +4,11 @@ import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { TICKET_MAIL_ENV } from "./gmail-mail.sender.js";
 import { InlineImageMailSender } from "./inline-image.mail-sender.js";
 import type { MailSender, MailSent, OutgoingMail } from "./mail.port.js";
-import { mailRedirect } from "./ticket-mail.rules.js";
+import {
+  TEST_MAIL_COLLECTOR,
+  type TestMailCollector,
+} from "./test-mail-capture.repository.js";
+import { mailDestination } from "./ticket-mail.rules.js";
 
 /**
  * MINDEN KIMENO LEVELET EGY PROBACIMRE TERIT, HA A KAPCSOLO ALL.
@@ -59,10 +63,17 @@ export class RedirectingMailSender implements MailSender {
     @Optional()
     @Inject(TICKET_MAIL_ENV)
     private readonly environment: NodeJS.ProcessEnv = process.env,
+    /*
+      THE TEST MAIL COLLECTOR (task teszt-levelgyujto-os). Optional for the DI only: without it a collecting environment THROWS, it
+      never falls back to sending (see below).
+    */
+    @Optional()
+    @Inject(TEST_MAIL_COLLECTOR)
+    private readonly collector: TestMailCollector | null = null,
   ) {}
 
   async send(mail: OutgoingMail): Promise<MailSent | void> {
-    const redirect = mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO);
+    const redirect = mailDestination(this.environment);
 
     /*
       A MASODIK RETEG, ES SOHA NEM SZABAD ELSULNIE.
@@ -85,25 +96,56 @@ export class RedirectingMailSender implements MailSender {
     if (redirect.kind === "off") return this.inner.send(mail);
 
     /*
+      A TEST MAIL GOES TO NOBODY (acrobot 76657). With the sink `collect` (the default) the mail is kept in the collector, the inner
+      sender is never called, and the caller gets an id like after a send, so its outbox and audit go on unchanged (the audit line
+      says it was collected, `redirectAuditSuffix`). Without a collector it throws: "keep it" must never turn into "send it".
+    */
+    if (redirect.sink === "collect") {
+      if (!this.collector)
+        throw new Error(
+          "TICKET_MAIL_SINK=collect, de nincs teszt-gyujto: a level nem megy ki.",
+        );
+      const { id } = await this.collector.capture(mail);
+      this.logger.warn(
+        `A level a TESZT-GYUJTOBE kerult (${id}), senkinek nem ment ki.`,
+      );
+      return { id };
+    }
+
+    /*
       A MASOLAT ES A REJTETT MASOLAT IS A VALODI CIMZETTEK KOZE TARTOZIK. A
       `...mail` szetteritese oket IS tovabbvinne, es akkor a probalevel mellett
       a valodi `cc` es `bcc` cimre is kimenne egy peldany. Ezert mindketto
       KIFEJEZETTEN urul, es a cimuk jelolve kerul a targyba es a torzsbe.
     */
-    const eredeti = [
-      ...mail.to,
-      ...(mail.cc ?? []).map((cim) => `cc: ${cim}`),
-      ...(mail.bcc ?? []).map((cim) => `bcc: ${cim}`),
-    ];
     this.logger.warn(
-      `A level ATIRANYITVA megy ki: ${eredeti.length} valodi cimzett helyett egy probacimre.`,
+      `A level ATIRANYITVA megy ki: ${originalRecipients(mail).length} valodi cimzett helyett egy probacimre.`,
     );
-    return this.inner.send({
-      ...mail,
-      to: [redirect.to],
-      cc: [],
-      bcc: [],
-      /*
+    return this.inner.send(redirectedMail(mail, redirect.to));
+  }
+}
+
+/** The real recipients of a mail, cc and bcc named as such: what a redirected mail says it was meant for. */
+export function originalRecipients(mail: OutgoingMail): string[] {
+  return [
+    ...mail.to,
+    ...(mail.cc ?? []).map((cim) => `cc: ${cim}`),
+    ...(mail.bcc ?? []).map((cim) => `bcc: ${cim}`),
+  ];
+}
+
+/**
+ * THE MAIL AS IT GOES TO THE REDIRECT ADDRESS: the one address instead of every real recipient, the real ones named in the subject and
+ * at the top of both bodies. A function, so the collector's forward (`TestMailService.forward`) sends exactly what the redirect would.
+ */
+export function redirectedMail(mail: OutgoingMail, to: string): OutgoingMail {
+  const eredeti = originalRecipients(mail);
+  return {
+    ...mail,
+    to: [to],
+    cc: [],
+    bcc: [],
+    /*
         A VALODI CIMZETT A TARGY ELEJEN, NEM CSAK A TORZSBEN.
 
         Balazs kerese (2026-09-25 21:03 UTC, emlek 1842): a teszt szerveren "a
@@ -112,20 +154,19 @@ export class RedirectingMailSender implements MailSender {
         konnyen atsiklik rajta), de aki csak a levellistat pergeti at, a
         targybol lassa, kinek ment volna.
       */
-      subject: `[eredeti: ${eredeti.join(", ")}] ${mail.subject}`,
-      text: `${redirectHeader(eredeti)}\n\n${mail.text}`,
-      /*
+    subject: `[eredeti: ${eredeti.join(", ")}] ${mail.subject}`,
+    text: `${redirectHeader(eredeti)}\n\n${mail.text}`,
+    /*
         A HTML TORZS ELE IS KERUL, NEM CSAK A SZOVEGES ELE. A levelezo a HTML
         alternativat mutatja; ha a blokk csak a `text`-ben allna, a probalevel
         olvasoja pont azt nem latna, kinek ment volna.
       */
-      ...(mail.html === undefined
-        ? {}
-        : {
-            html: `<p>${escapeHtml(redirectHeader(eredeti)).replace(/\n/g, "<br>")}</p><hr>${mail.html}`,
-          }),
-    });
-  }
+    ...(mail.html === undefined
+      ? {}
+      : {
+          html: `<p>${escapeHtml(redirectHeader(eredeti)).replace(/\n/g, "<br>")}</p><hr>${mail.html}`,
+        }),
+  };
 }
 
 /**

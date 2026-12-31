@@ -3,6 +3,7 @@ import {
   type VariantMeasureInput,
   type WrittenMeasures,
 } from "./medusa-variant-measures.js";
+import { buildProductDescription } from "@acropora/rich-text";
 import { Injectable } from "@nestjs/common";
 
 import {
@@ -12,6 +13,10 @@ import {
   type MedusaProductRow,
   type MedusaSalesChannelRow,
 } from "./medusa-admin.client.js";
+import {
+  DEFAULT_OPTION_TITLE,
+  DEFAULT_OPTION_VALUE,
+} from "./medusa-default-variant.js";
 import { vonalkodAlakjai } from "./medusa-barcode.policy.js";
 import {
   OMNIBUS_METADATA_KEY,
@@ -47,10 +52,12 @@ import {
   MEDUSA_SIMILAR_IDS_KEY,
   relationIdsMetadataValue,
 } from "./medusa-relations.policy.js";
+import { MEDUSA_PACKAGE_COMPONENTS_KEY } from "./medusa-package-components.policy.js";
 import {
   DISCONTINUED_KEY,
   mergeProductMetadata,
   PRIMARY_CATEGORY_KEY,
+  LIVESTOCK_ARRIVED_KEY,
   LIVESTOCK_ARRIVAL_KEY,
   HUSBANDRY_KEY,
   UNIQUE_PIECE_KEY,
@@ -59,7 +66,6 @@ import {
   imageTextsMetadataPatch,
   type ProjectedImageText,
 } from "./medusa-image-texts.js";
-import { buildProductDescription } from "./product-description.js";
 import type { ShippingOnCreate } from "./medusa-shipping-on-create.js";
 import {
   projectVariantOptions,
@@ -164,6 +170,11 @@ export interface ProjectableProduct {
    */
   livestockArrival?: string | null;
   /**
+   * A LEGUTOBBI BEERKEZES (e4352fe7): a kulcs erteke, mar kesz szovegkent (`livestockArrivedMetadata`), vagy `null`/hianyzik, ha
+   * nem elo allat vagy nincs valodi bevetelezese. A hiany veszi le a kulcsot az osszefesuleskor.
+   */
+  livestockArrived?: string | null;
+  /**
    * A TARTASI BLOKK (V2.2 S3): a kulcs erteke, mar kesz szovegkent (`husbandryMetadata`), vagy `null`/hianyzik, ha nincs mit
    * mondani (nem elo allat, nem ellenorzott, kikapcsolt kapcsolo). A hiany veszi le a kulcsot az osszefesuleskor.
    */
@@ -194,6 +205,13 @@ export interface ProjectableProduct {
    * ketto a metaadatban megkulonboztethetetlen lenne.
    */
   medusaAccessoryIds: string[];
+  /**
+   * A PACKAGE PRODUCT'S COMPONENTS AS `medusaProductId:qty` PAIRS, comma-joined (`medusa-package-components.policy.ts`), or
+   * absent/empty when the product is no package or none of its components is in the shop. OPTIONAL on purpose, unlike the two
+   * lists above: most callers (and every older fixture) build a product that is no package. An empty value leaves the key out,
+   * and the merge takes a key that is no longer written off the shop's side (`unas_` prefix).
+   */
+  medusaPackageComponents?: string;
   /**
    * A MARKA MEDUSA-OLDALI GYUJTEMENY-AZONOSITOJA, vagy `null`.
    *
@@ -425,6 +443,8 @@ export type ProjectionOutcome =
       medusaProductId: string;
       publication: ProjectionPublicationReport;
       cim: MedusaHandleParositas | null;
+      /** the default variant's name was brought in step with the product's (or could not be) */
+      variantTitle?: DefaultVariantTitleReport;
       /**
        * A METAADAT SORSA EBBEN A FUTASBAN -- mert a hallgatas itt draga.
        *
@@ -603,17 +623,6 @@ function describeMissingSku(product: ProjectableProduct): string {
     `bemenet, nem termék-állapot: a hívót kell megnézni.`
   );
 }
-
-/**
- * Az egyetlen opció, amit a Medusa megkövetel.
- *
- * A séma szerint csak a cím kötelező, a MUNKAFOLYAMAT viszont megtagadja az
- * opció nélküli terméket. Egy egyváltozatos terméknek is kell legalább egy
- * opció, tehát adunk neki egyet. Ez nem üzleti fogalom, hanem a cél oldali
- * modell kötelező eleme, és a neve is ezt mondja.
- */
-const DEFAULT_OPTION_TITLE = "Kivitel";
-const DEFAULT_OPTION_VALUE = "Alap";
 
 @Injectable()
 export class MedusaProductProjectionService {
@@ -855,6 +864,10 @@ export class MedusaProductProjectionService {
         : {}),
       // csak akkor kerul be, ha van mit mondani; a hianya veszi le a kulcsot az osszefesuleskor (V2.2 S3)
       ...(product.husbandry ? { [HUSBANDRY_KEY]: product.husbandry } : {}),
+      // csak akkor kerul be, ha van; a hianya veszi le a kulcsot az osszefesuleskor (e4352fe7)
+      ...(product.livestockArrived
+        ? { [LIVESTOCK_ARRIVED_KEY]: product.livestockArrived }
+        : {}),
       ...(isDiscontinued(publication.reason, product.unasProductUrl)
         ? { [DISCONTINUED_KEY]: "true" }
         : {}),
@@ -884,6 +897,10 @@ export class MedusaProductProjectionService {
               product.medusaAccessoryIds,
             ),
           }
+        : {}),
+      // the package contents; the key is left out when there is nothing to say (the merge then takes it off the shop's side)
+      ...(product.medusaPackageComponents
+        ? { [MEDUSA_PACKAGE_COMPONENTS_KEY]: product.medusaPackageComponents }
         : {}),
     };
     /**
@@ -1059,6 +1076,9 @@ export class MedusaProductProjectionService {
             : "skipped",
         metadataRemovedKeys: metadataReadable ? merged.removedKeys : [],
         ...(metadataError ? { metadataError } : {}),
+        ...(valtozatok.kind === "default"
+          ? await this.syncDefaultVariantTitle(medusaProductId, product.name)
+          : {}),
         ...(product.variantBarcodes.length
           ? {
               barcodes: await this.syncVariantBarcodes(
@@ -1482,6 +1502,32 @@ export class MedusaProductProjectionService {
     return report;
   }
 
+  /**
+   * THE DEFAULT VARIANT'S NAME FOLLOWS THE PRODUCT'S. It is set from the product's name when the product is created,
+   * and a later rename changed only the product: the shop, its mails and our invoice line kept printing the old one
+   * under the new title (measured on the test shop 2026-12-29: 140 of 1497, two of them naming another article).
+   * Writes only when the name differs, and only when the product has exactly one variant.
+   */
+  private async syncDefaultVariantTitle(
+    medusaProductId: string,
+    name: string,
+  ): Promise<{ variantTitle?: DefaultVariantTitleReport }> {
+    try {
+      const rows = await this.medusa.listVariantTitles(medusaProductId);
+      const [row, ...more] = rows;
+      if (!row || more.length || row.title === name) return {};
+      await this.medusa.updateVariantTitle(medusaProductId, row.id, name);
+      return { variantTitle: { written: true } };
+    } catch (error) {
+      return {
+        variantTitle: {
+          written: false,
+          error: describeMedusaFailure(error),
+        },
+      };
+    }
+  }
+
   private async syncVariantBarcodes(
     medusaProductId: string,
     wanted: ProjectableProduct["variantBarcodes"],
@@ -1592,6 +1638,10 @@ export interface VariantOmnibusSyncReport {
   /** A cikkszámok, amiknek az ablakában ismeretlen árú rés van: értéket nem kaptak (a kulcsuk üres). */
   gaps: string[];
 }
+
+/** What happened to a default variant's name; absent when it already matched. */
+export type DefaultVariantTitleReport =
+  { written: true } | { written: false; error: string };
 
 /** A frissítés-ág vonalkód-írásának jelentése (SEO P0 PR 4). */
 export interface VariantBarcodeSyncReport {

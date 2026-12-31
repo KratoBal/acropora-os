@@ -115,6 +115,23 @@ export type AquariumMeasurementRecorded = DomainEventEnvelope<
   { measurementId: string; parameterCode: string; value: string; unit: string }
 >;
 
+/**
+ * A measurement that came from an UNATTENDED source (the AquaWiz hourly import, card af1c6852), not from a colleague. A different event
+ * type on purpose: `aquarium-measurement.recorded` feeds the dashboard's recent-activity list ("vízmérést rögzített"), and an hourly import
+ * under that name would push the tickets, the closed worksheets and the hand-made measurements out of it (barracuda, #3434 review).
+ */
+export type AquariumMeasurementImported = DomainEventEnvelope<
+  "aquarium-measurement.imported",
+  "Aquarium",
+  {
+    measurementId: string;
+    parameterCode: string;
+    value: string;
+    unit: string;
+    source: string;
+  }
+>;
+
 export type IcpReportImported = DomainEventEnvelope<
   "icp-report.imported",
   "IcpReport",
@@ -146,5 +163,6 @@ export type AcroporaDomainEvent =
   | CustomerCreated
   | ServiceJobCompleted
   | AquariumMeasurementRecorded
+  | AquariumMeasurementImported
   | IcpReportImported
   | QuoteAccepted;

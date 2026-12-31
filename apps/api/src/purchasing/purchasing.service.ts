@@ -234,6 +234,13 @@ export class PurchasingService {
       throw new BadRequestException(
         "Legalább egy tétel szükséges a számlához.",
       );
+    if (
+      input.draft === true &&
+      input.lines.some((line) => (line.projectAllocations?.length ?? 0) > 0)
+    )
+      throw new BadRequestException(
+        "Piszkozaton nem rögzíthető projektfoglalás: a foglalás a készlet bevételezésekor jön létre.",
+      );
 
     // BELSOS UT, ES EZT KI KELL MONDANI. A beszerzesi szamla rogzitese
     // PURCHASING_MANAGE jog alatt all, amit partner-oldali felhasznalo nem kap
@@ -592,6 +599,7 @@ export class PurchasingService {
           note: input.note?.trim() || null,
           navIncomingInvoiceId: input.navIncomingInvoiceId,
           expectedArrivalId: input.expectedArrivalId,
+          draft: input.draft === true,
           actorUserId,
           lines: preparedLines,
         }),

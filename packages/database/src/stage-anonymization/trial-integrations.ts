@@ -113,6 +113,7 @@ export const TRIAL_RULES: readonly TrialRule[] = [
       "FOXPOST_MARK_PAID",
       "SIMPLEPAY_MARK_PAID",
       "BANK_TRANSFER_MARK_PAID",
+      "STRIPE_MARK_PAID",
     ],
     absentPrefixesBeyondCode: ["STRIPE_", "SIMPLEPAY_"],
   },

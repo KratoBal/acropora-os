@@ -364,6 +364,7 @@ export class SupplierRulesService {
         invoiceNumber: str(r.invoiceNumber),
         gross: str(r.gross),
         currency: str(r.currency),
+        automatic: row.automatic,
       };
     });
   }

@@ -69,12 +69,15 @@ export function useBillingStorno(
 
 export function BillingStornoDialog({
   number,
+  fromPosSale = false,
   open,
   busy,
   onConfirm,
   onCancel,
 }: {
   number: string;
+  /** The invoice of a till sale: the sale took the goods off the stock, so the storno puts nothing back (card 159ffef1). */
+  fromPosSale?: boolean;
   open: boolean;
   busy: boolean;
   onConfirm: () => void;
@@ -84,7 +87,11 @@ export function BillingStornoDialog({
     <ConfirmDialog
       open={open}
       title={`Biztos, hogy sztornózod a(z) ${number} számlát?`}
-      consequence="A Számlázz.hu sztornó bizonylatot állít ki rá, saját számmal; amit a számla a készletből levett, az visszakerül."
+      consequence={
+        fromPosSale
+          ? "A Számlázz.hu sztornó bizonylatot állít ki rá, saját számmal. A készlet nem változik: az árut a pénztári eladás vette le, nem ez a számla."
+          : "A Számlázz.hu sztornó bizonylatot állít ki rá, saját számmal; amit a számla a készletből levett, az visszakerül."
+      }
       recovery="A sztornó nem vonható vissza: ha mégis kell a számla, újat kell kiállítani."
       confirmLabel="Sztornózom"
       busy={busy}

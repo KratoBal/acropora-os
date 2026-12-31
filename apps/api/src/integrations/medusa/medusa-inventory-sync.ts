@@ -1,5 +1,6 @@
 import type { Prisma } from "@acropora/database";
 
+import { parseUnasPackageComponents } from "../../common/unas-package-product.util.js";
 import { MEDUSA_PRODUCT_REFERENCE } from "./medusa-product-link.repository.js";
 
 /**
@@ -77,10 +78,30 @@ export interface InventorySyncDatabase {
   stockItem: {
     findMany(
       args: unknown,
-    ): Promise<{ updatedAt: Date; variant: { productId: string } }[]>;
+    ): Promise<
+      { updatedAt: Date; variant: { productId: string; sku?: string } }[]
+    >;
   };
   productVariant: {
-    findMany(args: unknown): Promise<{ productId: string; updatedAt: Date }[]>;
+    findMany(args: unknown): Promise<
+      {
+        productId: string;
+        updatedAt: Date;
+        sku?: string;
+        product?: { updatedAt: Date };
+      }[]
+    >;
+  };
+  product: {
+    findMany(args: unknown): Promise<
+      {
+        id: string;
+        unasSnapshot: {
+          packageComponents: Prisma.JsonValue;
+          updatedAt: Date;
+        } | null;
+      }[]
+    >;
   };
   productCategory: {
     findMany(args: unknown): Promise<{ productId: string; createdAt: Date }[]>;
@@ -97,6 +118,75 @@ function failedAtOf(metadata: unknown): Date | null {
 
 function later(a: Date | undefined, b: Date): Date {
   return a && a.getTime() >= b.getTime() ? a : b;
+}
+
+/**
+ * A CSOMAG SZÁMA AZ ÖSSZETEVŐKBŐL JÖN (`medusa-package-stock.ts`), tehát az összetevő mozgása a csomag forrás-változása:
+ * a készletsora, a változata (inaktiválás) és a terméke (készletkezelés), plusz a csomag összetétele maga.
+ */
+async function packageSourceChanges(
+  db: InventorySyncDatabase,
+  warehouseId: string,
+  ids: string[],
+): Promise<Map<string, Date>> {
+  const packages = await db.product.findMany({
+    where: { id: { in: ids }, unasSnapshot: { isPackageProduct: true } },
+    select: {
+      id: true,
+      unasSnapshot: {
+        select: { packageComponents: true, updatedAt: true },
+      },
+    },
+  });
+  const changed = new Map<string, Date>();
+  const packagesBySku = new Map<string, string[]>();
+  for (const row of packages) {
+    if (!row.unasSnapshot) continue;
+    changed.set(row.id, row.unasSnapshot.updatedAt);
+    for (const component of parseUnasPackageComponents(
+      row.unasSnapshot.packageComponents,
+    ))
+      packagesBySku.set(component.sku, [
+        ...(packagesBySku.get(component.sku) ?? []),
+        row.id,
+      ]);
+  }
+  if (!packagesBySku.size) return changed;
+
+  const skus = [...packagesBySku.keys()];
+  const [stock, variants] = await Promise.all([
+    db.stockItem.findMany({
+      where: {
+        warehouseId,
+        locationId: null,
+        lotId: null,
+        variant: { sku: { in: skus } },
+      },
+      select: {
+        updatedAt: true,
+        variant: { select: { productId: true, sku: true } },
+      },
+    }),
+    db.productVariant.findMany({
+      where: { sku: { in: skus } },
+      select: {
+        productId: true,
+        sku: true,
+        updatedAt: true,
+        product: { select: { updatedAt: true } },
+      },
+    }),
+  ]);
+  const touch = (sku: string | undefined, at: Date) => {
+    for (const id of packagesBySku.get(sku ?? "") ?? [])
+      changed.set(id, later(changed.get(id), at));
+  };
+  for (const row of stock) touch(row.variant.sku, row.updatedAt);
+  for (const row of variants) {
+    touch(row.sku, row.updatedAt);
+    if (row.product) touch(row.sku, row.product.updatedAt);
+  }
+  return changed;
 }
 
 /**
@@ -168,6 +258,12 @@ export async function inventoryDueProducts(
       row.productId,
       later(changed.get(row.productId), row.createdAt),
     );
+  for (const [productId, at] of await packageSourceChanges(
+    db,
+    warehouseId,
+    ids,
+  ))
+    changed.set(productId, later(changed.get(productId), at));
   const refs = new Map(inventoryRefs.map((row) => [row.entityId, row]));
 
   const due: { productId: string; medusaProductId: string }[] = [];

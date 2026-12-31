@@ -8,9 +8,12 @@ import {
   priceTargets,
   recordShownPrice,
   resolvePricingTargets,
+  pricingCommandExit,
   runPricingCli,
   type PricingCliDatabase,
 } from "./medusa-pricing.cli.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { PricingProjectionReport } from "./medusa-pricing-projection.service.js";
 
 /**
@@ -616,5 +619,85 @@ describe("Ár-parancs: a kudarc termékenként jelződik", () => {
       ["prod-elozmeny", "prod-elozmeny-sku: price-history-not-written"],
     ]);
     assert.equal(stdout.filter((sor) => sor.startsWith("prod-")).length, 1);
+  });
+});
+
+/*
+  A PARANCS KILÉPÉSE AZ ÜTEMEZŐ MÉRCÉJÉVEL (a T7a főpróbája, 2026-12-22: 1611 termék végigment, és a Coolify FAILED-et mutatott a
+  `triton_Ca100` tört ára miatt). MI PIROSÍT: egy emberi adat-állapot 1-gyel léptet ki; vagy egy futási hiba (vagy ismeretlen fajta, vagy
+  ok nélküli bukás) 0-val; vagy a 0-s kilépés nem mondja ki, hány ár állt meg; vagy a két belépési pont nem ezt a döntést használja.
+*/
+describe("Ár-parancs: a kilépés emberi adat-állapotnál 0, futási hibánál a nyers kód", () => {
+  const capture = () => {
+    const lines: string[] = [];
+    return { lines, out: { stdout: (v: string) => lines.push(v) } };
+  };
+  // the repo's way (medusa-barcode.policy.spec.ts): up to apps/api from both src/ and test-dist/, then into src
+  const source = (name: string) =>
+    readFileSync(
+      join(
+        new URL("../../../", import.meta.url).pathname,
+        "src",
+        "integrations",
+        "medusa",
+        `${name}.ts`,
+      ),
+      "utf8",
+    );
+
+  it("a nyers 0 marad 0, kiírás nélkül", () => {
+    const { lines, out } = capture();
+    assert.equal(pricingCommandExit(0, [], out), 0);
+    assert.deepEqual(lines, []);
+  });
+
+  it("csak emberi adat-állapot: 0, és kimondja, hány ár állt meg és miért", () => {
+    const { lines, out } = capture();
+    const reasons = [
+      "triton_Ca100: price-not-whole-forint",
+      "4260507580214: MEGÁLLT (own-price-missing) a termék gazdája",
+    ];
+    assert.equal(pricingCommandExit(1, reasons, out), 0);
+    assert.match(
+      lines.join(""),
+      /^2 ár emberi adat-állapot miatt állt meg \(price-not-whole-forint, own-price-missing\): ez nem futási hiba, a kilépési kód 0\./,
+    );
+  });
+
+  it("egy futási hiba, egy ismeretlen fajta vagy egy ok nélküli bukás: a nyers kód marad", () => {
+    const { out } = capture();
+    assert.equal(
+      pricingCommandExit(
+        1,
+        [
+          "triton_Ca100: price-not-whole-forint",
+          "x: MEGÁLLT (medusa-write-failed) 500",
+        ],
+        out,
+      ),
+      1,
+    );
+    assert.equal(pricingCommandExit(1, ["valami ismeretlen"], out), 1);
+    assert.equal(pricingCommandExit(1, [], out), 1);
+    // a bolt-szintű beállítás embernek szól, de a kör ott is bukik (PRICE_STOP_PERSON_BUT_ROUND_FAILS): itt is
+    assert.equal(
+      pricingCommandExit(1, ["y: MEGÁLLT (tax-inclusive-not-set) z"], out),
+      1,
+    );
+  });
+
+  it("a két belépési pont ezt a döntést használja, az ütemező a nyers runPricingCli-t", () => {
+    assert.match(
+      source("medusa-pricing.cli"),
+      /const code = await runPricingCommand\(process\.argv\.slice\(2\)\);/,
+    );
+    assert.match(
+      source("medusa-project-command"),
+      /pricing: \(a, o\) => runPricingCommand\(a, o\),/,
+    );
+    assert.match(
+      source("medusa-projection.scheduler"),
+      /runPricingCli\(ids, out\)/,
+    );
   });
 });

@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 
 import { isSaleActive } from "../integrations/medusa/medusa-price-source.js";
+import { isAcroporaMasteredVariant } from "../products/catalog-authority.js";
 import { isOwnSaleActive } from "../products/own-sale.js";
 import { Prisma, prisma, type PosLoyaltyUnasAccrual } from "@acropora/database";
 
@@ -81,6 +82,7 @@ export class PosLoyaltyUnasRepository {
         sellingSaleGrossPrice: true,
         sellingSaleStartsAt: true,
         sellingSaleEndsAt: true,
+        product: { select: { catalogAuthority: true } },
       },
     });
     const mirrors = await prisma.unasProductSnapshot.findMany({
@@ -100,7 +102,10 @@ export class PosLoyaltyUnasRepository {
     return new Set(
       variants
         .filter((variant) => {
-          const mirror = mirrorByProduct.get(variant.productId);
+          // az átvett termék tükre befagyott: az abban álló (akár vég nélküli) UNAS-akció már nem akció
+          const mirror = isAcroporaMasteredVariant(variant)
+            ? undefined
+            : mirrorByProduct.get(variant.productId);
           return (
             isOwnSaleActive(variant, now) ||
             (mirror ? isSaleActive(mirror, now) : false)

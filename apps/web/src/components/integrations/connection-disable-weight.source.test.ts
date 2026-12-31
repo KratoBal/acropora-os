@@ -14,6 +14,7 @@ const PAGES = [
   "integrations/medusa-connection-settings-page.tsx",
   "integrations/szamlazz-connection-settings-page.tsx",
   "imports/unas-connection-settings-page.tsx",
+  "integrations/aquawiz-connection-settings-page.tsx",
 ] as const;
 
 describe("the disable action on the connection pages", () => {

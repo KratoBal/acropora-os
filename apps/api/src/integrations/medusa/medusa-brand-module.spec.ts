@@ -24,6 +24,14 @@ const marka = (over: Partial<OsBrandForShop> = {}): OsBrandForShop => ({
   metaDescription: "  ",
   logoUrl: null,
   websiteUrl: null,
+  accentColor: null,
+  heroImageUrl: null,
+  heroImageMobileUrl: null,
+  tagline: null,
+  facts: null,
+  gallery: null,
+  categoryImages: null,
+  showTileSection: true,
   isActive: true,
   archivedAt: null,
   ...over,
@@ -75,7 +83,169 @@ describe("brandRecord", () => {
       meta_description: null,
       logo_url: null,
       website_url: null,
+      accent_color: null,
+      hero_image_url: null,
+      hero_image_mobile_url: null,
+      tagline: null,
+      facts: [],
+      gallery: [],
+      category_images: {},
+      show_tile_section: true,
     });
+  });
+
+  it("a sablon mezoi kimennek: a szin, a ket hero, a mondat, a tenyek, a galeria, a kategoria-kepek, a kapcsolo", () => {
+    const rekord = brandRecord(
+      marka({
+        accentColor: "#6b2f8f",
+        heroImageUrl: " https://x.y/static/h.jpg ",
+        heroImageMobileUrl: "https://x.y/static/m.jpg",
+        tagline: "Egy mondat.",
+        facts: [{ value: "1995", label: "alapítva" }],
+        gallery: [{ url: "https://x.y/static/g.jpg", alt: "Üzem" }],
+        categoryImages: { so: "https://x.y/static/so.jpg" },
+        showTileSection: false,
+      }),
+    );
+    assert.equal(rekord.accent_color, "#6b2f8f");
+    assert.equal(rekord.hero_image_url, "https://x.y/static/h.jpg");
+    assert.equal(rekord.hero_image_mobile_url, "https://x.y/static/m.jpg");
+    assert.equal(rekord.tagline, "Egy mondat.");
+    assert.deepEqual(rekord.facts, [{ value: "1995", label: "alapítva" }]);
+    assert.deepEqual(rekord.gallery, [
+      { url: "https://x.y/static/g.jpg", alt: "Üzem" },
+    ]);
+    assert.deepEqual(rekord.category_images, {
+      so: "https://x.y/static/so.jpg",
+    });
+    assert.equal(rekord.show_tile_section, false);
+  });
+
+  it("a JSON oszlopokat vedekezve olvassa: a rossz alak es a hianyos sor kimarad, a negyedik teny utan a tobbi is, a harmadik kep utan a tobbi is", () => {
+    const rekord = brandRecord(
+      marka({
+        facts: [
+          { value: "1", label: "a" },
+          { value: "2" },
+          "szoveg",
+          { value: "  ", label: "b" },
+          { value: "3", label: "c" },
+          { value: "4", label: "d" },
+          { value: "5", label: "e" },
+          { value: "6", label: "f" },
+        ],
+        gallery: [
+          { url: "https://x.y/1", alt: "a" },
+          { url: "https://x.y/2", alt: "" },
+          { url: "https://x.y/3", alt: "c" },
+          { url: "https://x.y/4", alt: "d" },
+          { url: "https://x.y/5", alt: "e" },
+        ],
+        categoryImages: { a: "https://x.y/a", b: 5, " ": "https://x.y/z" },
+      }),
+    );
+    assert.deepEqual(
+      rekord.facts.map((f) => f.value),
+      ["1", "3", "4", "5"],
+    );
+    assert.deepEqual(
+      rekord.gallery.map((g) => g.url),
+      ["https://x.y/1", "https://x.y/3", "https://x.y/4"],
+    );
+    assert.deepEqual(rekord.category_images, { a: "https://x.y/a" });
+    assert.deepEqual(
+      brandRecord(
+        marka({ facts: "nem tomb", gallery: 7, categoryImages: ["x"] }),
+      ).facts,
+      [],
+    );
+  });
+
+  it("a sablon nelkuli marka NEM kulonbseg egy olyan bolti rekorddal szemben, amelyik ures listat es kapcsolot visszaad vagy a kulcsokat sem ismeri; a sablonos marka viszont az", () => {
+    const sablonNelkul = brandRecord(marka());
+    const regiBolt = {
+      name: "Aquaforest",
+      handle: "aquaforest",
+      description: "Leírás.",
+      intro: "Bevezető.",
+      seo_title: null,
+      meta_description: null,
+      logo_url: null,
+      website_url: null,
+    } as Partial<MedusaBrandRecord>;
+    assert.equal(brandRecordDiffers(regiBolt, sablonNelkul), false);
+    assert.equal(
+      brandRecordDiffers({ ...sablonNelkul, facts: [] }, sablonNelkul),
+      false,
+    );
+    const sablonos = brandRecord(
+      marka({ tagline: "Mondat.", facts: [{ value: "1", label: "a" }] }),
+    );
+    assert.equal(brandRecordDiffers(regiBolt, sablonos), true);
+    assert.equal(
+      brandRecordDiffers({ ...sablonos, tagline: "Más." }, sablonos),
+      true,
+    );
+    assert.equal(
+      brandRecordDiffers(
+        { ...sablonos, facts: [{ value: "2", label: "a" }] },
+        sablonos,
+      ),
+      true,
+    );
+    assert.equal(
+      brandRecordDiffers(
+        { ...sablonNelkul, show_tile_section: false },
+        sablonNelkul,
+      ),
+      true,
+    );
+    // the key order inside a fact or a gallery row is not a difference (the shop's JSON storage may return {label, value} and {alt, url})
+    const forditott = brandRecord(
+      marka({
+        facts: [{ value: "1", label: "a" }],
+        gallery: [{ url: "https://x.y/g", alt: "Üzem" }],
+      }),
+    );
+    assert.equal(
+      brandRecordDiffers(
+        {
+          ...forditott,
+          facts: [{ label: "a", value: "1" }],
+          gallery: [{ alt: "Üzem", url: "https://x.y/g" }],
+        } as Partial<MedusaBrandRecord>,
+        forditott,
+      ),
+      false,
+    );
+    assert.equal(
+      brandRecordDiffers(
+        {
+          ...forditott,
+          facts: [{ label: "b", value: "1" }],
+        } as Partial<MedusaBrandRecord>,
+        forditott,
+      ),
+      true,
+    );
+    // the order of the category map keys is not a difference
+    const ket = brandRecord(
+      marka({ categoryImages: { a: "https://x.y/a", b: "https://x.y/b" } }),
+    );
+    assert.equal(
+      brandRecordDiffers(
+        { ...ket, category_images: { b: "https://x.y/b", a: "https://x.y/a" } },
+        ket,
+      ),
+      false,
+    );
+    assert.equal(
+      brandRecordDiffers(
+        { ...ket, category_images: { a: "https://x.y/a" } },
+        ket,
+      ),
+      true,
+    );
   });
 
   it("a kikapcsolt vagy archivalt marka nem kap boltoldalt", () => {

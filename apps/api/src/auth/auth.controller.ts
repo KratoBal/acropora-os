@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Inject,
+  Logger,
   Optional,
   Post,
   Put,
@@ -35,6 +36,10 @@ import { CurrentUser } from "./decorators/current-user.decorator.js";
 import { Public } from "./decorators/public.decorator.js";
 import { callerAddress } from "../common/ip-rate-limit.js";
 import {
+  callerAddressKind,
+  ownServerAddresses,
+} from "./caller-address-kind.js";
+import {
   accountKey,
   LoginThrottle,
   loginTooManyRequests,
@@ -46,6 +51,9 @@ type HeaderResponse = { setHeader?: (name: string, value: string) => void };
 
 @Controller("auth")
 export class AuthController {
+  private readonly logger = new Logger(AuthController.name);
+  private ownServer?: { until: number; addresses: Promise<string[] | null> };
+
   constructor(
     private readonly authService: AuthService,
     /** Only for the menu's server switches (`navigationFeatures`). */
@@ -74,7 +82,7 @@ export class AuthController {
     body: ProductionLoginDto,
     request: LoginRequest | undefined,
     response: HeaderResponse | undefined,
-    client?: "mobile",
+    client?: "mobile" | "ondemand",
   ): Promise<Session> {
     const address = request ? callerAddress(request) : "unknown";
     const account = accountKey(body.email);
@@ -92,14 +100,35 @@ export class AuthController {
       this.loginThrottle.recordSuccess(account);
       return session;
     } catch (error) {
-      if (error instanceof UnauthorizedException)
+      if (error instanceof UnauthorizedException) {
         this.loginThrottle.recordFailure(address, account);
+        // not awaited: the answer does not wait for a name lookup
+        void this.logFailedLogin(address, client);
+      }
       throw error;
     } finally {
       // after the failure is counted, so no moment exists where neither the
       // failure nor the reservation holds the place
       this.loginThrottle.release(address, account);
     }
+  }
+
+  /** The KIND of the caller's address, never the address or the e-mail (`caller-address-kind.ts`). */
+  private async logFailedLogin(
+    address: string,
+    client: "mobile" | "ondemand" | undefined,
+  ): Promise<void> {
+    // one lookup per ten minutes: a slow name server must not fill the thread
+    // pool the password check also runs on
+    if (!this.ownServer || this.ownServer.until < Date.now())
+      this.ownServer = {
+        until: Date.now() + 10 * 60_000,
+        addresses: ownServerAddresses(this.environment.WEB_URL),
+      };
+    const own = await this.ownServer.addresses;
+    this.logger.warn(
+      `Failed login: client=${client ?? "web"} address=${callerAddressKind(address, own)}`,
+    );
   }
 
   /**
@@ -225,12 +254,33 @@ export class AuthController {
      * lehetove, hogy `resolveToken` MINDEN kesobbi keresnel felismerje,
      * melyik hossz csuszik, uj oszlop nelkul.
      */
-    const session = await this.throttledLogin(
-      body,
-      request,
-      response,
-      "mobile",
+    return this.bearerAnswer(
+      await this.throttledLogin(body, request, response, "mobile"),
     );
+  }
+
+  /**
+   * THE SIGN-IN OF ACROPORA ONDEMAND (card 3ed19766): the mobile login's check, brake, length and answer, but the session only opens the
+   * video projects (`ondemand-session.policy.ts`). Whether the person may use OnDemand is asked on every call, as with any session.
+   */
+  @Public()
+  @Post("ondemand/login/password")
+  async loginOndemandWithPassword(
+    @Body() body: ProductionLoginDto,
+    @Req() request?: LoginRequest,
+    @Res({ passthrough: true }) response?: HeaderResponse,
+  ): Promise<{ token: string; expiresAt: string; user: CurrentUserResponse }> {
+    return this.bearerAnswer(
+      await this.throttledLogin(body, request, response, "ondemand"),
+    );
+  }
+
+  /** The token in the body, for a client without the browser's cookies. */
+  private bearerAnswer(session: Session): {
+    token: string;
+    expiresAt: string;
+    user: CurrentUserResponse;
+  } {
     return {
       token: session.token ?? "",
       expiresAt: session.expiresAt,

@@ -5,6 +5,7 @@ import { UnasApiClient } from "../../imports/unas/unas-api.client.js";
 import type { UnasTaxBackfillCounts } from "./unas-customer-fill.js";
 import type { UnasCustomerPointsCounts } from "./unas-customer-points.js";
 import { UnasCustomerSyncRepository } from "./unas-customer-sync.repository.js";
+import { assertUnasImportOn } from "../../imports/unas/unas-import-switch.js";
 
 // Mirrors UnasOrderSyncService's overlap window: re-checks a small slice
 // before the last successful cursor so a customer modified right at the
@@ -24,6 +25,7 @@ export class UnasCustomerSyncService {
     windowEnd = new Date(),
     pageSize = DEFAULT_PAGE_SIZE,
   ): Promise<UnasCustomerSyncSummary> {
+    assertUnasImportOn();
     const cursor = await this.repository.getCursor();
     const windowStart = cursor ? new Date(cursor.getTime() - OVERLAP_MS) : null;
     const runId = await this.repository.createRun({ windowStart, windowEnd });
@@ -57,6 +59,7 @@ export class UnasCustomerSyncService {
     now = new Date(),
     pageSize = DEFAULT_PAGE_SIZE,
   ): Promise<UnasCustomerPointsCounts> {
+    assertUnasImportOn();
     const customers = await this.downloadCustomers(token, null, now, pageSize);
     return this.repository.applyPoints(customers, now);
   }
@@ -70,6 +73,7 @@ export class UnasCustomerSyncService {
     now = new Date(),
     pageSize = DEFAULT_PAGE_SIZE,
   ): Promise<UnasTaxBackfillCounts | null> {
+    assertUnasImportOn();
     const customers = await this.downloadCustomers(token, null, now, pageSize);
     return this.repository.backfillTaxFields(customers, now);
   }

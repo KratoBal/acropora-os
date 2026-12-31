@@ -24,6 +24,8 @@ const api = vi.hoisted(() => ({
   detail: vi.fn(),
   dismiss: vi.fn(),
   restore: vi.fn(),
+  unreadDocuments: vi.fn(),
+  reread: vi.fn(),
 }));
 const auth = vi.hoisted(() => ({ session: null as Session | null }));
 
@@ -116,6 +118,8 @@ beforeEach(() => {
     dismissed: [],
   });
   api.dismiss.mockReset().mockResolvedValue(undefined);
+  api.unreadDocuments.mockReset().mockResolvedValue([]);
+  api.reread.mockReset().mockResolvedValue({ outcome: "READ" });
   api.restore.mockReset().mockResolvedValue(undefined);
   api.syncStatus.mockReset().mockResolvedValue(status);
   api.sync.mockReset().mockResolvedValue({
@@ -374,6 +378,75 @@ describe("ExpectedArrivalListPage", () => {
       screen.queryByRole("button", { name: "Levelek ellenőrzése" }),
     ).toBeNull();
     expect(screen.queryByRole("button", { name: "Nem kell" })).toBeNull();
+  });
+});
+
+/*
+  OLVASATLAN LEVÉLMELLÉKLETEK ÉS AZ ÚJRAOLVASÁS (kártya bc73bb39). MI PIROSÍT: ha az olvasatlan melléklet nem látszik az okával, ha az
+  Újraolvasás nem a dokumentum azonosítójával hív, nem mondja meg, hová került (vagy miért maradt olvasatlan), és nem tölti újra a
+  listát; ha olyan is megnyomhatja, aki nem kezelheti; vagy ha a betöltés hibája üres listának látszik.
+*/
+describe("Várható beérkezések -- olvasatlan mellékletek", () => {
+  const unread = {
+    id: "doc-1",
+    fileName: "FA00009423.pdf",
+    sender: "contact@aquarioom.com",
+    subject: "Invoice",
+    receivedAt: "2026-12-14T09:00:00.000Z",
+    errorCode: "PDF_LAYOUT_UNKNOWN",
+  };
+
+  it("lists an unread attachment with its reason; Újraolvasás reads it again, says where it went, and reloads", async () => {
+    api.unreadDocuments
+      .mockResolvedValueOnce([unread])
+      .mockResolvedValueOnce([]);
+    render(createElement(ExpectedArrivalListPage));
+    const row = await screen.findByTestId("olvasatlan-sor");
+    expect(row.textContent).toContain("FA00009423.pdf");
+    expect(row.textContent).toContain("ismeretlen PDF-elrendezés");
+    fireEvent.click(within(row).getByRole("button", { name: "Újraolvasás" }));
+    await waitFor(() =>
+      expect(api.reread).toHaveBeenCalledWith("token-owner", "doc-1"),
+    );
+    expect(
+      await screen.findByText(
+        /a rendeléséhez került, a várható beérkezések között látszik/,
+      ),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByTestId("olvasatlan-sor")).toBeNull(),
+    );
+    expect(api.list).toHaveBeenCalledTimes(2);
+  });
+
+  it("a PDF still unreadable says so, with the new reason, and stays on the list", async () => {
+    api.unreadDocuments.mockResolvedValue([unread]);
+    api.reread.mockResolvedValueOnce({ outcome: "NO_ARRIVAL_KEY" });
+    render(createElement(ExpectedArrivalListPage));
+    fireEvent.click(await screen.findByRole("button", { name: "Újraolvasás" }));
+    expect(
+      await screen.findByText(
+        /most sem olvasható \(nincs benne rendelésszám\); olvasatlan maradt/,
+      ),
+    ).toBeTruthy();
+    expect(await screen.findByTestId("olvasatlan-sor")).toBeTruthy();
+  });
+
+  it("a viewer without the manage right sees the attachment but no Újraolvasás", async () => {
+    auth.session = session("VIEWER");
+    api.unreadDocuments.mockResolvedValue([unread]);
+    render(createElement(ExpectedArrivalListPage));
+    expect(await screen.findByTestId("olvasatlan-sor")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Újraolvasás" })).toBeNull();
+  });
+
+  it("a list that cannot be loaded says so; it does not look like an empty one", async () => {
+    api.unreadDocuments.mockRejectedValue(new Error("500"));
+    render(createElement(ExpectedArrivalListPage));
+    expect(await screen.findByTestId("olvasatlan-hiba")).toBeTruthy();
+    expect(screen.queryByTestId("olvasatlan-mellekletek")).toBeNull();
+    // the arrivals themselves still load
+    expect(await screen.findAllByTestId("varhato-sor")).toHaveLength(3);
   });
 });
 

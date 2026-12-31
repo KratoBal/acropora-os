@@ -17,7 +17,7 @@ import { MAIL_SENDER, type MailSender } from "./mail.port.js";
 import {
   isMailEnvironmentReason,
   mailModeOf,
-  mailRedirect,
+  mailDestination,
 } from "./ticket-mail.rules.js";
 import {
   maintenancePackageMailBody,
@@ -83,7 +83,7 @@ export class MaintenanceMailService {
       job,
       decision: maintenanceMailDecision({
         mode: mailModeOf(this.environment.TICKET_MAIL_MODE),
-        redirect: mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+        redirect: mailDestination(this.environment),
         pathMode: mailModeOf(this.environment.TICKET_MAIL_MAINTENANCE_PACKAGE),
         customerId: job.customerId,
         recipients,
@@ -203,7 +203,7 @@ export class MaintenanceMailService {
       serviceJobId: job.id,
       note: maintenanceMailAuditNote(
         decision,
-        mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+        mailDestination(this.environment),
       ),
       actorUserId: input.actorUserId,
     });
@@ -223,7 +223,7 @@ export class MaintenanceMailService {
         serviceJobId: job.id,
         note: maintenanceMailAuditNote(
           decision,
-          mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+          mailDestination(this.environment),
         ),
         actorUserId: input.actorUserId,
       });

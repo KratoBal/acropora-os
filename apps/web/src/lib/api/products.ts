@@ -3,6 +3,7 @@ import type {
   CatalogOption,
   ProductBarcodeListResponse,
   ProductBarcodeSummary,
+  ProductCreateInput,
   ProductCopyBlock,
   ProductDetail,
   ProductEnrichmentReview,
@@ -16,6 +17,10 @@ import type {
   ProductHusbandry,
   ProductHusbandryInput,
   ProductDiscontinuation,
+  PosQrSheetResponse,
+  ProductStoreCategories,
+  ProductStoreCategoryAssignment,
+  StoreCategoryOption,
   ProductListApiQuery,
   ProductListResponse,
   ProductUpdateInput,
@@ -35,6 +40,8 @@ function productQueryString(query: ProductListApiQuery): string {
   if (query.shipping) params.set("shipping", query.shipping);
   if (query.husbandry) params.set("husbandry", query.husbandry);
   if (query.brandId) params.set("brandId", query.brandId);
+  if (query.shopOnly) params.set("shopOnly", "true");
+  if (query.noShopCategory) params.set("noShopCategory", "true");
   if (query.listedOn) params.set("listedOn", query.listedOn);
   return params.toString();
 }
@@ -225,6 +232,73 @@ export const productApi = {
     );
   },
   /** A változat saját bruttó ára (T4.1-D3); csak OS-gazdájú terméknél, a szerver 409-cel utasítja el a többit. */
+  /**
+   * Az OS-ben felvett termék készletkezelése (kártya 94f8e5d0, acrobot 71040): ha a készlet vagy a mozgás miatt nem egyértelmű, a szerver 409-et ad, és az üzenete az OK (a felület kiírja).
+   */
+  setStockTracked(token: string, id: string, stockTracked: boolean) {
+    return apiRequest<ProductDetail>(
+      `/products/${encodeURIComponent(id)}/stock-tracked`,
+      token,
+      { method: "PUT", body: JSON.stringify({ stockTracked }) },
+    );
+  },
+  /** A webshop-kategóriafa a választóhoz (kártya 94f8e5d0, S2b). */
+  storeCategoryOptions(token: string) {
+    return apiRequest<StoreCategoryOption[]>("/store-categories", token);
+  },
+  /** Az OS-ben felvett termék webshop-kategóriái; a `editable` hamis a UNAS-terméknél. */
+  storeCategories(token: string, id: string) {
+    return apiRequest<ProductStoreCategories>(
+      `/products/${encodeURIComponent(id)}/store-categories`,
+      token,
+    );
+  },
+  /** A lista cseréje; a szabály (legfeljebb tíz, aktív, pontosan egy elsődleges) szerveroldali, a hiba üzenete az OK. */
+  setStoreCategories(
+    token: string,
+    id: string,
+    assignments: ProductStoreCategoryAssignment[],
+  ) {
+    return apiRequest<ProductStoreCategories>(
+      `/products/${encodeURIComponent(id)}/store-categories`,
+      token,
+      { method: "PUT", body: JSON.stringify({ assignments }) },
+    );
+  },
+  /** A bolti termékek QR-lapja (Balázs 2026-12-12): a kért termékek kódja (cikkszám QR-ben), a kihagyottak okával. */
+  posQrSheet(token: string, ids: string[]) {
+    return apiRequest<PosQrSheetResponse>(
+      `/products/pos-qr-sheet?ids=${ids.map(encodeURIComponent).join(",")}`,
+      token,
+    );
+  },
+  /** A webshop-slug kézi cseréje (kártya 94f8e5d0, S2): a régi cím előzménybe kerül és átirányítást kap; kizárt termékre és foglalt slugra 409. */
+  setWebshopSlug(token: string, id: string, slug: string) {
+    return apiRequest<{ slug: string }>(
+      `/products/${encodeURIComponent(id)}/webshop-slug`,
+      token,
+      { method: "PUT", body: JSON.stringify({ slug }) },
+    );
+  },
+  /**
+   * Az OS-ben felvett termék webshopra felvétele (`excluded: false`) vagy kizárása (kártya 94f8e5d0, S1): vásárolható vagy már kivetített terméket nem lehet kizárni, a szerver 409-et ad, és az
+   * üzenete az OK (a felület kiírja).
+   */
+  setWebshopExcluded(token: string, id: string, excluded: boolean) {
+    return apiRequest<ProductDetail>(
+      `/products/${encodeURIComponent(id)}/webshop-excluded`,
+      token,
+      { method: "PUT", body: JSON.stringify({ excluded }) },
+    );
+  },
+  /** Az OS-ben felvett termék változatának mértékegysége (kártya 94f8e5d0): csak készlet nélkül, különben 409 és az ok. */
+  setVariantUnit(token: string, id: string, variantId: string, unit: string) {
+    return apiRequest<ProductDetail>(
+      `/products/${encodeURIComponent(id)}/variants/${encodeURIComponent(variantId)}/unit`,
+      token,
+      { method: "PUT", body: JSON.stringify({ unit }) },
+    );
+  },
   /** A változat ÁFA-kulcsa (kártya f95615b5): 27, 18, 5, vagy `null` (nincs megadva). */
   setVariantVatRate(
     token: string,
@@ -363,6 +437,15 @@ export const productApi = {
       token,
       { method: "DELETE" },
     );
+  },
+  /**
+   * AZ OS "ÚJ TERMÉK" (kártya 94f8e5d0): a termék és a változata egy hívásban; a szerver adja a cikkszámot, és a webshopot kihagyja.
+   */
+  create(token: string, input: ProductCreateInput) {
+    return apiRequest<ProductDetail>("/products", token, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
   },
   /**
    * A termék üzleti mezőinek módosítása. A szerver csak akkor engedi, ha a

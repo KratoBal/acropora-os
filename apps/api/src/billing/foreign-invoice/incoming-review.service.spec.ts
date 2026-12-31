@@ -18,6 +18,7 @@ import {
 } from "../incoming-billing-documents.js";
 import {
   approvalProblems,
+  AUTO_APPROVAL_SKIPPED_PREFIX,
   DuplicateIncomingError,
   IncomingReviewService,
   mergedSources,
@@ -97,6 +98,8 @@ function harness(input: {
   failSourceFor?: string[];
   /** the lookup of verified readings by supplier fails (the database read throws) */
   failKnownLookup?: boolean;
+  /** NAV rows (the automatic approval's NAV basis); none by default */
+  nav?: Row[];
 }) {
   const feed: Row[] = [...(input.feed ?? [])];
   const readings: Row[] = [...(input.readings ?? [])];
@@ -211,6 +214,21 @@ function harness(input: {
         readings[index] = asReading({ ...readings[index], ...args.update });
         return readings[index];
       },
+      deleteMany: async (args: {
+        where: { id: string; state: string; updatedAt: Date };
+      }) => {
+        const index = readings.findIndex(
+          (row) =>
+            row.id === args.where.id &&
+            row.state === args.where.state &&
+            (row.updatedAt as Date).getTime() ===
+              args.where.updatedAt.getTime(),
+        );
+        if (index < 0) return { count: 0 };
+        writes.push("incomingDocumentReading.deleteMany");
+        readings.splice(index, 1);
+        return { count: 1 };
+      },
       update: async (args: { where: { documentId: string }; data: Row }) => {
         writes.push("incomingDocumentReading.update");
         const index = readings.findIndex(
@@ -219,6 +237,9 @@ function harness(input: {
         readings[index] = { ...readings[index], ...args.data };
         return readings[index];
       },
+    },
+    navIncomingInvoice: {
+      findMany: async () => input.nav ?? [],
     },
     auditLog: {
       create: async ({ data }: { data: Row }) => {
@@ -807,6 +828,215 @@ describe("reading the pending rows", () => {
       since: "2026-10-04",
     });
     assert.equal(report.total, 0);
+  });
+});
+
+/*
+  A KIVÁLTOTT OLVASAT (task os-arva-olvasat-lezaras; mérve élesen 2026-12-10: OHCYTT2R-0013, AHUW263207959). MI PIROSÍT: ha a listán
+  látszó, a nem fizetett vagy a kézzel szerkesztett olvasat törlődne; ha a feedbe került számú vagy forrású olvasat megmaradna; ha
+  apply nélkül írna; ha a közben megváltozott olvasatot törölné; ha az auditnapló elmaradna.
+*/
+describe("readings superseded by a regular row", () => {
+  const stale = new Date("2026-10-06T08:00:00Z");
+  const reading = (
+    documentId: string,
+    documentNumber: string | null,
+    over: Row = {},
+  ): Row => ({
+    id: `r-${documentId}`,
+    documentId,
+    documentNumber,
+    state: "TO_REVIEW",
+    sources: { documentNumber: "TEXT" },
+    updatedAt: stale,
+    ...over,
+  });
+  const setup = () =>
+    harness({
+      pairings: [
+        // shown on the list today: mailbox-only, paid, not in the feed
+        pairing({ id: "listed", number: "KIT-LISTED" }),
+        // not paid yet: off the list, not in the feed, a later debit can still bring it there
+        pairing({ id: "unpaid", number: "KIT-UNPAID" }, { paidInFull: false }),
+        // its number came with the Szamlazz.hu feed
+        pairing({ id: "in-feed", number: "KIT-FEED-7" }),
+      ],
+      files: {},
+      feed: [
+        {
+          id: "ibd-1",
+          source: "SZAMLAZZ",
+          sourceDocumentId: null,
+          documentNumber: "KIT FEED 7",
+        },
+        // another copy of the same invoice was approved: the approved mailbox row carries its document
+        {
+          id: "ibd-2",
+          source: "MAILBOX",
+          sourceDocumentId: "copy-a",
+          documentNumber: "KIT-COPY-1",
+        },
+      ],
+      readings: [
+        reading("listed", "KIT-LISTED"),
+        reading("unpaid", "KIT-UNPAID"),
+        reading("in-feed", "KIT-FEED-7"),
+        reading("copy-b", "KIT-COPY-1"),
+        reading("manual", "KIT-COPY-1", {
+          sources: { documentNumber: "MANUAL" },
+        }),
+      ],
+    });
+
+  it("without apply it only reports; with apply it deletes the superseded ones, with an audit row each", async () => {
+    const dry = setup();
+    const report = await dry.service.retireSuperseded({ apply: false });
+    assert.deepEqual(dry.writes, []);
+    assert.deepEqual(
+      [report.considered, report.superseded, report.retired, report.keptManual],
+      [5, 3, 0, 1],
+    );
+
+    const wet = setup();
+    const applied = await wet.service.retireSuperseded({ apply: true });
+    assert.deepEqual(
+      wet.readings.map((row) => row.documentId),
+      ["listed", "unpaid", "manual"],
+    );
+    assert.deepEqual(
+      [applied.superseded, applied.retired, applied.keptManual],
+      [3, 2, 1],
+    );
+    assert.deepEqual(
+      wet.audit.map((row) => [row.action, row.entityId, row.userId]),
+      [
+        ["billing.incoming-reading.superseded", "r-in-feed", null],
+        ["billing.incoming-reading.superseded", "r-copy-b", null],
+      ],
+    );
+  });
+
+  it("a reading edited or approved meanwhile is left alone", async () => {
+    const h = setup();
+    // the stored snapshot is read first; the row changes before the delete
+    const original = h.readings.find((row) => row.documentId === "in-feed")!;
+    const findMany = (
+      h.service as unknown as {
+        database: {
+          incomingDocumentReading: { findMany: (a: unknown) => Promise<Row[]> };
+        };
+      }
+    ).database.incomingDocumentReading.findMany;
+    Object.assign(
+      (h.service as unknown as { database: { incomingDocumentReading: Row } })
+        .database.incomingDocumentReading,
+      {
+        findMany: async (args: unknown) => {
+          const rows = await findMany(args);
+          original.updatedAt = new Date("2026-12-10T10:00:00Z");
+          return rows.map((row) =>
+            row === original ? { ...row, updatedAt: stale } : row,
+          );
+        },
+      },
+    );
+    const report = await h.service.retireSuperseded({ apply: true });
+    assert.equal(report.retired, 1);
+    assert.ok(h.readings.some((row) => row.documentId === "in-feed"));
+  });
+});
+
+/*
+  WHY THE AUTOMATIC APPROVAL LEFT A ROW TO A PERSON, ON THE REVIEW PAGE (card cf8b96b0, acrobot 70777). The OpenAI case: a 5.00 USD invoice
+  paid by a forint card charge whose original amount the bank gave in EUR (4.57). WHAT TURNS IT RED: the page not saying why (the reviewer
+  guesses); saying it for a row the approval would let through, or for an approved row.
+*/
+describe("the review page names why the automatic approval skipped the row", () => {
+  const openai = (state = "TO_REVIEW"): Row => ({
+    id: "r-openai",
+    documentId: "mail-1",
+    state,
+    supplierName: "OpenAI OpCo, LLC",
+    supplierTaxNumber: null,
+    supplierEuTaxNumber: "EU372041333",
+    documentNumber: "20D3D94E-0004",
+    issueDate: new Date("2026-11-20T00:00:00Z"),
+    fulfillmentDate: null,
+    dueDate: new Date("2026-11-20T00:00:00Z"),
+    currency: "USD",
+    netAmount: new Prisma.Decimal("5.00"),
+    vatAmount: new Prisma.Decimal("0"),
+    grossAmount: new Prisma.Decimal("5.00"),
+    sources: {
+      netAmount: "TEXT",
+      vatAmount: "REVERSE_CHARGE",
+      grossAmount: "TEXT",
+      supplierName: "TEXT",
+    },
+    warnings: [],
+    hasText: true,
+    readAt: new Date("2026-11-30T19:34:46Z"),
+    reviewedByUserId: null,
+    updatedAt: new Date("2026-11-30T19:34:46Z"),
+  });
+  const paid = (original: { amount: string; currency: string }) =>
+    pairing(
+      {
+        number: "20D3D94E-0004",
+        currency: "USD",
+        supplierName: "OpenAI OpCo, LLC",
+      },
+      {
+        debits: [
+          {
+            bookingDate: "2026-11-23",
+            amount: "1729",
+            currency: "HUF",
+            original,
+          },
+        ],
+      },
+    );
+
+  it("a USD invoice paid by a EUR card charge: the page says the bank did not confirm a USD amount", async () => {
+    const h = harness({
+      pairings: [paid({ amount: "4.57", currency: "EUR" })],
+      files: {},
+      readings: [openai()],
+    });
+    const review = await h.service.review("mailbox:mail-1");
+    assert.equal(review.state, "TO_REVIEW");
+    assert.equal(
+      review.warnings.at(-1),
+      `${AUTO_APPROVAL_SKIPPED_PREFIX} a terhelés devizája nem USD, és a bank nem közölt USD összeget`,
+    );
+    assert.deepEqual(h.writes, []);
+  });
+
+  it("the control: a charge whose original is the invoice's 5.00 USD would be approved, so no such line", async () => {
+    const h = harness({
+      pairings: [paid({ amount: "5.00", currency: "USD" })],
+      files: {},
+      readings: [openai()],
+    });
+    const review = await h.service.review("mailbox:mail-1");
+    assert.ok(
+      !review.warnings.some((w) => w.startsWith(AUTO_APPROVAL_SKIPPED_PREFIX)),
+      review.warnings.join(" | "),
+    );
+  });
+
+  it("an approved row says nothing about the automatic approval", async () => {
+    const h = harness({
+      pairings: [paid({ amount: "4.57", currency: "EUR" })],
+      files: {},
+      readings: [openai("VERIFIED")],
+    });
+    const review = await h.service.review("mailbox:mail-1");
+    assert.equal(review.state, "VERIFIED");
+    assert.ok(
+      !review.warnings.some((w) => w.startsWith(AUTO_APPROVAL_SKIPPED_PREFIX)),
+    );
   });
 });
 

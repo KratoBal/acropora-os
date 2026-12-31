@@ -11,9 +11,19 @@ import { UnasAuthService } from "../imports/unas/unas-auth.service.js";
 import { parseStoredUnasVariantValues } from "../common/unas-variant.util.js";
 import { availableToSell } from "./available-to-sell.js";
 import {
+  heldStockCountLinesWhere,
+  stockCountNewShopOnlyFrom,
+  sumHeldStockCountLines,
+  type HeldStockCountLine,
+} from "./stock-count-new-shop-only.js";
+import {
   UnasStockSyncOutboxRepository,
   type ClaimedUnasStockSyncOutboxRow,
 } from "./unas-stock-sync-outbox.repository.js";
+import {
+  unasWriteBlock,
+  type UnasWriteBlock,
+} from "../imports/unas/unas-write-switch.js";
 
 export interface UnasStockSyncWorkerConfig {
   enabled: boolean;
@@ -47,7 +57,9 @@ function boundedInteger(
 export function unasStockSyncWorkerConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): UnasStockSyncWorkerConfig {
-  const enabled = environment.UNAS_STOCK_SYNC_WORKER_ENABLED === "true";
+  const enabled =
+    environment.UNAS_STOCK_SYNC_WORKER_ENABLED === "true" &&
+    !unasWriteBlock(environment);
   if (!enabled) {
     return {
       enabled: false,
@@ -188,13 +200,19 @@ export function computeNextAttemptDelayMs(
   return Math.round(exponential * (0.75 + random() * 0.5));
 }
 
-export interface StockLookupDatabase {
+export interface StockLookupTransaction {
   stockItem: {
     findFirst(args: unknown): Promise<{
       onHand: Prisma.Decimal;
       reserved: Prisma.Decimal;
     } | null>;
   };
+  stockMovementLine: {
+    findMany(args: unknown): Promise<HeldStockCountLine[]>;
+  };
+}
+
+export interface StockLookupDatabase extends StockLookupTransaction {
   productVariant: {
     findUnique(args: unknown): Promise<{
       unasBaseSku: string | null;
@@ -207,6 +225,10 @@ export interface StockLookupDatabase {
       };
     } | null>;
   };
+  $transaction<T>(
+    operation: (transaction: StockLookupTransaction) => Promise<T>,
+    options?: unknown,
+  ): Promise<T>;
 }
 
 export const STOCK_LOOKUP_DATABASE = Symbol("STOCK_LOOKUP_DATABASE");
@@ -217,6 +239,8 @@ export interface ProcessBatchSummary {
   superseded: number;
   retried: number;
   deadLettered: number;
+  /** Set when this server may not write UNAS at all: nothing was claimed, the rows wait. */
+  writeBlockedBy?: UnasWriteBlock;
 }
 
 @Injectable()
@@ -261,8 +285,20 @@ export class UnasStockSyncOutboxService {
   async processForUnasOrder(
     orderId: string,
     token: string,
+    environment: NodeJS.ProcessEnv = process.env,
   ): Promise<ProcessBatchSummary> {
-    const config = unasStockSyncTargetedPublishConfig();
+    // this path forces the worker's flag on, so the server's write switch has to be asked here (card 8dddea07)
+    const writeBlockedBy = unasWriteBlock(environment);
+    if (writeBlockedBy)
+      return {
+        claimed: 0,
+        succeeded: 0,
+        superseded: 0,
+        retried: 0,
+        deadLettered: 0,
+        writeBlockedBy,
+      };
+    const config = unasStockSyncTargetedPublishConfig(environment);
     const claimed = await this.outbox.claimForUnasOrder({
       orderId,
       batchSize: config.batchSize,
@@ -369,20 +405,8 @@ export class UnasStockSyncOutboxService {
     // out. Re-reading is deliberately kept anyway as defense in depth: if
     // that invariant is ever violated by future code, UNAS still ends up
     // with the true current stock, not a stale snapshot.
-    const currentStock = await this.stockLookup.stockItem.findFirst({
-      where: {
-        variantId: row.variantId,
-        warehouseId: row.warehouseId,
-        locationId: null,
-        lotId: null,
-      },
-      select: { onHand: true, reserved: true },
-    });
-    const quantityToPublish = currentStock
-      ? availableToSell(currentStock)
-      : row.targetOnHand;
-
     try {
+      const quantityToPublish = await this.quantityToPublish(row);
       await this.unasApi.setStock(token.value, {
         sku: variant?.unasBaseSku ?? row.sku,
         qty: quantityToPublish.toString(),
@@ -417,5 +441,50 @@ export class UnasStockSyncOutboxService {
       });
       return "retried";
     }
+  }
+
+  /// The local free stock, without the corrections of the stock counts the
+  /// old shop must not get (see stock-count-new-shop-only.ts). The stock and
+  /// the count lines come from ONE snapshot: a count closing between two
+  /// separate reads would either publish the counted number or subtract a
+  /// correction the stock does not contain yet.
+  private async quantityToPublish(
+    row: ClaimedUnasStockSyncOutboxRow,
+  ): Promise<Prisma.Decimal> {
+    const from = stockCountNewShopOnlyFrom();
+    if (from === null) return this.localFreeStock(this.stockLookup, row);
+    return this.stockLookup.$transaction(
+      async (transaction) => {
+        const free = await this.localFreeStock(transaction, row);
+        const held = sumHeldStockCountLines(
+          await transaction.stockMovementLine.findMany({
+            where: heldStockCountLinesWhere({
+              from,
+              variantIds: [row.variantId],
+              warehouseId: row.warehouseId,
+            }),
+            select: { variantId: true, signedQuantity: true },
+          }),
+        );
+        return free.minus(held.get(row.variantId) ?? new Prisma.Decimal(0));
+      },
+      { isolationLevel: "RepeatableRead" },
+    );
+  }
+
+  private async localFreeStock(
+    database: StockLookupTransaction,
+    row: ClaimedUnasStockSyncOutboxRow,
+  ): Promise<Prisma.Decimal> {
+    const currentStock = await database.stockItem.findFirst({
+      where: {
+        variantId: row.variantId,
+        warehouseId: row.warehouseId,
+        locationId: null,
+        lotId: null,
+      },
+      select: { onHand: true, reserved: true },
+    });
+    return currentStock ? availableToSell(currentStock) : row.targetOnHand;
   }
 }

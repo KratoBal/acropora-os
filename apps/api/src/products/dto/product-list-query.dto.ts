@@ -43,6 +43,18 @@ export class ProductListQueryDto {
   @IsBoolean()
   active?: boolean;
 
+  /** Csak a bolti termékek (QR-lap, kártya a pénztári vonalkód helyett): OS-ben felvett, készlet nélküli, a webshopba nem kerülő termék. */
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => optionalQueryBoolean(value))
+  @IsBoolean()
+  shopOnly?: boolean;
+
+  /** The sellable products that would reach the shop without a category (card b926aeaa). */
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => optionalQueryBoolean(value))
+  @IsBoolean()
+  noShopCategory?: boolean;
+
   @IsOptional()
   @IsString()
   brandId?: string;

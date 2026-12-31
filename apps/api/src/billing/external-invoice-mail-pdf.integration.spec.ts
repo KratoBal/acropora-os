@@ -4,6 +4,7 @@ import { after, before, describe, it } from "node:test";
 import { Prisma, prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
+import { UnasOrderSyncRepository } from "../orders/unas-order-sync/unas-order-sync.repository.js";
 import {
   prismaOwnInvoicesByNumber,
   prismaUnasInvoicePdfStore,
@@ -216,6 +217,8 @@ describe(
         await prismaUnasInvoicePdfStore.setPdf(
           ids["00001"]!,
           "invoice/b/billing-document.pdf",
+          null,
+          "késői megjegyzés",
         ),
         false,
       );
@@ -229,17 +232,44 @@ describe(
       assert.deepEqual(
         await prisma.invoice.findMany({
           where: { id: { in: [ids["00001"]!, ids["00005"]!] } },
-          select: { invoiceNumber: true, pdfStorageKey: true },
+          select: { invoiceNumber: true, pdfStorageKey: true, note: true },
           orderBy: { invoiceNumber: "asc" },
         }),
         [
           {
             invoiceNumber: number("00001"),
             pdfStorageKey: "invoice/a/billing-document.pdf",
+            note: null,
           },
-          { invoiceNumber: number("00005"), pdfStorageKey: null },
+          { invoiceNumber: number("00005"), pdfStorageKey: null, note: null },
         ],
       );
+    });
+
+    // 33d62d78: RED WHEN the sentence of a PDF accepted by name is not written with the key, or the order's detail does not read it
+    it("the note of a PDF accepted by name is written with it, and the order's detail reads it at that invoice only", async () => {
+      const note = "A számla 87 000 Ft, a rendelés 87 625 Ft.";
+      assert.equal(
+        await prismaUnasInvoicePdfStore.setPdf(
+          ids["00007"]!,
+          "invoice/d/billing-document.pdf",
+          null,
+          note,
+        ),
+        true,
+      );
+      const repository = new UnasOrderSyncRepository();
+      const notes = async (key: string) => {
+        const row = await prisma.invoice.findUniqueOrThrow({
+          where: { id: ids[key]! },
+          select: { salesOrderId: true },
+        });
+        const detail = await repository.findById(row.salesOrderId!);
+        assert.equal(detail?.invoices.length, 1);
+        return detail.invoices.map((invoice) => invoice.note);
+      };
+      assert.deepEqual(await notes("00007"), [note]);
+      assert.deepEqual(await notes("00008"), [undefined]);
     });
   },
 );

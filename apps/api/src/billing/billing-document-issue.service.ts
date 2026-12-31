@@ -11,6 +11,8 @@ import {
 import {
   billingEmailDelivery,
   checkBillingIssueDates,
+  OPEN_ADVANCES_SHOWN,
+  webshopNegativeTotalRefusal,
   type AuthenticatedUser,
   type BillingDocumentDetail,
   type BillingDocumentType,
@@ -46,6 +48,7 @@ import {
   buildIssueInput,
   finalInvoiceIssueProblem,
 } from "./billing-document-issue.js";
+import { posSaleDraftProblem, posSaleRefusal } from "./billing-pos-sale.js";
 import { customerTaxNumberProblem } from "./buyer-tax-number.js";
 import { BillingDocumentIssueRepository } from "./billing-document-issue.repository.js";
 import {
@@ -55,7 +58,10 @@ import {
 } from "./billing-document-szamlazz.adapter.js";
 import { cancelledOrderRefusal } from "../orders/webshop-orders/webshop-order-invoice.rules.js";
 import { WebshopOrderCancellationService } from "./webshop-order-cancellation.service.js";
-import { BillingDocumentStockRepository } from "./billing-document-stock.repository.js";
+import type { InvoiceStockPoster } from "./billing-document-stock.repository.js";
+import { WebshopInvoiceStockService } from "./webshop-invoice-stock.service.js";
+import { STOCK_MOVING_TYPES } from "./billing-document-stock.js";
+import { webshopStockSettleEnabled } from "./webshop-stock-settle.js";
 import {
   BillingDocumentsRepository,
   type BillingDocumentRow,
@@ -65,7 +71,10 @@ import {
   toBillingDocumentDetail,
 } from "./billing-documents.service.js";
 import { ISSUED_PDF } from "./issued-pdf-key.js";
-import { billingIssueMode } from "./billing-issue.config.js";
+import {
+  billingIssueMode,
+  finalInvoiceIssuePaused,
+} from "./billing-issue.config.js";
 import { StubSzamlazzAgentClient } from "../integrations/szamlazz/szamlazz-agent-stub.client.js";
 
 /** Injectable for tests: the environment the switch is read from. */
@@ -105,6 +114,15 @@ export function httpsUrl(value: string | undefined): string | null {
   }
 }
 
+/** The documents that ask a webshop buyer for money or state a sale: a cancelled order gets none of them. */
+const WEBSHOP_REQUEST_NAMES: Partial<Record<string, string>> = {
+  INVOICE: "számla",
+  ADVANCE_INVOICE: "előlegszámla",
+  FINAL_INVOICE: "végszámla",
+  PROFORMA: "díjbekérő",
+  DELIVERY_NOTE: "szállítólevél",
+};
+
 @Injectable()
 export class BillingDocumentIssueService {
   private readonly logger = new Logger(BillingDocumentIssueService.name);
@@ -114,7 +132,8 @@ export class BillingDocumentIssueService {
     private readonly repository: BillingDocumentIssueRepository,
     private readonly credentials: SzamlazzCredentialProvider,
     @Inject(DOCUMENT_STORE) private readonly documentStore: DocumentStore,
-    private readonly stock: BillingDocumentStockRepository,
+    @Inject(WebshopInvoiceStockService)
+    private readonly stock: InvoiceStockPoster,
     private readonly cancellation: WebshopOrderCancellationService,
     @Optional()
     @Inject(BILLING_SZAMLAZZ_CLIENT)
@@ -224,6 +243,25 @@ export class BillingDocumentIssueService {
   }
 
   /**
+   * ONE TILL SALE, ONE INVOICE, NO MORE GOODS THAN WERE SOLD (card 159ffef1); other sources pass. Checked at saving too, but another
+   * draft of the same sale may have been issued since.
+   */
+  private async posSaleProblem(
+    row: BillingDocumentRow,
+  ): Promise<string | null> {
+    if (row.sourceType !== "POS_TRANSACTION") return null;
+    const sale = row.sourceId
+      ? await this.documents.posSale(row.sourceId)
+      : null;
+    return (
+      posSaleRefusal(
+        sale,
+        sale ? await this.documents.posSaleInvoices(sale.id, row.id) : [],
+      ) ?? (sale ? posSaleDraftProblem(sale, row) : null)
+    );
+  }
+
+  /**
    * IS THE PROFORMA THIS DOCUMENT SETTLES PAID: an advance invoice by the Számlázz.hu feed (card 00926d89), a webshop order's
    * invoice by the OS transfer receipt (card d31a66a3, S1). The shared reading (`proformaPaidOf`), so the window, the preview
    * and the issue cannot disagree.
@@ -236,6 +274,55 @@ export class BillingDocumentIssueService {
    * THE CONFIRMATION WINDOW'S VALUES (card 7ba97e0d), from the builder the issue uses. Only for a draft: an issued
    * or issuing document has nothing left to confirm.
    */
+  /**
+   * AZ ELŐLEGEZETT MUNKA SIMA SZÁMLÁJA (L6, barracuda 75050; acrobot 75051): ha ugyanarra a munkára (projekt vagy hivatkozás) már van
+   * kiállított előlegszámla élő végszámla nélkül, egy sima számla a teljes összeget kérné az előleg mellett, és a vevő kétszer
+   * fizetne. Ilyenkor a számla nem megy ki: a végszámla az előlegszámláról készül. A Számlázz.hu felületén sztornózott előleg
+   * (feed) nem akadály. `null`: mehet.
+   */
+  private async openAdvanceProblem(
+    row: BillingDocumentRow,
+  ): Promise<string | null> {
+    if (row.documentType !== "INVOICE") return null;
+    const advance = await this.documents.openAdvanceOf({
+      id: row.id,
+      customerId: row.customerId,
+      projectId: row.sourceType === "PROJECT" ? row.sourceId : null,
+      reference: row.reference,
+    });
+    if (!advance) return null;
+    if (
+      advance.invoiceNumber &&
+      (await this.documents.feedTwinCancelled(advance.invoiceNumber))
+    )
+      return null;
+    return `Ehhez a munkához (${advance.reference ?? "ugyanez a projekt"}) már van kiállított előlegszámla (${advance.invoiceNumber ?? "szám nélkül"}), végszámla nélkül. A teljes összegről nem sima számla, hanem végszámla kell: nyisd meg az előlegszámlát, és ott "Végszámla készítése". Sima számlával a vevő az előleget kétszer fizetné.`;
+  }
+
+  /**
+   * A SIMA SZÁMLA LÁGY JELZÉSE (barracuda 75116, acrobot 75119): a vevő nyitott előlegei, amelyek nem ugyanarra a munkára szólnak (azt
+   * az `openAdvanceProblem` tiltja). Csak sima számlán; a Számlázz.hu felületén sztornózott előleg kimarad.
+   */
+  private async openAdvancesOfBuyer(
+    row: BillingDocumentRow,
+  ): Promise<{ invoiceNumber: string | null; reference: string | null }[]> {
+    // a webshop rendelés számlájának saját őre van (egy rendelés egyszer, S1-S4), és a saját ablaka ezt a jelölést nem küldi
+    if (row.documentType !== "INVOICE" || row.sourceType === "WEBSHOP_ORDER")
+      return [];
+    const found = await this.documents.openAdvancesOfCustomer({
+      id: row.id,
+      customerId: row.customerId,
+    });
+    const open: typeof found = [];
+    for (const advance of found)
+      if (
+        !advance.invoiceNumber ||
+        !(await this.documents.feedTwinCancelled(advance.invoiceNumber))
+      )
+        open.push(advance);
+    return open;
+  }
+
   async summary(
     id: string,
     now = new Date(),
@@ -246,6 +333,14 @@ export class BillingDocumentIssueService {
     if (!row) throw new NotFoundException("A bizonylat nem található.");
     if (row.status !== "DRAFT")
       throw new ConflictException("Csak vázlat állítható ki.");
+    // a megerősítő ablak is már itt mondja meg, nem a kiállítás gombja után
+    const paused = finalInvoiceIssuePaused(row.documentType, this.environment);
+    if (paused) throw new ConflictException(paused);
+    // ugyanígy az előlegezett munka sima számlája (L6)
+    const advanceProblem = await this.openAdvanceProblem(row);
+    if (advanceProblem) throw new ConflictException(advanceProblem);
+    const posSaleProblem = await this.posSaleProblem(row);
+    if (posSaleProblem) throw new ConflictException(posSaleProblem);
     // a due date already past is proposed from today with the buyer's payment days, as a new invoice counts them
     const paymentDueDays =
       (row.customerId
@@ -259,7 +354,43 @@ export class BillingDocumentIssueService {
       await this.proformaPaidOf(row),
     );
     if (!result.ok) throw new BadRequestException(result.message);
-    return result.summary;
+    const openAdvances = await this.openAdvancesOfBuyer(row);
+    // the stub issuer (75969): the window says no real document is made
+    const summary =
+      this.issueMode() === "stub"
+        ? { ...result.summary, testIssuer: true }
+        : result.summary;
+    const stockWarnings = this.stockWarningsOf(row);
+    const checked = stockWarnings.length
+      ? { ...summary, stockWarnings }
+      : summary;
+    // the newest first, the first five named, the rest as a number (barracuda's gate 6.2, acrobot 75249)
+    return openAdvances.length > 0
+      ? {
+          ...checked,
+          openAdvances: openAdvances.slice(0, OPEN_ADVANCES_SHOWN),
+          ...(openAdvances.length > OPEN_ADVANCES_SHOWN
+            ? { openAdvancesMore: openAdvances.length - OPEN_ADVANCES_SHOWN }
+            : {}),
+        }
+      : checked;
+  }
+
+  /**
+   * A WEBSHOP ORDER'S DOCUMENT THAT TAKES NOTHING FROM STOCK (card 24a40d20): a final invoice made in Számlázás carries
+   * only the advance line, so no line names a product and no per-line warning could speak.
+   */
+  private stockWarningsOf(row: BillingDocumentRow): string[] {
+    if (
+      !webshopStockSettleEnabled(this.environment) ||
+      row.sourceType !== "WEBSHOP_ORDER" ||
+      !STOCK_MOVING_TYPES.has(row.documentType) ||
+      row.lines.some((line) => line.productId)
+    )
+      return [];
+    return [
+      "Ez a bizonylat nem von le készletet: egyetlen során sincs termék. A webshop rendelés számláját a rendelés lapjáról állítsd ki.",
+    ];
   }
 
   /**
@@ -300,6 +431,9 @@ export class BillingDocumentIssueService {
         "A kiállítás elutasítva maradt: javítsd és mentsd a vázlatot, utána állítsd ki újra.",
       );
 
+    const paused = finalInvoiceIssuePaused(row.documentType, this.environment);
+    if (paused) throw new ConflictException(paused);
+
     const input = buildIssueInput(row);
     if (!input.ok) throw new BadRequestException(input.message);
     const taxProblem =
@@ -322,6 +456,26 @@ export class BillingDocumentIssueService {
         )),
     );
     if (finalProblem) throw new BadRequestException(finalProblem);
+    // NO NEGATIVE DOCUMENT FOR A WEBSHOP ORDER (card d305e78a): a saved draft too, whoever issues it. Credit notes and
+    // cancellations take other paths, and a document of no webshop order is not asked
+    const negativeProblem = webshopOrderOf(row)
+      ? webshopNegativeTotalRefusal(
+          Number(input.totals.grossAmount),
+          row.currency,
+        )
+      : null;
+    if (negativeProblem) throw new ConflictException(negativeProblem);
+    // AZ ELŐLEGEZETT MUNKA SIMA SZÁMLÁJA (L6): a foglalás és a Számlázz.hu előtt
+    const advanceProblem = await this.openAdvanceProblem(row);
+    if (advanceProblem) throw new ConflictException(advanceProblem);
+    // A VEVŐ MÁS NYITOTT ELŐLEGE (lágy jelzés): az ablakos úton csak a "másik munka" jelöléssel; a belső hívó (webshop) ablak nélkül megy
+    if (confirmation && !confirmation.otherWorkConfirmed) {
+      const others = await this.openAdvancesOfBuyer(row);
+      if (others.length > 0)
+        throw new ConflictException(
+          `A vevőnek nyitott előlegszámlája van (${others.map((a) => a.invoiceNumber ?? "szám nélkül").join(", ")}), végszámla nélkül. Ha ez a számla ugyanarról a munkáról szól, nem sima számla kell, hanem végszámla az előlegszámláról; ha másik munka, jelöld az ablakban.`,
+        );
+    }
     // SZERZŐDÉSBŐL CSAK A MARADÉK (feladat d510): a saját sorai nélkül számolva
     // egy szerződés-tétel sem léphet túl a még nem számlázott mennyiségen
     const contractProblem = await this.contractOverbilling(row);
@@ -329,6 +483,9 @@ export class BillingDocumentIssueService {
     // EGY WEBSHOP RENDELÉS EGYSZER (kártya d31a66a3, S1): vagy egy számla, vagy előleg- és végszámla, a kettő együtt nem
     const webshopProblem = await this.webshopOverbilling(row);
     if (webshopProblem) throw new ConflictException(webshopProblem);
+    // EGY PÉNZTÁRI ELADÁS EGYSZER (kártya 159ffef1)
+    const posSaleProblem = await this.posSaleProblem(row);
+    if (posSaleProblem) throw new ConflictException(posSaleProblem);
     // AZ ELŐRE UTALÁS SZÁMLÁJA A SZERKESZTŐBŐL IS (barracuda a #2884-en): összeg fillérre, előleg, Autokassza, a rendelés oldalával azonos szabállyal
     const transferProblem = await this.webshopTransferInvoice(row);
     if (transferProblem) throw new ConflictException(transferProblem);
@@ -341,16 +498,19 @@ export class BillingDocumentIssueService {
         )
       : null;
     if (webshopFinalProblem) throw new ConflictException(webshopFinalProblem);
-    // A LEMONDOTT RENDELÉS VÉGSZÁMLÁJA A SZERKESZTŐBŐL SEM (kártya ba6b8256, barracuda a #2992-n): a lemondás előtt kész vázlat sem megy ki
-    if (finalOrder) {
-      const cancelled = await this.cancellation.of(finalOrder);
+    // A LEMONDOTT RENDELÉS BIZONYLATA A SZERKESZTŐBŐL SEM (ba6b8256 a végszámlára, barracuda a #2992-n; cc4a8ccb a
+    // többire): a lemondás előtt kész vázlat sem megy ki. A sztornó és a helyesbítő nincs a listán, azoknak mennie kell.
+    const billed = WEBSHOP_REQUEST_NAMES[row.documentType];
+    const billedOrder = billed ? (finalOrder ?? webshopOrderOf(row)) : null;
+    if (billedOrder) {
+      const cancelled = await this.cancellation.of(billedOrder);
       if (cancelled === "unreadable")
         throw new ServiceUnavailableException(
-          "A webshop nem olvasható, ezért nem tudjuk, le van-e mondva a rendelés: a végszámla most nem megy ki. Próbáld újra, amikor a webshop elérhető.",
+          `A webshop nem olvasható, ezért nem tudjuk, le van-e mondva a rendelés: ${billed === "előlegszámla" ? "az" : "a"} ${billed} most nem megy ki. Próbáld újra, amikor a webshop elérhető.`,
         );
       if (cancelled)
         throw new ConflictException(
-          cancelledOrderRefusal(cancelled, "végszámla nem állítható ki"),
+          cancelledOrderRefusal(cancelled, `${billed} nem állítható ki`),
         );
     }
     // AZ ELŐLEG KULCSONKÉNT A VÉGSZÁMLÁN (barracuda N3b): egy előleg utáni rendelés-szerkesztés nem hagyhat negatív sort egy kulcson
@@ -423,15 +583,18 @@ export class BillingDocumentIssueService {
       throw error;
     }
 
-    if (
-      !(await this.repository.claim({
-        id,
-        expectedUpdatedAt: new Date(expectedUpdatedAt),
-        actorUserId: user.id,
-      }))
-    )
+    const claimed = await this.repository.claim({
+      id,
+      expectedUpdatedAt: new Date(expectedUpdatedAt),
+      actorUserId: user.id,
+    });
+    if (claimed === "stale")
       throw new ConflictException(
         "A vázlatot időközben mentették vagy már kiállítják: töltsd újra, és nézd meg, mi változott.",
+      );
+    if (claimed !== "ok")
+      throw new ConflictException(
+        `A(z) ${claimed.quoteAmended.quoteNumber} ajánlatot a vázlat óta módosították (most v${claimed.quoteAmended.versionNumber}): előbb frissítsd a tételeket az ajánlatból.`,
       );
 
     // A FOGLALÁS UTÁN MÉG EGYSZER (barracuda, #1674): a fenti őr és az előleg
@@ -470,6 +633,12 @@ export class BillingDocumentIssueService {
     if (webshopRace) {
       await this.repository.markFailed(id, webshopRace);
       throw new ConflictException(webshopRace);
+    }
+    // és a pénztári eladásra: két vázlat ugyanabból az eladásból egyszerre kiállítva
+    const posSaleRace = await this.posSaleProblem(row);
+    if (posSaleRace) {
+      await this.repository.markFailed(id, posSaleRace);
+      throw new ConflictException(posSaleRace);
     }
 
     let response;
@@ -519,13 +688,14 @@ export class BillingDocumentIssueService {
             vatAmount: String(response.grossTotal - response.netTotal),
             grossAmount: String(response.grossTotal),
           }
-        : input.totals;
+        : input.sentTotals;
+    // végszámlán a számított végösszeg a levonás UTÁNI (`sentTotals`): a Számlázz.hu is azt mondja a bizonylat végösszegének
     if (
-      Number(totals.grossAmount) !== Number(input.totals.grossAmount) ||
-      Number(totals.netAmount) !== Number(input.totals.netAmount)
+      Number(totals.grossAmount) !== Number(input.sentTotals.grossAmount) ||
+      Number(totals.netAmount) !== Number(input.sentTotals.netAmount)
     )
       this.logger.warn(
-        `A(z) ${response.invoiceNumber} végösszege eltér a számítottól (Számlázz.hu ${totals.netAmount}/${totals.grossAmount}, számított ${input.totals.netAmount}/${input.totals.grossAmount}).`,
+        `A(z) ${response.invoiceNumber} végösszege eltér a számítottól (Számlázz.hu ${totals.netAmount}/${totals.grossAmount}, számított ${input.sentTotals.netAmount}/${input.sentTotals.grossAmount}).`,
       );
 
     const delivery = billingEmailDelivery(

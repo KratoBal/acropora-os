@@ -156,10 +156,25 @@ describe("handoverMailAuditNote", () => {
         kind: "send",
         to: [{ email: "uzem@partner.hu", name: "Üzemeltető Ubul" }],
       },
-      { kind: "on", to: "proba@acropora.hu" },
+      { kind: "on", to: "proba@acropora.hu", sink: "redirect" },
     );
 
     assert.match(sor, /ÁTIRÁNYÍTVA/);
+    assert.doesNotMatch(sor, /@/);
+  });
+
+  it("a GYŰJTŐBE tett levél sora azt mondja, hogy senkinek nem ment ki (teszt-levelgyujto-os)", () => {
+    const sor = handoverMailAuditNote(
+      {
+        kind: "send",
+        to: [{ email: "uzem@partner.hu", name: "Üzemeltető Ubul" }],
+      },
+      { kind: "on", to: "proba@acropora.hu", sink: "collect" },
+    );
+
+    assert.match(sor, /TESZT-GYŰJTŐBE/);
+    assert.match(sor, /NEM kapta meg/);
+    assert.doesNotMatch(sor, /ÁTIRÁNYÍTVA/);
     assert.doesNotMatch(sor, /@/);
   });
 });

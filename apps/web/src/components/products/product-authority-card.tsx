@@ -99,7 +99,27 @@ export function ProductAuthorityCard({
       }
       bodyClassName="space-y-3 px-5 py-5"
     >
-      {authority === "ACROPORA" ? (
+      {authority === "ACROPORA" && product.origin === "LOCAL" ? (
+        /*
+          AZ OS-BEN FELVETT TERMÉK (kártya 94f8e5d0, acrobot 71030): sosem volt a UNAS-ban, tehát nincs "átvételkori UNAS-érték", ami befagyna. A másik ág szövege
+          (átvett termék) rá nem igaz volt.
+        */
+        <div className="space-y-3">
+          <p className="text-sm leading-6 text-pilot-grey-600">
+            Ezt a terméket az OS-ben vették fel, nincs UNAS-párja, ezért a
+            webshop-szinkron nem érinti, és nincs mit átvenni vagy befagyasztani
+            rajta.
+          </p>
+          <ScopeList title="Itt szerkesztjük" items={TAKEOVER_EDITABLE} />
+          <p className="text-sm leading-6 text-pilot-grey-600">
+            A változatnál az ár és az ÁFA-kulcs szerkeszthető. A mértékegységet
+            és a gyártói cikkszámot ma nem lehet itt átírni, ezért a
+            mértékegységet a felvételkor kell jól megadni.
+          </p>
+        </div>
+      ) : null}
+
+      {authority === "ACROPORA" && product.origin !== "LOCAL" ? (
         <div className="space-y-3">
           <p className="text-sm leading-6 text-pilot-grey-600">
             A webshop-szinkron ezt a terméket teljes egészében kihagyja, tehát

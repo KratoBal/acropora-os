@@ -406,6 +406,16 @@ ENV NODE_ENV=production
 # Re-declare in this stage - Docker ARGs do not automatically carry across
 # FROM boundaries, each stage that needs one must re-declare it.
 ARG RELEASE_COMMIT_SHA=""
+# THE COOLIFY BUILD'S OWN COMMIT (card: the live /health said image-missing,
+# 2026-12-12). Coolify passes no RELEASE_COMMIT_SHA; it passes SOURCE_COMMIT
+# as a build argument only when the application's "Include Source Commit in
+# Build" setting is on (app/Jobs/ApplicationDeploymentJob.php, measured on the
+# Coolify source), and 'unknown' when it has no commit. It is a FALLBACK: an
+# explicit RELEASE_COMMIT_SHA (the CI's and the GHCR images') wins. It is NOT
+# held to the build-failing check below: a malformed value ('unknown') must not
+# stop a deploy, and the runtime reader takes anything but a full SHA as null,
+# which is exactly today's "image-missing".
+ARG SOURCE_COMMIT=""
 # Bake the build-arg into the image itself as a real environment variable,
 # so the running container knows its own commit regardless of whatever
 # (if anything) the deploy platform's own runtime env config sets. Fails
@@ -420,14 +430,14 @@ RUN if [ -n "$RELEASE_COMMIT_SHA" ]; then \
       echo "$RELEASE_COMMIT_SHA" | grep -Eq '^[0-9a-f]{40}$' || \
       (echo "RELEASE_COMMIT_SHA=\"$RELEASE_COMMIT_SHA\" is not a well-formed 40-char lowercase hex git commit SHA" >&2 && exit 1); \
     fi
-ENV RELEASE_IMAGE_COMMIT_SHA=${RELEASE_COMMIT_SHA}
+ENV RELEASE_IMAGE_COMMIT_SHA=${RELEASE_COMMIT_SHA:-$SOURCE_COMMIT}
 # The RUNTIME commit too, as a default (task t-20261117-ghcr-kepek). A Coolify build passes no build argument and sets RELEASE_COMMIT_SHA at run
 # time from ${SOURCE_COMMIT}; an image built elsewhere and only pulled (GHCR) has no source commit on the platform, so that variable would resolve to
 # EMPTY and `currentReleaseCommitSha()` would be null. A platform value still wins over this default, and so does an EMPTY one: on an application
 # that pulls a pre-built image the `RELEASE_COMMIT_SHA=${SOURCE_COMMIT}` variable must therefore be REMOVED (docs/GHCR-IMAGES.md). With both set
 # from the same build argument `commitSourceState` reads `match` by construction; the measure of a deploy stays: the runtime commit equals the
 # commit the image was built from.
-ENV RELEASE_COMMIT_SHA=${RELEASE_COMMIT_SHA}
+ENV RELEASE_COMMIT_SHA=${RELEASE_COMMIT_SHA:-$SOURCE_COMMIT}
 
 # The deploy output is already @acropora/api's own root (package.json,
 # dist/, node_modules/ at the top level) — no apps/api subdirectory to

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   ServiceUnavailableException,
   UnprocessableEntityException,
@@ -10,6 +11,7 @@ import {
   WEBSHOP_ORDER_STATUSES,
   billingEmailModeFor,
   type AuthenticatedUser,
+  type BillingEmailMode,
   type BillingEmailStatus,
   type BillingDocumentDetail,
   type BillingIssueConfirmation,
@@ -23,9 +25,16 @@ import {
   type WebshopOrderStatus,
 } from "@acropora/types";
 import { Prisma } from "@acropora/database";
+import {
+  GIFT_CARD_CLIENT,
+  type GiftCardClientFactory,
+} from "../../webshop-gift-cards/webshop-gift-cards.service.js";
 
 import { BillingDocumentEmailDraftService } from "../../billing/billing-document-email-draft.service.js";
-import { BillingDocumentEmailService } from "../../billing/billing-document-email.service.js";
+import {
+  BillingDocumentEmailService,
+  isUnansweredLetter,
+} from "../../billing/billing-document-email.service.js";
 import {
   advanceRateUncovered,
   finalBalanceMismatch,
@@ -33,17 +42,26 @@ import {
 } from "../../billing/billing-document-issue.js";
 import { BillingDocumentIssueService } from "../../billing/billing-document-issue.service.js";
 import { BillingDocumentsService } from "../../billing/billing-documents.service.js";
+import {
+  webshopStockSettleEnabled,
+  webshopStockSettleSince,
+} from "../../billing/webshop-stock-settle.js";
 import type { BillingDocumentDraftDto } from "../../billing/dto/billing-document-draft.dto.js";
 import { CustomersRepository } from "../../customers/customers.repository.js";
 import type { CreateCustomerDto } from "../../customers/dto/customer.dto.js";
 import type { MedusaOrderDetailRow } from "../../integrations/medusa/medusa-admin.client.js";
 import {
   buyerMismatch,
+  missingBuyerFill,
   customerKeyOf,
   deliveryNoteDraftOf,
   cancelledOrderOf,
   cancelledOrderRefusal,
+  giftCardSaleOf,
+  goodsOf,
   invoiceDraftOf,
+  invoicePaymentMethodChoices,
+  type GiftCardDeduction,
   invoiceRefusal,
   newCustomerOf,
   orderTaxKeyOf,
@@ -51,8 +69,14 @@ import {
   advanceProformaDraftOf,
   proformaDraftOf,
   proformaRefusal,
+  siteStornoStockWarning,
 } from "./webshop-order-invoice.rules.js";
-import { loyaltyInvoiceShapeOf } from "./webshop-order-credits.rules.js";
+import {
+  GIFT_CARD_CREDIT_REFERENCE,
+  GIFT_CARD_INVOICE_SHAPE,
+  loyaltyInvoiceShapeOf,
+  nothingToPayOf,
+} from "./webshop-order-credits.rules.js";
 import {
   BANK_TRANSFER_PROVIDER_ID,
   orderPaymentProviderId,
@@ -89,6 +113,12 @@ function requireTransferGross(
     );
 }
 
+/** Which send of the proforma the page means (card 67fea282). */
+export interface ProformaPress {
+  requestId?: string;
+  mode?: BillingEmailMode;
+}
+
 /**
  * A WEBSHOP RENDELÉS SZÁMLÁJA (Rendelések, 4. PR). A rendelésből vázlat
  * készül a számlázásban (`WEBSHOP_ORDER` forrás, rendelésenként egy, fix
@@ -119,6 +149,8 @@ export class WebshopOrderInvoiceService {
     private readonly email: BillingDocumentEmailService,
     private readonly emailDrafts: BillingDocumentEmailDraftService,
     private readonly taxCheck: WebshopOrderTaxCheckService,
+    @Inject(GIFT_CARD_CLIENT)
+    private readonly giftCards: GiftCardClientFactory,
   ) {}
 
   /**
@@ -141,6 +173,8 @@ export class WebshopOrderInvoiceService {
     advance?: WebshopProformaAdvance,
     /** The amount the window showed: every first send carries it, and the issue checks it (barracuda on #2837). */
     shownGross?: string,
+    /** The page's key and mode of this press (card 67fea282); an older page names neither. */
+    press?: ProformaPress,
   ): Promise<WebshopOrderDetail> {
     return this.serial(orderId, () =>
       this.sendProformaNow(
@@ -150,6 +184,7 @@ export class WebshopOrderInvoiceService {
         confirmation,
         advance,
         shownGross,
+        press,
       ),
     );
   }
@@ -206,6 +241,11 @@ export class WebshopOrderInvoiceService {
   > {
     this.requireIssuing();
     const { order, status } = await this.orders.source(orderId);
+    // canceled in the shop (card cc4a8ccb): no payment request, neither a new one nor an issued one again
+    if (order.status === "canceled")
+      throw new ConflictException(
+        cancelledOrderRefusal("canceled", "díjbekérő nem küldhető"),
+      );
     if (
       orderPaymentProviderId(
         primaryPaymentCollection(order.payment_collections),
@@ -213,6 +253,10 @@ export class WebshopOrderInvoiceService {
     )
       throw new ConflictException(
         "Díjbekérő csak előre utalásos rendeléshez küldhető.",
+      );
+    if (nothingToPayOf(order))
+      throw new ConflictException(
+        "A rendelésen nincs fizetendő összeg, ezért díjbekérő nem küldhető.",
       );
     const refusal = proformaRefusal(statusOf(status?.status));
     if (refusal) throw new ConflictException(refusal);
@@ -252,9 +296,7 @@ export class WebshopOrderInvoiceService {
     if (taxRefusal) throw new ConflictException(taxRefusal);
 
     const customerId = await this.customerFor(order, user);
-    const buyer = await this.repository.customerBuyer(customerId);
-    if (!buyer)
-      throw new ConflictException("A rendelés OS-partnere nem található.");
+    const buyer = await this.filledBuyer(order, customerId, user);
     const mismatch = buyerMismatch(order, buyer);
     if (mismatch) throw new ConflictException(mismatch);
     // an advance proforma asks for part of the total (card d31a66a3, 2a); without one, the whole order as before
@@ -269,6 +311,7 @@ export class WebshopOrderInvoiceService {
           customerId,
           now,
           loyaltyShape: loyaltyInvoiceShapeOf(),
+          ...(await this.unitsOf(order)),
         });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
     let saved: BillingDocumentDetail = proforma
@@ -301,6 +344,7 @@ export class WebshopOrderInvoiceService {
     confirmation?: BillingIssueConfirmation,
     advance?: WebshopProformaAdvance,
     shownGross?: string,
+    press?: ProformaPress,
   ): Promise<WebshopOrderDetail> {
     const prepared = await this.prepareProforma(orderId, user, now, advance);
     const { order } = prepared;
@@ -355,11 +399,12 @@ export class WebshopOrderInvoiceService {
     const letter = await this.emailDrafts.templateDraft(
       orderLanguageOf(order.metadata),
     );
+    // the sending service drops a repeated key, and refuses a named mode the document is past (a first send after one went out)
     await this.email.send(
       proforma.id,
       {
-        requestId: randomUUID(),
-        mode,
+        requestId: press?.requestId ?? randomUUID(),
+        mode: press?.mode ?? mode,
         to: [order.email!.trim()],
         cc: [],
         bcc: [],
@@ -398,7 +443,8 @@ export class WebshopOrderInvoiceService {
   ): Promise<WebshopInvoiceIssueResult<WebshopOrderDetail>> {
     return this.serial(orderId, () =>
       this.issueNow(
-        (id, by, at) => this.prepareInvoice(id, by, at),
+        (id, by, at) =>
+          this.prepareInvoice(id, by, at, confirmation?.paymentMethod),
         orderId,
         user,
         now,
@@ -462,7 +508,10 @@ export class WebshopOrderInvoiceService {
           "A rendelés végszámlája már ki van állítva.",
         );
       const summary = await this.issuing.summary(prepared.saved.id, now);
-      return { ...summary, documentId: prepared.saved.id };
+      return this.withStockWarnings(
+        { ...summary, documentId: prepared.saved.id },
+        prepared.order,
+      );
     });
   }
 
@@ -492,13 +541,27 @@ export class WebshopOrderInvoiceService {
     orderId: string,
     user: AuthenticatedUser,
     now = new Date(),
+    paymentMethod?: string | null,
   ): Promise<WebshopInvoiceSummary> {
     return this.serial(orderId, async () => {
-      const prepared = await this.prepareInvoice(orderId, user, now);
+      const prepared = await this.prepareInvoice(
+        orderId,
+        user,
+        now,
+        paymentMethod,
+      );
       if (prepared.kind === "issued")
         throw new ConflictException("A rendelés számlája már ki van állítva.");
       const summary = await this.issuing.summary(prepared.saved.id, now);
-      return { ...summary, documentId: prepared.saved.id };
+      const choices = invoicePaymentMethodChoices(prepared.order);
+      return this.withStockWarnings(
+        {
+          ...summary,
+          documentId: prepared.saved.id,
+          paymentMethodChoices: choices ? [...choices] : null,
+        },
+        prepared.order,
+      );
     });
   }
 
@@ -599,6 +662,7 @@ export class WebshopOrderInvoiceService {
           error instanceof Error && error.message
             ? error.message
             : "A levél nem ment ki.",
+        ...(isUnansweredLetter(error) ? { unanswered: true as const } : {}),
       };
     }
   }
@@ -611,6 +675,8 @@ export class WebshopOrderInvoiceService {
     orderId: string,
     user: AuthenticatedUser,
     now: Date,
+    /** The window's pick of the payment method (a pay-at-store order); anything the order does not offer is refused. */
+    paymentMethod?: string | null,
   ): Promise<
     | { kind: "issued" }
     | {
@@ -621,7 +687,10 @@ export class WebshopOrderInvoiceService {
   > {
     this.requireIssuing();
 
-    const existing = (await this.repository.invoices([orderId])).get(orderId);
+    // a gift card sale's document is an advance invoice on the order's invoice id (S5): it is this order's invoice too
+    const existing =
+      (await this.repository.invoices([orderId])).get(orderId) ??
+      (await this.repository.giftCardSaleInvoices([orderId])).get(orderId);
     if (existing?.status === "ISSUED") return { kind: "issued" };
     if (existing?.status === "ISSUING")
       throw new ConflictException(
@@ -632,15 +701,51 @@ export class WebshopOrderInvoiceService {
         "A rendelés számlájának kiállítása elutasítva maradt. Nyisd meg a bizonylatot a Számlázásban, ott látod az okát.",
       );
 
+    // after a storno the order is invoiced again, on a new document (card 24a40d20)
+    const cancelled = existing
+      ? undefined
+      : (await this.repository.cancelledInvoices([orderId])).get(orderId);
+    if (cancelled) await this.requireRestored(orderId);
+
     const { order, status } = await this.orders.source(orderId);
+    // canceled in the shop's admin, whatever the business status says (card cc4a8ccb)
+    if (order.status === "canceled")
+      throw new ConflictException(
+        cancelledOrderRefusal("canceled", "számla nem állítható ki"),
+      );
     const refusal = invoiceRefusal(statusOf(status?.status));
     if (refusal) throw new ConflictException(refusal);
+    // a gift card's sale document is the order's one document (S5): a second one is not made here
+    if (cancelled && giftCardSaleOf(order) !== "none")
+      throw new ConflictException(
+        "Az ajándékkártya eladásának bizonylatát sztornózták: új bizonylat innen nem állítható ki, ezt kézzel kell rendezni.",
+      );
+    // the payment method pick (a pay-at-store order) is refused before any partner or draft is made
+    if (
+      paymentMethod &&
+      !invoicePaymentMethodChoices(order)?.includes(paymentMethod)
+    )
+      throw new BadRequestException(
+        invoicePaymentMethodChoices(order)
+          ? `A(z) „${paymentMethod}” fizetési mód ennél a rendelésnél nem választható.`
+          : "Ennél a rendelésnél a számla fizetési módja a rendelésé, nem választható.",
+      );
     const paid =
       orderPaymentProviderId(
         primaryPaymentCollection(order.payment_collections),
-      ) === BANK_TRANSFER_PROVIDER_ID
+      ) === BANK_TRANSFER_PROVIDER_ID &&
+      // nothing left to pay: no transfer is waited for. A recorded transfer is money that came in, and keeps the transfer's rules
+      !(
+        nothingToPayOf(order) &&
+        !(await this.repository.transferReceipts([orderId])).has(orderId)
+      )
         ? await this.paidTransfer(orderId, "whole")
         : null;
+    // a gift card is sold for a bank card only (Balázs, 2026-12-12 17:36 UTC): a transfer's invoice rules do not know its advance
+    if (paid && giftCardSaleOf(order) !== "none")
+      throw new ConflictException(
+        "Ajándékkártyát csak bankkártyával lehet venni: ennek az utalásos rendelésnek a számlája nem állítható ki, nézd meg, hogyan jött létre.",
+      );
 
     /*
       A NAV ÁLTAL ISMERETLEN VAGY HIBÁS ALAKÚ ADÓSZÁMRA NEM ÁLLÍTUNK KI SZÁMLÁT (kártya c977aed2, P2). A vevő létrehozása ELŐTT áll: egy hibás adószámmal ne maradjon utána OS-partner. A kirakat pénztára a céges vásárlás adószámát
@@ -651,16 +756,19 @@ export class WebshopOrderInvoiceService {
     if (taxRefusal) throw new ConflictException(taxRefusal);
 
     const customerId = await this.customerFor(order, user);
-    const buyer = await this.repository.customerBuyer(customerId);
-    if (!buyer)
-      throw new ConflictException("A rendelés OS-partnere nem található.");
+    const buyer = await this.filledBuyer(order, customerId, user);
     const mismatch = buyerMismatch(order, buyer);
     if (mismatch) throw new ConflictException(mismatch);
     const draft = invoiceDraftOf(order, {
       customerId,
       now,
       loyaltyShape: loyaltyInvoiceShapeOf(),
+      giftCardShape: GIFT_CARD_INVOICE_SHAPE,
+      giftCardDeductions: await this.giftCardDeductions(order),
       ...(paid ? { paidOn: paid.receivedOn } : {}),
+      ...(paymentMethod ? { paymentMethod } : {}),
+      ...(await this.stockProductsOf(order)),
+      ...(await this.unitsOf(order)),
     });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
 
@@ -674,7 +782,17 @@ export class WebshopOrderInvoiceService {
               .updatedAt,
           }),
         )
-      : await this.documents.create(this.dto(draft.draft), user);
+      : await this.documents.create(
+          this.dto(
+            cancelled
+              ? {
+                  ...draft.draft,
+                  id: await this.repository.nextInvoiceDraftId(orderId),
+                }
+              : draft.draft,
+          ),
+          user,
+        );
     if (paid) {
       // the invoice names the proforma it settles; a write moves `updatedAt`, so the issue goes on with the fresh draft
       if (await this.repository.linkInvoiceProforma(saved.id, paid.proformaId))
@@ -682,6 +800,32 @@ export class WebshopOrderInvoiceService {
       requireTransferGross(saved, paid, "A számla");
     }
     return { kind: "draft", saved, order };
+  }
+
+  private async cancelledSale(orderId: string) {
+    const row = (await this.repository.cancelledInvoices([orderId])).get(
+      orderId,
+    );
+    return row ? { ...row, status: "ISSUED" as const } : undefined;
+  }
+
+  /**
+   * A CANCELLED INVOICE'S STOCK AND SHOP RESERVATION COME BACK BEFORE THE NEXT INVOICE TAKES THEM AGAIN. Settling a new
+   * invoice while the old one's restore is still owed finds nothing reserved, and the late restore then puts the
+   * reservation back under goods already invoiced.
+   */
+  private async requireRestored(orderId: string): Promise<void> {
+    const since = webshopStockSettleSince();
+    if (!since) return;
+    const pending = await this.repository.pendingInvoiceStock({
+      since,
+      orderIds: [orderId],
+      limit: 50,
+    });
+    if (pending.some((entry) => entry.missing === "restore"))
+      throw new ConflictException(
+        "A sztornózott számla készlete és a webshop foglalása még nincs visszaállítva, ezért új számla most nem készül. A rendszer újra megpróbálja: próbáld néhány perc múlva.",
+      );
   }
 
   /**
@@ -718,6 +862,11 @@ export class WebshopOrderInvoiceService {
       );
 
     const { order, status } = await this.orders.source(orderId);
+    const cancelled = cancelledOrderOf(order, status?.status);
+    if (cancelled)
+      throw new ConflictException(
+        cancelledOrderRefusal(cancelled, "előlegszámla nem állítható ki"),
+      );
     const refusal = proformaRefusal(statusOf(status?.status));
     if (refusal) throw new ConflictException(refusal);
     if (
@@ -779,6 +928,11 @@ export class WebshopOrderInvoiceService {
       throw new ConflictException(
         "A rendelés végszámlájának kiállítása elutasítva maradt. Nyisd meg a bizonylatot a Számlázásban, ott látod az okát.",
       );
+    if (
+      !existing &&
+      (await this.repository.cancelledInvoices([orderId])).has(orderId)
+    )
+      await this.requireRestored(orderId);
 
     const { order, status } = await this.orders.source(orderId);
     // a cancelled order gets no final invoice (barracuda N3a), before the status rule, which knows only the unsuccessful close
@@ -820,20 +974,33 @@ export class WebshopOrderInvoiceService {
       customerId: advance.customer.id,
       now,
       loyaltyShape: loyaltyInvoiceShapeOf(),
+      giftCardShape: GIFT_CARD_INVOICE_SHAPE,
+      giftCardDeductions: await this.giftCardDeductions(order),
       paidOn: balance.receivedOn,
+      ...(await this.stockProductsOf(order)),
+      ...(await this.unitsOf(order)),
     });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
-    const made = await this.documents.finalFromAdvance(
-      advanceInvoice.id,
-      user,
-      {
-        lines: draft.draft.lines,
-      },
-    );
+    let made = await this.documents.finalFromAdvance(advanceInvoice.id, user, {
+      lines: draft.draft.lines,
+    });
     if (made.status === "ISSUED") return { kind: "issued" };
     if (made.status !== "DRAFT")
       throw new ConflictException(
         "A rendelés végszámlája kiállítás alatt van vagy elutasítva maradt: nézd meg a Számlázásban.",
+      );
+    // `finalFromAdvance` returns an existing draft as it is: its lines are rewritten from the order, so a draft made
+    // before the lines named products, or before a line was swapped, takes the right stock (card 24a40d20)
+    if (webshopStockSettleEnabled() && existing?.id === made.id)
+      made = await this.documents.update(
+        made.id,
+        this.dto({
+          ...draft.draft,
+          id: undefined,
+          documentType: "FINAL_INVOICE",
+          invoiceFormat: made.invoiceFormat,
+          expectedUpdatedAt: made.updatedAt,
+        }),
       );
     const saved = (await this.repository.setDraftDays(
       made.id,
@@ -952,6 +1119,13 @@ export class WebshopOrderInvoiceService {
       await this.repository.invoices([orderId], "DELIVERY_NOTE")
     ).get(orderId);
     if (existing?.status === "ISSUED") return this.orders.detail(orderId, now);
+    // nothing leaves for an order that is over (card cc4a8ccb)
+    const { order, status } = await this.orders.source(orderId);
+    const calledOff = cancelledOrderOf(order, status?.status);
+    if (calledOff)
+      throw new ConflictException(
+        cancelledOrderRefusal(calledOff, "szállítólevél nem állítható ki"),
+      );
     if (existing?.status === "ISSUING")
       throw new ConflictException(
         "Ennek a rendelésnek a szállítólevele már kiállítás alatt van, és ellenőrzésre vár: nézd meg a Számlázz.hu-n, mielőtt újra próbálod.",
@@ -991,6 +1165,112 @@ export class WebshopOrderInvoiceService {
   }
 
   /** A vázlat a számlázás DTO-ja: ugyanazt a normalizálást kapja, mint a felületről jövő. */
+  /**
+   * THE SOLD CARDS BEHIND THE ORDER'S GIFT CARD CREDITS (card fc2b3d19, S5), by credit line id: the card from the shop (the credit
+   * line's `reference_id`), and the sale's issued document from the OS (the card's `order_id`). A card issued from the OS (no
+   * sale) is `null`: its line stays the 0% payment. A credit with no card id is left out, and the draft refuses it by name.
+   * Stops, naming the card, when the sale's document is not issued or was cancelled: there is nothing yet to take off.
+   */
+  private async giftCardDeductions(
+    order: MedusaOrderDetailRow,
+  ): Promise<Map<string, GiftCardDeduction | null>> {
+    const result = new Map<string, GiftCardDeduction | null>();
+    const lines = (order.credit_lines ?? []).filter(
+      (line) =>
+        line.reference === GIFT_CARD_CREDIT_REFERENCE && line.reference_id,
+    );
+    if (!lines.length) return result;
+    const client = await this.giftCards();
+    for (const line of lines) {
+      let card: Awaited<ReturnType<typeof client.get>>;
+      try {
+        card = await client.get(line.reference_id!);
+      } catch {
+        throw new ServiceUnavailableException(
+          "A rendelésen beváltott ajándékkártya nem olvasható a webshopból, ezért a számla most nem készül el: próbáld újra.",
+        );
+      }
+      if (card.source !== "sale" || !card.order_id) {
+        result.set(line.id, null);
+        continue;
+      }
+      const sale =
+        (await this.repository.giftCardSaleInvoices([card.order_id])).get(
+          card.order_id,
+        ) ??
+        (await this.repository.invoices([card.order_id])).get(card.order_id) ??
+        // a cancelled sale document: named as cancelled below, not as never issued
+        (await this.cancelledSale(card.order_id));
+      const name = `Az ajándékkártya (…${card.code_last4})`;
+      if (sale?.status !== "ISSUED" || !sale.number)
+        throw new ConflictException(
+          `${name} eladásának bizonylata még nincs kiállítva, ezért a beváltás nem vonható le: előbb a kártyát vásárló rendelés bizonylatát állítsd ki.`,
+        );
+      const document = await this.documents.detail(sale.id);
+      if (document.cancellation)
+        throw new ConflictException(
+          `${name} eladásának bizonylatát (${sale.number}) sztornózták, ezért a beváltás nem vonható le: ezt kézzel kell rendezni.`,
+        );
+      const rates = [
+        ...new Set(document.lines.map((row) => Number(row.vatRatePercent))),
+      ];
+      if (rates.length !== 1)
+        throw new ConflictException(
+          `${name} eladásának bizonylatán (${sale.number}) nem egy ÁFA-kulcs áll, ezért a levonás kulcsa nem állapítható meg.`,
+        );
+      result.set(line.id, {
+        documentNumber: sale.number,
+        rate: rates[0]!,
+        saleGross: Number(document.totals.grossAmount),
+        redeemedTotal:
+          Math.round((card.initial_amount - card.balance) * 100) / 100,
+        last4: card.code_last4,
+      });
+    }
+    return result;
+  }
+
+  /** The OS product of each goods line, only with `WEBSHOP_STOCK_SETTLE` on: otherwise no line names a product. */
+  private async stockProductsOf(order: MedusaOrderDetailRow) {
+    if (!webshopStockSettleEnabled()) return {};
+    return {
+      stockProducts: await this.repository.webshopStockProducts(
+        goodsOf(order).flatMap((line) => line.sku ?? []),
+      ),
+    };
+  }
+
+  /** The goods' OS units, whatever the stock switch says: the line's unit is not a stock movement (card 243c26b7). */
+  private async unitsOf(order: MedusaOrderDetailRow) {
+    return {
+      units: await this.repository.unitsBySku(
+        goodsOf(order).flatMap((line) => line.sku ?? []),
+      ),
+    };
+  }
+
+  /** The window says which goods the invoice will not take from stock. */
+  private async withStockWarnings(
+    summary: WebshopInvoiceSummary,
+    order: MedusaOrderDetailRow,
+  ): Promise<WebshopInvoiceSummary> {
+    if (!webshopStockSettleEnabled()) return summary;
+    const cancelled = (await this.repository.cancelledInvoices([order.id])).get(
+      order.id,
+    );
+    const warnings = [
+      ...(cancelled?.feedOnly
+        ? [siteStornoStockWarning(cancelled.number)]
+        : []),
+      ...(await this.repository.webshopStockWarnings(goodsOf(order))),
+    ];
+    if (!warnings.length) return summary;
+    return {
+      ...summary,
+      stockWarnings: [...(summary.stockWarnings ?? []), ...warnings],
+    };
+  }
+
   private dto(draft: BillingDocumentDraftInput): BillingDocumentDraftDto {
     return draft as BillingDocumentDraftDto;
   }
@@ -1012,7 +1292,20 @@ export class WebshopOrderInvoiceService {
       );
     // (1) a rendelés kulcsa már kötött egy vevőhöz
     const linked = await this.repository.customerByKey(key);
-    if (linked) return linked;
+    const taxKey = orderTaxKeyOf(order);
+    if (linked && !taxKey) return linked;
+    /*
+      (1b) A CÉGES RENDELÉS SZÁMLÁJA A RENDELÉS CÉGÉÉ, NEM A VEVŐ SAJÁT PARTNERÉÉ (Balázs 2026-12-17 10:53 UTC, acrobot 75970): egy belépett
+      vevő céges rendelésének kulcsa a magán-partneréhez volt kötve, és a számla oda ment volna (a kiállítást csak az eltérés-ellenőrzés
+      állította meg). Ha a rendelésen adószám áll, a kulcs szerinti partner csak akkor marad, ha ugyanaz az adószáma; különben az
+      adószám dönt (2), a kulcs a magán-partneren marad, és nem kötjük át.
+    */
+    if (linked && taxKey) {
+      const sameTax = (await this.repository.customersByTaxKey(taxKey)).some(
+        (match) => match.id === linked,
+      );
+      if (sameTax) return linked;
+    }
 
     /*
       (2) A CÉGET AZ ADÓSZÁM AZONOSÍTJA, NEM AZ E-MAIL (kártya c499739d, Balázs 2026-11-11 10:54 UTC, joggal): egy webshopos céges
@@ -1020,7 +1313,6 @@ export class WebshopOrderInvoiceService {
       rendelésen van adószám, az adószám kulcsa (magyar: az első nyolc számjegy; közösségi: országkóddal) dönt: egy találat az a vevő,
       TÖBB találat nem készül el számla (a vevők összevonása dönt, nem mi), nincs találat: új vevő, az e-mail NEM számít.
     */
-    const taxKey = orderTaxKeyOf(order);
     if (taxKey) {
       const allByTax = await this.repository.customersByTaxKey(taxKey);
       /*
@@ -1041,11 +1333,12 @@ export class WebshopOrderInvoiceService {
             )}). Vond össze vagy archiváld a fölöslegeset, utána állítsd ki a számlát.`,
         );
       const found = byTax[0];
+      // the key stays where it is (1b): a company partner found by the tax number is not linked to a key another partner holds
       if (found)
-        return found.linked
+        return found.linked || linked
           ? found.id
           : this.repository.linkCustomer(found.id, key);
-      return this.newCustomer(order, user, key);
+      return this.newCustomer(order, user, linked ? null : key);
     }
 
     // (3) adószám NÉLKÜL (magánszemély): az e-mail cím, mint eddig
@@ -1069,10 +1362,83 @@ export class WebshopOrderInvoiceService {
     return this.newCustomer(order, user, key);
   }
 
+  /**
+   * A partner számlázási adatai, az üres mezők a rendelésből kitöltve (75969, 75970; `missingBuyerFill`): az üres partner-mező hiányzó
+   * adat, nem eltérés. Ami a partneren más értékkel áll, azt nem írja felül: az eltérés marad, és a dolgozó dönt.
+   */
+  private async filledBuyer(
+    order: MedusaOrderDetailRow,
+    customerId: string,
+    user: AuthenticatedUser,
+  ) {
+    const buyer = await this.repository.customerBuyer(customerId);
+    if (!buyer)
+      throw new ConflictException("A rendelés OS-partnere nem található.");
+    const fill = missingBuyerFill(order, buyer);
+    if (!fill) return buyer;
+    await this.repository.fillCustomerBuyer(customerId, fill, {
+      orderId: order.id,
+      userId: user.id,
+    });
+    return (await this.repository.customerBuyer(customerId)) ?? buyer;
+  }
+
+  /**
+   * "PARTNER FRISSÍTÉSE A RENDELÉS ADATAIVAL" (75969): a kiállítás ablakából, egy valódi eltérésnél. Ugyanaz a partner, amit a kiállítás
+   * választana (`customerFor`), és a rendelés számlázási adatai rá kerülnek. A válasz a friss összegző-hiba nélküli állapotot nem
+   * ígéri: az ablak utána újra kéri az összegzőt.
+   */
+  async syncBuyer(
+    orderId: string,
+    user: AuthenticatedUser,
+  ): Promise<{ customerId: string }> {
+    return this.serial(orderId, async () => {
+      const { order } = await this.orders.source(orderId);
+      const wanted = newCustomerOf(order);
+      if (!wanted.ok) throw new ConflictException(wanted.message);
+      const customerId = await this.customerFor(order, user);
+      /*
+        MAGÁNSZEMÉLY RENDELÉSE CÉGADATOS PARTNEREN (barracuda 75994): az e-mail alapján talált partner egy cég (adószám vagy cégnév
+        áll rajta). Átírva egy gombnyomás vinné el a cég adószámát, és a név-eltérés a cégnév miatt meg is maradna. Ehelyett a rendelés
+        saját magánszemély-partnert kap a rendelés adataiból, és a kulcsa oda kerül; a cég változatlan.
+      */
+      const key = customerKeyOf(order);
+      if (
+        wanted.customer.type === "PERSON" &&
+        key &&
+        (await this.repository.customerHasCompanyData(customerId))
+      ) {
+        // the new partner and its key in ONE transaction: a failed move leaves no key-less partner behind (barracuda 76076)
+        const created = await this.customers.create(
+          wanted.customer as CreateCustomerDto,
+          user.id,
+          (tx, newId) =>
+            this.repository.moveCustomerKey(
+              key,
+              customerId,
+              newId,
+              { orderId, userId: user.id },
+              tx,
+            ),
+        );
+        return { customerId: created.id };
+      }
+      const { addresses, ...customer } = wanted.customer;
+      const { type: _type, isDefault: _isDefault, ...address } = addresses[0]!;
+      await this.repository.syncCustomerBuyer(
+        customerId,
+        { ...customer, address },
+        { orderId, userId: user.id },
+      );
+      return { customerId };
+    });
+  }
+
   private async newCustomer(
     order: MedusaOrderDetailRow,
     user: AuthenticatedUser,
-    key: string,
+    /** null: the key is another partner's (1b), the new company partner is not linked */
+    key: string | null,
   ): Promise<string> {
     const wanted = newCustomerOf(order);
     if (!wanted.ok) throw new ConflictException(wanted.message);
@@ -1080,6 +1446,6 @@ export class WebshopOrderInvoiceService {
       wanted.customer as CreateCustomerDto,
       user.id,
     );
-    return this.repository.linkCustomer(created.id, key);
+    return key ? this.repository.linkCustomer(created.id, key) : created.id;
   }
 }

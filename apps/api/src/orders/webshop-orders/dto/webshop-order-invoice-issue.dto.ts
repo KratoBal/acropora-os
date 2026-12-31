@@ -1,9 +1,15 @@
 import { BadRequestException } from "@nestjs/common";
-import type { WebshopProformaAdvance } from "@acropora/types";
+import {
+  BILLING_EMAIL_MODES,
+  type BillingEmailMode,
+  type WebshopProformaAdvance,
+} from "@acropora/types";
 import {
   IsBoolean,
+  IsIn,
   IsOptional,
   IsString,
+  IsUUID,
   Length,
   Matches,
   ValidateIf,
@@ -34,6 +40,22 @@ export class WebshopOrderInvoiceIssueDto {
 
   @IsBoolean()
   send!: boolean;
+
+  /** A pay-at-store order's chosen payment method (`invoicePaymentMethodChoices`); the service refuses any other. */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @Length(1, 40)
+  paymentMethod?: string | null;
+}
+
+/** The order invoice's summary: the payment method the window shows, when the order offers a choice. */
+export class WebshopOrderInvoiceSummaryDto {
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @Length(1, 40)
+  paymentMethod?: string | null;
 }
 
 /**
@@ -99,4 +121,16 @@ export class WebshopProformaSendDto extends WebshopProformaAdvanceDto {
   @IsString()
   @Length(64, 64)
   fingerprint?: string;
+
+  /*
+    WHICH SEND THE PAGE MEANS (card 67fea282), as the document page's `POST :id/email` names it: the key of this press (a press after a
+    lost answer repeats it) and the mode the page's state shows. Optional: a page loaded before the release sends neither.
+  */
+  @IsOptional()
+  @IsUUID()
+  requestId?: string;
+
+  @IsOptional()
+  @IsIn(BILLING_EMAIL_MODES)
+  mode?: BillingEmailMode;
 }

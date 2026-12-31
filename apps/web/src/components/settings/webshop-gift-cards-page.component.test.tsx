@@ -15,6 +15,9 @@ const api = vi.hoisted(() => ({
   get: vi.fn(),
   issue: vi.fn(),
   disable: vi.fn(),
+  // the designs editor on the same page (fc2b3d19, S3): none here
+  designs: vi.fn(async () => ({ designs: [] })),
+  saveDesigns: vi.fn(),
 }));
 const auth = vi.hoisted(() => ({ role: "OWNER" as "OWNER" | "WAREHOUSE" }));
 vi.mock("@/components/auth/auth-provider", () => ({

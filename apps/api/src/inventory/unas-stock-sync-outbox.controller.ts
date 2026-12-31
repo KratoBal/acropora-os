@@ -16,6 +16,7 @@ import {
   UnasStockSyncOutboxRepository,
   type UnasStockSyncOutboxStatus,
 } from "./unas-stock-sync-outbox.repository.js";
+import { unasWriteBlock } from "../imports/unas/unas-write-switch.js";
 
 const VALID_STATUSES: readonly UnasStockSyncOutboxStatus[] = [
   "PENDING",
@@ -68,6 +69,7 @@ export class UnasStockSyncOutboxController {
       this.repository.lastSuccessfulPublishAt(),
     ]);
     return {
+      writeBlockedBy: unasWriteBlock(),
       workerEnabled: config.enabled,
       intervalMs: config.enabled ? config.intervalMs : null,
       counts,

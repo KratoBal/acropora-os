@@ -133,7 +133,7 @@ export function OperationsLogReport() {
           Helyszín
           <select
             aria-label="Helyszín"
-            className="mt-1 block h-10 w-full rounded-lg border border-pilot-grey-200 bg-white px-3 text-sm text-pilot-grey-900"
+            className="mt-1 block h-10 w-full rounded-lg border border-pilot-grey-500 bg-white px-3 text-sm text-pilot-grey-900"
             value={departmentId}
             onChange={(event) => setDepartmentId(event.target.value)}
             disabled={sites === null || options.length === 0}
@@ -151,7 +151,7 @@ export function OperationsLogReport() {
           <input
             aria-label="Hónap"
             type="month"
-            className="mt-1 block h-10 w-full rounded-lg border border-pilot-grey-200 bg-white px-3 text-sm text-pilot-grey-900"
+            className="mt-1 block h-10 w-full rounded-lg border border-pilot-grey-500 bg-white px-3 text-sm text-pilot-grey-900"
             value={month}
             onChange={(event) => setMonth(event.target.value)}
           />

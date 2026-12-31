@@ -28,10 +28,59 @@ export function szamlazzAgentStubMode(
   return environment.SZAMLAZZ_AGENT_MODE?.trim().toLowerCase() === "stub";
 }
 
-/** Egy minimális, érvényes PDF egy sor szöveggel (Helvetica, csak ASCII). */
-function stubPdf(text: string): Buffer {
-  const safe = text.replace(/[^\x20-\x7e]/g, "?").replace(/[()\\]/g, "");
-  const stream = `BT /F1 14 Tf 72 760 Td (${safe}) Tj ET`;
+/** A PDF sora: ékezet nélkül (a Helvetica beépített kódolása nem ismeri az ő-t, ű-t), csak ASCII, zárójel és visszaper nélkül. */
+function pdfLine(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\x20-\x7e]/g, "?")
+    .replace(/[()\\]/g, "");
+}
+
+const COMMENT_LINE_CHARS = 90;
+const COMMENT_MAX_LINES = 20;
+
+/**
+ * A SZÁMLA MEGJEGYZÉSE A TESZT PDF-EN (acrobot 75894, barracuda kapujának 10. lépése): az előlegszámla "Pénzügyi teljesítést nem
+ * igényel" megjegyzése (`ADVANCE_NO_PAYMENT_NOTE`) a teszten mérhető legyen, ezért a kért XML `fejlec` megjegyzése a lapra kerül,
+ * ékezet nélkül, sorokra tördelve. CSAK a fejléc mezője: a vevő és a tételek megjegyzése nem, és a beállításokhoz (az Agent-kulcs) nem
+ * nyúl. Megjegyzés nélkül a lap az, ami volt.
+ */
+export function stubHeaderCommentLines(xml: string | undefined): string[] {
+  const header = /<fejlec>([\s\S]*?)<\/fejlec>/.exec(xml ?? "")?.[1];
+  const raw =
+    header && /<megjegyzes>([\s\S]*?)<\/megjegyzes>/.exec(header)?.[1];
+  if (!raw) return [];
+  const text = raw
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+  const lines: string[] = [];
+  for (const paragraph of text.split(/\r?\n/)) {
+    let rest = pdfLine(paragraph).trim();
+    if (!rest) continue;
+    while (rest.length > COMMENT_LINE_CHARS) {
+      const cut = rest.lastIndexOf(" ", COMMENT_LINE_CHARS);
+      const at = cut > 0 ? cut : COMMENT_LINE_CHARS;
+      lines.push(rest.slice(0, at));
+      rest = rest.slice(at).trim();
+    }
+    lines.push(rest);
+  }
+  return lines.length
+    ? ["Megjegyzes:", ...lines].slice(0, COMMENT_MAX_LINES + 1)
+    : [];
+}
+
+/** Egy minimális, érvényes PDF néhány sor szöveggel (Helvetica, csak ASCII); az első sor a régi címsor. */
+function stubPdf(text: string, extra: readonly string[] = []): Buffer {
+  const rows = [pdfLine(text), ...extra.map(pdfLine)];
+  const stream = `BT /F1 14 Tf 72 760 Td (${rows[0]}) Tj${rows
+    .slice(1)
+    .map((row) => ` 0 -20 Td (${row}) Tj`)
+    .join("")} ET`;
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -66,13 +115,19 @@ export class StubSzamlazzAgentClient
     if (xml?.includes("<elonezetpdf>true</elonezetpdf>"))
       return {
         successful: true,
-        pdf: stubPdf("MINTA, NEM VALODI SZAMLA (elonezet, teszt-szerver)"),
+        pdf: stubPdf(
+          "MINTA, NEM VALODI SZAMLA (elonezet, teszt-szerver)",
+          stubHeaderCommentLines(xml),
+        ),
       };
     const number = `TESZT-${this.now().getFullYear()}-${randomUUID().slice(0, 8).toUpperCase()}`;
     return {
       successful: true,
       invoiceNumber: number,
-      pdf: stubPdf(`TESZT SZAMLA, NEM VALODI: ${number}`),
+      pdf: stubPdf(
+        `TESZT SZAMLA, NEM VALODI: ${number}`,
+        stubHeaderCommentLines(xml),
+      ),
     };
   }
 

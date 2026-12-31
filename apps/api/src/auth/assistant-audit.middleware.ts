@@ -44,12 +44,17 @@ export class AssistantAuditMiddleware implements NestMiddleware {
       next();
       return;
     }
-    const session = await this.sessions.findAssistant(token);
+    const session = await this.sessions.findRestricted(token);
     if (!session) {
       next();
       return;
     }
     request.sessionKind = session.kind;
+    // OnDemand's session is not audited call by call: its guards decide, and what it writes stands in the project's own log
+    if (session.kind !== "ASSISTANT_READONLY") {
+      next();
+      return;
+    }
     const entry: AssistantAuditRequest = {
       actorUserId: session.userId,
       sessionId: session.id,

@@ -344,6 +344,37 @@ export function getBillingCapabilities(
   };
 }
 
+/**
+ * VEVŐI MEGKERESÉSEK (task beszerzes-s3, card 7fdeb4bb): the server's `sourcing.view` / `sourcing.manage` pair (SALES
+ * both, WAREHOUSE view only, MANAGER by the template, machine and service roles none), and `customers.view` for the
+ * quick entry's customer suggestions (WAREHOUSE has no customer list: it types the name). Measured by the same two
+ * server-side mirror guards as the others.
+ */
+export interface SourcingCapabilities {
+  sourcingView: boolean;
+  sourcingManage: boolean;
+  customersView: boolean;
+}
+
+export function getSourcingCapabilities(
+  subject: CapabilitySubject,
+): SourcingCapabilities {
+  if (subject.permissions)
+    return {
+      sourcingView: subject.permissions.includes("sourcing.view"),
+      sourcingManage: subject.permissions.includes("sourcing.manage"),
+      customersView: subject.permissions.includes("customers.view"),
+    };
+  // the role table: only against an older server that does not send the list
+  const role = subject.role;
+  const office = role === "OWNER" || role === "ADMIN" || role === "MANAGER";
+  return {
+    sourcingView: office || role === "SALES" || role === "WAREHOUSE",
+    sourcingManage: office || role === "SALES",
+    customersView: office || role === "SALES" || role === "VIEWER",
+  };
+}
+
 export function userRoleLabel(role: UserRole): string {
   const labels: Record<UserRole, string> = {
     OWNER: "Tulajdonos",

@@ -58,6 +58,29 @@ describe("toSuggestion state and staleness", () => {
     assert.equal(toSuggestion(row("d", "UNASSIGNED", 200), NOW).stale, true);
   });
 
+  it("counts the age from the day the file arrived, the storing day only when that is missing (task os-javaslat-elavult-beerkezes)", () => {
+    // a re-read stored an old file again yesterday: it arrived 90 days ago, so it is stale
+    assert.equal(
+      toSuggestion(
+        row("f", "UNASSIGNED", 1, {
+          receivedAt: new Date(NOW.getTime() - 90 * DAY),
+        }),
+        NOW,
+      ).stale,
+      true,
+    );
+    // stored long ago, but it arrived 30 days ago: not stale
+    assert.equal(
+      toSuggestion(
+        row("g", "UNASSIGNED", 200, {
+          receivedAt: new Date(NOW.getTime() - 30 * DAY),
+        }),
+        NOW,
+      ).stale,
+      false,
+    );
+  });
+
   it("never calls a Jev suggestion stale, however old", () => {
     const suggestion = toSuggestion(
       row("e", "SUGGESTED", 200, { suggestionConfidence: "0.9" as never }),
@@ -98,6 +121,188 @@ describe("toSuggestion state and staleness", () => {
         null,
       ],
     );
+  });
+});
+
+/*
+  A BANKI ADAT ELŐTT ÉRKEZETT JAVASLATOK EGY GOMBRA (task os-javaslat-tomeges-elvetes, acrobot 70057). MI PIROSÍT: ha a banki adat első hónapja
+  nem az első terhelés hónapjának első napja; ha a Jev javaslata, a később érkezett vagy egy másolat külön sorként is számít; ha a beérkezés
+  hiányában nem a tárolás napja dönt; ha a dátum későbbi lehet a banki adatnál, vagy banki adat nélkül is elvet; ha az elvetés nem a meglévő
+  soronkénti úton megy a másolatokkal; ha a közben eldöntött sor elvetettnek számít, vagy az összesítő naplósor a kimaradtat is felsorolja.
+*/
+describe("InvoiceCollectionSuggestionsService: the suggestions before the bank data", () => {
+  const USER = { id: "user-1" } as never;
+  const day = (iso: string) => new Date(`${iso}T10:00:00.000Z`);
+  const rows = () => [
+    row("aug", "UNASSIGNED", 1, { receivedAt: day("2026-08-20") }),
+    // the same invoice number as "aug": a copy, one row with it
+    row("aug-copy", "UNASSIGNED", 1, {
+      receivedAt: day("2026-08-21"),
+      textReading: {
+        invoiceNumber: "RE-aug",
+        gross: "1063.00",
+        currency: "EUR",
+      },
+    }),
+    // no arrival day: the storing day decides
+    row("stored-july", "UNASSIGNED", 1, {
+      createdAt: day("2026-07-01"),
+    }),
+    row("sept", "UNASSIGNED", 1, { receivedAt: day("2026-09-02") }),
+    row("jev-june", "SUGGESTED", 1, { receivedAt: day("2026-06-01") }),
+  ];
+  const setup = (firstDebit: Date | null, decided: string[] = []) => {
+    const rejected: { id: string; copyIds: readonly string[] }[] = [];
+    const audits: { before: string; ids: readonly string[] }[] = [];
+    const repository = {
+      list: async () => rows(),
+      firstDebitDate: async () => firstDebit,
+      reject: async (id: string, _user: string, copyIds: readonly string[]) => {
+        if (decided.includes(id)) return false;
+        rejected.push({ id, copyIds });
+        return true;
+      },
+      recordRejectedBefore: async (
+        _user: string,
+        before: string,
+        ids: readonly string[],
+      ) => {
+        audits.push({ before, ids });
+      },
+    } as unknown as InvoiceCollectionSuggestionsRepository;
+    return {
+      service: new InvoiceCollectionSuggestionsService(repository),
+      rejected,
+      audits,
+    };
+  };
+
+  it("counts the unassigned files that arrived before the first debit's month, a copy not apart, a Jev suggestion not at all", async () => {
+    const { service, rejected } = setup(day("2026-09-03"));
+    assert.deepEqual(await service.beforeBankData(), {
+      before: "2026-09-01",
+      count: 2,
+    });
+    assert.deepEqual(rejected, []);
+    assert.deepEqual(await setup(null).service.beforeBankData(), {
+      before: null,
+      count: 0,
+    });
+  });
+
+  it("rejects them one by one on the existing path, with their copies, and writes one summary audit row of the rejected ones", async () => {
+    const { service, rejected, audits } = setup(day("2026-09-03"), [
+      "stored-july",
+    ]);
+    assert.deepEqual(await service.rejectBefore("2026-09-01", USER), {
+      rejected: 1,
+      skipped: 1,
+    });
+    // one row for the invoice and its copy (which one is the main is the list's choice), the copy rejected with it
+    assert.equal(rejected.length, 1);
+    assert.deepEqual([rejected[0]!.id, ...rejected[0]!.copyIds].sort(), [
+      "aug",
+      "aug-copy",
+    ]);
+    assert.deepEqual(audits, [
+      { before: "2026-09-01", ids: [rejected[0]!.id] },
+    ]);
+  });
+
+  it("refuses a day after the bank data's first month, and any day without bank data; nothing is rejected", async () => {
+    const later = setup(day("2026-09-03"));
+    await assert.rejects(
+      later.service.rejectBefore("2026-09-02", USER),
+      /nem lehet későbbi, mint a banki adat első hónapja \(2026-09-01\)/,
+    );
+    const none = setup(null);
+    await assert.rejects(
+      none.service.rejectBefore("2026-01-01", USER),
+      /Nincs banki adat/,
+    );
+    assert.deepEqual([...later.rejected, ...none.rejected], []);
+    assert.deepEqual([...later.audits, ...none.audits], []);
+  });
+
+  it("an earlier day takes only the files before it", async () => {
+    const { service, rejected } = setup(day("2026-09-03"));
+    assert.deepEqual(await service.rejectBefore("2026-08-01", USER), {
+      rejected: 1,
+      skipped: 0,
+    });
+    assert.deepEqual(
+      rejected.map((r) => r.id),
+      ["stored-july"],
+    );
+  });
+});
+
+/*
+  A HATÁR BUDAPESTI NAP, ÉS A DÖNTÉS A LAP MÁSOLAT-KÖRÉT VISZI (task os-javaslat-hatar-es-masolatkor, barracuda 70092). MI PIROSÍT: ha a hónap
+  első napján Budapest szerint éjfél után érkezett fájl a határ előttinek számít (UTC szerint még az előző nap), vagy az előző nap késő estéje
+  nem; ha a tételenkénti elvetés vagy elfogadás a bájtra azonos, szám nélküli másolatot nem viszi (a lista egy sornak mutatja).
+*/
+describe("InvoiceCollectionSuggestionsService: the Budapest day and the list's copies", () => {
+  const USER = { id: "user-1" } as never;
+  it("a file that arrived after midnight in Budapest on the bank data's first day is not before it; one the evening before is", async () => {
+    const rejected: string[] = [];
+    const repository = {
+      list: async () => [
+        // 2026-09-01 00:30 in Budapest (CEST), still 08-31 in UTC
+        row("after-midnight", "UNASSIGNED", 1, {
+          receivedAt: new Date("2026-08-31T22:30:00.000Z"),
+        }),
+        // 2026-08-31 23:30 in Budapest
+        row("evening-before", "UNASSIGNED", 1, {
+          receivedAt: new Date("2026-08-31T21:30:00.000Z"),
+        }),
+      ],
+      firstDebitDate: async () => new Date("2026-09-03T00:00:00.000Z"),
+      reject: async (id: string) => {
+        rejected.push(id);
+        return true;
+      },
+      recordRejectedBefore: async () => {},
+    } as unknown as InvoiceCollectionSuggestionsRepository;
+    const service = new InvoiceCollectionSuggestionsService(repository);
+    assert.deepEqual(await service.beforeBankData(), {
+      before: "2026-09-01",
+      count: 1,
+    });
+    await service.rejectBefore("2026-09-01", USER);
+    assert.deepEqual(rejected, ["evening-before"]);
+  });
+
+  it("a single reject and accept take the copy the list shows: the same bytes, no number read", async () => {
+    const sameBytes = { sha256: "sha-same", textReading: {} } as never;
+    const calls: [string, string, readonly string[]][] = [];
+    const repository = {
+      list: async () => [
+        row("main", "UNASSIGNED", 2, sameBytes),
+        row("copy", "UNASSIGNED", 3, sameBytes),
+      ],
+      receiptsOf: async () => [],
+      notInvoiceCount: async () => 0,
+      reject: async (id: string, _user: string, copyIds: readonly string[]) => {
+        calls.push(["reject", id, copyIds]);
+        return true;
+      },
+      accept: async (id: string, _user: string, copyIds: readonly string[]) => {
+        calls.push(["accept", id, copyIds]);
+        return true;
+      },
+    } as unknown as InvoiceCollectionSuggestionsRepository;
+    const service = new InvoiceCollectionSuggestionsService(repository);
+    const listed = await service.list(NOW);
+    assert.equal(listed.items.length, 1);
+    const main = listed.items[0]!.documentId;
+    const copy = main === "main" ? "copy" : "main";
+    await service.reject(main, USER);
+    await service.accept(main, USER);
+    assert.deepEqual(calls, [
+      ["reject", main, [copy]],
+      ["accept", main, [copy]],
+    ]);
   });
 });
 

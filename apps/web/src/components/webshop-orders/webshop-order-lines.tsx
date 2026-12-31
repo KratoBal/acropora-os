@@ -199,6 +199,14 @@ export function OrderLinesTable({
                 </td>
                 <td className="whitespace-nowrap py-3 pr-3 text-right">
                   {line.quantity}
+                  {line.exceedsStock ? (
+                    <span
+                      data-testid="line-exceeds-stock"
+                      className="block text-xs font-medium text-pilot-red-700"
+                    >
+                      Több, mint a készlet ({line.stockOnHand ?? 0} db)
+                    </span>
+                  ) : null}
                 </td>
                 <td className="whitespace-nowrap py-3 pr-3 text-right">
                   {money(line.unitPrice)}

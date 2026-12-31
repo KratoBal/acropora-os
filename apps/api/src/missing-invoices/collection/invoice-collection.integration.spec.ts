@@ -816,11 +816,10 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
       documentId: docA,
     });
     assert.deepEqual(
-      await repository.documentByContent("collect-it-un-a-sha"),
-      {
-        id: docA,
-        reviewState: "UNASSIGNED",
-      },
+      (await repository.documentsByContent("collect-it-un-a-sha")).map(
+        (copy) => ({ id: copy.id, reviewState: copy.reviewState }),
+      ),
+      [{ id: docA, reviewState: "UNASSIGNED" }],
     );
     const suggestions = new InvoiceCollectionSuggestionsRepository();
     assert.deepEqual(
@@ -924,11 +923,10 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
       "COMPANY",
     );
     assert.deepEqual(
-      await repository.documentByContent("collect-it-un-a-sha"),
-      {
-        id: docA,
-        reviewState: null,
-      },
+      (await repository.documentsByContent("collect-it-un-a-sha")).map(
+        (copy) => ({ id: copy.id, reviewState: copy.reviewState }),
+      ),
+      [{ id: docA, reviewState: null }],
     );
 
     // elfogadva: jelölt, a sor STORED; másodszor nem dönthető

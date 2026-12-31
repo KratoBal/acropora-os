@@ -99,6 +99,8 @@ export class ContentAgentController {
         body: item.body ?? null,
         state: item.state,
         at: new Date(item.at),
+        // absent stays absent (the sender's switch is off: nothing changes); null is "no usable image"
+        ...(item.imageUrl !== undefined ? { imageUrl: item.imageUrl } : {}),
       })),
     });
   }

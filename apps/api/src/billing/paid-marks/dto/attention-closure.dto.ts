@@ -11,8 +11,8 @@ import {
  * `latest` adja. `closed`: true a lezárás, false a visszavonás.
  */
 export class AttentionClosureDto {
-  @IsIn(["GLS_COD", "FOXPOST", "SIMPLEPAY", "BANK_TRANSFER"])
-  source!: "GLS_COD" | "FOXPOST" | "SIMPLEPAY" | "BANK_TRANSFER";
+  @IsIn(["GLS_COD", "FOXPOST", "SIMPLEPAY", "BANK_TRANSFER", "STRIPE"])
+  source!: "GLS_COD" | "FOXPOST" | "SIMPLEPAY" | "BANK_TRANSFER" | "STRIPE";
 
   @IsString()
   @MinLength(1)

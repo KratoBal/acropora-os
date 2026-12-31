@@ -14,6 +14,7 @@ import type {
 import { BRAND_RESOLUTION_VERSIONS } from "./brand-resolution/brand-resolution.config.js";
 import type { ApproveUnasImportDto } from "./dto/approve-unas-import.dto.js";
 import { UnasApplyRepository } from "./unas-apply.repository.js";
+import { assertUnasImportOn } from "./unas-import-switch.js";
 
 @Injectable()
 export class UnasApplyService {
@@ -24,6 +25,7 @@ export class UnasApplyService {
     input: ApproveUnasImportDto,
     actorId: string,
   ): Promise<UnasApprovalResult> {
+    assertUnasImportOn();
     const batch = await this.repository.getBatch(batchId);
     if (!batch) throw new NotFoundException("Az import batch nem található.");
     if (batch.status === "APPROVED" && batch.approvedAt && batch.approvedBy)
@@ -134,6 +136,7 @@ export class UnasApplyService {
     actorId: string,
     writeRelations = false,
   ): Promise<UnasApplySummary> {
+    assertUnasImportOn();
     const batch = await this.repository.getBatch(batchId);
     if (!batch) throw new NotFoundException("Az import batch nem található.");
     if (batch.status === "APPLIED" && batch.applyReport)

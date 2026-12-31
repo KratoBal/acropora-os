@@ -101,12 +101,35 @@ describe("omnibusInputsFor", () => {
     ]);
     const result = await omnibusInputsFor(fake.database, variants, {
       MEDUSA_PROJECT_OMNIBUS: "true",
+      MEDUSA_PROJECT_UNAS_SALES: "true",
     });
     assert.equal(result?.length, 1);
     const parsed = JSON.parse(result![0]!.value) as Record<string, unknown>;
     assert.equal(parsed.amount, "1500");
     assert.equal(parsed.reduction_start, "2026-11-08");
     assert.equal(parsed.complete, true);
+  });
+
+  it("the UNAS mirror's reduction does not count while it is not projected to the shop: the value is empty, the key is cleared (Balázs 2026-12-16)", async () => {
+    const fake = database([
+      row({ observedAt: day(0), grossPrice: D(1500) }),
+      row({
+        observedAt: day(38),
+        grossPrice: D(1500),
+        saleGrossPrice: D(1000),
+      }),
+    ]);
+    // the switch of the Omnibus projection is on, the switch of the mirror sales is not
+    const result = await omnibusInputsFor(fake.database, variants, {
+      MEDUSA_PROJECT_OMNIBUS: "true",
+    });
+    assert.deepEqual(result, [{ sku: "A", value: "" }]);
+    // and the same history with the mirror sales projected gives the value
+    const on = await omnibusInputsFor(fake.database, variants, {
+      MEDUSA_PROJECT_OMNIBUS: "true",
+      MEDUSA_PROJECT_UNAS_SALES: "true",
+    });
+    assert.notEqual(on![0]!.value, "");
   });
 
   it("no running reduction: the value is the empty text, which clears the key", async () => {
@@ -121,6 +144,7 @@ describe("omnibusInputsFor", () => {
     ]);
     const result = await omnibusInputsFor(fake.database, variants, {
       MEDUSA_PROJECT_OMNIBUS: "true",
+      MEDUSA_PROJECT_UNAS_SALES: "true",
     });
     assert.deepEqual(result, [{ sku: "A", value: "" }]);
   });
@@ -137,6 +161,7 @@ describe("omnibusInputsFor", () => {
     ]);
     const result = await omnibusInputsFor(fake.database, variants, {
       MEDUSA_PROJECT_OMNIBUS: "true",
+      MEDUSA_PROJECT_UNAS_SALES: "true",
     });
     const parsed = JSON.parse(result![0]!.value) as Record<string, unknown>;
     assert.equal(parsed.amount, "1500");
@@ -168,6 +193,46 @@ describe("omnibusMetadataValue and planOmnibusWrite", () => {
   });
 });
 
+describe("the reduction's end in the key (barracuda 77278, 3.)", () => {
+  const base: LowestPrice = {
+    amount: D(3290),
+    currency: "HUF",
+    since: new Date("2026-11-14T00:00:00Z"),
+    windowStart: new Date("2026-11-21T13:49:40Z"),
+    reductionStart: new Date("2026-12-21T13:49:40Z"),
+    complete: true,
+    unknownInWindow: false,
+    historyBegins: new Date("2026-11-14T00:00:00Z"),
+  };
+
+  it("an own sale's end goes into the key as an exact instant", () => {
+    const value = JSON.parse(
+      omnibusMetadataValue({
+        ...base,
+        reductionEnd: new Date("2026-12-23T13:49:40.629Z"),
+      }),
+    ) as Record<string, unknown>;
+    assert.equal(value.reduction_end, "2026-12-23T13:49:40.629Z");
+    assert.equal(value.reduction_start, "2026-12-21");
+  });
+
+  it("without a known end there is no reduction_end field (the text is as before)", () => {
+    for (const reductionEnd of [undefined, null]) {
+      const value = JSON.parse(
+        omnibusMetadataValue({ ...base, reductionEnd }),
+      ) as Record<string, unknown>;
+      assert.equal("reduction_end" in value, false);
+      assert.deepEqual(Object.keys(value), [
+        "amount",
+        "currency",
+        "history_begins",
+        "complete",
+        "reduction_start",
+      ]);
+    }
+  });
+});
+
 describe("a gap in the window gets no value", () => {
   it("an unknown-price stretch before the reduction: the value is empty, the input is marked, the key is cleared", async () => {
     const fake = database([
@@ -183,7 +248,7 @@ describe("a gap in the window gets no value", () => {
     const result = await omnibusInputsFor(
       fake.database,
       [{ id: "v1", sku: "A" }],
-      { MEDUSA_PROJECT_OMNIBUS: "true" },
+      { MEDUSA_PROJECT_OMNIBUS: "true", MEDUSA_PROJECT_UNAS_SALES: "true" },
     );
     assert.deepEqual(result, [{ sku: "A", value: "", gap: true }]);
   });
@@ -200,7 +265,7 @@ describe("a gap in the window gets no value", () => {
     const result = await omnibusInputsFor(
       fake.database,
       [{ id: "v1", sku: "A" }],
-      { MEDUSA_PROJECT_OMNIBUS: "true" },
+      { MEDUSA_PROJECT_OMNIBUS: "true", MEDUSA_PROJECT_UNAS_SALES: "true" },
     );
     const parsed = JSON.parse(result![0]!.value) as Record<string, unknown>;
     assert.equal(parsed.complete, false);
@@ -318,7 +383,10 @@ describe("the least history a reduction needs", () => {
         saleGrossPrice: D(1000),
       }),
     ]);
-    const env = { MEDUSA_PROJECT_OMNIBUS: "true" };
+    const env = {
+      MEDUSA_PROJECT_OMNIBUS: "true",
+      MEDUSA_PROJECT_UNAS_SALES: "true",
+    };
     const at15 = await omnibusInputsFor(
       fake.database,
       [{ id: "v1", sku: "A" }],

@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import {
   AQUARIUM_DOCUMENT_ROLES,
   PARTNER_DOCUMENT_ROLES,
+  SOURCING_ITEM_DOCUMENT_ROLES,
   SUPPLIER_DOCUMENT_ROLES,
 } from "@acropora/types";
 
@@ -53,6 +54,7 @@ const OWNED_ROLES: Record<string, readonly string[]> = {
   AQUARIUM: AQUARIUM_DOCUMENT_ROLES,
   SUPPLIER: SUPPLIER_DOCUMENT_ROLES,
   PARTNER: PARTNER_DOCUMENT_ROLES,
+  SOURCING_REQUEST_ITEM: SOURCING_ITEM_DOCUMENT_ROLES,
 };
 
 export function enumValues(schema: string, name: string): string[] {
@@ -178,7 +180,8 @@ describe("the SQL side of the retention class", () => {
 
   it("the function has a line for every role of the store's own owners", () => {
     for (const [owner, roles] of Object.entries(OWNED_ROLES)) {
-      assert.ok(roles.length >= 2, `${owner}: the roles were read`);
+      // not empty: a sourcing item has one role (PHOTO), so the bound is 1, not 2
+      assert.ok(roles.length >= 1, `${owner}: the roles were read`);
       assert.deepEqual(
         roles.filter((role) => !lines.has(`${owner}:${role}`)),
         [],

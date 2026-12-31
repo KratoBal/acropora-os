@@ -40,6 +40,7 @@ const ownerSession: Session = {
 };
 
 const zero = { count: 0, totalGross: "0.00" };
+const returned = { byMethod: {}, total: zero };
 
 function summary(from: string, to: string): PosPaymentSummaryResponse {
   return {
@@ -55,6 +56,7 @@ function summary(from: string, to: string): PosPaymentSummaryResponse {
           CASH_DESK: { count: 3, totalGross: "12500.00" },
         },
         total: { count: 5, totalGross: "42500.00" },
+        returned,
       },
     ],
     totals: {
@@ -64,6 +66,7 @@ function summary(from: string, to: string): PosPaymentSummaryResponse {
         CASH_DESK: { count: 3, totalGross: "12500.00" },
       },
       total: { count: 5, totalGross: "42500.00" },
+      returned,
     },
   };
 }
@@ -97,6 +100,18 @@ describe("PilotPosSummaryPage", () => {
     expect(back).toHaveAttribute("href", "/pos");
   });
 
+  it("links to the sales list of the SAME range (the days travel in the address)", async () => {
+    render(createElement(PilotPosSummaryPage));
+    const today = budapestToday();
+    const link = await screen.findByRole("link", {
+      name: "Eladások listája ebben az időszakban",
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      `/pos/eladasok?tol=${today}&ig=${today}`,
+    );
+  });
+
   it("opens on today and shows Kassza as its own column with the total row", async () => {
     render(createElement(PilotPosSummaryPage));
 
@@ -117,11 +132,41 @@ describe("PilotPosSummaryPage", () => {
       "Pénztárgép",
       "Kassza",
       "Összesen",
+      "Visszavétel",
     ]);
     const totalRow = within(table).getByRole("row", { name: /^Összesen/ });
     expect(totalRow).toHaveTextContent("12 500 Ft");
     expect(totalRow).toHaveTextContent("3 db");
     expect(totalRow).toHaveTextContent("42 500 Ft");
+  });
+
+  it("shows the money given back in its own column, by how it went back, and leaves the sales as they are", async () => {
+    const back = {
+      byMethod: {
+        CASH: { count: 1, totalGross: "3000" },
+        TRANSFER: { count: 1, totalGross: "1500" },
+      },
+      total: { count: 2, totalGross: "4500" },
+    };
+    api.paymentSummary.mockImplementation(
+      async (_token: string, query: { from: string; to: string }) => {
+        const base = summary(query.from, query.to);
+        return {
+          ...base,
+          days: base.days.map((day) => ({ ...day, returned: back })),
+          totals: { ...base.totals, returned: back },
+        };
+      },
+    );
+    render(createElement(PilotPosSummaryPage));
+    const table = await screen.findByRole("table");
+    for (const row of within(table).getAllByRole("row").slice(1)) {
+      const cells = row.querySelectorAll("td, th");
+      expect(cells[4]!).toHaveTextContent("42 500 Ft");
+      expect(cells[5]!).toHaveTextContent("4500 Ft");
+      // nothing was sold for a transfer, so the table has no such column
+      expect(cells[5]!).toHaveTextContent("Utalás: 1500 Ft");
+    }
   });
 
   /*

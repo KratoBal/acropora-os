@@ -289,7 +289,7 @@ export function ConclusionsPage() {
                   Következtetés
                 </span>
                 <textarea
-                  className="w-full rounded-lg border border-pilot-grey-300 p-2"
+                  className="w-full rounded-lg border border-pilot-grey-500 p-2"
                   rows={3}
                   value={draft.text}
                   onChange={(e) => setDraft({ ...draft, text: e.target.value })}
@@ -300,7 +300,7 @@ export function ConclusionsPage() {
                   Indoklás és korlátok
                 </span>
                 <textarea
-                  className="w-full rounded-lg border border-pilot-grey-300 bg-pilot-grey-50 p-2"
+                  className="w-full rounded-lg border border-pilot-grey-500 bg-pilot-grey-50 p-2"
                   rows={5}
                   value={draft.reasoning}
                   onChange={(e) =>
@@ -506,7 +506,7 @@ export function ConclusionsPage() {
                 <div className="flex flex-wrap items-center gap-2 border-t border-pilot-grey-200 pt-3">
                   <input
                     aria-label="A visszavonás oka"
-                    className="min-w-64 flex-1 rounded-lg border border-pilot-grey-300 px-2 py-1 text-sm"
+                    className="min-w-64 flex-1 rounded-lg border border-pilot-grey-500 px-2 py-1 text-sm"
                     value={withdrawReason}
                     onChange={(e) => setWithdrawReason(e.target.value)}
                   />

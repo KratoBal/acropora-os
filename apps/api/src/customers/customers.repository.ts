@@ -14,6 +14,7 @@ import type {
 } from "@acropora/types";
 
 import { listOrderBy } from "../common/list-sort.js";
+import { posReturnedGross } from "../pos/pos-return.rules.js";
 import { CUSTOMER_LIST_SORT } from "./customer-list-sort.js";
 import { withUniqueCode } from "../common/unique-code.util.js";
 import {
@@ -334,6 +335,7 @@ export class CustomersRepository extends Repository {
           currency: true,
           orderedAt: true,
           createdAt: true,
+          posReturns: { select: { totalGross: true } },
         },
       }),
     ]);
@@ -443,7 +445,18 @@ export class CustomersRepository extends Repository {
    * mehet a tranzakcion BELUL: Postgres az elso elbukott utasitas utan
    * megszakitja, tehat ott mar nincs mit menteni.
    */
-  create(input: CreateCustomerDto, actorId: string): Promise<CustomerDetail> {
+  create(
+    input: CreateCustomerDto,
+    actorId: string,
+    /**
+     * A step in the SAME transaction, after the customer is made (barracuda 76076): a caller that has to tie something to the new
+     * customer (the webshop order's key) cannot leave a half-made state if that step fails. It runs again on a code retry.
+     */
+    within?: (
+      tx: Prisma.TransactionClient,
+      customerId: string,
+    ) => Promise<void>,
+  ): Promise<CustomerDetail> {
     return withUniqueCode(
       { prefix: "VEVO", field: "customerNumber" },
       (customerNumber) =>
@@ -483,6 +496,7 @@ export class CustomersRepository extends Repository {
               customerNumber: customer.customerNumber,
               customerType: customer.type,
             });
+            if (within) await within(tx, customer.id);
             return this.toDetail(customer, null);
           },
           { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
@@ -683,6 +697,7 @@ function customerOrderItem(row: {
   currency: string;
   orderedAt: Date | null;
   createdAt: Date;
+  posReturns: { totalGross: Prisma.Decimal }[];
 }): CustomerOrderListItem {
   return {
     id: row.id,
@@ -691,6 +706,7 @@ function customerOrderItem(row: {
     status: row.status,
     businessStatus: row.businessStatus,
     totalGross: row.totalGross.toString(),
+    returnedGross: posReturnedGross(row.posReturns),
     currency: row.currency,
     orderedAt: (row.orderedAt ?? row.createdAt).toISOString(),
     href: customerOrderHref(row.channel, row.id),

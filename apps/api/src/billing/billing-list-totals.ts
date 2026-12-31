@@ -16,9 +16,11 @@ import {
  * vázlatai és a fizetés-szűrt halmaza), és egy adatbázis-összesítés (a kiállított saját és a külső sorok `groupBy`-a).
  *
  * AZ ÖSSZEG ELŐJELES, AHOGY A SORON ÁLL, ÉS AMI A LISTÁN VAN, AZT ADJUK ÖSSZE: a sztornózott eredeti sor („sztornózott” jelzéssel) a saját
- * pozitív összegével szerepel, a Számlázz.hu-ból érkező sztornó számla külső sora negatívval, a kettő együtt nulla. A saját sztornó sor NEM
- * kerül a listára (nincs forrás-típusa, nem `OWN_ROWS`), ezért az összesítésbe sem: egy sort sem hagyunk ki és nem is veszünk ki, mert akkor
- * a lista és az összesítés elválna. (A feed sztornó sorának negatív előjele a Számlázz.hu dokumentációjából jön, élesen nem mértem.)
+ * pozitív összegével szerepel, a sztornó negatívval, a kettő együtt nulla. Az OS-ben kiállított saját sztornó 2026-12-16 óta saját sorként
+ * áll a listán (`OWN_STORNO_ROWS`, #3550), negatív összeggel, és a Számlázz.hu feed-ikre a saját számok közé kerülve kiesik a külső sorokból:
+ * így az összesítésben is egyszer szerepel. A nem az OS-ben kiállított sztornó a feed külső sora, szintén negatívval. Egy sort sem hagyunk
+ * ki és nem is veszünk ki, mert akkor a lista és az összesítés elválna. (A feed sztornó sorának negatív előjele a Számlázz.hu
+ * dokumentációjából jön, élesen nem mértem.)
  *
  * A PÉNZNEM NAGYBETŰVEL KULCS, a tizedes a pénznemé (HUF egész, a többi két tizedes), mint a sorok `toFixed`-je.
  */

@@ -22,10 +22,15 @@ export const WEBSHOP_SLUG_STORE = Symbol("WEBSHOP_SLUG_STORE");
 export interface WebshopSlugStore {
   /** A termék WEBSHOP csatorna-sorának slugja, vagy `null`. */
   currentSlug(productId: string): Promise<string | null>;
-  /** A slug alapja: a név és a primary cikkszám (az első aktív változaté). */
-  basis(
-    productId: string,
-  ): Promise<{ name: string; primarySku: string | null } | null>;
+  /**
+   * A slug alapja: a név és a primary cikkszám (az első aktív változaté). A `webshopExcluded` a létrehozáskori slugnak kell
+   * (`slugForNewProduct`); egy tároló, amelyik nem adja, a biztonságos irányba esik: ott nem keletkezik slug.
+   */
+  basis(productId: string): Promise<{
+    name: string;
+    primarySku: string | null;
+    webshopExcluded?: boolean;
+  } | null>;
   /** Az élő webshop-slugok és a `SlugHistory` termék-slugjai, a megadott előtaggal. */
   takenWithPrefix(prefix: string): Promise<Set<string>>;
   /** Kié a slug: élő (melyik terméké) vagy régi (kié volt). */
@@ -77,7 +82,10 @@ const eloOldal = (slug: string) => async (redirects: RedirectStore) => {
  *
  * D2: a slug ELSŐ KÉRÉSKOR keletkezik (a backfill és a PR 7 vetítése hívja; a vetítésbe
  * 2026-11-09-én került be, seo-d2-slug-bekotes, addig csak a backfill hívta), nem a
- * négy létrehozó úton; egyszer keletkezik, és a név változása nem változtatja.
+ * létrehozó utakon; egyszer keletkezik, és a név változása nem változtatja. KIVÉTEL
+ * 2026-12-12 óta (kártya 94f8e5d0): a kézi felvitel (`POST /products`) a webshopos
+ * terméknek létrehozáskor kéri (`slugForNewProduct`); a többi létrehozó út
+ * változatlanul az első kérésre vár.
  * D3: a forrás a név, a terv algoritmusával.
  */
 @Injectable()
@@ -116,6 +124,21 @@ export class WebshopSlugService {
   }
 
   /**
+   * A KÉZZEL FELVITT TERMÉK SLUGJA LÉTREHOZÁSKOR (kártya 94f8e5d0; Balázs 10-07 és 12-12, acrobot 70952): a termék-URL ne az első
+   * vetítésre várjon. Ez a D2 (fent) időzítését írja felül a kézi felvitelnél: a slug a felvitelkor beírt névből születik, és a név
+   * későbbi változása, ahogy eddig is, nem írja át. Ugyanaz a `webshopSlug` fut (egyszer keletkezik, ütközésnél SKU-utótag, a régi
+   * címet nem kapja meg).
+   *
+   * CSAK A WEBSHOPOS TERMÉKNEK (murena 70960): a csak bolti (`webshopExcluded`) termék nem kap WEBSHOP csatorna-sort, az a
+   * webshopba vinné a nyomát. Ha a tároló nem mondja meg kifejezetten, hogy NEM kizárt, nincs slug. `null`: nem keletkezett.
+   */
+  async slugForNewProduct(productId: string): Promise<string | null> {
+    const alap = await this.store.basis(productId);
+    if (!alap || alap.webshopExcluded !== false) return null;
+    return this.webshopSlug(productId);
+  }
+
+  /**
    * KÉZI CSERE: a régi slug `SlugHistory`-ba kerül, és többé senki más nem
    * kaphatja meg. A termék a SAJÁT régi slugját visszakaphatja.
    *
@@ -136,6 +159,13 @@ export class WebshopSlugService {
     )
       throw new BadRequestException(
         `slug: lowercase letters, digits and single hyphens, at most ${SLUG_MAX} characters`,
+      );
+    // A CSAK BOLTI TERMÉKNEK NINCS WEBSHOP-SLUGJA (kártya 94f8e5d0, S2): egy kizárt termékre írt slug WEBSHOP csatorna-sort hozna létre, és azt a webshopba vinné. Ha a tároló nem mondja meg
+    // kifejezetten, hogy kizárt, a csere megy (a UNAS-os termékeké és a régi tárolóké változatlan).
+    const alap = await this.store.basis(productId);
+    if (alap?.webshopExcluded === true)
+      throw new ConflictException(
+        "A termék ki van zárva a webshopból, ezért nincs webshop-slugja. Előbb vedd fel a webshopra.",
       );
     const regi = await this.store.currentSlug(productId);
     if (regi === newSlug) return newSlug;

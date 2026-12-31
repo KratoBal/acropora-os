@@ -1,6 +1,7 @@
 import { escapeHtml } from "@acropora/rich-text";
 import type { BillingEmailMode, BillingEmailStatus } from "@acropora/types";
 
+import { formatMailFrom } from "../notifications/mail/mime.js";
 import type { BillingDocumentRow } from "./billing-documents.repository.js";
 
 /**
@@ -145,6 +146,37 @@ export function billingEmailRecipients(input: {
   );
   if (invalid.length > 0 || to.length === 0) return { ok: false, invalid };
   return { ok: true, to, cc, bcc };
+}
+
+/**
+ * A BIZONYLAT-LEVÉL FELADÓJA (acrobot 75812, Balázs 08:08 UTC képe): a levél a közös `ticket@` küldőn megy, és saját feladó nélkül
+ * a hibajegy-kezelő nevét kapta ("Acropora Hibajegy kezelő", az 1827-es döntés a ticketre szól). A név: a webshop-rendeléshez kötött
+ * bizonylaté (a forrása vagy a díjbekérőjéé `WEBSHOP_ORDER`) a webshop leveleivel egyező "Acropora tengeri akvarisztika" (2079/2080),
+ * a többié "Acropora Kft."; mindkettő felülírható. A CÍM a küldő fiókja (`GMAIL_TICKET_USER`), amíg nincs más beállítva: a Gmail csak
+ * a fiókja vagy egy beállított küldő-alias nevében küld, a név viszont szabad.
+ */
+export const BILLING_MAIL_FROM_NAME = "Acropora Kft.";
+export const BILLING_WEBSHOP_MAIL_FROM_NAME = "Acropora tengeri akvarisztika";
+
+export function billingDocumentMailFrom(
+  row: {
+    sourceType?: string | null;
+    proformaInvoice?: { sourceType?: string | null } | null;
+  },
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const webshop =
+    row.sourceType === "WEBSHOP_ORDER" ||
+    row.proformaInvoice?.sourceType === "WEBSHOP_ORDER";
+  const name = webshop
+    ? env.BILLING_DOCUMENT_WEBSHOP_MAIL_FROM_NAME?.trim() ||
+      BILLING_WEBSHOP_MAIL_FROM_NAME
+    : env.BILLING_DOCUMENT_MAIL_FROM_NAME?.trim() || BILLING_MAIL_FROM_NAME;
+  const address =
+    env.BILLING_DOCUMENT_MAIL_FROM?.trim() ||
+    env.GMAIL_TICKET_USER?.trim() ||
+    "ticket@acropora.hu";
+  return formatMailFrom(name, address);
 }
 
 /** Melyik e-mail állapotból indulhat az adott mód (a foglalás feltétele). */

@@ -30,8 +30,16 @@ export interface MedusaPriceStopView {
 }
 
 export interface MedusaPriceStopsView {
-  /** az összes tárolt megállás, nem csak a mutatott oldal */
+  /**
+   * a boltban lévő termékek összes tárolt megállása (aktív, webshopban eladható, nincs kizárva), nem csak a mutatott oldal. A többi
+   * nem itt számít, hanem az `outOfShop`-ban (acrobot 77452)
+   */
   total: number;
+  /**
+   * azoknak a tárolt megállásoknak a száma, amelyek termékét a bolt már nem árazza (inaktív, nem eladható, kizárt vagy törölt): a kör
+   * ezeket nem próbálja újra, ezért a soruk megmarad. Nincsenek a `stops` között
+   */
+  outOfShop: number;
   /** ezek közül hány vár emberi döntésre */
   needingPerson: number;
   /** igaz, ha a lista vágott (az emberi munka elöl marad) */

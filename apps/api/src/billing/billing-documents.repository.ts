@@ -16,6 +16,7 @@ import type {
   WebshopTransferFacts,
 } from "./billing-document-issue.js";
 import type { NormalizedBillingDraft } from "./billing-document-draft.js";
+import type { PosSaleInvoiceFact, PosSaleRow } from "./billing-pos-sale.js";
 import { quoteBasisFrom, type QuoteBasis } from "./billing-final-lines.js";
 import {
   loadRelatedBillingDocuments,
@@ -65,6 +66,17 @@ const DETAIL_INCLUDE = {
       invoiceNumber: true,
       grossAmount: true,
       currency: true,
+      // A LEVONÁS ÁFA-KULCSONKÉNT (2026-12-16): a végszámla az előleg saját, kiállított sorainak összegét vonja le kulcsonként
+      // (`advanceDeductionLines`), mert a Számlázz.hu a `vegszamla` + `elolegSzamlaszam` mellett maga nem von le
+      lines: {
+        select: {
+          kind: true,
+          quantity: true,
+          unitNet: true,
+          netAmount: true,
+          vatRatePercent: true,
+        },
+      },
       // a webshop-végszámla rendelése (barracuda a #2980-on): a szerkesztő a végszámla-vázlat forrását átírhatja, a hivatkozott
       // előlegszámláét nem (kiállított); az előleg rendelése a saját forrása, vagy (átírt előleg-vázlatból) a díjbekérőjéé
       sourceType: true,
@@ -87,6 +99,8 @@ const DETAIL_INCLUDE = {
     where: { documentType: "ADVANCE_INVOICE" },
     select: { id: true, status: true, invoiceNumber: true },
   },
+  // a díjbekérőn az automatikus előleg próbálkozása (kártya ac1ac9b8)
+  autoAdvance: { select: { state: true, error: true, updatedAt: true } },
   customer: {
     select: {
       id: true,
@@ -207,6 +221,9 @@ export async function insertBillingDraft(
     });
 }
 
+/** The open-advances query's safety cap (`openAdvancesOfCustomer`); the window names `OPEN_ADVANCES_SHOWN` of them. */
+export const OPEN_ADVANCES_QUERY_LIMIT = 100;
+
 @Injectable()
 export class BillingDocumentsRepository {
   private readonly database = prisma;
@@ -321,6 +338,103 @@ export class BillingDocumentsRepository {
   }
 
   /** A saját számla Számlázz.hu-ikrét sztornózták-e (a feed `cancelled` jele). */
+  /** A végszámla-vázlat tételeinek ajánlat-verziója, létrehozás után (`finalFromAdvance`). Csak vázlaton. */
+  async setLinesFromQuoteVersion(id: string, versionId: string): Promise<void> {
+    await this.database.invoice.updateMany({
+      where: { id, status: "DRAFT", documentType: "FINAL_INVOICE" },
+      data: { linesFromQuoteVersionId: versionId },
+    });
+  }
+
+  /**
+   * AZ ELŐLEGEZETT MUNKA NYITOTT ELŐLEGE (L6, barracuda 75050; acrobot 75051): ugyanannak a vevőnek egy kiállított, nem sztornózott
+   * előlegszámlája, aminek még nincs élő (kiállított vagy kiállítás alatti, nem sztornózott) végszámlája, és UGYANARRA a munkára
+   * szól: ugyanaz a projekt-forrás (`PROJECT` + azonosító), vagy ugyanaz a hivatkozás (az ajánlat díjbekérője és előlege az
+   * ajánlatszámot viszi). Egy erre a munkára kiállított SIMA számla a teljes összeget kérné az előleg mellett. `null`: nincs ilyen.
+   */
+  openAdvanceOf(input: {
+    id: string;
+    customerId: string | null;
+    projectId: string | null;
+    reference: string | null;
+  }): Promise<{
+    invoiceNumber: string | null;
+    reference: string | null;
+  } | null> {
+    const same: Prisma.InvoiceWhereInput[] = [];
+    if (input.projectId)
+      same.push({ sourceType: "PROJECT", sourceId: input.projectId });
+    const reference = input.reference?.trim();
+    if (reference)
+      same.push({ reference: { equals: reference, mode: "insensitive" } });
+    if (!input.customerId || same.length === 0) return Promise.resolve(null);
+    return this.database.invoice.findFirst({
+      where: {
+        ...OWN_ROWS,
+        id: { not: input.id },
+        documentType: "ADVANCE_INVOICE",
+        status: "ISSUED",
+        customerId: input.customerId,
+        OR: same,
+        correctionInvoices: {
+          none: {
+            OR: [
+              { documentType: "STORNO", status: { in: ["ISSUING", "ISSUED"] } },
+              {
+                documentType: "FINAL_INVOICE",
+                status: { in: ["ISSUING", "ISSUED"] },
+                correctionInvoices: {
+                  none: { documentType: "STORNO", status: "ISSUED" },
+                },
+              },
+            ],
+          },
+        },
+      },
+      orderBy: [{ issueDate: "asc" }, { id: "asc" }],
+      select: { invoiceNumber: true, reference: true },
+    });
+  }
+
+  /**
+   * A VEVŐ ÖSSZES NYITOTT ELŐLEGE, a munkától függetlenül (a sima számla lágy jelzése, barracuda 75116): ugyanaz a nyitottság, mint az
+   * `openAdvanceOf`-é, de a projekt és a hivatkozás nem szűr. A LEGÚJABB ELÖL, és nem öt (barracuda kapu 6.2, acrobot 75249): az
+   * ablak az első ötöt nevezi meg, a többit számmal mondja; a Számlázz.hu-n sztornózottakat a hívó szűri ki, ezért a vágás nála van.
+   * A felső korlát csak a lekérdezés védelme.
+   */
+  openAdvancesOfCustomer(input: {
+    id: string;
+    customerId: string | null;
+  }): Promise<{ invoiceNumber: string | null; reference: string | null }[]> {
+    if (!input.customerId) return Promise.resolve([]);
+    return this.database.invoice.findMany({
+      where: {
+        ...OWN_ROWS,
+        id: { not: input.id },
+        documentType: "ADVANCE_INVOICE",
+        status: "ISSUED",
+        customerId: input.customerId,
+        correctionInvoices: {
+          none: {
+            OR: [
+              { documentType: "STORNO", status: { in: ["ISSUING", "ISSUED"] } },
+              {
+                documentType: "FINAL_INVOICE",
+                status: { in: ["ISSUING", "ISSUED"] },
+                correctionInvoices: {
+                  none: { documentType: "STORNO", status: "ISSUED" },
+                },
+              },
+            ],
+          },
+        },
+      },
+      orderBy: [{ issueDate: "desc" }, { id: "desc" }],
+      take: OPEN_ADVANCES_QUERY_LIMIT,
+      select: { invoiceNumber: true, reference: true },
+    });
+  }
+
   async feedTwinCancelled(invoiceNumber: string): Promise<boolean> {
     const twin = await this.database.externalBillingDocument.findFirst({
       where: { documentNumber: invoiceNumber, cancelled: true },
@@ -347,6 +461,7 @@ export class BillingDocumentsRepository {
         version: {
           select: {
             quoteId: true,
+            versionNumber: true,
             quote: { select: { quoteNumber: true, acceptedVersionId: true } },
           },
         },
@@ -362,6 +477,13 @@ export class BillingDocumentsRepository {
           proformaInvoiceId: { not: null },
         },
       });
+    // a különbözet-sor csak elfogadás után MÓDOSÍTOTT ajánlatnál jár (S1: AMENDMENT elfogadás)
+    const lastAmendment = await this.database.quoteAcceptance.findFirst({
+      where: { quoteId: milestone.version.quoteId, source: "AMENDMENT" },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    });
+    const amended = lastAmendment !== null;
     const acceptance = await this.database.quoteAcceptance.findFirst({
       where: {
         quoteId: milestone.version.quoteId,
@@ -388,6 +510,9 @@ export class BillingDocumentsRepository {
       {
         percent: milestone.percent,
         versionId: milestone.versionId,
+        versionNumber: milestone.version.versionNumber,
+        amended,
+        lastAmendedAt: lastAmendment?.createdAt ?? null,
         quote: milestone.version.quote,
         otherProformaMilestones,
       },
@@ -450,19 +575,7 @@ export class BillingDocumentsRepository {
       },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
-    const numbers = rows.flatMap((row) =>
-      row.invoiceNumber ? [row.invoiceNumber] : [],
-    );
-    const siteCancelled = numbers.length
-      ? new Set(
-          (
-            await this.database.externalBillingDocument.findMany({
-              where: { documentNumber: { in: numbers }, cancelled: true },
-              select: { documentNumber: true },
-            })
-          ).map((doc) => doc.documentNumber),
-        )
-      : new Set<string>();
+    const siteCancelled = await this.siteCancelledNumbers(rows);
     return rows.map((row) => ({
       documentType: row.documentType as WebshopOrderInvoiceFact["documentType"],
       status: row.status as WebshopOrderInvoiceFact["status"],
@@ -471,6 +584,117 @@ export class BillingDocumentsRepository {
         row.correctionInvoices.length > 0 ||
         (row.invoiceNumber !== null && siteCancelled.has(row.invoiceNumber)),
     }));
+  }
+
+  /** Which of these invoices were cancelled on the Számlázz.hu site (the feed's mark, not an OS storno). */
+  private async siteCancelledNumbers(
+    rows: readonly { invoiceNumber: string | null }[],
+  ): Promise<Set<string>> {
+    const numbers = rows.flatMap((row) =>
+      row.invoiceNumber ? [row.invoiceNumber] : [],
+    );
+    if (!numbers.length) return new Set();
+    const cancelled = await this.database.externalBillingDocument.findMany({
+      where: { documentNumber: { in: numbers }, cancelled: true },
+      select: { documentNumber: true },
+    });
+    return new Set(cancelled.map((doc) => doc.documentNumber));
+  }
+
+  /** A till sale with its lines, for its invoice (card 159ffef1). `null`: no such order. */
+  posSale(saleId: string): Promise<PosSaleRow | null> {
+    return this.database.salesOrder.findUnique({
+      where: { id: saleId },
+      select: {
+        id: true,
+        orderNumber: true,
+        channel: true,
+        status: true,
+        customerId: true,
+        paymentMethod: true,
+        discountPercent: true,
+        totalGross: true,
+        loyaltyRedeemedHuf: true,
+        createdAt: true,
+        completedAt: true,
+        lines: {
+          orderBy: { id: "asc" },
+          select: {
+            variantId: true,
+            sku: true,
+            description: true,
+            quantity: true,
+            unit: true,
+            taxRate: true,
+            lineGross: true,
+            variant: { select: { productId: true } },
+            // what came back since: the invoice is of what the customer kept (card 0beddccf)
+            posReturnLines: { select: { quantity: true, gross: true } },
+          },
+        },
+      },
+    });
+  }
+
+  /** The till sale's issued or issuing invoices besides `excludeId`, with whether each is cancelled (card 159ffef1). */
+  async posSaleInvoices(
+    saleId: string,
+    excludeId: string | null,
+  ): Promise<PosSaleInvoiceFact[]> {
+    const rows = await this.database.invoice.findMany({
+      where: {
+        sourceType: "POS_TRANSACTION",
+        sourceId: saleId,
+        ...(excludeId ? { id: { not: excludeId } } : {}),
+        documentType: "INVOICE",
+        status: { in: ["ISSUED", "ISSUING"] },
+      },
+      select: {
+        id: true,
+        invoiceNumber: true,
+        currency: true,
+        grossAmount: true,
+        lines: {
+          select: {
+            kind: true,
+            productId: true,
+            variantId: true,
+            description: true,
+            quantity: true,
+          },
+        },
+        correctionInvoices: {
+          where: { documentType: "STORNO", status: "ISSUED" },
+          select: { id: true },
+        },
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    const siteCancelled = await this.siteCancelledNumbers(rows);
+    return rows.map((row) => ({
+      id: row.id,
+      number: row.invoiceNumber,
+      currency: row.currency,
+      grossAmount: row.grossAmount,
+      lines: row.lines,
+      cancelled:
+        row.correctionInvoices.length > 0 ||
+        (row.invoiceNumber !== null && siteCancelled.has(row.invoiceNumber)),
+    }));
+  }
+
+  /** The till sale's newest unfinished draft, to be continued instead of a second one. */
+  posSaleDraft(saleId: string): Promise<{ id: string } | null> {
+    return this.database.invoice.findFirst({
+      where: {
+        ...OWN_ROWS,
+        sourceType: "POS_TRANSACTION",
+        sourceId: saleId,
+        status: { in: [...EDITABLE] },
+      },
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+      select: { id: true },
+    });
   }
 
   /**
@@ -670,7 +894,10 @@ export class BillingDocumentsRepository {
     return storno !== null;
   }
 
-  /** Az előlegszámlából készült végszámla, ha van (számlázási brief, 3.). */
+  /**
+   * Az előlegszámlából készült végszámla, ha van (számlázási brief, 3.). Egy sztornózott végszámla után új is készülhet
+   * (`finalFromAdvance`, 2026-12-16): ilyenkor a LEGUTÓBBI kell, a sztornózott a régebbi.
+   */
   finalInvoiceOf(advanceId: string): Promise<{
     id: string;
     invoiceNumber: string | null;
@@ -684,6 +911,7 @@ export class BillingDocumentsRepository {
         documentType: "FINAL_INVOICE",
         ...OWN_ROWS,
       },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       select: {
         id: true,
         invoiceNumber: true,
@@ -751,6 +979,8 @@ export class BillingDocumentsRepository {
     draft: NormalizedBillingDraft;
     partnerName: string;
     partnerTaxNumber: string | null;
+    /** A végszámla tételeinek ajánlat-verziója, ha a tételek onnan épültek újra (`refreshFinalLines`). */
+    linesFromQuoteVersionId?: string;
   }): Promise<"ok" | "gone" | "not-editable" | "stale"> {
     return this.database.$transaction(async (transaction) => {
       const claimed = await transaction.invoice.updateMany({
@@ -765,6 +995,9 @@ export class BillingDocumentsRepository {
           partnerName: input.partnerName,
           partnerTaxNumber: input.partnerTaxNumber,
           ...headerData(input.draft),
+          ...(input.linesFromQuoteVersionId
+            ? { linesFromQuoteVersionId: input.linesFromQuoteVersionId }
+            : {}),
         },
       });
       if (claimed.count !== 1) {

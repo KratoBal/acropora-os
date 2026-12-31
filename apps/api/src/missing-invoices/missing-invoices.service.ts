@@ -44,12 +44,19 @@ import {
 } from "./bank-transaction.classify.js";
 import { ownInvoiceRefund } from "./own-invoice-refund.js";
 import {
+  pairedSupplierDebits,
+  type PairedSupplierDebit,
+} from "./paired-supplier-debits.js";
+import {
+  acceptedOverpayment,
   amountGap,
   CANDIDATE_NAME_THRESHOLD,
+  constantSupplierFees,
   exact,
   inWindow,
   matchMonth,
   mergeManualUploads,
+  paymentsCoverDocument,
   samePartner,
   shownNumber,
   type CandidateDocument,
@@ -57,6 +64,7 @@ import {
   type MatchOutcome,
 } from "./missing-invoice-matching.js";
 import {
+  foldText,
   parsePaymentIntermediaries,
   type PaymentIntermediary,
 } from "./payment-intermediaries.js";
@@ -328,7 +336,8 @@ export class MissingInvoicesService {
   ): Promise<MissingInvoiceMonthDetail> {
     const computed = await this.compute();
     const computedMonth = computed.items.filter((item) => item.month === month);
-    const q = query.q?.trim().toLowerCase();
+    // accent-blind both ways (task os-hianyzo-kereses-ekezet): q=Bodis did not find „Bódis Nikolett” (2026-12-10), nor q=munkaber a „munkabér”
+    const q = query.q ? foldText(query.q.trim()).toLowerCase() : undefined;
     const tab = query.tab ?? "MISSING";
     // A „PDF HIÁNYZIK” ÁLLAPOT ÉS A „PDF NÉLKÜL” SZŰRŐ EGY FORRÁSBÓL JÖN (Balázs, 2026-12-01; acrobot 64088): a csomag döntéséből (packageCheck), a
     // lapozás ELŐTT. A sárga sáv és az állapot ezért nem térhet el egymástól.
@@ -353,6 +362,7 @@ export class MissingInvoicesService {
             item.amount,
             item.original?.amount ?? "",
           ]
+            .map((part) => foldText(part))
             .join(" ")
             .toLowerCase()
             .includes(q)),
@@ -550,6 +560,32 @@ export class MissingInvoicesService {
   }
 
   /**
+   * A SZÁLLÍTÓNAK FIZETETT, SZABÁLLYAL PÁROSÍTOTT TERHELÉSEK (a szállítói bankszámlaszám kitöltés bizonyítéka, kártya 4900497b). Csak olvas: az ÍRÁS NÉLKÜLI számításból (`computeReadOnly`), így egy olvasó GET is hívhatja;
+   * a válogatás szabályai és az indoklásuk: `paired-supplier-debits.ts`.
+   */
+  async pairedSupplierDebits(): Promise<PairedSupplierDebit[]> {
+    const computed = await this.computeReadOnly();
+    return pairedSupplierDebits(
+      computed.classified.flatMap(({ debit }) => {
+        const outcome = computed.outcomes.get(debit.id);
+        return outcome
+          ? [
+              {
+                debit: {
+                  id: debit.id,
+                  counterpartyName: debit.counterpartyName,
+                  counterpartyAccount: debit.counterpartyAccount,
+                },
+                card: isCardTransaction(debit),
+                outcome,
+              },
+            ]
+          : [];
+      }),
+    );
+  }
+
+  /**
    * A NYITOTT TERHELÉSEK A JAVASOLT SZÁMLÁK PÁROSÍTÁSÁHOZ (acrobot 64552): a nem párosított, `NOT_MATCHED` sorok a párosításhoz kellő mezőkkel. A Javasolt számlák
    * lista ezzel mutatja elöl azt a javaslatot, aminek a szállítója ÉS összege egy nyitott terheléssel egyezik. Csak olvas.
    */
@@ -735,15 +771,59 @@ export class MissingInvoicesService {
         .filter(({ debit }) => isCardTransaction(debit))
         .map(({ debit }) => debit.id),
     );
+    // per document, its payments that pay ONLY it, in a found state: an instalment plan is judged by their sum below
+    const instalments = new Map<
+      DocumentPairing,
+      {
+        payments: Parameters<typeof paymentsCoverDocument>[1][number][];
+        clean: boolean;
+      }
+    >();
+    // az állandó szállítói díjak: egy szállító ugyanazon többlete legalább három különböző számlán (lásd `acceptedOverpayment`)
+    const fees = constantSupplierFees(
+      computed.items.flatMap((item) => {
+        const outcome = computed.outcomes.get(item.id);
+        return outcome?.amountDifference && outcome.documents.length === 1
+          ? [
+              {
+                document: outcome.documents[0]!,
+                gap: outcome.amountDifference,
+              },
+            ]
+          : [];
+      }),
+    );
     for (const item of computed.items) {
       const outcome = computed.outcomes.get(item.id);
+      const found =
+        outcome?.state === "FOUND" || outcome?.state === "ORIGINAL_MISSING";
+      // a nagyobb terhelés fizetettnek számít a 2 százalékos vagy az állandó díjas többletig (Balázs, 2026-12-16); a tétel saját eltérés-sora marad
       const inFull =
-        (outcome?.state === "FOUND" || outcome?.state === "ORIGINAL_MISSING") &&
-        !outcome.amountDifference;
+        found &&
+        (!outcome!.amountDifference ||
+          (outcome!.documents.length === 1 &&
+            acceptedOverpayment(
+              outcome!.documents[0]!,
+              outcome!.amountDifference,
+              fees,
+            )));
       for (const document of outcome?.documents ?? []) {
         const pairing = entry(document);
         pairing.paidInFull =
           (pairing.debits.length === 0 || pairing.paidInFull) && inFull;
+        const plan = instalments.get(pairing) ?? { payments: [], clean: true };
+        plan.clean = plan.clean && found && outcome!.documents.length === 1;
+        plan.payments.push({
+          amount: new Prisma.Decimal(item.amount),
+          currency: item.currency,
+          original: item.original
+            ? {
+                amount: new Prisma.Decimal(item.original.amount),
+                currency: item.original.currency,
+              }
+            : null,
+        });
+        instalments.set(pairing, plan);
         pairing.paperOriginal = pairing.paperOriginal || item.paperOriginal;
         pairing.debits.push({
           bookingDate: item.bookingDate,
@@ -754,6 +834,15 @@ export class MissingInvoicesService {
         });
       }
     }
+    // AZ ÖSSZEG DÖNT, HA TÖBB TERHELÉS FIZET EGY SZÁMLÁT (barracuda on #3387): két részlet, mindegyik csak ezt a számlát fizeti, Megvan
+    // állapotban: a számla akkor fizetett, ha a részletek összege a bruttója (a tétel saját eltérés-sora terhelésenkénti marad). Egy
+    // terhelésnél, vagy ha egy terhelés több számlát is fizet, a fenti terhelésenkénti szabály áll.
+    for (const [pairing, plan] of instalments)
+      if (plan.payments.length > 1 && plan.clean)
+        pairing.paidInFull = paymentsCoverDocument(
+          pairing.document,
+          plan.payments,
+        );
     // a bejövő számla sora szám ÉS szállító szerint is megtalálja
     // (paperOriginalOfRow); ha egy kulcshoz két párosítás tartozik, a JELÖLT nyer
     // (a csomag is minden jelöltet beír, a két felület nem mondhat mást)
@@ -1654,7 +1743,20 @@ export class MissingInvoicesService {
     return byQuery ? { code: byQuery.code, detail: byQuery.detail } : null;
   }
 
-  private async compute(): Promise<Computed> {
+  private compute(): Promise<Computed> {
+    return this.computeWith(true);
+  }
+
+  /**
+   * A SZÁMÍTÁS ÍRÁS NÉLKÜL (kártya 4900497b, a kitöltési terv végpontja): ugyanaz a számítás, de a postafiókos dokumentumok vevő-ítéletét (`checkPayees` → `setPayee`) NEM számolja ki és nem tárolja.
+   * Egy olvasó (asszisztens) GET ezért elérheti. Az eltérés csak a még nem ellenőrzött (UNKNOWN vevős), nem NAV-forrású dokumentumokat érinti: azok jelöltként maradnak, és egy ilyen dokumentum
+   * elvihet egy párt a NAV-számla elől; a szállítói számlaszám bizonyítéka (`paired-supplier-debits.ts`) ezt csak szűkíti (nem NAV-forrású pár kimarad), kitalált párt nem ad.
+   */
+  private computeReadOnly(): Promise<Computed> {
+    return this.computeWith(false);
+  }
+
+  private async computeWith(checkPayeesToo: boolean): Promise<Computed> {
     const [accountRows, debits, credits, coverage, manual, ownRows] =
       await Promise.all([
         this.repository.accounts(),
@@ -1705,7 +1807,8 @@ export class MissingInvoicesService {
     // minden forrás, aminek a vevője még nincs kiszámolva (payeeCheck NULL):
     // a postafiók lustán, és a cégnév-szabály előtti NOT_COMPANY sorok is,
     // amiket a 20261001000800 migráció visszaállított (acrobot 25640)
-    await this.checkPayees(loaded.filter((d) => d.payee === "UNKNOWN"));
+    if (checkPayeesToo)
+      await this.checkPayees(loaded.filter((d) => d.payee === "UNKNOWN"));
 
     const ownAccounts = new Set(
       accountRows.map((a) => normalizeAccount(a.accountNumber)),

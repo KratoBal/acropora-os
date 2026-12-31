@@ -133,6 +133,7 @@ function build(world: World) {
           humanTags: [],
           rejectedAiTags: [],
           runs: 1,
+          measurementRuns: 0,
           links: [],
           ...world.details?.[assetId],
         })),
@@ -652,5 +653,40 @@ describe("a picture no dry run ever saw in an album (task os-mediatar-arva-cimke
     await assert.rejects(b.service.dryRun(NOW));
     assert.ok(!b.calls.some((c) => c.startsWith(`recordMissing ${id(60)}`)));
     client.asset = original;
+  });
+});
+
+describe("a measurement run stays (nautilus 69671, barracuda 69673, acrobot 69674)", () => {
+  it("the plan does not count it among the runs that would go, shows it as kept, and hashes it", async () => {
+    const world = (measurementRuns: number): World => ({
+      albums: [album("A", [10, 11, 12, 13, 14])],
+      readable: new Set([id(10)]),
+      missing: [row(1)],
+      lastAlbum: { [id(1)]: "A" },
+      details: { [id(1)]: { runs: 3, measurementRuns } },
+    });
+    const plan = await build(world(2)).service.dryRun(NOW);
+    assert.equal(stateOf(plan, 1), "candidate");
+    assert.equal(plan.wouldDelete.runs, 1);
+    assert.deepEqual(plan.kept, { measurementRuns: 2 });
+    const other = await build(world(1)).service.dryRun(NOW);
+    assert.notEqual(
+      other.planHash,
+      plan.planHash,
+      "the kept runs are part of what the list names",
+    );
+  });
+
+  it("a picture never seen in an album with measurement runs is still a candidate: the cleanup would not delete them anyway", async () => {
+    const { service } = build({
+      albums: [album("A", [10])],
+      readable: new Set([id(10)]),
+      missing: [row(6)],
+      lastAlbum: {},
+      details: { [id(6)]: { runs: 3, measurementRuns: 2 } },
+    });
+    const plan = await service.dryRun(NOW);
+    assert.equal(stateOf(plan, 6), "candidate");
+    assert.deepEqual(plan.kept, { measurementRuns: 2 });
   });
 });

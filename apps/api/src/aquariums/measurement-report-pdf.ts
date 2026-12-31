@@ -35,7 +35,8 @@ export interface MeasurementReportPdfInput {
   volumeAndMoment: string;
   examination: string;
   rows: ReportRow[];
-  icp: { title: string; rows: ReportRow[] } | null;
+  /** `note`: what the laboratory's report leaves out, printed above its rows */
+  icp: { title: string; note?: string | null; rows: ReportRow[] } | null;
   deviations: number;
   notes: string | null;
   /**
@@ -105,9 +106,23 @@ export function renderMeasurementReportPdf(
   }
   y += 17;
 
-  const table = (title: string, rows: ReportRow[], firstColumn: string) => {
-    ensure(headingHeight + HEAD_HEIGHT + ROW_HEIGHT);
+  const table = (
+    title: string,
+    rows: ReportRow[],
+    firstColumn: string,
+    okWord: string = "rendben",
+    note: string | null = null,
+  ) => {
+    const noteStyle = { size: 8, color: MUTED };
+    const noteHeight = note
+      ? measure(doc, note, noteStyle, CONTENT_WIDTH) + 8
+      : 0;
+    ensure(headingHeight + noteHeight + HEAD_HEIGHT + ROW_HEIGHT);
     y = heading(doc, title, y);
+    if (note) {
+      write(doc, note, LEFT, y, noteStyle, CONTENT_WIDTH);
+      y += noteHeight;
+    }
     const drawHead = () => {
       doc
         .roundedRect(LEFT, y, CONTENT_WIDTH, HEAD_HEIGHT, 2)
@@ -146,14 +161,28 @@ export function renderMeasurementReportPdf(
       cells.forEach((text, i) =>
         write(doc, text, COLUMNS[i]!, y + 9, style, COLUMN_WIDTHS[i]!),
       );
-      drawDeviation(doc, row, COLUMNS[4], y + 9, { ...style, size: 7.2 });
+      drawDeviation(
+        doc,
+        row,
+        COLUMNS[4],
+        y + 9,
+        { ...style, size: 7.2 },
+        okWord,
+      );
       y += ROW_HEIGHT;
       rule(doc, y);
     });
     y += 33;
   };
   table("Mért paraméterek", input.rows, "Paraméter");
-  if (input.icp) table(input.icp.title, input.icp.rows, "Elem");
+  if (input.icp)
+    table(
+      input.icp.title,
+      input.icp.rows,
+      "Elem",
+      ICP_WITHIN_WORD,
+      input.icp.note,
+    );
 
   if (input.notes) {
     const height = measure(
@@ -366,13 +395,16 @@ export function reportTitle(
 /**
  * The badge counts deviations, so it needs something to deviate from: when no
  * row has a target range (a freshwater aquarium without its own targets, D5),
- * it is left out rather than saying "no deviation".
+ * it is left out rather than saying "no deviation". The same where the
+ * limits show none but the laboratory flags an ICP row: its own word wins.
  */
 export function reportBadge(input: MeasurementReportPdfInput): string | null {
   const marked = [...input.rows, ...(input.icp?.rows ?? [])].some(
     (row) => row.status !== null,
   );
   if (!marked) return null;
+  if (input.deviations === 0 && input.icp?.rows.some((row) => row.flagged))
+    return null;
   return input.deviations > 0 ? `${input.deviations} ELTÉRÉS` : "NINCS ELTÉRÉS";
 }
 
@@ -416,8 +448,14 @@ function drawHeader(
 }
 
 /**
+ * THE ICP BAND WORDS are "megfelelő", "alacsony", "magas" (Balázs 2026-12-11 17:31:35 UTC, msg 1581000509869924417: Magas, Alacsony,
+ * Megfelelő, the same on the web's ICP pages); the measured parameters above keep "rendben".
+ */
+export const ICP_WITHIN_WORD = "megfelelő";
+
+/**
  * THE DEVIATION CELL: the mark in DejaVu (✓ inside, ↓ low, ↑ high), then the
- * words in Noto ("rendben", "alacsony", "magas", and the trend).
+ * words in Noto (the inside word, "alacsony", "magas", and the trend).
  */
 function drawDeviation(
   doc: PDFKit.PDFDocument,
@@ -425,15 +463,23 @@ function drawDeviation(
   x: number,
   y: number,
   style: Style,
+  okWord: string,
 ) {
   if (!row.status) {
-    write(doc, "–", x, y, style, COLUMN_WIDTHS[4]);
+    write(
+      doc,
+      row.detected ? "kimutatható" : row.flagged ? "a labor jelzi" : "–",
+      x,
+      y,
+      style,
+      COLUMN_WIDTHS[4],
+    );
     return;
   }
   const mark = row.status === "OK" ? "✓" : row.direction === "LOW" ? "↓" : "↑";
   const word =
     row.status === "OK"
-      ? "rendben"
+      ? okWord
       : row.direction === "LOW"
         ? "alacsony"
         : "magas";

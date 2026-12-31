@@ -140,6 +140,7 @@ function fakeDb(input: {
     },
     productVariant: { findMany: async () => [] },
     productCategory: { findMany: async () => [] },
+    product: { findMany: async () => [] },
     warehouse: {
       findFirst: async () => ({ id: "wh-1", name: "Fő raktár" }),
       create: async () => ({ id: "wh-1", name: "Fő raktár" }),

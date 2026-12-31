@@ -2,8 +2,13 @@ import assert from "node:assert/strict";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, mock } from "node:test";
+import { Logger } from "@nestjs/common";
 
+import {
+  resetVideoTempDirWritable,
+  videoUploadTempHealth,
+} from "./media-video-upload.health.js";
 import { mediaVideoUploadPartsFromEnv } from "./media-video-upload.provider.js";
 import { VideoPreparer } from "./media-video-upload.preparer.js";
 import { videoTempDirProblem } from "./media-video-upload.storage.js";
@@ -86,10 +91,63 @@ describe("the video upload's temp folder", () => {
     );
   });
 
+  it("the start's write probe reaches /health: true over a writable folder, false over one the process cannot write", () => {
+    resetVideoTempDirWritable();
+    const good = join(root, "start-good");
+    mediaVideoUploadPartsFromEnv(new FakePreparer(), envFor(good));
+    assert.equal(
+      videoUploadTempHealth(envFor(good), () => null)?.writableAtStart,
+      true,
+    );
+    const bad = join(join(root, "a-file"), "under");
+    assert.equal(
+      mediaVideoUploadPartsFromEnv(new FakePreparer(), envFor(bad)),
+      null,
+    );
+    assert.equal(
+      videoUploadTempHealth(envFor(bad), () => null)?.writableAtStart,
+      false,
+    );
+    resetVideoTempDirWritable();
+  });
+
   it("no cleaner: OFF even over a good folder", () => {
     assert.equal(
       mediaVideoUploadPartsFromEnv(null, envFor(join(root, "start-good"))),
       null,
     );
+  });
+
+  it("a folder that is not on a mounted volume: the upload stays ON, and the start logs an error that names the folder; a mounted one logs none", () => {
+    const dir = join(root, "start-good");
+    const layer = "1 0 0:50 / / rw - overlay overlay rw";
+    const errors: string[] = [];
+    const spy = mock.method(Logger.prototype, "error", (message: unknown) => {
+      errors.push(String(message));
+    });
+    try {
+      assert.ok(
+        mediaVideoUploadPartsFromEnv(
+          new FakePreparer(),
+          envFor(dir),
+          () => `${layer}\n`,
+        ),
+      );
+      assert.equal(errors.length, 1);
+      assert.match(errors[0]!, /NOT on a mounted volume/);
+      assert.ok(errors[0]!.includes(dir));
+      errors.length = 0;
+      const mounted = `${layer}\n2 1 8:1 /v/_data ${dir} rw - ext4 /dev/sda1 rw\n`;
+      assert.ok(
+        mediaVideoUploadPartsFromEnv(
+          new FakePreparer(),
+          envFor(dir),
+          () => mounted,
+        ),
+      );
+      assert.deepEqual(errors, []);
+    } finally {
+      spy.mock.restore();
+    }
   });
 });

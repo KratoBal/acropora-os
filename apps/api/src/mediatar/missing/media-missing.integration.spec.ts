@@ -196,6 +196,7 @@ describe(
         ],
       });
       await prisma.mediaTaggingRun.createMany({
+        // v1 wrote its tags; v2 was a person's comparison (apply: false): a measurement run, kept by the cleanup (nautilus 69671)
         data: [1, 2].map((n) => ({
           assetId: P1,
           model: "m",
@@ -204,6 +205,7 @@ describe(
           detail: "low",
           status: "DONE" as const,
           answerKeys: [],
+          applied: n === 1,
         })),
       });
       await prisma.mediaLink.create({
@@ -221,6 +223,7 @@ describe(
         humanTags: ["TAXON:ACROPORA"],
         rejectedAiTags: ["TAXON:ACROPORA"],
         runs: 2,
+        measurementRuns: 1,
         links: [{ subjectType: "SERVICE_JOB", subjectId: `job-${run}` }],
       });
       assert.deepEqual(d2, {
@@ -230,6 +233,7 @@ describe(
         humanTags: ["SCENE:AKVARIUM"],
         rejectedAiTags: [],
         runs: 0,
+        measurementRuns: 0,
         links: [],
       });
       assert.deepEqual(d3, {
@@ -239,6 +243,7 @@ describe(
         humanTags: [],
         rejectedAiTags: [],
         runs: 0,
+        measurementRuns: 0,
         links: [],
       });
     });
@@ -249,14 +254,23 @@ describe(
       assert.deepEqual(counts, {
         facts: 1,
         aiTags: 1,
-        runs: 2,
+        runs: 1,
         humanTags: 1,
         rejectedAiTags: 1,
         links: 1,
       });
       const where = { assetId: P1 };
       assert.equal(await prisma.mediaAssetFact.count({ where }), 0);
-      assert.equal(await prisma.mediaTaggingRun.count({ where }), 0);
+      // the run that wrote tags is gone; the measurement run (DONE, applied: false) stays (acrobot 69674)
+      assert.deepEqual(
+        (
+          await prisma.mediaTaggingRun.findMany({
+            where,
+            select: { promptVersion: true, applied: true },
+          })
+        ).map((r) => [r.promptVersion, r.applied]),
+        [["v2", false]],
+      );
       const tags = await prisma.mediaAssetTag.findMany({
         where: { assetId: { in: [P1, P2] } },
         orderBy: [{ assetId: "asc" }, { source: "asc" }, { key: "asc" }],

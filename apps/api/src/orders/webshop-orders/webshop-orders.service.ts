@@ -1,7 +1,18 @@
 import {
+  webshopStockSettleEnabled,
+  webshopStockSettleSince,
+} from "../../billing/webshop-stock-settle.js";
+import {
+  cancelledOrderRefusal,
+  goodsOf,
+  siteStornoStockWarning,
+} from "./webshop-order-invoice.rules.js";
+import { withStockFlags } from "./webshop-order-stock.rules.js";
+import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -11,6 +22,7 @@ import {
 } from "@nestjs/common";
 import { parcelInputOf } from "./webshop-order-parcel.rules.js";
 import {
+  manualRefundBesideTransfer,
   shippingOf,
   splitIdsOf,
   unfinishedSplitOf,
@@ -21,8 +33,10 @@ import {
   SHIPPING_OVERRIDE_REASON_MIN,
   WEBSHOP_ORDER_STATUS_LABELS,
   staleHoursOf,
+  webshopConfirmsFirst,
   type WebshopOrderStatus,
   type WebshopStaleThreshold,
+  type WebshopPickupCloseChoice,
 } from "@acropora/types";
 import type {
   WebshopOrderAttentionItem,
@@ -41,7 +55,9 @@ import {
   type MedusaAdminClient,
   type MedusaOrderBusinessStatus,
   type MedusaOrderDetailRow,
+  type MedusaHandedOverOrders,
   type MedusaOrderOverviewRow,
+  ORDER_TRACKING_NUMBER,
   type MedusaShippingNotice,
   type MedusaShippingNoticeResult,
 } from "../../integrations/medusa/medusa-admin.client.js";
@@ -50,14 +66,19 @@ import { MedusaCredentialProvider } from "../../integrations/medusa/medusa-crede
 import { WebshopParcelService } from "../../integrations/carriers/webshop-parcel.service.js";
 import {
   applyFilters,
+  confirmationLetterOf,
   countersOf,
   distinctSorted,
   factsOf,
   inView,
+  needsConfirmationLetter,
   proformaMissingOf,
+  queuedLetterOf,
   sortItems,
+  type ConfirmationLetter,
   toListItem,
   externalSettlingNumber,
+  BANK_TRANSFER_PROVIDER_ID,
 } from "./webshop-orders.rules.js";
 import { toDetail } from "./webshop-order-detail.rules.js";
 import {
@@ -67,10 +88,18 @@ import {
 } from "./webshop-order-invoice.rules.js";
 import { parcelOf } from "./webshop-order-parcel.rules.js";
 import {
+  pickupCloseDecision,
+  pickupMoneyOf,
+  pickupUnpaidOf,
+  receiptPossible,
+  type PickupMoney,
+} from "./webshop-order-pickup-close.rules.js";
+import {
   shippingGateDecision,
   type ShippingGateFacts,
 } from "./webshop-order-shipping-gate.rules.js";
 import {
+  pickupCloseReason,
   WebshopOrdersRepository,
   type ShippingOverrideTrace,
 } from "./webshop-orders.repository.js";
@@ -91,14 +120,38 @@ export function webshopErrorMessage(body: string): string | null {
 export const OVERVIEW_PAGE_SIZE = 100;
 export const OVERVIEW_MAX_PAGES = 10;
 
+const PENDING_SENTENCE = {
+  settle:
+    "A számla kész, a készlet könyvelése vagy a bolti elszámolás elmaradt; a rendszer újra megpróbálja.",
+  restore:
+    "A sztornó kész, a készlet visszaállítása elmaradt; a rendszer újra megpróbálja.",
+} as const;
+
+/** How long the attention list carries a settlement that left a reservation in the shop. */
+const UNPLACED_ATTENTION_DAYS = 30;
+
+/** The orders handed over, asked from the shop (id and status only), and how many of them one question to the OS's tables carries. */
+const HANDED_OVER_PAGE_SIZE = 5000;
+const INVOICE_CHUNK = 1000;
+
+const chunksOf = <T>(items: readonly T[], size: number): T[][] =>
+  Array.from({ length: Math.ceil(items.length / size) }, (_, index) =>
+    items.slice(index * size, (index + 1) * size),
+  );
+
+/** The shop's own name of the letter that confirms an order, and the most stuck mails it gives at once. */
+const CONFIRMATION_MAIL_TEMPLATE = "order-status-confirmed";
+const STUCK_MAIL_READ = 100;
+
 /**
  * A WEBSHOP RENDELÉSLISTÁJA AZ OS-BEN. A rendelés a webshopé: minden kérés
  * onnan olvas (`GET /admin/order-overview`), és itt szűr, rendez és lapoz.
  *
  * MIÉRT AZ OS SZŰR, ÉS NEM A WEBSHOP: a szűrők egy része az OS saját adatán áll
- * (számla, és később a küldemény), a webshop azt nem ismeri. A webshop ma
- * néhány tucat rendelést tart; ha a körönkénti határ (`OVERVIEW_MAX_PAGES` ×
- * `OVERVIEW_PAGE_SIZE`) elé ér, a válasz `truncated` jelzéssel mondja meg.
+ * (számla, és később a küldemény), a webshop azt nem ismeri. A Nyitott nézet
+ * csak a nyitottakat kéri el (`view=current`); az Összes mindet, és ha a
+ * körönkénti határba (`OVERVIEW_MAX_PAGES` × `OVERVIEW_PAGE_SIZE`) ütközik,
+ * a válasz `truncated` jelzéssel mondja meg.
  */
 @Injectable()
 export class WebshopOrdersService {
@@ -123,6 +176,7 @@ export class WebshopOrdersService {
    * naplósor — ez NEM azt jelenti, hogy nincs teendő.
    */
   async attention(): Promise<WebshopOrderAttentionResponse> {
+    const stock = await this.stockAttention();
     try {
       const client = await this.client();
       const body = await client.orderAttention();
@@ -134,9 +188,32 @@ export class WebshopOrdersService {
           since: item.since,
           waiting: item.minutes,
           retryStopped: item.retry_stopped ?? null,
+          ...(item.parent_canceled ? { calledOff: true as const } : {}),
+          ...(item.pickup_order
+            ? {
+                pickupOrder: {
+                  orderId: item.pickup_order.order_id,
+                  displayId: item.pickup_order.display_id,
+                },
+              }
+            : {}),
+          ...(item.card_unpaid ? { cardUnpaid: true as const } : {}),
+          ...(item.card_refund
+            ? {
+                cardRefund: {
+                  amount: item.card_refund.amount,
+                  stripeRefundId: item.card_refund.stripe_refund_id,
+                  shared: item.card_refund.shared,
+                },
+              }
+            : {}),
         }),
       );
-      return { available: true, count: items.length, items };
+      return {
+        available: true,
+        count: items.length + stock.length,
+        items: [...stock, ...items],
+      };
     } catch (error) {
       this.logger.warn(
         `A figyelmet kérő rendelések nem olvashatók a webshopból: ${
@@ -150,9 +227,60 @@ export class WebshopOrdersService {
           error instanceof MedusaAdminHttpError && error.status === 404
             ? "not_found"
             : "error",
-        count: 0,
-        items: [],
+        count: stock.length,
+        items: stock,
       };
+    }
+  }
+
+  /** The OS's own entries: an invoice whose stock did not get booked, settled or restored (card 24a40d20). */
+  private async stockAttention(
+    now = new Date(),
+  ): Promise<WebshopOrderAttentionItem[]> {
+    const since = webshopStockSettleSince();
+    if (!since) return [];
+    try {
+      const pending = await this.repository.pendingInvoiceStock({
+        since,
+        limit: 50,
+      });
+      const recent = new Date(
+        now.getTime() - UNPLACED_ATTENTION_DAYS * 86_400_000,
+      );
+      const unplaced = await this.repository.unplacedInvoiceStock({
+        since: recent > since ? recent : since,
+      });
+      const item = (
+        kind: WebshopOrderAttentionItem["kind"],
+        orderId: string,
+        at: Date,
+      ): WebshopOrderAttentionItem => ({
+        kind,
+        orderId,
+        displayId: null,
+        since: at.toISOString(),
+        waiting: Math.floor((now.getTime() - at.getTime()) / 60_000),
+        retryStopped: null,
+      });
+      return [
+        ...pending.map((invoice) =>
+          item(
+            invoice.missing === "settle"
+              ? "invoice_stock_missing"
+              : "storno_stock_missing",
+            invoice.orderId,
+            invoice.since,
+          ),
+        ),
+        ...unplaced.map((invoice) =>
+          item("invoice_stock_unplaced", invoice.orderId, invoice.at),
+        ),
+      ];
+    } catch (error) {
+      this.logger.warn(
+        `stock attention unreadable: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return [];
     }
   }
 
@@ -191,30 +319,200 @@ export class WebshopOrdersService {
     }
   }
 
-  private async readAll(): Promise<{
+  /** `current`: only the orders that still need somebody. An older shop refuses that question with 400: there the whole list is read. */
+  private async readAll(view?: "current"): Promise<{
     rows: MedusaOrderOverviewRow[];
     truncated: boolean;
   }> {
     const client = await this.client();
-    const rows: MedusaOrderOverviewRow[] = [];
     try {
-      for (let index = 0; index < OVERVIEW_MAX_PAGES; index++) {
-        const page = await client.orderOverview({
-          limit: OVERVIEW_PAGE_SIZE,
-          offset: index * OVERVIEW_PAGE_SIZE,
-        });
-        rows.push(...page.orders);
-        if (rows.length >= page.count || page.orders.length === 0)
-          return { rows, truncated: false };
-      }
+      const first = await this.readRound(client, view);
+      return first.moved ? await this.readRound(client, view) : first;
     } catch (error) {
+      if (view && error instanceof MedusaAdminHttpError && error.status === 400)
+        return this.readAll();
       if (error instanceof MedusaAdminHttpError)
         throw new ServiceUnavailableException(
           `A webshop nem adta ki a rendeléseket (HTTP ${error.status}).`,
         );
       throw error;
     }
-    return { rows, truncated: true };
+  }
+
+  /**
+   * One round of the pages. `moved`: the list changed while it was read. The open view gets SHORTER when an order is closed, so everything
+   * after it slides one place forward and the first row of the next page is never seen; a new order pushes one back, seen twice
+   * (barracuda 85961). Such a round is read once more, and a row counts once.
+   */
+  private async readRound(
+    client: MedusaAdminClient,
+    view?: "current",
+  ): Promise<{
+    rows: MedusaOrderOverviewRow[];
+    truncated: boolean;
+    moved: boolean;
+  }> {
+    const rows = new Map<string, MedusaOrderOverviewRow>();
+    const counts = new Set<number>();
+    let seen = 0;
+    let truncated = true;
+    for (let index = 0; index < OVERVIEW_MAX_PAGES; index++) {
+      const page = await client.orderOverview({
+        limit: OVERVIEW_PAGE_SIZE,
+        offset: index * OVERVIEW_PAGE_SIZE,
+        ...(view && { view }),
+      });
+      for (const row of page.orders) rows.set(row.id, row);
+      counts.add(page.count);
+      seen += page.orders.length;
+      if (seen >= page.count || page.orders.length === 0) {
+        truncated = false;
+        break;
+      }
+    }
+    return {
+      rows: [...rows.values()],
+      truncated,
+      moved: counts.size > 1 || rows.size < seen,
+    };
+  }
+
+  /**
+   * THE ORDERS HANDED OVER WITHOUT AN INVOICE, newest first (card 5f3248f4): with the courier or closed, and neither the OS nor the
+   * Számlázz.hu issued one. Nothing showed them: only the shipping step asks for the invoice, and a closed order leaves the open view.
+   * A store pickup closed on a receipt, in so many words, owes none (one closed to be invoiced later does); a draft is not an invoice.
+   *
+   * The shop gives the ids, the OS takes the invoiced ones off. `null`: unknown (an older shop answers 404, or it cannot be read now);
+   * the list comes without it.
+   */
+  private async ordersOwedAnInvoice(): Promise<string[] | null> {
+    try {
+      const client = await this.client();
+      const handedOver: MedusaHandedOverOrders["orders"] = [];
+      for (let count = 1; handedOver.length < count;) {
+        const page = await client.handedOverOrders({
+          limit: HANDED_OVER_PAGE_SIZE,
+          offset: handedOver.length,
+        });
+        if (!page.orders.length) break;
+        handedOver.push(...page.orders);
+        count = page.count;
+      }
+      const owed: string[] = [];
+      for (const orders of chunksOf(handedOver, INVOICE_CHUNK)) {
+        const invoices = await this.repository.settlingInvoices(
+          orders.map((order) => order.id),
+        );
+        const uninvoiced = orders.filter(
+          (order) => !factsOf(invoices.get(order.id)).invoiceNumber,
+        );
+        const [receipts, externals] = await Promise.all([
+          this.repository.closedOnReceipt(
+            uninvoiced.flatMap((order) =>
+              order.status === "closed" ? order.id : [],
+            ),
+          ),
+          this.repository.externalInvoices(uninvoiced.map((order) => order.id)),
+        ]);
+        for (const { id } of uninvoiced)
+          if (!receipts.has(id) && !externalSettlingNumber(externals.get(id)))
+            owed.push(id);
+      }
+      return owed;
+    } catch (error) {
+      if (!(error instanceof MedusaAdminHttpError && error.status === 404))
+        this.logger.warn(
+          `the orders handed over without an invoice are unknown: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      return null;
+    }
+  }
+
+  /** The rows of these orders, up to the round's limit. */
+  private async rowsOf(ids: string[]): Promise<MedusaOrderOverviewRow[]> {
+    const client = await this.client();
+    const pages = await this.fromWebshop(() =>
+      Promise.all(
+        chunksOf(ids, OVERVIEW_PAGE_SIZE)
+          .slice(0, OVERVIEW_MAX_PAGES)
+          .map((orderIds) =>
+            client.orderOverview({
+              limit: OVERVIEW_PAGE_SIZE,
+              offset: 0,
+              orderIds,
+            }),
+          ),
+      ),
+    );
+    return pages.flatMap((page) => page.orders);
+  }
+
+  /**
+   * EGY RENDELÉS VEVŐ-JELZÉSEI (kártya 52fe30b1). A webshop az áttekintés
+   * minden sorához a vevő ÖSSZES rendeléséből számolja őket, ezért elég ez az
+   * egy sor. Eddig a teljes lista jött le érte: ezer rendelésnél minden lap és
+   * minden lépés 5 másodperccel tovább tartott (mérve 2026-12-29).
+   *
+   * A webshop régi kiadása az `order_id` kérdést 400-zal elutasítja: ott
+   * marad a teljes lista.
+   */
+  private async customerSignals(
+    client: MedusaAdminClient,
+    id: string,
+  ): Promise<MedusaOrderOverviewRow["customer_signals"] | null> {
+    let rows: MedusaOrderOverviewRow[];
+    try {
+      rows = (await client.orderOverview({ limit: 1, offset: 0, orderId: id }))
+        .orders;
+    } catch (error) {
+      if (!(error instanceof MedusaAdminHttpError && error.status === 400))
+        throw error;
+      rows = (await this.readAll()).rows;
+    }
+    return rows.find((row) => row.id === id)?.customer_signals ?? null;
+  }
+
+  /**
+   * MI LETT EZEKNEK A RENDELÉSEKNEK A VISSZAIGAZOLÓ LEVELÉVEL (kártya b0720d6d). A naplóból; a webshop elakadt leveleit csak akkor kérdezi,
+   * ha valamelyik levél a sorba került. Ha azok nem olvashatók, a sorba került levélről nem állít semmit: a lista enélkül is megjön.
+   */
+  private async confirmationLetters(
+    orderIds: string[],
+  ): Promise<Map<string, ConfirmationLetter>> {
+    const letters = new Map<string, ConfirmationLetter>();
+    if (!orderIds.length) return letters;
+    const traces = await this.repository.confirmationTraces(orderIds);
+    for (const id of orderIds)
+      letters.set(id, confirmationLetterOf(traces.get(id) ?? []));
+    const queued = orderIds.filter((id) => letters.get(id) === "queued");
+    if (!queued.length) return letters;
+    try {
+      const [stuck, discarded] = await Promise.all([
+        this.stuckConfirmations(),
+        this.repository.discardedMailOrders(CONFIRMATION_MAIL_TEMPLATE),
+      ]);
+      for (const id of queued)
+        letters.set(id, queuedLetterOf(id, stuck, discarded));
+    } catch (error) {
+      this.logger.warn(
+        `the webshop's stuck mails are unreadable, ${queued.length} confirmation letters stay unknown: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    return letters;
+  }
+
+  /** The orders whose confirmation letter stands stuck in the shop's queue. */
+  private async stuckConfirmations(): Promise<Set<string>> {
+    const client = await this.client();
+    const orders = new Set<string>();
+    for (let offset = 0; ; offset += STUCK_MAIL_READ) {
+      const page = await client.stuckMails({ limit: STUCK_MAIL_READ, offset });
+      for (const mail of page.items)
+        if (mail.template === CONFIRMATION_MAIL_TEMPLATE)
+          orders.add(mail.resource_id);
+      if (!page.items.length || offset + page.items.length >= page.count)
+        return orders;
+    }
   }
 
   /** A webshop hívásának hibája: 503 egy mondattal, nem 500. */
@@ -274,6 +572,7 @@ export class WebshopOrdersService {
       externals,
       advanceInvoices,
       finalInvoices,
+      cancelledInvoices,
     ] = await Promise.all([
       this.repository.settlingInvoices([id]),
       this.parcels.activeParcelsFor([id]),
@@ -305,22 +604,25 @@ export class WebshopOrdersService {
       this.repository.externalInvoices([id]),
       this.repository.invoices([id], "ADVANCE_INVOICE"),
       this.repository.invoices([id], "FINAL_INVOICE"),
+      this.repository.cancelledInvoices([id]),
     ]);
+    const cancelled = cancelledInvoices.get(id) ?? null;
+    const parcel = parcelOf(parcels[id]);
+    // only an MPL parcel has a day's close (card 0588e52b): after it the page offers no cancelling
+    const dayClosedAt =
+      parcel?.carrier === "MPL" && parcel.parcelNumber
+        ? await this.repository.mplDayClosedAt(parcel.parcelNumber)
+        : null;
     /*
       A VEVŐ JELZÉSEI (a lista „korábbi sikertelen” és „másik nyitott”
       jelzése) csak a webshop áttekintésében állnak. Vendégnél és első
       rendelésnél ez 0 és nincs másik rendelés, ezért a lekérés csak akkor
       fut, ha a vevőnek több rendelése van; olvasási hiba nem állítja meg az
-      adatlapot.
+      adatlapot. Csak ennek a rendelésnek a sorát kéri (`customerSignals`).
     */
     const signals =
       customerOrderCount !== null && customerOrderCount > 1
-        ? await this.readAll()
-            .then(
-              ({ rows }) =>
-                rows.find((row) => row.id === id)?.customer_signals ?? null,
-            )
-            .catch(() => null)
+        ? await this.customerSignals(client, id).catch(() => null)
         : {
             is_new_customer: customerOrderCount === 1,
             unsuccessful_closed_order_count: 0,
@@ -336,7 +638,13 @@ export class WebshopOrdersService {
     const shown = proformaRow ? proformaOf(proformaRow, now) : null;
     // a kifizetett díjbekérő nem jár le (a lista ugyanígy dönt, `factsOf`)
     const proforma = shown && paid ? { ...shown, expired: false } : shown;
-    return toDetail({
+    const letters = await this.confirmationLetters(
+      needsConfirmationLetter(status?.status ?? null, order.created_at, now)
+        ? [id]
+        : [],
+    );
+    const detail = toDetail({
+      letter: letters.get(id),
       signals,
       dispatchPreview: plan
         ? {
@@ -350,6 +658,9 @@ export class WebshopOrdersService {
       deliveryNote: deliveryNotes.get(id) ?? null,
       advanceInvoice: advanceInvoices.get(id) ?? null,
       finalInvoice: finalInvoices.get(id) ?? null,
+      cancelledInvoice: cancelled
+        ? { id: cancelled.id, number: cancelled.number }
+        : null,
       proforma,
       transferReceipt,
       balanceReceipt: balances.get(id) ?? null,
@@ -370,7 +681,9 @@ export class WebshopOrdersService {
       status,
       facts: factsOf(
         invoices.get(id),
-        parcelOf(parcels[id]),
+        parcel && dayClosedAt
+          ? { ...parcel, dayClosedAt: dayClosedAt.toISOString() }
+          : parcel,
         proforma?.expired ?? false,
         paid,
         externalSettlingNumber(externalInvoice),
@@ -379,6 +692,154 @@ export class WebshopOrdersService {
       relatedDisplayId: related?.display_id ?? null,
       now,
     });
+    // az OS készlete tételenként, számolva (task os-webshop-rendeles-keszlet-jelzo); olvasási hiba nem állítja meg az adatlapot
+    const stock = await this.repository
+      .stockOnHandBySku(
+        detail.lines.flatMap((line) => (line.sku ? [line.sku] : [])),
+      )
+      .catch((error: unknown) => {
+        this.logger.warn(
+          `stock of order ${id} unreadable: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return new Map<string, number>();
+      });
+    const stockWarnings = await this.invoiceStockWarnings(
+      order,
+      [invoices.get(id), finalInvoices.get(id)],
+      cancelled,
+    );
+    const transferRefund = await this.transferRefundOf(
+      client,
+      order,
+      detail.status.code,
+    );
+    // a store pickup without an invoice or its money: asked at the closing, and said afterwards who closed it so (acrobot 85698, 85963)
+    const livePickup =
+      shipping.storePickup &&
+      !detail.cancelled &&
+      detail.status.code !== "closed_unsuccessfully";
+    const pickupWithoutInvoice =
+      livePickup &&
+      !(
+        detail.invoice?.status === "ISSUED" ||
+        externalSettlingNumber(externalInvoice)
+      );
+    const pickupMoney = pickupMoneyOf(order, {
+      receipt: transferReceipt,
+      balance: balances.get(id),
+      external: externalInvoice,
+    });
+    const pickupUnpaid = livePickup ? pickupUnpaidOf(pickupMoney) : null;
+    const issuing =
+      detail.invoice?.status === "ISSUING" ||
+      detail.finalInvoice?.status === "ISSUING";
+    const pickupClosed =
+      (pickupWithoutInvoice || pickupUnpaid) && detail.status.code === "closed"
+        ? await this.repository.pickupClosed(id)
+        : null;
+    return {
+      ...detail,
+      ...(pickupWithoutInvoice && {
+        pickupInvoiceMissing: {
+          stockByInvoice: webshopStockSettleEnabled(),
+          receipt: receiptPossible(pickupMoney, issuing),
+          ...(issuing && { issuing: true as const }),
+        },
+      }),
+      ...(pickupUnpaid && { pickupUnpaid }),
+      ...(pickupClosed && { pickupClosed }),
+      manualRefund: manualRefundBesideTransfer(
+        detail.manualRefund,
+        transferRefund,
+      ),
+      ...(transferRefund && { transferRefund }),
+      // the record is a history row too: it is not a status change, so the business history does not carry it
+      ...(transferRefund?.available &&
+        transferRefund.sent && {
+          history: [
+            ...detail.history,
+            {
+              at: transferRefund.sent.at,
+              text: `Visszautalás rögzítve · ${transferRefund.sent.by}`,
+              mail: null,
+            },
+          ].sort((a, b) => a.at.localeCompare(b.at)),
+        }),
+      // a canceled order ships nothing, so no line warns about stock (card cc4a8ccb)
+      lines: withStockFlags(
+        detail.lines,
+        detail.cancelled ? null : detail.status.code,
+        stock,
+      ),
+      ...(stockWarnings.length ? { stockWarnings } : {}),
+    };
+  }
+
+  /** What the invoice will not take from stock, or did not take; only with `WEBSHOP_STOCK_SETTLE` on. */
+  private async invoiceStockWarnings(
+    order: MedusaOrderDetailRow,
+    documents: ({ id: string; status: string } | undefined)[],
+    cancelled: { number: string | null; feedOnly: boolean } | null,
+  ): Promise<string[]> {
+    if (!webshopStockSettleEnabled()) return [];
+    try {
+      const issued = documents.find((row) => row?.status === "ISSUED");
+      const goods = goodsOf(order);
+      const since = webshopStockSettleSince();
+      const site =
+        cancelled?.feedOnly === true
+          ? [siteStornoStockWarning(cancelled.number)]
+          : [];
+      const pending = since
+        ? await this.repository.pendingInvoiceStock({
+            since,
+            orderIds: [order.id],
+            limit: 10,
+          })
+        : [];
+      const unplaced = since
+        ? (
+            await this.repository.unplacedInvoiceStock({
+              since,
+              orderIds: [order.id],
+            })
+          ).map(
+            (invoice) =>
+              `A(z) ${invoice.invoiceNumber ?? "kiállított"} számla ezen tételei nincsenek meg a webshop rendelésén, a webshop foglalása megmaradt: ${invoice.skus.join(", ")}. A webshopban kell rendezni.`,
+          )
+        : [];
+      const owed = [
+        ...site,
+        ...pending.map((invoice) => PENDING_SENTENCE[invoice.missing]),
+        ...unplaced,
+      ];
+      if (!issued)
+        return [
+          ...owed,
+          ...(await this.repository.webshopStockWarnings(goods)),
+        ];
+      if (!since || pending.length) return owed;
+      const unmoved = await this.repository.unmovedInvoiceGoods(
+        issued.id,
+        since,
+      );
+      // a goods item without a SKU never reaches a product, and its line carries no "Cikkszám" comment
+      const withoutSku = (await this.repository.issuedSince(issued.id, since))
+        ? goods.filter((line) => !line.sku).map((line) => line.title)
+        : [];
+      return [
+        ...owed,
+        ...[...unmoved, ...withoutSku].map(
+          (title) =>
+            `„${title}”: ez a tétel a számlával nem került le az OS készletéből.`,
+        ),
+      ];
+    } catch (error) {
+      this.logger.warn(
+        `stock warnings of order ${order.id} unreadable: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return [];
+    }
   }
 
   /**
@@ -391,6 +852,67 @@ export class WebshopOrdersService {
   ): Promise<MedusaShippingNoticeResult> {
     const client = await this.client();
     return client.sendShippingNotice(id, notice);
+  }
+
+  /**
+   * A cancelled parcel's number off the customer's order page (acrobot 85135), whichever carrier's; another parcel's number stays.
+   * The shop's own route does it on a called-off order too (card 16852913). A shop without the route: the order update, which
+   * the shop refuses on a called-off order. An order the shop does not know is an error.
+   */
+  async forgetParcelNumber(id: string, parcelNumber: string): Promise<void> {
+    const client = await this.client();
+    if (await client.clearShippingTracking(id, parcelNumber)) return;
+    const order = await client.order(id);
+    // the route's 404 may mean this too: nothing was taken off, so it is not a success (barracuda 85372)
+    if (!order) throw new Error(`the shop has no order ${id}`);
+    if (order.metadata?.[ORDER_TRACKING_NUMBER] === parcelNumber)
+      await client.clearOrderTracking(id);
+  }
+
+  /**
+   * „Visszautaltuk” (card 30372fb9): the shop's own numbers, asked only for a called-off order whose bank transfer came in:
+   * canceled, or closed as unsuccessful, which the shop cannot cancel once the parcel has left (card 33b57a00).
+   * A shop without the route is said so; a shop that cannot be asked leaves the block out and the page stands.
+   */
+  private async transferRefundOf(
+    client: MedusaAdminClient,
+    order: MedusaOrderDetailRow,
+    statusCode: string | null,
+  ): Promise<WebshopOrderDetail["transferRefund"]> {
+    const transferCameIn = order.payment_collections?.some(
+      (collection) =>
+        Number(collection.captured_amount ?? 0) > 0 &&
+        collection.payments?.some(
+          (payment) => payment.provider_id === BANK_TRANSFER_PROVIDER_ID,
+        ),
+    );
+    // the shop's own cancel, or the unsuccessful close that could not cancel
+    const calledOff =
+      order.status === "canceled" || statusCode === "closed_unsuccessfully";
+    if (!transferCameIn || !calledOff) return null;
+    try {
+      const state = await client.transferRefundState(order.id);
+      if (!state) return { available: false };
+      const { record } = state;
+      if (record)
+        return {
+          available: true,
+          amount: record.amount,
+          sent: {
+            refundedOn: record.refunded_on,
+            by: record.by,
+            at: record.at,
+          },
+        };
+      return state.recordable
+        ? { available: true, amount: state.amount, sent: null }
+        : null;
+    } catch (error) {
+      this.logger.warn(
+        `order ${order.id}: the transfer refund state could not be read (${error instanceof Error ? error.name : "error"})`,
+      );
+      return null;
+    }
   }
 
   /** A rendelés és az üzleti státusza a webshopból, nyersen (a számla ebből készül). */
@@ -427,6 +949,9 @@ export class WebshopOrdersService {
       overrideReason?: string;
       canOverride?: boolean;
       personalDelivery?: boolean;
+      withoutInvoice?: WebshopPickupCloseChoice;
+      receiptNumber?: string;
+      closeUnpaid?: boolean;
     } = {},
   ): Promise<WebshopOrderStatusChangeResult> {
     const client = await this.client();
@@ -435,6 +960,12 @@ export class WebshopOrdersService {
     );
     if (!current)
       throw new NotFoundException("A rendelésnek nincs státusza a webshopban.");
+    // a webshopban lemondott rendelés nem léptethető, akármit mond az üzleti státusza (kártya cc4a8ccb)
+    const order = await this.fromWebshop(() => client.order(id));
+    if (order?.status === "canceled")
+      throw new ConflictException(
+        cancelledOrderRefusal("canceled", "a státusz nem léptethető"),
+      );
     if (!current.next_statuses.some((next) => next.status === to))
       throw new ConflictException(
         `A rendelés „${current.label}” állapotból nem léptethető „${WEBSHOP_ORDER_STATUS_LABELS[to]}” állapotba. Frissítsd az oldalt.`,
@@ -493,26 +1024,108 @@ export class WebshopOrdersService {
           missing: decision.missing,
         };
     }
+    /*
+      A BOLTI ÁTVÉTEL LEZÁRÁSA (acrobot 85698, 85963): számla vagy beérkezett pénz nélkül az OS rákérdez, nem tilt. A kezelő választása ugyanúgy a webshop-hívás ELŐTT íródik,
+      mint a felülbírálás: ha a nyoma nem marad meg, a lépés nem indul.
+    */
+    if (
+      to === "closed" &&
+      order &&
+      shippingOf(order.shipping_methods ?? []).storePickup
+    ) {
+      const decision = pickupCloseDecision({
+        to,
+        storePickup: true,
+        ...(await this.pickupCloseFacts(order)),
+        choice: options.withoutInvoice,
+        receiptNumber: options.receiptNumber,
+        closeUnpaid: options.closeUnpaid === true,
+      });
+      if (decision.kind === "ask")
+        throw new ConflictException(decision.sentence);
+      if (decision.kind === "trace") {
+        const { invoice, receiptNumber, unpaid } = decision;
+        const pickup = { invoice, receiptNumber, unpaid };
+        override = {
+          pickup,
+          userId,
+          orderId: id,
+          from: current.status,
+          to,
+          reason: pickupCloseReason(pickup),
+          missing: [
+            ...(invoice ? ["kiállított számla"] : []),
+            ...(unpaid ? ["beérkezett pénz"] : []),
+          ],
+        };
+      }
+    }
     const overrideRowId = override
       ? await this.repository.requestShippingOverride(override)
       : null;
+    /*
+      ELŐBB A VISSZAIGAZOLÁS (kártya b0720d6d, `webshopConfirmsFirst`): a levele mindig megy, a „Vevő értesítése” a kért lépés levelére szól.
+      Feldolgozásra váró rendelés még nem volt visszaigazolva, és oda egy sem lép vissza; ha közben már visszaigazolták, a webshop a lépést
+      elutasítja, és itt semmi nem történik tovább. (Zár a webshopban nincs: két, pár ezredmásodpercen belül érkező kérés mindkettő átmehet,
+      kártya 7b11a5c8.) Ha a levél nem ment ki, a kért lépés nem indul: az újraküldés az utolsó állapot levelét küldi, tovább léptetve a
+      visszaigazolót már nem lehetne.
+
+      KÉT ALAKJA VAN ANNAK, HOGY NEM MENT KI (barracuda 85608). `queued`: az OS által készített leveleknél MINDEN bukás ez, a végleges is
+      (rossz sablon, rossz token): a levél a webshop sorában maradt, onnan kell újra elindítani. Itt az „Értesítő újraküldése” egy második
+      levelet küldene. `failed`: a sorba sem került be, azt az újraküldés pótolja. A kikapcsolt levél nem bukás, hanem beállítás.
+    */
+    const from = current.status as WebshopOrderStatus;
+    let confirmation: WebshopStatusMailOutcome | undefined;
+    const stoppedAfterConfirmation = async (
+      stopped: string,
+    ): Promise<WebshopOrderStatusChangeResult> => ({
+      // the first step stands in the shop: if the fresh page cannot be read, the sentence still has to reach the operator
+      order: await this.detail(id, now).catch(() => {
+        throw new ServiceUnavailableException(stopped);
+      }),
+      mail: confirmation!,
+      confirmation: confirmation!,
+      stopped,
+    });
+    if (webshopConfirmsFirst(from, to)) {
+      confirmation = await this.moveInShop(client, {
+        id,
+        userId,
+        from,
+        to: "confirmed",
+        notifyCustomer: true,
+      });
+      await this.recordMove({
+        userId,
+        orderId: id,
+        from,
+        to: "confirmed",
+        mail: confirmation,
+      });
+      const letter = confirmation.sent ? null : confirmation.reason;
+      const leftOut = `ezért a „${WEBSHOP_ORDER_STATUS_LABELS[to]}” lépés elmaradt.`;
+      if (letter === "queued")
+        return stoppedAfterConfirmation(
+          `A rendelés visszaigazolva lett, de a visszaigazoló levél még nem ment ki, a webshop sorában áll, ${leftOut} Ha elakadt, a Levélsablonok lapon, az „Elakadt webshop levelek” között látod, onnan tedd újra sorba.`,
+        );
+      if (letter === "failed")
+        return stoppedAfterConfirmation(
+          `A rendelés visszaigazolva lett, de a visszaigazoló levél nem ment ki, ${leftOut} Küldd újra az értesítőt az előzményeknél, és utána léptesd tovább.`,
+        );
+    }
     let mail: WebshopStatusMailOutcome;
     try {
-      mail = await client.transitionBusinessStatus(id, to, notifyCustomer);
+      mail = await this.moveInShop(client, {
+        id,
+        userId,
+        from: confirmation ? "confirmed" : current.status,
+        to,
+        notifyCustomer,
+        confirmedNow: !!confirmation,
+      });
     } catch (error) {
-      if (
-        error instanceof MedusaAdminHttpError &&
-        error.status >= 400 &&
-        error.status < 500
-      )
-        throw new UnprocessableEntityException(
-          `A státusz nem változott. A webshop válasza: ${webshopErrorMessage(error.body) ?? `HTTP ${error.status}`}`,
-        );
-      if (error instanceof MedusaAdminHttpError)
-        throw new ServiceUnavailableException(
-          `A webshop nem érhető el, a státusz nem változott (HTTP ${error.status}).`,
-        );
-      throw error;
+      if (!confirmation || !(error instanceof HttpException)) throw error;
+      return stoppedAfterConfirmation(error.message);
     }
     if (override && overrideRowId)
       try {
@@ -523,20 +1136,124 @@ export class WebshopOrdersService {
       } catch (error) {
         // the shipping already happened: the `requested` row (who, why, what was missing) stays as the trace, and the failure is only logged
         this.logger.error(
-          `Order ${id} shipped by user ${userId} with the gate overridden, but audit row ${overrideRowId} was not marked applied: ${error instanceof Error ? error.message : String(error)}`,
+          `Order ${id} was moved to ${to} by user ${userId} with an exception (${override.reason}), but audit row ${overrideRowId} was not marked applied: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
-    await this.repository.recordStatusChange({
+    await this.recordMove({
       userId,
       orderId: id,
-      from: current.status,
+      from: confirmation ? "confirmed" : current.status,
       to,
+      ...(to === "confirmed" && { mail }),
+    });
+    // the move is done: a page that cannot be read again must not look like a move that failed
+    const detail = await this.detail(id, now).catch((error: unknown) => {
+      this.logger.error(
+        `Order ${id} was moved to ${to}, but its page could not be read again: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new ServiceUnavailableException(
+        "A státusz megváltozott, de a rendelés lapját most nem tudtuk újra beolvasni. Töltsd újra az oldalt.",
+      );
     });
     return {
-      order: await this.detail(id, now),
+      order: detail,
       mail,
-      shippingGateOverridden: override !== null && override.kind !== "personal",
+      ...(confirmation && { confirmation }),
+      shippingGateOverridden:
+        override !== null && !override.kind && !override.pickup,
       personalDelivery: override?.kind === "personal",
+    };
+  }
+
+  /** Egy állapotlépés a webshopban; az elutasítása a webshop saját mondatával jön, az elveszett válasza külön hibaként. */
+  private async moveInShop(
+    client: MedusaAdminClient,
+    move: {
+      id: string;
+      userId: string;
+      from: string;
+      to: WebshopOrderStatus;
+      notifyCustomer: boolean;
+      /** The order was confirmed just before: "nothing changed" would not be true. */
+      confirmedNow?: boolean;
+    },
+  ): Promise<WebshopStatusMailOutcome> {
+    const { id, userId, from, to, notifyCustomer, confirmedNow } = move;
+    const label = WEBSHOP_ORDER_STATUS_LABELS[to];
+    try {
+      return await client.transitionBusinessStatus(id, to, notifyCustomer);
+    } catch (error) {
+      if (
+        error instanceof MedusaAdminHttpError &&
+        error.status >= 400 &&
+        error.status < 500
+      )
+        throw new UnprocessableEntityException(
+          `${confirmedNow ? `A rendelés visszaigazolva lett, de a „${label}” lépés elmaradt.` : "A státusz nem változott."} A webshop válasza: ${webshopErrorMessage(error.body) ?? `HTTP ${error.status}`}`,
+        );
+      /*
+        NEM TUDJUK, LEFUTOTT-E. Egy 5xx és egy lejárt várakozás a kérés UTÁN is jöhet: a lemondás és a levonás ilyenkor a boltban végigmehetett.
+        Korábban a mondat azt állította, hogy a státusz nem változott, a lejárt várakozás pedig nyers 500 volt (kártya 52fe30b1).
+      */
+      this.logger.error(
+        `Order ${id}: no usable answer to the move from ${from} to ${to} asked by user ${userId}, it may have happened: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      const http =
+        error instanceof MedusaAdminHttpError ? ` (HTTP ${error.status})` : "";
+      throw new ServiceUnavailableException(
+        confirmedNow
+          ? `A rendelés visszaigazolva lett. A „${label}” lépésre a webshop nem adott rendes választ${http}, ezért nem tudjuk, hogy az is megtörtént-e. Töltsd újra az oldalt, és nézd meg, mielőtt újra próbálod.`
+          : `A webshop nem adott rendes választ${http}, ezért nem tudjuk, hogy a státusz megváltozott-e. Töltsd újra az oldalt, és nézd meg, mielőtt újra próbálod.`,
+      );
+    }
+  }
+
+  /** The audit row of a move that is done in the shop: when it cannot be written, the move stands, and the log line stands in for it. */
+  private async recordMove(
+    move: Parameters<WebshopOrdersRepository["recordStatusChange"]>[0],
+  ): Promise<void> {
+    try {
+      await this.repository.recordStatusChange(move);
+    } catch (error) {
+      this.logger.error(
+        `Order ${move.orderId} was moved from ${move.from} to ${move.to} by user ${move.userId}, but the audit row was not written: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  /** What the closing of a store pickup asks about: the invoice that settles the order, and where its money is. */
+  private async pickupCloseFacts(order: MedusaOrderDetailRow): Promise<{
+    invoiceNumber: string | null;
+    issuing: boolean;
+    money: PickupMoney;
+  }> {
+    const { id } = order;
+    const [invoices, finals, externals, receipts, balances] = await Promise.all(
+      [
+        this.repository.settlingInvoices([id]),
+        this.repository.invoices([id], "FINAL_INVOICE"),
+        this.repository.externalInvoices([id]),
+        this.repository.transferReceipts([id]),
+        this.repository.balanceReceipts([id]),
+      ],
+    );
+    const external = externals.get(id);
+    return {
+      invoiceNumber: factsOf(
+        invoices.get(id),
+        null,
+        false,
+        false,
+        externalSettlingNumber(external),
+      ).invoiceNumber,
+      issuing:
+        invoices.get(id)?.status === "ISSUING" ||
+        finals.get(id)?.status === "ISSUING",
+      money: pickupMoneyOf(order, {
+        receipt: receipts.get(id),
+        balance: balances.get(id),
+        external,
+      }),
     };
   }
 
@@ -578,6 +1295,16 @@ export class WebshopOrdersService {
     now = new Date(),
   ): Promise<WebshopOrderStatusChangeResult> {
     const client = await this.client();
+    // canceled in the shop (card cc4a8ccb): the last status mail would tell the buyer about a state that no longer holds
+    const { order, status } = await this.source(id);
+    // the unsuccessful close cancels the order itself, and its own status mail may still be sent again
+    if (
+      order.status === "canceled" &&
+      status?.status !== "closed_unsuccessfully"
+    )
+      throw new ConflictException(
+        cancelledOrderRefusal("canceled", "az értesítő nem küldhető"),
+      );
     let mail: WebshopStatusMailOutcome;
     try {
       mail = await client.resendStatusNotification(id);
@@ -592,7 +1319,12 @@ export class WebshopOrdersService {
         );
       throw error;
     }
-    await this.repository.recordStatusMailResent({ userId, orderId: id, mail });
+    await this.repository.recordStatusMailResent({
+      userId,
+      orderId: id,
+      mail,
+      status: status?.status ?? null,
+    });
     return { order: await this.detail(id, now), mail };
   }
 
@@ -600,7 +1332,17 @@ export class WebshopOrdersService {
     query: WebshopOrderListQuery,
     now = new Date(),
   ): Promise<WebshopOrderListResponse> {
-    const { rows, truncated } = await this.readAll();
+    const [read, owed] = await Promise.all([
+      this.readAll(query.view === "all" ? undefined : "current"),
+      this.ordersOwedAnInvoice(),
+    ]);
+    // the closed ones are not among the open: asked for by themselves, only when they are to be shown
+    const have = new Set(read.rows.map((row) => row.id));
+    const missing =
+      query.invoiceOwed && owed ? owed.filter((id) => !have.has(id)) : [];
+    const extra = missing.length ? await this.rowsOf(missing) : [];
+    const rows = [...read.rows, ...extra];
+    const isOwed = new Set(owed);
     const ids = rows.map((row) => row.id);
     const [
       invoices,
@@ -620,6 +1362,17 @@ export class WebshopOrdersService {
       this.repository.activeShortages(ids),
     ]);
     const hours = staleHoursOf(thresholds);
+    const letters = await this.confirmationLetters(
+      rows
+        .filter((row) =>
+          needsConfirmationLetter(
+            row.business_status.code,
+            row.created_at,
+            now,
+          ),
+        )
+        .map((row) => row.id),
+    );
     const items = rows.map((row) =>
       toListItem(
         row,
@@ -630,7 +1383,11 @@ export class WebshopOrdersService {
           receipts.has(row.id) || !!externals.get(row.id)?.paid,
           externalSettlingNumber(externals.get(row.id)),
           proformaMissingOf({
-            providerId: row.payment?.provider_id ?? null,
+            // nothing left to pay (a gift card covered it): no pro forma is missing
+            providerId:
+              Math.round(Number(row.total)) > 0
+                ? (row.payment?.provider_id ?? null)
+                : null,
             statusCode: row.business_status.code,
             createdAt: row.created_at,
             proformaStatus: proformas.get(row.id)?.status,
@@ -642,11 +1399,19 @@ export class WebshopOrdersService {
         ),
         now,
         hours,
+        letters.get(row.id),
+        isOwed.has(row.id),
       ),
     );
-    const viewed = inView(items, query.view);
+    // the counters are of the view alone, whatever was read beside it
+    const viewed = inView(items.slice(0, read.rows.length), query.view);
     const filtered = sortItems(
-      applyFilters(viewed, query),
+      // a canceled order is not in the open view: the ones still owing a transfer back are searched among all (card 3aa69811)
+      // and so are the ones handed over without an invoice, the closed ones too
+      applyFilters(
+        query.transferRefund || query.invoiceOwed ? items : viewed,
+        query,
+      ),
       query.sort,
       query.direction,
     );
@@ -659,11 +1424,16 @@ export class WebshopOrdersService {
       pageSize,
       counters: countersOf(viewed),
       shortageOrders: viewed.filter((item) => item.stockShortage).length,
+      transferRefundDue: items.filter((item) => item.transferRefund === "due")
+        .length,
+      invoiceOwed: owed?.length ?? null,
       shippingMethods: distinctSorted(
         items.map((item) => item.shipping.method),
       ),
       paymentMethods: distinctSorted(items.map((item) => item.payment.method)),
-      truncated,
+      truncated:
+        read.truncated ||
+        missing.length > OVERVIEW_MAX_PAGES * OVERVIEW_PAGE_SIZE,
     };
   }
 }

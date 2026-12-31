@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { BadRequestException } from "@nestjs/common";
 import { describe, it } from "node:test";
 
 import type { ServiceJobsRepository } from "./service-jobs.repository.js";
@@ -149,45 +150,32 @@ describe("a hibajegy helyszine a felvitelen", () => {
   });
 
   /**
-   * A HELYSZIN NELKULI FELVITEL VALTOZATLANUL MEGY. Ez a mai jegyek osszes
-   * esete, es a mezo elhagyhato marad: a jegy partner nelkul is megnyilik.
+   * HELYSZIN NELKUL NINCS JEGY, ES EZT A SZERVER MONDJA KI (barracuda, #3679). Az adatbazis 2026-09-24 ota `NOT NULL`, tehat ami
+   * idaig eljutott, az 500-zal bukott; az urlap ezt elveszett valasznak vette es beragadt. MI PIROSIT: ha a keres a tarolohoz er.
    */
-  it("helyszin nelkul a jegy ugyanugy megnyilik", async () => {
-    let kapott: CreateArg | null = null;
+  it("helyszin nelkul elutasit, sajat mondattal, es nem ir", async () => {
+    let hivtak = false;
     const service = serviceWith({
-      belongs: false,
-      onCreate: (input) => {
-        kapott = input;
+      belongs: true,
+      onCreate: () => {
+        hivtak = true;
       },
     });
 
-    await service.create({ title: "Szivattyú leállt" }, "user-1", MOST);
-
-    assert.equal(kapott!.departmentId, null);
-    assert.equal(kapott!.customerId, null);
-  });
-
-  /**
-   * AZ URES SZOVEG NEM HELYSZIN. Egy urlap, ami a "nincs kivalasztva" allapotot
-   * ures szovegkent kuldi, ne fusson bele az ellenorzesbe -- es fokent ne
-   * keletkezzen tole olyan jegy, aminek a helyszine ures sztring.
-   */
-  it("az ures helyszin-azonosito nem valt ki ellenorzest", async () => {
-    let kapott: CreateArg | null = null;
-    const service = serviceWith({
-      belongs: false,
-      onCreate: (input) => {
-        kapott = input;
-      },
-    });
-
-    await service.create(
-      { title: "Szivattyú leállt", customerId: "cust-1", departmentId: "  " },
-      "user-1",
-      MOST,
-    );
-
-    assert.equal(kapott!.departmentId, null);
+    for (const departmentId of [undefined, "  "]) {
+      await assert.rejects(
+        () =>
+          service.create(
+            { title: "Szivattyú leállt", customerId: "cust-1", departmentId },
+            "user-1",
+            MOST,
+          ),
+        (error: unknown) =>
+          error instanceof BadRequestException &&
+          /csak helyszínnel lehet nyitni/.test(error.message),
+      );
+    }
+    assert.equal(hivtak, false);
   });
 });
 
@@ -327,7 +315,15 @@ describe("a hibajegy eszkozei a felvitelen", () => {
       },
     });
 
-    await service.create({ title: "Szivattyú leállt" }, "user-1", MOST);
+    await service.create(
+      {
+        title: "Szivattyú leállt",
+        customerId: "cust-1",
+        departmentId: "unit-9",
+      },
+      "user-1",
+      MOST,
+    );
 
     assert.deepEqual([...kapott!.assetIds], []);
   });

@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { prisma, type Prisma } from "@acropora/database";
 
+import { CORRECTED_COUNT_LINE } from "../../inventory/counted-variant.js";
 import type { ProductRow } from "./product-data.view.js";
 
 /**
@@ -189,10 +190,7 @@ const select = (now: Date) =>
           select: { onHand: true, reserved: true, updatedAt: true },
         },
         inventoryCountLines: {
-          where: {
-            countedQty: { not: null },
-            inventoryCount: { status: "CORRECTED" },
-          },
+          where: CORRECTED_COUNT_LINE,
           select: { inventoryCount: { select: { correctedAt: true } } },
         },
         purchaseLines: {

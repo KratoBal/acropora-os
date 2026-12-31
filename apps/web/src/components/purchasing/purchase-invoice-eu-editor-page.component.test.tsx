@@ -237,7 +237,7 @@ describe("PurchaseInvoiceEuEditorPage NAV bevételezés", () => {
       "placeholder",
       "A számlaszám megadása kötelező.",
     );
-    expect(invoiceNumber).toHaveClass("ring-red-400");
+    expect(invoiceNumber).toHaveClass("ring-pilot-red-500");
     expect(
       screen.getByText("A számlaszám megadása kötelező."),
     ).toBeInTheDocument();
@@ -308,6 +308,33 @@ describe("PurchaseInvoiceEuEditorPage NAV bevételezés", () => {
         currency: "HUF",
         navIncomingInvoiceId: "nav-invoice-1",
       }),
+    );
+  });
+
+  /** 2026-12-10 (Balázs, Luca): a piszkozat mentése nem mozgat készletet, a fő gomb igen. */
+  it("DRAFT-BUTTON: a piszkozat gomb draft:true-t küld, a fő gomb semmit", async () => {
+    render(createElement(PurchaseInvoiceEuEditorPage));
+    fireEvent.click(await screen.findByText(supplier.name));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Mentés piszkozatként" }),
+    );
+    await waitFor(() => expect(purchasingApiMock.create).toHaveBeenCalled());
+    expect(purchasingApiMock.create.mock.calls.at(-1)![1]).toEqual(
+      expect.objectContaining({ draft: true }),
+    );
+  });
+
+  it("DRAFT-BUTTON: a fő gomb után nincs draft kulcs, a piszkozat után sem öröklődik", async () => {
+    render(createElement(PurchaseInvoiceEuEditorPage));
+    fireEvent.click(await screen.findByText(supplier.name));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Számla rögzítése és készlet frissítése",
+      }),
+    );
+    await waitFor(() => expect(purchasingApiMock.create).toHaveBeenCalled());
+    expect(purchasingApiMock.create.mock.calls.at(-1)![1]).not.toHaveProperty(
+      "draft",
     );
   });
 

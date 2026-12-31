@@ -18,6 +18,10 @@ const invoices = vi.hoisted(() => ({
 vi.mock("@/lib/api/maintenance-invoice", () => ({
   maintenanceInvoiceApi: invoices,
 }));
+// the confirm window asks the issue mode on open (barracuda 76010): the live issuer here
+vi.mock("@/lib/api/billing-documents", () => ({
+  billingDocumentsApi: { issueMode: async () => ({ testIssuer: false }) },
+}));
 vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({
     session: {

@@ -105,3 +105,51 @@ export function buildSiteOptions(
     isActive: unit.isActive,
   }));
 }
+
+/**
+ * A HELYSZÍN-KERESÉS: KÓDRA ÉS NÉVRE, A TELJES ÚTON.
+ *
+ * Balázs kérése (2026-12-14, OS szál, msg 1582037670970789929): egy 107
+ * helyszínes partnernél a választó első sorai látszanak, és a beírt
+ * `CAP/KMD` semmit nem adott. Ő a munkalapszám alakjával keres (szülő
+ * kódja / helyszín kódja), tehát a kód-útnak is illeszkednie kell, nem csak
+ * a névnek.
+ *
+ * A keresés szavanként megy: minden szónak illeszkednie kell a kód-útra vagy
+ * a név-útra. Ékezet és kisbetű nem számít, és a `/` körüli szóköz sem, így a
+ * `CAP/KMD`, a `cap / kmd`, a `KMD` és a `kismed` ugyanazt a sort adja.
+ */
+function searchNormalize(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("hu")
+    .replace(/\s*\/\s*/g, "/")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function matchingSiteIds(
+  units: readonly WorksheetDepartmentSummary[],
+  query: string,
+): Set<string> {
+  const words = searchNormalize(query).split(" ").filter(Boolean);
+  const byId = new Map(units.map((unit) => [unit.id, unit]));
+  const matches = new Set<string>();
+
+  for (const unit of units) {
+    const codes: string[] = [unit.code];
+    const names: string[] = [unit.name];
+    const seen = new Set<string>([unit.id]);
+    let current = unit.parentId ? byId.get(unit.parentId) : undefined;
+    while (current && !seen.has(current.id)) {
+      seen.add(current.id);
+      codes.unshift(current.code);
+      names.unshift(current.name);
+      current = current.parentId ? byId.get(current.parentId) : undefined;
+    }
+    const haystack = searchNormalize(`${codes.join("/")} ${names.join("/")}`);
+    if (words.every((word) => haystack.includes(word))) matches.add(unit.id);
+  }
+  return matches;
+}

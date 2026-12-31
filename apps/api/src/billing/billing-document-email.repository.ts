@@ -23,7 +23,7 @@ export class BillingDocumentEmailRepository {
   deliveryByRequestId(requestId: string) {
     return this.database.billingDocumentMailDelivery.findUnique({
       where: { requestId },
-      select: { invoiceId: true },
+      select: { invoiceId: true, outcome: true },
     });
   }
 
@@ -52,17 +52,28 @@ export class BillingDocumentEmailRepository {
     error: string | null;
   }): Promise<void> {
     await this.database.$transaction(async (transaction) => {
-      await transaction.billingDocumentMailDelivery.create({
-        data: {
-          invoiceId: input.id,
-          requestId: input.requestId,
-          initiatedByUserId: input.userId,
-          recipients: input.recipients as unknown as Prisma.InputJsonValue,
-          subject: input.subject,
-          outcome: input.outcome,
-          error: input.error,
-        },
-      });
+      // one row per request: the retry of a FAILED send rewrites it (every attempt stays in the audit log). Any other row under this key is
+      // left alone, and the create below fails on the unique key: a second letter under one key must be heard of
+      const delivery = {
+        initiatedByUserId: input.userId,
+        recipients: input.recipients as unknown as Prisma.InputJsonValue,
+        subject: input.subject,
+        outcome: input.outcome,
+        error: input.error,
+      };
+      const rewritten =
+        await transaction.billingDocumentMailDelivery.updateMany({
+          where: { requestId: input.requestId, outcome: "FAILED" },
+          data: { ...delivery, createdAt: new Date() },
+        });
+      if (rewritten.count === 0)
+        await transaction.billingDocumentMailDelivery.create({
+          data: {
+            invoiceId: input.id,
+            requestId: input.requestId,
+            ...delivery,
+          },
+        });
       await transaction.invoice.update({
         where: { id: input.id },
         data: { emailStatus: input.outcome === "SENT" ? "SENT" : "FAILED" },

@@ -8,9 +8,11 @@ import {
   Inject,
   Injectable,
   Logger,
+  NotFoundException,
   Optional,
 } from "@nestjs/common";
 import type {
+  SupplierDocumentUnread,
   SupplierInvoiceImportResult,
   SupplierInvoiceMailSyncRunSummary,
   SupplierInvoiceMailSyncState,
@@ -52,6 +54,28 @@ const ACTIVE_KEY = "SUPPLIER_INVOICE_MAIL_SYNC";
 const STALE_RUN_AFTER_MS = 30 * 60_000;
 /** A PDF from a shared invoicing platform that no adapter recognises: not kept. */
 const SHARED_SENDER_UNKNOWN_PDF = "SHARED_SENDER_UNKNOWN_PDF";
+
+/** A FAILED document nobody has handled since: the only one a re-read may write (`reread`), checked again at the write. */
+const REREADABLE = {
+  status: "FAILED",
+  origin: "MAILBOX",
+  purchaseInvoiceId: null,
+  reviewState: null,
+  mainDocumentId: null,
+  acceptedByRuleId: null,
+} as const;
+
+/** A kept file's own facts: what the mail pull stores with every document, and what a re-read keeps. */
+type DocumentBase = {
+  gmailMessageId: string;
+  fileName: string;
+  sender: string | null;
+  subject: string | null;
+  receivedAt: Date | null;
+  sizeBytes: number;
+  sha256: string;
+  content: Uint8Array;
+};
 
 /** Where a PDF went, or the code it failed with. */
 type IngestOutcome =
@@ -330,90 +354,237 @@ export class ExpectedArrivalIntakeService {
       return error.code;
     }
 
+    return this.place(base, result, null);
+  }
+
+  /** The unread mailbox documents nobody has handled since (`REREADABLE`), newest first: what the Re-read button is offered on. */
+  async unreadDocuments(): Promise<SupplierDocumentUnread[]> {
+    const rows = await prisma.incomingSupplierDocument.findMany({
+      where: REREADABLE,
+      orderBy: [{ receivedAt: "desc" }, { createdAt: "desc" }],
+      take: 100,
+      select: {
+        id: true,
+        fileName: true,
+        sender: true,
+        subject: true,
+        receivedAt: true,
+        errorCode: true,
+      },
+    });
+    return rows.map((row) => ({
+      ...row,
+      receivedAt: row.receivedAt?.toISOString() ?? null,
+    }));
+  }
+
+  /**
+   * ÚJRAOLVASÁS (card bc73bb39): a mailbox document that FAILED is read again from its kept bytes, e.g. after an adapter fix
+   * (2026-12-15: the Aquarioom layout change left orders unread, and the only way back was deleting rows by hand). Only a FAILED
+   * MAILBOX row; the row is UPDATED in place (its bytes, mail facts and id stay), never deleted and created again, so a failure
+   * half way cannot lose the file. It goes where a fresh read would put it (READ, DUPLICATE, SUPERSEDED, LATE_CORRECTION); read
+   * failing again, it stays FAILED with the new code. Every write is conditional on the row still being FAILED: a second click
+   * (or a parallel one) gets a conflict and writes nothing. The mail's own row (SupplierInvoiceMailMessage) is left as it was: it
+   * records what that mail's first pass found. Audited.
+   */
+  async reread(
+    documentId: string,
+    userId: string,
+  ): Promise<{ outcome: IngestOutcome }> {
+    const row = await prisma.incomingSupplierDocument.findUnique({
+      where: { id: documentId },
+      select: {
+        id: true,
+        status: true,
+        origin: true,
+        errorCode: true,
+        gmailMessageId: true,
+        fileName: true,
+        sender: true,
+        subject: true,
+        receivedAt: true,
+        sizeBytes: true,
+        sha256: true,
+        content: true,
+        purchaseInvoiceId: true,
+        reviewState: true,
+        mainDocumentId: true,
+        acceptedByRuleId: true,
+      },
+    });
+    if (!row) throw new NotFoundException("Supplier document not found");
+    if (row.status !== "FAILED" || row.origin !== "MAILBOX")
+      throw new ConflictException(
+        "Only an unread (FAILED) mailbox document can be read again",
+      );
+    // the missing-invoice collection may have handled this unread copy already (a purchase invoice attached, a decision taken, a
+    // rule accepted it, it is somebody's attachment): a re-read would overwrite that, so it is refused, not guessed around
+    if (
+      row.purchaseInvoiceId ||
+      row.reviewState ||
+      row.mainDocumentId ||
+      row.acceptedByRuleId
+    )
+      throw new ConflictException(
+        "The document was already handled in the missing invoices; it is not read again",
+      );
+
+    let outcome: IngestOutcome;
+    try {
+      const result = await this.reader.read(new Uint8Array(row.content), {
+        allowProforma: true,
+      });
+      outcome = await this.place(
+        {
+          gmailMessageId: row.gmailMessageId,
+          fileName: row.fileName,
+          sender: row.sender,
+          subject: row.subject,
+          receivedAt: row.receivedAt,
+          sizeBytes: row.sizeBytes,
+          sha256: row.sha256,
+          content: row.content,
+        },
+        result,
+        row.id,
+      );
+    } catch (error) {
+      if (!(error instanceof SupplierInvoiceImportError)) throw error;
+      await this.writeDocument(prisma, row.id, null, {
+        status: "FAILED",
+        errorCode: error.code,
+      });
+      outcome = error.code;
+    }
+    await prisma.auditLog.create({
+      data: {
+        userId,
+        action: "purchasing.supplier-document.reread",
+        entityType: "IncomingSupplierDocument",
+        entityId: row.id,
+        metadata: { previousErrorCode: row.errorCode, outcome },
+      },
+    });
+    return { outcome };
+  }
+
+  /**
+   * Writes one document's outcome: a NEW row (the mail pull) or the given FAILED row updated in place (`reread`). The update is
+   * conditional on the row still being FAILED; when it is not, nothing is written and the caller gets a conflict (inside a
+   * transaction, that undoes the transaction's other writes too).
+   */
+  private async writeDocument(
+    client: Prisma.TransactionClient | typeof prisma,
+    target: string | null,
+    base: DocumentBase | null,
+    fields: Prisma.IncomingSupplierDocumentUncheckedUpdateManyInput,
+  ): Promise<{ id: string }> {
+    if (target) {
+      const { count } = await client.incomingSupplierDocument.updateMany({
+        where: { id: target, ...REREADABLE },
+        data: { errorCode: null, importResult: Prisma.DbNull, ...fields },
+      });
+      if (count !== 1)
+        throw new ConflictException(
+          "The document is no longer unread: it was read again meanwhile",
+        );
+      return { id: target };
+    }
+    return client.incomingSupplierDocument.create({
+      data: {
+        ...base!,
+        ...(fields as Prisma.IncomingSupplierDocumentUncheckedCreateInput),
+      },
+      select: { id: true },
+    });
+  }
+
+  /** Steps 3 and 4 of the intake for a document that was READ by an adapter: where it goes, and what it opens or joins. */
+  private async place(
+    base: DocumentBase,
+    result: SupplierInvoiceImportResult,
+    target: string | null,
+  ): Promise<IngestOutcome> {
     const identity = arrivalIdentity(result);
     if (!identity) {
-      await prisma.incomingSupplierDocument.create({
-        data: {
-          ...base,
-          status: "FAILED",
-          errorCode: "NO_ARRIVAL_KEY",
-          importResult: result as unknown as Prisma.InputJsonValue,
-        },
+      await this.writeDocument(prisma, target, base, {
+        status: "FAILED",
+        errorCode: "NO_ARRIVAL_KEY",
+        importResult: result as unknown as Prisma.InputJsonValue,
       });
       return "NO_ARRIVAL_KEY";
     }
 
     const supplierId = await this.supplierIdFor(result.supplier.vatId);
-    const arrival = await prisma.expectedArrival.upsert({
-      where: {
-        supplierKey_arrivalKey: {
-          supplierKey: identity.supplierKey,
-          arrivalKey: identity.arrivalKey,
-        },
-      },
-      create: {
-        supplierKey: identity.supplierKey,
-        arrivalKey: identity.arrivalKey,
-        supplierId,
-        supplierName: identity.supplierName,
-        orderReference: identity.orderReference,
-        invoiceNumber: identity.invoiceNumber,
-      },
-      update: {},
-      include: {
-        documents: {
-          // every version kept: a copy of a replaced one is still a copy
-          where: { status: { in: ["READ", "SUPERSEDED", "LATE_CORRECTION"] } },
-          select: {
-            id: true,
-            sha256: true,
-            kind: true,
-            importResult: true,
-            receivedAt: true,
-            createdAt: true,
+    // the arrival, the placement and the document in ONE transaction: a re-read that loses its race (`writeDocument`) leaves no
+    // arrival behind, opened for a document that was never written
+    const { document, arrival, placement } = await prisma.$transaction(
+      async (tx) => {
+        const arrival = await tx.expectedArrival.upsert({
+          where: {
+            supplierKey_arrivalKey: {
+              supplierKey: identity.supplierKey,
+              arrivalKey: identity.arrivalKey,
+            },
           },
-        },
-      },
-    });
-
-    const placement = placeDocument(
-      {
-        sha256,
-        kind: identity.kind,
-        invoiceNumber: identity.invoiceNumber,
-        content: documentContent(result),
-        receivedAt: message.receivedAt ?? new Date(),
-      },
-      arrival.documents.map((document) => {
-        const reading =
-          document.importResult as SupplierInvoiceImportResult | null;
-        return {
-          sha256: document.sha256,
-          kind: document.kind,
-          invoiceNumber:
-            document.kind === "INVOICE"
-              ? (reading?.invoiceNumber ?? null)
-              : null,
-          content: documentContent(reading),
-          receivedAt: document.receivedAt ?? document.createdAt,
-        };
-      }),
-      arrival.status === "OPEN",
-    );
-
-    const replaced =
-      placement.status === "READ"
-        ? placement.supersedes.map((index) => arrival.documents[index]!.id)
-        : [];
-    const document = await prisma.$transaction(async (tx) => {
-      if (replaced.length > 0)
-        await tx.incomingSupplierDocument.updateMany({
-          where: { id: { in: replaced } },
-          data: { status: "SUPERSEDED" },
+          create: {
+            supplierKey: identity.supplierKey,
+            arrivalKey: identity.arrivalKey,
+            supplierId,
+            supplierName: identity.supplierName,
+            orderReference: identity.orderReference,
+            invoiceNumber: identity.invoiceNumber,
+          },
+          update: {},
+          include: {
+            documents: {
+              // every version kept: a copy of a replaced one is still a copy
+              where: {
+                status: { in: ["READ", "SUPERSEDED", "LATE_CORRECTION"] },
+              },
+              select: {
+                id: true,
+                sha256: true,
+                kind: true,
+                importResult: true,
+                receivedAt: true,
+                createdAt: true,
+              },
+            },
+          },
         });
-      return tx.incomingSupplierDocument.create({
-        data: {
-          ...base,
+
+        const placement = placeDocument(
+          {
+            sha256: base.sha256,
+            kind: identity.kind,
+            invoiceNumber: identity.invoiceNumber,
+            content: documentContent(result),
+            receivedAt: base.receivedAt ?? new Date(),
+          },
+          arrival.documents.map((document) => {
+            const reading =
+              document.importResult as SupplierInvoiceImportResult | null;
+            return {
+              sha256: document.sha256,
+              kind: document.kind,
+              invoiceNumber:
+                document.kind === "INVOICE"
+                  ? (reading?.invoiceNumber ?? null)
+                  : null,
+              content: documentContent(reading),
+              receivedAt: document.receivedAt ?? document.createdAt,
+            };
+          }),
+          arrival.status === "OPEN",
+        );
+
+        const replaced =
+          placement.status === "READ"
+            ? placement.supersedes.map((index) => arrival.documents[index]!.id)
+            : [];
+        // the document before the supersede: a re-read that lost its race writes nothing, and the whole transaction is undone
+        const written = await this.writeDocument(tx, target, base, {
           status: placement.status,
           kind: identity.kind,
           importResult: result as unknown as Prisma.InputJsonValue,
@@ -427,9 +598,15 @@ export class ExpectedArrivalIntakeService {
                   kind: identity.kind,
                 })
               : null,
-        },
-      });
-    });
+        });
+        if (replaced.length > 0)
+          await tx.incomingSupplierDocument.updateMany({
+            where: { id: { in: replaced } },
+            data: { status: "SUPERSEDED" },
+          });
+        return { document: written, arrival, placement };
+      },
+    );
     if (placement.status !== "READ") return placement.status;
 
     // The invoice arrives to an order the proforma opened: it names the invoice.

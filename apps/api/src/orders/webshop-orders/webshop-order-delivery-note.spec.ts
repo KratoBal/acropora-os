@@ -146,10 +146,16 @@ function setup(
     mode?: "live" | "stub" | "off" | "conflict";
     invoice?: WebshopOrderInvoiceRow | null;
     note?: WebshopOrderInvoiceRow;
+    /** Medusa's own order status (card cc4a8ccb). */
+    orderStatus?: string;
   } = {},
 ) {
   const calls: string[] = [];
   const orders = {
+    source: async () => ({
+      order: { status: over.orderStatus ?? "pending" },
+      status: null,
+    }),
     detail: async (id: string) => {
       calls.push(`detail ${id}`);
       return { id } as WebshopOrderDetail;
@@ -219,6 +225,10 @@ function setup(
       {} as never,
       {} as never,
       { check: async () => ({ state: "NONE" }) } as never,
+      // no gift card credit on these orders (S5): the card client is never asked
+      async () => {
+        throw new Error("no gift card client in this test");
+      },
     ),
   };
 }
@@ -247,6 +257,16 @@ describe("WebshopOrderInvoiceService.issueDeliveryNote", () => {
       });
       assert.deepEqual(calls, []);
     }
+  });
+
+  // card cc4a8ccb. RED when: a canceled order still gets a delivery note
+  it("a canceled order gets none, nothing is created", async () => {
+    const { calls, service } = setup({ orderStatus: "canceled" });
+    await assert.rejects(service.issueDeliveryNote("order_38", USER, NOW), {
+      status: 409,
+      message: /le van mondva a webshopban: szállítólevél nem állítható ki/,
+    });
+    assert.deepEqual(calls, []);
   });
 
   it("an issued delivery note is returned, not issued again; issuing or failed stops", async () => {

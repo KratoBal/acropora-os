@@ -68,8 +68,9 @@ export interface HomepageFeaturedRow {
   /**
    * The product's first image and its list price, from the product itself
    * (the same fields the product list shows), never a copy kept by hand
-   * (Balázs's brief, 2026-10-26, 4. pont). `grossPrice`: the UNAS mirror's
-   * gross price, `null` without one.
+   * (Balázs's brief, 2026-10-26, 4. pont). `grossPrice`: the
+   * regular price by the product list's own rule (`shownPrice`): our price for
+   * a product we own, the UNAS mirror's otherwise; `null` without one.
    */
   imageUrl: string | null;
   grossPrice: string | null;

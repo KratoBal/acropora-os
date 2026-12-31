@@ -1,6 +1,6 @@
 import type { Prisma } from "@acropora/database";
 
-import { taxBase } from "./billing-duplicates.js";
+import { supplierNameKey, taxBase } from "./billing-duplicates.js";
 
 /**
  * EGY SZÁMLA AZONOSSÁGA: a száma (szóköz és kis-nagybetű nélkül), és a szállító adószám-törzse, ennek hiányában a neve.
@@ -16,7 +16,7 @@ export function invoiceIdentityKey(
   taxNumber: string | null | undefined,
   supplierName: string,
 ): string {
-  const who = taxBase(taxNumber) || supplierName.trim().toLowerCase();
+  const who = taxBase(taxNumber) || supplierNameKey(supplierName);
   return `${number.replace(/\s/g, "").toLowerCase()}|${who}`;
 }
 

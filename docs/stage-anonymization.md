@@ -188,7 +188,7 @@ compiled command (the first command checks that).
 docker exec $API ls /app/node_modules/@acropora/database/dist/stage-anonymization/cli/
 ```
 
-It must list `anonymize.js`, `hash-password.js` and `trial.js`. Then the stage-only password (the one the owner hands out; typed,
+It must list `anonymize.js`, `hash-password.js`, `restore.js` and `trial.js`. Then the stage-only password (the one the owner hands out; typed,
 never an argument), the hash made by the application's own scheme, and a 0600 file for this run's variables (the keys are for this
 run only; the file is shredded after it):
 
@@ -240,8 +240,105 @@ cd <the repository root> && docker exec -i $PG psql -U $PGUSER -d stage_pre_anon
 ```
 
 Pass: every line has `unchanged` 0 and `compared` above 0, and `rowCounts` in the report was equal. A line with `unchanged` above 0 is a
-leak: restore the old database (`stage_pre_anon_$D`) by the reverse rename and report. The hash file is as sensitive as the real data
-(delete it with the dump). Then drop the pre-run copy of the DATABASE, not the dump:
+leak: restore the old database (`stage_pre_anon_$D`) by the reverse rename and report. The hash file is as sensitive as the real data.
+**Do not drop anything yet:** step 7 reads the pre-run database.
+
+**Step 7, put back what the stage needs.** The run removed every credential and faked every e-mail address, the team's too: the test
+shop and the AI service are refused by the OS, the stored Medusa key is empty, and nobody can sign in with the address they know. The
+command `restore.js` copies exactly these back from the pre-run database. It runs in the stage API container (which holds the stage
+database address and the token ids), writes in one transaction, and prints counts, token slugs and variable names, never a value.
+If someone made a new token with the slug of a removed one since the swap, the whole restore rolls back and only the database's
+error code is printed: revoke and remove the new one, or leave the old one out. The dry run first:
+
+```
+docker exec -u nestjs -w /app -e STAGE_RESTORE_FROM_DATABASE=stage_pre_anon_$D $API node node_modules/@acropora/database/dist/stage-anonymization/cli/restore.js
+```
+
+Then the same line with the write switch:
+
+```
+docker exec -u nestjs -w /app -e STAGE_RESTORE_FROM_DATABASE=stage_pre_anon_$D -e STAGE_RESTORE_APPLY=true $API node node_modules/@acropora/database/dist/stage-anonymization/cli/restore.js
+```
+
+Pass: exit code 0, `"complete": true`, `connections.medusa` is 1 (`complete` speaks of the tokens only), and `missingInSource` and
+`notAnId` empty (a variable named there did not work before the run
+either). `-e STAGE_RESTORE_UNAS=true` also puts the stored UNAS key back; leave it off unless the stage must read the live shop again,
+because with that key the next import brings the real customers back.
+
+What the command puts back, and how each is checked (the raw values stay where they are: the token row comes back with its own id and
+hash, so nothing changes on the other side):
+
+| Stage API variable                     | Who holds the raw token                   | Check on the test system                                |
+| -------------------------------------- | ----------------------------------------- | ------------------------------------------------------- |
+| `ACROPORA_WEBSHOP_MAIL_TOKEN_ID`       | test shop, `ACROPORA_OS_MAIL_TOKEN`       | a password reset on the test shop sends its letter      |
+| `ACROPORA_WEBSHOP_TAX_TOKEN_ID`        | test shop, `ACROPORA_OS_TAX_TOKEN`        | a company tax number at checkout fills in the name      |
+| `ACROPORA_WEBSHOP_WALLET_TOKEN_ID`     | test shop, `ACROPORA_OS_WALLET_TOKEN`     | the account page shows the loyalty card link            |
+| `ACROPORA_WEBSHOP_UNAS_LOGIN_TOKEN_ID` | test shop, `ACROPORA_OS_UNAS_LOGIN_TOKEN` | in the restore report (needs the UNAS key to be used)   |
+| `ACROPORA_AI_USER_CONTEXT_TOKEN_ID`    | Acropora AI                               | the chat answers a signed-in customer                   |
+| `ACROPORA_AI_PRODUCT_SEARCH_TOKEN_ID`  | Acropora AI                               | the chat recommends a product                           |
+| `ACROPORA_AI_CHAT_SETTINGS_TOKEN_ID`   | Acropora AI                               | the chat opens with its offer                           |
+| `ACROPORA_AI_CONTACT_TOKEN_ID`         | Acropora AI                               | a contact request left in the chat shows up in the OS   |
+| `ACROPORA_CONTENT_AGENT_TOKEN_IDS`     | the content agent                         | its next call succeeds                                  |
+| `ACROPORA_CONTENT_MIRROR_TOKEN_IDS`    | the content mirror job                    | its next run succeeds                                   |
+| `SUTYERAK_HANDOFF_TOKEN_ID`            | the Sutyerák handoff                      | the next handoff arrives                                |
+| (the `MedusaConnectionSetting` row)    | the OS itself                             | Settings, Medusa connection: the connection test passes |
+
+A variable that is empty on the stage has nothing to restore.
+
+The command also gives the `@acropora.hu` accounts their address and names back (ReefClub accounts too). Their password stays the
+stage password of step 4; the `flotta-smoke-` accounts also get their own password back, so the smoke scripts keep working. An account
+on any other domain stays anonymized.
+
+**Not put back on purpose**, and how to get each again if the stage needs it:
+
+- **A service token no variable names** (`leftRemoved` in the report, by slug), for example one used only for task ingest: make a new
+  one with `service-token create` and give it to its holder.
+- Sessions and device tokens: sign in again; the app registers its device at the next sign-in.
+- The stored NAV, Számlázz.hu and AquaWiz credentials: enter them again in Settings (a test key, not the live one).
+- GameStudio keys, media share links, Apple Wallet registrations, quote acceptance links, ReefClub sessions and codes: issue new ones.
+
+**Step 8, the test Medusa: count first, then decide.** The run changes the OS database only. The test shop has its own database, and
+the customer import is not to be run there with real addresses (decided 2026-12-15), so it may hold test accounts only; this is
+**not measured yet**. `MAPI` is the test Medusa backend's container (`docker ps --format '{{.Names}} {{.Image}}'`); the address of its
+database is read from it and passed on without being printed. The block counts only, one line per place an e-mail address is stored:
+place, rows, rows whose address is not a test domain.
+
+```
+MAPI=<the test Medusa backend container>
+MPG=$(docker exec $MAPI printenv DATABASE_URL | sed -E 's#.*@([^:/?]+).*#\1#')
+docker exec -i $MPG psql "$(docker exec $MAPI printenv DATABASE_URL)" -At -F' ' <<'SQL'
+SELECT 'customer', count(*), count(*) FILTER (WHERE NOT email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM customer;
+SELECT 'order', count(*), count(*) FILTER (WHERE NOT email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM "order";
+SELECT 'cart', count(*), count(*) FILTER (WHERE NOT email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM cart;
+SELECT 'provider_identity.entity_id', count(*), count(*) FILTER (WHERE NOT entity_id ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM provider_identity WHERE provider = 'emailpass';
+SELECT 'provider_identity.user_metadata', count(*), count(*) FILTER (WHERE NOT user_metadata ->> 'email' ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM provider_identity WHERE user_metadata ->> 'email' IS NOT NULL;
+SELECT 'user', count(*), count(*) FILTER (WHERE NOT email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM "user";
+SELECT 'invite', count(*), count(*) FILTER (WHERE NOT email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM invite;
+SELECT 'newsletter_subscriber', count(*), count(*) FILTER (WHERE NOT email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM newsletter_subscriber;
+SELECT 'stock_alert_subscription', count(*), count(*) FILTER (WHERE NOT email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM stock_alert_subscription;
+SELECT 'gift_card', count(*), count(*) FILTER (WHERE NOT recipient_email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM gift_card;
+SELECT 'gift_card_purchase.buyer_email', count(*), count(*) FILTER (WHERE NOT buyer_email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM gift_card_purchase;
+SELECT 'gift_card_purchase.recipient_email', count(*), count(*) FILTER (WHERE NOT recipient_email ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM gift_card_purchase;
+SELECT 'webshop_mail_outbox', count(*), count(*) FILTER (WHERE NOT "to" ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM webshop_mail_outbox;
+SELECT 'test_mail', count(*), count(*) FILTER (WHERE NOT "to" ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM test_mail;
+SELECT 'notification', count(*), count(*) FILTER (WHERE NOT "to" ~* '@(acropora[.]hu|([a-z0-9-]+[.])*invalid|example[.](com|org|net))$') FROM notification WHERE "to" LIKE '%@%';
+SQL
+```
+
+There must be 15 result lines. An `ERROR` in place of a line is not a zero (the table is missing or renamed): tell the developer.
+
+**0 in the last column of every line means: no outside address in these e-mail columns, nothing more.** It says nothing about names,
+phone numbers and postal addresses (`order_address`, `cart_address`, `customer_address`, `order_withdrawal.customer_name`,
+`order_problem_report.phone`, `gift_card_purchase.from_name`, the facts and the text of the stored letters). Above 0: the developer
+looks at where those came from before anything is changed (a team member's private address used for a test order counts here too);
+if they are real customers, the proposal is a separate step that renames the addresses, sign-in rows included, the same way the OS
+fakes them. That step is not written: it is only needed if this count says so.
+
+**Step 9, sign in for real, then drop the pre-run copy.** Each team member who was restored signs in on the test OS with their own
+address and the stage password, and checks: their own name shows, and the menu is the one their role has (an owner or admin sees the
+Users page and it lists the team's real `@acropora.hu` addresses; other roles do not see it). The fleet signs in with the smoke admin
+account and checks `GET /api/auth/me` for the `ADMIN` role. **Only after this passes**, drop the pre-run copy of the DATABASE (not the
+dump) and the hash file:
 
 ```
 docker exec $PG dropdb -U $PGUSER stage_pre_anon_$D && rm /var/backups/stage-anon/pre-hashes-$D.csv

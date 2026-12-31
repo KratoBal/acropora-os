@@ -613,7 +613,7 @@ describe("HomepageContentEditorPage", () => {
       "Információk",
     ]);
     expect(footer.columns[0].links).toEqual([
-      { label: "Nyitóoldal", href: "/" },
+      { label: "Főoldal", href: "/" },
       { label: "Minden termék", href: "/store" },
       { label: "Forgalmazott márkák", href: "/marka" },
     ]);
@@ -652,7 +652,7 @@ describe("HomepageContentEditorPage", () => {
     expect(sent().newsletter).toEqual({
       enabled: false,
       title: "Hírlevél",
-      text: "Iratkozz fel a hírlevelünkre és értesülj elsőként az újdonságokról, akciókról, ajánlatokról!",
+      text: "Iratkozz fel a hírlevelünkre, és értesülj elsőként az újdonságokról, akciókról, ajánlatokról!",
       consentText: "Hozzájárulok a hírlevélhez.",
       button: "Feliratkozás",
     });
@@ -670,14 +670,14 @@ describe("HomepageContentEditorPage", () => {
     expect(
       ((await field("Fejléc: info-sáv: Bal oldal, első")) as HTMLInputElement)
         .value,
-    ).toBe("Élőállat kizárólag személyes átvétellel, a budapesti boltban");
+    ).toBe("Élő állat kizárólag személyes átvétellel, a budapesti boltban");
     expect(
       (
         (await field(
           "Fejléc: info-sáv: Bal oldal, második",
         )) as HTMLInputElement
       ).value,
-    ).toBe("Technika és vegyszer: Foxpost csomagpont és GLS házhozszállítás");
+    ).toBe("Technika és vegyszer: Foxpost automata és GLS házhozszállítás");
     // the opening hours and the phone come from the company record: no field for them
     expect(
       screen.queryByLabelText("Fejléc: info-sáv: Jobb oldal, első"),
@@ -751,6 +751,31 @@ describe("HomepageContentEditorPage", () => {
       screen.getByText(
         /1\. dia, első gomb célja: csak a webshop egy oldala lehet/,
       ),
+    ).toBeTruthy();
+  });
+
+  it("HP-ED-SLIDE-CHANNEL: a YouTube or Facebook address is accepted as typed, a look-alike is named", async () => {
+    api.get.mockResolvedValue(
+      stored({ storefrontUrl: "https://teszt.invalid" }),
+    );
+    render(<HomepageContentEditorPage />);
+    await field("Hero: Első tény: címsor");
+    fireEvent.click(screen.getByRole("tab", { name: "Saját diák" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dia hozzáadása" }));
+    const target = screen.getByLabelText("1. dia: első gomb célja");
+    fireEvent.change(target, {
+      target: { value: "https://www.youtube.com/@acropora" },
+    });
+    fireEvent.blur(target);
+    expect(target).toHaveValue("https://www.youtube.com/@acropora");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.change(target, {
+      target: { value: "https://youtube.com.evil.example/x" },
+    });
+    fireEvent.blur(target);
+    expect(
+      screen.getByText(/1\. dia, első gomb célja: csak a webshop egy oldala/),
     ).toBeTruthy();
   });
 

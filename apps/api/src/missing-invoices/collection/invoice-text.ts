@@ -203,10 +203,21 @@ export function customerIds(lines: readonly string[]): Set<string> {
  * az országkód után CSAK számjegy (a francia és a holland saját alakjával): a
  * betűs változat a mintán BIC-kódot (`DRESDEFF510`) és szót (`CONFIRMATION`)
  * fogott.
+ *
+ * AZ ORSZÁGKÓD CSAK VALÓDI LEHET (acrobot 70349, murena mérése, task os-adoszam-orszagkod): a korábbi `[A-Z]{2}` bármely két
+ * betűt elfogadott, így egy betű+jegy alakú számlaszám (Aquarioom `FA00009423`, Foxpost `FX01015386`, helyesbítő `HX...`,
+ * jóváírás `GS...`) EU-s adószámnak látszott, és ha a szövegben az igazi adószám előtt állt, az lett a szállító adószáma. A lista:
+ * az EU tagállamok áfa-előtagjai (a görög `EL`, nem `GR`), plusz `GB` és `XI` (az Egyesült Királyság és Észak-Írország). A
+ * francia (`FR`), holland (`NL`) és osztrák (`ATU`) alaknak saját ága van. AMIT EZ NEM OLD MEG: egy valódi országkóddal kezdődő
+ * számlaszám (előleg `EL2026000555`) továbbra is adószám-alakú; azt az ismert számlaszám őre kezeli (`taxIsKnownNumber`).
  */
 const HU_TAX_NUMBER = /^\d{8}-\d-\d{2}$/;
-const TAX_NUMBER =
-  /(?<![\dA-Za-z])(\d{8}-\d-\d{2}|FR[0-9A-Z]{2}\d{9}|NL\d{9}B\d{2}|ATU\d{8}|[A-Z]{2}\d{8,12})(?![\dA-Za-z])/g;
+const VAT_PREFIXES =
+  "BE|BG|CY|CZ|DE|DK|EE|EL|ES|FI|HR|HU|IE|IT|LT|LU|LV|MT|PL|PT|RO|SE|SI|SK|GB|XI";
+const TAX_NUMBER = new RegExp(
+  `(?<![\\dA-Za-z])(\\d{8}-\\d-\\d{2}|FR[0-9A-Z]{2}\\d{9}|NL\\d{9}B\\d{2}|ATU\\d{8}|(?:${VAT_PREFIXES})\\d{8,12})(?![\\dA-Za-z])`,
+  "g",
+);
 
 /** Egy dátum (`2026.05.05`, `2026/09/22`, `2026-10-01`): a kelte, nem a száma. */
 const DATE_SHAPE = /^(?:19|20)\d{2}[./-]\d{1,2}[./-]\d{1,2}$/;
@@ -312,20 +323,37 @@ export function referencedNumbers(lines: readonly string[]): Set<string> {
   return found;
 }
 
+/**
+ * A CÍMKE SZAVAI KÖZÖTT A CELLA-ELVÁLASZTÓ IS ÁLLHAT (kártya 4bdac1e0, mérve 2026-12-22 az ECAMM-számlán a kód saját olvasójával):
+ * a PDF-szöveg tokenjei „ | ”-vel kapcsolódnak, és az „Invoice # 964086” sor „... | Invoice | # | 964086” alakban jött, ezért az
+ * „invoice #” címke szó szerinti keresése soha nem illeszkedett, és a szám a fájlnévből lett (`invoice_964086`). A címke szóközei
+ * így szóközt VAGY elválasztót engednek; a szavak sorrendje és betűi ugyanazok.
+ */
+const labelPattern = (label: string): RegExp =>
+  new RegExp(
+    label
+      .split(" ")
+      .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join(String.raw`(?:\s*\|\s*|\s+)`),
+    "gu",
+  );
+
 function labelledValue(lines: readonly string[], label: string): string | null {
+  const pattern = labelPattern(label);
   for (let i = 0; i < lines.length; i++) {
     const lower = lines[i]!.toLowerCase();
-    let at = lower.indexOf(label);
     // a címke önálló szó legyen: a „bankszámlaszám” nem „számlaszám”; és
     // nem egy hivatkozott MÁSIK számla címkéje („Eredeti számla száma”)
-    while (
-      at >= 0 &&
-      ((at > 0 && /\p{L}/u.test(lower[at - 1]!)) ||
-        REFERENCE_BEFORE.test(lower.slice(0, at)))
-    )
-      at = lower.indexOf(label, at + 1);
-    if (at < 0) continue;
-    const rest = lines[i]!.slice(at + label.length);
+    const hit = [...lower.matchAll(pattern)].find(
+      (m) =>
+        !(m.index > 0 && /\p{L}/u.test(lower[m.index - 1]!)) &&
+        // the same separator before the label too: „Previous | Invoice | # | 9” is a referenced number, not ours
+        !REFERENCE_BEFORE.test(
+          lower.slice(0, m.index).replace(/\s*\|\s*/g, " "),
+        ),
+    );
+    if (!hit) continue;
+    const rest = lines[i]!.slice(hit.index + hit[0].length);
     const sameLine = cellValue(rest);
     if (sameLine) return sameLine;
     // a címke alatti sorban áll az érték (táblázatos fejléc)
@@ -487,6 +515,19 @@ const REMINDER_TITLE_LINES = 10;
 /** A fájlnév fizetési emlékeztetőé (a már tárolt dokumentumoknál csak ez van kéznél). */
 export function reminderFileName(fileName: string | null | undefined): boolean {
   return REMINDER_WORD.test((fileName ?? "").replace(/[_.-]+/g, " "));
+}
+
+/**
+ * A FELADÓ CÍME FIZETÉSI EMLÉKEZTETŐÉ (kártya 67fb09ca): a GLS felszólítása `dunning@gls-hungary.com`-ról jön, `100031291_<nap>.pdf`
+ * néven, a címében szó nélkül, és ugyanazt a számlaszámot olvassa ki, mint a számla. Csak a cím HELYI része (a `@` előtti) számít: egy
+ * domain, ami a szót tartalmazza, nem mond semmit a levélről. A "Név <cím>" alak is.
+ */
+export function reminderSender(sender: string | null | undefined): boolean {
+  const address = /<([^>]+)>/.exec(sender ?? "")?.[1] ?? sender ?? "";
+  const local = address.includes("@")
+    ? address.slice(0, address.indexOf("@"))
+    : "";
+  return REMINDER_WORD.test(local.replace(/[_.+-]+/g, " "));
 }
 
 /**

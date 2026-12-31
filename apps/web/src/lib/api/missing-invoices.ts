@@ -5,7 +5,9 @@ import type {
   AcceptWithRuleResult,
   AutoAcceptUndoResult,
   AutoAcceptedView,
+  InvoiceCollectionBeforeBankData,
   InvoiceCollectionNotInvoiceResponse,
+  InvoiceCollectionRejectBeforeResult,
   InvoiceCollectionSuggestionsResponse,
   SupplierRulePreview,
   SupplierRuleView,
@@ -188,6 +190,22 @@ export const missingInvoicesApi = {
       `${base}/auto-accepted/${encodeURIComponent(id)}/undo`,
       token,
       { method: "POST" },
+    );
+  },
+  /** A banki adat előtt érkezett javaslatok száma és a dátum (task os-javaslat-tomeges-elvetes). */
+  suggestionsBeforeBankData(token: string, signal?: AbortSignal) {
+    return apiRequest<InvoiceCollectionBeforeBankData>(
+      `${base}/suggestions/before-bank-data`,
+      token,
+      { signal },
+    );
+  },
+  /** A dátum előtt érkezett javaslatok elvetése egyszerre: a „Nem számla” kupacba, egyenként visszaállítható. */
+  rejectSuggestionsBefore(token: string, before: string) {
+    return apiRequest<InvoiceCollectionRejectBeforeResult>(
+      `${base}/suggestions/reject-before`,
+      token,
+      { method: "POST", body: JSON.stringify({ before }) },
     );
   },
   rejectSuggestion(token: string, id: string) {

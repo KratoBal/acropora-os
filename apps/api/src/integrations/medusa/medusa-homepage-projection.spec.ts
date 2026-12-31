@@ -571,3 +571,97 @@ describe("the logo strip's brands", () => {
     assert.equal(same.writes.length, 0);
   });
 });
+
+/*
+  THE "FRISS A BOLTBÓL" ROW (os-friss-a-boltbol). WHAT TURNS RED: the key sent to a shop whose answer does not carry it (a shop without
+  murena's field refuses the WHOLE record, murena 71611), or sent when the OS has no fresh post; a row the shop still holds left there when
+  the OS has none (it would never clear); a write when the row did not change; fresh posts alone making a record out of nothing.
+*/
+describe("the fresh posts row", () => {
+  const post = (n: number) => ({
+    image_url: `https://api.example.test/public/article-images/img${n}`,
+    text: `Poszt ${n}`,
+    url: `https://www.facebook.com/111/posts/${n}`,
+    published_at: `2026-12-0${n}T10:00:00.000Z`,
+  });
+  const source = (
+    fresh: ReturnType<typeof post>[] | undefined,
+    stored = true,
+  ) => ({
+    content: async () => (stored ? content() : null),
+    switchedOn: async () => true,
+    featured: async () => [],
+    brands: async () => null,
+    ...(fresh ? { freshPosts: async () => fresh } : {}),
+  });
+  // a shop that knows the field answers it, null when never set
+  const knowing = (over: Partial<MedusaHomepageContentRecord> = {}) =>
+    fakeClient({ ...homepageRecord(content()), fresh_posts: null, ...over });
+
+  it("a shop that does not answer the key never gets it; a knowing shop gets a row as it is, and no key when the OS has none", async () => {
+    const old = fakeClient({ ...homepageRecord(content()), texts: {} });
+    await projectHomepageContent(old.client, source([post(1)]), true);
+    const none = knowing({ texts: {} });
+    await projectHomepageContent(none.client, source([]), true);
+    const without = knowing({ texts: {} });
+    await projectHomepageContent(without.client, source(undefined), true);
+    const some = knowing();
+    await projectHomepageContent(some.client, source([post(2), post(1)]), true);
+    assert.deepEqual(
+      {
+        old: [old.writes.length, "fresh_posts" in (old.writes[0] ?? {})],
+        none: [none.writes.length, "fresh_posts" in (none.writes[0] ?? {})],
+        without: [
+          without.writes.length,
+          "fresh_posts" in (without.writes[0] ?? {}),
+        ],
+        some: some.writes[0]?.fresh_posts,
+      },
+      {
+        old: [1, false],
+        none: [1, false],
+        without: [1, false],
+        some: [post(2), post(1)],
+      },
+    );
+  });
+
+  it("a row the shop holds while the OS has none is cleared with an empty list; an unchanged row is not written; fresh posts alone are nothing", async () => {
+    const held = knowing({ fresh_posts: [post(1)] });
+    await projectHomepageContent(held.client, source([]), true);
+    const same = knowing({ fresh_posts: [post(1)] });
+    const unchanged = await projectHomepageContent(
+      same.client,
+      source([post(1)]),
+      true,
+    );
+    const alone = knowing();
+    const aloneOut = await projectHomepageContent(
+      alone.client,
+      source([post(1)], false),
+      true,
+    );
+    assert.deepEqual(
+      {
+        cleared: held.writes[0]?.fresh_posts,
+        unchanged: [unchanged.status, same.writes.length],
+        alone: [aloneOut.status, alone.writes.length],
+        differs: homepageRecordDiffers(
+          homepageRecord(content(), [], null, [post(1)]),
+          homepageRecord(content(), [], null, [post(2)]),
+        ),
+        nullIsEmpty: homepageRecordDiffers(
+          { ...homepageRecord(content()), fresh_posts: null },
+          homepageRecord(content()),
+        ),
+      },
+      {
+        cleared: [],
+        unchanged: ["unchanged", 0],
+        alone: ["nothing", 0],
+        differs: true,
+        nullIsEmpty: false,
+      },
+    );
+  });
+});

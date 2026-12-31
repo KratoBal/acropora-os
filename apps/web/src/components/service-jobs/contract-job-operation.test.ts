@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ApiError } from "@/lib/api/client";
 import {
+  contractJobPartlyDone,
   keepsContractJobOperationId,
   newContractJobOperationId,
 } from "./contract-job-operation";
@@ -16,8 +17,9 @@ describe("contract job operation id", () => {
     expect(first.length).toBeLessThanOrEqual(100);
   });
 
-  it("válasz nélküli hiba és 5xx után a kulcs marad, 4xx után új kell", () => {
-    expect(keepsContractJobOperationId(new TypeError("Failed to fetch"))).toBe(
+  it("elveszett válasz után a kulcs marad, a szerver elutasítása után új kell", () => {
+    // what a broken connection is through the real client
+    expect(keepsContractJobOperationId(new ApiError("Nincs hálózat", 0))).toBe(
       true,
     );
     expect(keepsContractJobOperationId(new ApiError("Belső hiba", 500))).toBe(
@@ -26,8 +28,17 @@ describe("contract job operation id", () => {
     expect(
       keepsContractJobOperationId(new ApiError("Elfogyott az alkalom", 409)),
     ).toBe(false);
-    expect(keepsContractJobOperationId(new ApiError("Hibás tétel", 400))).toBe(
-      false,
+  });
+
+  it("a részben kész válasz a kódjáról ismerhető fel, és a kulcs megmarad", () => {
+    const partly = new ApiError(
+      "Létrejött: …",
+      503,
+      "CONTRACT_JOB_PARTLY_DONE",
     );
+    expect(contractJobPartlyDone(partly)).toBe(true);
+    expect(keepsContractJobOperationId(partly)).toBe(true);
+    expect(contractJobPartlyDone(new ApiError("Foglalt.", 503))).toBe(false);
+    expect(contractJobPartlyDone(new Error("hiba"))).toBe(false);
   });
 });

@@ -31,6 +31,7 @@
  * (`create`, `update`, `probe` - ott nincs `fields` szűkítés). Ha a keresés
  * egyszer több mezőt kér, ez a típus és a `fields` sor EGYÜTT változik.
  */
+import type { ShopOption } from "./medusa-default-variant.js";
 import type { WebshopStuckMail, WebshopStuckMailList } from "@acropora/types";
 import type { KnowledgeProjection } from "../../products/knowledge/knowledge.policy.js";
 import type { MedusaShippingFlags } from "./medusa-shipping-attributes.policy.js";
@@ -269,6 +270,8 @@ export interface MedusaCategoryRow {
   /** Read for the Acropora tree's comparison (SEO P0 PR 10b). */
   description?: string | null;
   metadata?: Record<string, unknown> | null;
+  /** The position among its siblings (category manager, card adf9ee85): the store tree's order is projected as this. */
+  rank?: number | null;
 }
 
 /**
@@ -310,7 +313,10 @@ export interface MedusaCategoryInput {
    * `CreateProductCategory`: `description` is a string, never null.
    */
   description?: string;
-  metadata?: Record<string, string>;
+  /** The store tree's metadata: texts and, since the category manager, two flags (card adf9ee85). */
+  metadata?: Record<string, string | boolean>;
+  /** The position among its siblings (category manager, card adf9ee85). */
+  rank?: number;
 }
 
 /**
@@ -348,8 +354,21 @@ export type MedusaCategoryPatch =
       parent_category_id: string | null;
       is_active: boolean;
       description: string;
-      metadata: Record<string, string>;
+      metadata: Record<string, string | boolean>;
     };
+
+/**
+ * TWO NARROW WRITES OF THE ACROPORA TREE'S PROJECTION, apart from `MedusaCategoryPatch` because they carry no name or handle.
+ */
+export type MedusaCategoryStatePatch =
+  /**
+   * THE ORDER, ALONE (category manager, card adf9ee85). Medusa keeps the siblings' ranks contiguous from 0 and shifts the rest on
+   * every move (2.20.1 `product-category.ts`, `rerankAllSiblings`), so a rank is a position, not a stored value: it goes in a
+   * separate pass, after the creates and the updates have settled, one sibling group at a time.
+   */
+  | { rank: number }
+  /** A category whose OS row was deleted while it was being created or linked: switched off, not left on sale (card adf9ee85). */
+  | { is_active: false };
 
 /**
  * AZ AKTIV JELOLOT KI KELL KULDENI, ES EZ EGY MERESEN MULT.
@@ -440,6 +459,16 @@ export interface MedusaCollectionInput {
   title: string;
   handle: string;
   external_id: string;
+}
+
+/**
+ * Amit egy MEGLEVO gyujtemenyen atallitunk (K22): a kulso azonosito es/vagy a handle, a cim es a tartalom nem. Az `external_id` mezo
+ * a 2.19.0 frissito validatoraban MEG NEM MERT (a letrehozoban van); ezert a hivo handle nelkul is kuldhet, es hiba eseten a
+ * handle-t onmagaban probalja.
+ */
+export interface MedusaCollectionPatch {
+  external_id?: string;
+  handle?: string;
 }
 
 export interface MedusaCollectionListResult {
@@ -614,6 +643,14 @@ export interface MedusaOrderOverviewRow {
     hold_expires_at?: string | null;
   } | null;
   related_order: { id: string; role: "pickup" | "parent" } | null;
+  /** A Medusa saját rendelés-állapota (`canceled`); régi webshopnál hiányzik. */
+  status?: string | null;
+  /** Lemondott vagy sikertelenül lezárt rendelés beérkezett átutalása: visszautalandó vagy visszautalva (card 3aa69811); régi webshopnál hiányzik. */
+  transfer_refund?: "due" | "sent" | null;
+  transfer_refund_amount?: number | null;
+  /** Az ajándékkártyával és a ponttal fizetett rész (kártya 50df4bfe); régi webshopnál hiányzik. */
+  gift_card_total?: number | null;
+  loyalty_total?: number | null;
   customer_signals: {
     is_new_customer: boolean;
     unsuccessful_closed_order_count: number;
@@ -624,21 +661,44 @@ export interface MedusaOrderOverviewRow {
 
 /** Egy figyelmet kérő rendelés (`GET /admin/order-attention`, commerce-audit-p1). */
 export interface MedusaOrderAttentionItem {
-  kind: "pickup_missing";
+  kind: "pickup_missing" | "closed_pickup_live" | "card_refund_sent_back";
   order_id: string | null;
   display_id: number | null;
-  parent_cart_id: string;
-  pickup_cart_id: string;
+  /** `card_refund_sent_back`: null. */
+  parent_cart_id: string | null;
+  pickup_cart_id: string | null;
   since: string;
   minutes: number;
   /** Valaki leállította az ismételt megpróbálást (commerce #607); régi webshop: hiányzik. */
   retry_stopped?: { at: string; reason: string; by: string | null } | null;
+  /** A szállított rendelés lemondott vagy sikertelenül lezárt; régi webshop: hiányzik. */
+  parent_canceled?: boolean;
+  /** `closed_pickup_live`: az élő bolti rendelés. */
+  pickup_order?: { order_id: string; display_id: number | null };
+  /** `closed_pickup_live`: a bolti rendelés közös kártyás, és róla nem vontak le semmit. */
+  card_unpaid?: boolean;
+  /** `card_refund_sent_back`: a bank által visszaküldött visszatérítés (commerce #1331); régi webshop: ilyen tétel nincs. */
+  card_refund?: { amount: number; stripe_refund_id: string; shared: boolean };
 }
+
+export interface MedusaStockSettlementRequest {
+  invoice_id: string;
+  lines: { item_id: string; quantity: number }[];
+}
+
+/** The slowest settle measured on the test shop was 2.6 s with 20 reservations written beside it (barracuda, 2026-12-23). */
+export const STOCK_SETTLEMENT_TIMEOUT_MS = 30_000;
 
 export interface MedusaOrderAttention {
   generated_at: string;
   count: number;
   items: MedusaOrderAttentionItem[];
+}
+
+/** `GET /admin/order-overview/handed-over`: `count` is of all of them. */
+export interface MedusaHandedOverOrders {
+  orders: { id: string; status: "out_for_delivery" | "closed" }[];
+  count: number;
 }
 
 export interface MedusaOrderOverviewPage {
@@ -835,6 +895,8 @@ export interface MedusaWithdrawal {
 export interface MedusaOrderDetailRow {
   id: string;
   /** Medusa's own order state (`pending`, `completed`, `canceled`, ...); an older answer lacks it. */
+  /** When the order was canceled; absent on an open order. */
+  canceled_at?: string | null;
   status?: string | null;
   display_id: number;
   created_at: string;
@@ -846,6 +908,9 @@ export interface MedusaOrderDetailRow {
   subtotal: number;
   discount_total: number;
   shipping_total: number;
+  /** A tételek és a szállítás bruttója a kedvezmény ELŐTT (`orderSumsOf`); régi válaszból hiányozhat. */
+  original_item_total?: number | null;
+  original_shipping_total?: number | null;
   /**
    * A JÓVÁÍRÁSOK (kártya e62a1a64): a beváltott hűségpont (`loyalty_points`) és az ajándékkártya (`gift_card`) a rendelés
    * credit line-ja; a `total` ezek UTÁN számolt összeg. Régi válaszból hiányozhat.
@@ -867,6 +932,8 @@ export interface MedusaOrderDetailRow {
     product_title: string | null;
     variant_title: string | null;
     variant_sku: string | null;
+    /** The product's options, to tell a default variant from a chosen one; absent when the variant is gone. */
+    variant?: { product?: { options?: ShopOption[] | null } | null } | null;
     quantity: number;
     unit_price: number;
     /**
@@ -904,6 +971,8 @@ export interface MedusaOrderDetailRow {
       id: string;
       provider_id: string;
       data: Record<string, unknown> | null;
+      /** When the money was taken (a sold gift card's advance is fulfilled that day, S5); null or absent until then. */
+      captured_at?: string | null;
     }[];
     /**
      * A FÜGGŐ FIZETÉS (utánvét, előre utalás) a leadáskor csak munkamenet: a
@@ -917,9 +986,21 @@ export interface MedusaOrderDetailRow {
   }[];
 }
 
+/**
+ * What the shipping notice leaves on the order's metadata (commerce `order-tracking.ts`): the customer's order page shows it, and the
+ * shop reads from it that the goods have left. Only a new notice overwrites it, so a cancelled parcel's number is ours to take off.
+ */
+export const ORDER_TRACKING_NUMBER = "acropora_tracking_number";
+const ORDER_TRACKING_KEYS = [
+  "acropora_tracking_carrier",
+  ORDER_TRACKING_NUMBER,
+  "acropora_tracking_url",
+] as const;
+
 /** A csomag-értesítő törzse (commerce `AdminOrderShippingNotice`, szigorú: más mező 400). */
 export interface MedusaShippingNotice {
-  carrier: "foxpost" | "gls";
+  // MPL since commerce #980 (card 0588e52b): the webshop must be deployed with it first, or the notice answers 400
+  carrier: "foxpost" | "gls" | "mpl";
   tracking_number: string;
   /** A szállító nyilvános követő oldala; a webshop levele gombot tesz rá (commerce #477). */
   tracking_url?: string;
@@ -938,6 +1019,8 @@ export interface MedusaOrderBusinessStatus {
   label: string;
   changed_at: string;
   next_statuses: { status: string; label: string }[];
+  /** A vegyes kosár hiányzó bolti rendelése (commerce, kártya c550937d); régi webshop: hiányzik. */
+  pickup_missing?: { card_held: boolean; close_cancels: boolean } | null;
   history: {
     from_status: string | null;
     from_label: string | null;
@@ -948,7 +1031,7 @@ export interface MedusaOrderBusinessStatus {
     created_at: string;
     /** A sor levele (commerce #479); `null`: nem ment, vagy a levélküldés ki van kapcsolva. */
     notification?: {
-      status: "sent" | "failed" | "pending";
+      status: "sent" | "failed" | "pending" | "collected";
       at: string;
       template: string;
       resent: number;
@@ -1107,6 +1190,13 @@ export type MedusaTransferSwitch = {
   removed_cod_fee: boolean;
 };
 
+export type ShopVariantNames = {
+  id: string;
+  title: string;
+  options?: ShopOption[] | null;
+  variants?: { id: string; title: string | null }[] | null;
+};
+
 export interface MedusaAdminClient {
   /**
    * Keresés külső azonosítóra, a TÖRÖLTEKKEL együtt.
@@ -1145,6 +1235,15 @@ export interface MedusaAdminClient {
   listProductCategories(): Promise<MedusaCategoryListResult>;
 
   /**
+   * THE STOREFRONT'S CACHE, CLEARED BY TAG (category manager, card adf9ee85; commerce #1005 added `categories`): the shop's admin route
+   * `POST /admin/storefront-revalidate`. The answer, not an exception: `ok`, `not-configured` (409, the shop has no storefront address
+   * or secret) or `failed` (502 or another error), so a projection that wrote its rows does not fail on the cache.
+   */
+  revalidateStorefront(
+    tags: readonly string[],
+  ): Promise<"ok" | "not-configured" | "failed">;
+
+  /**
    * A BOLT RENDELESEI, NOVEKMENYESEN.
    *
    * A `sinceIso` a legutobb LATOTT rendeles letrehozasi ideje. Ha null, a hivo
@@ -1158,12 +1257,33 @@ export interface MedusaAdminClient {
   orderOverview(page: {
     limit: number;
     offset: number;
+    /** Only this order's row; a shop that does not know it yet answers 400. */
+    orderId?: string;
+    /** Only the orders that still need somebody (card 5f3248f4); an older shop answers 400. */
+    view?: "current";
+    /** Only these, at most a hundred, in this order; an older shop answers 400. */
+    orderIds?: string[];
   }): Promise<MedusaOrderOverviewPage>;
+  /** The orders the buyer or the courier has, newest first (card 5f3248f4); an older shop answers 404. */
+  handedOverOrders(page: {
+    limit: number;
+    offset: number;
+  }): Promise<MedusaHandedOverOrders>;
   /**
    * A FIGYELMET KÉRŐ RENDELÉSEK: a hiányzó bolti rendelés (`GET
    * /admin/order-attention`). Csak olvasás.
    */
   orderAttention(): Promise<MedusaOrderAttention>;
+  /**
+   * Settle or restore an invoiced order's reservations (commerce `order-stock-settlement`, card 24a40d20). The caller
+   * holds the product lock, so the timeout is short; a timed-out call is NOT a failure (it may still run in the shop) and
+   * is asked again with the same invoice id, which the shop's journal makes safe.
+   */
+  orderStockSettlement(
+    orderId: string,
+    action: "settle" | "restore",
+    body: MedusaStockSettlementRequest,
+  ): Promise<{ status: string }>;
   /**
    * A VEVŐK PROBLÉMA-BEJELENTÉSEI (V1.2; `GET /admin/order-problem-reports`): a boltban tárolt, az OS által
    * még le nem húzott bejelentések, a legrégebbivel kezdve, a fotók címével.
@@ -1347,6 +1467,13 @@ export interface MedusaAdminClient {
     orderId: string,
     input: { settled_by: string; note?: string | null },
   ): Promise<MedusaManualRefundSettled>;
+  transferRefundState(
+    orderId: string,
+  ): Promise<MedusaTransferRefundState | null>;
+  recordTransferRefund(
+    orderId: string,
+    input: { by: string; refunded_on: string; amount: number },
+  ): Promise<{ already: boolean }>;
   /** A vevő és a szállító megjegyzése (commerce #493); a hiányzó kulcs nem változik. */
   updateOrderNotes(
     orderId: string,
@@ -1378,6 +1505,10 @@ export interface MedusaAdminClient {
     id: string,
     notice: MedusaShippingNotice,
   ): Promise<MedusaShippingNoticeResult>;
+  /** The shop takes this parcel's number off the order, a called-off one too (card 16852913); another number stays. False: a shop without the route. */
+  clearShippingTracking(id: string, trackingNumber: string): Promise<boolean>;
+  /** The parcel's number, carrier and link off the order (`ORDER_TRACKING_KEYS`): Medusa merges metadata, and an empty text removes a key. */
+  clearOrderTracking(id: string): Promise<void>;
   /**
    * THE WEBSHOP'S STUCK MAILS (`GET /admin/webshop-mail/outbox?stuck=true`,
    * commerce W2): mails the webshop could not send, newest first.
@@ -1410,7 +1541,7 @@ export interface MedusaAdminClient {
    */
   updateProductCategory(
     id: string,
-    patch: MedusaCategoryPatch,
+    patch: MedusaCategoryPatch | MedusaCategoryStatePatch,
   ): Promise<MedusaCategoryRow>;
   /**
    * A GYUJTEMENYEK LISTAJA. NALUNK EZ A MARKA.
@@ -1430,6 +1561,11 @@ export interface MedusaAdminClient {
   /** Egy gyujtemeny letrehozasa. EZ IR A BOLTI OLDALRA. */
   createProductCollection(
     input: MedusaCollectionInput,
+  ): Promise<MedusaCollectionRow>;
+  /** Egy meglevo gyujtemeny atcimkezese (K22): `POST /admin/collections/{id}`. */
+  updateProductCollection(
+    id: string,
+    patch: MedusaCollectionPatch,
   ): Promise<MedusaCollectionRow>;
   probe(): Promise<void>;
   /**
@@ -1721,6 +1857,18 @@ export interface MedusaAdminClient {
     variantId: string,
     patch: { ean?: string | null; upc?: string | null },
   ): Promise<void>;
+  listVariantTitles(
+    productId: string,
+  ): Promise<{ id: string; title: string | null }[]>;
+  updateVariantTitle(
+    productId: string,
+    variantId: string,
+    title: string,
+  ): Promise<void>;
+  listProductVariantNames(
+    offset: number,
+    limit: number,
+  ): Promise<{ products: ShopVariantNames[]; count: number }>;
   /** A termék változatai a tömegükkel és méreteikkel (SEO P0 PR 8). */
   listVariantMeasures(productId: string): Promise<MedusaVariantMeasureRow[]>;
   /**
@@ -2095,6 +2243,8 @@ export const ORDER_DETAIL_FIELDS = [
   "id",
   // Medusa's own state: `canceled` after the shop's cancel (barracuda N3a: the OS stops the balance, the final invoice and the pairing)
   "status",
+  // when it was canceled (card cc4a8ccb): the history's own row
+  "canceled_at",
   "display_id",
   "created_at",
   "email",
@@ -2105,6 +2255,8 @@ export const ORDER_DETAIL_FIELDS = [
   "subtotal",
   "discount_total",
   "shipping_total",
+  "original_item_total",
+  "original_shipping_total",
   "credit_lines.id",
   "credit_lines.amount",
   "credit_lines.reference",
@@ -2117,6 +2269,8 @@ export const ORDER_DETAIL_FIELDS = [
   "items.product_title",
   "items.variant_title",
   "items.variant_sku",
+  "items.variant.product.options.title",
+  "items.variant.product.options.values.value",
   "items.quantity",
   "items.unit_price",
   "items.is_tax_inclusive",
@@ -2138,17 +2292,36 @@ export const ORDER_DETAIL_FIELDS = [
   "payment_collections.payments.id",
   "payment_collections.payments.provider_id",
   "payment_collections.payments.data",
+  "payment_collections.payments.captured_at",
   // a függő fizetésnek (utánvét, előre utalás) nincs rekordja, csak munkamenete
   "payment_collections.payment_sessions.provider_id",
   "payment_collections.payment_sessions.status",
 ].join(",");
 
+export interface MedusaTransferRefundState {
+  recordable: boolean;
+  amount: number;
+  record: {
+    amount: number;
+    refunded_on: string;
+    by: string;
+    at: string;
+  } | null;
+}
+
+/** How much of an error body goes into the error's message, which is what gets logged and stored. */
+const LOGGED_BODY_MAX = 500;
+
 export class MedusaAdminHttpError extends Error {
   constructor(
     readonly status: number,
+    /*
+      THE WHOLE BODY. The operator's sentence is read out of its JSON; cut at 500 characters the JSON did not parse, and the page
+      said only „HTTP 400” in place of the shop's advice (t-20261229-bolti-hibavalasz-vagas). Only the message below is cut.
+    */
     readonly body: string,
   ) {
-    super(`MEDUSA_ADMIN_HTTP_${status}: ${body}`);
+    super(`MEDUSA_ADMIN_HTTP_${status}: ${body.slice(0, LOGGED_BODY_MAX)}`);
     this.name = "MedusaAdminHttpError";
   }
 }
@@ -2190,19 +2363,36 @@ export function medusaClientFromEnvironment(
   apiKey: string,
   env: Record<string, string | undefined> = process.env,
   fetchImpl?: typeof fetch,
+  timeoutMs?: number,
 ): MedusaAdminClient {
   return new HttpMedusaAdminClient(
     { baseUrl: medusaAdminBaseUrlFromEnv(env), apiKey },
     fetchImpl,
+    timeoutMs,
   );
 }
+
+/** Egy bolti kérés felső határa. Bőven a rendes válaszidő fölött: egy lassú írást nem szakít meg fölöslegesen. */
+export const MEDUSA_REQUEST_TIMEOUT_MS = 120_000;
 
 export class HttpMedusaAdminClient implements MedusaAdminClient {
   /** A `fetch` azért paraméter, hogy a kérés ALAKJA mérhető legyen. */
   constructor(
     private readonly config: MedusaAdminConfig,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly timeoutMs: number = MEDUSA_REQUEST_TIMEOUT_MS,
   ) {}
+
+  /**
+   * MINDEN BOLTI KÉRÉSNEK SAJÁT IDŐKORLÁTJA VAN (kártya 90195257). Enélkül csak a futtatókörnyezet 300 másodperces alapértéke
+   * állt, és egy lógó bolt minden kérésnél ennyit tartott vissza egy vetítő kört. A korlát a válasz törzsének olvasására is szól.
+   */
+  private send(url: string, init: RequestInit): Promise<Response> {
+    return this.fetchImpl(url, {
+      ...init,
+      signal: init.signal ?? AbortSignal.timeout(this.timeoutMs),
+    });
+  }
 
   /**
    * A HITELESITO FEJLEC ONALLOAN, mert nem minden keres kuld JSON-t.
@@ -2245,7 +2435,7 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
   }
 
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await this.fetchImpl(`${this.config.baseUrl}${path}`, {
+    const response = await this.send(`${this.config.baseUrl}${path}`, {
       ...init,
       headers: this.requestHeaders(init?.headers),
     });
@@ -2253,7 +2443,7 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
       // A törzs hasznos: a Medusa a hibát magyarázza (például hiányzó opció).
       // A fejléceket NEM naplózzuk, mert azok viszik a kulcsot.
       const body = await response.text();
-      throw new MedusaAdminHttpError(response.status, body.slice(0, 500));
+      throw new MedusaAdminHttpError(response.status, body);
     }
     return (await response.json()) as T;
   }
@@ -2267,13 +2457,13 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     path: string,
     init?: RequestInit,
   ): Promise<{ status: number; body: T }> {
-    const response = await this.fetchImpl(`${this.config.baseUrl}${path}`, {
+    const response = await this.send(`${this.config.baseUrl}${path}`, {
       ...init,
       headers: this.requestHeaders(init?.headers),
     });
     if (!response.ok) {
       const body = await response.text();
-      throw new MedusaAdminHttpError(response.status, body.slice(0, 500));
+      throw new MedusaAdminHttpError(response.status, body);
     }
     return { status: response.status, body: (await response.json()) as T };
   }
@@ -2344,13 +2534,44 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
   async orderOverview(page: {
     limit: number;
     offset: number;
+    orderId?: string;
+    view?: "current";
+    orderIds?: string[];
   }): Promise<MedusaOrderOverviewPage> {
     const params = new URLSearchParams({
       limit: String(page.limit),
       offset: String(page.offset),
+      ...(page.orderId ? { order_id: page.orderId } : {}),
+      ...(page.view ? { view: page.view } : {}),
+      ...(page.orderIds ? { order_ids: page.orderIds.join(",") } : {}),
     });
     return this.request<MedusaOrderOverviewPage>(
       `/admin/order-overview?${params.toString()}`,
+    );
+  }
+
+  async handedOverOrders(page: {
+    limit: number;
+    offset: number;
+  }): Promise<MedusaHandedOverOrders> {
+    return this.request<MedusaHandedOverOrders>(
+      `/admin/order-overview/handed-over?limit=${page.limit}&offset=${page.offset}`,
+    );
+  }
+
+  async orderStockSettlement(
+    orderId: string,
+    action: "settle" | "restore",
+    body: MedusaStockSettlementRequest,
+  ): Promise<{ status: string }> {
+    const path = `/admin/order-stock-settlement/${encodeURIComponent(orderId)}`;
+    return this.request<{ status: string }>(
+      action === "settle" ? path : `${path}/restore`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(STOCK_SETTLEMENT_TIMEOUT_MS),
+      },
     );
   }
 
@@ -2731,6 +2952,36 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     return { created: status === 201, adjustment: body };
   }
 
+  /**
+   * The bank transfer of a canceled order, as the shop counts it (card 30372fb9): the amount, the record if there is one,
+   * and whether one can be made. `null`: the shop does not have the route yet.
+   */
+  async transferRefundState(
+    orderId: string,
+  ): Promise<MedusaTransferRefundState | null> {
+    try {
+      return await this.request<MedusaTransferRefundState>(
+        `/admin/order-manual-refund/${encodeURIComponent(orderId)}/transfer`,
+      );
+    } catch (error) {
+      if (error instanceof MedusaAdminHttpError && error.status === 404)
+        return null;
+      throw error;
+    }
+  }
+
+  /** Records that the bank transfer of a canceled order was sent back by hand (card 30372fb9); moves no money. */
+  async recordTransferRefund(
+    orderId: string,
+    input: { by: string; refunded_on: string; amount: number },
+  ): Promise<{ already: boolean }> {
+    const body = await this.request<{ already?: boolean }>(
+      `/admin/order-manual-refund/${encodeURIComponent(orderId)}/transfer`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+    return { already: body.already === true };
+  }
+
   async settleManualRefund(
     orderId: string,
     input: { settled_by: string; note?: string | null },
@@ -2788,6 +3039,37 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     );
   }
 
+  async clearShippingTracking(
+    id: string,
+    trackingNumber: string,
+  ): Promise<boolean> {
+    try {
+      await this.request<unknown>(
+        `/admin/order-shipping-notice/${encodeURIComponent(id)}/clear`,
+        {
+          method: "POST",
+          body: JSON.stringify({ tracking_number: trackingNumber }),
+        },
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof MedusaAdminHttpError && error.status === 404)
+        return false;
+      throw error;
+    }
+  }
+
+  async clearOrderTracking(id: string): Promise<void> {
+    await this.request<unknown>(`/admin/orders/${encodeURIComponent(id)}`, {
+      method: "POST",
+      body: JSON.stringify({
+        metadata: Object.fromEntries(
+          ORDER_TRACKING_KEYS.map((key) => [key, ""]),
+        ),
+      }),
+    });
+  }
+
   async stuckMails(page: {
     limit: number;
     offset: number;
@@ -2837,7 +3119,7 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
   async listProductCategories(): Promise<MedusaCategoryListResult> {
     const params = new URLSearchParams({
       fields:
-        "id,name,external_id,parent_category_id,is_active,handle,description,metadata",
+        "id,name,external_id,parent_category_id,is_active,handle,description,metadata,rank",
       limit: String(CATEGORY_LIST_LIMIT),
     });
     const body = await this.request<{
@@ -2932,6 +3214,17 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     return body.collection;
   }
 
+  async updateProductCollection(
+    id: string,
+    patch: MedusaCollectionPatch,
+  ): Promise<MedusaCollectionRow> {
+    const body = await this.request<{ collection: MedusaCollectionRow }>(
+      `/admin/collections/${encodeURIComponent(id)}`,
+      { method: "POST", body: JSON.stringify(patch) },
+    );
+    return body.collection;
+  }
+
   /**
    * CSAK A WEBCIMET IRJA AT. Kulon tipus, nem a letrehozo `Partial`-ja: a
    * frissites SZANDEKOSAN nem nyul a nevhez, a szulohoz es az aktiv jelolohoz.
@@ -2944,7 +3237,7 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
    */
   async updateProductCategory(
     id: string,
-    patch: MedusaCategoryPatch,
+    patch: MedusaCategoryPatch | MedusaCategoryStatePatch,
   ): Promise<MedusaCategoryRow> {
     const body = await this.request<{ product_category: MedusaCategoryRow }>(
       `/admin/product-categories/${encodeURIComponent(id)}`,
@@ -2961,6 +3254,22 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
       { method: "POST", body: JSON.stringify(input) },
     );
     return body.product_category;
+  }
+
+  async revalidateStorefront(
+    tags: readonly string[],
+  ): Promise<"ok" | "not-configured" | "failed"> {
+    try {
+      await this.request<unknown>("/admin/storefront-revalidate", {
+        method: "POST",
+        body: JSON.stringify({ tags }),
+      });
+      return "ok";
+    } catch (error) {
+      if (error instanceof MedusaAdminHttpError && error.status === 409)
+        return "not-configured";
+      return "failed";
+    }
   }
 
   async probe(): Promise<void> {
@@ -3039,6 +3348,22 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
       method: "POST",
       body: JSON.stringify({ handle }),
     });
+  }
+
+  /** Every product with its options and variant names, for the one-off rename of default variants. */
+  async listProductVariantNames(
+    offset: number,
+    limit: number,
+  ): Promise<{ products: ShopVariantNames[]; count: number }> {
+    // ordered: without it an offset page may skip a product or return it twice (as for the handles, #1607)
+    const params = new URLSearchParams({
+      fields:
+        "id,title,options.title,options.values.value,variants.id,variants.title",
+      order: "id",
+      offset: String(offset),
+      limit: String(limit),
+    });
+    return this.request(`/admin/products?${params.toString()}`);
   }
 
   async listProductSkus(
@@ -3447,6 +3772,34 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     );
   }
 
+  /** The names of a product's variants, for keeping a default variant's name in step with its product's. */
+  async listVariantTitles(
+    productId: string,
+  ): Promise<{ id: string; title: string | null }[]> {
+    const params = new URLSearchParams({
+      fields: "id,title",
+      limit: String(VARIANT_LOOKUP_LIMIT),
+    });
+    const body = await this.request<{
+      variants?: { id: string; title: string | null }[];
+    }>(
+      `/admin/products/${encodeURIComponent(productId)}/variants?${params.toString()}`,
+    );
+    return body.variants ?? [];
+  }
+
+  async updateVariantTitle(
+    productId: string,
+    variantId: string,
+    title: string,
+  ): Promise<void> {
+    await this.request<unknown>(
+      `/admin/products/${encodeURIComponent(productId)}` +
+        `/variants/${encodeURIComponent(variantId)}`,
+      { method: "POST", body: JSON.stringify({ title }) },
+    );
+  }
+
   async listVariantMeasures(
     productId: string,
   ): Promise<MedusaVariantMeasureRow[]> {
@@ -3661,18 +4014,15 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
       file.filename,
     );
 
-    const response = await this.fetchImpl(
-      `${this.config.baseUrl}/admin/uploads`,
-      {
-        method: "POST",
-        headers: { authorization: this.authorization() },
-        body: form,
-      },
-    );
+    const response = await this.send(`${this.config.baseUrl}/admin/uploads`, {
+      method: "POST",
+      headers: { authorization: this.authorization() },
+      body: form,
+    });
 
     if (!response.ok) {
       const body = await response.text();
-      throw new MedusaAdminHttpError(response.status, body.slice(0, 500));
+      throw new MedusaAdminHttpError(response.status, body);
     }
 
     const payload = (await response.json()) as {

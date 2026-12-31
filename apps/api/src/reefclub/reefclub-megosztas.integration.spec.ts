@@ -80,6 +80,8 @@ const BODIES: Record<string, unknown> = {
   // first, so a private aquarium answers 404 before "the file is required"
   "POST /aquariums/:id/documents": { role: "OTHER" },
   "PATCH /aquariums/:id/documents/:documentId": { caption: "teszt" },
+  // the ICP re-read (task os-icp-faunamarin): the aquarium's write door comes first, so a private or shared aquarium answers 404
+  "POST /aquariums/:id/documents/:documentId/icp-read": {},
 };
 const KNOWN_PARAMS = new Set([
   "id",

@@ -160,6 +160,8 @@ export const serviceJobsApi = {
       /** A helyszinen allo eszkozok, amikrol a jegy szol. Csak helyszinnel
        * egyutt ervenyes; a szerver a helyszin RESZFAJAT fogadja el. */
       assetIds?: string[];
+      /** The form's idempotency key: a press after a lost answer finds the ticket the first one made. */
+      clientOperationId?: string;
       /**
        * A JEGYRE DELEGALT KOLLEGAK, MAR A FELVITELKOR.
        *

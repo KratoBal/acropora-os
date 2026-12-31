@@ -13,6 +13,7 @@ import {
 import type { CategoryMapping } from "./medusa-category-tree.js";
 import {
   planStoreCategoryImport,
+  storeCategoryRankFixes,
   storeCategoryTargets,
   type ExistingStoreCategory,
   type StoreCategoryImportPlan,
@@ -30,6 +31,7 @@ function existingShape(row: MedusaCategoryRow): ExistingStoreCategory {
     isActive: row.is_active,
     description: row.description ?? null,
     metadata: row.metadata ?? null,
+    rank: row.rank ?? null,
   };
 }
 
@@ -40,6 +42,8 @@ function mappingShape(link: MedusaCategoryLink): CategoryMapping {
 export interface StoreCategoryImportReport {
   created: number;
   linkedOnly: number;
+  /** Orphans of an earlier tree of ours, taken over by handle: our id written into the shop category, the link moved to our row. */
+  adopted: number;
   relinked: number;
   skipped: number;
   /** Linked and nothing to change: skips that got no update and no taken handle. */
@@ -48,6 +52,14 @@ export interface StoreCategoryImportReport {
   handleTaken: string[];
   blockedByConflict: string[];
   updates: StoreCategoryUpdate[];
+  /** Rank writes of the order pass (category manager, card adf9ee85). */
+  reranked: number;
+  /** Sibling groups of ours still out of order after the pass, read back: 0 when the order landed. */
+  outOfOrderAfter: number;
+  /** Created or found in Medusa, but our row was deleted in between: switched off there, not linked (card adf9ee85). */
+  switchedOffOrphans: string[];
+  /** The storefront's `categories` cache: cleared after a run that wrote, `not-needed` after one that did not. */
+  revalidate: "ok" | "not-configured" | "failed" | "not-needed";
   verification: ImportVerification;
 }
 
@@ -107,6 +119,7 @@ export class MedusaStoreCategoryImportService {
     const report: StoreCategoryImportReport = {
       created: 0,
       linkedOnly: 0,
+      adopted: 0,
       relinked: 0,
       skipped: plan.skip.length,
       unchanged: plan.skip.filter(
@@ -118,6 +131,10 @@ export class MedusaStoreCategoryImportService {
       handleTaken: plan.handleTaken.map((h) => h.ourId),
       blockedByConflict: [],
       updates: [],
+      reranked: 0,
+      outOfOrderAfter: 0,
+      switchedOffOrphans: [],
+      revalidate: "not-needed",
       verification: {
         carryingOurId: 0,
         activeAmongThem: 0,
@@ -127,17 +144,59 @@ export class MedusaStoreCategoryImportService {
       },
     };
 
+    // our row deleted between the read and the link: the Medusa category goes off, and its children are blocked like a
+    // conflict's, since they have no parent of ours to hang on
+    const orphaned = async (ourId: string, id: string) => {
+      await client.updateProductCategory(id, { is_active: false });
+      report.switchedOffOrphans.push(ourId);
+    };
+
     for (const pair of plan.mapOnly) {
-      await this.links.link(pair.ourId, pair.medusaId, now);
+      if (
+        !(await this.links.linkUnderTreeLock(
+          "link",
+          pair.ourId,
+          pair.medusaId,
+          now,
+        ))
+      ) {
+        await orphaned(pair.ourId, pair.medusaId);
+        continue;
+      }
       medusaId.set(pair.ourId, pair.medusaId);
       report.linkedOnly += 1;
     }
 
-    const stale = new Set(plan.staleMapping);
     // A category whose handle is taken on creation is not created, so its
     // children find no parent below and are blocked by that. One whose handle
     // is taken only on an update still stands, and its children hang on it.
+    // A take-over that is not claimed blocks its children the same way.
     const blocked = new Set(plan.conflict.map((c) => c.ourId));
+    // a take-over that was not claimed: its own update (planned on the shop category it would have taken) is not written either
+    const unclaimed = new Set<string>();
+    // the link row under the tree lock FIRST, the shop category (our id as its external_id) only after a claim: a refused or a gone
+    // take-over leaves the shop category untouched (no external_id, no switch-off), and its children are blocked like a conflict's
+    for (const take of plan.adopt) {
+      const claim = await this.links.claimOrphanUnderTreeLock(
+        take.ourId,
+        take.medusaId,
+        now,
+      );
+      if (claim !== "claimed") {
+        blocked.add(take.ourId);
+        unclaimed.add(take.ourId);
+        if (claim === "refused") report.handleTaken.push(take.ourId);
+        else report.blockedByConflict.push(take.ourId);
+        continue;
+      }
+      await client.updateProductCategory(take.medusaId, {
+        external_id: take.ourId,
+      });
+      medusaId.set(take.ourId, take.medusaId);
+      report.adopted += 1;
+    }
+
+    const stale = new Set(plan.staleMapping);
     for (const target of plan.create) {
       const parent = target.parentOurId
         ? (medusaId.get(target.parentOurId) ?? null)
@@ -155,21 +214,30 @@ export class MedusaStoreCategoryImportService {
         is_active: target.isActive,
         description: target.description,
         metadata: target.metadata,
+        rank: target.rank,
       });
-      medusaId.set(target.ourId, created.id);
-      if (stale.has(target.ourId)) {
-        await this.links.relink(target.ourId, created.id, now);
-        report.relinked += 1;
-      } else {
-        await this.links.link(target.ourId, created.id, now);
-        report.created += 1;
+      const kind = stale.has(target.ourId) ? "relink" : "link";
+      if (
+        !(await this.links.linkUnderTreeLock(
+          kind,
+          target.ourId,
+          created.id,
+          now,
+        ))
+      ) {
+        await orphaned(target.ourId, created.id);
+        continue;
       }
+      medusaId.set(target.ourId, created.id);
+      if (kind === "relink") report.relinked += 1;
+      else report.created += 1;
     }
 
     // the parent's Medusa id, now that this run's creates are done; a
     // parent that is still missing (taken handle, blocked) or in conflict
     // blocks the update, rather than leave the category on its old parent
     for (const update of plan.update) {
+      if (unclaimed.has(update.ourId)) continue;
       const parent = update.parentOurId
         ? (medusaId.get(update.parentOurId) ?? null)
         : null;
@@ -185,10 +253,24 @@ export class MedusaStoreCategoryImportService {
       report.updates.push(update);
     }
 
+    // the order pass, on what Medusa holds now; then read back once more for the counts and the order check
+    const settled = (await this.current(client)).map(existingShape);
+    for (const fix of storeCategoryRankFixes(targets, settled)) {
+      await client.updateProductCategory(fix.medusaId, { rank: fix.rank });
+      report.reranked += 1;
+    }
+
     const ourIds = new Set(targets.map((t) => t.ourId));
     const after = (await client.listProductCategories()).rows.filter(
       (cat) => cat.external_id && ourIds.has(cat.external_id),
     );
+    report.outOfOrderAfter = new Set(
+      storeCategoryRankFixes(targets, after.map(existingShape)).map(
+        (fix) =>
+          after.find((cat) => cat.id === fix.medusaId)?.parent_category_id ??
+          null,
+      ),
+    ).size;
     report.verification = {
       carryingOurId: after.length,
       activeAmongThem: after.filter((cat) => cat.is_active).length,
@@ -196,6 +278,17 @@ export class MedusaStoreCategoryImportService {
       expected: targets.length,
       expectedActive: targets.filter((t) => t.isActive).length,
     };
+
+    const wrote =
+      report.created +
+      report.linkedOnly +
+      report.adopted +
+      report.relinked +
+      report.updates.length +
+      report.reranked +
+      report.switchedOffOrphans.length;
+    if (wrote > 0)
+      report.revalidate = await client.revalidateStorefront(["categories"]);
     return report;
   }
 }

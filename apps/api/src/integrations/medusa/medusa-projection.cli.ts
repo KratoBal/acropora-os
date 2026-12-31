@@ -2,7 +2,7 @@ import { pathToFileURL } from "node:url";
 
 import { prisma } from "@acropora/database";
 
-import { runProjectionCli } from "./medusa-projection.runner.js";
+import { runProjectCommand } from "./medusa-project-command.js";
 
 /**
  * A PARANCS BELEPESI PONTJA, ES CSAK AZ.
@@ -30,6 +30,11 @@ export * from "./medusa-projection.runner.js";
  * Használat:
  *   pnpm --filter @acropora/api medusa:project <termékazonosító> [további...]
  *   pnpm --filter @acropora/api medusa:project sku:TESZT0001 [további...]
+ *   pnpm --filter @acropora/api medusa:project --csak-termek <...>   (az ár-vetítés nélkül)
+ *
+ * A TERMÉK UTÁN AZ ÁRA IS (f368acfc): a parancs a termék-vetítés után ugyanezekre az ár-vetítést is futtatja, ahogy az ütemező
+ * egy köre (`medusa-project-command.ts`). Nélküle egy levett akció árlistája a boltban maradt, és a termék kiesett az ütemező
+ * sorából.
  *
  * A `sku:` előtag azért van, mert ember cikkszámot ismer, nem belső
  * azonosítót. Előtag nélkül a paraméter termékazonosító. NEM találgatunk a két
@@ -46,7 +51,7 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  const code = await runProjectionCli(process.argv.slice(2));
+  const code = await runProjectCommand(process.argv.slice(2));
   await prisma.$disconnect();
   process.exit(code);
 }

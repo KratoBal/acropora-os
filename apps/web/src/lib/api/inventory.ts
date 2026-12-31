@@ -1,8 +1,12 @@
 import type {
+  ApplyInventoryCountInput,
   InventoryCountApplyResult,
+  InventoryCountClosePreview,
   InventoryCountDetail,
   InventoryCountListResponse,
+  InventoryCountMissingLines,
   InventoryCountSortField,
+  InventoryCountStatus,
   InventoryCountUploadResult,
   StockItemReconciliationPage,
   StockItemReconciliationSummary,
@@ -15,7 +19,7 @@ import { uploadWithProgress } from "./upload-with-progress";
 export interface InventoryCountListQuery {
   page?: number;
   pageSize?: number;
-  status?: "DRAFT" | "UPLOADED" | "CORRECTED";
+  status?: InventoryCountStatus;
   sort?: InventoryCountSortField;
   direction?: "asc" | "desc";
 }
@@ -109,11 +113,57 @@ export const inventoryApi = {
       },
     );
   },
-  apply(token: string, id: string) {
+  /** A barcode scanned or typed on a line: added to the line's variant, never replacing one (os-leltar-s4). */
+  addLineBarcode(token: string, id: string, lineId: string, code: string) {
+    return apiRequest<InventoryCountDetail>(
+      `/inventory/counts/${encodeURIComponent(id)}/lines/${encodeURIComponent(lineId)}/barcodes`,
+      token,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      },
+    );
+  },
+  /** How many countable variants the count has no line for (stock-take review point 18); read only. */
+  missingLines(token: string, id: string) {
+    return apiRequest<InventoryCountMissingLines>(
+      `/inventory/counts/${encodeURIComponent(id)}/missing-lines`,
+      token,
+    );
+  },
+  /** Adds them, with the stock now and the user; the button's click only (acrobot 75670). */
+  addMissingLines(token: string, id: string) {
+    return apiRequest<
+      InventoryCountMissingLines & { detail: InventoryCountDetail }
+    >(`/inventory/counts/${encodeURIComponent(id)}/missing-lines`, token, {
+      method: "POST",
+    });
+  },
+  /** Discards an open count without a close: it is deleted with its lines (acrobot 75691, 75930). */
+  discard(token: string, id: string) {
+    return apiRequest<{ deleted: true; countNumber: string }>(
+      `/inventory/counts/${encodeURIComponent(id)}/discard`,
+      token,
+      { method: "POST" },
+    );
+  },
+  /** What a close now would do, against the stock now (card ffe35453); read only. */
+  closePreview(token: string, id: string) {
+    return apiRequest<InventoryCountClosePreview>(
+      `/inventory/counts/${encodeURIComponent(id)}/close-preview`,
+      token,
+    );
+  },
+  apply(token: string, id: string, input: ApplyInventoryCountInput) {
     return apiRequest<InventoryCountApplyResult>(
       `/inventory/counts/${encodeURIComponent(id)}/apply`,
       token,
-      { method: "POST" },
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
     );
   },
 };
@@ -172,6 +222,8 @@ export type StockSyncOutboxStatus =
   "PENDING" | "PROCESSING" | "SUCCEEDED" | "FAILED" | "DEAD_LETTER";
 
 export interface StockSyncOutboxSummary {
+  /** Set when this server writes nothing to UNAS at all (the test server). */
+  writeBlockedBy?: string | null;
   workerEnabled: boolean;
   /** `null`, ha a munkas ki van kapcsolva -- a vegpont maga donti el. */
   intervalMs: number | null;

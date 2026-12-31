@@ -38,7 +38,32 @@ export interface BillingIssueSummary {
    * difference (someone changed the buyer meanwhile) stops the issue instead of issuing what was not shown.
    */
   fingerprint: string;
+  /** Webshop goods the invoice will not take from stock (`WEBSHOP_STOCK_SETTLE`), one sentence each. */
+  stockWarnings?: string[];
+  /**
+   * A SIMA SZÁMLA LÁGY JELZÉSE (barracuda 75116, acrobot 75119): a vevő nyitott előlegei (kiállított, nem sztornózott, élő végszámla
+   * nélkül), amelyek NEM ugyanarra a munkára szólnak (az ugyanarra szólót a kiállítás tiltja, L6). Az ablak megnevezi őket, és csak
+   * a "másik munka" jelöléssel enged tovább. Üres vagy hiányzik: nincs ilyen.
+   */
+  openAdvances?: { invoiceNumber: string | null; reference: string | null }[];
+  /** How many more open advances the buyer has beyond the named ones (`openAdvances`, the newest `OPEN_ADVANCES_SHOWN`). */
+  openAdvancesMore?: number;
+  /**
+   * THE TEST SERVER'S STUB ISSUER (Balázs 2026-12-17, acrobot 75969): no real Számlázz.hu document is made, the number starts with
+   * TESZT-. The window says so instead of "valódi számla készül". Absent or false: the live issuer.
+   */
+  testIssuer?: boolean;
 }
+
+/**
+ * The start of the webshop invoice's partner-mismatch reason (`buyerMismatch`): next to it the window offers "Partner frissítése a
+ * rendelés adataival" (75969). One string, both sides.
+ */
+export const WEBSHOP_INVOICE_BUYER_MISMATCH_PREFIX =
+  "Az OS-partner adatai eltérnek a rendelés számlázási adataitól";
+
+/** How many of the buyer's open advances the window names; the rest it counts (`openAdvancesMore`). */
+export const OPEN_ADVANCES_SHOWN = 5;
 
 /** What the window sends back with "Kiállítom". */
 export interface BillingIssueConfirmation {
@@ -46,6 +71,8 @@ export interface BillingIssueConfirmation {
   fulfillmentDate: string;
   dueDate: string | null;
   fingerprint: string;
+  /** The person marked "ez másik munka" next to the buyer's open advances (`openAdvances`). */
+  otherWorkConfirmed?: boolean;
 }
 
 /**
@@ -54,6 +81,12 @@ export interface BillingIssueConfirmation {
  */
 export interface WebshopInvoiceConfirmation extends BillingIssueConfirmation {
   send: boolean;
+  /**
+   * The payment method on the invoice, when the order offers a choice (`paymentMethodChoices`): a pay-at-store order's
+   * invoice is "Készpénz" unless the person picks "Bankkártya" (Balázs, 2026-12-17 08:12:52 UTC). The summary is asked
+   * with the same choice, so the digest covers it.
+   */
+  paymentMethod?: string | null;
 }
 
 /**
@@ -65,13 +98,16 @@ export interface WebshopInvoiceIssueResult<Order> {
   order: Order;
   mail:
     | { to: string; sent: true }
-    | { to: string; sent: false; error: string }
+    /** `unanswered`: the mail service did not answer, so the letter may have gone. */
+    | { to: string; sent: false; error: string; unanswered?: true }
     | null;
 }
 
 /** The webshop invoice's summary: the billing summary of the order's saved draft, and that draft's id. */
 export interface WebshopInvoiceSummary extends BillingIssueSummary {
   documentId: string;
+  /** The payment methods the person may pick for this invoice; absent or null: none, the order's method stands. */
+  paymentMethodChoices?: string[] | null;
 }
 
 /**

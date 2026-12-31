@@ -1,3 +1,7 @@
+import {
+  reminderFileName,
+  reminderSender,
+} from "../missing-invoices/collection/invoice-text.js";
 import { hungarianTaxBase } from "../purchasing/nav-incoming-invoices/nav-incoming-invoice.types.js";
 
 /**
@@ -38,6 +42,8 @@ export interface CollectedDocument {
   purchaseInvoiceId?: string | null;
   /** `SUGGESTED`: a javaslat még nincs elfogadva; az ilyen fájl nem kerül az indexbe. */
   reviewState?: string | null;
+  /** A levél feladója; egy felszólítás-feladó (`dunning@`) fájlja nem kerül az indexbe. */
+  sender?: string | null;
 }
 
 /** A számla, amihez a PDF-et keressük. */
@@ -102,6 +108,13 @@ export function collectedPdfIndex(
   const ordered = [...docs]
     .filter((doc) => isPdfFileName(doc.fileName))
     .filter((doc) => doc.reviewState !== "SUGGESTED")
+    /*
+      A FIZETÉSI FELSZÓLÍTÁS NEM A SZÁMLA PDF-JE (kártya 67fb09ca): idézi a számla számát, ezért a kulcsa a számláé. Ha a számla-PDF előtt
+      érkezne, a legrégebbiként ő állna elöl. A fájlneve vagy a feladója szerint kimarad.
+    */
+    .filter(
+      (doc) => !reminderFileName(doc.fileName) && !reminderSender(doc.sender),
+    )
     .sort(
       (a, b) =>
         Number(Boolean(b.purchaseInvoiceId)) -
@@ -145,6 +158,7 @@ export interface CollectedPdfSource {
         importResult: true;
         purchaseInvoiceId: true;
         reviewState: true;
+        sender: true;
       };
     }): Promise<CollectedDocument[]>;
   };
@@ -169,6 +183,7 @@ export async function loadCollectedPdfIndex(
         importResult: true,
         purchaseInvoiceId: true,
         reviewState: true,
+        sender: true,
       },
     }),
   );

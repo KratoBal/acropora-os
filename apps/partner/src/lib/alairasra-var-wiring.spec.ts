@@ -64,7 +64,7 @@ describe("az Ön aláírására váró munkalap: bekötés", () => {
     // a mezők saját, kifejezett fehér háttere: a kártya tónusa nem festi át őket
     assert.match(
       kit,
-      /rounded-md bg-white px-3 py-1\.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200/,
+      /rounded-md bg-white px-3 py-1\.5 text-sm text-pilot-grey-900 ring-1 \$\{FIELD_BORDER\}/,
     );
     assert.match(
       kit,

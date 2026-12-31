@@ -46,7 +46,7 @@ export type DrainOutcome =
   | { type: "stalled"; attemptCount: number; lastError: string };
 
 export interface DrainInput {
-  row: Pick<SyncQueueRow, "id" | "state" | "attemptCount">;
+  row: Pick<SyncQueueRow, "id" | "state" | "attemptCount" | "operation">;
   /** Hany szerver-hiba utan all meg a sor. Kivulrol, hogy merheto legyen. */
   serverErrorLimit?: number;
   /** A szerver valaszanak HTTP kodja; `null`, ha el sem jutott odaig. */
@@ -85,7 +85,7 @@ export function decideDrain(input: DrainInput): DrainOutcome {
       lastError: input.errorMessage ?? "nem értem el a szervert",
     };
   }
-  const besorolas = classifyFailure(input.httpStatus);
+  const besorolas = classifyFailure(input.httpStatus, input.row.operation);
   if (besorolas === "conflict") {
     return {
       type: "conflict",

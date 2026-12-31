@@ -9,11 +9,14 @@ import { BillingDocumentEmailRepository } from "./billing-document-email.reposit
 import { BillingDocumentEmailDraftService } from "./billing-document-email-draft.service.js";
 import { BillingDocumentLanguageService } from "./billing-document-language.service.js";
 import { WebshopOrderCancellationService } from "./webshop-order-cancellation.service.js";
+import { WebshopGiftCardSaleService } from "./webshop-gift-card-sale.service.js";
 import { BillingDocumentEmailService } from "./billing-document-email.service.js";
 import { BillingDocumentAdvanceController } from "./billing-document-advance.controller.js";
 import { BillingDocumentFinalController } from "./billing-document-final.controller.js";
+import { BillingPosSaleController } from "./billing-pos-sale.controller.js";
 import { BillingDocumentCopyController } from "./billing-document-copy.controller.js";
 import { BillingDocumentIssueController } from "./billing-document-issue.controller.js";
+import { BillingIssueModeController } from "./billing-issue-mode.controller.js";
 import { BillingDocumentIssuingResolutionController } from "./billing-document-issuing-resolution.controller.js";
 import { BillingDocumentStornoController } from "./billing-document-storno.controller.js";
 import { BillingDocumentStornoPdfService } from "./billing-document-storno-pdf.service.js";
@@ -28,6 +31,9 @@ import { InvoiceSearchService } from "./invoice-search.service.js";
 import { BillingDocumentPdfService } from "./billing-document-pdf.service.js";
 import { BillingDocumentReadController } from "./billing-document-read.controller.js";
 import { BillingDocumentStockRepository } from "./billing-document-stock.repository.js";
+import { WebshopInvoiceStockRepository } from "./webshop-invoice-stock.repository.js";
+import { WebshopInvoiceStockScheduler } from "./webshop-invoice-stock.scheduler.js";
+import { WebshopInvoiceStockService } from "./webshop-invoice-stock.service.js";
 import { BillingEmailDraftController } from "./billing-email-draft.controller.js";
 import { BillingDocumentsController } from "./billing-documents.controller.js";
 import { BillingDocumentsRepository } from "./billing-documents.repository.js";
@@ -52,6 +58,9 @@ import {
   ManualPaymentAuditRepository,
   PendingPaymentMarkRepository,
 } from "./manual-outgoing-payment.service.js";
+import { ProformaAutoAdvanceRepository } from "./auto-advance/proforma-auto-advance.repository.js";
+import { ProformaAutoAdvanceScheduler } from "./auto-advance/proforma-auto-advance.scheduler.js";
+import { ProformaAutoAdvanceService } from "./auto-advance/proforma-auto-advance.service.js";
 
 /**
  * A SZÁMLÁZÁS MODUL: a vázlat (murena), a kiállítás, a lista, a PDF és a kiküldés (nautilus). A
@@ -66,10 +75,12 @@ import {
     OutgoingPackageController,
     BillingDocumentsController,
     BillingDocumentIssueController,
+    BillingIssueModeController,
     BillingDocumentIssuingResolutionController,
     BillingDocumentStornoController,
     BillingDocumentAdvanceController,
     BillingDocumentCopyController,
+    BillingPosSaleController,
     BillingDocumentFinalController,
     BillingDocumentReadController,
     BillingDocumentEmailController,
@@ -88,6 +99,10 @@ import {
     BillingDocumentStornoService,
     BillingDocumentStornoPdfService,
     BillingDocumentStockRepository,
+    // a webshop számla készlete és a bolti foglalás elszámolása (kártya 24a40d20)
+    WebshopInvoiceStockRepository,
+    WebshopInvoiceStockService,
+    WebshopInvoiceStockScheduler,
     BillingDocumentListRepository,
     InvoiceSearchService,
     BillingDocumentPdfService,
@@ -96,6 +111,7 @@ import {
     BillingDocumentEmailDraftService,
     BillingDocumentLanguageService,
     WebshopOrderCancellationService,
+    WebshopGiftCardSaleService,
     OutgoingPackageService,
     ExternalInvoicePdfScheduler,
     ExternalInvoiceMailPdfScheduler,
@@ -106,6 +122,10 @@ import {
     PendingPaymentMarkRepository,
     BankTransferPairingService,
     BankTransferPairingRepository,
+    // a kifizetett díjbekérő automatikus előlegszámlája (kártya ac1ac9b8)
+    ProformaAutoAdvanceRepository,
+    ProformaAutoAdvanceService,
+    ProformaAutoAdvanceScheduler,
     documentStoreProvider,
   ],
   // a webshop rendelés számlája ugyanazon a vázlaton és kiállításon megy

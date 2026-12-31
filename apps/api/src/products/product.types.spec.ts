@@ -130,21 +130,19 @@ describe("which price the list is showing", () => {
     assert.equal(item.priceSource, "unas_frozen");
   });
 
-  it("does not change the number it labels", () => {
-    // The value is deliberately untouched: showing our own price instead would
-    // decide on the business's behalf what a colleague sees on a live screen.
-    const taken = baseProduct({
-      catalogAuthority: "ACROPORA",
-      unasSnapshot: withSnapshot("4990"),
-    });
-    const theirs = baseProduct({
-      catalogAuthority: "UNAS",
-      unasSnapshot: withSnapshot("4990"),
-    });
-
+  // A KÉSZLETKEZELÉS KIJELZÉSE (kártya 94f8e5d0, acrobot 71040). MI PIROSÍT: ha az adatlap nem hordozná a termék stockTracked értékét (a felület nem látná, melyik a készlet nélküli).
+  it("carries the stock-tracked flag on the detail", () => {
     assert.equal(
-      toProductListItem(taken).grossPrice,
-      toProductListItem(theirs).grossPrice,
+      toProductDetail(
+        baseProduct({ stockTracked: false } as Partial<ProductWithRelations>),
+      ).stockTracked,
+      false,
+    );
+    assert.equal(
+      toProductDetail(
+        baseProduct({ stockTracked: true } as Partial<ProductWithRelations>),
+      ).stockTracked,
+      true,
     );
   });
 
@@ -155,6 +153,88 @@ describe("which price the list is showing", () => {
 
     assert.equal(item.priceSource, "none");
     assert.equal(item.grossPrice, null);
+  });
+
+  /*
+    A SAJÁT ÁR A LISTÁN (acrobot 70994, kártya 94f8e5d0; az átvett terméké T7a, kártya 4ab450d7). MI PIROSÍT: ha az OS-ben felvett vagy átvett termék ára a változat saját ára ellenére a tükörből vagy sehonnan jönne; ha
+    a UNAS-gazdájú termék száma a saját árra változna; ha a saját ár egy inaktív változatról jönne. A teljes szabály: `shown-price.spec.ts`.
+  */
+  it("shows a purely local product's own price, from its first active variant", () => {
+    const item = toProductListItem(
+      baseProduct({
+        catalogAuthority: "ACROPORA",
+        unasSnapshot: null,
+        variants: [
+          {
+            id: "v-old",
+            sku: "OLD",
+            isActive: false,
+            sellingGrossPrice: new Prisma.Decimal("999"),
+            stockItems: [],
+          },
+          {
+            id: "v-1",
+            sku: "ACR-L-000200",
+            isActive: true,
+            sellingGrossPrice: new Prisma.Decimal("1290"),
+            stockItems: [],
+          },
+        ],
+      } as unknown as Partial<ProductWithRelations>),
+    );
+    assert.equal(item.grossPrice, "1290");
+    assert.equal(item.priceSource, "own");
+    assert.equal(item.saleGrossPrice, null);
+  });
+
+  it("shows OUR price for a taken-over product, on the list and on the detail, and the mirror's for the shop's", () => {
+    const product = (catalogAuthority: "ACROPORA" | "UNAS") =>
+      baseProduct({
+        catalogAuthority,
+        unasSnapshot: withSnapshot("4990"),
+        variants: [
+          {
+            id: "v-1",
+            sku: "SKU",
+            isActive: true,
+            sellingGrossPrice: new Prisma.Decimal("1290"),
+            sellingPriceCurrency: "HUF",
+            sellingSaleGrossPrice: new Prisma.Decimal("990"),
+            sellingSaleStartsAt: new Date("2027-01-01T00:00:00.000Z"),
+            sellingSaleEndsAt: new Date("2027-02-01T00:00:00.000Z"),
+            stockItems: [],
+            barcodes: [],
+          },
+        ],
+      } as unknown as Partial<ProductWithRelations>);
+    const during = new Date("2027-01-10T00:00:00.000Z");
+    const after = new Date("2027-02-01T00:00:00.000Z");
+    const shown = (item: {
+      grossPrice: string | null;
+      saleGrossPrice: string | null;
+      priceSource: string;
+    }) => [item.grossPrice, item.saleGrossPrice, item.priceSource];
+
+    for (const read of [
+      (p: ProductWithRelations, now: Date) => toProductListItem(p, now),
+      (p: ProductWithRelations, now: Date) => toProductDetail(p, null, now),
+    ]) {
+      assert.deepEqual(shown(read(product("ACROPORA"), during)), [
+        "1290",
+        "990",
+        "own",
+      ]);
+      assert.deepEqual(shown(read(product("ACROPORA"), after)), [
+        "1290",
+        null,
+        "own",
+      ]);
+      assert.deepEqual(shown(read(product("UNAS"), during)), [
+        "4990",
+        null,
+        "unas",
+      ]);
+    }
   });
 
   it("treats an unset authority as the shop's, like every other read", () => {

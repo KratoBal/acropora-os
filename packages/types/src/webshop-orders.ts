@@ -88,6 +88,18 @@ export const WEBSHOP_ORDER_STALE_DEFAULTS = staleHoursOf(
   WEBSHOP_STALE_THRESHOLD_DEFAULTS,
 );
 
+/**
+ * NINCS VISSZAIGAZOLVA (kártya b0720d6d): az ÁSZF szerint a szerződés a visszaigazoló (második) levéllel jön létre, addig a rendelés nincs
+ * elfogadva. A rendelés ezért 24 óra után jelet kap. A 24 óra a mi mércénk, az ÁSZF ehhez a levélhez nem ír határidőt (a 48 órája a leadáskor
+ * menő automata levélre szól, barracuda 85619). Nem az elavulás küszöbe: az állítható és kikapcsolható.
+ *
+ * - `status`: a rendelés még feldolgozásra vár, a „Visszaigazolva” lépés küldi a levelet;
+ * - `letter`: a rendelés már továbbment, de a levél nem ment ki (elbukott, nem kérték, ki van kapcsolva, elvetették, vagy a lépés kimaradt);
+ * - `queue`: a levél elakadt a webshop sorában, onnan tehető újra sorba (az újraküldés egy második levelet küldene).
+ */
+export type WebshopConfirmationMissing = "status" | "letter" | "queue";
+export const WEBSHOP_CONFIRMATION_MISSING_AFTER_HOURS = 24;
+
 /** A listafej számlálói: mindegyik egy szűrő is. */
 export const WEBSHOP_ORDER_STAGES = [
   "processing",
@@ -118,6 +130,20 @@ export const WEBSHOP_PROFORMA_DUE_DAYS = 8;
 export const WEBSHOP_INVOICE_DUE_DAYS = 8;
 
 /**
+ * NO NEGATIVE DOCUMENT FOR A WEBSHOP ORDER (card d305e78a): when more credit (gift card, points) is taken off an order than it
+ * costs (an item removed after the card was charged; the test shop's #333: 11 500 Ft, 12 000 Ft off the card), the total goes
+ * below zero. The sentence that stops the document and that the order page shows; `null`: nothing stands in the way. Whole
+ * forints, as everywhere: 0 and Medusa's -6.1e-21 are a fully covered order, which is invoiced.
+ */
+export function webshopNegativeTotalRefusal(
+  total: number,
+  currency: string,
+): string | null {
+  if (!Number.isFinite(total) || !(Math.round(total) < 0)) return null;
+  return `A rendelés végösszege negatív (${Math.round(total)} ${currency === "HUF" ? "Ft" : currency}): a levont jóváírás több, mint a rendelés. Negatív összegű bizonylat nem állítható ki, előbb a különbözetet kell rendezni.`;
+}
+
+/**
  * „Nincs díjbekérő” jelzés: ennyi nap után áll be egy előre utalásos rendelésnél,
  * amelyhez díjbekérőt nem állítottak ki (acrobot, 2026-10-27 17:01, barracuda
  * kérdésére). NEM a 8 nap: ha senki nem állított ki díjbekérőt, a 8 napos
@@ -134,6 +160,8 @@ export interface WebshopOrderProforma {
   dueDate: string | null;
   /** A kiküldés állapota a bizonylaton (`BillingEmailStatus`); még nem ment ki: `null`. */
   emailStatus: string | null;
+  /** The last send got no answer: `emailStatus` is FAILED, but the letter may have arrived. */
+  emailUnanswered?: true;
   expired: boolean;
   /** A díjbekérő bruttó összege, tizedesponttal; kiállítás előtt `null`. */
   grossAmount: string | null;
@@ -281,6 +309,14 @@ export interface WebshopOrderListItem {
   /** Az előre utalás pénze megjött (bb3a6bd5): a listán „Kifizetve”. */
   transferReceived: boolean;
   /**
+   * LEMONDOTT VAGY SIKERTELENÜL LEZÁRT RENDELÉS, AMINEK AZ ÁTUTALÁSA BEÉRKEZETT (cards 3aa69811, 33b57a00): `due`, amíg valaki
+   * nem rögzíti, hogy visszautalta („Visszautalandó”), utána `sent` („Visszautaltuk”). Minden más rendelésen, és egy régi
+   * webshopnál hiányzik.
+   */
+  transferRefund?: "due" | "sent";
+  /** With `transferRefund`: what is owed back, or what was sent (a canceled order's `total` reads 0). Missing with an older shop. */
+  transferRefundAmount?: number;
+  /**
    * AKTÍV KÉSZLETHIÁNY a rendelésen (card ac167fc2): a nyitott (OPEN) és a megállapodott (AGREED) hiányok száma; `null`, ha nincs.
    * Az OS saját rekordja (`WebshopOrderShortage`), a rendelés a webshopban marad.
    */
@@ -291,6 +327,15 @@ export interface WebshopOrderListItem {
     changedAt: string | null;
     stale: boolean;
   };
+  /** Canceled in the shop (card cc4a8ccb): `status.label` reads „Lemondva”, the order is not open and waits for nothing. */
+  cancelled?: true;
+  /** `WebshopConfirmationMissing`: a day after it was placed. Missing: nothing to say. */
+  confirmationMissing?: WebshopConfirmationMissing;
+  /**
+   * SZÁMLA HIÁNYZIK (kártya 5f3248f4): a rendelés a futárnál vagy a vevőnél van (Kiszállítás, Megrendelés lezárva), és nincs kiállított
+   * számlája. A bolti átvétel, amelyet kimondva nyugtával zártak le, nem ilyen. Hiányzik, ha nincs mit jelezni, vagy régi a webshop.
+   */
+  invoiceOwed?: true;
   /** Melyik számlálóba esik (legfeljebb egybe, plusz az elavult külön). */
   stage: Exclude<WebshopOrderStage, "stale"> | null;
   relatedOrder: { id: string; role: "pickup" | "parent" } | null;
@@ -301,17 +346,22 @@ export type WebshopOrderSortField =
   "displayId" | "createdAt" | "customer" | "total" | "status";
 
 export interface WebshopOrderListQuery {
+  /** `due`: the canceled orders whose transfer still has to be sent back; they are found in either view (card 3aa69811). */
+  transferRefund?: "due";
   view?: WebshopOrderView;
   stage?: WebshopOrderStage;
   q?: string;
   /** ÉÉÉÉ-HH-NN, a leadás napja, a kettő zárt intervallum. */
   from?: string;
   to?: string;
-  status?: WebshopOrderStatus;
+  /** `cancelled`: canceled in the shop, which is not a business status (card cc4a8ccb). */
+  status?: WebshopOrderStatus | "cancelled";
   shippingMethod?: string;
   paymentMethod?: string;
   paymentState?: WebshopOrderPaymentState;
   invoice?: "issued" | "missing";
+  /** `due`: the `invoiceOwed` ones; found in either view, the closed ones too (card 5f3248f4). */
+  invoiceOwed?: "due";
   customerType?: "registered" | "guest";
   newCustomer?: boolean;
   /** `active`: csak a nyitott (OPEN vagy AGREED) készlethiányos rendelések (card ac167fc2). */
@@ -332,6 +382,13 @@ export interface WebshopOrderListResponse {
   counters: Record<WebshopOrderStage, number>;
   /** A nyitott (OPEN vagy AGREED) készlethiányos rendelések száma a nézetben, a többi szűrőtől függetlenül (card ac167fc2). */
   shortageOrders: number;
+  /** A visszautalásra váró lemondott rendelések száma, a nézettől és a többi szűrőtől függetlenül (card 3aa69811). */
+  transferRefundDue: number;
+  /**
+   * Hány átadott rendelésnek nincs számlája (`invoiceOwed`), a nézettől és a többi szűrőtől függetlenül. `null`: nem tudjuk (a webshop
+   * még nem adja ki az átadott rendeléseket, vagy most nem olvasható), és ez nem nulla.
+   */
+  invoiceOwed: number | null;
   /** A szűrők választéka: a ténylegesen előforduló módok. */
   shippingMethods: string[];
   paymentMethods: string[];
@@ -359,6 +416,14 @@ export interface WebshopOrderLine {
   quantity: number;
   unitPrice: number;
   total: number;
+  /**
+   * AZ OS KÉSZLETE a tétel cikkszámára, a rendelés megnyitásakor számolva (nem tárolva), és CSAK a szállítás előtti rendelésen
+   * (a kiszállítás levonja a készletet, utána az összevetés hamis jelzést adna). `null`: nincs mit összevetni (nincs cikkszám, nem
+   * követett vagy csomag termék, vagy a rendelés már szállítás alatt/lezárt). A mező hiánya ugyanezt jelenti.
+   */
+  stockOnHand?: number | null;
+  /** Igaz, ha a rendelt mennyiség meghaladja az OS készletét: a készlethiányt az ügyintéző még nem látta, amíg ezt ki nem teszi a felület. */
+  exceedsStock?: boolean;
 }
 
 /** A feldolgozási sáv egy lépése (a prompt 5. pontja). */
@@ -367,6 +432,8 @@ export interface WebshopOrderStep {
   label: string;
   detail: string;
   state: "done" | "current" | "blocked" | "todo";
+  /** The end of an order that did not succeed (cancelled or closed unsuccessfully): reached, and no tick on it. */
+  unsuccessful?: true;
 }
 
 export interface WebshopOrderHistoryEntry {
@@ -381,7 +448,8 @@ export interface WebshopOrderHistoryEntry {
 }
 
 export interface WebshopOrderMailState {
-  status: "sent" | "failed" | "pending";
+  /** `collected`: a collecting test shop kept the mail, it reached nobody (task teszt-levelgyujto-commerce). */
+  status: "sent" | "failed" | "pending" | "collected";
   at: string;
   /** Hányszor küldték újra (az első küldésen felül). */
   resent: number;
@@ -409,6 +477,38 @@ export const SHIPPING_GATE_SENTENCE_PREFIX = "A Kiszállítás előtt kell:";
 export const SHIPPING_OVERRIDE_REASON_MAX = 500;
 
 /**
+ * A BOLTI ÁTVÉTEL LEZÁRÁSA SZÁMLA NÉLKÜL (acrobot 85698): az OS rákérdez, nem tilt. Az elutasítás mondatának eleje, ebből ismeri fel a
+ * felület, hogy a lezárás a számla kérdésén állt meg.
+ */
+export const PICKUP_INVOICE_SENTENCE_PREFIX =
+  "Ehhez a rendeléshez nincs kiállított számla.";
+/** `receipt`: the buyer got a till receipt, no invoice is owed. `later`: the invoice is still to come. */
+export const WEBSHOP_PICKUP_CLOSE_CHOICES = ["receipt", "later"] as const;
+export type WebshopPickupCloseChoice =
+  (typeof WEBSHOP_PICKUP_CLOSE_CHOICES)[number];
+/**
+ * A BOLTI ÁTVÉTEL PÉNZE MÉG NINCS NÁLUNK, és a lezárás sem hozza meg (barracuda 85961). `shared_card`: egy vegyes kosár kártyája, amelyet a
+ * MÁSIK rendelés Kiszállítása terhel meg. `card`: nincs élő zárolás, és a link sincs kifizetve (feloldott zárolás, kettéválasztott rendelés új fele). `balance`: csak az előleg jött meg.
+ */
+export type WebshopPickupUnpaid =
+  "transfer" | "balance" | "shared_card" | "card" | "unknown";
+/** Az elutasítás és az ablak közös mondatának eleje. */
+export const PICKUP_UNPAID_SENTENCE_PREFIX =
+  "Ennek a rendelésnek a pénze még nincs nálunk.";
+const PICKUP_UNPAID_WHY: Record<WebshopPickupUnpaid, string> = {
+  transfer: "Az átutalás nem érkezett meg.",
+  balance: "Csak az előleg érkezett meg, a hátralék nem.",
+  shared_card:
+    "A kártyát a kosár másik rendelésének Kiszállítása terheli meg, és az még nem történt meg.",
+  card: "A kártyán nincs zárolt összeg, és a fizetési linket nem fizették ki.",
+  unknown: "Az OS nem lát beérkezett fizetést.",
+};
+export const pickupUnpaidSentence = (why: WebshopPickupUnpaid): string =>
+  `${PICKUP_UNPAID_SENTENCE_PREFIX} ${PICKUP_UNPAID_WHY[why]}`;
+/** A pénztárgép-nyugta száma a `receipt` mellett (nem kötelező), például 2876/00003. */
+export const PICKUP_RECEIPT_NUMBER_MAX = 40;
+
+/**
  * A SZEMÉLYES KISZÁLLÍTÁS (Luca, 2026-11-20 08:17 UTC, a Kiszállítás kivétele a kapu alól; acrobot 57771): ritkán, de a kolléga viszi ki a csomagot, ilyenkor
  * csomag nincs, SZÁMLA viszont kell. Nem felülbírálás: külön, kimondott választás a Kiszállítás gombnál, saját naplósorral (ki, mikor, ok). Az ok állandó, a
  * kezelő nem ír indokot: a választás maga az ok.
@@ -416,9 +516,33 @@ export const SHIPPING_OVERRIDE_REASON_MAX = 500;
 export const PERSONAL_DELIVERY_REASON =
   "Személyes kiszállítás: a kolléga viszi ki, csomag nélkül.";
 
+/**
+ * ELŐBB A VISSZAIGAZOLÁS (kártya b0720d6d, acrobot 85593): az ÁSZF szerint a szerződés a visszaigazoló levéllel jön létre, és az a
+ * „Visszaigazolva” állapottal megy ki. Ha egy új rendelést egyenesen előreléptetnek, az OS előbb ezt a lépést végzi el, a levéllel együtt.
+ * A sikertelen lezárás nem visszaigazolás.
+ */
+export function webshopConfirmsFirst(
+  from: WebshopOrderStatus | null,
+  to: WebshopOrderStatus,
+): boolean {
+  return (
+    from === "pending_processing" &&
+    to !== "pending_processing" &&
+    to !== "confirmed" &&
+    to !== "closed_unsuccessfully"
+  );
+}
+
 export interface WebshopOrderStatusChangeResult {
   order: WebshopOrderDetail;
   mail: WebshopStatusMailOutcome;
+  /** A kért lépés előtt a rendelés visszaigazolva is lett (`webshopConfirmsFirst`): ennek a levelének a sorsa. */
+  confirmation?: WebshopStatusMailOutcome;
+  /**
+   * A rendelés visszaigazolva lett, de a KÉRT lépés elmaradt: a mondat megmondja, miért. Nem hiba-válasz, mert az első lépés megtörtént,
+   * és az `order` már azt mutatja.
+   */
+  stopped?: string;
   /** Igaz, ha a Kiszállítás a kapu felülbírálásával ment át (a napló az indokot tartalmazza). */
   shippingGateOverridden?: boolean;
   /** Igaz, ha a Kiszállítás személyes kiszállításként ment át (csomag nélkül; a napló tartalmazza, ki és mikor). */
@@ -432,6 +556,8 @@ export interface WebshopOrderCredit {
   label: string;
   /** a jóváírt összeg (pozitív, a végösszeget csökkenti) */
   amount: number;
+  /** Written back to the gift card since (card d305e78a); `amount` is already without it. Absent: nothing went back. */
+  returned?: number;
   /** a beváltott pontok száma (csak hűségpontnál, ha a sor megmondja) */
   points: number | null;
 }
@@ -442,8 +568,46 @@ export interface WebshopOrderDetail {
   createdAt: string;
   currency: string;
   status: WebshopOrderListItem["status"];
+  /**
+   * A webshopban lemondták (Medusa admin), és az üzleti státusz ezt nem mondja: a fejléc „Lemondva”, léptetni nem lehet. A
+   * tárolt státuszkód nem íródik át. A „Sikertelenül lezárt” maga mondja le a rendelést, az nem kap jelzést.
+   */
+  cancelled?: true;
+  /** Ugyanaz a jel, mint a listán. */
+  confirmationMissing?: WebshopConfirmationMissing;
   /** A webshop átmenet-táblájából: ide léptetheti a kezelő most. */
   nextStatuses: { status: WebshopOrderStatus; label: string }[];
+  /**
+   * Egy vegyes kosár szállított rendelése, amelynek a bolti (élő állatos) rendelése még nem jött létre: a „Sikertelenül
+   * lezárt” lépés előtt ezt ki kell mondani. `cardHeld`: a kártyán mind a két rész összege zárolva van; `closeCancels`: a
+   * lezárás lemondja a rendelést a webshopban, tehát a zárolás is feloldódik (kiszállítás alatt álló rendelésnél nem).
+   * Hiányzik, ha nincs ilyen, vagy a webshop még nem küldi.
+   */
+  pickupMissing?: { cardHeld: boolean; closeCancels: boolean };
+  /**
+   * Bolti átvétel, amelyhez még nincs számla: a „Lezárva” lépés rákérdez. `stockByInvoice`: a készletet és a bolt foglalását a számla
+   * rendezi (`WEBSHOP_STOCK_SETTLE`), tehát számla nélkül egyik sem változik.
+   */
+  pickupInvoiceMissing?: {
+    stockByInvoice: boolean;
+    /** Csak a boltban fizetett rendelésnél adhat a pénztárgép nyugtát, és készülő számla mellett nem. */
+    receipt: boolean;
+    /** A számla kiállítása folyamatban van, vagy az eredménye bizonytalan. */
+    issuing?: true;
+  };
+  /** Bolti átvétel, amelynek a pénze nincs nálunk: a „Lezárva” lépés előtt ezt ki kell mondani, lezárva is látszik. */
+  pickupUnpaid?: WebshopPickupUnpaid;
+  /**
+   * Hogyan zárták le a bolti átvételt számla vagy pénz nélkül: ki, mikor, mit választott. Hiányzik, ha azóta van számla és megjött a pénz,
+   * vagy a lezárás nem az OS-ben történt.
+   */
+  pickupClosed?: {
+    at: string;
+    by: string | null;
+    invoice: WebshopPickupCloseChoice | null;
+    receiptNumber: string | null;
+    unpaid: WebshopPickupUnpaid | null;
+  };
   customer: {
     name: string | null;
     email: string;
@@ -473,7 +637,8 @@ export interface WebshopOrderDetail {
   shipping: {
     method: string | null;
     storePickup: boolean;
-    carrier: "FOXPOST" | "GLS" | null;
+    /** `MPL`: the Magyar Posta's own MPL (card 0588e52b). */
+    carrier: "FOXPOST" | "GLS" | "MPL" | null;
     pickupPoint: {
       id: string | null;
       name: string;
@@ -482,13 +647,19 @@ export interface WebshopOrderDetail {
       kind: WebshopPointKind | null;
       /**
        * A Foxpost-pont típusa a vevő szavaival (`foxpostPointType`): „FOXPOST
-       * automata”, „Packeta Z-BOX”, „Packeta Z-Pont / átvevőhely”. GLS-nél és
-       * típus nélkül `null`.
+       * automata”, „Packeta Z-BOX”, „Packeta Z-Pont / átvevőhely”. MPL-nél a
+       * pont fajtája (`mplPointType`): „Posta”, „MPL Postapont”, „MPL
+       * csomagautomata”. GLS-nél és típus nélkül `null`.
        */
       type: string | null;
     } | null;
   };
   lines: WebshopOrderLine[];
+  /**
+   * WHICH GOODS THE INVOICE DOES NOT TAKE FROM STOCK (`WEBSHOP_STOCK_SETTLE`, card 24a40d20): before issue what it will
+   * not take, after issue what it did not; absent or empty: nothing to say.
+   */
+  stockWarnings?: string[];
   totals: {
     subtotal: number;
     discount: number;
@@ -513,6 +684,8 @@ export interface WebshopOrderDetail {
     refunded: number;
     /** A Stripe PaymentIntent azonosítója (`pi_…`); más szolgáltatónál `null`. */
     stripePaymentIntentId: string | null;
+    /** Jóváírásokkal (ajándékkártya, pont) teljesen kifizetett rendelésen a fedezett összeg; egyébként hiányzik. */
+    paidByCredits?: number;
   } | null;
   invoiceNumber: string | null;
   /**
@@ -523,6 +696,14 @@ export interface WebshopOrderDetail {
   invoice: {
     id: string;
     status: "DRAFT" | "ISSUING" | "ISSUED" | "ISSUE_FAILED";
+    number: string | null;
+  } | null;
+  /**
+   * THE ORDER'S STORNO'D INVOICE (card 24a40d20), the latest one, or `null`. It does not count as the order's invoice
+   * (`invoice` and `finalInvoice` leave it out), so a new one can be made; the lines stay locked.
+   */
+  cancelledInvoice?: {
+    id: string;
     number: string | null;
   } | null;
   /**
@@ -606,6 +787,19 @@ export interface WebshopOrderDetail {
   /** A kártyás fizetés útja (zárolás, feloldás, fizetési link); más fizetésnél `null`. */
   cardPayment: WebshopOrderCardPayment | null;
   /**
+   * THE BANK TRANSFER OF A CALLED-OFF ORDER (canceled, or closed as unsuccessful; cards 30372fb9, 33b57a00), as the shop counts it: `amount` came in by transfer and goes back
+   * by hand, `sent` is a person's record that it was sent. `available: false`: the shop cannot take that record yet. `null`
+   * or absent: nothing of the kind.
+   */
+  transferRefund?:
+    | { available: false }
+    | {
+        available: true;
+        amount: number;
+        sent: { refundedOn: string; by: string; at: string } | null;
+      }
+    | null;
+  /**
    * KÉZI VISSZATÉRÍTÉS KELL (commerce #895, kártya 527ba41e): a sikertelen lezárás a pontot és az ajándékkártyát visszaadta, de a
    * kártyán RÖGZÍTETT összeget nem térítette vissza (a feladott csomag fulfillmentjét a webshop nem mondja le, így a rendelés sem
    * mondható le). `amount` a rögzített, vissza nem térített összeg a rendelés pénznemében, `creditLines` a visszaadott jóváírás-sorok
@@ -615,6 +809,15 @@ export interface WebshopOrderDetail {
     amount: number;
     creditLines: number;
     at: string | null;
+    /**
+     * LE VAN MONDVA A WEBSHOPBAN (kártya de520d71): lemondott rendelésre a webshop nem térít vissza, tehát a teendő más. A Medusa
+     * rendelés státuszából; „Sikertelenül lezárt” mellett is állhat (a `cancelled` jelző ott sosem). Hiányzik: nem tudjuk.
+     */
+    shopCancelled?: boolean;
+    /** A visszatérítés elindult, de a bank visszaküldte a pénzt (a jel `failed_refunds` listája nem üres; commerce 909d3764). */
+    refundReturned?: true;
+    /** Ugyanezt a bukást már jeleztük, amikor a rendelés még élt (a jel `noted_before` mezője): lehet, hogy azóta rendezték. */
+    notedBefore?: true;
     /**
      * RENDEZVE (kártya abf3f8f4): a visszatérítést valaki a Stripe irányítópultján elvégezte, és a „Visszatérítve” gombbal rögzítette
      * (a webshop nem látja a Stripe-ban indított visszatérítést). A jelzés helyén ilyenkor ki és mikor áll; a lezárás nyoma megmarad.
@@ -678,7 +881,7 @@ export type WebshopParcelSize = (typeof WEBSHOP_PARCEL_SIZES)[number];
  * ilyenkor új csomag csak kifejezett feloldás után indítható.
  */
 export interface WebshopOrderParcel {
-  carrier: "FOXPOST" | "GLS";
+  carrier: "FOXPOST" | "GLS" | "MPL";
   /** A fuvarozói referencia: a rendelésszám. */
   reference: string;
   parcelNumber: string | null;
@@ -689,6 +892,8 @@ export interface WebshopOrderParcel {
   createdAt: string;
   /** A szállító nyilvános követő oldala, ha a címe be van állítva (különben `null`). */
   trackingUrl: string | null;
+  /** Csak MPL-nél: a napi zárás, ami a csomagot lezárta; utána a Posta már nem törli. */
+  dayClosedAt?: string;
 }
 
 /** A csomag állapotai a szállítónál, a legutóbbi elöl. */
@@ -711,14 +916,85 @@ export type WebshopShippingNoticeOutcome =
         "mail_off" | "no_email" | "already_sent" | "stub" | "failed" | string;
     };
 
+/** A cancelled parcel (card 0588e52b). `trackingLeft`: the shop could not be told, so the customer still sees the cancelled number. */
+export interface WebshopOrderParcelCancelResult {
+  order: WebshopOrderDetail;
+  trackingLeft?: true;
+}
+
 export interface WebshopOrderParcelResult {
   order: WebshopOrderDetail;
   notice: WebshopShippingNoticeOutcome;
 }
 
+/**
+ * AZ MPL NAPI ZÁRÁSA (card 0588e52b, slice d2; Balázs 2026-12-12: „mi megnyomjuk”, a csomagokat postára viszik): a Posta lezárja a nap
+ * MPL-csomagjait, és a feladójegyzéket adja, amit a csomagokkal együtt a postára kell vinni.
+ */
+export interface WebshopMplDayCloseResult {
+  /** A feladójegyzék(ek) PDF-je, base64-ben. */
+  manifests: string[];
+  /** A lezárt csomagok a Posta tájékoztató árával (a végleges ár a feladáskor dől el). */
+  parcels: { trackingNumber: string; price: number | null }[];
+  /** Csak részleges zárásnál: ennyi hibát nevezett meg a Posta a lezártak mellett. */
+  refused?: number;
+  closedAt: string;
+  /** A zárás megtörtént, de az OS nem (vagy nem mindent) tudott elmenteni belőle: a lap kiírja, és a jegyzék csak itt van meg. */
+  saveError?: string;
+}
+
+/** Egy korábbi MPL-zárás, ahogy az OS elmentette (card 0588e52b). */
+export interface WebshopMplDayCloseEntry {
+  id: string;
+  closedAt: string;
+  /** Aki lezárta; `null`, ha a fiókja már nincs meg. */
+  closedBy: string | null;
+  parcels: { trackingNumber: string; price: number | null }[];
+  refused: number;
+  /** A letölthető feladójegyzékek, sorrendben. */
+  manifests: { id: string; position: number }[];
+  /** Ennyi feladójegyzéket adott a Posta, de az OS-be nem került be. */
+  manifestsMissing: number;
+}
+
+export interface WebshopMplDayCloseListResponse {
+  items: WebshopMplDayCloseEntry[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 export interface WebshopOrderParcelCreate {
-  /** Csak Foxpostnál; ha nincs, a szállító alapértéke. */
+  /**
+   * Foxpostnál: ha nincs, a szállító alapértéke. MPL-nél kötelező, és
+   * legfeljebb L (`WEBSHOP_MPL_PARCEL_SIZES`: az MPL mérete S, M vagy L).
+   * GLS-nél nem megy.
+   */
   size?: WebshopParcelSize;
+  /** A csomag súlya kg-ban: csak MPL-nél, és ott kötelező. */
+  weightKg?: number;
+}
+
+/** Az MPL méretei (a Posta `Item.size`: S, M, L): az XL-nek nincs MPL-mérete (card 0588e52b). */
+export const WEBSHOP_MPL_PARCEL_SIZES = ["xs", "s", "m", "l"] as const;
+/** Az MPL-csomag súlyának határai kg-ban (a kliens is ezt kéri). */
+export const WEBSHOP_MPL_WEIGHT_MIN_KG = 0.1;
+export const WEBSHOP_MPL_WEIGHT_MAX_KG = 40;
+
+/**
+ * AZ MPL-PONT FAJTÁJA A VEVŐ SZAVAIVAL, ahogy a webshop tárolta (commerce #978): a Posta típusa (PM posta, PP Postapont, CS automata),
+ * vagy ha az nincs, a pont fajtája (postapont, locker). Ismeretlennél `null`.
+ */
+export function mplPointType(
+  servicePointType: unknown,
+  kind: unknown,
+): string | null {
+  if (servicePointType === "PM") return "Posta";
+  if (servicePointType === "PP") return "MPL Postapont";
+  if (servicePointType === "CS" || kind === "locker")
+    return "MPL csomagautomata";
+  if (kind === "postapont") return "MPL Postapont";
+  return null;
 }
 
 /** Egy tételművelet (Rendelések, 6. PR). */
@@ -983,7 +1259,14 @@ export interface WebshopOrderNotesInput {
  * tudja (`WEBSHOP_PROFORMA_DUE_DAYS`, `webshopProformaExpired`), a webshop a
  * díjbekérő kiküldésének napját nem ismeri.
  */
-export type WebshopOrderAttentionKind = "pickup_missing";
+/** `pickup_missing` comes from the webshop; the stock ones from the OS itself (card 24a40d20). */
+export type WebshopOrderAttentionKind =
+  | "pickup_missing"
+  | "closed_pickup_live"
+  | "card_refund_sent_back"
+  | "invoice_stock_missing"
+  | "storno_stock_missing"
+  | "invoice_stock_unplaced";
 
 export interface WebshopOrderAttentionItem {
   kind: WebshopOrderAttentionKind;
@@ -1001,6 +1284,20 @@ export interface WebshopOrderAttentionItem {
    * döntés. `by` a webshop admin-azonosítója. `null`: a próbálkozás fut.
    */
   retryStopped: { at: string; reason: string; by: string | null } | null;
+  /**
+   * A szállított rendelést lemondták vagy sikertelenül lezárták: bolti rendelés már nem készül, a tétel csak azért áll itt,
+   * mert pénz maradt rajta.
+   */
+  calledOff?: true;
+  /** `closed_pickup_live`: a sikertelenül lezárt szállított rendelés élő bolti átvételes párja. */
+  pickupOrder?: { orderId: string; displayId: number | null };
+  /** `closed_pickup_live`: a bolti rendelést közös kártyával fizették, és róla nem vontak le semmit. */
+  cardUnpaid?: true;
+  /**
+   * `card_refund_sent_back`: ÉLŐ rendelés kártyás visszatérítése, amit a bank visszaküldött (kártya 909d3764). `shared`: vegyes kosár közös
+   * fizetése, a Stripe-ban indított visszatérítésből a webshop nem tudja, melyik rendelésé a pénz.
+   */
+  cardRefund?: { amount: number; stripeRefundId: string; shared: boolean };
 }
 
 export interface WebshopOrderAttentionResponse {
@@ -1029,4 +1326,10 @@ export interface WebshopOrderTransferSwitchResult {
   from: string | null;
   /** Lekerült-e az utánvét-díj sora. */
   removedCodFee: boolean;
+}
+
+/** "Visszautaltuk": the day the money was sent, and the amount the page showed. */
+export interface WebshopTransferRefundInput {
+  refundedOn: string;
+  amount: number;
 }

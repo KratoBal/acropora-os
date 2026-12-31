@@ -26,9 +26,15 @@ const STATUS_VARIANT: Record<Status, "grey" | "amber" | "success" | "danger"> =
 export function BillingDocumentStatus({
   status,
   emailStatus,
+  emailSentAt = null,
+  emailUnanswered = false,
 }: {
   status: Status;
   emailStatus: BillingEmailStatus | null;
+  /** A legutóbbi sikeres kiküldés ideje (kártya ac1ac9b8): az "Elküldve" mellé, hogy látsszon, mikor. */
+  emailSentAt?: string | null;
+  /** The FAILED comes from a send with no answer: the letter may have arrived. */
+  emailUnanswered?: boolean;
 }) {
   const showEmail =
     emailStatus === "SENDING" ||
@@ -47,7 +53,18 @@ export function BillingDocumentStatus({
               : "text-pilot-blue-700"
           }`}
         >
-          {BILLING_EMAIL_STATUS_LABELS[emailStatus]}
+          {emailUnanswered
+            ? "Nem tudni, kiment-e"
+            : BILLING_EMAIL_STATUS_LABELS[emailStatus]}
+          {emailStatus === "SENT" && emailSentAt
+            ? ` ${new Date(emailSentAt).toLocaleString("hu-HU", {
+                timeZone: "Europe/Budapest",
+                month: "2-digit",
+                day: "2-digit",
+                hour: "2-digit",
+                minute: "2-digit",
+              })}`
+            : null}
         </span>
       ) : null}
     </span>

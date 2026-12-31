@@ -67,6 +67,11 @@ export interface BillingDocumentForIssue {
    * `fizetve=true` kerül és a fizetési határidő a kiállítás napja. Hiányzó vagy hamis: semmi nem változik.
    */
   proformaPaid?: boolean;
+  /**
+   * WEBSHOP ORDER WITH NOTHING LEFT TO PAY (card 50df4bfe): an invoice of an order a gift card, points or a coupon paid in full comes
+   * to 0. It is settled: `fizetve=true`, due on its issue day.
+   */
+  nothingToPay?: boolean;
   /** Végszámlán a levont előlegszámla Számlázz.hu-s száma (kötelező). */
   advanceNumber: string | null;
   buyer: {
@@ -171,9 +176,10 @@ function orderedLines(
 export function settlesPaidProforma(
   document: Pick<
     BillingDocumentForIssue,
-    "documentType" | "proformaNumber" | "proformaPaid"
+    "documentType" | "proformaNumber" | "proformaPaid" | "nothingToPay"
   >,
 ): boolean {
+  if (document.nothingToPay === true) return true;
   if (document.proformaPaid !== true) return false;
   // a webshop final invoice is paid by the recorded balance (card d31a66a3, S4): it settles no proforma of its own
   if (document.documentType === "FINAL_INVOICE") return true;

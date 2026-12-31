@@ -29,6 +29,7 @@ function repositoryReturning(rows: unknown[], captured: { args?: any }) {
         return rows;
       },
     },
+    posReturn: { findMany: async () => [] },
   };
   return new PosSaleRepository(db as unknown as PosSaleDatabase);
 }

@@ -102,6 +102,12 @@ export const HOME_MODULES: Readonly<Record<TileCode, HomeModule>> = {
     icon: "wallet-outline",
     route: "/szamlak",
   },
+  VM: {
+    title: "Vevői megkeresések",
+    description: "Amit a vevő kért: utánajárás, ár, rendelés, szólás",
+    icon: "search-outline",
+    route: "/vevoi-megkeresesek",
+  },
   BE: {
     title: "Beszerzés",
     description: "Szállítói számlák és bevételezés",
@@ -134,6 +140,7 @@ export const MODULE_ORDER: readonly TileCode[] = [
   "RE",
   "PA",
   "SZ",
+  "VM",
   "BE",
   "TE",
   "NAV",

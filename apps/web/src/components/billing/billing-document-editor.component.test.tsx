@@ -13,6 +13,7 @@ import {
 } from "@acropora/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/lib/api/client";
 import { BillingDocumentEditor } from "./billing-document-editor";
 import { BILLING_LIST_PATH } from "./billing-document-table";
 import {
@@ -42,6 +43,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 const api = vi.hoisted(() => ({
+  posSale: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
   detail: vi.fn(),
@@ -55,6 +57,7 @@ const api = vi.hoisted(() => ({
   storno: vi.fn(),
   stornoPdf: vi.fn(),
   deleteDraft: vi.fn(),
+  refreshFinalLines: vi.fn(),
 }));
 vi.mock("@/lib/api/billing-documents", () => ({ billingDocumentsApi: api }));
 
@@ -334,6 +337,32 @@ describe("BillingDocumentEditor", () => {
   });
 
   /*
+    A TÍPUSVÁLTÁS ÜRES VEVŐVEL (éles hiba, Balázs 2026-12-16 08:37 UTC): az új számlán, partner és tétel nélkül, Átutalás,
+    HUF, E-számla mellett a Díjbekérőre váltás az egész lapot összeomlasztotta. A típus a kiküldési levél változóit
+    cseréli, a levél szerkesztője ettől újra létrejön, és a régi, megsemmisített példányt olvasta (`packages/ui`
+    rich-text-editor). MI PIROSÍT: ha bármelyik új bizonylaton választható váltás (oda és vissza) dob, vagy a lap nem a választott típus címét mutatja.
+  */
+  it.each([
+    ["Díjbekérő", "Új díjbekérő"],
+    ["Előlegszámla", "Új előlegszámla"],
+    ["Szállítólevél", "Új szállítólevél"],
+  ])(
+    "switching an empty new invoice to %s and back keeps the page (no customer, no line)",
+    (tipus, cim) => {
+      render(<BillingDocumentEditor />);
+      expect(radio("E-számla")).toBeChecked();
+      fireEvent.click(radio(tipus));
+      expect(
+        screen.getByRole("heading", { level: 1, name: cim }),
+      ).toBeInTheDocument();
+      fireEvent.click(radio("Számla"));
+      expect(
+        screen.getByRole("heading", { level: 1, name: "Új számla" }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  /*
     A TÍPUS VÁLTÁSA (brief 23-26., 35. pont). MI PIROSÍT: ha a cím, az
     összesítő vagy a gomb nem követi a típust; ha a szállítólevélen maradna
     formátum- vagy fizetési mező; ha a visszaváltás elvesztené a kitöltött
@@ -516,6 +545,116 @@ describe("BillingDocumentEditor", () => {
     ]);
     // az első mentés után a kosár nem nyílik újra (barracuda, #1642)
     expect(readPosInvoiceHandoff(() => window.sessionStorage, key!)).toBeNull();
+  });
+
+  /*
+    THE INVOICE OF A RECORDED TILL SALE (card 159ffef1). WHAT TURNS IT RED: the draft goes out as MANUAL or without the sale's id (its
+    issue would take the goods off the stock a second time), also when the sale did not load; the lines are not at the paid price; the
+    sale's customer, day, payment or number is missing; another document type can be chosen; the page does not say the stock is done.
+  */
+  const posSale = {
+    saleId: "sale-1",
+    orderNumber: "POS-20261223-1",
+    customerId: "cust-1",
+    soldOn: "2026-12-20",
+    paymentMethod: "CARD",
+    lines: [
+      {
+        productId: "product-1",
+        variantId: "variant-1",
+        sku: "RS-RM500",
+        description: "Red Sea ReefMat 500",
+        quantity: "2",
+        unit: "db",
+        vatRatePercent: "27",
+        lineGross: "35856",
+      },
+      {
+        productId: null,
+        variantId: null,
+        sku: "KÉZI",
+        description: "Tömlő",
+        quantity: "1.5",
+        unit: "m",
+        vatRatePercent: "27",
+        lineGross: "738",
+      },
+    ],
+    invoice: null,
+    draft: null,
+    refusal: null,
+  };
+
+  it("WEB-INVOICE-FROM-SALE: a till sale fills the invoice at the paid price and stays its source", async () => {
+    products.detail.mockResolvedValue({
+      variants: [
+        { id: "variant-1", sku: "RS-RM500", name: null, isActive: true },
+      ],
+    });
+    // a sale long past: eight days after it is never the day this test runs on
+    api.posSale.mockResolvedValue({ ...posSale, soldOn: "2020-01-10" });
+    const now = new Date();
+    const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000)
+      .toISOString()
+      .slice(0, 10);
+    render(<BillingDocumentEditor posSaleId="sale-1" />);
+    await screen.findByText(/Adószám: 12345678-2-42/);
+    expect(api.posSale.mock.calls[0]?.[1]).toBe("sale-1");
+    expect(within(summary()).getByText("Bruttó").nextSibling).toHaveTextContent(
+      /36\s594\sFt/,
+    );
+    expect(
+      screen.getByText(/A készletet az eladás már levonta/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "Díjbekérő" })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Vázlat mentése|Mentés…/ }),
+    );
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    const [, created] = api.create.mock.calls[0]!;
+    expect(created).toMatchObject({
+      documentType: "INVOICE",
+      sourceType: "POS_TRANSACTION",
+      sourceId: "sale-1",
+      reference: "POS-20261223-1",
+      customerId: "cust-1",
+      fulfillmentDate: "2020-01-10",
+      paymentMethod: "Bankkártya",
+      lines: [
+        { productId: "product-1", variantId: "variant-1", quantity: "2" },
+        { productId: null, description: "Tömlő", quantity: "1.5" },
+      ],
+    });
+    // paid at the counter: due today, not eight days after the sale
+    expect(created.dueDate).toBe(today);
+  });
+
+  it("WEB-INVOICE-FROM-SALE: a refused or unreadable sale says why, leaves no lines and stays a till sale's draft", async () => {
+    api.posSale.mockResolvedValueOnce({
+      ...posSale,
+      refusal: "A(z) POS-20261223-1 eladásról már van számla (E-7).",
+    });
+    const refused = render(<BillingDocumentEditor posSaleId="sale-1" />);
+    expect(
+      await screen.findByText(/már van számla \(E-7\)/),
+    ).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Red Sea ReefMat 500")).toBeNull();
+    refused.unmount();
+
+    api.posSale.mockRejectedValueOnce(new Error("Nincs kapcsolat."));
+    render(<BillingDocumentEditor posSaleId="sale-1" />);
+    expect(await screen.findByText("Nincs kapcsolat.")).toBeInTheDocument();
+    await pickPartner();
+    addLine("Só", "1", "1000");
+    fireEvent.click(
+      screen.getByRole("button", { name: /Vázlat mentése|Mentés…/ }),
+    );
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    expect(api.create.mock.calls[0]![1]).toMatchObject({
+      sourceType: "POS_TRANSACTION",
+      sourceId: "sale-1",
+      reference: null,
+    });
   });
 
   /*
@@ -778,6 +917,52 @@ describe("BillingDocumentEditor", () => {
         "title",
         "Előnézet előtt töltsd ki a hiányzó adatokat.",
       );
+    });
+
+    /*
+      ELŐNÉZET, UTÁNA AZONNAL KIÁLLÍTÁS (éles kapu, barracuda 3.8, 2026-12-16; a teszt OS-en reprodukálva): az előnézet mentése még
+      úton volt, amikor a kiállítás a saját mentését elindította, ugyanazzal a régi időbélyeggel, és a szerver a másodikat 409-cel
+      elutasította. MI PIROSÍT: a két mentés egyszerre fut, vagy a második nem az elsőtől kapott időbélyeget viszi; a megerősítő
+      ablak "időközben más is mentette" hibával áll meg.
+    */
+    it("a preview and an immediate issue save one after the other, the second with the first's timestamp", async () => {
+      // a szerver: minden mentés új időbélyeget ad, egy régire 409-cel felel; az előnézet mentése késik
+      let serverAt = "";
+      let tick = 0;
+      let releaseFirst: () => void = () => undefined;
+      api.create.mockImplementation(async (_token, body) => {
+        serverAt = `2026-12-16T11:00:0${tick++}.000Z`;
+        return { ...detailFrom(body, body.id), updatedAt: serverAt };
+      });
+      api.update.mockImplementation(async (_token, id, body) => {
+        if (tick === 1)
+          await new Promise<void>((resolve) => (releaseFirst = resolve));
+        if (body.expectedUpdatedAt !== serverAt)
+          throw new Error(
+            "A bizonylatot időközben más is mentette. Töltsd újra, és nézd meg, mi változott.",
+          );
+        serverAt = `2026-12-16T11:00:0${tick++}.000Z`;
+        return { ...detailFrom(body, id), updatedAt: serverAt };
+      });
+      api.preview.mockResolvedValue(new Blob(["%PDF"]));
+      await readyDraft();
+      fireEvent.click(screen.getByRole("button", { name: "Vázlat mentése" }));
+      await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+      await screen.findByText(/^Mentve/);
+      fireEvent.click(screen.getByRole("button", { name: "Előnézet" }));
+      await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Számla kiállítása" }),
+      );
+      releaseFirst();
+      const dialog = await readyDialog();
+      expect(api.update).toHaveBeenCalledTimes(2);
+      expect(api.update.mock.calls[1]![2].expectedUpdatedAt).toBe(
+        "2026-12-16T11:00:01.000Z",
+      );
+      expect(
+        dialog.queryByText(/időközben más is mentette/),
+      ).not.toBeInTheDocument();
     });
 
     it("saves the draft, asks the server for the preview of the saved id and opens it in the tab, without issuing", async () => {
@@ -1210,8 +1395,90 @@ describe("BillingDocumentEditor", () => {
       expect(api.email).not.toHaveBeenCalled();
     });
 
+    /*
+      AZ ELVESZETT VÁLASZ NEM SIKERTELEN KÜLDÉS (card b0090b95): the letter may have gone out. WHAT TURNS RED: a screen that says the
+      letter did not go when nobody knows, so the person sends a second one from the document page.
+    */
+    /*
+      THE SERVER'S OWN ANSWERS: the status alone does not tell (503 is both "switched off" and "no answer from the mail service"), the
+      code does. WHAT TURNS RED: a letter that surely did not go shown as unknown, or an unanswered one sent to the document page, which
+      shows it as failed with a retry button.
+    */
+    it.each([
+      ["the mail service refused it", 502],
+      ["sending is switched off", 503],
+    ])("the server says the letter did not go (%s)", async (_name, status) => {
+      api.email.mockRejectedValue(
+        new ApiError(
+          "A levél kiküldése nem sikerült.",
+          status,
+          "MAIL_NOT_SENT",
+        ),
+      );
+      await readyEInvoice();
+      await confirmIssueAndSend();
+      await screen.findByText("A bizonylat kiállítva, de a levél nem ment ki");
+      expect(
+        screen.queryByText(
+          "A bizonylat kiállítva, de nem tudni, kiment-e a levél",
+        ),
+      ).not.toBeInTheDocument();
+    });
+
+    it("the server says it does not know: its sentence, and no advice to look at the document page", async () => {
+      api.email.mockRejectedValue(
+        new ApiError(
+          "Előbb nézd meg a címzettnél, hogy megkapta-e.",
+          503,
+          "MAIL_OUTCOME_UNKNOWN",
+        ),
+      );
+      await readyEInvoice();
+      await confirmIssueAndSend();
+      const warning = await screen.findByText(
+        "A bizonylat kiállítva, de nem tudni, kiment-e a levél",
+      );
+      const box = warning.closest("[role=alert]") as HTMLElement;
+      expect(box).toHaveTextContent("Előbb nézd meg a címzettnél");
+      expect(box).not.toHaveTextContent("a bizonylat lapján");
+      expect(within(box).queryByRole("link")).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["a broken connection", 0],
+      ["a proxy in the way of the answer", 502],
+    ])(
+      "issued and the answer to the letter is lost (%s): says it is not known, and where to look",
+      async (_name, status) => {
+        api.email.mockRejectedValue(
+          new ApiError("A szerver nem érhető el.", status),
+        );
+        await readyEInvoice();
+        await confirmIssueAndSend();
+        const warning = await screen.findByText(
+          "A bizonylat kiállítva, de nem tudni, kiment-e a levél",
+        );
+        const box = warning.closest("[role=alert]")!;
+        expect(box).toHaveTextContent("A szerver nem érhető el.");
+        expect(box).toHaveTextContent(
+          "Mielőtt újra küldöd, a bizonylat lapján nézd meg, hogy elküldöttként áll-e.",
+        );
+        expect(
+          screen.queryByText("A bizonylat kiállítva, de a levél nem ment ki"),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.getByRole("link", { name: "Megnézem a bizonylat lapján" }),
+        ).toHaveAttribute(
+          "href",
+          `/penzugy/szamlazas/${api.create.mock.calls[0]![1].id}`,
+        );
+      },
+    );
+
     it("issued but the letter failed: says both, and points to the details for the retry", async () => {
-      api.email.mockRejectedValue(new Error("A levélküldés ki van kapcsolva."));
+      api.email.mockRejectedValue(
+        new ApiError("A levélküldés ki van kapcsolva.", 503, "MAIL_NOT_SENT"),
+      );
       await readyEInvoice();
       await confirmIssueAndSend();
       const warning = await screen.findByText(
@@ -1295,28 +1562,46 @@ describe("BillingDocumentEditor", () => {
       ).toBeNull();
     });
 
-    it("a new invoice navigates after issuing: the new editor still shows that the letter failed", async () => {
-      window.sessionStorage.clear();
-      api.email.mockRejectedValue(new Error("A levélküldés ki van kapcsolva."));
-      const adopt = remountOnReplace();
-      api.issue.mockImplementation(async (_token, id) => ({
-        ...detailFrom(api.create.mock.calls[0]![1], id),
-        status: "ISSUED",
-        emailStatus: "PENDING",
-        documentNumber: "AC-2026-000002",
-      }));
-      adopt(render(<BillingDocumentEditor />));
-      await pickPartner();
-      addLine("Munkadíj", "1", "280000");
-      await confirmIssueAndSend();
-      await waitFor(() => expect(navigation.replace).toHaveBeenCalledTimes(1));
-      const warning = await screen.findByText(
-        "A bizonylat kiállítva, de a levél nem ment ki",
-      );
-      expect(warning.closest("[role=alert]")).toHaveTextContent(
-        "A levélküldés ki van kapcsolva.",
-      );
-    });
+    it.each([
+      ["refused", 409, "A bizonylat kiállítva, de a levél nem ment ki"],
+      // the code, not the status, carries it over the navigation
+      [
+        "unanswered",
+        503,
+        "A bizonylat kiállítva, de nem tudni, kiment-e a levél",
+      ],
+      ["lost", 0, "A bizonylat kiállítva, de nem tudni, kiment-e a levél"],
+    ])(
+      "a new invoice navigates after issuing: the new editor still shows that the letter's answer was %s",
+      async (_name, status, title) => {
+        window.sessionStorage.clear();
+        api.email.mockRejectedValue(
+          new ApiError(
+            "A levélküldés ki van kapcsolva.",
+            status,
+            status === 503 ? "MAIL_OUTCOME_UNKNOWN" : undefined,
+          ),
+        );
+        const adopt = remountOnReplace();
+        api.issue.mockImplementation(async (_token, id) => ({
+          ...detailFrom(api.create.mock.calls[0]![1], id),
+          status: "ISSUED",
+          emailStatus: "PENDING",
+          documentNumber: "AC-2026-000002",
+        }));
+        adopt(render(<BillingDocumentEditor />));
+        await pickPartner();
+        addLine("Munkadíj", "1", "280000");
+        await confirmIssueAndSend();
+        await waitFor(() =>
+          expect(navigation.replace).toHaveBeenCalledTimes(1),
+        );
+        const warning = await screen.findByText(title);
+        expect(warning.closest("[role=alert]")).toHaveTextContent(
+          "A levélküldés ki van kapcsolva.",
+        );
+      },
+    );
 
     /*
       BARRACUDA, #1729: ahol a böngésző a webhely-adatot tiltja, maga a
@@ -1708,7 +1993,7 @@ describe("BillingDocumentEditor", () => {
   */
   describe("gross input", () => {
     const grossOf = (description: string) =>
-      screen.getByLabelText(`${description} bruttó összege`);
+      screen.getByLabelText(`${description} bruttó egységára`);
     const netOf = (description: string) =>
       screen.getByLabelText(
         `${description} nettó egységára`,
@@ -1729,26 +2014,71 @@ describe("BillingDocumentEditor", () => {
       expect(JSON.stringify(created)).not.toMatch(/gross/i);
     });
 
-    it("a gross the rule cannot reach exactly says what the invoice will show", () => {
+    /*
+      A KEREKÍTÉS ÁRA PÉNZNEMENKÉNT (a tesztfiók mérése, 2026-12-16, CR-2026-5 és -6; barracuda, #3542): forintban a Számlázz.hu a SOR
+      bruttóját kerekíti egészre. MI PIROSÍT: forintban az 1 db-os (10 000) vagy a 6 db-os (1 866 000) sorra jelez; a 100 db-os sorra,
+      ahol a számlán 1 000 001 áll 1 000 000 helyett, nem jelez, vagy nem a sor összegét mondja; euróban nem jelzi egy darab 10 000,01-ét.
+    */
+    it("a gross the rule cannot reach exactly: in forint the LINE is compared (1 and 6 pcs silent, 100 pcs speaks), in euro one unit", () => {
       render(<BillingDocumentEditor />);
       addLine("Munkadíj", "1", "");
       fireEvent.change(grossOf("Munkadíj"), { target: { value: "10000" } });
       expect(netOf("Munkadíj").value).toBe("7874.02");
+      expect(screen.queryByText(/pontosan nem jön ki/)).toBeNull();
+      addLine("Szivattyú", "6", "");
+      fireEvent.change(grossOf("Szivattyú"), { target: { value: "311000" } });
+      expect(netOf("Szivattyú").value).toBe("244881.89");
+      expect(screen.queryByText(/pontosan nem jön ki/)).toBeNull();
+      fireEvent.change(screen.getByLabelText("Munkadíj mennyisége"), {
+        target: { value: "100" },
+      });
       expect(
         screen.getByText(/pontosan nem jön ki/).closest("[role=status]"),
-      ).toHaveTextContent(
-        /A beírt bruttó \(10\s000,00\sFt\).*a tétel bruttója 10\s000,01\sFt lesz\./,
-      );
+      ).toHaveTextContent(/a sor bruttója 1\s000\s001 Ft lesz/);
+      fireEvent.change(screen.getByLabelText("Munkadíj mennyisége"), {
+        target: { value: "1" },
+      });
+      expect(screen.queryByText(/pontosan nem jön ki/)).toBeNull();
+      fireEvent.change(screen.getByLabelText("Pénznem"), {
+        target: { value: "EUR" },
+      });
+      fireEvent.change(grossOf("Munkadíj"), { target: { value: "10000" } });
+      expect(
+        screen.getByText(/pontosan nem jön ki/).closest("[role=status]"),
+      ).toHaveTextContent(/egy darab bruttója 10\s000,01/);
     });
 
-    it("editing the quantity lets go of the typed gross", () => {
+    /*
+      A BRUTTÓ EGY DARABÉ (Balázs 2026-12-16 10:49 UTC, acrobot 75140: a 6 db sorba a darabárat írta, az OS sor-összesnek vette és
+      6-tal visszaosztotta, 40813,6483 lett a nettó egységár). MI PIROSÍT: a beírt bruttót a sor összesének veszi; a nettó egységár
+      nem két tizedes; a sor összesen nem a mennyiség szorzata, vagy nem látszik a mező alatt; a mennyiség átírása a beírt egységárat
+      elengedi vagy a nettót átszámolja.
+    */
+    it("the gross is ONE unit's: 6 pcs at 311 000 gives 244 881,89 net and a line total of 1 866 000", () => {
       render(<BillingDocumentEditor />);
-      addLine("Munkadíj", "1", "");
-      fireEvent.change(grossOf("Munkadíj"), { target: { value: "12700" } });
+      addLine("Munkadíj", "6", "");
+      fireEvent.change(grossOf("Munkadíj"), { target: { value: "311000" } });
+      expect(netOf("Munkadíj").value).toBe("244881.89");
+      expect(screen.queryByText(/pontosan nem jön ki/)).toBeNull();
+      expect(screen.getByTestId("billing-line-total")).toHaveTextContent(
+        /Sor összesen:\s*1\s866\s000\sFt/,
+      );
+      // the quantity multiplies the line total; the typed unit price and the net stay
       fireEvent.change(screen.getByLabelText("Munkadíj mennyisége"), {
         target: { value: "2" },
       });
-      expect(netOf("Munkadíj").value).toBe("10000");
+      expect(netOf("Munkadíj").value).toBe("244881.89");
+      expect((grossOf("Munkadíj") as HTMLInputElement).value).toBe("311000");
+      expect(screen.getByTestId("billing-line-total")).toHaveTextContent(
+        /Sor összesen:\s*622\s000\sFt/,
+      );
+    });
+
+    it("editing the net unit price lets go of the typed gross, which then shows one unit's gross", () => {
+      render(<BillingDocumentEditor />);
+      addLine("Munkadíj", "2", "");
+      fireEvent.change(grossOf("Munkadíj"), { target: { value: "12700" } });
+      fireEvent.change(netOf("Munkadíj"), { target: { value: "20000" } });
       expect((grossOf("Munkadíj") as HTMLInputElement).value).toBe("25400");
     });
   });
@@ -2139,9 +2469,9 @@ describe("BillingDocumentEditor", () => {
   /*
     A VÉGSZÁMLA-VÁZLAT (számlázási brief, 3. pont, #1672). MI PIROSÍT: a
     kezelő nem látja, hogy a tételek a teljes ellenérték, és melyik előleget
-    vonja le a Számlázz.hu; vagy egy rendes számlán is ezt látja.
+    vonja le egy levonó sor (és mi a fizetendő); vagy egy rendes számlán is ezt látja.
   */
-  it("a final invoice's draft says the items are the full price, and which advance Számlázz.hu deducts", async () => {
+  it("a final invoice's draft says the items are the full price, which advance its deduction line takes off, and what is left to pay", async () => {
     api.detail.mockReset().mockResolvedValue({
       ...detailFrom(
         {
@@ -2162,9 +2492,71 @@ describe("BillingDocumentEditor", () => {
     render(<BillingDocumentEditor documentId="fin-1" />);
     expect(
       await screen.findByText(
-        /A tételek a TELJES ellenérték.*E-ELO-1 előleget \(bruttó 38\s100.*\) a Számlázz\.hu vonja le/,
+        /A tételek a TELJES ellenérték.*E-ELO-1 előleget \(bruttó 38\s100.*\) kiállításkor egy levonó sor vonja le.*a fizetendő a tételek összege mínusz az előleg/,
       ),
     ).toBeInTheDocument();
+  });
+
+  /*
+    A LEVONÓ SOR ÉS A FIZETENDŐ A VÁZLATON (2026-12-16; Balázs 09:20 UTC: az ajánlat tételei, az utolsó sor a levonás; acrobot 75060).
+    MI PIROSÍT: a levonó sor nem látszik a tételek alatt, szerkeszthető, vagy az összesítő a teljes bruttót mutatja fizetendőnek.
+  */
+  it("a final invoice's draft shows the deduction line as the last line of the items, read-only, and the summary's payable", async () => {
+    api.detail.mockReset().mockResolvedValue({
+      ...detailFrom(
+        {
+          documentType: "FINAL_INVOICE",
+          invoiceFormat: "ELECTRONIC",
+          currency: "HUF",
+          language: "hu",
+          lines: [
+            {
+              description: "Akvárium rendszer",
+              quantity: "1",
+              unit: "db",
+              unitNet: "3000",
+              vatRatePercent: "27",
+              comment: null,
+            },
+          ],
+        },
+        "fin-1",
+      ),
+      deductedAdvance: {
+        id: "adv-1",
+        number: "E-ELO-1",
+        grossAmount: "1270.0000",
+      },
+      advanceDeduction: {
+        lines: [
+          {
+            description: "Előleg levonása (E-ELO-1, 27% ÁFA)",
+            vatRatePercent: "27",
+            netAmount: "-1000",
+            vatAmount: "-270",
+            grossAmount: "-1270",
+          },
+        ],
+        payable: { netAmount: "2000", vatAmount: "540", grossAmount: "2540" },
+      },
+    });
+    render(<BillingDocumentEditor documentId="fin-1" />);
+    const row = await screen.findByTestId("billing-advance-deduction-line");
+    expect(row).toHaveTextContent("Előleg levonása (E-ELO-1, 27% ÁFA)");
+    expect(within(row).queryByRole("textbox")).toBeNull();
+    // the last line of the items' table, not a box under it (acrobot 75111)
+    const table = row.closest("table")!;
+    expect(table).toBeTruthy();
+    const rows = table.querySelectorAll("tr");
+    expect(rows[rows.length - 1]).toBe(row);
+    expect(within(table).getByDisplayValue("Akvárium rendszer")).toBeTruthy();
+    const totals = within(summary());
+    // the same summary as the details: no items' net and VAT next to the payable
+    expect(totals.queryByText("Nettó")).toBeNull();
+    expect(totals.getByText("Tételek bruttó")).toBeInTheDocument();
+    expect(totals.getByText("Előleg levonása (27%)")).toBeInTheDocument();
+    const payable = totals.getByText("Fizetendő").parentElement!;
+    expect(payable).toHaveTextContent(/2\s?540 Ft/);
   });
 
   /*
@@ -2207,6 +2599,53 @@ describe("BillingDocumentEditor", () => {
     expect(screen.getByText(/E-ELO-1 előleget/)).toBeInTheDocument();
     // a magyarázat a felület sávja, NEM a számlán nyomtatott megjegyzés
     expect(screen.queryByDisplayValue(/több előleg-mérföldkö/)).toBeNull();
+  });
+
+  // 2026-12-15 (árajánlat S2): a final draft made before the quote was amended. WHAT TURNS THIS RED: the page not saying the lines are old,
+  // or a refresh that is not offered, not sent with the loaded state, or whose answer does not replace the page.
+  it("a final draft older than the quote's amendment says so, and the refresh rebuilds it from the quote", async () => {
+    const stale = {
+      ...detailFrom(
+        {
+          documentType: "FINAL_INVOICE",
+          invoiceFormat: "ELECTRONIC",
+          currency: "HUF",
+          language: "hu",
+          lines: [],
+          note: null,
+        },
+        "fin-4",
+      ),
+      deductedAdvance: { id: "adv-1", number: "E-ELO-1", grossAmount: null },
+      finalInvoiceNotice: {
+        code: "QUOTE_AMENDED",
+        message:
+          "A(z) AJ-2026-0015 ajánlatot a vázlat óta módosították (most v3). A tételeket frissítsd az ajánlatból.",
+      },
+    };
+    api.detail.mockReset().mockResolvedValue(stale);
+    api.refreshFinalLines.mockReset().mockResolvedValue({
+      ...stale,
+      updatedAt: "2026-12-15T15:00:00.000Z",
+      finalInvoiceNotice: null,
+    });
+    render(<BillingDocumentEditor documentId="fin-4" />);
+    expect(
+      await screen.findByText("Az ajánlat a vázlat óta módosult"),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Tételek frissítése az ajánlatból" }),
+    );
+    await waitFor(() =>
+      expect(api.refreshFinalLines).toHaveBeenCalledWith(
+        "token-1",
+        "fin-4",
+        stale.updatedAt,
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Az ajánlat a vázlat óta módosult")).toBeNull(),
+    );
   });
 
   it("a final draft without the notice keeps the 'full price' sentence and shows no band", async () => {

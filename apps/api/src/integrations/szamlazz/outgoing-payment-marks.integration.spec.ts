@@ -137,7 +137,7 @@ describe(
       const third = await run("req-c");
       assert.deepEqual(
         third.map((line) => line.outcome),
-        [{ kind: "OVER_OPEN", open: "0.00" }],
+        [{ kind: "OVER_OPEN", open: "0.00", currency: "HUF" }],
       );
       assert.equal(calls, 1, "only the first request reached Számlázz.hu");
     });
@@ -300,7 +300,7 @@ describe(
       });
       assert.deepEqual(
         lines.map((line) => line.outcome),
-        [{ kind: "OVER_OPEN", open: "0.00" }],
+        [{ kind: "OVER_OPEN", open: "0.00", currency: "HUF" }],
       );
       assert.equal(calls.length, 0);
     });

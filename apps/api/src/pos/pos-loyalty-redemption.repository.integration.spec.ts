@@ -54,6 +54,7 @@ describe(
       redemptionId?: string,
     ): CreatePosSaleParams => ({
       orderNumber,
+      requestKey: null,
       warehouseId,
       actorUserId: userId,
       paymentMethod: "CARD",

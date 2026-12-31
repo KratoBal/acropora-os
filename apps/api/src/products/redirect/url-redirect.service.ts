@@ -66,7 +66,14 @@ export class UrlRedirectService {
     } catch (error) {
       if (!(error instanceof RedirectError)) throw error;
       if (error.kind === "case-collision")
-        throw new ConflictException(error.message);
+        // a structured body: the caller reads `existingSource`, it does not cut the message (the same text is kept in `message`)
+        throw new ConflictException({
+          message: error.message,
+          error: "Conflict",
+          statusCode: 409,
+          kind: error.kind,
+          existingSource: error.existingSource,
+        });
       throw new BadRequestException(`${error.kind}: ${error.message}`);
     }
     if (eredmeny.status === "conflict")

@@ -1,12 +1,15 @@
 import { Prisma } from "@acropora/database";
 import type {
   DueInvoiceAccountSource,
+  DueInvoiceCredit,
   DueInvoiceItem,
   DueInvoicesResponse,
   IncomingDocumentListItem,
   ProbablyNotTransferEvidence,
   ProbablyNotTransferItem,
 } from "@acropora/types";
+
+import { invoiceNumberKey } from "./external-billing-one-row.js";
 
 /**
  * LEJÁRÓ SZÁMLÁK, AZ 1. SZELET: a lista (Balázs, Acropora OS szál, 2026-11-20 14:50 UTC; acrobot 58227, 58229). Tiszta függvény a
@@ -48,6 +51,81 @@ const dayGap = (from: string, to: string) =>
 const blank = (value: string | null | undefined) =>
   value === null || value === undefined || value.trim() === "";
 
+/**
+ * THE SUPPLIER'S CREDIT, STORNO AND CORRECTIVE DOCUMENTS (card 74aae2d1, slice 3; murena's review of the due list, 2026-12-11).
+ * Measured on the live data 2026-12-12 (acrobot 70795): four such rows, all with a NEGATIVE gross in HUF; the three stornos (SS) name
+ * the invoice they reverse (`hivszamlaszam`), the one corrective (HS, MVM, -78 700 Ft) names none; no credit note (JS) yet.
+ *   - A document that REFERENCES an invoice on the list (same supplier, same currency) is subtracted from its outstanding, and the
+ *     row names it. A storno whose original is already marked cancelled never meets its row (the row is out), so nothing counts twice;
+ *     one whose original is still listed brings it to zero, and the row drops like any paid one.
+ *   - The reference is compared by `invoiceNumberKey` (spacing and case do not make another invoice; barracuda 70804): a storno
+ *     naming "sz 2026/123" meets the invoice "SZ2026/123". An exact-text match let such a storno vanish, and the reversed invoice stay
+ *     payable in full, silently.
+ *   - A document that is NOT subtracted is never silent: every open row of the same supplier and currency names it, so it is seen
+ *     before paying. That is a document WITHOUT a reference (which invoice it reduces is a person's call), and one whose reference
+ *     meets no listed row (the original is paid, paid in cash, or not in the feed at all).
+ *   - The one exception: a document whose original is in the feed and marked CANCELLED did its job (the original is off the list), so
+ *     it is not repeated on every later invoice of the supplier.
+ * Only a negative gross counts: a positive corrective raises what is owed, and is not a credit.
+ * The supplier match by the tax number's core can join two members of a VAT group (they invoice under the group's number): the
+ * subtracting branch also needs the exact invoice reference and the currency, and the naming branch only names, so the risk is a line.
+ */
+export const CREDIT_KINDS: ReadonlySet<string> = new Set(["JS", "SS", "HS"]);
+
+export interface DueCreditDocument {
+  kindCode: string;
+  documentNumber: string;
+  /** `ÉÉÉÉ-HH-NN` */
+  issueDate: string;
+  grossAmount: string;
+  currency: string;
+  supplierName: string;
+  supplierTaxNumber: string | null;
+  referencedInvoiceNumber: string | null;
+  cancelled: boolean;
+}
+
+/** The same supplier: by the tax number's core (the first eight digits) when both have one, otherwise by the name. */
+const sameSupplier = (
+  a: { supplierName: string; supplierTaxNumber: string | null },
+  b: { supplierName: string; supplierTaxNumber: string | null },
+) => {
+  const core = (tax: string | null) =>
+    (tax ?? "").replace(/\D/g, "").slice(0, 8);
+  if (core(a.supplierTaxNumber) && core(b.supplierTaxNumber))
+    return core(a.supplierTaxNumber) === core(b.supplierTaxNumber);
+  return (
+    a.supplierName.trim().toLowerCase() === b.supplierName.trim().toLowerCase()
+  );
+};
+
+const asCredit = (doc: DueCreditDocument): DueInvoiceCredit => ({
+  kindCode: doc.kindCode.toUpperCase(),
+  documentNumber: doc.documentNumber,
+  issueDate: doc.issueDate,
+  amount: new Prisma.Decimal(doc.grossAmount).toFixed(
+    doc.currency === "HUF" ? 0 : 2,
+  ),
+  currency: doc.currency,
+  referencedInvoiceNumber: blank(doc.referencedInvoiceNumber)
+    ? null
+    : doc.referencedInvoiceNumber!.trim(),
+});
+
+/** Does the credit reference this document (same supplier, same currency, the number compared by `invoiceNumberKey`)? */
+const references = (
+  doc: DueCreditDocument,
+  item: Pick<
+    IncomingDocumentListItem,
+    "documentNumber" | "currency" | "supplierName" | "supplierTaxNumber"
+  >,
+) =>
+  !blank(doc.referencedInvoiceNumber) &&
+  invoiceNumberKey(doc.referencedInvoiceNumber!) ===
+    invoiceNumberKey(item.documentNumber) &&
+  doc.currency === item.currency &&
+  sameSupplier(doc, item);
+
 export function buildDueInvoices(input: {
   items: readonly IncomingDocumentListItem[];
   /** a sor azonosítója -> a cég bankszámlaszáma (a lista sora nem hordozza); a sor saját adata, ennek hiányában a pótlás (`supplier-bank-account-resolve.ts`) */
@@ -59,10 +137,27 @@ export function buildDueInvoices(input: {
    * A betöltő egyesíti a kettőt (a kártyás ok elöl, mert a számla saját PDF-je is azt vizsgálja).
    */
   notTransferEvidence?: ReadonlyMap<string, ProbablyNotTransferEvidence>;
+  /** the supplier's credit, storno and corrective documents (`CREDIT_KINDS`); absent: none */
+  credits?: readonly DueCreditDocument[];
   /** `ÉÉÉÉ-HH-NN`, Budapest */
   today: string;
 }): DueInvoicesResponse {
   const { today } = input;
+  const credits = (input.credits ?? []).filter(
+    (doc) =>
+      CREDIT_KINDS.has(doc.kindCode.toUpperCase()) &&
+      !doc.cancelled &&
+      new Prisma.Decimal(doc.grossAmount).lt(0) &&
+      // the original is in the feed and cancelled: the storno did its job, nothing to subtract or to name
+      !input.items.some(
+        (item) =>
+          item.cancelled &&
+          PAYABLE_KINDS.has(item.kindCode.toUpperCase()) &&
+          references(doc, item),
+      ),
+  );
+  // the credits subtracted from a row (also from one that then dropped as settled); the rest is named on the supplier's open rows
+  const applied = new Set<DueCreditDocument>();
   const rows: DueInvoiceItem[] = [];
   const notTransfer: ProbablyNotTransferItem[] = [];
   for (const item of input.items) {
@@ -72,8 +167,14 @@ export function buildDueInvoices(input: {
     const methodMissing = blank(item.paymentMethod);
     if (!methodMissing && !isTransferMethod(item.paymentMethod)) continue;
     if (item.grossAmount === null) continue;
-    const outstanding = new Prisma.Decimal(item.grossAmount).minus(
-      new Prisma.Decimal(item.paidAmount),
+    const referencing = credits.filter((doc) => references(doc, item));
+    for (const doc of referencing) applied.add(doc);
+    // the referencing documents' (negative) gross comes off the outstanding
+    const outstanding = referencing.reduce(
+      (sum, doc) => sum.plus(new Prisma.Decimal(doc.grossAmount)),
+      new Prisma.Decimal(item.grossAmount).minus(
+        new Prisma.Decimal(item.paidAmount),
+      ),
     );
     if (!outstanding.gt(0)) continue;
     const account = input.bankAccounts.get(item.id) ?? null;
@@ -100,12 +201,25 @@ export function buildDueInvoices(input: {
         supplierBankAccount: blank(account),
         paymentMethod: methodMissing,
       },
+      ...(referencing.length ? { credits: referencing.map(asCredit) } : {}),
     };
     const evidence = methodMissing
       ? input.notTransferEvidence?.get(item.id)
       : undefined;
     if (evidence) notTransfer.push({ ...row, evidence });
     else rows.push(row);
+  }
+  // what no row subtracted is named on every open row of the same supplier and currency (after the loop: a later row may apply it)
+  const itemsById = new Map(input.items.map((item) => [item.id, item]));
+  for (const row of [...rows, ...notTransfer]) {
+    const item = itemsById.get(row.id)!;
+    const unapplied = credits.filter(
+      (doc) =>
+        !applied.has(doc) &&
+        doc.currency === item.currency &&
+        sameSupplier(doc, item),
+    );
+    if (unapplied.length) row.unappliedCredits = unapplied.map(asCredit);
   }
   // a lejárt tételek a legkorábbi határidejük miatt eleve elöl állnak, tehát a csoportosítás csak a határidő nélkülieket választja le
   const group = (row: DueInvoiceItem) => (row.dueDate === null ? 1 : 0);

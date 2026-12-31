@@ -8,7 +8,10 @@ import {
 import type { CustomerOrderListItem } from "@acropora/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CustomerOrdersPanel } from "./customer-orders-panel";
+import {
+  CustomerOrdersPanel,
+  customerOrderState,
+} from "./customer-orders-panel";
 import { CustomerPointsPanel } from "./customer-points-panel";
 
 /*
@@ -109,6 +112,7 @@ const order = (
   status: "COMPLETED",
   businessStatus: "CLOSED",
   totalGross: "12500",
+  returnedGross: null,
   currency: "HUF",
   orderedAt: "2026-11-20T10:00:00.000Z",
   href: "/webshop/so_1",
@@ -116,6 +120,14 @@ const order = (
 });
 
 describe("CustomerOrdersPanel", () => {
+  it("says what was given back for a till sale", () => {
+    const till = order({ channel: "POS" });
+    expect(customerOrderState(till)).toBe("Eladva");
+    expect(customerOrderState({ ...till, returnedGross: "4500" })).toBe(
+      "Eladva, visszavétel: 4500 Ft",
+    );
+  });
+
   it("lists the orders, newest first as served, each number a link to its own page; a channel without a page has none", async () => {
     api.orders.mockResolvedValue({
       total: 3,

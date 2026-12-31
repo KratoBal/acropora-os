@@ -14,6 +14,8 @@ import type {
   PurchaseInvoiceScan,
   UpdatePurchaseInvoiceInput,
   CancelPurchaseInvoiceInput,
+  CorrectPurchaseInvoiceLinesInput,
+  ClosePurchaseInvoiceReceivingInput,
 } from "@acropora/types";
 import { API_PREFIX } from "./api-prefix";
 import { pdfBlob } from "./billing-documents";
@@ -116,6 +118,38 @@ export const purchasingApi = {
       token,
       {
         method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+    );
+  },
+  /** A rögzített számla tételeinek utólagos javítása: termék-kötés és mennyiség, korrekciós készletmozgással. */
+  correctLines(
+    token: string,
+    invoiceId: string,
+    input: CorrectPurchaseInvoiceLinesInput,
+  ) {
+    return apiRequest<PurchaseInvoiceDetail>(
+      `/purchasing/invoices/${encodeURIComponent(invoiceId)}/line-corrections`,
+      token,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+    );
+  },
+  /** A piszkozat számla bevételezésének lezárása: a készlet ezen a ponton mozdul, egyszer. */
+  closeReceiving(
+    token: string,
+    invoiceId: string,
+    input: ClosePurchaseInvoiceReceivingInput,
+  ) {
+    return apiRequest<PurchaseInvoiceDetail>(
+      `/purchasing/invoices/${encodeURIComponent(invoiceId)}/close-receiving`,
+      token,
+      {
+        method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
       },

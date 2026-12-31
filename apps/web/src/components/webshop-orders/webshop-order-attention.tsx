@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
-import type {
-  WebshopOrderAttentionItem,
-  WebshopOrderAttentionResponse,
+import {
+  formatMoney,
+  type WebshopOrderAttentionItem,
+  type WebshopOrderAttentionResponse,
 } from "@acropora/types";
 import { useEffect, useState } from "react";
 
@@ -24,7 +25,20 @@ import { webshopOrdersApi } from "@/lib/api/webshop-orders";
  */
 const KIND_TEXT: Record<WebshopOrderAttentionItem["kind"], string> = {
   pickup_missing: "hiányzik a bolti (élő állatos) rendelés",
+  closed_pickup_live:
+    "a szállított rendelés sikertelenül lezárult, a bolti átvételes párja viszont él",
+  card_refund_sent_back:
+    "a kártyás visszatérítést a bank visszaküldte, a pénz nálunk van",
+  invoice_stock_missing:
+    "a számla kész, a készlet könyvelése vagy a bolti elszámolás elmaradt",
+  storno_stock_missing: "a sztornó kész, a készlet visszaállítása elmaradt",
+  invoice_stock_unplaced:
+    "a számla egyes tételei nincsenek meg a rendelésen, a webshop foglalása megmaradt",
 };
+
+/** A kind a newer webshop sends and this OS does not know yet: the row still says what to do. */
+const UNKNOWN_KIND_TEXT =
+  "a webshop figyelmet kér ehhez a rendeléshez, nyisd meg és nézd át";
 
 /** A várakozás emberi alakja: a webshop percben adja. */
 export function waitingText(item: WebshopOrderAttentionItem): string {
@@ -65,7 +79,7 @@ export function WebshopOrderAttention({ token }: { token: string }) {
 
   if (!data) return null;
 
-  if (!data.available) {
+  if (!data.available && data.count === 0) {
     // 404: a webshop még nem ismeri a végpontot. A webshop éles telepítése
     // befagyasztva áll, ez várt állapot, és egy szürke sor minden megnyitáskor
     // zaj lenne (acrobot, 2026-10-27 17:02): semmit nem mutatunk.
@@ -95,10 +109,16 @@ export function WebshopOrderAttention({ token }: { token: string }) {
       <h2 className="text-sm font-semibold text-pilot-amber-700">
         Figyelmet kér: {data.count} rendelés
       </h2>
+      {!data.available && data.reason !== "not_found" ? (
+        <p className="mt-1 text-xs text-pilot-grey-500">
+          A webshop listája most nem olvasható.
+        </p>
+      ) : null}
       <ul className="mt-2 space-y-1 text-sm text-pilot-grey-700">
         {data.items.map((item) => (
           <li
-            key={`${item.kind}-${item.orderId ?? item.since}`}
+            // one order may have two refunds sent back
+            key={`${item.kind}-${item.orderId ?? item.since}-${item.cardRefund?.stripeRefundId ?? ""}`}
             data-testid="figyelem-sor"
             data-kind={item.kind}
             data-retry-stopped={item.retryStopped ? "true" : undefined}
@@ -115,8 +135,49 @@ export function WebshopOrderAttention({ token }: { token: string }) {
                 {item.displayId !== null ? `#${item.displayId}` : "Rendelés"}
               </span>
             )}
-            : {KIND_TEXT[item.kind]}, {waitingText(item)}
-            {item.retryStopped ? (
+            : {KIND_TEXT[item.kind] ?? UNKNOWN_KIND_TEXT}, {waitingText(item)}
+            {item.pickupOrder ? (
+              <span data-testid="figyelem-bolti-parja">
+                . A bolti rendelés:{" "}
+                <Link
+                  href={`/webshop/rendelesek/${encodeURIComponent(item.pickupOrder.orderId)}`}
+                  className="font-semibold underline"
+                >
+                  {item.pickupOrder.displayId !== null
+                    ? `#${item.pickupOrder.displayId}`
+                    : "Rendelés"}
+                </Link>
+                {item.cardUnpaid
+                  ? ". A kártyáról nem vontunk le semmit, átadás előtt a pénztárnál kell fizetni."
+                  : ". A lezárás után jött létre: kérdezd meg a vevőt, kéri-e még."}
+              </span>
+            ) : null}
+            {/*
+              The same to-do as the order page says on a called-off order (de520d71). A bank transfer is not seen by the shop, and a live order
+              has no "Visszatérítve" button yet (a8daad20), so the row stands after it too: whoever reads it next has to look first (barracuda 85577).
+            */}
+            {item.cardRefund ? (
+              <span data-testid="figyelem-visszakuldott">
+                . Összeg: {formatMoney(item.cardRefund.amount, "HUF")}, a
+                Stripe-ban: {item.cardRefund.stripeRefundId}. Előbb nézd meg a
+                rendelés belső megjegyzését, nem küldte-e már vissza valaki.{" "}
+                {item.cardRefund.shared
+                  ? "Ha nem, térítsd vissza átutalással (két rendelés közös fizetése: a Stripe-ban indított visszatérítésből a webshop nem tudja, melyik rendelésé a pénz)."
+                  : "Ha nem, térítsd vissza a Stripe irányítópultján vagy átutalással."}{" "}
+                Ha átutaltad, írd be a belső megjegyzésbe: ez a sor utána is itt
+                marad, legfeljebb 30 napig. A webshop adminjából ne térítsd
+                vissza újra: ott ez a pénz már visszatérítettként áll.
+              </span>
+            ) : null}
+            {/* the webshop marks the live pair called off too: the sentence is true only where the pickup order is missing */}
+            {item.calledOff && item.kind === "pickup_missing" ? (
+              <span data-testid="figyelem-lezarva">
+                {" "}
+                A szállított rendelés már le van zárva, bolti rendelés nem
+                készül. A rajta maradt pénz (zárolás vagy befizetés) rendezése
+                kézi teendő.
+              </span>
+            ) : item.retryStopped ? (
               <span data-testid="figyelem-leallitva">
                 {" "}
                 Az ismételt próbálkozás leállítva

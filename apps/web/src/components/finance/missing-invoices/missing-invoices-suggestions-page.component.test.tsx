@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -53,6 +54,8 @@ const api = vi.hoisted(() => ({
   disableSupplierRule: vi.fn(),
   autoAccepted: vi.fn(),
   undoAutoAccepted: vi.fn(),
+  suggestionsBeforeBankData: vi.fn(),
+  rejectSuggestionsBefore: vi.fn(),
 }));
 vi.mock("@/lib/api/missing-invoices", () => ({ missingInvoicesApi: api }));
 
@@ -137,6 +140,8 @@ beforeEach(() => {
   api.supplierRules.mockResolvedValue([]);
   api.autoAccepted.mockResolvedValue([]);
   api.supplierRulePreview.mockResolvedValue(preview());
+  api.suggestionsBeforeBankData.mockResolvedValue({ before: null, count: 0 });
+  api.rejectSuggestionsBefore.mockResolvedValue({ rejected: 0, skipped: 0 });
 });
 
 const preview = (
@@ -1053,5 +1058,73 @@ describe("the Bizonyosság column", () => {
     render(<MissingInvoicesSuggestionsPage />);
     await screen.findByText("inv.pdf");
     expect(screen.queryByText("Bizonyosság")).toBeNull();
+  });
+});
+
+/*
+  A BANKI ADAT ELŐTTI JAVASLATOK EGY GOMBRA (task os-javaslat-tomeges-elvetes). MI PIROSÍT: ha a gomb megerősítés nélkül vet el; ha nem a
+  szerver dátumával hív; ha nulla darabnál, dátum nélkül vagy a kezelési jog nélkül is látszik; ha az eredmény nem jelenik meg, vagy a lista
+  nem töltődik újra.
+*/
+describe("rejecting the suggestions that arrived before the bank data", () => {
+  it("asks first, then rejects with the server's day, says what happened and reloads the list", async () => {
+    api.suggestionsBeforeBankData.mockResolvedValue({
+      before: "2026-09-01",
+      count: 30,
+    });
+    api.rejectSuggestionsBefore.mockResolvedValue({ rejected: 29, skipped: 1 });
+    render(<MissingInvoicesSuggestionsPage />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "30 javaslat elvetése" }),
+    );
+    expect(api.rejectSuggestionsBefore).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText(
+        "Elveted a 2026. 09. 01. előtt érkezett 30 javaslatot?",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Elvetés" }));
+    await waitFor(() =>
+      expect(api.rejectSuggestionsBefore).toHaveBeenCalledWith(
+        "token-1",
+        "2026-09-01",
+      ),
+    );
+    expect(
+      await screen.findByText(
+        "29 javaslat a Nem számla kupacba került, 1-ről közben már döntöttek. Onnan egyenként visszaállíthatók.",
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(api.suggestions).toHaveBeenCalledTimes(2));
+  });
+
+  it("is not offered when none arrived before the bank data, when there is no bank data, or without the manage right", async () => {
+    for (const [answer, role] of [
+      [{ before: "2026-09-01", count: 0 }, "OWNER"],
+      [{ before: null, count: 0 }, "OWNER"],
+      [{ before: "2026-09-01", count: 30 }, "VIEWER"],
+    ] as const) {
+      api.suggestionsBeforeBankData.mockClear();
+      api.suggestionsBeforeBankData.mockResolvedValue(answer);
+      auth.role = role;
+      const { unmount } = render(<MissingInvoicesSuggestionsPage />);
+      await screen.findByText("WR26-0220.pdf");
+      if (role === "VIEWER")
+        // without the manage right the count is not even asked for
+        expect(api.suggestionsBeforeBankData).not.toHaveBeenCalled();
+      else {
+        // the count's answer has arrived and the page has rendered it
+        await waitFor(() =>
+          expect(api.suggestionsBeforeBankData).toHaveBeenCalledTimes(1),
+        );
+        await act(async () => {});
+      }
+      expect(
+        screen.queryByRole("region", {
+          name: "A banki adat előtti javaslatok",
+        }),
+      ).toBeNull();
+      unmount();
+    }
   });
 });

@@ -23,8 +23,11 @@ export const MEDIA_TAGGING_TICK_MS = 60 * 60_000;
  * THE SCHEDULE OF THE MEDIATAR TAGGING (mediatar-ai-cimkezes, plan point 5), after the repo's own pattern
  * (`webshop-transfer-pairing.scheduler.ts`): a start delay, an unref'd interval, a guard against overlapping rounds, and a round's
  * failure never leaves the scheduler. OFF unless `MEDIA_TAGGING_ENABLED` is exactly `true` (`media-tagging.config.ts`), read once at
- * the start; a malformed daily budget keeps it off and says why. Switched on but with no tagging album (`MEDIA_TAGGING_ALBUM_ID`), it
- * starts no round and says so once: a round could send nothing anyway (the round stops as NO_ALBUM, the second line of the gate).
+ * the start; a malformed daily budget keeps it off and says why.
+ *
+ * WHICH ALBUMS IS NOT DECIDED HERE (task os-mediatar-cimkezes-albumok, since #3418): the per-album switches in the Mediatár settings are,
+ * read by every round. So the scheduler starts without `MEDIA_TAGGING_ALBUM_ID` too (until #3418 it did not: then an album switched on in
+ * the settings would never have been walked); a round with no album switched on stops as NO_ALBUM, without a paid call.
  */
 @Injectable()
 export class MediaTaggingScheduler implements OnModuleInit, OnModuleDestroy {
@@ -43,12 +46,9 @@ export class MediaTaggingScheduler implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const album = mediaTaggingAlbum();
-    if (album.albumId === null) {
-      this.logger.warn(`Mediatár címkézés: BE, de nem fut (${album.reason})`);
-      return;
-    }
     this.logger.log(
-      `Mediatár címkézés: BE, napi ${schedule.dailyImages} kép, csak a címkézési albumból`,
+      `Mediatár címkézés: BE, napi ${schedule.dailyImages} kép, a Médiatár beállításaiban bekapcsolt albumokból` +
+        (album.albumId === null ? ` (alapalbum nincs: ${album.reason})` : ""),
     );
     this.starter = setTimeout(() => {
       void this.tick(schedule.dailyImages);

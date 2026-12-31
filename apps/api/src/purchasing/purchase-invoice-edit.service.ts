@@ -7,7 +7,10 @@ import {
 import { Prisma, prisma } from "@acropora/database";
 import type { UpdatePurchaseInvoiceInput } from "@acropora/types";
 
-import { followPurchaseEdit } from "../billing/purchase-incoming.js";
+import {
+  followPurchaseEdit,
+  PURCHASE_SOURCE,
+} from "../billing/purchase-incoming.js";
 import {
   assertFresh,
   expectedUpdatedAtOf,
@@ -37,6 +40,7 @@ export class PurchaseInvoiceEditService {
       where: { id },
       select: {
         status: true,
+        source: true,
         currency: true,
         isPaid: true,
         supplierId: true,
@@ -59,12 +63,18 @@ export class PurchaseInvoiceEditService {
         ? undefined
         : expectedUpdatedAtOf(input.expectedUpdatedAt);
 
-    const data: Prisma.PurchaseInvoiceUpdateManyMutationInput = {};
+    const data: Prisma.PurchaseInvoiceUncheckedUpdateManyInput = {};
     if (input.supplierInvoiceNumber !== undefined) {
       const number = input.supplierInvoiceNumber.trim();
       if (!number)
         throw new BadRequestException("A szállítói számlaszám kötelező.");
       data.supplierInvoiceNumber = number;
+    }
+    if (input.supplierId !== undefined) {
+      if (!input.supplierId.trim())
+        throw new BadRequestException("A beszállító kiválasztása hiányzik.");
+      if (input.supplierId !== invoice.supplierId)
+        data.supplierId = input.supplierId;
     }
     if (input.invoiceDate !== undefined) {
       if (invoice.currency !== "HUF")
@@ -139,8 +149,43 @@ export class PurchaseInvoiceEditService {
             paidAt: true,
           },
         });
-        if (!before || before.status !== "POSTED")
+        // a DRAFT has moved no stock, so its header is as free as a posted one's (and the supplier too, below)
+        if (
+          !before ||
+          (before.status !== "POSTED" && before.status !== "DRAFT")
+        )
           throw new ConflictException("Visszavont számla nem módosítható.");
+        const isDraft = before.status === "DRAFT";
+        if (data.supplierId !== undefined) {
+          if (!isDraft)
+            throw new ConflictException(
+              "A beszállító csak piszkozaton cserélhető: a rögzített számla készlete és költsége ehhez a beszállítóhoz kötött.",
+            );
+          const supplier = await tx.supplier.findUnique({
+            where: { id: data.supplierId as string },
+            select: { country: true },
+          });
+          if (!supplier)
+            throw new BadRequestException("A beszállító nem található.");
+          const hungarian = supplier.country.trim().toUpperCase() === "HU";
+          if (invoice.source === "EU" ? hungarian : !hungarian)
+            throw new BadRequestException(
+              invoice.source === "EU"
+                ? "EU-s beszerzéshez csak nem magyarországi beszállító választható."
+                : "Belföldi beszerzéshez csak magyarországi beszállító választható.",
+            );
+          const [nav, arrival, approved] = await Promise.all([
+            tx.navIncomingInvoice.count({ where: { purchaseInvoiceId: id } }),
+            tx.expectedArrival.count({ where: { purchaseInvoiceId: id } }),
+            tx.incomingBillingDocument.count({
+              where: { source: PURCHASE_SOURCE, externalId: id },
+            }),
+          ]);
+          if (nav + arrival + approved > 0)
+            throw new ConflictException(
+              "A NAV számlához, várható beérkezéshez vagy jóváhagyott bejövő sorhoz kötött piszkozat beszállítója nem cserélhető.",
+            );
+        }
         // UNDER THE ROW LOCK, so the comparison is exact: if somebody saved since the editor loaded
         // the invoice, this write would silently put the editor's stale values over theirs. Only the
         // header is protected here: the lines' names are written in the same request and the same
@@ -160,7 +205,7 @@ export class PurchaseInvoiceEditService {
             "Fizetési dátum csak kifizetett számlán adható meg.",
           );
         const claimed = await tx.purchaseInvoice.updateMany({
-          where: { id, status: "POSTED" },
+          where: { id, status: isDraft ? "DRAFT" : "POSTED" },
           data: { ...data, updatedAt: new Date() },
         });
         if (claimed.count !== 1)
@@ -169,23 +214,29 @@ export class PurchaseInvoiceEditService {
           data.supplierInvoiceNumber !== undefined &&
           data.supplierInvoiceNumber !== before.supplierInvoiceNumber
         ) {
-          // the key the receipt is posted under now, read here
-          const receipt = await tx.stockMovement.findFirst({
-            where: {
-              referenceType: "PurchaseInvoice",
-              referenceId: id,
-              type: "PURCHASE_RECEIPT",
-              status: "POSTED",
-            },
-            select: { idempotencyKey: true },
-          });
-          await rekeyReceipt(
-            tx,
-            id,
-            receipt?.idempotencyKey ??
-              receiptKey(before.supplierId, before.supplierInvoiceNumber),
-            receiptKey(before.supplierId, data.supplierInvoiceNumber as string),
-          );
+          // a draft has no receipt to re-key: its key is built at the close, from the number the invoice has then
+          if (!isDraft) {
+            // the key the receipt is posted under now, read here
+            const receipt = await tx.stockMovement.findFirst({
+              where: {
+                referenceType: "PurchaseInvoice",
+                referenceId: id,
+                type: "PURCHASE_RECEIPT",
+                status: "POSTED",
+              },
+              select: { idempotencyKey: true },
+            });
+            await rekeyReceipt(
+              tx,
+              id,
+              receipt?.idempotencyKey ??
+                receiptKey(before.supplierId, before.supplierInvoiceNumber),
+              receiptKey(
+                before.supplierId,
+                data.supplierInvoiceNumber as string,
+              ),
+            );
+          }
           await renumberScans(tx, id, data.supplierInvoiceNumber as string);
         }
         // an approved incoming row says what the invoice says (2408d6ad)
@@ -238,16 +289,18 @@ const ISO = (value: unknown) =>
 /** Old and new values of the fields an auditor asks about first. */
 function changesOf(
   before: {
+    supplierId: string;
     supplierInvoiceNumber: string;
     invoiceDate: Date;
     dueDate: Date | null;
     isPaid: boolean;
     paidAt: Date | null;
   },
-  data: Prisma.PurchaseInvoiceUpdateManyMutationInput,
+  data: Prisma.PurchaseInvoiceUncheckedUpdateManyInput,
 ): Record<string, { from: unknown; to: unknown }> {
   const changes: Record<string, { from: unknown; to: unknown }> = {};
   for (const key of [
+    "supplierId",
     "supplierInvoiceNumber",
     "invoiceDate",
     "dueDate",

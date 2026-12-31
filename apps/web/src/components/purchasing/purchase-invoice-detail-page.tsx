@@ -30,6 +30,8 @@ import { purchasingApi } from "@/lib/api/purchasing";
 import { currencyLabel } from "@/lib/format/currency";
 
 import { PurchaseInvoiceScans } from "./purchase-invoice-scans";
+import { PurchaseInvoiceLineCorrectionForm } from "./purchase-invoice-line-correction-form";
+import { PurchaseInvoiceDraftBanner } from "./purchase-invoice-draft-banner";
 import { PurchaseInvoiceEditForm } from "./purchase-invoice-edit-form";
 import { PurchaseInvoiceCancelForm } from "./purchase-invoice-cancel-form";
 
@@ -54,6 +56,7 @@ export function purchaseSyncLabel(status: PurchaseLine["syncStatus"]): string {
 */
 export function purchaseLineColumns(
   currency: string,
+  invoiceStatus?: PurchaseInvoiceDetail["status"],
 ): PilotTableColumn<PurchaseLine>[] {
   return [
     {
@@ -105,7 +108,17 @@ export function purchaseLineColumns(
       header: "Projektkészlet",
       width: "190px",
       cell: (line) =>
-        line.projectAllocations.length > 0 ? (
+        // a line with no product moved no stock: saying "Raktári: N" for it hid that nothing arrived (Luca's half-recorded invoice, 2026-12-10)
+        !line.variantId ? (
+          <span className="text-dusk-500">
+            Nincs készlethatás: nincs termékhez kötve
+          </span>
+        ) : invoiceStatus === "DRAFT" ? (
+          // a draft has moved no stock yet: the quantity arrives at "Bevételezés lezárása" (barracuda, #3407 review)
+          <span className="text-dusk-500">
+            Lezáráskor: {line.warehouseQuantity} {line.unit}
+          </span>
+        ) : line.projectAllocations.length > 0 ? (
           <div className="space-y-1 text-sm text-dusk-700">
             {line.projectAllocations.map((allocation) => (
               <div key={allocation.id}>
@@ -196,6 +209,7 @@ export function PurchaseInvoiceDetailPage({
     session && hasPermission(session.user, PERMISSIONS.PURCHASING_MANAGE),
   );
   const [editing, setEditing] = useState(false);
+  const [correcting, setCorrecting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
   const [detail, setDetail] = useState<PurchaseInvoiceDetail | null>(null);
@@ -242,19 +256,35 @@ export function PurchaseInvoiceDetailPage({
           <div className="flex flex-wrap gap-2">
             {detail && canManage && detail.status !== "CANCELLED" ? (
               <>
-                <PilotButton
-                  variant="secondary"
-                  onClick={() => {
-                    setCancelling(false);
-                    setEditing(true);
-                  }}
-                >
-                  Adatok javítása
-                </PilotButton>
+                {detail.status === "POSTED" || detail.status === "DRAFT" ? (
+                  <PilotButton
+                    variant="secondary"
+                    onClick={() => {
+                      setCancelling(false);
+                      setCorrecting(false);
+                      setEditing(true);
+                    }}
+                  >
+                    Adatok javítása
+                  </PilotButton>
+                ) : null}
+                {detail.status === "POSTED" || detail.status === "DRAFT" ? (
+                  <PilotButton
+                    variant="secondary"
+                    onClick={() => {
+                      setCancelling(false);
+                      setEditing(false);
+                      setCorrecting(true);
+                    }}
+                  >
+                    Tételek javítása
+                  </PilotButton>
+                ) : null}
                 <PilotButton
                   variant="secondary"
                   onClick={() => {
                     setEditing(false);
+                    setCorrecting(false);
                     setCancelling(true);
                   }}
                 >
@@ -288,11 +318,32 @@ export function PurchaseInvoiceDetailPage({
         />
       ) : null}
 
+      {detail?.status === "DRAFT" ? (
+        <PurchaseInvoiceDraftBanner
+          token={token}
+          detail={detail}
+          canManage={canManage}
+          onClosed={setDetail}
+        />
+      ) : null}
+
       {detail?.status === "CANCELLED" ? (
         <Alert
           variant="info"
           title="Sztornózott számla"
           description={cancelledNote(detail)}
+        />
+      ) : null}
+
+      {detail && correcting ? (
+        <PurchaseInvoiceLineCorrectionForm
+          token={token}
+          detail={detail}
+          onSaved={(next) => {
+            setDetail(next);
+            setCorrecting(false);
+          }}
+          onClose={() => setCorrecting(false)}
         />
       ) : null}
 
@@ -408,7 +459,7 @@ export function PurchaseInvoiceDetailPage({
               }
             />
             <PilotDataTable
-              columns={purchaseLineColumns(detail.currency)}
+              columns={purchaseLineColumns(detail.currency, detail.status)}
               rows={detail.lines}
               rowKey={(line) => line.id}
               rowTestId="purchase-line-row"

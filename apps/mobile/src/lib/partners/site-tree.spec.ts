@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   buildUnitOptions,
+  matchingUnitIds,
   selectableUnitOptions,
   unitLevels,
   unitPathLabel,
@@ -359,5 +360,65 @@ describe("unitPickerPlan", () => {
     assert.deepEqual(plan.steps, []);
     assert.equal(plan.open?.depth, 0);
     assert.equal(plan.path, "");
+  });
+});
+
+describe("matchingUnitIds", () => {
+  // the live shape of the case Balázs reported (2026-12-14): three siblings under Cápasuli
+  const zoo: PartnerUnitLike[] = [
+    { id: "fnk", parentId: null, code: "FNK", name: "Fánk", isActive: true },
+    {
+      id: "cap",
+      parentId: "fnk",
+      code: "CAP",
+      name: "Cápasuli",
+      isActive: true,
+    },
+    {
+      id: "kar",
+      parentId: "cap",
+      code: "KAR",
+      name: "Karantén medence",
+      isActive: true,
+    },
+    {
+      id: "kmd",
+      parentId: "cap",
+      code: "KMD",
+      name: "Kismedence",
+      isActive: true,
+    },
+    {
+      id: "nmd",
+      parentId: "cap",
+      code: "NMD",
+      name: "Nagymedence",
+      isActive: true,
+    },
+    { id: "bio", parentId: "fnk", code: "BIO", name: "Biodóm", isActive: true },
+  ];
+
+  it("finds a site by its parent code / code path, the worksheet number shape", () => {
+    assert.deepEqual([...matchingUnitIds(zoo, "CAP/KMD")], ["kmd"]);
+    assert.deepEqual([...matchingUnitIds(zoo, "cap / kmd")], ["kmd"]);
+  });
+
+  it("finds by a bare code and by a name fragment without accents", () => {
+    assert.deepEqual([...matchingUnitIds(zoo, "KMD")], ["kmd"]);
+    assert.deepEqual([...matchingUnitIds(zoo, "kismed")], ["kmd"]);
+    assert.deepEqual([...matchingUnitIds(zoo, "karanten")], ["kar"]);
+  });
+
+  it("matches every word, anywhere on the path", () => {
+    assert.deepEqual([...matchingUnitIds(zoo, "capasuli nagy")], ["nmd"]);
+    assert.deepEqual(
+      [...matchingUnitIds(zoo, "CAP")],
+      ["cap", "kar", "kmd", "nmd"],
+    );
+  });
+
+  it("an empty query matches every site, a query that fits nothing matches nothing", () => {
+    assert.equal(matchingUnitIds(zoo, "  ").size, zoo.length);
+    assert.equal(matchingUnitIds(zoo, "CAP/XYZ").size, 0);
   });
 });

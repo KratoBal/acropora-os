@@ -752,7 +752,10 @@ function bovitmenyek(
         linkOnPaste: false,
         HTMLAttributes: { target: null, rel: null },
         isAllowedUri: (href) =>
-          isAllowedRichHref(href, { hrefPlaceholders: linkValtozok }),
+          isAllowedRichHref(href, {
+            hrefPlaceholders: linkValtozok,
+            profile: profil,
+          }),
       },
     }),
     ...(variables.length
@@ -790,6 +793,15 @@ function EszkozGomb(props: {
       {props.children}
     </button>
   );
+}
+
+/** What a refused target may be, per profile: the link panel and the button panel say the same. */
+function celHiba(profile: RichTextProfile): string {
+  if (profile === "short")
+    return "Csak bolti útvonal (/store), http(s) vagy mailto lehet a cél.";
+  if (profile === "full")
+    return "Csak bolti útvonal (/hu/termek/…), http(s) vagy mailto lehet a cél.";
+  return "Csak http(s), mailto vagy link-változó lehet a cél.";
 }
 
 function LinkSzerkeszto(props: {
@@ -869,11 +881,7 @@ function LinkSzerkeszto(props: {
         Mégse
       </button>
       {!ervenyes && cim ? (
-        <p className="w-full text-xs text-rose-600">
-          {props.profile === "short"
-            ? "Csak bolti útvonal (/store), http(s) vagy mailto lehet a cél."
-            : "Csak http(s), mailto vagy link-változó lehet a cél."}
-        </p>
+        <p className="w-full text-xs text-rose-600">{celHiba(props.profile)}</p>
       ) : null}
     </div>
   );
@@ -956,6 +964,7 @@ function ctaBekezdes(editor: Editor): { felirat: string; cel: string } | null {
 function CtaPanel(props: {
   editor: Editor;
   linkValtozok: readonly RichTextVariable[];
+  profile: RichTextProfile;
   onClose: () => void;
 }) {
   const { editor, linkValtozok, onClose } = props;
@@ -968,6 +977,7 @@ function CtaPanel(props: {
     felirat.trim() !== "" &&
     isAllowedRichHref(cel, {
       hrefPlaceholders: linkValtozok.map((v) => v.name),
+      profile: props.profile,
     });
   const alkalmaz = () => {
     if (!ervenyes) return;
@@ -1075,9 +1085,7 @@ function CtaPanel(props: {
         Mégse
       </button>
       {!ervenyes && felirat.trim() !== "" && cel ? (
-        <p className="w-full text-xs text-rose-600">
-          Csak http(s), mailto vagy link-változó lehet a cél.
-        </p>
+        <p className="w-full text-xs text-rose-600">{celHiba(props.profile)}</p>
       ) : null}
     </div>
   );
@@ -1294,7 +1302,13 @@ export function RichTextEditor({
     a szoveg elejere ugrana.
   */
   useEffect(() => {
-    if (!editor) return;
+    /*
+      A MEGSEMMISITETT PELDANY NEM IRHATO ES NEM OLVASHATO (eles hiba, 2026-12-16): ha a bovitmenyek valtoznak (a hivo
+      mas valtozokat ad, pl. a szamlaszerkeszto Dijbekerore valtasakor a kikuldesi level), a `useEditor` a regi
+      peldanyt megsemmisiti, es egy renderen at meg azt adja vissza. A `getHTML()` azon `null` sema miatt dob, es
+      az egesz lap osszeomlik. Az uj peldany a sajat effekt-futasaban kapja meg az erteket.
+    */
+    if (!editor || editor.isDestroyed) return;
     if (ajanlat) {
       if (value !== ajanlatKimenet(editor))
         editor.commands.setContent(ajanlatTartalom(value), {
@@ -1311,7 +1325,8 @@ export function RichTextEditor({
   */
   useEffect(() => {
     feloldRef.current = resolveImageSrc;
-    if (!editor || !resolveImageSrc) return;
+    // ugyanaz, mint fent: a megsemmisitett peldany `view`-ja nem olvashato
+    if (!editor || editor.isDestroyed || !resolveImageSrc) return;
     editor.view.dom
       .querySelectorAll<HTMLImageElement>("img[data-src]")
       .forEach((img) => {
@@ -1572,6 +1587,7 @@ export function RichTextEditor({
         <CtaPanel
           editor={editor}
           linkValtozok={linkValtozok}
+          profile={teljes ? "full" : "email"}
           onClose={() => setPanel(null)}
         />
       ) : null}

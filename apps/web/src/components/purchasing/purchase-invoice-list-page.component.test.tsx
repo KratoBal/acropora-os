@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -106,6 +107,23 @@ describe("PurchaseInvoiceListPage paging", () => {
     await screen.findByText("BESZ-2026-001");
     expect(screen.getByText("10 000 Ft")).toBeTruthy();
     expect(screen.queryByText(/HUF/)).toBeNull();
+  });
+
+  it("a draft is labelled Piszkozat, so it does not read as a recorded invoice; a posted one is not", async () => {
+    render(<PurchaseInvoiceListPage />);
+    await screen.findByText("BESZ-2026-001");
+    expect(screen.getByText("Piszkozat")).toBeTruthy();
+    api.list.mockReset().mockResolvedValue({
+      ...response(2),
+      items: response(2).items.map((item) => ({
+        ...item,
+        status: "POSTED" as const,
+      })),
+    });
+    cleanup();
+    render(<PurchaseInvoiceListPage />);
+    await screen.findByText("BESZ-2026-001");
+    expect(screen.queryByText("Piszkozat")).toBeNull();
   });
 
   it("moves to the next page instead of returning to the first", async () => {

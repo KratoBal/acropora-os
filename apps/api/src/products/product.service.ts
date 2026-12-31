@@ -12,7 +12,11 @@ import {
 } from "@nestjs/common";
 import { Prisma } from "@acropora/database";
 import { sanitizeRichHtml } from "@acropora/rich-text";
-import type { ProductCatalogAuthority } from "@acropora/types";
+import type {
+  PosQrSheetItem,
+  PosQrSheetResponse,
+  ProductCatalogAuthority,
+} from "@acropora/types";
 
 import type { CreateProductDto } from "./dto/create-product.dto.js";
 import type { ProductListQueryDto } from "./dto/product-list-query.dto.js";
@@ -24,11 +28,16 @@ import type { SetVariantPriceDto } from "./dto/set-variant-price.dto.js";
 import type { SetVariantSaleDto } from "./dto/set-variant-sale.dto.js";
 import type { UpdateProductDto } from "./dto/update-product.dto.js";
 import type { UpdateProductNamesDto } from "./dto/update-product-names.dto.js";
-import { richTextImageHosts } from "../homepage-content/homepage-content.service.js";
+import {
+  homepageStorefrontUrl,
+  richTextImageHosts,
+} from "../homepage-content/homepage-content.service.js";
+import { createAssetQrSvg } from "../service-assets/qr-svg.js";
 import {
   detectImageContentType,
   imageFileNameFor,
 } from "../integrations/medusa/image-content-type.js";
+import { projectKnowledgeEnabled } from "../integrations/medusa/medusa-product-knowledge.service.js";
 import { productImageDocumentId } from "../integrations/medusa/product-image-storage-key.js";
 import {
   assertStorageKeyMatches,
@@ -45,8 +54,11 @@ import {
 } from "../service-assets/document-store/document-store.provider.js";
 import {
   ProductRepository,
+  StockRuleConflict,
+  WebshopRuleConflict,
   VariantSaleConflict,
 } from "./product.repository.js";
+import { WebshopSlugService } from "./slug/webshop-slug.service.js";
 
 /**
  * A FELTÖLTÖTT KÉP AZONOSÍTÓJA A `url` MEZŐBEN (T4.1-D3, 6. szelet). A tárolókulcs
@@ -92,19 +104,24 @@ export const PRODUCT_ENVIRONMENT = Symbol("PRODUCT_ENVIRONMENT");
  * cikkben (barracuda, #1875/#1877): egy idegen hoszt kepe a boltban harmadik
  * feles betoltes. Az ures lista egy kepet sem enged at.
  */
-function withSanitizedDescription<T extends { description?: string | null }>(
-  input: T,
-  imageHosts: readonly string[],
-): T {
-  if (typeof input.description !== "string") return input;
-  return {
-    ...input,
-    description: sanitizeRichHtml(input.description, {
-      profile: "full",
-      allowedImageHosts: imageHosts,
-    }),
-  };
+function withSanitizedDescriptions<
+  T extends { description?: string | null; descriptionLong?: string | null },
+>(input: T, imageHosts: readonly string[]): T {
+  const out = { ...input };
+  // both texts, by the same cleaner: the short and the long one stand on the same shop page
+  for (const field of ["description", "descriptionLong"] as const) {
+    const html = input[field];
+    if (typeof html === "string")
+      out[field] = sanitizeRichHtml(html, {
+        profile: "full",
+        allowedImageHosts: imageHosts,
+      });
+  }
+  return out;
 }
+
+/** A QR-lapra egyszerre kérhető termékek felső határa: 4 oldal (oldalanként 10). */
+export const POS_QR_SHEET_MAX = 40;
 
 @Injectable()
 export class ProductService {
@@ -118,22 +135,169 @@ export class ProductService {
     @Optional()
     @Inject(DOCUMENT_STORE)
     private readonly documentStore?: DocumentStore,
+    // the exact class, not a Pick or `| null`: with @Optional() anything else is injected as a silent undefined
+    @Optional()
+    private readonly webshopSlugs?: WebshopSlugService,
   ) {}
 
-  createProduct(input: CreateProductDto, actorUserId?: string) {
-    return this.products.create(
-      withSanitizedDescription(input, richTextImageHosts(this.environment)),
+  /**
+   * A LÉTREHOZÁS, ÉS UTÁNA A WEBSHOPOS TERMÉK SLUGJA (kártya 94f8e5d0, `WebshopSlugService.slugForNewProduct`). A slug a termék
+   * tranzakciója UTÁN keletkezik, mert az egyediségét a saját útja dönti el (újrapróbálással). Ha elhasal, a termék megmarad, és a
+   * slug a vetítés első körében keletkezik, ahogy eddig (D2): a létrehozás ezért nem bukik el, a hiba kódja a naplóba megy.
+   */
+  async createProduct(input: CreateProductDto, actorUserId?: string) {
+    const product = await this.products.create(
+      withSanitizedDescriptions(input, richTextImageHosts(this.environment)),
       actorUserId,
     );
+    let slug: string | null = null;
+    try {
+      slug = (await this.webshopSlugs?.slugForNewProduct(product.id)) ?? null;
+    } catch (error) {
+      this.logger.warn(
+        `Új termék (${product.id}): a webshop-slug most nem keletkezett (${error instanceof Error ? error.name : "ismeretlen"}); a vetítés első köre pótolja.`,
+      );
+    }
+    // the answer carries the listing the slug just made: the page shows the URL without a reload
+    return slug
+      ? ((await this.products.findById(product.id)) ?? product)
+      : product;
+  }
+
+  /**
+   * A BOLTI TERMÉKEK QR-LAPJA (Balázs 2026-12-12 19:21 UTC). A kód a cikkszám: a pénztár keresője a cikkszámra már keres, és a magyar kiosztású gépen az amerikai olvasó `ö`-t és `ü`-t ír a `0` és a `-`
+   * helyett, amit a kereső visszafordít (`huLayoutScanCandidate`). Csak a bolti termékre készül kód (OS-ben felvett, Acropora-gazdájú, készlet nélküli): ennek az eladása a pénztáron működik, a többié nem,
+   * és egy kinyomtatott kód, ami a pénztáron nem találna, rosszabb a semminél. A sorrend a kérésé; a kihagyott termék okával együtt jön vissza.
+   */
+  async posQrSheet(ids: string[]): Promise<PosQrSheetResponse> {
+    const unique = [...new Set(ids.filter((id) => id.trim() !== ""))];
+    if (unique.length === 0 || unique.length > POS_QR_SHEET_MAX)
+      throw new BadRequestException({
+        code: "POS_QR_SHEET_IDS",
+        message: `Legalább egy, legfeljebb ${POS_QR_SHEET_MAX} termék adható meg.`,
+      });
+    const rows = new Map(
+      (await this.products.posQrSheetRows(unique)).map((row) => [row.id, row]),
+    );
+    const items: PosQrSheetItem[] = [];
+    const skipped: PosQrSheetResponse["skipped"] = [];
+    for (const productId of unique) {
+      const row = rows.get(productId);
+      if (!row) skipped.push({ productId, reason: "NOT_FOUND" });
+      else if (
+        row.origin !== "LOCAL" ||
+        row.catalogAuthority !== "ACROPORA" ||
+        row.stockTracked
+      )
+        skipped.push({ productId, reason: "NOT_SHOP_ONLY" });
+      else if (!row.variants[0])
+        skipped.push({ productId, reason: "NO_VARIANT" });
+      else {
+        const variant = row.variants[0];
+        items.push({
+          productId,
+          name: row.name,
+          sku: variant.sku,
+          grossPrice: variant.sellingGrossPrice
+            ? variant.sellingGrossPrice.toFixed(0)
+            : null,
+          qrSvg: createAssetQrSvg(variant.sku),
+        });
+      }
+    }
+    return { items, skipped };
   }
 
   async updateProduct(id: string, input: UpdateProductDto) {
     const product = await this.requireProduct(id);
     this.assertLocallyManaged(product);
-    return this.products.update(
+    // AZ ISMERETLEN MÁRKA 400, nem az idegenkulcs-hiba 500-a (kártya 94f8e5d0, S2): a márka-választó a márka-listából kínál, de a szerver nem bízhat a hívóban. A `null` törli a márkát.
+    if (typeof input.brandId === "string") {
+      const brands = await this.products.listBrandOptions();
+      if (!brands.some((brand) => brand.id === input.brandId))
+        throw new BadRequestException({
+          code: "PRODUCT_BRAND_NOT_FOUND",
+          message: "Ilyen márka nincs a márkalistában.",
+        });
+    }
+    return this.products
+      .update(
+        id,
+        withSanitizedDescriptions(input, richTextImageHosts(this.environment)),
+      )
+      .catch(webshopRuleToHttp);
+  }
+
+  /**
+   * A WEBSHOPRA FELVÉTEL / KIZÁRÁS (kártya 94f8e5d0, S1, acrobot 71091). A felvétel után a termék webshop-slugja keletkezik (a `WebshopSlugService`, a termék tranzakciója UTÁN, mert az egyediségét a saját
+   * útja dönti el). Ha a slug most nem sikerül, a felvétel megmarad, és a vetítés első köre pótolja, ahogy a létrehozásnál; a vásárolhatóvá tételt addig a szabály úgyis megtartja (nincs webshop-slug).
+   */
+  async setWebshopExcluded(
+    id: string,
+    excluded: boolean,
+    actorUserId?: string,
+  ) {
+    await this.requireProduct(id);
+    const updated = await this.products
+      .setWebshopExcluded(id, excluded, actorUserId)
+      .catch(webshopRuleToHttp);
+    if (!updated) throw new NotFoundException("A termék nem található.");
+    if (excluded) return updated;
+    let slug: string | null = null;
+    try {
+      slug = (await this.webshopSlugs?.slugForNewProduct(id)) ?? null;
+    } catch (error) {
+      this.logger.warn(
+        `Webshopra felvett termék (${id}): a webshop-slug most nem keletkezett (${error instanceof Error ? error.name : "ismeretlen"}); a vetítés első köre pótolja.`,
+      );
+    }
+    return slug ? ((await this.products.findById(id)) ?? updated) : updated;
+  }
+
+  /**
+   * AZ OS ELREJTI A TERMÉKET A WEBSHOPBÓL, BÁRMELY GAZDÁJÚ TERMÉKEN (task os-webshop-kategoria-felulir, acrobot 74679). NINCS `assertLocallyManaged`: a mező Acropora-tulajdonú, a UNAS-szinkron nem írja, ezért a
+   * UNAS-gazdájú terméken is írható (a teljes szerkesztés ott 409). A hiányzó termék 404.
+   */
+  async setWebshopHidden(id: string, hidden: boolean, actorUserId?: string) {
+    await this.requireProduct(id);
+    const updated = await this.products.setWebshopHidden(
       id,
-      withSanitizedDescription(input, richTextImageHosts(this.environment)),
+      hidden,
+      actorUserId,
     );
+    if (!updated) throw new NotFoundException("A termék nem található.");
+    return updated;
+  }
+
+  /**
+   * AZ OS SAJAT RENDELESI KORLATA (acrobot 77810, kartya 53e6be68). NINCS `assertLocallyManaged`: a ket mezo Acropora-tulajdonu, a UNAS-szinkron nem
+   * irja, ezert a UNAS-gazdaju termeken is irhato. A hianyzo termek 404.
+   */
+  async setOrderLimits(
+    id: string,
+    limits: {
+      minimumOrderQuantity: number | null;
+      orderQuantityStep: number | null;
+    },
+    actorUserId?: string,
+  ) {
+    const product = await this.requireProduct(id);
+    // a minimum above the maximum the shop applies (the mirror's: there is no own maximum) would let an order through above the maximum
+    // (the storefront takes the minimum then; barracuda on #3633): named at the save, not found in the shop
+    const maximum = Number(product.unasMirror?.maximumOrderQuantity ?? NaN);
+    if (
+      limits.minimumOrderQuantity !== null &&
+      Number.isFinite(maximum) &&
+      limits.minimumOrderQuantity > maximum
+    )
+      throw new BadRequestException({
+        code: "ORDER_LIMIT_ABOVE_MAXIMUM",
+        message: `A legkisebb rendelhető mennyiség (${limits.minimumOrderQuantity}) nagyobb, mint a legnagyobb (${maximum}).`,
+        maximum,
+      });
+    const updated = await this.products.setOrderLimits(id, limits, actorUserId);
+    if (!updated) throw new NotFoundException("A termék nem található.");
+    return updated;
   }
 
   /**
@@ -162,6 +326,7 @@ export class ProductService {
     return {
       ...detail,
       descriptionImageHosts: richTextImageHosts(this.environment),
+      descriptionShopOrigin: homepageStorefrontUrl(this.environment),
     };
   }
 
@@ -189,6 +354,42 @@ export class ProductService {
         now,
       )
       .catch(saleConflictToHttp);
+    if (!updated)
+      throw new NotFoundException({
+        code: "PRODUCT_VARIANT_NOT_FOUND",
+        message: "A változat nem ehhez a termékhez tartozik.",
+      });
+    return updated;
+  }
+
+  /**
+   * A HELYI TERMÉK KÉSZLETKEZELÉSE (kártya 94f8e5d0, acrobot 71040). Nincs `assertLocallyManaged`: a szabály maga mondja ki, hogy csak az OS-ben felvett termék kapcsolható
+   * (a UNAS- és az átvett termék 409 `NOT_LOCAL`-lal), és hogy készlet vagy mozgás mellett miért nem.
+   */
+  async setStockTracked(
+    id: string,
+    stockTracked: boolean,
+    actorUserId?: string,
+  ) {
+    await this.requireProduct(id);
+    const updated = await this.products
+      .setStockTracked(id, stockTracked, actorUserId)
+      .catch(stockRuleToHttp);
+    if (!updated) throw new NotFoundException("A termék nem található.");
+    return updated;
+  }
+
+  /** A helyi termék változatának mértékegysége (kártya 94f8e5d0, acrobot 71040): ugyanaz a szabály-út, mint a készletkezelésnél. */
+  async setVariantUnit(
+    id: string,
+    variantId: string,
+    unit: string,
+    actorUserId?: string,
+  ) {
+    await this.requireProduct(id);
+    const updated = await this.products
+      .setVariantUnit(id, variantId, unit.trim(), actorUserId)
+      .catch(stockRuleToHttp);
     if (!updated)
       throw new NotFoundException({
         code: "PRODUCT_VARIANT_NOT_FOUND",
@@ -499,12 +700,22 @@ export class ProductService {
     return updated;
   }
 
-  /** The detail, with the image hosts its description editor may use. */
+  /**
+   * The detail, with what its description editor has to know: the image hosts
+   * it may use, the shop its links point into, and whether the shop shows an
+   * approved text in place of ours.
+   */
   async getProduct(id: string) {
     const product = await this.requireProduct(id);
     return {
       ...product,
       descriptionImageHosts: richTextImageHosts(this.environment),
+      descriptionShopOrigin: homepageStorefrontUrl(this.environment),
+      shopShowsApprovedCopy:
+        product.catalogAuthority === "ACROPORA" &&
+        !product.webshopExcluded &&
+        projectKnowledgeEnabled(this.environment) &&
+        (await this.products.hasApprovedCopyFor(id, product.catalogAuthority)),
     };
   }
 
@@ -564,6 +775,23 @@ function variantNotFound() {
 }
 
 /** Az akció és a rendes ár ütközése 409, a két árral együtt. */
+function stockRuleToHttp(error: unknown): never {
+  if (!(error instanceof StockRuleConflict)) throw error;
+  throw new ConflictException({
+    code: `PRODUCT_STOCK_${error.code}`,
+    message: error.detail,
+  });
+}
+
+/** A webshop-kapcsoló tiltása 409, a szabály magyar mondatával. */
+function webshopRuleToHttp(error: unknown): never {
+  if (!(error instanceof WebshopRuleConflict)) throw error;
+  throw new ConflictException({
+    code: `PRODUCT_WEBSHOP_${error.code}`,
+    message: error.detail,
+  });
+}
+
 function saleConflictToHttp(error: unknown): never {
   if (!(error instanceof VariantSaleConflict)) throw error;
   if (error.code === "own-price-missing")

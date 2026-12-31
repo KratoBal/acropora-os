@@ -69,8 +69,10 @@ export const sv = {
   // THE ONE TAB SHAPE OF THE LISTS (Picasso's screen inventory 2026-11-25, R9; acrobot 62497): every list's tabs are this pill,
   // because Balázs said twice that the other two did not show the active tab (2026-10-01: the underline; 2026-11-02: the pale
   // green). A tab's number stands after its label, in the label's colour: white on the active tab, grey on the others.
+  // the idle number in the label's own grey (Picasso on #3497, 2026-12-15): grey-400 was 2.4:1 on the page, grey-500 4.39:1;
+  // grey-600 is 6.6:1 light and 7.9:1 dark, above the 4.5:1 of small text
   pillTabCount: "ml-1.5 tabular-nums text-xs",
-  pillTabCountIdle: "font-normal text-pilot-grey-400",
+  pillTabCountIdle: "font-normal text-pilot-grey-600",
   pillTabCountActive: "font-semibold text-white",
 
   /** `.search` -- a kereso mezo kerete. */

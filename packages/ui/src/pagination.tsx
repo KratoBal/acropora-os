@@ -48,6 +48,14 @@ export interface PaginationProps extends HTMLAttributes<HTMLElement> {
    * a komponens sem talál ki ilyet.
    */
   variant?: "prevNext" | "numberedGrey" | "numberedTeal" | "directionF";
+  /**
+   * `false`: the source does not know how many pages there are, only whether there is a next one (the media library says so: it gives
+   * no count for a search). `totalPages` is then only "at least this many" (the next page included), and the label must not say it as a
+   * total: "1. oldal", not "1. / 2 oldal" when there are three (Balázs, 2026-12-11, card 4ddd7996). The next button stays on while
+   * `page < totalPages`. Default `true`: every other list is unchanged. The numbered variants list the pages they are given, and are
+   * not used with an unknown total.
+   */
+  totalKnown?: boolean;
 }
 
 export function Pagination({
@@ -57,6 +65,7 @@ export function Pagination({
   totalPages,
   position = "bottom",
   variant = "prevNext",
+  totalKnown = true,
   ...props
 }: PaginationProps) {
   const safeTotal = Math.max(1, totalPages);
@@ -93,7 +102,7 @@ export function Pagination({
             Előző
           </Button>
           <span className="min-w-24 text-center text-sm text-dusk-700">
-            {page}. / {safeTotal} oldal
+            {totalKnown ? `${page}. / ${safeTotal} oldal` : `${page}. oldal`}
           </span>
           <Button
             variant="secondary"
@@ -123,7 +132,7 @@ export function Pagination({
             Előző
           </button>
           <span className="min-w-16 px-2 text-center text-sm text-pilot-grey-500">
-            {page}. / {safeTotal}
+            {totalKnown ? `${page}. / ${safeTotal}` : `${page}.`}
             {position === "bottom" ? " oldal" : ""}
           </span>
           <button

@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import { GAME_GRAND_PRIZE_NAME } from "@acropora/types";
+
 import { GAME_PRIVACY_VERSION, GAME_RULES_VERSION } from "./game-consent.js";
 import { TEST_TOKEN_PREFIX } from "./game-confirmation-mail.js";
 
@@ -55,5 +57,24 @@ describe("the test mail's token prefix", () => {
     );
     // a real token is base64url (A-Z a-z 0-9 - _): no dot, so it can never start with the prefix
     assert.ok(TEST_TOKEN_PREFIX.includes("."));
+  });
+});
+
+/*
+  WHAT TURNS THIS RED (barracuda, review of #3424): the grand prize the live Christmas draw shows (`GAME_GRAND_PRIZE_NAME`) and the
+  one the rules name (7.2 of the game page's rules) drifting apart. The name is a constant on purpose (an edit of the legal text must
+  not rewrite the draw screen at run time), so a change of the prize has to touch both: this makes a one-sided change red.
+*/
+describe("the grand prize of the live Christmas draw", () => {
+  it("is the one point 7.2 of the rules names", () => {
+    const source = readFileSync(PAGE, "utf8");
+    const start = source.indexOf('"7.2. Fődíj"');
+    assert.ok(start > 0, "the rules have no 7.2 grand prize section");
+    const next = source.indexOf('fajta: "alcim"', start);
+    const section = source.slice(start, next > start ? next : undefined);
+    assert.ok(
+      section.includes(GAME_GRAND_PRIZE_NAME),
+      `7.2 of the rules does not name "${GAME_GRAND_PRIZE_NAME}"`,
+    );
   });
 });

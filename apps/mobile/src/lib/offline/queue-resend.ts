@@ -47,17 +47,12 @@
  * === A TETELNEL AZ INDOK MAS, ES EZERT MAS A MONDAT IS ===
  *
  * A munkalap-TETEL (`worksheet-line`) sora ugyanugy nem javithato, de NEM
- * ugyanabbol az okbol, es egy kozos mondat itt HAZUDNA. A tetel konfliktusa
- * merve EGYFELE lehet: a szerver 409-et ad, ha a lap mar nem piszkozat
- * (`requireDraftVersionId`, illetve a `version-gone` ag). Merve 2026-09-04 a
- * `worksheets.service.ts`-ben: ezen az uton MAS conflict-forras nincs, a 422-t
- * pedig ez a modul sehol nem allitja elo.
- *
- * Vagyis a tetel torzsenek atirasa SEMMIN nem segitene: nem a szoveggel van
- * baj, hanem azzal, hogy a lap kozben lezarult. Az "ezt csak az irodabol lehet
- * feloldani" mondat itt azt igerne, hogy valaki mas majd atengedi -- pedig
- * lezart lapra tetel egyaltalan nem vehet fel. A kijarat az elvetes, es azt a
- * kepernyonek MEG KELL INDOKOLNIA (acrobot dontese, 2026-09-04).
+ * ugyanabbol az okbol, es egy kozos mondat itt HAZUDNA. A tetel tipikus
+ * elutasitasa a 409: a lap mar nem piszkozat (`requireDraftVersionId`, illetve
+ * a `version-gone` ag); 400 is johet (rossz torzs). A torzs atirasa a lezart
+ * lapon nem segitene, ezert itt nincs javitas: ujraprobalas (ha az ok az
+ * irodaban elharult) vagy elvetes, es azt a kepernyonek MEG KELL INDOKOLNIA
+ * (acrobot dontese, 2026-09-04).
  *
  * A tipusok SAJAT, szerkezeti alakok: ez a fajl a teszt-forditasba is bekerul,
  * az pedig nem ismeri az `@/` aliast. A fajta-listat viszont a `sync-queue.ts`
@@ -193,9 +188,9 @@ const JAVITAS_ELUTASITAS_MUVELET: Record<SyncOperation, string | null> = {
 const JAVITAS_ELUTASITAS: Record<SyncEntityType, string | null> = {
   asset: null,
   worksheet:
-    "Ezt a felvitelt egyelőre csak az irodából lehet feloldani. Szándékos szűkítés: ma az eszköz-felvitel javítható a telefonon.",
+    "Ezt a felvitelt a telefonon nem lehet átírni. Szándékos szűkítés: ma csak az eszköz-felvitel javítható. Az elutasítás oka fent áll: ha az irodából elhárítják, újrapróbálhatod; ha nem kell, vesd el. Amit beírtál, addig itt marad.",
   "worksheet-line":
-    "Ezt a tételt nem a szövege miatt utasította el a szerver, hanem azért, mert a munkalap időközben lezárult, és lezárt lapra tétel nem vehető fel. Átírni tehát nincs mit rajta: vagy az irodában nyitnak új verziót a lapból, vagy elveted. Amit beírtál, addig itt marad.",
+    "Ezt a tételt a telefonon nem lehet átírni; az elutasítás oka fent áll. Ha a munkalap időközben lezárult, lezárt lapra tétel nem vehető fel: az irodában nyitnak új verziót a lapból. Ha az ok elhárult, újrapróbálhatod; különben elveted, és újra felveszed. Amit beírtál, addig itt marad.",
   /**
    * A JEGY EGYELORE NEM JAVITHATO A TELEFONON, es ez SZUKITES, nem hiany.
    *
@@ -204,19 +199,19 @@ const JAVITAS_ELUTASITAS: Record<SyncEntityType, string | null> = {
    * nem csak azt, hogy nem megy.
    */
   "service-job":
-    "Ezt a hibajegyet egyelőre csak az irodából lehet feloldani. Szándékos szűkítés: ma az eszköz-felvitel javítható a telefonon. Amit beírtál, addig itt marad.",
+    "Ezt a hibajegyet a telefonon nem lehet átírni. Szándékos szűkítés: ma csak az eszköz-felvitel javítható. Az elutasítás oka fent áll: ha az irodából elhárítják, újrapróbálhatod; ha nem kell, vesd el. Amit beírtál, addig itt marad.",
   /**
    * UGYANAZ A SZUKITES, MINT A MUNKALAPNAL ES A JEGYNEL: az akvarium
    * felvitele MA nem javithato a telefonon, csak az iroda oldalan.
    */
   aquarium:
-    "Ezt az akváriumot egyelőre csak az irodából lehet feloldani. Szándékos szűkítés: ma az eszköz-felvitel javítható a telefonon. Amit beírtál, addig itt marad.",
+    "Ezt az akváriumot a telefonon nem lehet átírni. Szándékos szűkítés: ma csak az eszköz-felvitel javítható. Az elutasítás oka fent áll: ha az irodából elhárítják, újrapróbálhatod; ha nem kell, vesd el. Amit beírtál, addig itt marad.",
   /** UGYANAZ A SZUKITES, mint az akvarium sajat felvitelenel. */
   "aquarium-measurement":
-    "Ezt a vízmérést egyelőre csak az irodából lehet feloldani. Szándékos szűkítés: ma az eszköz-felvitel javítható a telefonon. Amit beírtál, addig itt marad.",
+    "Ezt a vízmérést a telefonon nem lehet átírni. Szándékos szűkítés: ma csak az eszköz-felvitel javítható. Az elutasítás oka fent áll: ha az irodából elhárítják, újrapróbálhatod; ha nem kell, vesd el. Amit beírtál, addig itt marad.",
   /** UGYANAZ A SZŰKÍTÉS: az üzemeltetési napló bejegyzése ma nem javítható a telefonon, csak az irodából. */
   "operations-entry":
-    "Ezt az üzemeltetési naplóbejegyzést egyelőre csak az irodából lehet feloldani. Szándékos szűkítés: ma az eszköz-felvitel javítható a telefonon. Amit beírtál, addig itt marad.",
+    "Ezt az üzemeltetési naplóbejegyzést a telefonon nem lehet átírni. Szándékos szűkítés: ma csak az eszköz-felvitel javítható. Az elutasítás oka fent áll: ha az irodából elhárítják, újrapróbálhatod; ha nem kell, vesd el. Amit beírtál, addig itt marad.",
 };
 
 /** Amit az ujrakuldes a soron megvaltoztat. */

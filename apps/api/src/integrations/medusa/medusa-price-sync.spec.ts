@@ -9,7 +9,10 @@ import {
   priceFailureKind,
   priceConflictShape,
   priceRetryProducts,
+  priceRetryState,
   recordPriceAttempt,
+  markPricePending,
+  storedPriceStops,
 } from "./medusa-price-sync.js";
 
 /**
@@ -146,6 +149,44 @@ describe("priceRetryProducts és recordPriceAttempt", () => {
   health-ben), egy ismert alak `other`-be esik (a szám nem mondja meg az okot), vagy egy termék több változata egynek
   számít.
 */
+describe("a felbeszakadt kör jele (kártya 90195257)", () => {
+  it("azonnal újra megy (nem vár egy órát), és nem látszik ár-megállásként", async () => {
+    const kulsok: string[] = [];
+    const sorok = new Map<
+      string,
+      { entityId: string; lastSyncedAt: Date | null; metadata: unknown }
+    >();
+    const db = {
+      externalReference: {
+        findMany: async () => [...sorok.values()],
+        upsert: async (args: unknown) => {
+          const a = args as {
+            create: { entityId: string; externalId: string; metadata: unknown };
+          };
+          kulsok.push(a.create.externalId);
+          sorok.set(a.create.entityId, {
+            entityId: a.create.entityId,
+            lastSyncedAt: null,
+            metadata: a.create.metadata,
+          });
+          return {};
+        },
+      },
+    };
+    await markPricePending(db, {
+      productId: "uj",
+      startedAt: MOST,
+    });
+    // a mark never carries a real shop id: a stale row of a re-linked product may still hold it, and the write must not collide
+    assert.equal(kulsok[0], "pending:uj");
+    assert.deepEqual(await priceRetryState(db, MOST), {
+      retry: ["uj"],
+      pending: ["uj"],
+    });
+    assert.deepEqual(await storedPriceStops(db), []);
+  });
+});
+
 describe("priceFailureKind és priceFailureCounts", () => {
   it("minden ismert alakból csak a fajta kódja marad", () => {
     for (const [reason, kind] of [

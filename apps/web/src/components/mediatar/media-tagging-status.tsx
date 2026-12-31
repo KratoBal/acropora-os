@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "@/lib/api/client";
 import { mediatarApi } from "@/lib/api/mediatar";
 import { PilotButton } from "@/components/pilot/pilot-ui";
+import { MediaTaggingAlbums } from "./media-tagging-albums";
 
 /**
  * A CÍMKÉZÉS ÁLLAPOTA (task mediatar-cimkezes-allapot). Balázs azért kapcsoltatta be az AI-címkézést, hogy „le tudjuk merni milyen
@@ -32,7 +33,7 @@ interface StatusData {
 }
 
 export function remainingText(progress: MediaTaggingProgress): string {
-  if (!progress.albumSet) return "Nincs kijelölt album";
+  if (!progress.albumSet) return "Nincs bekapcsolt album";
   if (progress.remaining === null) return "A fotótár nem válaszolt";
   return `kb. ${formatNumber(progress.remaining, 0)} kép`;
 }
@@ -88,6 +89,7 @@ export function MediaTaggingStatus({ token }: { token: string }) {
       <div className="flex flex-col gap-4 border-t border-pilot-grey-100 px-5 py-4">
         {error ? <p className="text-sm text-red-700">{error}</p> : null}
         {data ? <StatusBody data={data} /> : null}
+        <MediaTaggingAlbums token={token} />
         <div className="flex flex-wrap items-center gap-3">
           <PilotButton
             variant="secondary"
@@ -114,7 +116,7 @@ function StatusBody({ data }: { data: StatusData }) {
         <Tile
           title="Mai hívások"
           value={`${formatNumber(usage.calls, 0)} / ${formatNumber(usage.limit, 0)}`}
-          sub="a napi fizetős keretből"
+          sub={scheduledText(usage.scheduledDaily)}
         />
         <Tile
           title="Bemeneti token ma"
@@ -125,7 +127,7 @@ function StatusBody({ data }: { data: StatusData }) {
           value={formatNumber(usage.outputTokens, 0)}
         />
         <Tile
-          title="Hátra az albumból"
+          title="Hátra a bekapcsolt albumokból"
           value={remainingText(progress)}
           sub={
             progress.albumSet && progress.albumAssetCount !== null
@@ -196,6 +198,16 @@ function StatusBody({ data }: { data: StatusData }) {
       </div>
     </>
   );
+}
+
+/**
+ * A KÉT KERET EGY MONDATBAN (task os-mediatar-cimkezes-albumok): a 200 az összes fizetős hívás napi plafonja, az ütemezett körök napi része
+ * ennek a része, nem egy második plafon. Ha a kettő külön állna, ellentmondásnak olvasnák.
+ */
+export function scheduledText(scheduledDaily: number | null): string {
+  return scheduledDaily === null
+    ? "a napi fizetős keretből; az ütemezett címkézés ki van kapcsolva"
+    : `a napi fizetős keretből; ebből az ütemezett körök legfeljebb ${formatNumber(scheduledDaily, 0)} képet küldenek naponta`;
 }
 
 function Num({ value }: { value: number }) {

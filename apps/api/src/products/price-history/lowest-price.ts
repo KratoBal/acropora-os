@@ -73,6 +73,11 @@ export interface LowestPrice {
   windowStart: Date;
   /** the start of the reduction: the (exclusive) end of the window */
   reductionStart: Date;
+  /**
+   * when the running reduction ends, if known (the own sale's end; `lowestPriceBeforeCurrentReduction` sets it): the Omnibus key
+   * carries it, so a reader stops announcing the reduction when the shop's price list stops, not at the next projection round
+   */
+  reductionEnd?: Date | null;
   /** every moment of the window has a known price */
   complete: boolean;
   /**
@@ -216,9 +221,15 @@ export function currentReductionStart(
   variantId: string,
   ownSale: OwnSaleRow | null,
   now: Date,
+  /**
+   * A UNAS tukor akcioja csokkentesnek szamit-e. `false`, ha a bolt nem kapja meg (`MEDUSA_PROJECT_UNAS_SALES` nincs bekapcsolva): a bolt a listaron
+   * arul, nincs futo csokkentes, tehat nincs hivatkozasi ar sem (a kulcs torlodik). Alapbol igen (a regi viselkedes).
+   */
+  mirrorReductions: boolean = true,
 ): Date | null {
   if (ownSale && isOwnSaleActive(ownSale, now))
     return ownSale.sellingSaleStartsAt;
+  if (!mirrorReductions) return null;
   if (rows.some((row) => row.variantId === variantId)) return null;
   const mirror = rows.filter((row) => row.variantId === null).sort(byTime);
   const last = mirror[mirror.length - 1];

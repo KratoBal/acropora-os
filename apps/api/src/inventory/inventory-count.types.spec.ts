@@ -18,7 +18,11 @@ function line(
     countedQty: countedQty === null ? null : new Prisma.Decimal(countedQty),
     syncStatus: "PENDING",
     syncError: null,
-    variant: { sku, product: { name: `Termék ${sku}` } },
+    countedAt: null,
+    countedBy: null,
+    addedAt: null,
+    addedBy: null,
+    variant: { sku, product: { name: `Termék ${sku}` }, barcodes: [] },
   };
 }
 
@@ -34,8 +38,10 @@ function count(
     createdAt: new Date("2026-07-21T10:00:00.000Z"),
     uploadedAt: null,
     correctedAt: null,
+    discardedAt: null,
     warehouse: { name: "Fő raktár" },
     startedBy: { displayName: "Teszt Felhasználó" },
+    discardedBy: null,
     lines,
   };
 }

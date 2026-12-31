@@ -15,9 +15,14 @@ import {
   Min,
   ValidateNested,
 } from "class-validator";
-import { POS_MANUAL_VAT_RATES } from "@acropora/types";
+import { POS_MANUAL_VAT_RATES, POS_REQUEST_KEY_PATTERN } from "@acropora/types";
 
-const POS_PAYMENT_METHODS = ["CASH", "CARD", "TRANSFER", "CASH_DESK"] as const;
+export const POS_PAYMENT_METHODS = [
+  "CASH",
+  "CARD",
+  "TRANSFER",
+  "CASH_DESK",
+] as const;
 
 export class CreatePosSaleLineDto {
   // VAGY termék, VAGY kézi tétel (hétfői lista M3); hogy pontosan az egyik
@@ -68,6 +73,12 @@ export class PosLoyaltyRedeemDto {
 }
 
 export class CreatePosSaleDto {
+  /** Optional: a till page opened before the key existed sends none. */
+  @IsOptional()
+  @IsString()
+  @Matches(POS_REQUEST_KEY_PATTERN)
+  key?: string;
+
   @IsIn(POS_PAYMENT_METHODS)
   paymentMethod!: (typeof POS_PAYMENT_METHODS)[number];
 

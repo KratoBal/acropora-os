@@ -31,6 +31,13 @@ import { Prisma } from "@acropora/database";
 /// reported as such (see stock-reconciliation.service.ts's
 /// INVALID_LEDGER_DATA status), not silently assigned a guessed sign.
 ///
+/// SINCE THE STOCK-TAKE REVIEW'S POINT 17 (migration 20261217010000): the
+/// writer also stores the signed delta, `StockMovementLine.signedQuantity`,
+/// on every new line, and a line that has it is summed by it, whatever its
+/// type. The paragraphs above still hold for every line written before:
+/// those keep `signedQuantity` NULL (no backfill), and for them the type
+/// (or a known key prefix) decides, an ADJUSTMENT staying ambiguous.
+///
 /// TRANSFER, RESERVATION, RESERVATION_RELEASE, DAMAGE and OPENING_BALANCE
 /// exist in the Prisma enum but - confirmed by a full-repo search - have no
 /// producer anywhere in the current codebase. PURCHASE_RECEIPT, SALE,
@@ -41,7 +48,9 @@ import { Prisma } from "@acropora/database";
 /// correction) by the mortality log since 2026-10-07 (mortality-stock.ts),
 /// always with SCRAP = -1, as listed below; INTERNAL_USE by the POS "Belső
 /// felhasználás" since 2026-11-20 (pos-internal-use.repository.ts, card
-/// ec51e614), always a decrease, INTERNAL_USE = -1. DAMAGE/OPENING_BALANCE have an
+/// ec51e614), always a decrease, INTERNAL_USE = -1; RETURN_IN also by the
+/// till return since 2026-12 (pos-return.repository.ts, card 0beddccf),
+/// referenced as `PosReturn`, never `SalesOrder`. DAMAGE/OPENING_BALANCE have an
 /// intuitively fixed sign and are listed below for forward-compatibility
 /// (so wiring up a future producer for them doesn't ALSO require touching
 /// the reconciliation engine), but since nothing produces them yet there is
@@ -79,14 +88,47 @@ export const SIGN_AMBIGUOUS_MOVEMENT_TYPES: ReadonlySet<string> = new Set([
   "ADJUSTMENT",
 ]);
 
+/// An ADJUSTMENT whose sign IS known from the code that wrote it, by its idempotency key (task os-beszerzes-sztorno-mozgastipus,
+/// murena's finding on card 60c1aa6b). The supplier invoice cancel wrote `ADJUSTMENT` under `PURCHASE_INVOICE_CANCEL:<id>` from its
+/// first version (#1620, 2026-10-08) until it was changed to `RETURN_OUT`: always the negated received quantity, so always a
+/// decrease. Recognised here so the products of the invoices cancelled before the change stay provable without a data migration.
+/// Only a prefix written by one known code path belongs here; a leltár (count) ADJUSTMENT stays ambiguous.
+export const KNOWN_SIGN_ADJUSTMENT_KEY_PREFIXES: Readonly<
+  Record<string, 1 | -1>
+> = Object.freeze({
+  "PURCHASE_INVOICE_CANCEL:": -1,
+});
+
 export interface LedgerMovementLine {
   variantId: string;
   quantity: Prisma.Decimal;
+  /**
+   * The signed effect on onHand, written by `postInventoryMovement` since the stock-take review's point 17; `null` or absent on a
+   * line written before. When present it IS the delta the writer applied, so the line is provable whatever its movement's type
+   * (an ADJUSTMENT included); without it the type decides, as before.
+   */
+  signedQuantity?: Prisma.Decimal | null;
 }
 
 export interface LedgerMovement {
   type: string;
+  /** The movement's idempotency key, when the caller has it: an ADJUSTMENT written by a known code path is provable by it. */
+  idempotencyKey?: string | null;
   lines: readonly LedgerMovementLine[];
+}
+
+/** The sign of a movement when it is provable, else `undefined`: by its type, or for an ADJUSTMENT by a known key prefix. */
+function provableSign(movement: LedgerMovement): 1 | -1 | undefined {
+  if (SIGN_AMBIGUOUS_MOVEMENT_TYPES.has(movement.type)) {
+    const key = movement.idempotencyKey ?? "";
+    const prefix = Object.keys(KNOWN_SIGN_ADJUSTMENT_KEY_PREFIXES).find((p) =>
+      key.startsWith(p),
+    );
+    return prefix === undefined
+      ? undefined
+      : KNOWN_SIGN_ADJUSTMENT_KEY_PREFIXES[prefix];
+  }
+  return LEDGER_PROVABLE_MOVEMENT_SIGN[movement.type];
 }
 
 export interface LedgerClassification {
@@ -118,11 +160,18 @@ export function classifyLedgerMovements(
   const unprovableVariantIds = new Set<string>();
 
   for (const movement of movements) {
-    const sign = LEDGER_PROVABLE_MOVEMENT_SIGN[movement.type];
-    const ambiguous =
-      sign === undefined || SIGN_AMBIGUOUS_MOVEMENT_TYPES.has(movement.type);
+    const sign = provableSign(movement);
     for (const line of movement.lines) {
-      if (ambiguous) {
+      if (line.signedQuantity !== null && line.signedQuantity !== undefined) {
+        provableNetByVariant.set(
+          line.variantId,
+          (
+            provableNetByVariant.get(line.variantId) ?? new Prisma.Decimal(0)
+          ).plus(line.signedQuantity),
+        );
+        continue;
+      }
+      if (sign === undefined) {
         unprovableVariantIds.add(line.variantId);
         continue;
       }

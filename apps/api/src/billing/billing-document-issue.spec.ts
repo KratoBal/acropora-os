@@ -18,8 +18,12 @@ import {
   webshopFinalInvoiceProblem,
 } from "./billing-document-issue.js";
 import { toSzamlazzAgentInput } from "./billing-document-szamlazz.adapter.js";
-import { finalLineOfQuoteItem } from "./billing-final-lines.js";
-import { draftLinesOf } from "./billing-draft-lines.js";
+import {
+  finalDraftLinesOf,
+  finalLineOfQuoteItem,
+  finalLinesSource,
+} from "./billing-final-lines.js";
+import { draftLinesOf, proformaRateSources } from "./billing-draft-lines.js";
 import {
   allocateMilestone,
   milestoneProformaLines,
@@ -27,6 +31,17 @@ import {
 import { invoiceDraftOf } from "../orders/webshop-orders/webshop-order-invoice.rules.js";
 import type { MedusaOrderDetailRow } from "../integrations/medusa/medusa-admin.client.js";
 import type { BillingDocumentRow } from "./billing-documents.repository.js";
+
+/** The advance invoice's own issued line (2026-12-16): the final invoice deducts it rate by rate (`advanceDeductionLines`). */
+const advanceLines = (net: string, rate = "27") => [
+  {
+    kind: "ITEM",
+    quantity: new Prisma.Decimal("1"),
+    unitNet: new Prisma.Decimal(net),
+    netAmount: new Prisma.Decimal(net),
+    vatRatePercent: new Prisma.Decimal(rate),
+  },
+];
 
 const d = (value: string) => new Prisma.Decimal(value);
 
@@ -423,6 +438,8 @@ describe("the advance's number on the final invoice", () => {
       documentType: "ADVANCE_INVOICE",
       invoiceNumber: "E-ELO-1",
       grossAmount: d("1270"),
+      lines: advanceLines("1000"),
+      currency: "HUF",
     };
     assert.match(
       xml(row({ documentType: "FINAL_INVOICE", referencedInvoice })),
@@ -432,6 +449,165 @@ describe("the advance's number on the final invoice", () => {
       xml(row({ referencedInvoice })),
       /elolegSzamlaszam|vegszamla/,
     );
+  });
+});
+
+/*
+  AZ ELŐLEG LEVONÁSA A VÉGSZÁMLÁN (éles hiba, Balázs 2026-12-16 08:52 UTC: az E-CRPR-2026-37 a teljes 1 906 824-et kérte, a Számlázz.hu
+  a vegszamla + elolegSzamlaszam mellett nem vonta le a 60%-os E-CRPR-2026-24 előleget, 1 121 819 bruttó). MI PIROSÍT: a végszámla
+  XML-je levonó sor nélkül megy; a levonás nem az előleg saját kulcsonkénti összege (kerekítve, ahogy kiment); a fizetendő (a
+  Számlázz.hu végösszege) nem az összes mínusz az előleg; a tételek összege (a végszámla saját ellenőrzéseié) megváltozik; egy
+  előleg, aminek a sorai nem adják ki a kiállított végösszegét, mégis kimegy; egy számla levonást kap.
+*/
+describe("the advance deducted on the final invoice", () => {
+  const issueXml = (
+    input: Extract<ReturnType<typeof buildIssueInput>, { ok: true }>,
+  ) =>
+    buildSzamlazzAgentInvoiceXml(
+      toSzamlazzAgentInput(input.document, {
+        agentKey: "k",
+        previewOnly: false,
+      }),
+    );
+  const tetelek = (xml: string) =>
+    [...xml.matchAll(/<tetel>([\s\S]*?)<\/tetel>/g)].map((m) => {
+      const tag = (name: string) =>
+        m[1]!.match(new RegExp(`<${name}>([^<]*)</${name}>`))?.[1] ?? null;
+      return {
+        megnevezes: tag("megnevezes"),
+        afakulcs: tag("afakulcs"),
+        nettoErtek: tag("nettoErtek"),
+        afaErtek: tag("afaErtek"),
+        bruttoErtek: tag("bruttoErtek"),
+      };
+    });
+  // the 60% advance of the case: one line "Előleg (60%)" at 27%, 1 121 819 gross as Számlázz.hu issued it
+  const advance60 = {
+    id: "adv-1",
+    documentType: "ADVANCE_INVOICE",
+    invoiceNumber: "E-CRPR-2026-24",
+    grossAmount: d("1121819"),
+    currency: "HUF",
+    lines: advanceLines("883322.05"),
+    correctionInvoices: [],
+  };
+  const final = (over: Record<string, unknown> = {}) =>
+    row({
+      documentType: "FINAL_INVOICE",
+      referencedInvoice: advance60,
+      // the quote's full items, as the final draft carries them
+      lines: [
+        line({
+          id: "l-1",
+          description: "Akvárium rendszer",
+          quantity: d("1"),
+          unit: "db",
+          unitNet: d("1200000"),
+          vatRatePercent: d("27"),
+          netAmount: d("1200000"),
+          vatAmount: d("324000"),
+          grossAmount: d("1524000"),
+        }),
+        line({
+          id: "l-2",
+          position: 2,
+          description: "Telepítés",
+          quantity: d("3"),
+          unit: "óra",
+          unitNet: d("100479"),
+          vatRatePercent: d("27"),
+          netAmount: d("301437"),
+          vatAmount: d("81387.99"),
+          grossAmount: d("382824.99"),
+        }),
+      ],
+      ...over,
+    });
+
+  it("the 60% advance case: one negative line per rate with the advance's own amounts; what is left to pay is the total minus the advance", () => {
+    const input = buildIssueInput(final());
+    assert.ok(input.ok);
+    assert.deepEqual(input.advanceDeduction, [
+      {
+        vatRatePercent: "27",
+        netAmount: "-883322",
+        vatAmount: "-238497",
+        grossAmount: "-1121819",
+      },
+    ]);
+    // the items' own total stays the full price (the final invoice's checks read it)
+    assert.equal(input.totals.grossAmount, "1906825");
+    // what Számlázz.hu will say the invoice's total is: the total minus the advance
+    assert.equal(input.sentTotals.grossAmount, "785006");
+    const xml = issueXml(input);
+    assert.match(
+      xml,
+      /<vegszamla>true<\/vegszamla><elolegSzamlaszam>E-CRPR-2026-24<\/elolegSzamlaszam>/,
+    );
+    const items = tetelek(xml);
+    assert.equal(items.length, 3);
+    assert.deepEqual(items[2], {
+      megnevezes: "Előleg levonása (E-CRPR-2026-24, 27% ÁFA)",
+      afakulcs: "27",
+      nettoErtek: "-883322",
+      afaErtek: "-238497",
+      bruttoErtek: "-1121819",
+    });
+    // the sent lines add up to the payable
+    const sum = items.reduce(
+      (acc, i) => acc.plus(i.bruttoErtek ?? "0"),
+      d("0"),
+    );
+    assert.equal(sum.toFixed(0), d("1906824.99").minus("1121819").toFixed(0));
+  });
+
+  it("a mixed-rate advance is deducted on each of its rates, the higher rate first", () => {
+    const input = buildIssueInput(
+      final({
+        referencedInvoice: {
+          ...advance60,
+          grossAmount: d("1375"),
+          lines: [...advanceLines("1000"), ...advanceLines("100", "5")],
+        },
+      }),
+    );
+    assert.ok(input.ok);
+    assert.deepEqual(
+      input.advanceDeduction.map((l) => [l.vatRatePercent, l.grossAmount]),
+      [
+        ["27", "-1270"],
+        ["5", "-105"],
+      ],
+    );
+    assert.deepEqual(
+      tetelek(issueXml(input))
+        .slice(-2)
+        .map((i) => i.megnevezes),
+      [
+        "Előleg levonása (E-CRPR-2026-24, 27% ÁFA)",
+        "Előleg levonása (E-CRPR-2026-24, 5% ÁFA)",
+      ],
+    );
+  });
+
+  it("an advance whose lines do not add up to its issued total stops the final invoice; an invoice gets no deduction", () => {
+    const off = buildIssueInput(
+      final({ referencedInvoice: { ...advance60, grossAmount: d("1121820") } }),
+    );
+    assert.equal(off.ok, false);
+    assert.equal(!off.ok && off.code, "BILLING_ISSUE_ADVANCE_DEDUCTION");
+    const noLines = buildIssueInput(
+      final({ referencedInvoice: { ...advance60, lines: [] } }),
+    );
+    assert.equal(
+      !noLines.ok && noLines.code,
+      "BILLING_ISSUE_ADVANCE_DEDUCTION",
+    );
+    const invoice = buildIssueInput(final({ documentType: "INVOICE" }));
+    assert.ok(invoice.ok);
+    assert.deepEqual(invoice.advanceDeduction, []);
+    assert.deepEqual(invoice.sentTotals, invoice.totals);
+    assert.doesNotMatch(issueXml(invoice), /Előleg levonása/);
   });
 });
 
@@ -447,6 +623,7 @@ describe("can the final invoice still be issued", () => {
     documentType: "ADVANCE_INVOICE",
     invoiceNumber: "E-ELO-1",
     grossAmount: d("1270"),
+    lines: advanceLines("1000"),
     currency: "HUF",
     correctionInvoices: [],
     ...over,
@@ -557,7 +734,7 @@ describe("a forrás-sortól az XML tételig (L8)", () => {
     ]);
   });
 
-  it("az árajánlat tétele a végszámlán: a mennyiség, az egység, az egységár és a kulcs az ajánlaté (az előleget a Számlázz.hu vonja le)", () => {
+  it("az árajánlat tétele a végszámlán: a mennyiség, az egység, az egységár és a kulcs az ajánlaté, utána az előleg levonó sora", () => {
     const draft = finalLineOfQuoteItem({
       name: "Negyedéves karbantartás",
       quantity: d("3"),
@@ -573,6 +750,8 @@ describe("a forrás-sortól az XML tételig (L8)", () => {
           documentType: "ADVANCE_INVOICE",
           invoiceNumber: "E-ELO-1",
           grossAmount: d("1270"),
+          lines: advanceLines("1000"),
+          currency: "HUF",
         },
         lines: [
           line({
@@ -595,6 +774,13 @@ describe("a forrás-sortól az XML tételig (L8)", () => {
         mennyisegiEgyseg: "alkalom",
         nettoEgysegar: "4500.25",
         afakulcs: "5",
+      },
+      // az előleg (1270 bruttó, 27%) levonása, a Számlázz.hu nem vonja le magától (2026-12-16)
+      {
+        mennyiseg: "1",
+        mennyisegiEgyseg: "db",
+        nettoEgysegar: "-1000",
+        afakulcs: "27",
       },
     ]);
   });
@@ -806,6 +992,200 @@ describe("a forrás-sortól az XML tételig (L8)", () => {
     assert.deepEqual(tetelek(xml), drafts.map(expected));
     // the item: Medusa's quantity, not one line of 1
     assert.equal(tetelek(xml)[0]!.mennyiseg, "3");
+  });
+
+  /*
+    AZ ELFOGADÁS UTÁN MÓDOSÍTOTT AJÁNLAT VÉGSZÁMLÁJA, A VALÓDI ÖSSZERAKÁSON ÁT (barracuda 77078, acrobot 77080, kártya f1adf305). A
+    Számlázz.hu tesztfiókon mérve 2026-12-21: előleg E-CR-2026-1 (bruttó 4773), végszámla E-CR-2026-2 (bruttó 923). A mérés generátora a
+    végszámla sorait kézzel fűzte össze; ez a teszt a díjbekérőtől (`milestoneProformaLines`) a különbözeten (`finalLinesSource`) és a
+    vázlat összerakásán (`finalDraftLinesOf`, a szolgáltatás mindkét útja ezt hívja) át az issue-ig visz. MI PIROSÍT: a vázlat a
+    különbözet-sort vagy a díjbekérő sorait elhagyja vagy kétszer viszi; a kulcsonkénti levonás vagy a soronkénti kerekítés eltér attól,
+    amit a Számlázz.hu adott; egy kulcson több díjbekérő-sornál a különbözet nem a kulcs összegéből számol.
+  */
+  const quoteItem = (
+    name: string,
+    quantity: string,
+    unitNet: string,
+    rate: string,
+  ) => ({
+    name,
+    quantity: d(quantity),
+    unit: "db",
+    unitNetPrice: d(unitNet),
+    vatRatePercent: d(rate),
+  });
+  const amendedFinal = (
+    proformaDrafts: Parameters<typeof lineOfDraft>[0][],
+    amended: ReturnType<typeof quoteItem>[],
+  ) => {
+    const proforma = row({
+      id: "proforma-1",
+      documentType: "PROFORMA",
+      invoiceFormat: null,
+      lines: proformaDrafts.map(lineOfDraft),
+    }) as BillingDocumentRow;
+    const advanceRow = row({
+      id: "advance-1",
+      documentType: "ADVANCE_INVOICE",
+      lines: draftLinesOf(proforma).map(lineOfDraft),
+    }) as BillingDocumentRow;
+    const advanceInput = buildIssueInput(advanceRow);
+    assert.ok(advanceInput.ok);
+    const source = finalLinesSource(
+      {
+        quoteNumber: "AJ-TESZT-KUL",
+        versionId: "v2",
+        versionNumber: 2,
+        amended: true,
+        lastAmendedAt: null,
+        percent: d("100"),
+        items: amended,
+        otherProformaMilestones: 0,
+      },
+      proformaRateSources(proforma),
+    );
+    // strict assert narrows `source` to the PROFORMA_AND_CHANGES branch
+    assert.equal(source.kind, "PROFORMA_AND_CHANGES");
+    const drafts = finalDraftLinesOf(source, proforma);
+    const finalRow = row({
+      documentType: "FINAL_INVOICE",
+      lines: drafts.map((draft, i) => lineOfDraft(draft, i)),
+      referencedInvoice: {
+        id: "advance-1",
+        documentType: "ADVANCE_INVOICE",
+        invoiceNumber: "E-CR-2026-1",
+        grossAmount: d(advanceInput.totals.grossAmount),
+        currency: "HUF",
+        lines: advanceRow.lines,
+        correctionInvoices: [],
+      },
+    }) as BillingDocumentRow;
+    const input = buildIssueInput(finalRow);
+    assert.ok(input.ok, input.ok ? "" : input.message);
+    return {
+      advance: advanceInput.totals.grossAmount,
+      drafts,
+      input,
+      finalRow,
+    };
+  };
+
+  it("a mért eset: a díjbekérő sorai, a két különbözet-sor és a levonás után a fizetendő 923, ahogy a Számlázz.hu kiállította", () => {
+    const v1 = [
+      quoteItem("Akvárium tisztítás", "1", "1002", "27"),
+      quoteItem("Vízkezelő szer", "1", "3333", "5"),
+    ];
+    const proformaDrafts = milestoneProformaLines(
+      allocateMilestone(
+        v1.map((i) => ({
+          net: i.quantity.times(i.unitNetPrice),
+          vatRatePercent: i.vatRatePercent,
+        })),
+        d("100"),
+      ).lines,
+      { label: "Előleg", percent: d("100"), quoteNumber: "AJ-TESZT-KUL" },
+    );
+    const { advance, drafts, input, finalRow } = amendedFinal(proformaDrafts, [
+      quoteItem("Akvárium tisztítás", "2", "1002", "27"),
+      quoteItem("Vízkezelő szer", "1", "3000", "5"),
+    ]);
+    assert.equal(
+      advance,
+      "4773",
+      "the advance as Számlázz.hu issued it (E-CR-2026-1)",
+    );
+    // the proforma's two lines, then one difference line per changed rate
+    assert.deepEqual(
+      drafts.map((l) => [l.unitNet, l.vatRatePercent]),
+      [
+        ["1002", "27"],
+        ["3333", "5"],
+        ["1002", "27"],
+        ["-333", "5"],
+      ],
+    );
+    assert.equal(input.totals.grossAmount, "5696");
+    assert.equal(
+      input.sentTotals.grossAmount,
+      "923",
+      "what Számlázz.hu issued (E-CR-2026-2)",
+    );
+    assert.equal(
+      finalInvoiceIssueProblem(finalRow, input.totals.grossAmount, false),
+      null,
+    );
+  });
+
+  it("egy kulcson több tétel: a különbözet a kulcs összegéből számol, akár egy, akár több díjbekérő-sor áll a kulcson", () => {
+    const v1 = [
+      quoteItem("Tisztítás", "1", "1002", "27"),
+      quoteItem("Szűrőszivacs", "3", "333", "27"),
+      quoteItem("Vízkezelő szer", "1", "3333", "5"),
+    ];
+    const v2 = [
+      quoteItem("Tisztítás", "1", "1002", "27"),
+      quoteItem("Szűrőszivacs", "4", "333", "27"),
+      quoteItem("Vízkezelő szer", "1", "3333", "5"),
+    ];
+    // as the milestone proforma makes it: one line per rate (27%: 1002 + 999 = 2001)
+    const perRate = milestoneProformaLines(
+      allocateMilestone(
+        v1.map((i) => ({
+          net: i.quantity.times(i.unitNetPrice),
+          vatRatePercent: i.vatRatePercent,
+        })),
+        d("100"),
+      ).lines,
+      { label: "Előleg", percent: d("100"), quoteNumber: "AJ-TESZT-KUL" },
+    );
+    const one = amendedFinal(perRate, v2);
+    // a proforma edited by hand: two lines on 27%, each rounded on its own by Számlázz.hu
+    const handSplit = [
+      {
+        description: "Tisztítás",
+        quantity: "1",
+        unit: "db",
+        unitNet: "1002",
+        vatRatePercent: "27",
+      },
+      {
+        description: "Szűrőszivacs",
+        quantity: "3",
+        unit: "db",
+        unitNet: "333",
+        vatRatePercent: "27",
+      },
+      {
+        description: "Vízkezelő szer",
+        quantity: "1",
+        unit: "db",
+        unitNet: "3333",
+        vatRatePercent: "5",
+      },
+    ];
+    const two = amendedFinal(handSplit, v2);
+    for (const [name, c] of [
+      ["one line per rate", one],
+      ["two lines on 27%", two],
+    ] as const) {
+      // one difference line, on 27% only: +333 (the 5% rate did not change)
+      assert.deepEqual(
+        c.drafts.slice(-1).map((l) => [l.unitNet, l.vatRatePercent]),
+        [["333", "27"]],
+        name,
+      );
+      // 333 at 27%: 89.91 VAT -> 90, gross 423; the advance is deducted with its own rounding
+      assert.equal(c.input.sentTotals.grossAmount, "423", name);
+    }
+    // the per-line rounding: 2001 on one line -> 540.27 VAT -> 2541; 1002 + 999 on two -> 271 + 270 -> 2542
+    assert.deepEqual(
+      [one.advance, one.input.totals.grossAmount],
+      ["6041", "6464"],
+    );
+    assert.deepEqual(
+      [two.advance, two.input.totals.grossAmount],
+      ["6042", "6465"],
+    );
   });
 });
 
@@ -1130,6 +1510,7 @@ describe("a webshop order's final invoice against the balance (S4)", () => {
         documentType: "ADVANCE_INVOICE",
         invoiceNumber: "E-ELO-1",
         grossAmount: d("4800"),
+        lines: advanceLines("3779.53"),
         currency: "HUF",
         correctionInvoices: [],
       },
@@ -1224,5 +1605,33 @@ describe("a webshop order's final invoice against the balance (S4)", () => {
     } as BillingDocumentRow;
     assert.equal(webshopFinalInvoiceProblem(other, null), null);
     assert.equal(finalPaidByBalance(other, balance()), false);
+  });
+});
+
+describe("a webshop invoice that comes to nothing", () => {
+  const free = [
+    line({
+      quantity: d("1"),
+      unitNet: d("0"),
+      netAmount: d("0"),
+      vatAmount: d("0"),
+      grossAmount: d("0"),
+    }),
+  ];
+  const webshop = { sourceType: "WEBSHOP_ORDER", sourceId: "order_38" };
+  const marked = (over: Parameters<typeof row>[0]) => {
+    const input = buildIssueInput(row(over));
+    assert.ok(input.ok);
+    return input.document.nothingToPay === true;
+  };
+
+  it("is marked settled, and only it", () => {
+    assert.equal(marked({ ...webshop, lines: free }), true);
+    assert.equal(marked(webshop), false);
+    assert.equal(marked({ lines: free }), false);
+    assert.equal(
+      marked({ ...webshop, lines: free, documentType: "PROFORMA" }),
+      false,
+    );
   });
 });

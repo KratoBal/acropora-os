@@ -23,12 +23,17 @@ import {
   type WarehouseLookupDatabase,
 } from "../common/warehouse.util.js";
 import { isUnasMasteredVariant } from "../products/catalog-authority.js";
+import {
+  resolvePackageStock,
+  withPackageFacts,
+} from "../common/package-stock.js";
 import { parseUnasPackageComponents } from "../common/unas-package-product.util.js";
 import { retryOnTakenCode } from "../common/unique-code.util.js";
 import type { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
 import {
   summarizePosPayments,
   type PosPaymentRow,
+  type PosReturnRow,
 } from "./pos-payment-summary.js";
 import {
   toPosSaleDetail,
@@ -36,6 +41,12 @@ import {
   type SalesOrderListWithRelations,
   type SalesOrderWithRelations,
 } from "./pos-sale.types.js";
+import {
+  TILL_OWN_PRICE_SELECT,
+  TILL_SALE_PRODUCTS,
+  tillOwnPrice,
+  type TillOwnPriceFacts,
+} from "./pos-sellable.js";
 
 const detailInclude = {
   customer: { select: { displayName: true } },
@@ -46,6 +57,7 @@ const detailInclude = {
 const listInclude = {
   customer: { select: { displayName: true } },
   soldBy: { select: { displayName: true } },
+  posReturns: { select: { totalGross: true } },
   _count: { select: { lines: true } },
 } as const;
 
@@ -59,6 +71,15 @@ export interface PosSaleVariantInfo {
   /** A helyi termék készletmozgása nem kerülhet az UNAS outboxba. */
   syncToUnas: boolean;
   stockComponents: PosSaleStockComponent[];
+  /** Csomag, amelynek összetevői nem oldhatók fel (`package-stock.ts`); az üres `stockComponents` enélkül csak annyit jelent, hogy nincs mit mozgatni. */
+  packageUnresolved: boolean;
+  /**
+   * Igaz: a készlet nélküli, OS-ben felvett (Acropora-gazdájú) termék, `Product.stockTracked` hamis: az eladás nem ír készletmozgást és nincs
+   * UNAS-szinkron, de eladható (kártya 94f8e5d0). Az UNAS-termék ilyen sosem.
+   */
+  untracked: boolean;
+  /** Acropora-gazdájú termék, amit valami (ár, ÁFA-kulcs) hiánya miatt nem lehet eladni; `null`: eladható. A belső felhasználás nem nézi. */
+  unsellableReason: string | null;
 }
 
 export interface PosSaleStockComponent {
@@ -90,8 +111,32 @@ export interface CreatePosSaleLine {
   stockComponents: PosSaleStockComponent[];
 }
 
+/**
+ * What one sold line takes off the stock, per variant. Rounded to the column's six decimals HERE, once: the movement sums these same
+ * numbers, so the lines always add up to exactly what the movement took.
+ */
+export function lineStockOf(
+  line: Pick<CreatePosSaleLine, "quantity" | "stockComponents">,
+): (PosSaleStockComponent & { quantity: Prisma.Decimal })[] {
+  const byVariant = new Map<
+    string,
+    PosSaleStockComponent & { quantity: Prisma.Decimal }
+  >();
+  for (const component of line.stockComponents) {
+    const quantity = line.quantity
+      .times(component.quantityPerSale)
+      .toDecimalPlaces(6);
+    const existing = byVariant.get(component.variantId);
+    if (existing) existing.quantity = existing.quantity.plus(quantity);
+    else byVariant.set(component.variantId, { ...component, quantity });
+  }
+  return [...byVariant.values()];
+}
+
 export interface CreatePosSaleParams {
   orderNumber: string;
+  /** The till's key for this request (`CreatePosSaleInput.key`); unique, so a second record of the same request cannot be written. */
+  requestKey: string | null;
   warehouseId: string;
   actorUserId: string;
   paymentMethod: PosPaymentMethod;
@@ -146,27 +191,36 @@ export interface PosPaymentRowsQuery {
   };
 }
 
+/// The returns' three columns for the same summary (card 0beddccf).
+export interface PosReturnRowsQuery {
+  where: { occurredAt: { gte: Date; lt: Date } };
+  select: { occurredAt: true; refundMethod: true; totalGross: true };
+}
+
 export interface PosSaleDatabase extends WarehouseLookupDatabase {
   productVariant: {
     findMany(args: unknown): Promise<
-      Array<{
-        id: string;
-        sku: string;
-        name: string | null;
-        unit: string;
-        vatRate: Prisma.Decimal | null;
-        unasReportedStock: Prisma.Decimal | null;
-        product: {
-          name: string;
-          catalogAuthority: "UNAS" | "ACROPORA" | null;
-          unasSnapshot: {
-            vatRate: Prisma.Decimal | null;
-            reportedStock: Prisma.Decimal | null;
-            isPackageProduct: boolean;
-            packageComponents: Prisma.JsonValue;
-          } | null;
-        };
-      }>
+      Array<
+        TillOwnPriceFacts & {
+          id: string;
+          sku: string;
+          name: string | null;
+          unit: string;
+          vatRate: Prisma.Decimal | null;
+          unasReportedStock: Prisma.Decimal | null;
+          product: {
+            name: string;
+            catalogAuthority: "UNAS" | "ACROPORA" | null;
+            stockTracked: boolean;
+            unasSnapshot: {
+              vatRate: Prisma.Decimal | null;
+              reportedStock: Prisma.Decimal | null;
+              isPackageProduct: boolean;
+              packageComponents: Prisma.JsonValue;
+            } | null;
+          };
+        }
+      >
     >;
   };
   stockItem: {
@@ -179,6 +233,9 @@ export interface PosSaleDatabase extends WarehouseLookupDatabase {
     findMany(args: unknown): Promise<SalesOrderListWithRelations[]>;
     findUnique(args: unknown): Promise<SalesOrderWithRelations | null>;
     count(args: unknown): Promise<number>;
+  };
+  posReturn: {
+    findMany(args: PosReturnRowsQuery): Promise<PosReturnRow[]>;
   };
   $transaction<T>(
     operation: (transaction: PosSaleTransaction) => Promise<T>,
@@ -209,7 +266,8 @@ export class PosSaleRepository extends Repository {
     const variants = await this.saleDatabase.productVariant.findMany({
       where: {
         id: { in: variantIds },
-        product: { catalogAuthority: "UNAS" },
+        // mit ad el a pénztár: `pos-sellable.ts`
+        OR: [...TILL_SALE_PRODUCTS],
       },
       select: {
         id: true,
@@ -218,10 +276,12 @@ export class PosSaleRepository extends Repository {
         unit: true,
         vatRate: true,
         unasReportedStock: true,
+        ...TILL_OWN_PRICE_SELECT,
         product: {
           select: {
             name: true,
             catalogAuthority: true,
+            stockTracked: true,
             unasSnapshot: {
               select: {
                 vatRate: true,
@@ -258,6 +318,8 @@ export class PosSaleRepository extends Repository {
                 select: {
                   name: true,
                   catalogAuthority: true,
+                  stockTracked: true,
+                  type: true,
                   unasSnapshot: {
                     select: {
                       vatRate: true,
@@ -272,44 +334,43 @@ export class PosSaleRepository extends Repository {
           })
         : [];
     const componentVariantBySku = new Map(
-      componentVariants.map((variant) => [variant.sku, variant]),
+      componentVariants.map((variant) => [
+        variant.sku,
+        withPackageFacts(variant),
+      ]),
     );
+    const now = new Date();
     const result = new Map<string, PosSaleVariantInfo>();
     for (const variant of variants) {
       const snapshot = variant.product.unasSnapshot;
-      const packageComponents = snapshot?.isPackageProduct
-        ? parseUnasPackageComponents(snapshot.packageComponents)
-        : [];
-      const stockComponents = snapshot?.isPackageProduct
-        ? packageComponents.flatMap((component) => {
-            const resolved = componentVariantBySku.get(component.sku);
-            if (
-              !resolved ||
-              !isUnasMasteredVariant(resolved) ||
-              resolved.product.unasSnapshot?.isPackageProduct
-            )
-              return [];
-            return [
+      const untracked =
+        variant.product.catalogAuthority === "ACROPORA" &&
+        !variant.product.stockTracked;
+      const bundle = snapshot?.isPackageProduct
+        ? resolvePackageStock(snapshot.packageComponents, componentVariantBySku)
+        : null;
+      const stockComponents =
+        bundle === null
+          ? [
               {
-                variantId: resolved.id,
-                sku: resolved.sku,
-                productName: resolved.product.name,
-                unit: resolved.unit,
-                quantityPerSale: component.qty,
-                syncToUnas: true,
+                variantId: variant.id,
+                sku: variant.sku,
+                productName: variant.name ?? variant.product.name,
+                unit: variant.unit,
+                quantityPerSale: new Prisma.Decimal(1),
+                syncToUnas: isUnasMasteredVariant(variant),
               },
-            ];
-          })
-        : [
-            {
-              variantId: variant.id,
-              sku: variant.sku,
-              productName: variant.name ?? variant.product.name,
-              unit: variant.unit,
-              quantityPerSale: new Prisma.Decimal(1),
-              syncToUnas: isUnasMasteredVariant(variant),
-            },
-          ];
+            ]
+          : bundle.kind === "resolved"
+            ? bundle.parts.map((part) => ({
+                variantId: part.variant.id,
+                sku: part.variant.sku,
+                productName: part.variant.product.name,
+                unit: part.variant.unit,
+                quantityPerSale: part.quantityPerSale,
+                syncToUnas: part.syncToUnas,
+              }))
+            : [];
       result.set(variant.id, {
         variantId: variant.id,
         sku: variant.sku,
@@ -317,27 +378,27 @@ export class PosSaleRepository extends Repository {
         unit: variant.unit,
         vatRate: variant.vatRate ?? snapshot?.vatRate ?? null,
         syncToUnas: isUnasMasteredVariant(variant),
-        stockComponents:
-          snapshot?.isPackageProduct &&
-          stockComponents.length !== packageComponents.length
-            ? []
-            : stockComponents,
+        untracked,
+        unsellableReason:
+          variant.product.catalogAuthority === "ACROPORA"
+            ? tillOwnPrice(
+                variant,
+                variant.vatRate ?? snapshot?.vatRate ?? null,
+                now,
+              ).unsellableReason
+            : null,
+        // a készlet nélküli termék eladása nem könyvel készletet: nincs összetevő, ugyanúgy, mint a kézi tételnél
+        stockComponents: untracked ? [] : stockComponents,
+        packageUnresolved: !untracked && bundle?.kind === "unresolved",
       });
     }
     return { warehouseId: warehouse.id, variants: result };
   }
 
-  /// Stabil, üzleti azonosítóból (nem véletlenszerűen) származó
-  /// idempotenciakulcs a postInventoryMovement számára. KORLÁT: az
-  /// orderNumber-t a service minden hívásnál újra generálja
-  /// (generateCode("POS")), és a jelenlegi CreatePosSaleInput/kliens nem
-  /// küld semmilyen stabil checkout/fizetési/nyugta-azonosítót, amire
-  /// támaszkodni lehetne (l. PosSaleService.createSale megjegyzése) - így
-  /// ez a kulcs UGYANAZT a feldolgozási kísérletet (pl. egy belső retry,
-  /// ami ugyanazt az orderNumber-t újra látja) védi ki, de egy tényleges
-  /// kliensoldali dupla-submitot (két különböző orderNumber-rel) NEM.
-  /// Új kötelező mezőt a kérésbe emiatt szándékosan NEM vezetünk be - ez
-  /// dokumentált, ismert korlát, amíg a POS UI nem küld stabil kulcsot.
+  /// A készletmozgás idempotenciakulcsa az eladás számából: UGYANAZT a
+  /// feldolgozási kísérletet védi (egy belső újrafuttatás ugyanazt az
+  /// `orderNumber`-t látja). A pénztár ismételt kérését NEM ez fogja meg,
+  /// hanem a `SalesOrder.posRequestKey` egyedi oszlopa (53db2255).
   private buildIdempotencyKey(orderNumber: string): string {
     return `POS_SALE:${orderNumber}`;
   }
@@ -370,6 +431,7 @@ export class PosSaleRepository extends Repository {
         const order = await transaction.salesOrder.create({
           data: {
             orderNumber: params.orderNumber,
+            posRequestKey: params.requestKey,
             channel: "POS",
             status: "COMPLETED",
             customerId: params.customerId,
@@ -408,6 +470,15 @@ export class PosSaleRepository extends Repository {
                 // szinkron OK-t.
                 syncStatus: "PENDING",
                 syncError: null,
+                // what THIS line takes off the stock (card 0beddccf): the movement below is summed per variant, so a partial return
+                // could not read it from there
+                posStock: {
+                  create: lineStockOf(line).map((part) => ({
+                    variantId: part.variantId,
+                    quantity: part.quantity,
+                    unit: part.unit,
+                  })),
+                },
               })),
             },
           },
@@ -449,10 +520,8 @@ export class PosSaleRepository extends Repository {
           }
         >();
         for (const line of params.lines) {
-          for (const component of line.stockComponents) {
-            const delta = line.quantity
-              .times(component.quantityPerSale)
-              .negated();
+          for (const component of lineStockOf(line)) {
+            const delta = component.quantity.negated();
             const existing = movementLinesByVariant.get(component.variantId);
             if (existing) {
               existing.quantityDelta = existing.quantityDelta.plus(delta);
@@ -555,7 +624,8 @@ export class PosSaleRepository extends Repository {
   }
 
   /**
-   * Completed POS sales per Budapest day and payment method. The read is
+   * Completed POS sales per Budapest day and payment method, and the returns
+   * of the same days in their own column. The read is
    * padded by a day on each side (instants), because the day boundaries are
    * decided in Budapest time by `summarizePosPayments`, not by the database.
    */
@@ -564,15 +634,12 @@ export class PosSaleRepository extends Repository {
     to: string,
   ): Promise<PosPaymentSummaryResponse> {
     const day = 86_400_000;
+    const range = {
+      gte: new Date(Date.parse(`${from}T00:00:00Z`) - day),
+      lt: new Date(Date.parse(`${to}T00:00:00Z`) + 2 * day),
+    };
     const rows = await this.saleDatabase.salesOrder.findMany({
-      where: {
-        channel: "POS",
-        status: "COMPLETED",
-        createdAt: {
-          gte: new Date(Date.parse(`${from}T00:00:00Z`) - day),
-          lt: new Date(Date.parse(`${to}T00:00:00Z`) + 2 * day),
-        },
-      },
+      where: { channel: "POS", status: "COMPLETED", createdAt: range },
       select: {
         createdAt: true,
         paymentMethod: true,
@@ -580,7 +647,22 @@ export class PosSaleRepository extends Repository {
         loyaltyRedeemedHuf: true,
       },
     });
-    return summarizePosPayments(from, to, rows);
+    const returns = await this.saleDatabase.posReturn.findMany({
+      where: { occurredAt: range },
+      select: { occurredAt: true, refundMethod: true, totalGross: true },
+    });
+    return summarizePosPayments(from, to, rows, returns);
+  }
+
+  /** The sale a till request recorded, with the row beside it: the caller compares it with what is asked now. */
+  async findByRequestKey(
+    requestKey: string,
+  ): Promise<{ row: SalesOrderWithRelations; detail: PosSaleDetail } | null> {
+    const row = await this.saleDatabase.salesOrder.findUnique({
+      where: { posRequestKey: requestKey },
+      include: detailInclude,
+    });
+    return row ? { row, detail: toPosSaleDetail(row) } : null;
   }
 
   async findById(id: string): Promise<PosSaleDetail | null> {

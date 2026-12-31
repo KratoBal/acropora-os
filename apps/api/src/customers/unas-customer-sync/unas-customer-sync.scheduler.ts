@@ -9,6 +9,7 @@ import {
 import { UnasAuthService } from "../../imports/unas/unas-auth.service.js";
 import { unasTaxBackfillLine } from "./unas-customer-fill.js";
 import { UnasCustomerSyncService } from "./unas-customer-sync.service.js";
+import { unasImportState } from "../../imports/unas/unas-import-switch.js";
 
 export interface UnasCustomerSyncScheduleConfig {
   enabled: boolean;
@@ -36,7 +37,10 @@ function boundedInteger(
 export function unasCustomerSyncScheduleConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): UnasCustomerSyncScheduleConfig {
-  const enabled = environment.UNAS_CUSTOMER_SYNC_ENABLED === "true";
+  // UNAS_IMPORT=off stops it whatever its own flag says (T7)
+  const enabled =
+    environment.UNAS_CUSTOMER_SYNC_ENABLED === "true" &&
+    unasImportState(environment) === "on";
   if (!enabled) return { enabled: false, intervalMs: 0, startupDelayMs: 0 };
   const intervalMinutes = boundedInteger(
     environment.UNAS_CUSTOMER_SYNC_INTERVAL_MINUTES,

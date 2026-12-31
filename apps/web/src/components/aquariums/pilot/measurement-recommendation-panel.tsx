@@ -257,7 +257,7 @@ export function MeasurementRecommendationPanel({
                 value={text}
                 onChange={(event) => setText(event.target.value)}
                 rows={6}
-                className="mt-1 w-full rounded-lg border border-pilot-grey-200 bg-white px-3 py-2 text-sm text-pilot-grey-900"
+                className="mt-1 w-full rounded-lg border border-pilot-grey-500 bg-white px-3 py-2 text-sm text-pilot-grey-900"
               />
               <span className="mt-1 block text-xs text-amber-700">
                 A jóváhagyott szöveg más akvárium ajánlásához mintaként az

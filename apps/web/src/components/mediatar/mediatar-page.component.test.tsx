@@ -157,6 +157,8 @@ const STATUS: MediaLibraryStatus = {
 /** A controllable IntersectionObserver: `visible()` reports every observed element as on screen (the page asks for thumbnails only then). */
 const observers = vi.hoisted(() => ({
   callbacks: [] as Array<() => void>,
+  /** every element an observer was asked to watch: a test waits on these before it fires (the page has other observers too) */
+  targets: [] as Element[],
   auto: true,
 }));
 class FakeObserver {
@@ -169,7 +171,9 @@ class FakeObserver {
     if (observers.auto) queueMicrotask(fire);
     else observers.callbacks.push(fire);
   }
-  observe() {}
+  observe(target: Element) {
+    observers.targets.push(target);
+  }
   disconnect() {}
   unobserve() {}
 }
@@ -177,6 +181,7 @@ class FakeObserver {
 beforeEach(() => {
   observers.auto = true;
   observers.callbacks = [];
+  observers.targets = [];
   vi.stubGlobal("IntersectionObserver", FakeObserver);
   navigation.search = new URLSearchParams();
   auth.role = "MANAGER";
@@ -275,13 +280,17 @@ describe("MediatarPage: the results", () => {
     );
     const first = render(<MediatarPage />);
     expect(await screen.findByText("több mint 48 találat")).toBeTruthy();
-    // the pager offers the next page
+    // the pager offers the next page, and does NOT call the pages known so far a total: "1. oldal", never "1. / 2 oldal" (card 4ddd7996)
     expect(screen.getByRole("button", { name: /Következő/ })).toBeTruthy();
+    expect(screen.getAllByText("1. oldal").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/1\. \/ 2 oldal/)).toBeNull();
     first.unmount();
     api.search.mockResolvedValue(result([asset(1), asset(2)], 50, { page: 2 }));
     render(<MediatarPage />);
     expect(await screen.findByText("50 találat")).toBeTruthy();
     expect(screen.queryByText(/több mint/)).toBeNull();
+    // the last page knows the total, so the pager says it: "2. / 2 oldal"
+    expect(screen.getAllByText("2. / 2 oldal").length).toBeGreaterThan(0);
   });
 
   it("the filters in the URL become the search request", async () => {
@@ -523,6 +532,15 @@ describe("MediatarPage: thumbnails load only near the screen", () => {
     observers.auto = false;
     render(<MediatarPage />);
     await screen.findByText("Acropora_1.jpg");
+    // each picture's observer starts watching in an effect that can run after the names show; firing before that fires
+    // nothing, and the thumbnails are never asked for (0 calls: CI on main 2026-12-08 and on #3370, task
+    // os-mediatar-lap-teszt-verseny). So wait for both pictures, not for a count: the help panel watches the page too.
+    const list = screen.getByRole("list", { name: "Találatok" });
+    await waitFor(() =>
+      expect(
+        observers.targets.filter((target) => list.contains(target)),
+      ).toHaveLength(2),
+    );
     expect(api.thumbnail).not.toHaveBeenCalled();
     await act(async () => {
       observers.callbacks.forEach((fire) => fire());

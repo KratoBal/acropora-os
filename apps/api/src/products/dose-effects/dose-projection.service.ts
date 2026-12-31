@@ -11,6 +11,10 @@ import {
   shopTextAllowed,
 } from "../../aquariums/recommendation/customer-candidate-source.js";
 import { toProjectedCandidateRows } from "../../aquariums/recommendation/customer-candidate-projection.rules.js";
+import {
+  productsWithDisputedDose,
+  productsWithDisputedPackSize,
+} from "../knowledge/dose-dispute.js";
 import { DoseEffectsService } from "./dose-effects.service.js";
 import {
   type DoseProjectionStatus,
@@ -150,9 +154,28 @@ export class DoseProjectionService implements OnModuleInit, OnModuleDestroy {
               field: true,
               value: true,
               status: true,
+              acceptedByRule: true,
               product: { select: { name: true, isActive: true } },
             },
           });
+          const disputedDose = await productsWithDisputedDose(
+            tx,
+            facts
+              .filter((fact) => fact.field === "dosing")
+              .map((fact) => ({
+                productId: fact.productId,
+                byRule: fact.acceptedByRule !== null,
+              })),
+          );
+          const disputedPack = await productsWithDisputedPackSize(
+            tx,
+            facts
+              .filter(
+                (fact) =>
+                  fact.field === "packSize" && fact.acceptedByRule !== null,
+              )
+              .map((fact) => fact.productId),
+          );
           await tx.reefClubRunOutProduct.deleteMany({});
           await tx.reefClubRunOutProduct.createMany({
             data: toRunOutProducts(
@@ -164,6 +187,7 @@ export class DoseProjectionService implements OnModuleInit, OnModuleDestroy {
                 value: fact.value,
                 status: fact.status,
               })),
+              new Set([...disputedDose, ...disputedPack]),
             ).map((row) => ({ ...row, runId: run.id })),
           });
           // THE CUSTOMER CANDIDATES (V3.4 S2b), in the same run: replaced whole like the lists above. THEIR FAILURE DOES NOT TAKE THE DOSE

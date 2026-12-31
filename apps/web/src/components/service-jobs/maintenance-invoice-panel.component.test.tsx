@@ -30,6 +30,10 @@ vi.mock("@/lib/api/completion-certificates", () => ({
 vi.mock("@/lib/api/maintenance-invoice", () => ({
   maintenanceInvoiceApi: invoiceApi,
 }));
+// the confirm window asks the issue mode on open (barracuda 76010): the live issuer here
+vi.mock("@/lib/api/billing-documents", () => ({
+  billingDocumentsApi: { issueMode: async () => ({ testIssuer: false }) },
+}));
 
 function session(token: string | undefined): Session {
   return {
@@ -320,6 +324,29 @@ describe("MaintenanceInvoicePanel", () => {
       "a levél nem ment ki (szamla@allatkert.example): A levélküldés ki van kapcsolva.",
     );
     expect(screen.queryByRole("button", { name: "Kiállítás" })).toBeNull();
+  });
+
+  it("kiállítva, de a levél sorsa ismeretlen: nem azt mondja, hogy nem ment ki", async () => {
+    invoiceApi.issue.mockResolvedValue({
+      invoice: ISSUED,
+      mail: {
+        to: ISSUE_SUMMARY.buyerEmail,
+        sent: false,
+        error: "Előbb nézd meg a címzettnél.",
+        unanswered: true,
+      },
+    });
+    const dialog = await openWindow();
+    fireEvent.click(within(dialog).getByLabelText("Elküldöm e-mailben"));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Számla kiállítása" }),
+    );
+
+    await screen.findByText("ACRS-2026-1");
+    const text = screen.getByTestId("invoice-mail").textContent;
+    expect(text).toContain("de nem tudni, kiment-e a levél");
+    expect(text).not.toContain("nem ment ki");
+    expect(text).not.toContain("újra elküldhető");
   });
 
   it("ha az összegző nem készül el, az ablak az okát mondja, és nem állít ki", async () => {

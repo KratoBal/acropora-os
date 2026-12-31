@@ -58,6 +58,11 @@ export class BillingDocumentListQueryDto implements BillingDocumentListQuery {
   @IsIn(BILLING_LIST_PAYMENT_FILTERS)
   @IsOptional()
   paymentState?: BillingListPaymentFilter;
+  /** A számlaszám előtagjai vesszővel (`ACRW,E-CRPR`): betűcsoportok kötőjellel, legfeljebb 20. */
+  @Matches(/^[A-Za-z]+(-[A-Za-z]+)*(,[A-Za-z]+(-[A-Za-z]+)*)*$/)
+  @MaxLength(300)
+  @IsOptional()
+  numberPrefix?: string;
   /** The sort column and direction (whitelist: the fields both sources share; `ownListOrderBy`) */
   @IsIn(BILLING_LIST_SORT_FIELDS) @IsOptional() sort?: BillingListSortField;
   @IsIn(["asc", "desc"]) @IsOptional() direction?: "asc" | "desc";

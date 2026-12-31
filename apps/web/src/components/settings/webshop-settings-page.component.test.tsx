@@ -91,6 +91,10 @@ describe("Webshop beállítások", () => {
       "/admin/integrations/medusa/redirect-plan",
       "/beallitasok/rendeles-elavulas",
       "/beallitasok/levelsablonok?csoport=webshop",
+      // the legal texts of the order confirmation (acrobot 77757): saved in the OS, a live confirmation holds until all four are there
+      "/beallitasok/webshop-jogi-szovegek",
+      // the customer mail switches (card cdb171a9): behind their own served switch
+      "/webshop/ertesitesek",
       // the coupons (card 393ae5cb): behind their own served switch, like the home page
       "/webshop/kuponok",
       // the customer discount (card 20713f62): the same switch and right as the coupons
@@ -121,6 +125,7 @@ describe("Webshop beállítások", () => {
     expect(without).not.toContain("/webshop/kuponok");
     expect(without).not.toContain("/webshop/egyedi-kedvezmenyek");
     expect(without).not.toContain("/webshop/szallitas-fizetes");
+    expect(without).not.toContain("/webshop/ertesitesek");
     expect(without).not.toContain("/webshop/ajandekkartyak");
     expect(without).not.toContain("/webshop/arszabalyok");
     expect(without).not.toContain("/webshop/vevoi-szovegek");
@@ -132,6 +137,7 @@ describe("Webshop beállítások", () => {
       { id: "homepage-content" },
       { id: "webshop-coupons" },
       { id: "webshop-shipping-settings" },
+      { id: "webshop-mail-events" },
       { id: "webshop-price-rules" },
       { id: "webshop-customer-texts" },
       { id: "webshop-gift-cards" },
@@ -147,6 +153,7 @@ describe("Webshop beállítások", () => {
       { id: "homepage-content" },
       { id: "webshop-coupons" },
       { id: "webshop-shipping-settings" },
+      { id: "webshop-mail-events" },
       { id: "webshop-price-rules" },
       { id: "webshop-customer-texts" },
       { id: "webshop-gift-cards" },

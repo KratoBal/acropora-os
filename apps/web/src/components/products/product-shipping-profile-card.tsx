@@ -88,10 +88,13 @@ export function ProductShippingProfileCard({
   token,
   productId,
   canManage,
+  local = false,
 }: {
   token: string;
   productId: string;
   canManage: boolean;
+  /** Az OS-ben felvett termék (nincs UNAS-párja): a jelzőket nem a UNAS-ból töltjük, kézzel állítandók (kártya 94f8e5d0). */
+  local?: boolean;
 }) {
   const [profile, setProfile] = useState<ProductShippingProfileDetail | null>(
     null,
@@ -172,7 +175,11 @@ export function ProductShippingProfileCard({
   return (
     <PilotSection
       title="Szállítási jellemzők"
-      subtitle="A UNAS-ból töltődik; amit kézzel átírsz, azt a szinkron többé nem írja felül"
+      subtitle={
+        local
+          ? "Az OS-ben felvett terméknek nincs UNAS-adata: a jelzőket kézzel állítod be"
+          : "A UNAS-ból töltődik; amit kézzel átírsz, azt a szinkron többé nem írja felül"
+      }
       action={
         canManage && !draft && loaded ? (
           <PilotButton variant="secondary" onClick={szerkesztesKezdese}>

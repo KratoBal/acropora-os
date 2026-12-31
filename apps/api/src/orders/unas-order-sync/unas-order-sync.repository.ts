@@ -21,10 +21,20 @@ import {
   type InventoryMovementLineInput,
   type InventoryMovementSourceProcess,
 } from "../../common/inventory-movement-writer.js";
+import {
+  heldStockCountLinesWhere,
+  stockCountNewShopOnlyFrom,
+  sumHeldStockCountLines,
+  type HeldStockCountLine,
+} from "../../inventory/stock-count-new-shop-only.js";
 import { isUnasMasteredVariant } from "../../products/catalog-authority.js";
 import { isPrismaErrorCode } from "../../common/prisma-error.util.js";
 import { sumOrderBookedOut } from "../../common/stock-ledger.util.js";
 import { retryOnSerializationConflict } from "../../common/transaction-retry.util.js";
+import {
+  resolvePackageStock,
+  withPackageFacts,
+} from "../../common/package-stock.js";
 import { parseUnasPackageComponents } from "../../common/unas-package-product.util.js";
 import { unasVariantKey } from "../../common/unas-variant.util.js";
 import {
@@ -64,6 +74,7 @@ const detailInclude = {
       externalUrl: true,
       syncStatus: true,
       createdAt: true,
+      note: true,
     },
     orderBy: { createdAt: "desc" },
   },
@@ -464,6 +475,9 @@ export interface UnasOrderSyncDatabase {
       args: unknown,
     ): Promise<Array<{ variantId: string; onHand: Prisma.Decimal }>>;
   };
+  stockMovementLine: {
+    findMany(args: unknown): Promise<HeldStockCountLine[]>;
+  };
   externalReference: {
     findUnique(args: unknown): Promise<ExternalReferenceRow | null>;
     findMany(
@@ -670,6 +684,8 @@ async function buildLineInputs(
                 product: {
                   select: {
                     catalogAuthority: true,
+                    stockTracked: true,
+                    type: true,
                     unasSnapshot: { select: { isPackageProduct: true } },
                   },
                 },
@@ -677,27 +693,25 @@ async function buildLineInputs(
             })
           : [];
       const componentBySku = new Map(
-        componentVariants.map((component) => [component.sku, component]),
+        componentVariants.map((component) => [
+          component.sku,
+          withPackageFacts(component),
+        ]),
       );
-      stockTargets = packageComponents.flatMap((component) => {
-        const resolved = componentBySku.get(component.sku);
-        return resolved &&
-          isUnasMasteredVariant(resolved) &&
-          !resolved.product.unasSnapshot?.isPackageProduct
-          ? [
-              {
-                variantId: resolved.id,
-                sku: resolved.sku,
-                unit: resolved.unit,
-                quantityPerItem: component.qty,
-              },
-            ]
+      const bundle = resolvePackageStock(
+        variant.product.unasSnapshot.packageComponents,
+        componentBySku,
+      );
+      stockTargets =
+        bundle.kind === "resolved"
+          ? bundle.parts.map((part) => ({
+              variantId: part.variant.id,
+              sku: part.variant.sku,
+              unit: part.variant.unit,
+              quantityPerItem: part.quantityPerSale,
+            }))
           : [];
-      });
-      if (
-        packageComponents.length === 0 ||
-        stockTargets.length !== packageComponents.length
-      ) {
+      if (bundle.kind === "unresolved") {
         lineInputs.push({
           variantId: null,
           sku: item.sku,
@@ -1849,7 +1863,11 @@ export class UnasOrderSyncRepository extends Repository {
   /// webshop invoice is issued by UNAS's own built-in Számlázz.hu module,
   /// never by Acropora OS (see docs/ACROPORA-OS-MASTER-MILESTONE-PLAN.md
   /// "Kimenő számlázás architektúrája") - this only records what UNAS
-  /// itself reports once Invoice.Status reaches BILLED (2). Never calls
+  /// itself reports once Invoice.Status reaches BILLED (2), or already at
+  /// BILLABLE (1) when it carries both the number and the link: measured
+  /// 2026-12-28 (33d62d78), the live shop leaves some issued invoices at 1
+  /// for good, valid and cancelled ones alike, and their orders had no
+  /// invoice here. The order's own status is not touched by this. Never calls
   /// Számlázz.hu, never writes back to UNAS. Idempotent via the
   /// @@unique([source, invoiceNumber]) constraint on Invoice: repeated
   /// sightings of the same order/invoice update the same row instead of
@@ -1860,7 +1878,10 @@ export class UnasOrderSyncRepository extends Repository {
     salesOrderId: string,
     order: UnasApiOrder,
   ): Promise<void> {
-    if (order.invoiceStatus !== "BILLED") return;
+    const issued =
+      order.invoiceStatus === "BILLED" ||
+      (order.invoiceStatus === "BILLABLE" && Boolean(order.invoiceUrl));
+    if (!issued) return;
     // UNAS reports "billed" but didn't (yet) give a number, or gave no
     // invoice-address name to bill under (Invoice.partnerName is
     // required) - nothing safe to persist. Retried on the next sighting
@@ -2053,6 +2074,9 @@ export class UnasOrderSyncRepository extends Repository {
   async findStockDiscrepancies(): Promise<StockReconciliationReport> {
     const products = await this.syncDatabase.product.findMany({
       where: {
+        // a taken-over product's UNAS number is frozen (no stock goes there any more): comparing it would report every
+        // sale and receipt as a mismatch. `null` is listed because `not: "ACROPORA"` would drop it.
+        OR: [{ catalogAuthority: null }, { catalogAuthority: "UNAS" }],
         unasSnapshot: {
           reportedStock: { not: null },
           isPackageProduct: false,
@@ -2094,6 +2118,20 @@ export class UnasOrderSyncRepository extends Repository {
       onHandByVariant.set(item.variantId, running.plus(item.onHand));
     }
 
+    // a stock count the old shop does not get is not a mismatch (stock-count-new-shop-only.ts)
+    const newShopOnlyFrom = stockCountNewShopOnlyFrom();
+    const heldByVariant = sumHeldStockCountLines(
+      newShopOnlyFrom === null
+        ? []
+        : await this.syncDatabase.stockMovementLine.findMany({
+            where: heldStockCountLinesWhere({
+              from: newShopOnlyFrom,
+              variantIds,
+            }),
+            select: { variantId: true, signedQuantity: true },
+          }),
+    );
+
     const epsilon = new Prisma.Decimal(RECONCILIATION_EPSILON);
     const mismatches = products.flatMap((product) =>
       product.variants.flatMap((variant) => {
@@ -2102,7 +2140,9 @@ export class UnasOrderSyncRepository extends Repository {
           variant.unasReportedStock ?? product.unasSnapshot?.reportedStock;
         if (reportedStock === null || reportedStock === undefined) return [];
         const localOnHand = onHandByVariant.get(variant.id)!;
-        const difference = localOnHand.minus(reportedStock);
+        const difference = localOnHand
+          .minus(heldByVariant.get(variant.id) ?? new Prisma.Decimal(0))
+          .minus(reportedStock);
         if (difference.abs().lessThanOrEqualTo(epsilon)) return [];
         return [
           {

@@ -127,6 +127,13 @@ export const SETTINGS_AREAS: SettingsArea[] = [
         href: "/admin/integrations/szamlazz/connection",
         entryId: "szamlazz-connection",
       },
+      {
+        label: "AquaWiz",
+        description:
+          "A KH-vezérlő felhő-fiókja: óránkénti KH és pH a mérési naplóba.",
+        href: "/admin/integrations/aquawiz",
+        entryId: "aquawiz-connection",
+      },
     ],
   },
   {
@@ -404,6 +411,20 @@ export const WEBSHOP_SETTINGS_AREAS: SettingsArea[] = [
           "A vevőknek menő webshop-levelek tárgya és szövege, a Levélsablonok Webshop fülén.",
         href: "/beallitasok/levelsablonok?csoport=webshop",
         permission: PERMISSIONS.SETTINGS_MANAGE,
+      },
+      {
+        label: "Webshop jogi szövegek",
+        description:
+          "A visszaigazoló levél jogi része (ÁSZF, elállási tájékoztató és nyilatkozat, adatkezelés), jogi verziónként. Amíg üres, az éles rendelés levele nem megy ki.",
+        href: "/beallitasok/webshop-jogi-szovegek",
+        permission: PERMISSIONS.SETTINGS_MANAGE,
+      },
+      {
+        label: "Értesítések",
+        description:
+          "Melyik eseményről megy levél a vevőnek (megrendelés, státusz, visszatérítés, jelszó, hírlevél, űrlap), egy lapon a kapcsolóval és a Szerkeszt gombbal.",
+        href: "/webshop/ertesitesek",
+        entryId: "webshop-mail-events",
       },
     ],
   },

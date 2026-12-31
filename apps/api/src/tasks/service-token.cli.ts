@@ -7,6 +7,11 @@ import {
 } from "./service-token.command.js";
 import { ServiceTokenRepository } from "./service-token.repository.js";
 
+/** A raw token taken from the environment must look like one the generator makes: the `svc_` prefix and at least this many characters after it (the generator's 32 bytes are 43). */
+export const RAW_TOKEN_PREFIX = "svc_";
+export const RAW_TOKEN_MIN_BODY = 32;
+export const RAW_TOKEN_NOT_PRINTED = "(env-ből, nem írjuk ki)";
+
 export interface ServiceTokenCliOutput {
   stdout(value: string): void;
   stderr(value: string): void;
@@ -36,6 +41,7 @@ export async function main(
   argv: readonly string[],
   repository: ServiceTokenRepository = new ServiceTokenRepository(),
   output: ServiceTokenCliOutput = processOutput,
+  environment: NodeJS.ProcessEnv = process.env,
 ): Promise<number> {
   try {
     const command = parseServiceTokenCommand(argv);
@@ -46,7 +52,10 @@ export async function main(
     }
 
     if (command.action === "create") {
-      const rawToken = generateSessionToken("svc_");
+      const fromEnvironment = command.rawTokenEnv !== null;
+      const rawToken = fromEnvironment
+        ? rawTokenFromEnvironment(environment, command.rawTokenEnv as string)
+        : generateSessionToken(RAW_TOKEN_PREFIX);
       const created = await repository.create({
         name: command.name,
         slug: command.slug,
@@ -54,11 +63,21 @@ export async function main(
         dailyLimit: command.dailyLimit,
         userEmail: command.userEmail,
       });
+      // from the environment the token is never printed: the output may land in a log (acrobot 74784)
       output.stdout(
-        `${JSON.stringify({ ...created, token: rawToken }, null, 2)}\n`,
+        `${JSON.stringify(
+          {
+            ...created,
+            token: fromEnvironment ? RAW_TOKEN_NOT_PRINTED : rawToken,
+          },
+          null,
+          2,
+        )}\n`,
       );
       output.stderr(
-        "A fenti token csak most olvasható ki. Mentsd el biztonságos helyre; az adatbázisban csak a lenyomata van.\n",
+        fromEnvironment
+          ? `A nyers token a(z) ${command.rawTokenEnv} környezeti változóban van, nem lett kiírva; az adatbázisban csak a lenyomata van.\n`
+          : "A fenti token csak most olvasható ki. Mentsd el biztonságos helyre; az adatbázisban csak a lenyomata van.\n",
       );
       return 0;
     }
@@ -82,6 +101,26 @@ export async function main(
     );
     return 1;
   }
+}
+
+/** The raw token from the named variable, checked for shape; the message names the VARIABLE and the rule, never the value. */
+function rawTokenFromEnvironment(
+  environment: NodeJS.ProcessEnv,
+  name: string,
+): string {
+  const value = environment[name]?.trim();
+  if (!value)
+    throw new ServiceTokenCommandError(
+      `A(z) ${name} környezeti változó nincs beállítva vagy üres.`,
+    );
+  if (
+    !value.startsWith(RAW_TOKEN_PREFIX) ||
+    value.length - RAW_TOKEN_PREFIX.length < RAW_TOKEN_MIN_BODY
+  )
+    throw new ServiceTokenCommandError(
+      `A(z) ${name} értéke nem service token alakú: ${RAW_TOKEN_PREFIX} előtag és legalább ${RAW_TOKEN_MIN_BODY} karakter kell.`,
+    );
+  return value;
 }
 
 const invokedPath = process.argv[1];

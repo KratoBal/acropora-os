@@ -4,9 +4,11 @@ import { prisma } from "@acropora/database";
 import { carrierClientFor } from "../../integrations/carriers/carrier-client.factory.js";
 import {
   carrierMode,
+  carrierReadOnly,
   type CarrierClient,
 } from "../../integrations/carriers/carrier.types.js";
 import {
+  observeDeliveredCodes,
   observeParcelStatusCodes,
   type ParcelStatusCodeObservation,
 } from "./parcel-status-codes.js";
@@ -23,6 +25,25 @@ export async function newestSettledParcelNumbers(
 ): Promise<string[]> {
   // more rows than asked, so the duplicates (a parcel on two lines) still leave `limit` distinct numbers
   const take = limit * 3;
+  /*
+    MPL (card 0588e52b): no settlement or invoice list carries its parcels yet, so the OS's own parcels are the source, the newest first;
+    a test parcel (STUB-) is never one.
+  */
+  if (carrier === "mpl") {
+    const rows = await prisma.webshopParcel.findMany({
+      where: { carrier: "mpl", parcelNumber: { not: null } },
+      select: { parcelNumber: true },
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+      take,
+    });
+    return [
+      ...new Set(
+        rows
+          .map((row) => (row.parcelNumber ?? "").trim())
+          .filter((n) => n !== "" && !n.toUpperCase().startsWith("STUB-")),
+      ),
+    ].slice(0, limit);
+  }
   const numbers =
     carrier === "foxpost"
       ? (
@@ -74,9 +95,13 @@ export class ParcelStatusCodesService {
     env: NodeJS.ProcessEnv = process.env,
   ): Promise<ParcelStatusCodeObservation> {
     // literal reads, as in carrierClientFor
-    const mode = carrierMode(
-      carrier === "foxpost" ? env.FOXPOST_API_MODE : env.GLS_API_MODE,
-    );
+    const setting =
+      carrier === "foxpost"
+        ? env.FOXPOST_API_MODE
+        : carrier === "mpl"
+          ? env.MPL_API_MODE
+          : env.GLS_API_MODE;
+    const mode = carrierMode(setting);
     if (mode === "stub") {
       throw new ConflictException({
         code: "STUB_MODE",
@@ -93,8 +118,13 @@ export class ParcelStatusCodesService {
     try {
       const client = this.clientFor(carrier, env);
       const numbers = await this.parcelNumbers(carrier, limit);
-      return await observeParcelStatusCodes(carrier, mode, numbers, (n) =>
-        client.tracking({ parcelNumber: n }),
+      return await observeParcelStatusCodes(
+        carrier,
+        // the setting's own word: live-read stays live-read (read-only), it is not shown as live
+        carrierReadOnly(setting) ? "live-read" : mode,
+        numbers,
+        (n) => client.tracking({ parcelNumber: n }),
+        observeDeliveredCodes(env, carrier),
       );
     } finally {
       this.running = false;

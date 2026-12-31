@@ -23,6 +23,7 @@ import {
 const gate = integrationDatabaseGate(process.env);
 
 const PREFIX = "earr-it-";
+const REREAD_EMAIL_DOMAIN = "earr-intake-reread.invalid";
 const SUITE_START = new Date();
 
 describe(
@@ -76,9 +77,12 @@ describe(
         ...extra,
       }) as unknown as SupplierInvoiceImportResult;
 
+    // a reading can also be a function: it runs while the PDF is "being read" (the re-read's race test)
     const readings = new Map<
       string,
-      SupplierInvoiceImportResult | SupplierInvoiceImportError
+      | SupplierInvoiceImportResult
+      | SupplierInvoiceImportError
+      | (() => Promise<SupplierInvoiceImportResult>)
     >([
       [
         `proforma ${suffix}`,
@@ -122,6 +126,7 @@ describe(
         );
         if (!reading) throw new Error("unexpected bytes");
         if (reading instanceof SupplierInvoiceImportError) throw reading;
+        if (typeof reading === "function") return reading();
         // as the real adapters do: a proforma only when asked for
         if (reading.documentKind === "PROFORMA" && !options?.allowProforma)
           throw new SupplierInvoiceImportError("PROFORMA");
@@ -187,10 +192,21 @@ describe(
       },
     );
     let supplierId = "";
+    let rereadUser = "";
 
     before(async () => {
       if (gate.mode === "refuse") throw new Error(gate.reason);
       await removeLeftovers();
+      rereadUser = (
+        await prisma.user.create({
+          data: {
+            email: `${PREFIX}${suffix}@${REREAD_EMAIL_DOMAIN}`,
+            displayName: "Ujraolvasas teszt",
+            role: "OWNER",
+            isActive: true,
+          },
+        })
+      ).id;
       supplierId = (
         await prisma.supplier.create({
           data: {
@@ -227,6 +243,12 @@ describe(
           }),
         },
         {
+          nev: "User by the re-read test domain",
+          darab: await prisma.user.count({
+            where: { email: { endsWith: `@${REREAD_EMAIL_DOMAIN}` } },
+          }),
+        },
+        {
           nev: "Supplier by code prefix",
           darab: await prisma.supplier.count({
             where: { code: { startsWith: PREFIX } },
@@ -242,6 +264,16 @@ describe(
     });
 
     async function removeLeftovers() {
+      const users = await prisma.user.findMany({
+        where: { email: { endsWith: `@${REREAD_EMAIL_DOMAIN}` } },
+        select: { id: true },
+      });
+      await prisma.auditLog.deleteMany({
+        where: { userId: { in: users.map((u) => u.id) } },
+      });
+      await prisma.user.deleteMany({
+        where: { email: { endsWith: `@${REREAD_EMAIL_DOMAIN}` } },
+      });
       await prisma.incomingSupplierDocument.deleteMany({
         where: { gmailMessageId: { startsWith: PREFIX } },
       });
@@ -565,6 +597,222 @@ describe(
       fetched.length = 0;
       await intake.sync("MANUAL");
       assert.deepEqual(fetched, [id(5)]);
+    });
+
+    /*
+      ÚJRAOLVASÁS (card bc73bb39). MI PIROSIT: a re-read that creates a second row or deletes the kept one, a fixed PDF that does
+      not join its arrival, no audit row, a second click that writes again, a still unreadable PDF that loses its row, a document
+      the missing-invoice collection already handled (or one already read) written over, or such a document offered in the list.
+    */
+    it("after an adapter fix, an unread mail document is read again IN PLACE: READ, joined to its arrival, audited; a second click is a conflict", async () => {
+      readings.set(
+        `later ${suffix}`,
+        new SupplierInvoiceImportError("PDF_LAYOUT_UNKNOWN"),
+      );
+      messages.set(id(20), mail(20, "later"));
+      await intake.sync("MANUAL");
+      const failed = await prisma.incomingSupplierDocument.findFirstOrThrow({
+        where: { gmailMessageId: id(20) },
+      });
+      assert.deepEqual(
+        [failed.status, failed.errorCode],
+        ["FAILED", "PDF_LAYOUT_UNKNOWN"],
+      );
+      assert.ok(
+        (await intake.unreadDocuments()).some((d) => d.id === failed.id),
+      );
+
+      // the adapter is fixed: the same bytes now read as an invoice of a new order
+      readings.set(
+        `later ${suffix}`,
+        doc({
+          documentKind: "INVOICE",
+          orderReference: "13990",
+          invoiceNumber: "FA00009490",
+        }),
+      );
+      assert.deepEqual(await intake.reread(failed.id, rereadUser), {
+        outcome: "READ",
+      });
+
+      const rows = await prisma.incomingSupplierDocument.findMany({
+        where: { gmailMessageId: id(20) },
+        include: { expectedArrival: true },
+      });
+      assert.equal(rows.length, 1);
+      const [row] = rows;
+      assert.deepEqual(
+        [
+          row!.id,
+          row!.status,
+          row!.errorCode,
+          row!.kind,
+          row!.expectedArrival?.orderReference,
+          row!.expectedArrival?.invoiceNumber,
+        ],
+        [failed.id, "READ", null, "INVOICE", "13990", "FA00009490"],
+      );
+      assert.equal(
+        Buffer.from(row!.content).toString(),
+        `%PDF later ${suffix}`,
+      );
+
+      const audit = await prisma.auditLog.findMany({
+        where: {
+          entityId: failed.id,
+          action: "purchasing.supplier-document.reread",
+        },
+        select: { userId: true, metadata: true },
+      });
+      assert.deepEqual(audit, [
+        {
+          userId: rereadUser,
+          metadata: {
+            previousErrorCode: "PDF_LAYOUT_UNKNOWN",
+            outcome: "READ",
+          },
+        },
+      ]);
+
+      await assert.rejects(
+        intake.reread(failed.id, rereadUser),
+        /unread \(FAILED\)/,
+      );
+      assert.equal(
+        await prisma.auditLog.count({ where: { entityId: failed.id } }),
+        1,
+      );
+      assert.ok(
+        !(await intake.unreadDocuments()).some((d) => d.id === failed.id),
+      );
+    });
+
+    it("a PDF still unknown stays the same unread row with its code; a handled or an already read document is refused and left as it was", async () => {
+      readings.set(
+        `still ${suffix}`,
+        new SupplierInvoiceImportError("PDF_LAYOUT_UNKNOWN"),
+      );
+      messages.set(id(21), mail(21, "still"));
+      await intake.sync("MANUAL");
+      const still = await prisma.incomingSupplierDocument.findFirstOrThrow({
+        where: { gmailMessageId: id(21) },
+      });
+      readings.set(
+        `still ${suffix}`,
+        new SupplierInvoiceImportError("NO_LINES"),
+      );
+      assert.deepEqual(await intake.reread(still.id, rereadUser), {
+        outcome: "NO_LINES",
+      });
+      const after = await prisma.incomingSupplierDocument.findMany({
+        where: { gmailMessageId: id(21) },
+        select: { id: true, status: true, errorCode: true },
+      });
+      assert.deepEqual(after, [
+        { id: still.id, status: "FAILED", errorCode: "NO_LINES" },
+      ]);
+
+      // the missing-invoice collection took a decision on it: no re-read, nothing written, not offered
+      await prisma.incomingSupplierDocument.update({
+        where: { id: still.id },
+        data: { reviewState: "NOT_INVOICE" },
+      });
+      readings.set(
+        `still ${suffix}`,
+        doc({
+          documentKind: "INVOICE",
+          orderReference: "13991",
+          invoiceNumber: "FA00009491",
+        }),
+      );
+      await assert.rejects(
+        intake.reread(still.id, rereadUser),
+        /already handled/,
+      );
+      const handled = await prisma.incomingSupplierDocument.findUniqueOrThrow({
+        where: { id: still.id },
+        select: { status: true, errorCode: true, expectedArrivalId: true },
+      });
+      assert.deepEqual(handled, {
+        status: "FAILED",
+        errorCode: "NO_LINES",
+        expectedArrivalId: null,
+      });
+      assert.ok(
+        !(await intake.unreadDocuments()).some((d) => d.id === still.id),
+      );
+      assert.equal(
+        await prisma.expectedArrival.count({
+          where: { supplierKey: vat, orderReference: "13991" },
+        }),
+        0,
+      );
+
+      // a decision taken WHILE the PDF is being read wins: the re-read writes nothing, and opens no arrival for it
+      readings.set(
+        `race ${suffix}`,
+        new SupplierInvoiceImportError("PDF_LAYOUT_UNKNOWN"),
+      );
+      messages.set(id(22), mail(22, "race"));
+      await intake.sync("MANUAL");
+      const raced = await prisma.incomingSupplierDocument.findFirstOrThrow({
+        where: { gmailMessageId: id(22) },
+      });
+      readings.set(`race ${suffix}`, async () => {
+        await prisma.incomingSupplierDocument.update({
+          where: { id: raced.id },
+          data: { reviewState: "NOT_INVOICE" },
+        });
+        return doc({
+          documentKind: "INVOICE",
+          orderReference: "13992",
+          invoiceNumber: "FA00009492",
+        });
+      });
+      await assert.rejects(
+        intake.reread(raced.id, rereadUser),
+        /no longer unread/,
+      );
+      assert.deepEqual(
+        await prisma.incomingSupplierDocument.findUniqueOrThrow({
+          where: { id: raced.id },
+          select: {
+            status: true,
+            reviewState: true,
+            expectedArrivalId: true,
+            importResult: true,
+          },
+        }),
+        {
+          status: "FAILED",
+          reviewState: "NOT_INVOICE",
+          expectedArrivalId: null,
+          importResult: null,
+        },
+      );
+      assert.equal(
+        await prisma.expectedArrival.count({
+          where: { supplierKey: vat, orderReference: "13992" },
+        }),
+        0,
+      );
+
+      const read = await prisma.incomingSupplierDocument.findFirstOrThrow({
+        where: { gmailMessageId: id(2) },
+        select: { id: true, status: true },
+      });
+      await assert.rejects(
+        intake.reread(read.id, rereadUser),
+        /unread \(FAILED\)/,
+      );
+      assert.equal(
+        (
+          await prisma.incomingSupplierDocument.findUniqueOrThrow({
+            where: { id: read.id },
+          })
+        ).status,
+        read.status,
+      );
     });
   },
 );

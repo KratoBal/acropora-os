@@ -16,6 +16,7 @@ import { BillingDocumentIssueRepository } from "./billing-document-issue.reposit
 import { BillingDocumentIssueService } from "./billing-document-issue.service.js";
 import { BillingDocumentStockRepository } from "./billing-document-stock.repository.js";
 import { BillingDocumentStornoService } from "./billing-document-storno.service.js";
+import type { WebshopGiftCardSaleService } from "./webshop-gift-card-sale.service.js";
 import { BillingDocumentsRepository } from "./billing-documents.repository.js";
 import { BillingDocumentsService } from "./billing-documents.service.js";
 import type { BillingDocumentDraftDto } from "./dto/billing-document-draft.dto.js";
@@ -57,6 +58,9 @@ async function removeLeftovers() {
   });
   await prisma.invoice.deleteMany({
     where: { id: { in: invoices.map((invoice) => invoice.id) } },
+  });
+  await prisma.salesOrder.deleteMany({
+    where: { orderNumber: { startsWith: PREFIX } },
   });
   await prisma.product.deleteMany({
     where: { name: { startsWith: PREFIX } },
@@ -118,6 +122,7 @@ describe(
     const draft = (
       lines: ([string, string] | [string, string, string])[],
       sourceType: BillingDocumentDraftDto["sourceType"] = null,
+      sourceId: string | null = sourceType ? `${PREFIX}-forras` : null,
     ) =>
       drafts.create(
         {
@@ -132,7 +137,7 @@ describe(
           reference: null,
           note: null,
           sourceType,
-          sourceId: sourceType ? `${PREFIX}-forras` : null,
+          sourceId,
           lines: lines.map(([key, quantity, variantSku]) => ({
             productId: productIds[key]!,
             variantId: variantSku ? variantBySku[variantSku]! : null,
@@ -316,6 +321,127 @@ describe(
     });
 
     /*
+      THE INVOICE OF A TILL SALE (card 159ffef1), ON A REAL DATABASE. WHAT TURNS IT RED: the sale's invoice takes the goods off the
+      stock again; two drafts of the sale both go out (one after the other, or at once); a cancelled invoice, by the OS storno or on
+      the Számlázz.hu site, still blocks a new one; a stored sale is read back with other lines or amounts.
+    */
+    it("a till sale's invoice moves no stock, and only one is live at a time", async () => {
+      const sale = await prisma.salesOrder.create({
+        data: {
+          orderNumber: `${PREFIX}-POS-1`,
+          channel: "POS",
+          status: "COMPLETED",
+          customerId,
+          currency: "HUF",
+          totalNet: "1000",
+          totalTax: "270",
+          totalGross: "1143",
+          discountPercent: "10",
+          paymentMethod: "CARD",
+          lines: {
+            create: {
+              variantId: variantIds.local!,
+              sku: `${PREFIX}-L1`,
+              description: "local",
+              quantity: "1",
+              unit: "db",
+              unitNet: "1000",
+              taxRate: "27",
+              lineGross: "1270",
+            },
+          },
+        },
+        select: { id: true },
+      });
+      const before = await onHand("local");
+      const start = await drafts.posSale(sale.id);
+      assert.deepEqual(
+        start.lines.map((line) => [
+          line.productId,
+          line.variantId,
+          Number(line.quantity),
+          line.lineGross,
+        ]),
+        [[productIds.local, variantIds.local, 1, "1143"]],
+      );
+      assert.equal(start.refusal, null);
+
+      const forSale = () =>
+        draft([["local", "1", "L1"]], "POS_TRANSACTION", sale.id);
+      const [first, second] = [await forSale(), await forSale()];
+      assert.ok(
+        [first.id, second.id].includes(
+          (await drafts.posSale(sale.id)).draft!.id,
+        ),
+      );
+      const outcomes = await Promise.allSettled(
+        [first, second].map((one) =>
+          issuing.issue(one.id, one.updatedAt, user),
+        ),
+      );
+      const issued = outcomes.flatMap((one) =>
+        one.status === "fulfilled" ? [one.value] : [],
+      );
+      // at once they may stop each other; never two
+      assert.ok(issued.length <= 1, String(issued.length));
+      if (issued.length === 0) {
+        await prisma.invoice.updateMany({
+          where: { id: first.id },
+          data: { status: "DRAFT" },
+        });
+        const again = await drafts.detail(first.id);
+        issued.push(await issuing.issue(again.id, again.updatedAt, user));
+      }
+      assert.equal(issued[0]!.lines[0]!.stockOutcome, "MOVED_BY_SOURCE");
+      assert.equal(
+        await prisma.stockMovement.count({
+          where: {
+            referenceType: "Invoice",
+            referenceId: { in: [first.id, second.id] },
+          },
+        }),
+        0,
+      );
+      assert.deepEqual(await onHand("local"), before);
+
+      const number = issued[0]!.documentNumber!;
+      assert.deepEqual((await drafts.posSale(sale.id)).invoice, {
+        id: issued[0]!.id,
+        number,
+        holdsReturned: false,
+      });
+      await assert.rejects(forSale(), new RegExp(number));
+
+      // cancelled on the Számlázz.hu site: the sale is free again
+      await prisma.externalBillingDocument.create({
+        data: {
+          externalId: `${PREFIX}-twin`,
+          documentNumber: number,
+          cancelled: true,
+          feedMessageId: `${PREFIX}-msg`,
+          feedReceivedAt: new Date(),
+          kindCode: "SZ",
+          electronic: false,
+          issueDate: new Date("2026-12-23T00:00:00Z"),
+          currency: "HUF",
+          customerName: `${PREFIX} partner`,
+          netAmount: "0",
+          vatAmount: "0",
+          grossAmount: "0",
+          lines: [],
+        },
+      });
+      try {
+        assert.equal((await drafts.posSale(sale.id)).refusal, null);
+        assert.equal((await forSale()).sourceId, sale.id);
+      } finally {
+        await prisma.externalBillingDocument.deleteMany({
+          where: { externalId: `${PREFIX}-twin` },
+        });
+      }
+    });
+
+    /*
       A SZTORNÓ VISSZAADJA AZ ELADÁST (számlázási brief, 1. pont). MI PIROSÍT:
       a sztornó nem ad vissza készletet, vagy egy második kattintásra kétszer
       ad vissza; a UNAS-termék visszavétele nem kerül a kimenőbe; egy második
@@ -330,6 +456,8 @@ describe(
         } as unknown as SzamlazzCredentialProvider,
         { put: async () => undefined } as unknown as DocumentStore,
         new BillingDocumentStockRepository(),
+        // no gift card sale among these invoices: the shop is not asked
+        {} as unknown as WebshopGiftCardSaleService,
         {
           stornoInvoice: async () => {
             stornoCalls++;
@@ -388,6 +516,52 @@ describe(
           error instanceof Prisma.PrismaClientKnownRequestError &&
           error.code === "P2002",
       );
+    });
+
+    /*
+      ÁTVÉTEL ELŐTT ELADOTT, UTÁNA SZTORNÓZOTT TERMÉK (kártya 1010c2ee, T7a-próba). MI PIROSÍT: ha a sztornó a készletet
+      nem adná vissza, vagy az időközben Acropora-gazdájú termékről számot küldene a régi boltba.
+    */
+    it("gives back a sale made before the takeover without sending anything to the old shop", async () => {
+      const storno = new BillingDocumentStornoService(
+        new BillingDocumentsRepository(),
+        {
+          resolve: async () => ({ agentKey: "it-key", revision: "db:1" }),
+        } as unknown as SzamlazzCredentialProvider,
+        { put: async () => undefined } as unknown as DocumentStore,
+        new BillingDocumentStockRepository(),
+        // no gift card sale among these invoices: the shop is not asked
+        {} as unknown as WebshopGiftCardSaleService,
+        {
+          stornoInvoice: async () => ({
+            successful: true,
+            invoiceNumber: `${PREFIX}-STORNO-ATVETT`,
+          }),
+        },
+        { BILLING_ISSUE_ENABLED: "true" },
+      );
+      const sent = () =>
+        prisma.unasStockSyncOutbox.count({
+          where: { variantId: variantIds.unas! },
+        });
+      const before = await onHand("unas");
+      const created = await draft([["unas", "1"]]);
+      await issuing.issue(created.id, created.updatedAt, user);
+      const sentAfterSale = await sent();
+      await prisma.product.update({
+        where: { id: productIds.unas! },
+        data: { catalogAuthority: "ACROPORA" },
+      });
+      try {
+        await storno.storno(created.id, "teszt", user);
+        assert.deepEqual(await onHand("unas"), before);
+        assert.equal(await sent(), sentAfterSale);
+      } finally {
+        await prisma.product.update({
+          where: { id: productIds.unas! },
+          data: { catalogAuthority: "UNAS" },
+        });
+      }
     });
   },
 );

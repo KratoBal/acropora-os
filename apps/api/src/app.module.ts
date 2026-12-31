@@ -16,6 +16,7 @@ import { APP_GUARD } from "@nestjs/core";
 import { AssistantModule } from "./assistant/assistant.module.js";
 import { AppController } from "./app.controller.js";
 import { AssistantReadonlyGuard } from "./auth/guards/assistant-readonly.guard.js";
+import { OndemandSessionGuard } from "./auth/guards/ondemand-session.guard.js";
 import { AssistantAuditMiddleware } from "./auth/assistant-audit.middleware.js";
 import { AppService } from "./app.service.js";
 import { AquariumsModule } from "./aquariums/aquariums.module.js";
@@ -25,6 +26,7 @@ import { BrandsModule } from "./brands/brands.module.js";
 import { HomepageContentModule } from "./homepage-content/homepage-content.module.js";
 import { WebshopCouponsModule } from "./webshop-coupons/webshop-coupons.module.js";
 import { WebshopCustomerDiscountsModule } from "./webshop-customer-discounts/webshop-customer-discounts.module.js";
+import { WebshopMailEventsModule } from "./webshop-mail-events/webshop-mail-events.module.js";
 import { WebshopShippingSettingsModule } from "./webshop-shipping-settings/webshop-shipping-settings.module.js";
 import { WebshopPriceRulesModule } from "./webshop-price-rules/webshop-price-rules.module.js";
 import { AiGlossaryModule } from "./ai-glossary/ai-glossary.module.js";
@@ -49,8 +51,13 @@ import { AiChatSettingsModule } from "./integrations/ai-chat-settings/ai-chat-se
 import { CustomerCandidatesModule } from "./customer-candidates/customer-candidates.module.js";
 import { AiContactRequestsModule } from "./integrations/ai-contact-requests/ai-contact-requests.module.js";
 import { WebshopMailModule } from "./integrations/webshop-mail/webshop-mail.module.js";
+import { WebshopLegalModule } from "./webshop-legal/webshop-legal.module.js";
+import { WebshopTaxModule } from "./integrations/webshop-tax/webshop-tax.module.js";
+import { WebshopWalletModule } from "./integrations/webshop-wallet/webshop-wallet.module.js";
+import { WebshopUnasLoginModule } from "./integrations/webshop-unas-login/webshop-unas-login.module.js";
 import { WebshopInvoiceModule } from "./integrations/webshop-invoice/webshop-invoice.module.js";
 import { MedusaModule } from "./integrations/medusa/medusa.module.js";
+import { AquaWizModule } from "./integrations/aquawiz/aquawiz.module.js";
 import { NavOnlineInvoiceModule } from "./integrations/nav/nav-online-invoice.module.js";
 import { PostalCodeModule } from "./integrations/postal-code/postal-code.module.js";
 import { SzamlazzModule } from "./integrations/szamlazz/szamlazz.module.js";
@@ -68,6 +75,7 @@ import { AssetFunctionsModule } from "./asset-functions/asset-functions.module.j
 import { RentalEquipmentModule } from "./rental-equipment/rental-equipment.module.js";
 import { RentalsModule } from "./rentals/rentals.module.js";
 import { AttendanceModule } from "./attendance/attendance.module.js";
+import { SourcingRequestsModule } from "./sourcing-requests/sourcing-requests.module.js";
 import { UnitsModule } from "./units/units.module.js";
 import { UnasOrderSyncModule } from "./orders/unas-order-sync/unas-order-sync.module.js";
 import { CarrierShipmentModule } from "./orders/carrier-shipment/carrier-shipment.module.js";
@@ -118,6 +126,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
     RentalEquipmentModule,
     RentalsModule,
     AttendanceModule,
+    SourcingRequestsModule,
     UnitsModule,
     AquariumsModule,
     MortalityModule,
@@ -131,6 +140,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
     WebshopCouponsModule,
     WebshopCustomerDiscountsModule,
     WebshopShippingSettingsModule,
+    WebshopMailEventsModule,
     WebshopPriceRulesModule,
     WebshopCustomerTextsModule,
     AiGlossaryModule,
@@ -155,9 +165,14 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
     AiContactRequestsModule,
     CustomerCandidatesModule,
     WebshopMailModule,
+    WebshopLegalModule,
+    WebshopTaxModule,
+    WebshopWalletModule,
+    WebshopUnasLoginModule,
     WebshopInvoiceModule,
     AiChatModule,
     MedusaModule,
+    AquaWizModule,
     NavOnlineInvoiceModule,
     SzamlazzModule,
     PostalCodeModule,
@@ -199,6 +214,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
     AppService,
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: AssistantReadonlyGuard },
+    { provide: APP_GUARD, useClass: OndemandSessionGuard },
     { provide: APP_GUARD, useClass: PermissionGuard },
   ],
 })

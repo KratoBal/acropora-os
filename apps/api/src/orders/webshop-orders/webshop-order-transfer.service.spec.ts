@@ -35,6 +35,8 @@ function setup(
     advance?: boolean;
     /** the advance proforma's number; `undefined`: "D-CRPR-7" */
     advanceNumber?: string | null;
+    /** Medusa's own order is canceled. */
+    canceled?: boolean;
   } = {},
 ) {
   const created: Record<string, unknown>[] = [];
@@ -46,6 +48,7 @@ function setup(
         order: {
           id: "order_55",
           display_id: 55,
+          ...(over.canceled ? { status: "canceled" } : {}),
           payment_collections: [
             {
               payments: [],
@@ -145,6 +148,26 @@ const status = async (p: Promise<unknown>) => {
 };
 
 describe("recording a bank transfer by hand", () => {
+  // kártya cc4a8ccb. MI PIROSÍT: lemondott rendelésre „beérkezett” rögzíthető; akkor a lezárás és az értesítés is elindul
+  it("no receipt is recorded for a canceled order", async () => {
+    const { service, created, notices, shopCalls } = setup({
+      canceled: true,
+    });
+    await assert.rejects(
+      service.recordManual(
+        "order_55",
+        { reference: "OTP 1234", receivedOn: "2026-10-05" },
+        USER,
+        NOW,
+      ),
+      {
+        status: 409,
+        message: /le van mondva a webshopban: a beérkezés nem rögzíthető/,
+      },
+    );
+    assert.deepEqual([created, notices, shopCalls], [[], [], []]);
+  });
+
   it("writes the proforma's amount, the person and the trimmed reference, then tells the role holders", async () => {
     const { service, created, notices } = setup();
     await service.recordManual(

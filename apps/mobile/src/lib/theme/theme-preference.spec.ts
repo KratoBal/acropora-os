@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  applyNativeScheme,
   nativeSchemeFor,
   resolveColorScheme,
   statusBarStyleFor,
@@ -82,5 +83,24 @@ describe("nativeSchemeFor: az ablak natív stílusa az app választását követ
       const scheme = resolveColorScheme({ preference: "light", system });
       assert.equal(scheme, nativeSchemeFor("light"));
     }
+  });
+});
+
+// kártya 90fa37fb: a react-native-web Appearance-ében nincs setColorScheme, és a hívás az egész webes oldalt üresre vitte. MI PIROSÍT:
+// ha a hiányzó függvényt mégis hívja (TypeError), vagy ha a telefonon (ahol van) nem a választáshoz illő stílust adja át.
+describe("applyNativeScheme: csak ott állít, ahol van mit", () => {
+  it("a telefonon a választáshoz illő natív stílust adja át", () => {
+    const calls: string[] = [];
+    const appearance = {
+      setColorScheme: (scheme: string) => calls.push(scheme),
+    };
+    assert.equal(applyNativeScheme(appearance, "light"), true);
+    assert.equal(applyNativeScheme(appearance, "system"), true);
+    assert.deepEqual(calls, ["light", "unspecified"]);
+  });
+
+  it("a weben (nincs setColorScheme) nem dob, és jelzi, hogy nem állított", () => {
+    assert.doesNotThrow(() => applyNativeScheme({}, "dark"));
+    assert.equal(applyNativeScheme({}, "dark"), false);
   });
 });

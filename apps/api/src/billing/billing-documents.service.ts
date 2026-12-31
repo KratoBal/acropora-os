@@ -3,8 +3,10 @@ import { randomUUID } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import type {
   AuthenticatedUser,
@@ -14,9 +16,11 @@ import type {
   BillingDocumentStatus,
   BillingDocumentType,
   BillingEmailStatus,
+  BillingPosSale,
   BillingSourceType,
   InvoiceFormat,
 } from "@acropora/types";
+import { BillingDocumentListRepository } from "./billing-document-list.repository.js";
 import {
   BILLING_NEW_DOCUMENT_TYPES,
   computeBillingDocumentAmounts,
@@ -35,14 +39,20 @@ import {
   BillingDocumentsRepository,
   type BillingDocumentRow,
 } from "./billing-documents.repository.js";
-import { draftLinesOf } from "./billing-draft-lines.js";
+import { draftLinesOf, proformaRateSources } from "./billing-draft-lines.js";
 import { budapestDayKey } from "../dashboard/budapest-day.js";
 import {
+  finalDraftLinesOf,
   finalInvoiceNoticeOf,
-  finalLineOfQuoteItem,
+  quoteAmendedNotice,
   finalLinesSource,
-  type FinalDraftLine,
+  type QuoteBasis,
 } from "./billing-final-lines.js";
+import {
+  billingPosSaleOf,
+  posSaleDraftProblem,
+  posSaleRefusal,
+} from "./billing-pos-sale.js";
 import type { BillingDocumentDraftDto } from "./dto/billing-document-draft.dto.js";
 
 /**
@@ -54,7 +64,14 @@ import type { BillingDocumentDraftDto } from "./dto/billing-document-draft.dto.j
  */
 @Injectable()
 export class BillingDocumentsService {
-  constructor(private readonly repository: BillingDocumentsRepository) {}
+  constructor(
+    private readonly repository: BillingDocumentsRepository,
+    // a lap fizetettsége a lista kiolvasásával (`twinPayment`); a tesztek nélküle építik, akkor a lap nem mutat fizetettséget. A token
+    // KIMONDVA: a `X | null` típus tokenje Object lenne, és az @Optional() a hiányát csendes undefined-dá tenné (optional-di-tokens)
+    @Optional()
+    @Inject(BillingDocumentListRepository)
+    private readonly payments: BillingDocumentListRepository | null = null,
+  ) {}
 
   /** A végszámla-vázlat magyarázata: az előlegének díjbekérője alapján, a `finalFromAdvance` döntésével. */
   private async finalInvoiceNoticeOf(
@@ -64,11 +81,79 @@ export class BillingDocumentsService {
     if (!advanceId) return null;
     const advance = await this.repository.find(advanceId);
     if (!advance?.proformaInvoiceId) return null;
-    return finalInvoiceNoticeOf(
-      finalLinesSource(
-        await this.repository.quoteBasisOfProforma(advance.proformaInvoiceId),
-      ),
+    const basis = await this.repository.quoteBasisOfProforma(
+      advance.proformaInvoiceId,
     );
+    // AZ AJÁNLATOT A VÁZLAT ÓTA MÓDOSÍTOTTÁK (2026-12-15): ez megelőz minden mást, mert a tételek egy régebbi verzióból valók
+    if (basis && finalDraftStale(row, basis))
+      return quoteAmendedNotice(basis.quoteNumber, basis.versionNumber);
+    return finalInvoiceNoticeOf(finalLinesSource(basis));
+  }
+
+  /**
+   * A VÉGSZÁMLA-VÁZLAT TÉTELEI ÚJRA AZ AJÁNLATBÓL (2026-12-15): egy módosítás után a vázlat a régi verzió tételeit viszi; ez ugyanazzal a
+   * döntéssel (`finalLinesSource`) újraépíti, és megjegyzi az új verziót. A fejléc (vevő, dátumok, megjegyzés) marad; a tételek egészükben
+   * cserélődnek, mint egy mentésnél, a feltételes mentés (`expectedUpdatedAt`) őrével.
+   */
+  async refreshFinalLines(
+    id: string,
+    expectedUpdatedAt: string,
+  ): Promise<BillingDocumentDetail> {
+    const row = await this.repository.find(id);
+    if (!row) throw new NotFoundException("A bizonylat nem található.");
+    if (row.documentType !== "FINAL_INVOICE" || row.status !== "DRAFT")
+      throw new ConflictException(
+        "Csak végszámla-vázlat tételei frissíthetők az ajánlatból.",
+      );
+    const advance = row.referencedInvoice?.id
+      ? await this.repository.find(row.referencedInvoice.id)
+      : null;
+    const proforma = advance?.proformaInvoiceId
+      ? await this.repository.find(advance.proformaInvoiceId)
+      : null;
+    const basis = proforma
+      ? await this.repository.quoteBasisOfProforma(proforma.id)
+      : null;
+    if (!proforma || !basis || !row.customerId)
+      throw new ConflictException(
+        "Ez a végszámla nem ajánlathoz kötött, a tételei nem frissíthetők az ajánlatból.",
+      );
+    const source = finalLinesSource(basis, proformaRateSources(proforma));
+    if (source.kind === "REFUSED") throw new ConflictException(source.message);
+    const { draft, partner } = await this.prepare({
+      documentType: "FINAL_INVOICE",
+      invoiceFormat: row.invoiceFormat as InvoiceFormat | null,
+      customerId: row.customerId,
+      fulfillmentDate: day(row.fulfillmentDate),
+      dueDate: day(row.dueDate),
+      paymentMethod: row.paymentMethod,
+      currency: row.currency,
+      language: row.language ?? "hu",
+      reference: row.reference,
+      note: row.note,
+      sourceType: row.sourceType as BillingSourceType | null,
+      sourceId: row.sourceId,
+      lines: finalDraftLinesOf(source, proforma),
+    });
+    const outcome = await this.repository.update({
+      id,
+      expectedUpdatedAt: new Date(expectedUpdatedAt),
+      draft,
+      partnerName: partner.name,
+      partnerTaxNumber: partner.taxNumber,
+      linesFromQuoteVersionId: basis.versionId,
+    });
+    if (outcome === "gone")
+      throw new NotFoundException("A bizonylat nem található.");
+    if (outcome === "not-editable")
+      throw new ConflictException(
+        "A bizonylat már kiállítás alatt van vagy ki van állítva, nem szerkeszthető.",
+      );
+    if (outcome === "stale")
+      throw new ConflictException(
+        "A bizonylatot időközben más is mentette. Töltsd újra, és nézd meg, mi változott.",
+      );
+    return this.detail(id);
   }
 
   async detail(id: string): Promise<BillingDocumentDetail> {
@@ -92,10 +177,21 @@ export class BillingDocumentsService {
     const proformaPaid = detail.proforma?.number
       ? await this.repository.feedPaid(detail.proforma.number)
       : null;
-    // az előlegszámlán a belőle készült végszámla (brief, 3. pont)
-    const final =
+    // az előlegszámlán a belőle készült végszámla (brief, 3. pont). EGY SZTORNÓZOTT VÉGSZÁMLA NEM ÉLŐ (éles hiba, Luca 2026-12-16 10:35 UTC:
+    // az E-CRPR-2026-37 sztornója után az előleg lapja még mindig azt mutatta, és a "Végszámla készítése" gomb hiányzott): az OS-ben
+    // vagy a Számlázz.hu felületén (feed) sztornózott végszámla helyett nincs végszámla, és a gomb újat készít (`finalFromAdvance`, N4)
+    const latestFinal =
       row.documentType === "ADVANCE_INVOICE"
         ? await this.repository.finalInvoiceOf(id)
+        : null;
+    const final =
+      latestFinal &&
+      latestFinal.correctionInvoices.length === 0 &&
+      !(
+        latestFinal.invoiceNumber !== null &&
+        (await this.repository.feedTwinCancelled(latestFinal.invoiceNumber))
+      )
+        ? latestFinal
         : null;
     const related = await this.repository.related(id);
     // A VÉGSZÁMLA-VÁZLAT ÜRES TÉTELEINEK MAGYARÁZATA (kártya 02fc4b7f): olvasáskor számítjuk, ugyanabból a döntésből, amelyből a vázlat tételei
@@ -104,8 +200,14 @@ export class BillingDocumentsService {
       row.documentType === "FINAL_INVOICE" && row.status === "DRAFT"
         ? await this.finalInvoiceNoticeOf(row)
         : null;
+    // a kiállított bizonylat fizetettsége, a lista feed-ikréből (acrobot 75381): a lap és a lista ugyanazt mondja
+    const payment =
+      this.payments && row.status === "ISSUED" && row.invoiceNumber
+        ? await this.payments.twinPayment(row.invoiceNumber)
+        : null;
     return {
       ...detail,
+      ...(this.payments && row.status === "ISSUED" ? { payment } : {}),
       relatedDocuments: related.documents,
       relatedDocumentsTruncated: related.truncated,
       ...(row.documentType === "FINAL_INVOICE" ? { finalInvoiceNotice } : {}),
@@ -236,7 +338,7 @@ export class BillingDocumentsService {
    * megjegyzés és a tételek; a dátumok a MAI nappal indulnak (nem az eredetiéi:
    * egy régi dátum csendben nem utazik tovább). AMIT NEM: a számot, a forrást (a másolat KÉZI, `MANUAL`: egy szerződés- vagy webshop-rendeléshez
    * kötött másolat a forrás maradékát fogyasztaná, vagy a rendelést ismét
-   * számlázottnak mutatná), a szerződés-tételre mutatást, a díjbekérőhöz és az
+   * számlázottnak mutatná; kivétel a pénztári eladás, lent), a szerződés-tételre mutatást, a díjbekérőhöz és az
    * előleghez kötést, és a kiállítás eredményét (PDF, e-mail, készletmozgás).
    *
    * CSAK AMI ÜRES LAPRÓL IS KÉSZÍTHETŐ (`BILLING_NEW_DOCUMENT_TYPES`): a
@@ -287,8 +389,14 @@ export class BillingDocumentsService {
       language: source.language ?? "hu",
       reference: source.reference,
       note: source.note,
-      sourceType: "MANUAL",
-      sourceId: null,
+      // A TILL SALE'S INVOICE STAYS THE SALE'S (card 159ffef1): a corrected invoice copied from the cancelled one would otherwise take
+      // the goods off the stock again. While the original is live, `prepare` refuses the copy and says so.
+      ...(source.sourceType === "POS_TRANSACTION"
+        ? {
+            sourceType: "POS_TRANSACTION" as const,
+            sourceId: source.sourceId,
+          }
+        : { sourceType: "MANUAL" as const, sourceId: null }),
       lines: draftLinesOf(source).map((line) => ({
         ...line,
         contractItemId: null,
@@ -309,9 +417,11 @@ export class BillingDocumentsService {
    * ELŐLEGSZÁMLÁBÓL VÉGSZÁMLA (számlázási brief, 3. pont; Balázs 2026-10-12
    * 09:44 UTC „Mehet”). Egy KIÁLLÍTOTT előlegszámlából kitöltött végszámla-
    * vázlat, az előleghez kötve (`referencedInvoiceId`). A kiállítás ebből
-   * küldi a `vegszamla` jelzőt és az `elolegSzamlaszam`-ot: az előleg
-   * levonását a Számlázz.hu teszi a bizonylatra, ezért itt NINCS negatív
-   * előleg-sor, és az előleg ÁFÁ-ja egyszer jelenik meg.
+   * küldi a `vegszamla` jelzőt és az `elolegSzamlaszam`-ot, és KULCSONKÉNT EGY
+   * NEGATÍV LEVONÓ SORT az előleg saját összegével (`advanceDeductionLines`,
+   * 2026-12-16): a Számlázz.hu ezek mellett magától NEM von le (az első éles
+   * végszámla, E-CRPR-2026-37, a teljes összeget kérte). A vázlat tételei
+   * ezért itt is a teljes ellenérték, a levonó sor csak a kiállításkor jön.
    *
    * A tételek a TELJES ellenérték: ha az előleg díjbekérőből készült, a
    * díjbekérő tételei. Díjbekérő nélkül ÜRESEN indul: egy kézi előleg tétele
@@ -320,9 +430,12 @@ export class BillingDocumentsService {
    * teljes tételeket. A vevő, a pénznem, a fizetési mód, a formátum, a
    * hivatkozás és a forrás az előlegé.
    *
-   * Előlegenként EGY, ahogy a Számlázz.hu is egy végszámlát enged egy
+   * Előlegenként EGY ÉLŐ, ahogy a Számlázz.hu is egy végszámlát enged egy
    * előleghez (docs.szamlazz.hu, bizonylattípusok): az azonosító az előlegből
-   * képződik, a második kattintás ugyanazt a vázlatot kapja.
+   * képződik, a második kattintás ugyanazt a vázlatot kapja. EGY SZTORNÓZOTT
+   * VÉGSZÁMLA HELYÉRE ÚJ KÉSZÜLHET (acrobot 75022, barracuda N4; az
+   * E-CRPR-2026-37 helyreállítása): a következő szabad azonosítón
+   * (`<előleg>-vegszamla-2`, `-3`, ...), az előleg ugyanaz.
    */
   async finalFromAdvance(
     advanceId: string,
@@ -355,16 +468,17 @@ export class BillingDocumentsService {
       throw new ConflictException(
         `A(z) ${advance.invoiceNumber} előlegszámlát sztornózták, ezért nem készülhet belőle végszámla.`,
       );
-    const id = finalIdFor(advanceId);
-    const existing = await this.repository.find(id);
-    if (existing) {
-      // a sztornózott végszámla helyére ugyanebből az előlegből nem készül új
-      // (előlegenként egy), és ezt kimondjuk (a #1670 mintája)
-      if (stornoed(existing))
-        throw new ConflictException(
-          `Ennek az előlegszámlának a végszámláját (${existing.invoiceNumber ?? existing.id}) sztornózták; ugyanebből az előlegből új végszámla nem készül.`,
-        );
-      return this.detail(id);
+    // az első nem sztornózott végszámla (vázlat vagy kiállított) visszajön; a sztornózottak után a következő szabad azonosító
+    let id = finalIdFor(advanceId);
+    for (let next = 2; ; next += 1) {
+      const existing = await this.repository.find(id);
+      if (!existing) break;
+      const cancelled =
+        stornoed(existing) ||
+        (existing.invoiceNumber !== null &&
+          (await this.repository.feedTwinCancelled(existing.invoiceNumber)));
+      if (!cancelled) return this.detail(id);
+      id = `${finalIdFor(advanceId)}-${next}`;
     }
     const proforma = advance.proformaInvoiceId
       ? await this.repository.find(advance.proformaInvoiceId)
@@ -372,22 +486,18 @@ export class BillingDocumentsService {
     // A TÉTELEK (kártya 2650d371): egy ajánlat MÉRFÖLDKŐ-díjbekérője a százalékos rész, tehát a végszámla az ajánlat teljes
     // tételeivel készül, különben a Számlázz.hu a levont előleg után nullát hagyna. A döntés a tiszta `finalLinesSource`-é (a több
     // előleg-mérföldkős ajánlat üres vázlatot ad, kézi kitöltésre); minden más díjbekérőnél a díjbekérő tételei.
+    const basis = proforma
+      ? await this.repository.quoteBasisOfProforma(proforma.id)
+      : null;
     const source = finalLinesSource(
-      proforma ? await this.repository.quoteBasisOfProforma(proforma.id) : null,
+      basis,
+      proforma ? proformaRateSources(proforma) : undefined,
     );
     if (source.kind === "REFUSED") throw new ConflictException(source.message);
     const finalLines:
-      | ReturnType<typeof draftLinesOf>
-      | FinalDraftLine[]
-      | BillingDocumentDraftInput["lines"] = options.lines
-      ? options.lines
-      : source.kind === "QUOTE"
-        ? source.items.map(finalLineOfQuoteItem)
-        : source.kind === "EMPTY"
-          ? []
-          : proforma
-            ? draftLinesOf(proforma)
-            : [];
+      | ReturnType<typeof finalDraftLinesOf>
+      | BillingDocumentDraftInput["lines"] =
+      options.lines ?? finalDraftLinesOf(source, proforma);
     const { draft, partner } = await this.prepare({
       id,
       documentType: "FINAL_INVOICE",
@@ -416,6 +526,10 @@ export class BillingDocumentsService {
       createdByUserId: user.id,
       referencedInvoiceId: advanceId,
     });
+    // WHICH QUOTE VERSION THE LINES CAME FROM (2026-12-15): an amendment after this makes the draft stale, the page says so and the
+    // issue refuses it until the lines are rebuilt (`refreshFinalLines`)
+    if (basis && !options.lines)
+      await this.repository.setLinesFromQuoteVersion(id, basis.versionId);
     return this.detail(id);
   }
 
@@ -467,7 +581,16 @@ export class BillingDocumentsService {
           ? "A végszámla típusa nem változtatható: az előlegszámlájához kötött."
           : FINAL_ONLY_FROM_ADVANCE,
       );
-    const { draft, partner } = await this.prepare(input);
+    // a till sale's draft stays the sale's (card 159ffef1): under another source its issue would take the goods off the stock again
+    if (
+      current?.sourceType === "POS_TRANSACTION" &&
+      (input.sourceType !== "POS_TRANSACTION" ||
+        input.sourceId !== current.sourceId)
+    )
+      throw new BadRequestException(
+        "Ez a vázlat egy pénztári eladásé, a forrása nem változtatható.",
+      );
+    const { draft, partner } = await this.prepare(input, id);
     const outcome = await this.repository.update({
       id,
       expectedUpdatedAt: new Date(input.expectedUpdatedAt),
@@ -488,7 +611,22 @@ export class BillingDocumentsService {
     return this.detail(id);
   }
 
-  private async prepare(input: BillingDocumentDraftDto): Promise<{
+  /** A till sale as the start of its invoice (card 159ffef1). */
+  async posSale(saleId: string): Promise<BillingPosSale> {
+    const sale = await this.repository.posSale(saleId);
+    if (!sale || sale.channel !== "POS")
+      throw new NotFoundException("A pénztári eladás nem található.");
+    return billingPosSaleOf(
+      sale,
+      await this.repository.posSaleInvoices(saleId, null),
+      await this.repository.posSaleDraft(saleId),
+    );
+  }
+
+  private async prepare(
+    input: BillingDocumentDraftDto,
+    documentId: string | null = null,
+  ): Promise<{
     draft: NormalizedBillingDraft;
     partner: { name: string; taxNumber: string | null };
   }> {
@@ -512,6 +650,18 @@ export class BillingDocumentsService {
         throw new BadRequestException(
           `A(z) „${stray.description}” sor olyan szerződés-tételre mutat, ami nem a bizonylat forrás-szerződéséhez tartozik.`,
         );
+    }
+    // A TILL SALE'S INVOICE (card 159ffef1): this source switches the stock movement off, so the sale is checked, not believed
+    if (normalized.draft.sourceType === "POS_TRANSACTION") {
+      const saleId = normalized.draft.sourceId;
+      const sale = saleId ? await this.repository.posSale(saleId) : null;
+      const refusal = posSaleRefusal(
+        sale,
+        sale ? await this.repository.posSaleInvoices(sale.id, documentId) : [],
+      );
+      if (refusal || !sale) throw new ConflictException(refusal);
+      const problem = posSaleDraftProblem(sale, normalized.draft);
+      if (problem) throw new BadRequestException(problem);
     }
     const customer = await this.repository.customer(input.customerId);
     if (!customer)
@@ -652,3 +802,16 @@ const FINAL_ONLY_FROM_ADVANCE =
 /** Az OS-ben kiállított sztornója van-e (a kapcsolat előtti sorokon hiányzik). */
 const stornoed = (row: BillingDocumentRow) =>
   (row.correctionInvoices ?? []).some((storno) => storno.status === "ISSUED");
+
+/**
+ * EGY VÉGSZÁMLA-VÁZLAT ELAVULT-E AZ AJÁNLATHOZ KÉPEST: a tételei egy régebbi verzióból valók (`linesFromQuoteVersionId`), vagy (egy e
+ * mező előtti vázlatnál, barracuda #3514) a létrehozása UTÁN módosították az ajánlatot. Ugyanez a szabály áll a kiállítás foglalásán.
+ */
+export function finalDraftStale(
+  row: { linesFromQuoteVersionId: string | null; createdAt: Date },
+  basis: Pick<QuoteBasis, "versionId" | "lastAmendedAt">,
+): boolean {
+  if (row.linesFromQuoteVersionId)
+    return row.linesFromQuoteVersionId !== basis.versionId;
+  return Boolean(basis.lastAmendedAt && basis.lastAmendedAt > row.createdAt);
+}

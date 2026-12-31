@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import { generateCandidates, indexCandidateMaster } from "@acropora/jev";
 
 import {
+  AQUARIOOM_DISCOUNT_PDF_LINES,
+  AQUARIOOM_DISCOUNT_PROFORMA_LINES,
   AQUARIOOM_PDF_LINES,
   AQUARIOOM_PROFORMA_LINES,
 } from "../../../testing/aquarioom-invoice-pdf-lines.fixture.js";
@@ -140,6 +142,99 @@ describe("aquarioomPdfAdapter", () => {
 
   it("names its sender for the mailbox watcher", () => {
     assert.deepEqual(aquarioomPdfAdapter.senders, ["contact@aquarioom.com"]);
+  });
+});
+
+describe("aquarioomPdfAdapter, the layout with a discount column (from 2026-11-25)", () => {
+  it("recognises it, and no other adapter takes it", () => {
+    assert.deepEqual(
+      SUPPLIER_PDF_ADAPTERS.filter((a) =>
+        a.matches(AQUARIOOM_DISCOUNT_PDF_LINES),
+      ).map((a) => a.key),
+      ["aquarioom"],
+    );
+  });
+
+  it("reads the discount where it stands, and a row without one as before", () => {
+    const result = aquarioomPdfAdapter.parse(AQUARIOOM_DISCOUNT_PDF_LINES);
+    assert.deepEqual(
+      result.lines.map((line) => [
+        line.supplierSku,
+        line.quantity,
+        line.unitNet,
+        line.discountPercent,
+        line.lineNet,
+        line.isCharge,
+      ]),
+      [
+        ["M-RSX200", 6, 281.46, 10, 1519.86, false],
+        // the code still breaks after its dash
+        ["AA-SATO270D", 2, 50, 10, 90, false],
+        // an empty discount cell has no text: four numbers, no discount
+        ["A-FBN4", 5, 2, null, 10, false],
+        [null, 1, 21.8, null, 21.8, true],
+      ],
+    );
+  });
+
+  it("keeps the header: number, date, total, and the order number without its space", () => {
+    const result = aquarioomPdfAdapter.parse(AQUARIOOM_DISCOUNT_PDF_LINES);
+    assert.equal(result.invoiceNumber, "FA00005678");
+    assert.equal(result.invoiceDate, "2026-12-10");
+    assert.equal(result.netTotal, 1641.66);
+    // "Order n°12347": read, and the row is not an item
+    assert.equal(result.orderReference, "12347");
+    assert.equal(result.documentKind, "INVOICE");
+    assert.equal(
+      result.lines.some((line) => line.supplierSku === "CDE"),
+      false,
+    );
+  });
+
+  it("the lines add up to the net total; only the per-unit rounding is flagged", () => {
+    // 6 x 281,46 at 10 % is 1 519,884, the supplier rounds per unit to
+    // 1 519,86: the line is taken as printed, and the person sees the cent
+    assert.deepEqual(
+      plausibilityWarnings(
+        aquarioomPdfAdapter.parse(AQUARIOOM_DISCOUNT_PDF_LINES),
+      ),
+      [
+        "1. sor: a mennyiség × egységár (1519.88) eltér a sor összegétől (1519.86).",
+      ],
+    );
+  });
+
+  it("reads the proforma, linked to the invoice by the same order number", () => {
+    const proforma = aquarioomPdfAdapter.parse(
+      AQUARIOOM_DISCOUNT_PROFORMA_LINES,
+      { allowProforma: true },
+    );
+    assert.equal(proforma.documentKind, "PROFORMA");
+    assert.equal(proforma.invoiceNumber, "CM5678");
+    assert.equal(
+      proforma.orderReference,
+      aquarioomPdfAdapter.parse(AQUARIOOM_DISCOUNT_PDF_LINES).orderReference,
+    );
+    assert.equal(proforma.netTotal, 1619.86);
+    assert.deepEqual(
+      proforma.lines.map((line) => line.discountPercent),
+      [10, 10, null],
+    );
+  });
+
+  it("reads no discount in a table without the column", () => {
+    // a seven-cell row under the old header is not a discounted item
+    const lines = AQUARIOOM_PDF_LINES.map((line) =>
+      line === "M-RSX200 | Maxspect RSX 200W | 1 | 1 000,00 | 1 000,00 | 0,00"
+        ? "M-RSX200 | Maxspect RSX 200W | 1 | 1 000,00 | 10,00 | 900,00 | 0,00"
+        : line,
+    );
+    assert.equal(
+      aquarioomPdfAdapter
+        .parse(lines)
+        .lines.some((line) => line.discountPercent !== null),
+      false,
+    );
   });
 });
 

@@ -1,3 +1,4 @@
+import { icpReportNote } from "@acropora/types";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
@@ -366,6 +367,56 @@ describe("the measurement report PDF (Figma 06, 2:470)", () => {
     }
   });
 
+  it("says what the laboratory's report leaves out, and names a detected pollutant without grading it", async () => {
+    const icp = {
+      title: "ICP eredmények · Modern Reef",
+      note: icpReportNote("MODERNREEF"),
+      rows: icpRows([
+        {
+          elementCode: "Sn",
+          value: 3.12,
+          unit: "µg/l",
+          minimum: null,
+          maximum: null,
+          target: 0,
+          trend: null,
+        },
+      ]),
+    };
+    const text = await textOf(marine({ icp }));
+    // the ICP table only: the notes and the legend below have their own words
+    const icpPart = text.slice(
+      text.indexOf("ICP EREDMÉNYEK"),
+      text.indexOf("JAVASOLT"),
+    );
+    assert.match(icpPart, /nincsenek átvéve/);
+    assert.match(icpPart, /kimutatható/);
+    assert.doesNotMatch(icpPart, /magas|alacsony/);
+  });
+
+  it("a row only the laboratory flags: no all-clear badge, and the row says why", async () => {
+    const fine = occasion("2026-10-08T08:45:00.000Z", [["HOMERSEKLET", 25]]);
+    const rows = measuredRows(fine, new Map(), "TENGERI", []);
+    const icp = {
+      title: "ICP eredmények · Oceamo",
+      rows: icpRows([
+        {
+          elementCode: "Zn",
+          value: null,
+          unit: "µg/l",
+          minimum: null,
+          maximum: null,
+          target: 1,
+          trend: null,
+          labRating: "RED",
+        },
+      ]),
+    };
+    const text = await textOf(marine({ rows, icp, deviations: 0 }));
+    assert.doesNotMatch(text, /ELTÉRÉS/);
+    assert.match(text, /a labor jelzi/);
+  });
+
   it("with an ICP report, the title says so and the elements are listed", async () => {
     const icp = {
       title: "ICP eredmények · Fauna Marin",
@@ -376,6 +427,16 @@ describe("the measurement report PDF (Figma 06, 2:470)", () => {
           unit: "mg/l",
           minimum: 7,
           maximum: 9,
+          target: null,
+          trend: null,
+        },
+        {
+          elementCode: "Kalcium (Ca)",
+          value: 420,
+          unit: "mg/l",
+          minimum: 400,
+          maximum: 440,
+          target: null,
           trend: null,
         },
       ]),
@@ -384,6 +445,15 @@ describe("the measurement report PDF (Figma 06, 2:470)", () => {
     assert.match(text, /MÉRÉSI EREDMÉNYEK ÉS ICP ELEMZÉS/);
     assert.match(text, /ICP EREDMÉNYEK · FAUNA MARIN/);
     assert.match(text, /Stroncium \(Sr\)/);
+    // the ICP band words (Balázs 2026-12-11): "megfelelő" inside, "magas" above; the measured parameters above keep "rendben"
+    const icpPart = text.slice(text.indexOf("ICP EREDMÉNYEK"));
+    assert.match(icpPart, /megfelelő/);
+    assert.match(icpPart, /magas/);
+    assert.doesNotMatch(icpPart, /rendben/);
+    assert.match(
+      text.slice(0, text.indexOf("ICP EREDMÉNYEK")),
+      /rendben · stabil/,
+    );
   });
 
   it("D5: without any target range there is no badge, and without notes no actions", async () => {

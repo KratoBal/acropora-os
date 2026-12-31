@@ -39,6 +39,27 @@ készletmozgás és az outbox az összetevő-variánsokra, a komponensszorzókka
 kerül. Ha bármely komponens nem oldható fel egyértelműen, részleges
 könyvelés helyett a sor kontrollált hibát kap.
 
+A szabály egy helyen van (`apps/api/src/common/package-stock.ts`), a
+pénztár, a számla, a UNAS rendelés-szinkron és az audit ugyanazt hívja:
+
+- az összetevő gazdája nem dönti el, hogy mozog-e, csak azt, hogy megy-e
+  róla szám a régi boltba (UNAS-gazdájú: igen, Acropora-gazdájú: nem);
+- fel nem oldható a csomag, ha egy összetevő hiányzik, inaktív vagy maga is
+  csomag, vagy a csomag egyet sem nevez meg: ekkor semmi nem mozog;
+- a készlet nélküli (nem készletkezelt vagy szolgáltatás) összetevő nem
+  mozog, és nem buktatja meg a csomagot.
+
+A csomag a gazdától függetlenül marad ki a leltárból, a
+készlet-egyeztetésből és a beszerzés keresőjéből.
+
+Az új boltba a csomag darabszáma az összetevőkből megy
+(`integrations/medusa/medusa-package-stock.ts`):
+`min(floor(szabad összetevő / darab))`, nem feloldható csomagnál 0 és
+figyelmeztetés a futás naplójában, negatív összetevőnél 0. Ha nincs mit
+számolni (nem készletkezelt csomag, vagy csak készlet nélküli összetevők), a
+csomag saját készletsora marad. A készlet-ütemező az összetevő mozgására a
+csomagot is újraküldi. A rendelhetőséget (`allow_backorder`) ez nem érinti.
+
 ## Egységes készletmódosító primitív
 
 `apps/api/src/common/inventory-movement-writer.ts` - `postInventoryMovement`.
@@ -178,6 +199,20 @@ konfiguráció, hibaosztályozás), `unas-stock-sync-outbox.scheduler.ts`
 (önütemező poller), `unas-stock-sync-outbox.controller.ts` (admin
 API: lista, összegzés, manuális retry, manuális azonnali futtatás).
 
+### Egy szerver, amely nem írhat a UNAS-ba (kártya 8dddea07)
+
+A teszt szerver UNAS-kulcsa az **élő** boltra mutat, és a worker kikapcsolása
+nem elég: a rendelés frissítése a saját rendelése sorait a workertől
+függetlenül küldi ki. Ezért minden OS → UNAS írás (ütemezett és célzott
+készletküldés, a bolti pont `setCustomer` írása) az `unas-write-switch.ts`
+kapuján megy át: `UNAS_WRITE=off`, vagy a teszt szerver kimondott
+álszámlázója (`SZAMLAZZ_AGENT_MODE=stub`, élesben sosincs) tilt. Tiltva a
+célzott küldés semmit nem foglal le (a sorok `PENDING` maradnak), a worker nem
+indul, a kliens pedig a HTTP hívás előtt `WRITE_DISABLED` hibát ad. Állapot:
+`GET /health/unas-import` (`osToUnas.writeBlockedBy`), a kimenő sor oldala és
+a rendelés frissítésének üzenete kimondja. Beállítás nélkül az éles viselkedés
+a mai.
+
 ### Claim: `FOR UPDATE SKIP LOCKED`
 
 Egyetlen SQL statement (writable CTE + `UPDATE ... FROM ... RETURNING`):
@@ -267,6 +302,65 @@ időpontja (a szuperszedeált SUCCEEDED sorokat kiszűrve). `GET
 (`PERMISSIONS.INVENTORY_VIEW`). A teljes health-check (order sync
 utolsó futása, worker fut-e stb. egy nézetben) a következő
 checkpointban készül el.
+
+## Rögzített pénztári eladás számlája (2026-12-23)
+
+Egy pénztári eladás a készletet az eladáskor levonja. Az utólag, kézzel kiállított számla forrása `MANUAL` volt, ezért ugyanazt az árut még egyszer
+levonta. Az eladás adatlapjának „Számla készítése” gombja `POS_TRANSACTION` forrású vázlatot indít (`GET /billing/documents/pos-sale/:saleId`), amit a
+`planInvoiceStock` már mozgatottnak vesz. Mivel ez a forrás a számla MINDEN tételén kikapcsolja a mozgást, a szerver mentéskor és kiállításkor is
+ellenőrzi (`billing-pos-sale.ts`): az eladás létezik és lezárt, nincs másik élő (kiállított vagy kiállítás alatti, nem sztornózott) számlája, és egyik
+termékből sincs több a számlán, mint amennyit eladtak. A vázlat forrása később nem változtatható. A számla sztornója nem tesz vissza árut, mert a
+számla nem is vett le. A pénztár „Számlázás” gombja más út: ott nincs rögzített eladás, és a számla maga mozgatja a készletet.
+
+## Pénztári visszavétel (2026-12-23)
+
+Egy rögzített pénztári eladás tételei, vagy azok egy része visszavehető (`POST /pos/sales/:id/returns`, `pos-return.rules.ts`; kártya 0beddccf). Az
+eladás nem változik, a visszavétel (`PosReturn`) külön rekord a saját napján, a napi összesítőben külön oszlop (`returned`). A csere visszavétel és új
+eladás.
+
+- **Az áru** egy `RETURN_IN` mozgással jön vissza, a hivatkozása `PosReturn` (nem `SalesOrder`: a rendelés-ellenőrzés annak rendelést keresne), a
+  UNAS-kimenő sor forrása `POS_RETURN`. Hogy megy-e szám a régi boltba, azt a termék MAI gazdája dönti el.
+- **Mi jön vissza:** amit a tétel az eladáskor levont (`PosSaleLineStock`, minden új eladás írja). A mozgás változatonként összevont, abból egy
+  részleges visszavétel nem tudná, melyik tétel mit vitt el. A tábla előtti eladásnál a tételekre bontás csak akkor megy, ha legfeljebb egy csomag volt
+  benne, és a mai összetétele pontosan kiadja a mozgást; különben csak minden megmaradt tétel egyszerre vehető vissza, közvetlenül a mozgásból.
+- **A „nem adható el” darab** nem mozgat készletet, de elszámolt (`PosReturnStock.restocked = false`). A felső határ és a maradék az elszámolttal számol,
+  ezért egy későbbi visszavétel sem teszi a polcra.
+- **A felső határ:** egy változatból soha nem jön vissza több, mint amennyit az eladás levont, mínusz az eddig elszámolt; az eladás zárja alatt ellenőrzött.
+- **Az eladásból készült számla** a vevőnél maradt mennyiségről szól. Ha a számla a visszavétel előtt kiment, sztornózni kell, és újat készíteni a
+  megmaradt tételekről; ez a számla nem mozgat készletet, a sztornója sem.
+- Hűségponttal fizetett eladás visszavétele egyelőre nem rögzíthető; a szerzett pontot az eladás lapján kell visszavonni.
+
+## Beszállítói számla piszkozat és „Bevételezés lezárása” (2026-12-10)
+
+A beszerzési számla piszkozatként is menthető (`draft: true`, az `PurchaseInvoiceStatus.DRAFT` érték eddig nem volt használva). A piszkozat megvan a
+tételeivel, DE NEM MOZDÍT SEMMIT: nincs készletmozgás, nincs a termékre írt utolsó ár és beszállító, nincs UNAS-kimenő sor, nincs projektfoglalás (az
+utóbbit a szerver piszkozaton elutasítja). A NAV bejövő számla és a várható beérkezés a mentéskor lefoglalódik, mint a rögzítésnél.
+
+A sztornó a beérkezést és a javításokat `REVERSED`-re állítja, és a nettó beérkezett mennyiséget `RETURN_OUT` mozgással veszi vissza
+(`BESZSTORNO-`), így a főkönyv-egyeztetés a sztornó után is bizonyítható (a régi, `ADJUSTMENT`-tel írt sztornókról lásd a reconciliation
+szakasz (a) pontját).
+
+A „Bevételezés lezárása” (`POST /purchasing/invoices/:id/close-receiving`, `PurchaseInvoiceCloseService`) egyszer, a számla sorzárja alatt, a látott
+`updatedAt`-ra (409 `STALE_WRITE`) feladja a készletmozgást ugyanazzal a recepttel és kulccsal, mint a rögzítés (`PurchaseInvoiceRepository.postReceipt`,
+egy közös hely), majd `POSTED`-re állítja a számlát. A nem kötött tételek a lezárás után sem mozdítanak készletet. A második lezárás már nem piszkozatot
+talál, és megáll. A piszkozat tételei a lezárásig SZABADON szerkeszthetők (Balázs és Luca, 2026-12-10): ugyanaz a `POST /purchasing/invoices/:id/line-corrections`,
+de DRAFT számlán a javító szolgáltatás mozgás nélkül írja a sort (`planLineCorrections` `draft` opcióval): a mennyiség javítható, a nem kötött tétel
+termékhez kötődik, a kötött tétel terméke cserélhető, projektfoglalás nincs, készletmozgás, a termék utolsó ára és UNAS-sor nincs. A lezárás a
+VÉGSŐ sorokat veszi be. A termékre vonatkozó szabályok (csomagtermék, Product Master besorolás) itt is állnak. A POSTED számlán a régi szabály él
+(a kötött tétel terméke nem cserélhető, a foglalt tétel mennyisége nem javítható, a különbség korrekciós mozgás). A piszkozat FEJADATA is javítható ("Adatok javítása", `PurchaseInvoiceEditService`): számlaszám, kelte, határidő, fizetés, megjegyzés, és a
+BESZÁLLÍTÓ (csak piszkozaton, a számla saját fajtájának megfelelő országú beszállító; NAV számlához, várható beérkezéshez vagy jóváhagyott bejövő
+sorhoz kötött piszkozaton nem). Mozgás nincs: a lezárás a lezáráskori szám és beszállító szerinti kulccsal adja fel a bevételezést. A beolvasztott
+számlán a beszállító nem cserélhető (a készlet és a költség hozzá kötött). A beszerzési számlák listáján a piszkozat "Piszkozat" címkét kap, hogy ne
+látsszon rögzítettnek. A piszkozat sztornózható (nincs mit
+visszavenni).
+
+Ki melyik állapotot látja (a `status: "POSTED"` szűrők osztályozva, barracuda #3406 review): a piszkozat valós, beérkezett szállítói számla, csak a
+készlete vár, ezért a DOKUMENTUM- és PÉNZÜGYI oldal POSTED és DRAFT számlát lát: a bejövő számlák listája és a számlaszám szerinti párosítás
+(`billing/purchase-incoming.ts` `loadPurchaseSubjects`, `postedPurchaseForArrival`), a jóváhagyás őrzője (`incoming-review.service.ts`: csak a
+sztornózott nem hagyható jóvá), a begyűjtő ismert számai és adatai (`invoice-collection.repository.ts` `navNumbers`, `knownNumbers`,
+`knownInvoiceFacts`) és a csatolt szkennelés párosítása (`missing-invoices.repository.ts`). A KÉSZLET- és ÁR-oldal csak POSTED számlát lát, mert a
+piszkozat ott helyesen nem számít: az ajánlat költsége (`quotes/quote-cost-snapshot.ts`, utolsó beszerzési ár), a sztornó, a szerkesztés és a javítás
+(`purchasing/*`: saját állapot-őrzőik). A `StockMovement` `POSTED` állapota más fogalom.
 
 ## UNAS webshoprendelések: delta-alapú készletkönyvelés és sztornó
 
@@ -473,6 +567,18 @@ mozgás érintett, `INVALID_LEDGER_DATA` - a ledger összege ott sosem
 állítható elméleti készletnek, még akkor sem, ha véletlenül egyezne az
 `onHand`-del.
 
+**Egy kimondott kivétel: a beszállítói számla régi sztornója** (task
+os-beszerzes-sztorno-mozgastipus, murena 60c1aa6b, 2026-12-10). A sztornó
+(`purchase-invoice-cancel.service.ts`) a bevezetésétől (#1620, 2026-10-08)
+`ADJUSTMENT` mozgást írt `PURCHASE_INVOICE_CANCEL:<számla>` kulccsal, mindig a
+beérkezett mennyiség negáltjával. Ennek az előjele tehát a kódból ismert, és a
+`stock-ledger.util.ts` `KNOWN_SIGN_ADJUSTMENT_KEY_PREFIXES` listája a kulcs
+alapján csökkentésnek olvassa (az egyeztetés ezért a mozgás kulcsát is lekéri).
+Adatmigráció nincs: a régi sorok változatlanok. 2026-12-10 óta a sztornó
+`RETURN_OUT`-ot ír, a rögzítés tükrét, aminek az előjele a típusból jön. A
+leltári `ADJUSTMENT` és minden más kulcsú `ADJUSTMENT` továbbra is
+kétértelmű.
+
 **b) Nem-ledgerelt történeti baseline.** A leltár "csak baseline" sora
 (`inventory-count.repository.ts`, `baselineOnlyLines` ág) közvetlenül,
 `setStockItemQuantity`-n keresztül állítja be az `onHand`-et, mozgás
@@ -529,6 +635,10 @@ sorrend szerint) van összevetve, a többi variáns `unasOnHand=null`,
 `MISSING_UNAS_LINK` státusszal. `unasVsLocalDelta` az érintett variáns
 ÖSSZES raktárban lévő `onHand`-jét összegzi (nem csak az adott sor
 raktáráét), mert a UNAS is csak egyetlen, raktár-agnosztikus számot ismer.
+
+A rendelés-szinkron végén futó összevetés (`findStockDiscrepancies`) az
+átvett (Acropora-gazdájú) terméket kihagyja: a UNAS-száma befagyott, róla
+készlet már nem megy a régi boltba.
 
 ### Outbox-diagnosztika (`OutboxDiagnosis`)
 
@@ -1081,7 +1191,45 @@ UNAS_STOCK_SYNC_WORKER_LEASE_SECONDS=120
 UNAS_STOCK_SYNC_WORKER_MAX_ATTEMPTS=8
 UNAS_STOCK_SYNC_WORKER_BASE_BACKOFF_SECONDS=30
 UNAS_STOCK_SYNC_WORKER_MAX_BACKOFF_SECONDS=1800
+STOCK_COUNT_NEW_SHOP_ONLY_FROM=
 ```
+
+### Leltár, ami a régi (UNAS) boltba nem megy
+
+`STOCK_COUNT_NEW_SHOP_ONLY_FROM` (ISO időpont eltolással, például `2027-01-02T00:00:00Z`; üresen a mai működés). Az ettől az
+időponttól lezárt leltár:
+
+- nem ír outbox-sort, a tételek szinkron-állapota „OK", a leltárlapon nincs „UNAS szinkron" oszlop;
+- a helyi készletet és az új boltot (Medusa) ugyanúgy a leltározott számra állítja;
+- a későbbi küldésekből levonódik. A UNAS abszolút számot kap, amit a worker küldéskor olvas vissza a `StockItem`-ből, ezért a
+  következő eladás a leltározott számot vinné át. A kiküldött szám így a szabad készlet (`onHand - reserved`) mínusz a
+  visszatartott leltári korrekciók összege: a régi bolt a leltár előtti számából megy tovább, a valódi mozgásokkal.
+
+A készlet-egyeztetés és a rendelés-szinkron eltérés-listája ugyanezzel a levonással számol. Az időpontot az első ilyen leltár után
+nem szabad kiüríteni vagy későbbre tenni, amíg a készletküldés fut. Állapot: `GET /health/unas-import`, `osToUnas.stockCountsHeldFrom`.
+
+Ugyanez áll a kód visszaállítására: a #3640 előtti verzió nem ismeri a levonást, ezért az első ilyen leltár után visszaállva a termékek
+következő mozgása a leltározott számot küldi a régi boltba. Ha mégis vissza kell állni, előbb a készletküldést kell leállítani
+(`UNAS_STOCK_SYNC_WORKER_ENABLED=false`), és csak a levonást ismerő verzióval szabad újra bekapcsolni. A kapcsoló a rendelés
+oldalán a „Rendelés frissítése” gombot nem állítja le: az a rendelés sorban álló tételeit kikapcsolt kiküldőnél is kiküldi
+(`unasStockSyncTargetedPublishConfig`), ezért a régi verzió alatt ezt a gombot nem szabad használni.
+
+A kiküldött szám negatív is lehet: ha a leltár többet talált, mint amennyit a régi bolt tudott, és abból eladás történik (régi szám 0,
+leltározva 5, eladva 2: a régi bolt -2-t kap). A UNAS a negatív készletet ma is megkapja, a levonás nem vágja nullára.
+
+A szabály helye: `apps/api/src/inventory/stock-count-new-shop-only.ts`.
+
+### Leltár lezárása: hány tétel lesz nulla
+
+A letöltött leltárlap minden sora 0-val indul, tehát egy kitöltött sorral visszatöltve az összes többi nullának számít, és a
+lezárás nem vonható vissza. Ezért (kártya ffe35453):
+
+- a lezárás ablaka megmondja, hány tételnek van most készlete, ami a lezárás után 0 lesz (`GET /inventory/counts/:id/close-preview`);
+- tíz fölött (`INVENTORY_COUNT_ZEROED_WITHOUT_TICK`, `packages/types`) külön pipa kell, és a pipa arra a számra szól;
+- a lezárás a saját tranzakciójában újra megszámolja, és ha több lenne nulla, mint amennyit bepipáltak, 409-cel
+  (`INVENTORY_COUNT_ZEROED_NOT_CONFIRMED`) megáll, könyvelés nélkül.
+
+A csomagtermék sora nem számít bele, mert annak a készletét a leltár nem írja.
 
 ## Ismert korlátok (folyamatosan frissül)
 
@@ -1125,7 +1273,9 @@ UNAS_STOCK_SYNC_WORKER_MAX_BACKOFF_SECONDS=1800
   ne érintse.
 - A POS-eladás idempotenciájának ismert hiánya (nincs stabil kliensoldali
   checkout-azonosító) a checkpoint 3-ban elfogadott, még nyitott
-  architekturális rés - ezt a UNAS-delta munka nem érinti.
+  architekturális rés - ezt a UNAS-delta munka nem érinti. (LEZÁRVA
+  2026-12-24, 53db2255: a pénztár kulcsot küldhet, `SalesOrder.posRequestKey`
+  egyedi, az ismételt kérés a már rögzített eladást kapja vissza.)
 - Checkpoint 6: `prisma validate`/`prisma format` nem futtatható ebben a
   sandboxban (a `prisma` CLI a schema-engine bináris letöltésekor
   `403 Forbidden`-nel bukik - hálózati korlátozás) - a séma és a
@@ -1717,3 +1867,28 @@ A már érintett, éles környezetben elakadt rendelés helyreállítási
 lépéseit **külön dokumentum** írja le, szándékosan NEM ebben a
 munkamenetben végrehajtva: lásd
 `docs/RUNBOOK-UNAS-DELETED-ORDER-RECOVERY.md`.
+
+## Beszállítói számla: a tételek utólagos javítása (2026-12-10)
+
+A rögzített (`POSTED`) számla tételei utólag javíthatók, sztornó nélkül
+(`POST /purchasing/invoices/:id/line-corrections`,
+`PurchaseInvoiceCorrectionService`). Két művelet: egy nem kötött tétel
+termékhez kötése (a teljes beérkezett mennyiség most vételeződik be) és egy
+tétel beérkezett mennyiségének javítása (csak a KÜLÖNBSÉG mozog).
+
+- A rögzítés készletmozgása érintetlen marad. A különbség KÜLÖN mozgás,
+  `referenceType = "PurchaseInvoiceCorrection"`: több = `PURCHASE_RECEIPT`,
+  kevesebb = `RETURN_OUT`. A mozgássor csak a nagyságot tárolja, az előjelet a
+  típus adja, ezért nem `ADJUSTMENT` (abból az előjel nem volna visszafejthető).
+- A UNAS felé a `postInventoryMovement` küld, ABSZOLÚT értékkel
+  (`onHand - reserved`), tehát a javított mennyiség sosem megy ki elavultan.
+- Az újonnan kötött tétel ára és beszállítója a termék
+  `lastPurchaseNetPrice` / `preferredSupplierId` mezőjébe kerül, mint a
+  rögzítésnél.
+- A számla sztornója a rögzítés ÉS a javítások NETTÓ összegét veszi vissza egy
+  `BESZSTORNO-` mozgással, és a javítás mozgásait `REVERSED`-re állítja. Olyan
+  számlán is fut, amelynek a rögzítéskor egyetlen tétele sem volt kötött.
+- Nem javítható: kötött tétel terméke (sztornó és új rögzítés kell), projekt-
+  foglalású tétel mennyisége, csomagtermék, Product Master besorolás nélküli
+  termék, visszavont számla. Az írás a számla sorzárja alatt, a látott
+  `updatedAt`-ra megy (409 `STALE_WRITE`), mindent vagy semmit.

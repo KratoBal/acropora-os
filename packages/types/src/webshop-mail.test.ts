@@ -12,6 +12,7 @@ import {
   hungarianDay,
   mailDay,
   safeBuyerCompany,
+  safeRefunds,
   safeLegalUrls,
   safeOrderViewUrl,
   mailForint,
@@ -38,8 +39,10 @@ describe("the webshop events and their derivation", () => {
       webshop.map((e) => e.id).sort(),
       [...keys, ...keys.map((k) => `${k}_EN`)].sort(),
     );
-    // seventeen templates (the sixteenth: the stock alert's arrival; the seventeenth: the password reset), each with its English twin
-    assert.equal(webshop.length, 34);
+    // twenty templates (the seventeenth: the password reset; the eighteenth and nineteenth: Google sign-in's confirmation and notice;
+    // the twentieth: the old shop's closing), each with its English twin
+    // every template has its English twin: the count follows the key list, so a new template does not edit this number
+    assert.equal(webshop.length, keys.length * 2);
   });
 
   /*
@@ -123,6 +126,117 @@ const ORDER: WebshopMailOrder = {
 };
 
 describe("the derived content", () => {
+  /*
+    THE CARD HOLD PARAGRAPH (card cdb171a9; Balázs 2026-12-17: "mekkora összeget zároltunk, ez még nem terhelés, a tényleges összeget az összekészítés után
+    vonjuk le, hiány esetén a különbözet felszabadul"). WHAT TURNS THIS RED: the card order without the amount held, without "not a charge yet", without the
+    shortage sentence; the sentence under a cash on delivery order; the English twin not English.
+  */
+  it("a single card order names the amount held, that it is not a charge, and that a shortage is released; a COD order does not get it", () => {
+    for (const locale of ["hu", "en"] as const) {
+      const card = webshopMailContent({
+        template: "order-placed",
+        orders: [{ ...ORDER, pickup: false }],
+        customer_name: "Nagy Emese",
+        order_created_at: "2026-10-05T10:00:00.000Z",
+        locale,
+      });
+      const text = card.blocks.rendeles_tetelek?.text ?? "";
+      if (locale === "hu") {
+        assert.match(
+          text,
+          /most zároltuk a rendelés végösszegét: 30\u00a0890 Ft\./,
+        );
+        assert.match(text, /Ez még nem terhelés\./);
+        assert.match(text, /a különbözet pedig felszabadul a kártyádon\./);
+      } else {
+        assert.match(
+          text,
+          /placed a hold on your card for the order total: 30\u00a0890 Ft\./,
+        );
+        assert.match(text, /This is not a charge yet\./);
+        assert.match(text, /the difference is released on your card\./);
+      }
+      const cod = webshopMailContent({
+        template: "order-placed",
+        orders: [{ ...ORDER, payment: "COD", pickup: false }],
+        customer_name: "Nagy Emese",
+        order_created_at: "2026-10-05T10:00:00.000Z",
+        locale,
+      });
+      assert.doesNotMatch(
+        cod.blocks.rendeles_tetelek?.text ?? "",
+        /zároltuk|hold on your card/,
+      );
+    }
+  });
+
+  /*
+    Card 9bd4da02: the pickup order could not be made at placement. WHAT TURNS THIS RED: the shipped letter saying only
+    its own part is held, or nothing of the animal; the later letter naming a new hold; the parser dropping the facts.
+  */
+  for (const [locale, line, hold] of [
+    [
+      "hu",
+      "A bolti átvételes (élő állatos) rész rendelése még készül, arról külön visszaigazolást küldünk.",
+      /a teljes összeget: 45\u00a0890 Ft, ebből a kiszállítandó rész 29\u00a0890 Ft, a bolti átvételes rész 16\u00a0000 Ft\./,
+    ],
+    [
+      "en",
+      "Your in-store pickup (live animal) order is still being created; we will send you a separate confirmation for it.",
+      /full amount: 45\u00a0890 Ft \(29\u00a0890 Ft for the part we ship, 16\u00a0000 Ft for the in-store pickup part\)\./,
+    ],
+  ] as const) {
+    it(`${locale}: the pickup order still to come, with the whole shared hold`, () => {
+      const parsed = parseWebshopMailFacts("order-placed", {
+        orders: [{ ...ORDER, pickup: false }],
+        customer_name: "Nagy Emese",
+        order_created_at: "2026-10-05T10:00:00.000Z",
+        locale,
+        // the payment's shipped part, not the order's (edited) total of 30 890
+        pickup_pending: { held_total: 45890, shipped_part: 29890 },
+      });
+      assert.ok(parsed.ok);
+      const content = webshopMailContent(parsed.facts);
+      assert.equal(content.values.vegyes_kosar_mondat, line);
+      assert.match(content.blocks.rendeles_tetelek?.text ?? "", hold);
+    });
+  }
+
+  it("without the amounts the card sentence names none, not the shipped order's total as the hold", () => {
+    const content = webshopMailContent({
+      template: "order-placed",
+      orders: [{ ...ORDER, pickup: false }],
+      customer_name: "Nagy Emese",
+      order_created_at: "2026-10-05T10:00:00.000Z",
+      locale: "hu",
+      pickup_pending: { held_total: null, shipped_part: null },
+    });
+    const text = content.blocks.rendeles_tetelek?.text ?? "";
+    assert.match(
+      text,
+      /most zároltuk a teljes összeget\. Ez még nem terhelés\./,
+    );
+    assert.doesNotMatch(text, /zároltuk[^.]*Ft/);
+  });
+
+  it("the pickup order's own later confirmation says it is paid from the held amount", () => {
+    const content = webshopMailContent({
+      template: "order-placed",
+      orders: [{ ...ORDER, total: 15000, pickup: true }],
+      customer_name: "Nagy Emese",
+      order_created_at: "2026-10-05T10:00:00.000Z",
+      locale: "hu",
+      pickup_followup: { shared_card: true },
+    });
+    assert.equal(
+      content.values.vegyes_kosar_mondat,
+      "Elkészült a bolti átvételes (élő állatos) rész rendelése is.",
+    );
+    const text = content.blocks.rendeles_tetelek?.text ?? "";
+    assert.match(text, /Ezt a korábban zárolt összegből fizeted ki/);
+    assert.doesNotMatch(text, /most zároltuk/);
+  });
+
   it("a mixed cart: both orders, the shared sentence, the total", () => {
     const content = webshopMailContent({
       template: "order-placed",
@@ -148,13 +262,13 @@ describe("the derived content", () => {
         "- Szállítás: GLS házhoz, 1 990 Ft",
         "- Fizetendő: 30 890 Ft",
         "- Fizetés: Bankkártya",
-        "A kártyádon most zároltuk az összeget; a terhelés akkor történik, amikor a rendelést teljesítjük.",
+        // ONE card hold covers both orders: its sentence names the two orders' total once, under the first card order (card cdb171a9)
+        "A kártyádon most zároltuk a rendelés végösszegét: 35 890 Ft. Ez még nem terhelés. A tényleges összeget a rendelés összekészítése után vonjuk le; ha valami nincs készleten, csak a ténylegesen szállított termékek árát terheljük, a különbözet pedig felszabadul a kártyádon.",
         "",
         "Rendelés #39 (átvétel a boltban)",
         "- Só <22 kg> × 2: 28 900 Ft",
         "- Fizetendő: 5 000 Ft",
         "- Fizetés: Bankkártya",
-        "A kártyádon most zároltuk az összeget; a terhelés akkor történik, amikor a rendelést teljesítjük.",
         "",
         "Összesen: 35 890 Ft",
       ].join("\n"),
@@ -177,12 +291,12 @@ describe("the derived content", () => {
     };
     assert.equal(
       next([transfer]),
-      "A rendelésedet a befizetés beérkezése után állítjuk össze. Követési szám csak a csomag feladása után lesz.",
+      "A rendelésedet a befizetés beérkezése után állítjuk össze. A csomagszámot a csomag feladása után küldjük.",
     );
     // some shipped orders by transfer, some by card: the general sentence and the transfer one
     assert.equal(
       next([transfer, { ...ORDER, display_id: 39, pickup: false }]),
-      "Összekészítjük a rendelésedet. Követési szám csak a csomag feladása után lesz. Az előre utalással fizetett rendelést a befizetés beérkezése után állítjuk össze.",
+      "Összekészítjük a rendelésedet. A csomagszámot a csomag feladása után küldjük. Az előre utalással fizetett rendelést a befizetés beérkezése után állítjuk össze.",
     );
     // a pickup order paid by transfer does not change the shipped order's sentence
     assert.equal(
@@ -190,7 +304,7 @@ describe("the derived content", () => {
         { ...ORDER, pickup: false },
         { ...ORDER, display_id: 39, payment: "BANK_TRANSFER", pickup: true },
       ]),
-      "Összekészítjük a rendelésedet. Követési szám csak a csomag feladása után lesz.\nAz élő állatos rendelést a boltban veszed át.",
+      "Összekészítjük a rendelésedet. A csomagszámot a csomag feladása után küldjük.\nAz élő állatos rendelést a boltban veszed át.",
     );
     assert.match(next([transfer], "en") ?? "", /once the payment has arrived/);
   });
@@ -265,11 +379,11 @@ describe("the derived content", () => {
       }).blocks.szallitas_doboz?.html ?? "";
     assert.match(
       box({ gls_point: true, gls_point_type: "parcel-locker" }),
-      /<img src="https:\/\/acropora\.hu\/images\/gls-automata\.png" alt="GLS Automata" width="140"/,
+      /<img src="https:\/\/acropora\.hu\/images\/gls-automata\.png" alt="GLS automata" width="140"/,
     );
     assert.match(
       box({ gls_point: true, gls_point_type: "parcel-shop" }),
-      /alt="GLS Csomagpont" width="140"/,
+      /alt="GLS csomagpont" width="140"/,
     );
     assert.match(box({ gls_point: false }), /alt="GLS" width="64"/);
     assert.doesNotMatch(
@@ -281,6 +395,74 @@ describe("the derived content", () => {
     );
     // a missing field (an older webshop) draws no image, and breaks nothing
     assert.doesNotMatch(box({ gls_logo_url: undefined }), /<img/);
+  });
+
+  /*
+    MPL (card 0588e52b, commerce #980). WHAT TURNS RED: the MPL facts are refused (the mail never goes), or read on a Foxpost or GLS
+    parcel; the box names a GLS kind for an MPL parcel, or not the point's kind; an MPL parcel draws a carrier's logo.
+  */
+  it("MPL: accepted, the point by its kind, home by its name, no logo; the facts only on an MPL parcel", () => {
+    const shipped = WEBSHOP_MAIL_SAMPLE_FACTS["order-shipped"];
+    if (shipped.template !== "order-shipped") throw new Error("sample");
+    const parse = (over: Record<string, unknown>) =>
+      parseWebshopMailFacts("order-shipped", {
+        shipped: {
+          ...shipped.shipped,
+          carrier: "mpl",
+          foxpost_logo_url:
+            "https://acropora.hu/images/foxpost-packeta-group.png",
+          gls_logo_url: "https://acropora.hu/images/gls.png",
+          ...over,
+        },
+      });
+    const facts = (over: Record<string, unknown>) => {
+      const parsed = parse(over);
+      assert.equal(parsed.ok, true, JSON.stringify(parsed));
+      const f = (parsed as { facts: WebshopMailFacts }).facts;
+      if (f.template !== "order-shipped") throw new Error("parsed");
+      return f;
+    };
+    const box = (f: WebshopMailFacts) =>
+      webshopMailContent(f).blocks.szallitas_doboz?.html ?? "";
+    const pont = facts({
+      mpl_point: true,
+      mpl_point_type: "MPL csomagautomata",
+    });
+    assert.equal(pont.shipped.carrier, "mpl");
+    assert.equal(pont.shipped.mpl_point, true);
+    assert.equal(pont.shipped.mpl_point_type, "MPL csomagautomata");
+    assert.match(
+      box(pont),
+      /<p style="margin:0;font-weight:bold;">MPL csomagautomata<\/p>/,
+    );
+    assert.doesNotMatch(box(pont), /<img|GLS/);
+    // a point whose kind the webshop did not know: the general name
+    assert.match(
+      box(facts({ mpl_point: true, mpl_point_type: null })),
+      />MPL átvételi pont</,
+    );
+    assert.match(box(facts({ mpl_point: false })), />MPL házhozszállítás</);
+    // an English mail names the kind in English; the webshop sends it in Hungarian. An unknown kind gets the general name
+    for (const [sent, hu, en] of [
+      ["MPL csomagautomata", "MPL csomagautomata", "MPL parcel locker"],
+      ["MPL Postapont", "MPL Postapont", "MPL Postapont pickup point"],
+      ["Posta", "Posta", "Post office"],
+      ["MPL valami új", "MPL valami új", "MPL parcel point"],
+      [null, "MPL átvételi pont", "MPL parcel point"],
+    ] as const) {
+      const f = facts({ mpl_point: true, mpl_point_type: sent });
+      const name = (locale: "hu" | "en") =>
+        box({ ...f, locale }).match(/font-weight:bold;">([^<]*)</)?.[1];
+      assert.equal(name("hu"), hu);
+      assert.equal(name("en"), en);
+    }
+    // an odd carrier is still refused, and the refusal names the three
+    const dhl = parse({ carrier: "dhl" });
+    assert.equal(dhl.ok, false);
+    assert.match((dhl as { error: string }).error, /foxpost, gls vagy mpl/);
+    // a GLS parcel carries no MPL facts, even when the webshop sent some
+    const gls = facts({ carrier: "gls", mpl_point: true });
+    assert.equal("mpl_point" in gls.shipped, false);
   });
 
   /*
@@ -307,7 +489,7 @@ describe("the derived content", () => {
     assert.match(
       webshopMailContent({ ...sample, payment: "cod" }).values
         .reszek_fizetese_mondat ?? "",
-      /átvételekor fizeted.*Külön utánvét-díjat nem/,
+      /átvételkor fizeted.*külön utánvét kezelési díjat nem/,
     );
     assert.equal(
       webshopMailContent({ ...sample, payment: "store" }).values
@@ -634,7 +816,7 @@ describe("the derived content", () => {
     assert.match(text, /- Fizetés: Előre utalás/);
     assert.match(
       text,
-      /Az összeget előre, banki átutalással fizeted: a díjbekérőt emailben küldjük, 8 napos fizetési határidővel\. A rendelést a befizetés beérkezése után teljesítjük\./,
+      /Az összeget előre, banki átutalással fizeted: a díjbekérőt e-mailben küldjük, 8 napos fizetési határidővel\. A rendelést a befizetés beérkezése után teljesítjük\./,
     );
     for (const o of facts.orders) o.payment = "VOUCHER";
     assert.equal(parseWebshopMailFacts("order-placed", facts).ok, false);
@@ -657,7 +839,7 @@ describe("the derived content", () => {
     assert.equal(refund(null, 1000).eddigi_visszaterites_mondat, "");
     assert.equal(
       refund(null, 3000).eddigi_visszaterites_mondat,
-      "Erről a rendelésről eddig összesen 3 000 Ft visszatérítés ment.",
+      "Ebből a rendelésből eddig visszatérített összeg: 3 000 Ft.",
     );
   });
 });
@@ -1125,6 +1307,132 @@ describe("the company of a company purchase in the order confirmation", () => {
   });
 });
 
+/*
+  WHAT GOES BACK TO THE CUSTOMER OF A CALLED-OFF ORDER (card 3d48e648). WHAT TURNS THIS RED: a charged card told that its hold is released;
+  a word about money where none came; a list with a bad part shown without it (less than the customer gets); a mail refused for the list.
+*/
+describe("what goes back, in the mail of an unsuccessful close", () => {
+  const block = (refunds: unknown, locale = "hu") =>
+    webshopMailContent({
+      ...WEBSHOP_MAIL_SAMPLE_FACTS["order-status-closed_unsuccessfully"],
+      locale,
+      refunds,
+    } as unknown as WebshopMailFacts).blocks.visszajaro_osszegek;
+
+  it("is offered on that mail and its English twin only", () => {
+    assert.deepEqual(
+      MAIL_TEMPLATE_EVENTS.filter((e) =>
+        (e.variables as readonly string[]).includes("visszajaro_osszegek"),
+      ).map((e) => e.id),
+      [
+        "WEBSHOP_ORDER_CLOSED_UNSUCCESSFULLY",
+        "WEBSHOP_ORDER_CLOSED_UNSUCCESSFULLY_EN",
+      ],
+    );
+  });
+
+  it("every part has its own line with its amount and its real state; the hold is named only for a held card", () => {
+    const text = block([
+      { kind: "gift_card", amount: 3000, done: false },
+      { kind: "card", amount: 11000, done: true },
+    ])?.text;
+    assert.equal(
+      text,
+      "Visszaírjuk az ajándékkártyádra: 3\u00a0000 Ft\nVisszatérítettük a bankkártyádra: 11\u00a0000 Ft\nHogy a bankod mikor írja jóvá a számládon, az a banktól függ.",
+    );
+    assert.equal(
+      block([{ kind: "card_hold", amount: 14000, done: true }])?.text,
+      "Feloldottuk a zárolást a bankkártyádon: 14\u00a0000 Ft",
+    );
+    assert.equal(
+      block([{ kind: "transfer", amount: 14000, done: false }], "en")?.text,
+      "To be transferred back to your bank account: 14\u00a0000 Ft",
+    );
+    assert.match(
+      block([{ kind: "card", amount: 11000, done: false }])?.html ?? "",
+      /^<p>Visszatérítjük a bankkártyádra: <strong>11\u00a0000 Ft<\/strong><\/p>$/,
+    );
+  });
+
+  it("no money came: no block; not known: a sentence that says nothing about how", () => {
+    assert.equal(block([]), null);
+    for (const unknown of [null, undefined])
+      assert.equal(
+        block(unknown)?.text,
+        "Ha a rendelésre már fizettél, a pénzedet visszakapod.",
+      );
+  });
+
+  // card c550937d
+  it("a pickup order that was never made is said before the money, and alone when no money came", () => {
+    const said = (refunds: unknown, pickup_dropped: unknown, locale = "hu") => {
+      const parsed = parseWebshopMailFacts(
+        "order-status-closed_unsuccessfully",
+        {
+          ...JSON.parse(
+            JSON.stringify(
+              WEBSHOP_MAIL_SAMPLE_FACTS["order-status-closed_unsuccessfully"],
+            ),
+          ),
+          locale,
+          refunds,
+          pickup_dropped,
+        },
+      );
+      assert.equal(parsed.ok, true);
+      return webshopMailContent((parsed as { facts: WebshopMailFacts }).facts)
+        .blocks.visszajaro_osszegek;
+    };
+    const HU =
+      "A bolti átvételes rész rendelése nem jött létre, ezért az is elmarad.";
+    assert.equal(
+      said([{ kind: "card_hold", amount: 15700, done: true }], true)?.text,
+      `${HU}\nFeloldottuk a zárolást a bankkártyádon: 15\u00a0700 Ft`,
+    );
+    assert.equal(said([], true)?.text, HU);
+    assert.equal(said([], true)?.html, `<p>${HU}</p>`);
+    assert.match(said([], true, "en")?.text ?? "", /was not created/);
+    // only the shop's `true` says it: an older shop sends nothing
+    for (const other of [undefined, false, "true"])
+      assert.equal(said([], other), null);
+  });
+
+  it("the parser keeps a good list, and makes one with a bad part null, never a shorter list and never a refused mail", () => {
+    const good = { kind: "card", amount: 5000, done: true };
+    assert.deepEqual(safeRefunds([]), []);
+    assert.deepEqual(safeRefunds([{ ...good, kind: "crypto", extra: 1 }]), [
+      { kind: "other", amount: 5000, done: true },
+    ]);
+    const sample = JSON.parse(
+      JSON.stringify(
+        WEBSHOP_MAIL_SAMPLE_FACTS["order-status-closed_unsuccessfully"],
+      ),
+    ) as Record<string, unknown>;
+    for (const bad of [
+      undefined,
+      null,
+      "x",
+      {},
+      [good, null],
+      [good, { ...good, amount: "5000" }],
+      [good, { ...good, amount: 0 }],
+      [good, { ...good, done: "yes" }],
+      Array.from({ length: 21 }, () => good),
+    ]) {
+      const parsed = parseWebshopMailFacts(
+        "order-status-closed_unsuccessfully",
+        { ...sample, refunds: bad },
+      );
+      assert.equal(parsed.ok, true);
+      assert.equal(
+        (parsed as { facts: { refunds?: unknown } }).facts.refunds,
+        null,
+        JSON.stringify(bad)?.slice(0, 80),
+      );
+    }
+  });
+});
+
 describe("parseWebshopMailFacts", () => {
   it("every sample, sent as JSON, comes back as itself", () => {
     for (const [template, facts] of Object.entries(WEBSHOP_MAIL_SAMPLE_FACTS)) {
@@ -1206,5 +1514,141 @@ describe("parseWebshopMailFacts", () => {
     );
     facts.customer_name = "x".repeat(501);
     assert.equal(parseWebshopMailFacts("payment-refunded", facts).ok, false);
+  });
+});
+
+/*
+  THE MAIL'S LINES ADD UP TO ITS TOTAL (test shop, 2026-12-25: a card-paid order's mail showed an 87 000 Ft item and "to
+  pay 48 500" with nothing between; a coupon was nowhere). Red when the parser drops the new facts, when a row is missing,
+  when a coupon is shown under an already reduced line, or when a card that paid all names no way of paying.
+*/
+describe("the order's money lines: gift card, coupon, points", () => {
+  const placed = (order: Record<string, unknown>) => {
+    const parsed = parseWebshopMailFacts("order-placed", {
+      orders: [
+        {
+          display_id: 331,
+          items: [{ title: "Áramoltató", quantity: 1, total: 87000 }],
+          shipping: [{ name: "GLS házhozszállítás", amount: 0 }],
+          total: 87000,
+          payment: null,
+          pickup: false,
+          ...order,
+        },
+      ],
+      legal_version: null,
+      customer_name: null,
+      order_created_at: null,
+    });
+    assert.ok(parsed.ok, parsed.ok ? "" : parsed.error);
+    return (
+      webshopMailContent(parsed.facts)
+        .blocks.rendeles_tetelek?.text.split("\n")
+        .filter((line) => line.startsWith("- "))
+        // the thousands are set apart by a non-breaking space
+        .map((line) => line.replace(/\s/g, " ")) ?? []
+    );
+  };
+
+  it("a card that paid a part stands between the lines and the total", () => {
+    assert.deepEqual(
+      placed({ gift_card: 38500, total: 48500, payment: "ONLINE_CARD" }),
+      [
+        "- Áramoltató × 1: 87 000 Ft",
+        "- Szállítás: GLS házhozszállítás, 0 Ft",
+        "- Ajándékkártya: -38 500 Ft",
+        "- Fizetendő: 48 500 Ft",
+        "- Fizetés: Bankkártya",
+      ],
+    );
+  });
+
+  it("a card that paid all is the way of paying", () => {
+    assert.deepEqual(placed({ gift_card: 87000, total: 0 }).slice(2), [
+      "- Ajándékkártya: -87 000 Ft",
+      "- Fizetendő: 0 Ft",
+      "- Fizetés: Ajándékkártya",
+    ]);
+  });
+
+  it("a coupon: lines at their price before it, then the discount; points on their own row", () => {
+    assert.deepEqual(
+      placed({
+        items: [
+          {
+            title: "Haleledel",
+            quantity: 1,
+            total: 7200,
+            original_total: 8000,
+          },
+        ],
+        shipping: [{ name: "Foxpost", amount: 0, original_amount: 1150 }],
+        discount: 1950,
+        points_credit: 200,
+        total: 7000,
+        payment: "COD",
+      }),
+      [
+        "- Haleledel × 1: 8 000 Ft",
+        "- Szállítás: Foxpost, 1 150 Ft",
+        "- Kedvezmény: -1 950 Ft",
+        "- Hűségpont: -200 Ft",
+        "- Fizetendő: 7 000 Ft",
+        "- Fizetés: Utánvét",
+      ],
+    );
+  });
+
+  it("a shop that sends none of them gets the lines as before; a junk value is as if not sent", () => {
+    assert.deepEqual(placed({ gift_card: "38500", discount: -5 }), [
+      "- Áramoltató × 1: 87 000 Ft",
+      "- Szállítás: GLS házhozszállítás, 0 Ft",
+      "- Fizetendő: 87 000 Ft",
+    ]);
+  });
+});
+
+// Red when a status mail of an order a gift card paid in full names no way of paying.
+describe("a status mail names the gift card as the way of paying", () => {
+  const lines = (order: Record<string, unknown>) => {
+    const parsed = parseWebshopMailFacts("order-status-confirmed", {
+      order: {
+        id: "order_1",
+        display_id: 332,
+        email: "vevo@example.test",
+        items: [{ title: "Haleledel", quantity: 1, total: 8000 }],
+        shipping: [{ name: "GLS", amount: 3500 }],
+        total: 11500,
+        payment: null,
+        ...order,
+      },
+      customer_name: null,
+      order_created_at: null,
+    });
+    assert.ok(parsed.ok, parsed.ok ? "" : parsed.error);
+    return webshopMailContent(parsed.facts)
+      .blocks.rendeles_tetelek?.text.split("\n")
+      .map((line) => line.replace(/\s/g, " "));
+  };
+
+  it("a total a hair off zero is paid all too (the measured #332)", () => {
+    assert.ok(
+      lines({ gift_card: 10700, total: -6.1e-21 })?.includes(
+        "- Fizetés: Ajándékkártya",
+      ),
+    );
+  });
+
+  it("when it paid all, and not otherwise", () => {
+    assert.ok(
+      lines({ gift_card: 11500, total: 0 })?.includes(
+        "- Fizetés: Ajándékkártya",
+      ),
+    );
+    assert.ok(
+      !lines({ gift_card: 500, total: 11000 })?.some((line) =>
+        line.startsWith("- Fizetés"),
+      ),
+    );
   });
 });

@@ -71,6 +71,42 @@ interface Par {
 
 const PAROK: readonly Par[] = [
   {
+    // Vevői megkeresések on the phone (task beszerzes-s3): the quick entry; the DTO's header fields stand in its base
+    mit: "vevői megkeresés felvétele",
+    mobil: "../mobile/src/lib/sourcing/types.ts",
+    mobilNev: "CreateSourcingRequestInput",
+    dto: "src/sourcing-requests/dto/sourcing-request.dto.ts",
+    dtoNev: "CreateSourcingRequestDto",
+    kontroll: ["channel", "items", "contactName"],
+  },
+  {
+    // the quick entry's one item, and the expected day saved with the "Megrendeltem" step
+    mit: "vevői megkeresés tétele",
+    mobil: "../mobile/src/lib/sourcing/types.ts",
+    mobilNev: "SourcingItemInput",
+    dto: "src/sourcing-requests/dto/sourcing-request.dto.ts",
+    dtoNev: "SourcingItemDto",
+    kontroll: ["description", "quotedPrice", "expectedArrivalOn"],
+  },
+  {
+    mit: "vevői megkeresés tételének lépése",
+    mobil: "../mobile/src/lib/sourcing/types.ts",
+    mobilNev: "SourcingStatusInput",
+    dto: "src/sourcing-requests/dto/sourcing-request.dto.ts",
+    dtoNev: "SourcingStatusDto",
+    kontroll: ["status", "fromStatus", "lostReason"],
+  },
+  {
+    mit: "vevői megkeresés jegyzete",
+    mobil: "../mobile/src/lib/sourcing/types.ts",
+    mobilNev: "SourcingNoteInput",
+    dto: "src/sourcing-requests/dto/sourcing-request.dto.ts",
+    dtoNev: "SourcingNoteDto",
+    kontroll: ["text", "channel"],
+    mobilMinimum: 2,
+    dtoMinimum: 2,
+  },
+  {
     // the employee's own day on the phone (t-20261201-jelenleti-sajat-nap): the manager's shape, on the own route
     mit: "saját jelenléti nap",
     mobil: "../mobile/src/lib/api/attendance.ts",
@@ -627,7 +663,9 @@ const PAROK: readonly Par[] = [
 // 2026-11-30: 40 -> 41, az általános karbantartás egy lépése a telefonon (e8d15fd8), párral; a szerviz munkalap multipart
 // 2026-12-01: 41 -> 43, a nap megjegyzése a telefonon, a saját és a kezelői úton (t-20261201-jelenleti-sajat-nap), egy
 // párral (SaveAttendanceNoteInput); a saját nap törzse ugyanaz a hívás, mint eddig, csak bővebb párral
-const IRAS_HIVASOK_MA = 43;
+// 2026-12-15: 43 -> 47, a vevői megkeresések a telefonon (task beszerzes-s3): felvétel, a tétel várható napja, a lépés
+// és a jegyzet; mind a négy nevesített típussal megy, mind a négy PÁR fent
+const IRAS_HIVASOK_MA = 47;
 
 describe("a mobil kérés-törzsei a szerver DTO-ihoz mérve", () => {
   it(`ma pontosan ${IRAS_HIVASOK_MA} JSON-törzset küld a telefon`, () => {

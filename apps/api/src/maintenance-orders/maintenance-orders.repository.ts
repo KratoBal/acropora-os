@@ -204,6 +204,17 @@ export class MaintenanceOrdersRepository {
     return unitPathsFor(this.database, [...departmentIds]);
   }
 
+  /** The archived ones among these units: no worksheet can be opened on them. */
+  async inactiveDepartments(
+    departmentIds: readonly string[],
+  ): Promise<Set<string>> {
+    const rows = await this.database.worksheetDepartment.findMany({
+      where: { id: { in: [...departmentIds] }, isActive: false },
+      select: { id: true },
+    });
+    return new Set(rows.map((row) => row.id));
+  }
+
   /** A helyszínek gazdáinak teljes fája (a közös felső helyszínhez). */
   departmentTree(departmentIds: readonly string[]) {
     return unitRowsFor(this.database, departmentIds);
@@ -406,6 +417,7 @@ export class MaintenanceOrdersRepository {
       where,
       select: {
         id: true,
+        jobNumber: true,
         createdAt: true,
         status: true,
         contractId: true,
@@ -415,6 +427,7 @@ export class MaintenanceOrdersRepository {
     return job
       ? {
           id: job.id,
+          jobNumber: job.jobNumber,
           createdAt: job.createdAt,
           status: job.status,
           contractId: job.contractId,
@@ -631,11 +644,21 @@ export class MaintenanceOrdersRepository {
     return null;
   }
 
+  /**
+   * THE STATUS CHANGE IS CONDITIONAL AND COMES FIRST (card b1d688b2): the caller read ISSUED earlier, and another upload or a
+   * revocation may have landed since. The update takes the row's lock and matches only an ISSUED row, so of two writers one
+   * wins; the loser writes nothing, the document included (`false`).
+   */
   async saveSignedDocumentAndMarkSigned(
     orderId: string,
     file: Express.Multer.File,
-  ) {
+  ): Promise<boolean> {
     return this.database.$transaction(async (tx) => {
+      const { count } = await tx.maintenanceOrder.updateMany({
+        where: { id: orderId, status: "ISSUED" },
+        data: { status: "SIGNED", signedAt: new Date() },
+      });
+      if (count !== 1) return false;
       await tx.maintenanceOrderDocument.create({
         data: {
           maintenanceOrderId: orderId,
@@ -646,10 +669,7 @@ export class MaintenanceOrdersRepository {
           content: Uint8Array.from(file.buffer),
         },
       });
-      await tx.maintenanceOrder.update({
-        where: { id: orderId },
-        data: { status: "SIGNED", signedAt: new Date() },
-      });
+      return true;
     });
   }
 
@@ -668,20 +688,27 @@ export class MaintenanceOrdersRepository {
     });
   }
 
-  markRevoked(
+  /** Revokes an ISSUED order only, the same way as the signing above: `null` when it is no longer one. */
+  async markRevoked(
     orderId: string,
     revokedByName: string | null,
     reason: string | null,
   ) {
-    return this.database.maintenanceOrder.update({
-      where: { id: orderId },
-      data: {
-        status: "REVOKED",
-        revokedAt: new Date(),
-        revokedByName,
-        revokeReason: reason,
-      },
-      include: orderInclude,
+    return this.database.$transaction(async (tx) => {
+      const { count } = await tx.maintenanceOrder.updateMany({
+        where: { id: orderId, status: "ISSUED" },
+        data: {
+          status: "REVOKED",
+          revokedAt: new Date(),
+          revokedByName,
+          revokeReason: reason,
+        },
+      });
+      if (count !== 1) return null;
+      return tx.maintenanceOrder.findUniqueOrThrow({
+        where: { id: orderId },
+        include: orderInclude,
+      });
     });
   }
 

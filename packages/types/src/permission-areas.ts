@@ -109,6 +109,13 @@ export const PERMISSION_AREAS: readonly PermissionArea[] = [
     extras: [],
   },
   {
+    key: "sourcing",
+    label: "Beszerzéstámogatás",
+    view: P.SOURCING_VIEW,
+    manage: P.SOURCING_MANAGE,
+    extras: [],
+  },
+  {
     key: "partners",
     label: "Partnerek",
     view: P.PARTNERS_VIEW,

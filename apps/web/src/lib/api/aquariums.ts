@@ -2,6 +2,8 @@ import {
   DOCUMENT_THUMBNAIL_VARIANT,
   DOCUMENT_VARIANT_PARAM,
   type AquariumDocumentRole,
+  type AquariumDocumentSummary,
+  type IcpDocumentReadSummary,
   type OwnedDocumentSummary,
 } from "@acropora/types";
 import type {
@@ -9,6 +11,8 @@ import type {
   AquariumListResponse,
   AquariumMaintainer,
   AquariumMeasurementAggregate,
+  AquariumMeasurementLatestResponse,
+  AquariumMeasurementListQuery,
   AquariumMeasurementListResponse,
   CreateAquariumEquipmentInput,
   CreateAquariumInput,
@@ -151,9 +155,33 @@ export const aquariumsApi = {
       { method: "DELETE" },
     );
   },
-  listMeasurements(token: string, aquariumId: string, signal?: AbortSignal) {
+  /**
+   * THE MEASUREMENT LIST, optionally narrowed on the server (task os-meresnaplo-lapozas): source, a `measuredAt` range and a cursor page
+   * (`limit`, `before`). No query is the full list, as before; `nextBefore` comes back only with a `limit`.
+   */
+  listMeasurements(
+    token: string,
+    aquariumId: string,
+    signal?: AbortSignal,
+    query?: AquariumMeasurementListQuery,
+  ) {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query ?? {}))
+      if (value !== undefined && value !== "") params.set(key, String(value));
+    // the query string is built OUTSIDE the path template (`measurements${search}`), as the route guard reads these templates as text
+    // (`apps/api/src/mobile/mobile-api-routes.spec.ts`): a `?` inside a `${...}` cut the path in the middle
+    const text = params.toString();
+    const search = text ? `?${text}` : "";
     return apiRequest<AquariumMeasurementListResponse>(
-      `/aquariums/${encodeURIComponent(aquariumId)}/measurements`,
+      `/aquariums/${encodeURIComponent(aquariumId)}/measurements${search}`,
+      token,
+      { signal },
+    );
+  },
+  /** Each parameter's most recent value, whatever its source (the calculators'). */
+  latestMeasurements(token: string, aquariumId: string, signal?: AbortSignal) {
+    return apiRequest<AquariumMeasurementLatestResponse>(
+      `/aquariums/${encodeURIComponent(aquariumId)}/measurements/latest`,
       token,
       { signal },
     );
@@ -311,7 +339,7 @@ export const aquariumsApi = {
     cannot resolve a helper call inside a template.
   */
   documents(token: string, aquariumId: string, signal?: AbortSignal) {
-    return apiRequest<{ items: OwnedDocumentSummary[] }>(
+    return apiRequest<{ items: AquariumDocumentSummary[] }>(
       `/aquariums/${encodeURIComponent(aquariumId)}/documents`,
       token,
       { signal },
@@ -371,6 +399,26 @@ export const aquariumsApi = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ caption }),
       },
+    );
+  },
+  /** Reads an ICP_RESULT document again; idempotent (the same report is replaced, never doubled). */
+  readIcpDocument(
+    token: string,
+    aquariumId: string,
+    documentId: string,
+    /** only for a report that prints no sampling day */
+    sampledAt?: string,
+  ) {
+    return apiRequest<IcpDocumentReadSummary>(
+      `/aquariums/${encodeURIComponent(aquariumId)}/documents/${encodeURIComponent(documentId)}/icp-read`,
+      token,
+      sampledAt
+        ? {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sampledAt }),
+          }
+        : { method: "POST" },
     );
   },
   deleteDocument(token: string, aquariumId: string, documentId: string) {

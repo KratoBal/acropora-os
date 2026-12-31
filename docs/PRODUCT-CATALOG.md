@@ -149,10 +149,10 @@ felhalmozódás, amivel a szerkesztő felületnek kezdenie kell valamit.
 
 ### A helyi mezőszerkesztő
 
-Egy átvett termék neve, leírása és kategóriája **védett a felülírástól**, és a
-`PATCH /products/:id` végponton **szerkeszthető is**. A termékoldalon egyetlen
-űrlap kezeli mind a hármat (`ProductBasicsEditor`), és három feltétel kell
-hozzá:
+Egy átvett termék neve, rövid és hosszú leírása és kategóriája **védett a
+felülírástól**, és a `PATCH /products/:id` végponton **szerkeszthető is**. A
+termékoldalon egyetlen űrlap kezeli őket (`ProductBasicsEditor`), és három
+feltétel kell hozzá:
 
 - a termék törzsadat-gazdája `ACROPORA` (ezért a szerkesztő UNAS-gazdájú
   terméken meg sem jelenik);
@@ -308,9 +308,20 @@ prefixütközést is megfog; ilyenkor a teljes tranzakció visszagördül, és a
 backend új szekvenciaértékkel legfeljebb háromszor automatikusan próbálkozik.
 
 A helyi termék készletváltozása nem hoz létre UNAS stock outbox sort, a
-számlasor szinkronállapota `NOT_APPLICABLE`. A POS-kereső szándékosan csak
-`catalogAuthority=UNAS` terméket ad vissza; a helyi termék POS-csatornába
-engedése későbbi, explicit üzleti kapcsoló feladata.
+számlasor szinkronállapota `NOT_APPLICABLE`.
+
+### Mit talál és ad el a pénztár
+
+A szabály helye: `apps/api/src/pos/pos-sellable.ts`.
+
+- UNAS-gazdájú termék: a tükör bruttó ára, a UNAS jelentett készlete a tartalék, a
+  levonásról szám megy a régi boltba.
+- Acropora-gazdájú termék (átvett vagy az OS-ben felvett): akkor adható el, ha van saját
+  bruttó ára és ÁFA-kulcsa. Az ár a saját ár, futó saját akciónál az akciós ár.
+  Készletsor nélkül a készlete 0. A régi boltba róla nem megy szám.
+- Ár vagy ÁFA-kulcs nélkül a kereső mutatja, mi hiányzik, a kosárba nem tehető, és az
+  eladást a szerver is elutasítja.
+- A belső felhasználás ugyanezeket a termékeket veszi ki, eladási ár nélkül is.
 
 ## Archive stratégia
 

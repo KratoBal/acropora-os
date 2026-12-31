@@ -1,3 +1,7 @@
+import {
+  measurementListSearch,
+  type MeasurementListQuery,
+} from "../aquariums/measurement-list-query";
 import { apiRequest } from "./client";
 
 /**
@@ -274,6 +278,8 @@ export interface AquariumMeasurementOccasion {
 
 export interface AquariumMeasurementListResponse {
   occasions: AquariumMeasurementOccasion[];
+  /** the next page's cursor, only when the request asked for a `limit`; null on the last page */
+  nextBefore?: string | null;
 }
 
 export interface CreateAquariumMeasurementInput {
@@ -286,9 +292,12 @@ export interface CreateAquariumMeasurementInput {
   values: AquariumMeasurementValue[];
 }
 
-export function listAquariumMeasurements(aquariumId: string) {
+export function listAquariumMeasurements(
+  aquariumId: string,
+  query?: MeasurementListQuery,
+) {
   return apiRequest<AquariumMeasurementListResponse>(
-    `${BASE}/${encodeURIComponent(aquariumId)}/measurements`,
+    `${BASE}/${encodeURIComponent(aquariumId)}/measurements${measurementListSearch(query)}`,
   );
 }
 

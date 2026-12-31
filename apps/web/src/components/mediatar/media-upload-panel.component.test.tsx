@@ -89,7 +89,8 @@ describe("MediaUploadPanel", () => {
     expect(onFinished).not.toHaveBeenCalled();
     calls[1]!.reject(new TypeError("network"));
     await screen.findByText(/Kész\./);
-    expect(onFinished).toHaveBeenCalledTimes(1);
+    // the panel reports in an effect after the text is drawn: on a busy machine the text can be seen first
+    await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
     expect(onFinished).toHaveBeenCalledWith([result("created")]);
     // a second batch reports only its own picture
     choose([picture("c.jpg")]);

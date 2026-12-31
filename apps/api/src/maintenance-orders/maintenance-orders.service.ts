@@ -3,12 +3,15 @@ import { randomUUID } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import type { AuthenticatedUser } from "@acropora/types";
 import { Prisma } from "@acropora/database";
 
+import { partnerScopeOf } from "../auth/partner-scope.util.js";
 import { missingAddressParts } from "../customers/address-parts.js";
 import { renderMaintenanceOrderFormDocx } from "../maintenance-contracts/maintenance-order-form-docx.js";
 import type { MaintenanceOrderFormInput } from "../maintenance-contracts/maintenance-order-form.types.js";
@@ -31,6 +34,7 @@ import {
 import {
   createJobFromContractItems,
   ensureOneSite,
+  refuseInactiveSites,
   siteForContractItems,
 } from "./job-from-contract-items.js";
 import { maintenanceOrderOccasionYear } from "./maintenance-order-occasion-year.js";
@@ -39,6 +43,37 @@ import {
   nextMaintenanceOrderNumber,
 } from "./maintenance-order-number.js";
 import { MaintenanceOrdersRepository } from "./maintenance-orders.repository.js";
+
+type SheetOrder = {
+  items: ReadonlyArray<{
+    contractItem: { id: string; departmentId: string | null };
+    description: string;
+    quantity: Prisma.Decimal;
+    occasions: number;
+  }>;
+};
+type SignedSheetOrder = SheetOrder & {
+  id: string;
+  number: string;
+  contract: { id: string; customerId: string; title: string };
+};
+
+/** A hibajegy a közös helyszínre kerül, a munkalapok a tételek sajátjára; az aláírás utáni munkalap a megrendelőlap teljes alkalomszámát viszi. */
+function sheetItems(order: SheetOrder) {
+  return order.items.map((item) => ({
+    id: item.contractItem.id,
+    departmentId: item.contractItem.departmentId,
+    description: item.description,
+    quantity: item.quantity.toNumber(),
+    occasions: item.occasions,
+  }));
+}
+
+/** The web keeps the key at any 503; by this code it also knows that the outcome is not unknown (`contractJobPartlyDone`). */
+const CONTRACT_JOB_PARTLY_DONE = "CONTRACT_JOB_PARTLY_DONE";
+const SHEET_CANCELLED = "Ez a karbantartási lap le van mondva. Új lapot kezdj.";
+const OCCASIONS_BUSY =
+  "A szerződés alkalomkeretét most egy másik művelet foglalja. Próbáld újra.";
 
 /**
  * A FOGLALÁS SIKERTELEN ÁGA, 409-KÉNT: elfogyott a keret (a tételek nevével),
@@ -50,10 +85,7 @@ function reservationConflict(
     | { ok: false; exhausted: string[]; short: string[] }
     | { ok: false; busy: true },
 ): ConflictException {
-  if ("busy" in failed)
-    return new ConflictException(
-      "A szerződés alkalomkeretét most egy másik művelet foglalja. Próbáld újra.",
-    );
+  if ("busy" in failed) return new ConflictException(OCCASIONS_BUSY);
   const parts: string[] = [];
   if (failed.exhausted.length)
     parts.push(
@@ -67,6 +99,24 @@ function reservationConflict(
 }
 
 /**
+ * THE SAME FOR A SHEET OPENED FROM THE CONTRACT, which has a request key: a busy lock is 503, so the web keeps the
+ * key and the next press continues this request (card 7a4abe3a). Used-up occasions stay 409.
+ */
+function contractJobReservationError(
+  year: number,
+  failed: Parameters<typeof reservationConflict>[1],
+): HttpException {
+  return "busy" in failed
+    ? new ServiceUnavailableException(OCCASIONS_BUSY)
+    : reservationConflict(year, failed);
+}
+
+/** The key of one sheet: the request's own, or with "separate" one per item. */
+function contractJobOperationId(key: string, itemId?: string): string {
+  return itemId ? `contract-job-${key}-${itemId}` : `contract-job-${key}`;
+}
+
+/**
  * A KULCS ALATT TALÁLT LAP FOLYTATHATÓ-E (barracuda 31714): lemondott lapra
  * nem kerülhet tételsor (egy közben felszabadult alkalommal a hívás sikert
  * mondana egy lemondott lapról), és egy másik szerződés lapjához tartozó kulcs
@@ -76,10 +126,7 @@ function assertContinuable(
   job: { status: string; contractId: string | null },
   contractId: string,
 ): void {
-  if (job.status === "CANCELLED")
-    throw new ConflictException(
-      "Ez a karbantartási lap le van mondva. Új lapot kezdj.",
-    );
+  if (job.status === "CANCELLED") throw new ConflictException(SHEET_CANCELLED);
   if (job.contractId !== contractId)
     throw new ConflictException(
       "Ez a kérés-azonosító egy másik szerződés karbantartási lapjához tartozik. Új lapot kezdj.",
@@ -130,14 +177,41 @@ export class MaintenanceOrdersService {
     private readonly worksheets: WorksheetsService,
   ) {}
 
-  list(contractId: string) {
-    return this.repository.list(contractId);
+  async list(contractId: string) {
+    const orders = await this.repository.list(contractId);
+    return Promise.all(orders.map((order) => this.withSheetReason(order)));
   }
 
   async detail(id: string) {
+    return this.withSheetReason(await this.orderOrThrow(id));
+  }
+
+  private async orderOrThrow(id: string) {
     const order = await this.repository.detail(id);
     if (!order) throw new NotFoundException("A megrendelőlap nem található.");
     return order;
+  }
+
+  /** A signed order without its sheet says why, in the words the continue button would be refused with. */
+  private async withSheetReason<
+    T extends SheetOrder & { status: string; serviceJobId: string | null },
+  >(order: T): Promise<T & { missingSheetReason: string | null }> {
+    if (order.status !== "SIGNED" || order.serviceJobId)
+      return { ...order, missingSheetReason: null };
+    const items = sheetItems(order);
+    try {
+      await siteForContractItems(this.repository, items);
+      await refuseInactiveSites(this.repository, items);
+    } catch (cause) {
+      if (!(cause instanceof HttpException)) throw cause;
+      return { ...order, missingSheetReason: cause.message };
+    }
+    return {
+      ...order,
+      // the uploader is not stored, so one sentence covers both ways a signed order gets here
+      missingSheetReason:
+        "Az aláírt példány megvan; a partner portálról feltöltött példánynál (vagy megszakadt lépés után) a lapot a gombbal kell elkészíteni.",
+    };
   }
 
   async document(orderId: string, documentId: string) {
@@ -338,13 +412,27 @@ export class MaintenanceOrdersService {
     file: Express.Multer.File,
     actor: AuthenticatedUser,
   ) {
-    const order = await this.detail(id);
+    const order = await this.orderOrThrow(id);
     if (order.status === "REVOKED")
       throw new BadRequestException(
         "Ez a megrendelőlap vissza lett vonva, aláírt példány nem tölthető fel hozzá.",
       );
     if (order.status === "SIGNED" && order.serviceJobId)
       throw new BadRequestException("Ez a megrendelőlap már alá van írva.");
+
+    /*
+      A PARTNER'S UPLOAD ENDS WITH THE PAPER (card a6ae8266). Opening a sheet is staff's: the sheet and the worksheet
+      gates refuse a partner, so trying it answered the partner with an error after the signed copy was already stored.
+      The order stands signed without a sheet, and staff make it with the button (`createMissingSheet`).
+    */
+    if (partnerScopeOf(actor).kind !== "internal") {
+      // a second file would be dropped without a word
+      if (order.status !== "ISSUED")
+        throw new BadRequestException("Ez a megrendelőlap már alá van írva.");
+      await this.acceptPdf(file);
+      await this.saveSigned(id, file);
+      return this.detail(id);
+    }
 
     /*
       A KARBANTARTÁSI LAP HELYSZÍNE MINDIG ELDŐL, MÉG A DOKUMENTUM MENTÉSE
@@ -354,32 +442,63 @@ export class MaintenanceOrdersService {
       meg: egy csendben kihagyott tétel egy vevő által aláírt lapról néma
       hiány lenne.
     */
-    // a hibajegy a közös helyszínre kerül, a munkalapok a tételek sajátjára
-    const items = order.items.map((item) => ({
-      id: item.contractItem.id,
-      departmentId: item.contractItem.departmentId,
-      description: item.description,
-      quantity: item.quantity.toNumber(),
-      // az aláírás utáni munkalap a megrendelőlap teljes alkalomszámát viszi
-      occasions: item.occasions,
-    }));
+    const items = sheetItems(order);
     const departmentId = await siteForContractItems(this.repository, items);
 
     if (order.status === "ISSUED") {
       await this.acceptPdf(file);
-      await this.repository.saveSignedDocumentAndMarkSigned(id, file);
+      await this.saveSigned(id, file);
     }
 
-    /*
-      A LAP ÉS A MUNKALAPOK A KÖZÖS ÚTON (karbantartási felmérés S3): az
-      eszközök a szerződésből jönnek, a lap a tételek eszközeinek uniója, a
-      munkalap a saját tételéé (S1). A kulcsok a mai kulcsok, hogy egy
-      újrafuttatás ugyanazt a sort találja.
+    // the signed paper is kept whatever happens to the sheet: a site archived since the issue holds the sheet back, not the upload
+    const inactive = await this.repository.inactiveDepartments(
+      items.flatMap((item) => item.departmentId ?? []),
+    );
+    if (inactive.size > 0) return this.detail(id);
 
-      VISSZAMENŐLEG NEM PÓTOL: egy már aláírt megrendelőlap lapja egy
-      újrahívásra is a meglévő sort adja vissza (`clientOperationId`), tehát
-      az akkor eszköz nélkül létrejött lapok eszköz nélkül maradnak.
-    */
+    return this.openSignedSheet(order, departmentId, actor);
+  }
+
+  /** The signed copy, if the order still waits for one; a writer who came second gets a 409 and leaves nothing behind. */
+  private async saveSigned(id: string, file: Express.Multer.File) {
+    if (await this.repository.saveSignedDocumentAndMarkSigned(id, file)) return;
+    const { status } = await this.orderOrThrow(id);
+    throw new ConflictException(
+      status === "REVOKED"
+        ? "Ezt a megrendelőlapot közben visszavonták, az aláírt példány nem lett elmentve."
+        : "Ezt a megrendelőlapot közben már aláírták, ez a példány nem lett elmentve.",
+    );
+  }
+
+  /** The continue step of a signed order whose sheet was not made. A second press finds the sheet and makes nothing. */
+  async createMissingSheet(id: string, actor: AuthenticatedUser) {
+    const order = await this.orderOrThrow(id);
+    if (order.status !== "SIGNED")
+      throw new BadRequestException(
+        "Csak aláírt megrendelőlaphoz készíthető így karbantartási lap.",
+      );
+    if (order.serviceJobId) return this.detail(id);
+    const items = sheetItems(order);
+    const departmentId = await siteForContractItems(this.repository, items);
+    await refuseInactiveSites(this.repository, items);
+    return this.openSignedSheet(order, departmentId, actor);
+  }
+
+  /*
+    A LAP ÉS A MUNKALAPOK A KÖZÖS ÚTON (karbantartási felmérés S3): az
+    eszközök a szerződésből jönnek, a lap a tételek eszközeinek uniója, a
+    munkalap a saját tételéé (S1). A kulcsok a mai kulcsok, hogy egy
+    újrafuttatás ugyanazt a sort találja.
+
+    VISSZAMENŐLEG NEM PÓTOL: egy már aláírt megrendelőlap lapja egy
+    újrahívásra is a meglévő sort adja vissza (`clientOperationId`), tehát
+    az akkor eszköz nélkül létrejött lapok eszköz nélkül maradnak.
+  */
+  private async openSignedSheet(
+    order: SignedSheetOrder,
+    departmentId: string,
+    actor: AuthenticatedUser,
+  ) {
     const { serviceJobId } = await createJobFromContractItems(
       {
         repository: this.repository,
@@ -393,7 +512,7 @@ export class MaintenanceOrdersService {
           customerId: order.contract.customerId,
         },
         departmentId,
-        items,
+        items: sheetItems(order),
         jobOperationId: `maintenance-order-${order.id}-signed`,
         worksheetOperationIdPrefix: `maintenance-order-${order.id}-worksheet-`,
         source: `maintenance-order ${order.id}`,
@@ -401,7 +520,7 @@ export class MaintenanceOrdersService {
       actor,
     );
 
-    return this.repository.attachServiceJob(id, serviceJobId);
+    return this.repository.attachServiceJob(order.id, serviceJobId);
   }
 
   /**
@@ -462,6 +581,12 @@ export class MaintenanceOrdersService {
     */
     await this.ensureOneSite(
       contract.items.map((item) => item.departmentId as string),
+    );
+    // an archived site would take no sheet after signing: refuse before anything is written
+    await refuseInactiveSites(
+      this.repository,
+      contract.items,
+      "Archivált helyszínre nem állítható ki megrendelőlap",
     );
     return contract;
   }
@@ -611,11 +736,16 @@ export class MaintenanceOrdersService {
           ? "Ez a megrendelőlap már alá van írva, nem vonható vissza."
           : "Ez a megrendelőlap már vissza van vonva.",
       );
-    return this.repository.markRevoked(
+    const revoked = await this.repository.markRevoked(
       id,
       actor.displayName,
       dto.reason?.trim() || null,
     );
+    if (!revoked)
+      throw new ConflictException(
+        "Ez a megrendelőlap közben megváltozott (aláírták vagy visszavonták), most nem lett visszavonva. Töltsd újra.",
+      );
+    return revoked;
   }
 
   /**
@@ -633,19 +763,106 @@ export class MaintenanceOrdersService {
    *   2. a lap és a munkalapok, idempotens kulccsal (`contract-job-<kulcs>`);
    *   3. a tételsorok beszúrása, ÚJRA a zár alatt. Ha közben egy párhuzamos
    *      foglalás elvitte az utolsó alkalmat, a friss lapot LEMONDJUK (a
-   *      napló megmarad, a keret nem lép túl), és 409 jön.
+   *      napló megmarad, a keret nem lép túl), és 409 jön. Ha a zár foglalt,
+   *      a lap marad, és 503 jön: ugyanaz a kulcs folytatja.
    * Egy újrahívás ugyanazzal a kulccsal a meglévő lapot kapja vissza; ha annak
    * már vannak tételsorai, a foglalás nem fut újra.
+   *
+   * A REFUSAL MEANS "NOTHING STANDS" (card 7a4abe3a). The web drops the key
+   * after 400, 409 and 422, and the next press is a new request. So when one
+   * of these comes while a sheet of this key is alive, the answer is 503.
    */
   async createJobFromContract(
     dto: CreateContractJobDto,
     actor: AuthenticatedUser,
   ) {
     const itemIds = [...new Set(dto.itemIds)];
+    const key = dto.clientOperationId?.trim() || randomUUID();
     const contract = await this.repository.contractForIssuance(
       dto.contractId,
       itemIds,
     );
+    try {
+      return await this.openContractJobs(contract, itemIds, key, dto, actor);
+    } catch (cause) {
+      throw (await this.partlyDone(cause, contract, key, dto)) ?? cause;
+    }
+  }
+
+  /** The 503 of a refusal that came while a sheet of this request is alive; null when the refusal is true. */
+  private async partlyDone(
+    cause: unknown,
+    contract: Awaited<
+      ReturnType<MaintenanceOrdersRepository["contractForIssuance"]>
+    >,
+    key: string,
+    dto: CreateContractJobDto,
+  ): Promise<ServiceUnavailableException | null> {
+    if (!(cause instanceof HttpException) || !contract) return null;
+    if (![400, 409, 422].includes(cause.getStatus())) return null;
+    const separate = dto.separate && contract.items.length > 1;
+    const named = (items: readonly { description: string }[]) =>
+      items.map((item) => `„${item.description}”`).join(", ");
+    const ready: string[] = [];
+    const unfinished: string[] = [];
+    const cancelled: string[] = [];
+    const missing: typeof contract.items = [];
+    /** What a new request would have to ask for: an unfinished sheet has no item row, so its item is among them. */
+    const open: typeof contract.items = [];
+    for (const items of separate
+      ? contract.items.map((item) => [item])
+      : [contract.items]) {
+      const job = await this.repository.serviceJobContractItemState({
+        clientOperationId: contractJobOperationId(
+          key,
+          separate ? items[0]!.id : undefined,
+        ),
+      });
+      // a cancelled sheet and another contract's sheet are not this request's work
+      const own = job?.contractId === contract.id ? job : null;
+      const alive = own && own.status !== "CANCELLED";
+      if (alive && own.itemCount > 0) {
+        ready.push(own.jobNumber);
+        continue;
+      }
+      open.push(...items);
+      if (alive) unfinished.push(`${own.jobNumber} (${named(items)})`);
+      else missing.push(...items);
+      if (own && !alive) cancelled.push(own.jobNumber);
+    }
+    if (ready.length + unfinished.length === 0) return null;
+    const advice = !open.length
+      ? ["Minden tételnek van lapja: frissítsd az oldalt."]
+      : [
+          cancelled.length
+            ? `Ez a kérés nem folytatható, mert egy lapja le van mondva: ${cancelled.join(", ")}.`
+            : `Próbáld újra: ugyanez a kérés ${unfinished.length ? "a félbemaradt lapot befejezi" : "a hiányzó lapokat nyitja meg"}${ready.length ? ", a készekből nem nyit másikat" : ""}. Ha megint ezt kapod, előbb az okot kell megszüntetni.`,
+          `${cancelled.length ? "Új kéréshez" : "Ha inkább új kérést indítasz,"} frissítsd az oldalt, ${unfinished.length ? "távolítsd el a félbemaradt lapot, " : ""}és csak ezt jelöld ki: ${named(open)}.`,
+        ];
+    return new ServiceUnavailableException({
+      code: CONTRACT_JOB_PARTLY_DONE,
+      message: [
+        ...(ready.length ? [`Létrejött: ${ready.join(", ")}.`] : []),
+        ...(unfinished.length
+          ? [`Félbemaradt, tétel nélkül áll: ${unfinished.join(", ")}.`]
+          : []),
+        ...(missing.length ? [`Nincs lapja: ${named(missing)}.`] : []),
+        // "start a new sheet" would stand beside the advice below and say something else
+        ...(cause.message === SHEET_CANCELLED ? [] : [cause.message]),
+        ...advice,
+      ].join(" "),
+    });
+  }
+
+  private async openContractJobs(
+    contract: Awaited<
+      ReturnType<MaintenanceOrdersRepository["contractForIssuance"]>
+    >,
+    itemIds: string[],
+    key: string,
+    dto: CreateContractJobDto,
+    actor: AuthenticatedUser,
+  ) {
     if (!contract) throw new NotFoundException("A szerződés nem található.");
     if (contract.status !== "ACTIVE")
       throw new BadRequestException(
@@ -662,7 +879,6 @@ export class MaintenanceOrdersService {
       );
     // a kért darab- és alkalomszám (a hiányzó: a szerződés darabszáma, egy alkalom)
     const chosen = chosenOrderLines(dto, contract.items);
-    const key = dto.clientOperationId?.trim() || randomUUID();
     const explicitTitle = dto.title?.trim() || null;
 
     if (!dto.separate || contract.items.length === 1)
@@ -682,14 +898,14 @@ export class MaintenanceOrdersService {
     /*
       TÉTELENKÉNT KÜLÖN LAP ÉS MUNKALAP (Luca, 2026-11-13): minden kijelölt tételből önálló lap, a saját
       munkalapjával. ELŐBB MINDEN ELLENŐRZÉS MINDEN TÉTELRE, írás nélkül: a helyszín-szabály (a tételnek van
-      helyszíne) és a keret (egyszer, a kért alkalmakkal). Ha bármelyik tételen elbukik, nem jön létre az első lap
+      helyszíne, és az nem archivált) és a keret (egyszer, a kért alkalmakkal). Ha bármelyik tételen elbukik, nem jön létre az első lap
       sem, ugyanúgy, mint az egy-lapos módban. Utána tételenként a megszokott út, saját kulccsal
       (`<kulcs>-<tétel>`), tehát egy újrahívás ugyanazt a lapot kapja vissza, nem újat. A helyszínszabály
       tételenként érvényes: a külön lapoknak nem kell közös helyszín.
       A MARADÉK HATÁR, kimondva: egy PÁRHUZAMOS foglalás az előellenőrzés és a ciklus között még elvihet egy
       alkalmat, és akkor az addig létrejött lapok megmaradnak (a hibás tétel lapja lemondva, lásd
-      `createOneContractJob`); az ugyanazzal a kulccsal küldött újrapróbálás onnan folytatja, a kész lapokat
-      visszakapja, nem újakat nyit.
+      `createOneContractJob`), a válasz pedig 503 (`partlyDone`): az ugyanazzal a kulccsal küldött újrapróbálás onnan
+      folytatja, a kész lapokat visszakapja, nem újakat nyit. Ha már áll lap a kulcs alatt, az előellenőrzés kimarad.
     */
     for (const item of contract.items)
       await siteForContractItems(this.repository, [
@@ -702,9 +918,10 @@ export class MaintenanceOrdersService {
       ]);
     const nowYear = maintenanceOrderOccasionYear(new Date());
     const existing = await this.repository.serviceJobContractItemState({
-      clientOperationId: `contract-job-${key}-${contract.items[0]!.id}`,
+      clientOperationId: contractJobOperationId(key, contract.items[0]!.id),
     });
-    if (!existing || existing.itemCount === 0) {
+    if (!existing) {
+      await refuseInactiveSites(this.repository, contract.items);
       const precheck = await this.repository.reserveOccasions(
         {
           contractId: contract.id,
@@ -718,7 +935,7 @@ export class MaintenanceOrdersService {
         },
         async () => null,
       );
-      if (!precheck.ok) throw reservationConflict(nowYear, precheck);
+      if (!precheck.ok) throw contractJobReservationError(nowYear, precheck);
     }
     const serviceJobIds: string[] = [];
     for (const item of contract.items) {
@@ -772,21 +989,23 @@ export class MaintenanceOrdersService {
       A KULCS ALATTI LAP, MÉG A LÉTREHOZÁS ELŐTT (barracuda 31714, 31720).
       Lemondott lapot nem folytatunk, és egy másik szerződés lapja alá nem
       teszünk munkalapot (az új kérés tételeinek munkalap-kulcsai újak
-      lennének, tehát a 409 előtt idegen munkalapok keletkeznének). Ha a lapnak
-      már vannak tételsorai, az előellenőrzés kimarad: a saját sorait
-      felhasználásnak látná, és egy sikeres újrahívást utasítana el.
+      lennének, tehát a 409 előtt idegen munkalapok keletkeznének). Ha a lap már
+      áll, az előellenőrzés kimarad: a saját tételsorait felhasználásnak látná,
+      egy félbemaradt lapot pedig élve hagyna egy 409 mögött. Annak a kerete a
+      végső foglaláskor dől el, és ha elfogyott, a lap lemondva marad.
     */
     const existing = await this.repository.serviceJobContractItemState({
-      clientOperationId: `contract-job-${key}`,
+      clientOperationId: contractJobOperationId(key),
     });
     if (existing) assertContinuable(existing, contract.id);
 
-    if (!existing || existing.itemCount === 0) {
+    if (!existing) {
+      await refuseInactiveSites(this.repository, contractItems);
       const precheck = await this.repository.reserveOccasions(
         { ...reservation, year: nowYear },
         async () => null,
       );
-      if (!precheck.ok) throw reservationConflict(nowYear, precheck);
+      if (!precheck.ok) throw contractJobReservationError(nowYear, precheck);
     }
 
     const { serviceJobId } = await createJobFromContractItems(
@@ -800,8 +1019,8 @@ export class MaintenanceOrdersService {
         contract: { id: contract.id, customerId: contract.customer.id },
         departmentId,
         items,
-        jobOperationId: `contract-job-${key}`,
-        worksheetOperationIdPrefix: `contract-job-${key}-worksheet-`,
+        jobOperationId: contractJobOperationId(key),
+        worksheetOperationIdPrefix: `${contractJobOperationId(key)}-worksheet-`,
         source: `contract-job ${key}`,
       },
       actor,
@@ -837,6 +1056,9 @@ export class MaintenanceOrdersService {
           })),
         ),
     );
+    // a busy lock leaves the sheet as it is: a cancelled one could not be continued under the kept key
+    if (!reserved.ok && "busy" in reserved)
+      throw contractJobReservationError(year, reserved);
     if (!reserved.ok) {
       // a rendszer saját visszavonása, nem a felhasználói lezárási kapun át (kártya f1c14dcb): a lap lemondva marad, a hívó a keret 409-ét kapja
       await this.serviceJobs.cancelFailedCreation(

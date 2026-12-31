@@ -24,6 +24,7 @@ import {
 } from "../../missing-invoices/missing-invoices.service.js";
 import { pdfTextLines } from "../../purchasing/supplier-invoice-import/pdf-text-lines.js";
 import {
+  inFeedTest,
   MAILBOX_ITEM_PREFIX,
   MAILBOX_KIND_CODE,
   mailboxOnlyPairings,
@@ -99,6 +100,10 @@ type Database = Pick<
 const PDF_MAGIC = Buffer.from("%PDF-");
 /** a nettó + ÁFA és a bruttó közti kerekítési tűrés, mint az olvasóban */
 const SUM_TOLERANCE = new Prisma.Decimal("0.02");
+
+/** The review page's warning when the automatic approval left the row to a person; the reason follows it (card cf8b96b0). */
+export const AUTO_APPROVAL_SKIPPED_PREFIX =
+  "Automatikus jóváhagyás nem történt:";
 
 const asDate = (value: string | null) =>
   value === null ? null : new Date(`${value}T00:00:00.000Z`);
@@ -306,7 +311,92 @@ export class IncomingReviewService {
     }
     const { pairing } = await this.pairingOf(documentId, false, pairings);
     const computed = stored ? null : await this.computeReading(pairing);
-    return this.view(pairing, stored, computed);
+    const page = this.view(pairing, stored, computed);
+    /*
+      WHY THE AUTOMATIC APPROVAL LEFT THIS ROW TO A PERSON (card cf8b96b0, acrobot 70777): the scheduled run logged only counts, and this
+      page said "no warning", so the reviewer had to guess (OpenAI: a USD invoice paid by a EUR card charge) and the fleet had to measure.
+      The same decision the run makes, on the same inputs, computed now (so it is never stale), as the page's last warning.
+    */
+    if (stored?.state === "TO_REVIEW") {
+      const decision = this.autoApprovalOf(
+        pairing,
+        stored,
+        await this.navConfirmations(
+          stored.documentNumber ? [stored.documentNumber] : [],
+        ),
+        await this.humanVerifiedSuppliers(),
+      );
+      if (!decision.approve)
+        page.warnings = [
+          ...page.warnings,
+          `${AUTO_APPROVAL_SKIPPED_PREFIX} ${decision.reason}`,
+        ];
+    }
+    return page;
+  }
+
+  /** The automatic approval's decision for one TO_REVIEW reading: the batch run and the review page ask the same function. */
+  private autoApprovalOf(
+    pairing: DocumentPairing,
+    reading: StoredReading,
+    confirmations: NavConfirmation[],
+    humanVerified: VerifiedSupplierRow[],
+  ) {
+    const values = storedValues(reading);
+    const sources = (reading.sources ?? {}) as ForeignReading["sources"];
+    return autoApproval({
+      values,
+      sources,
+      kind: pairing.kind,
+      debits: pairing.debits,
+      nav: confirmations,
+      problems: approvalProblems,
+      nameConflict:
+        sources.supplierName === "TEXT"
+          ? (supplierNameConflict(humanVerified, values)?.name ?? null)
+          : null,
+    });
+  }
+
+  /** The NAV rows that confirm (or contradict) these invoice numbers, the modifications and cancellations included. */
+  private async navConfirmations(
+    numbers: readonly string[],
+  ): Promise<NavConfirmation[]> {
+    if (numbers.length === 0) return [];
+    const nav = await this.database.navIncomingInvoice.findMany({
+      // the modifications and cancellations too: they refer to the number through originalInvoiceNumber
+      where: {
+        OR: [
+          { navInvoiceNumber: { in: [...numbers] } },
+          { originalInvoiceNumber: { in: [...numbers] } },
+        ],
+      },
+      select: {
+        navInvoiceNumber: true,
+        supplierTaxNumber: true,
+        supplierName: true,
+        invoiceIssueDate: true,
+        invoiceDeliveryDate: true,
+        invoiceOperation: true,
+        originalInvoiceNumber: true,
+        currency: true,
+        invoiceNetAmount: true,
+        invoiceVatAmount: true,
+      },
+    });
+    return nav.map((row) => ({
+      navInvoiceNumber: row.navInvoiceNumber,
+      supplierTaxNumber: row.supplierTaxNumber,
+      supplierName: row.supplierName,
+      invoiceIssueDate: row.invoiceIssueDate.toISOString().slice(0, 10),
+      invoiceDeliveryDate:
+        row.invoiceDeliveryDate?.toISOString().slice(0, 10) ?? null,
+      currency: row.currency,
+      netAmount: row.invoiceNetAmount?.toFixed(2) ?? null,
+      vatAmount: row.invoiceVatAmount?.toFixed(2) ?? null,
+      operation: row.invoiceOperation,
+      originalInvoiceNumber: row.originalInvoiceNumber,
+    }));
   }
 
   /** A javított mezők mentése, jóváhagyás nélkül. */
@@ -540,42 +630,7 @@ export class IncomingReviewService {
           .filter((n): n is string => !!n),
       ),
     ];
-    const nav = numbers.length
-      ? await this.database.navIncomingInvoice.findMany({
-          // the modifications and cancellations too: they refer to the number through originalInvoiceNumber
-          where: {
-            OR: [
-              { navInvoiceNumber: { in: numbers } },
-              { originalInvoiceNumber: { in: numbers } },
-            ],
-          },
-          select: {
-            navInvoiceNumber: true,
-            supplierTaxNumber: true,
-            supplierName: true,
-            invoiceIssueDate: true,
-            invoiceDeliveryDate: true,
-            invoiceOperation: true,
-            originalInvoiceNumber: true,
-            currency: true,
-            invoiceNetAmount: true,
-            invoiceVatAmount: true,
-          },
-        })
-      : [];
-    const confirmations: NavConfirmation[] = nav.map((row) => ({
-      navInvoiceNumber: row.navInvoiceNumber,
-      supplierTaxNumber: row.supplierTaxNumber,
-      supplierName: row.supplierName,
-      invoiceIssueDate: row.invoiceIssueDate.toISOString().slice(0, 10),
-      invoiceDeliveryDate:
-        row.invoiceDeliveryDate?.toISOString().slice(0, 10) ?? null,
-      currency: row.currency,
-      netAmount: row.invoiceNetAmount?.toFixed(2) ?? null,
-      vatAmount: row.invoiceVatAmount?.toFixed(2) ?? null,
-      operation: row.invoiceOperation,
-      originalInvoiceNumber: row.originalInvoiceNumber,
-    }));
+    const confirmations = await this.navConfirmations(numbers);
     const report: AutoApproveReport = {
       considered: pending.length,
       approvable: 0,
@@ -587,19 +642,12 @@ export class IncomingReviewService {
     const humanVerified = await this.humanVerifiedSuppliers();
     for (const { pairing, reading } of pending) {
       const values = storedValues(reading);
-      const sources = (reading.sources ?? {}) as ForeignReading["sources"];
-      const decision = autoApproval({
-        values,
-        sources,
-        kind: pairing.kind,
-        debits: pairing.debits,
-        nav: confirmations,
-        problems: approvalProblems,
-        nameConflict:
-          sources.supplierName === "TEXT"
-            ? (supplierNameConflict(humanVerified, values)?.name ?? null)
-            : null,
-      });
+      const decision = this.autoApprovalOf(
+        pairing,
+        reading,
+        confirmations,
+        humanVerified,
+      );
       const base = {
         documentId: pairing.document.id,
         number: values.documentNumber,
@@ -793,6 +841,73 @@ export class IncomingReviewService {
           error: prismaErrorSummary(error),
         });
       }
+    }
+    return report;
+  }
+
+  /**
+   * A KIVÁLTOTT OLVASAT LEZÁRÁSA (task os-arva-olvasat-lezaras, acrobot 70036/70040). Egy „Ellenőrizendő” olvasat csak addig látszik
+   * a listán, amíg a dokumentuma csak postafiókból ismert (`mailboxOnlyPairings`). Ha a száma vagy a dokumentuma közben egy rendes
+   * sorrá lett (a Számlázz.hu feed hozta, vagy ugyanennek a számlának egy másik példányát hagyták jóvá), a sor eltűnik a listáról, de
+   * az olvasat örökre TO_REVIEW marad: senki nem tudja átnézni, és a napi számla-ellenőrzés tovább számolja (mérve 2026-12-10:
+   * OHCYTT2R-0013, AHUW263207959). Az ilyen olvasat törlődik, auditnaplóval; visszafordítható, mert ha a dokumentum újra
+   * postafiókos lesz, a `readPending` újraolvassa. A kézzel szerkesztett (MANUAL forrású) olvasat nem törlődik, csak a jelentésbe
+   * kerül; a listán ma látszó, és a feedben nem álló (például még nem fizetett) olvasat sem. Alapból NEM ír.
+   */
+  async retireSuperseded(options: {
+    apply: boolean;
+  }): Promise<SupersededReport> {
+    const [feed, pairings, stored] = await Promise.all([
+      this.database.incomingBillingDocument.findMany({
+        select: { sourceDocumentId: true, documentNumber: true },
+      }),
+      this.missing.documentPairings(),
+      this.database.incomingDocumentReading.findMany({
+        where: { state: "TO_REVIEW" },
+      }),
+    ]);
+    const report: SupersededReport = {
+      considered: stored.length,
+      superseded: 0,
+      retired: 0,
+      keptManual: 0,
+      rows: [],
+    };
+    for (const reading of supersededReadings(feed, pairings, stored)) {
+      report.superseded += 1;
+      const manual = Object.values(
+        (reading.sources ?? {}) as Record<string, unknown>,
+      ).includes("MANUAL");
+      if (manual) {
+        report.keptManual += 1;
+        report.rows.push({ documentId: reading.documentId, retired: false });
+        continue;
+      }
+      let retired = false;
+      if (options.apply)
+        retired = await this.database.$transaction(async (tx) => {
+          // only the reading as it was read: one edited or approved meanwhile is left alone
+          const { count } = await tx.incomingDocumentReading.deleteMany({
+            where: {
+              id: reading.id,
+              state: "TO_REVIEW",
+              updatedAt: reading.updatedAt,
+            },
+          });
+          if (count !== 1) return false;
+          await tx.auditLog.create({
+            data: {
+              userId: null,
+              action: "billing.incoming-reading.superseded",
+              entityType: "IncomingDocumentReading",
+              entityId: reading.id,
+              metadata: { documentId: reading.documentId },
+            },
+          });
+          return true;
+        });
+      if (retired) report.retired += 1;
+      report.rows.push({ documentId: reading.documentId, retired });
     }
     return report;
   }
@@ -1177,7 +1292,8 @@ export class IncomingReviewService {
       const [purchase] = await tx.$queryRaw<{ status: string }[]>`
         SELECT status::text AS status FROM "PurchaseInvoice"
         WHERE id = ${subject.purchaseInvoiceId} FOR SHARE`;
-      if (purchase?.status !== "POSTED")
+      // a DRAFT is a recorded invoice (only its stock waits): it can be approved; a cancelled one cannot
+      if (purchase?.status !== "POSTED" && purchase?.status !== "DRAFT")
         throw new ConflictException(
           "Ez a beszerzési számla közben sztornózva lett, bejövő számlaként nem hagyható jóvá.",
         );
@@ -1393,4 +1509,50 @@ export interface AutoApproveReport {
     reason: string | null;
     written: boolean;
   }[];
+}
+
+/** A kiváltott olvasatok lezárásának jelentése (`retireSuperseded`). */
+export interface SupersededReport {
+  /** a tárolt, még ellenőrizendő olvasatok */
+  considered: number;
+  /** ennyi áll a listán kívül, mert a dokumentuma vagy a száma egy rendes soré */
+  superseded: number;
+  /** ennyi törlődött */
+  retired: number;
+  /** ennyi kiváltott, de kézzel szerkesztett: marad, ember dönt */
+  keptManual: number;
+  rows: { documentId: string; retired: boolean }[];
+}
+
+/**
+ * A listán kívül álló, kiváltott olvasatok: a dokumentuma (vagy az aliasa, az eredetije) egy feed-sor forrása, vagy a száma egy
+ * feed-soré (a jóváhagyott postafiókos sor is a feedben áll). Ami ma a listán látszik (`mailboxOnlyPairings`), az soha nem kiváltott;
+ * a nem fizetett vagy nem cégre szóló dokumentum olvasata sem, amíg a feed nem hozza (egy későbbi terhelés még a listára teheti).
+ */
+export function supersededReadings<
+  T extends { documentId: string; documentNumber: string | null },
+>(
+  feed: Parameters<typeof inFeedTest>[0],
+  pairings: ReadonlyMap<string, DocumentPairing>,
+  stored: readonly T[],
+): T[] {
+  const listed = new Set(
+    mailboxOnlyPairings(feed, pairings).flatMap((pairing) =>
+      readingDocumentIds(pairing.document),
+    ),
+  );
+  const inFeed = inFeedTest(feed);
+  return stored.filter((reading) => {
+    if (listed.has(reading.documentId)) return false;
+    const document = pairings.get(reading.documentId)?.document;
+    return (
+      inFeed({
+        id: reading.documentId,
+        aliasIds: [],
+        // an unread number is empty: that is no feed row's number
+        number: reading.documentNumber ?? "",
+      }) ||
+      (document !== undefined && inFeed(document))
+    );
+  });
 }

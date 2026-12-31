@@ -6,7 +6,11 @@ import { describe, it } from "node:test";
 import { Prisma } from "@acropora/database";
 
 import { candidateDocument } from "../testing/billing-documents.fixture.js";
-import type { CandidateDocument } from "./missing-invoice-matching.js";
+import {
+  acceptedOverpayment,
+  constantSupplierFees,
+  type CandidateDocument,
+} from "./missing-invoice-matching.js";
 import type { MissingInvoicesRepository } from "./missing-invoices.repository.js";
 import { MissingInvoicesService } from "./missing-invoices.service.js";
 import type { SupplierInvoiceImportService } from "../purchasing/supplier-invoice-import/supplier-invoice-import.service.js";
@@ -310,6 +314,226 @@ describe("MissingInvoicesService.documentPairings", () => {
   });
 });
 
+/*
+  A TÖBBLETTEL FIZETETT SZÁMLA (Balázs, 2026-12-16 12:02 UTC, kártya 74aae2d1: „párosított terhelés legfeljebb 2 százalék vagy állandó szállítói
+  díj többlettel fizetett; nagyobb eltérés nyitott”). MI PIROSÍT: ha a 2 százalékon belüli többlet (a Merkantil 154 722 Ft-ja a 10 160 000 Ft-hoz)
+  nem fizetett; ha a 2 százalék FÖLÖTTI, nem állandó többlet (5 százalék) fizetettnek számít; ha a KEVESEBB (részfizetés) fizetettnek számít; ha az
+  állandó díj (az Euroleasing 540 Ft-ja három számlán) nem fizetett, vagy már két számlán is annak számít, vagy egy MÁSIK szállítóra is érvényes.
+*/
+describe("MissingInvoicesService.documentPairings, an overpaid invoice", () => {
+  const paid = async (
+    pairs: { doc: CandidateDocument; paid: number; name: string }[],
+  ) => {
+    const debits = pairs.map((p, i) =>
+      debit(`2026-10-0${i + 1}`, p.paid, p.name),
+    );
+    const { missing } = service({
+      debits,
+      documents: pairs.map((p) => p.doc),
+      coverage: [`${MAIN.id}:2026-10`],
+      manual: new Map(debits.map((d, i) => [d.id, [pairs[i]!.doc.id]])),
+    });
+    const pairings = await missing.documentPairings();
+    return pairs.map((p) => pairings.get(p.doc.id)?.paidInFull);
+  };
+
+  it("within two percent is paid; above two percent, or less, is not", async () => {
+    const within = nav("2026-09-24", 10160000, "Merkantil Bank Zrt.");
+    const above = nav("2026-09-24", 100000, "Gamma Kft.");
+    const under = nav("2026-09-24", 100000, "Delta Kft.");
+    assert.deepEqual(
+      await paid([
+        { doc: within, paid: 10314722, name: "Merkantil Bank Zrt." },
+        { doc: above, paid: 105000, name: "Gamma Kft." },
+        { doc: under, paid: 99000, name: "Delta Kft." },
+      ]),
+      [true, false, false],
+    );
+  });
+
+  it("a constant supplier fee over two percent is paid from the third invoice; two are not enough, and another supplier is not covered", async () => {
+    const mk = (name: string) => nav("2026-09-24", 6000, name);
+    const three = [
+      mk("Euroleasing Zrt."),
+      mk("Euroleasing Zrt."),
+      mk("Euroleasing Zrt."),
+    ];
+    assert.deepEqual(
+      await paid(
+        three.map((doc) => ({ doc, paid: 6540, name: "Euroleasing Zrt." })),
+      ),
+      [true, true, true],
+    );
+    const two = [mk("Euroleasing Zrt."), mk("Euroleasing Zrt.")];
+    assert.deepEqual(
+      await paid(
+        two.map((doc) => ({ doc, paid: 6540, name: "Euroleasing Zrt." })),
+      ),
+      [false, false],
+    );
+    // the same 540 Ft on another supplier's invoice is not the Euroleasing fee (its own invoice is a different gross but the same gap: no third one)
+    const mixed = [
+      mk("Euroleasing Zrt."),
+      mk("Euroleasing Zrt."),
+      mk("Euroleasing Zrt."),
+      mk("Más Kft."),
+    ];
+    assert.deepEqual(
+      await paid(
+        mixed.map((doc, i) => ({
+          doc,
+          paid: 6540,
+          name: i < 3 ? "Euroleasing Zrt." : "Más Kft.",
+        })),
+      ),
+      [true, true, true, false],
+    );
+  });
+
+  it("the REAL Euroleasing invoices (149 412, 149 889, 149 713 Ft, each paid with +540 Ft) are paid: 0.36 percent, inside the two percent, no fee clause needed", async () => {
+    const docs = [149412, 149889, 149713].map((gross) =>
+      nav("2026-09-10", gross, "Euroleasing Zrt."),
+    );
+    assert.deepEqual(
+      await paid(
+        docs.map((doc, i) => ({
+          doc,
+          paid: [149952, 150429, 150253][i]!,
+          name: "Euroleasing Zrt.",
+        })),
+      ),
+      [true, true, true],
+    );
+  });
+
+  it("the ceiling: a repeated, large overpayment is not a fee (over 2 000 Ft, or over 10 percent of the gross)", async () => {
+    const big = [1, 2, 3].map(() => nav("2026-09-24", 100000, "Elírt Kft."));
+    // three times the same +3 000 Ft (3 percent): above the 2 percent, and above the 2 000 Ft ceiling
+    assert.deepEqual(
+      await paid(big.map((doc) => ({ doc, paid: 103000, name: "Elírt Kft." }))),
+      [false, false, false],
+    );
+    // three times the same +540 Ft on a 5 000 Ft invoice (10.8 percent): above the percent ceiling
+    const small = [1, 2, 3].map(() => nav("2026-09-24", 5000, "Kicsi Kft."));
+    assert.deepEqual(
+      await paid(small.map((doc) => ({ doc, paid: 5540, name: "Kicsi Kft." }))),
+      [false, false, false],
+    );
+  });
+
+  it("the boundary: exactly two percent is paid, a hair above is not (pure function)", () => {
+    const doc = nav("2026-09-24", 10000, "Alfa Kft.");
+    const gap = (v: number) => ({ amount: D(v), currency: "HUF" });
+    assert.equal(acceptedOverpayment(doc, gap(200), new Map()), true);
+    assert.equal(acceptedOverpayment(doc, gap(201), new Map()), false);
+    assert.equal(acceptedOverpayment(doc, gap(-50), new Map()), false);
+    assert.equal(
+      acceptedOverpayment(doc, { amount: D(100), currency: "EUR" }, new Map()),
+      false,
+    );
+    assert.equal(constantSupplierFees([]).size, 0);
+  });
+});
+
+/*
+  RÉSZLETFIZETÉS (barracuda on #3387, task os-kezi-parositas-elteres). MI PIROSÍT: két részlet, ami együtt kiadja a számlát, nem
+  „fizetett” (mert a kézi pár eltérése most terhelésenként látszik, és a fizetettség terhelésenként ÉS-elt volt); vagy két részlet,
+  ami NEM adja ki, mégis „fizetett”; vagy az egyetlen, kevesebb terhelés (az 1 979-es Díjnet a 27 329-es számlára) „fizetett” marad.
+*/
+describe("MissingInvoicesService.documentPairings, payments in instalments", () => {
+  it("two payments that add up pay the invoice; two that do not, or one short one, do not", async () => {
+    const whole = nav("2026-09-21", 27329, "Fővárosi Csatornázási Művek Zrt.");
+    const short = nav("2026-09-22", 27329, "Fővárosi Csatornázási Művek Zrt.");
+    const single = nav("2026-09-23", 27329, "Fővárosi Csatornázási Művek Zrt.");
+    const a = debit("2026-10-01", 13000, "Fővárosi Csatornázási Művek Zrt.");
+    const b = debit("2026-10-02", 14329, "Fővárosi Csatornázási Művek Zrt.");
+    const c = debit("2026-10-03", 13000, "Fővárosi Csatornázási Művek Zrt.");
+    const e = debit("2026-10-04", 13000, "Fővárosi Csatornázási Művek Zrt.");
+    const f = debit("2026-10-08", 1979, "SIMPLEP*dijnet", {
+      bankAccountId: CARD.id,
+    });
+    const { missing } = service({
+      debits: [a, b, c, e, f],
+      documents: [whole, short, single],
+      coverage: [`${MAIN.id}:2026-10`, `${CARD.id}:2026-10`],
+      manual: new Map([
+        [a.id, [whole.id]],
+        [b.id, [whole.id]],
+        [c.id, [short.id]],
+        [e.id, [short.id]],
+        [f.id, [single.id]],
+      ]),
+    });
+    const pairings = await missing.documentPairings();
+    assert.deepEqual(
+      [whole, short, single].map((d) => [
+        pairings.get(d.id)?.debits.length,
+        pairings.get(d.id)?.paidInFull,
+      ]),
+      [
+        [2, true],
+        [2, false],
+        [1, false],
+      ],
+    );
+  });
+});
+
+/*
+  A HIÁNYZÓ RÉSZ KIEGÉSZÍTÉSE VÉGIGMÉRVE (4c szabály, acrobot 70407; az 1 979 Ft-os Díjnet kézzel kötve, a 25 350 Ft-os átutalás nem
+  kötött). MI PIROSÍT: ha a maradék terhelés nem köt, vagy a számla a két fizetéssel sem fizetett; ha a két fizetés kettős
+  fizetésnek látszik; ha a rossz összegű (nem a maradék) terhelés is a számlához kötne.
+*/
+describe("MissingInvoicesService.documentPairings, the remainder of a partly paid invoice", () => {
+  const SUPPLIER = "Fővárosi Csatornázási Művek Zrt.";
+  const build = (rest: number) => {
+    const invoice = nav("2026-09-21", 27329, SUPPLIER);
+    const dijnet = debit("2026-10-08", 1979, "SIMPLEP*dijnet", {
+      bankAccountId: CARD.id,
+    });
+    const transfer = debit("2026-09-07", rest, SUPPLIER);
+    const { missing } = service({
+      debits: [dijnet, transfer],
+      documents: [invoice],
+      coverage: [`${MAIN.id}:2026-09`, `${CARD.id}:2026-10`],
+      manual: new Map([[dijnet.id, [invoice.id]]]),
+    });
+    return { missing, invoice, dijnet, transfer };
+  };
+
+  it("pays the invoice with the two payments, and neither is a double payment", async () => {
+    const { missing, invoice, dijnet, transfer } = build(25350);
+    const pairings = await missing.documentPairings();
+    assert.deepEqual(
+      [
+        pairings.get(invoice.id)?.debits.length,
+        pairings.get(invoice.id)?.paidInFull,
+      ],
+      [2, true],
+    );
+    const states = new Map(
+      [
+        ...(await missing.month("2026-09", { tab: "ALL" })).items,
+        ...(await missing.month("2026-10", { tab: "ALL" })).items,
+      ].map((i) => [i.id, i.state]),
+    );
+    assert.equal(states.get(transfer.id), "FOUND");
+    assert.equal(states.get(dijnet.id), "FOUND");
+  });
+
+  it("does not pay the invoice when the other payment is not the remainder", async () => {
+    const { missing, invoice } = build(25000);
+    const pairings = await missing.documentPairings();
+    assert.deepEqual(
+      [
+        pairings.get(invoice.id)?.debits.length,
+        pairings.get(invoice.id)?.paidInFull,
+      ],
+      [1, false],
+    );
+  });
+});
+
 describe("MissingInvoicesService.documentPairings, a manually paired unreadable upload", () => {
   /**
    * 7ff26bc9: a Tesla 4042V0000011711 feltöltött másolatát kézzel párosították;
@@ -553,6 +777,20 @@ describe("MissingInvoicesService.month", () => {
     assert.deepEqual(await tab("FOUND"), ["Szállító Kft."]);
     assert.deepEqual(await tab("NO_INVOICE_NEEDED"), ["Nagy Anna"]);
     assert.equal((await tab("ALL")).length, 4);
+  });
+
+  // task os-hianyzo-kereses-ekezet: q=Bodis did not find „Bódis Nikolett” (2026-12-10). WHAT TURNS THIS RED: the search folds only one side, or not at all
+  it("searches without regard to accents, both ways", async () => {
+    const { missing } = setup();
+    const partners = async (q: string) =>
+      (await missing.month("2026-08", { tab: "ALL", q })).items.map(
+        (i) => i.partner,
+      );
+    assert.deepEqual(await partners("masik"), ["Másik Bt."]);
+    assert.deepEqual(await partners("SZALLITO"), ["Szállító Kft."]);
+    assert.deepEqual(await partners("munkaber"), ["Nagy Anna"]);
+    assert.deepEqual(await partners("Másik"), ["Másik Bt."]);
+    assert.deepEqual(await partners("szállitó"), ["Szállító Kft."]);
   });
 
   it("searches partner, narrative and amount, and pages on the server", async () => {
@@ -1158,5 +1396,41 @@ describe("MissingInvoicesService.dueInvoicesBankData", () => {
     assert.deepEqual(data.bankFeeDebits, [
       { bookingDate: "2026-08-05", amount: "9525", currency: "HUF" },
     ]);
+  });
+});
+
+describe("the supplier fill's pairs are read without the payee write", () => {
+  // MI PIROSÍT (acrobot 70877): ha a szállítói kitöltés párjai az íráshoz vezető számításból jönnének (egy olvasó GET nem érheti el), ha az ÍRÁS NÉLKÜLI számítás mégis tárolna vevő-ítéletet, vagy ha a
+  // vezérlő (pozitív kontroll) nem tárolna a hónap lapján, mert akkor a „nem tárolt” állítás üres világot mérne.
+  const unchecked = () => ({
+    ...nav("2026-08-01", 1000, "Szállító Kft."),
+    source: "MAILBOX" as const,
+    payee: "UNKNOWN" as const,
+  });
+  const input = (mailbox: CandidateDocument) => ({
+    debits: [debit("2026-08-03", 1000, "Szállító Kft.")],
+    documents: [mailbox],
+    coverage: [`${MAIN.id}:2026-08`, `${CARD.id}:2026-08`],
+    mailbox: [
+      {
+        id: mailbox.id,
+        fileName: "szamla.xml",
+        content: Buffer.from("<Vevo><Adoszam>23916229-2-13</Adoszam></Vevo>"),
+      },
+    ],
+  });
+
+  it("the pairs do not store the payee verdict of an unchecked mailbox document", async () => {
+    const mailbox = unchecked();
+    const { missing, stored } = service(input(mailbox));
+    await missing.pairedSupplierDebits();
+    assert.deepEqual(stored, []);
+  });
+
+  it("control: the same input through the month's list does store it", async () => {
+    const mailbox = unchecked();
+    const { missing, stored } = service(input(mailbox));
+    await missing.month("2026-08", { tab: "FOUND" });
+    assert.deepEqual(stored, [[mailbox.id, "COMPANY"]]);
   });
 });

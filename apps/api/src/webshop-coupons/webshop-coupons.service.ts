@@ -5,7 +5,11 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import { parseWebshopCouponInput, type WebshopCoupon } from "@acropora/types";
+import {
+  parseWebshopCouponInput,
+  type WebshopCoupon,
+  type CouponShippingOption,
+} from "@acropora/types";
 
 import { MedusaAdminHttpError } from "../integrations/medusa/medusa-admin.client.js";
 import { describeCredentialFailure } from "../integrations/medusa/medusa-projection.credentials.js";
@@ -130,6 +134,12 @@ export class WebshopCouponsService {
         "A webshop nem a várt alakban adta vissza a kupont.",
       );
     return coupon;
+  }
+
+  /** A szállítási módok az ingyenes szállítású kupon űrlapjához (név szerint; az azonosító környezetenként más). */
+  async shippingOptions(): Promise<CouponShippingOption[]> {
+    this.requireAllowed();
+    return this.call((client) => client.listShippingOptions());
   }
 
   /** Be- és kikapcsolás. Törlés nincs: a felhasználások nyoma és a kód története a webshopban marad. */

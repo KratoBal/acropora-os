@@ -2,6 +2,7 @@
 
 import {
   Alert,
+  ConfirmDialog,
   PageHeader,
   PilotButton,
   PilotDataTable,
@@ -11,6 +12,7 @@ import {
   hasPermission,
   PERMISSIONS,
   SUGGESTION_NOT_INVOICE_LABELS,
+  type InvoiceCollectionBeforeBankData,
   type InvoiceCollectionNotInvoice,
   type InvoiceCollectionSuggestion,
   type InvoiceCollectionSuggestionPairNote,
@@ -106,6 +108,11 @@ export function MissingInvoicesSuggestionsPage() {
   // szerver is 409-cel utasítja el a szabályos elfogadást (murena 58021)
   const [rulesLive, setRulesLive] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // a banki adat előtt érkezett javaslatok (task os-javaslat-tomeges-elvetes): ezekhez terhelés soha nem párosodhat, egy gombbal elvethetők
+  const [beforeBank, setBeforeBank] =
+    useState<InvoiceCollectionBeforeBankData | null>(null);
+  const [confirmBefore, setConfirmBefore] = useState(false);
+  const [beforeNotice, setBeforeNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -119,6 +126,14 @@ export function MissingInvoicesSuggestionsPage() {
         setNotInvoiceCount(response.notInvoiceCount ?? 0);
         setStaleAfterDays(response.staleAfterDays);
         setRulesLive(response.supplierRules?.live === true);
+        // a gomb kiegészítés: ha a darabszám nem jön meg, a lista attól még áll, a gomb nem látszik
+        setBeforeBank(
+          canManage
+            ? await missingInvoicesApi
+                .suggestionsBeforeBankData(token, signal)
+                .catch(() => null)
+            : null,
+        );
       } catch (cause) {
         if (!(cause instanceof DOMException && cause.name === "AbortError"))
           setError(
@@ -128,8 +143,32 @@ export function MissingInvoicesSuggestionsPage() {
           );
       }
     },
-    [canView, token],
+    [canView, canManage, token],
   );
+
+  const rejectBeforeBank = async () => {
+    if (!beforeBank?.before) return;
+    setBusy("before-bank-data");
+    setActionError(null);
+    try {
+      const result = await missingInvoicesApi.rejectSuggestionsBefore(
+        token,
+        beforeBank.before,
+      );
+      setBeforeNotice(
+        `${result.rejected} javaslat a Nem számla kupacba került${result.skipped ? `, ${result.skipped}-ről közben már döntöttek` : ""}. Onnan egyenként visszaállíthatók.`,
+      );
+      setConfirmBefore(false);
+      await load();
+    } catch (cause) {
+      setActionError(
+        cause instanceof Error ? cause.message : "Az elvetés nem ment át.",
+      );
+      setConfirmBefore(false);
+    } finally {
+      setBusy(null);
+    }
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -525,6 +564,39 @@ export function MissingInvoicesSuggestionsPage() {
           description={actionError}
         />
       ) : null}
+      {beforeNotice ? (
+        <Alert variant="info" title="Elvetve" description={beforeNotice} />
+      ) : null}
+      {canManage && beforeBank?.before && beforeBank.count > 0 ? (
+        <section
+          aria-label="A banki adat előtti javaslatok"
+          className="flex flex-wrap items-center gap-3 rounded-lg border border-pilot-grey-200 p-4"
+        >
+          <p className="text-sm text-pilot-grey-700">
+            {beforeBank.count} javaslat a banki adat kezdete (
+            {formatDay(beforeBank.before)}) előtt érkezett: ezekhez terhelés nem
+            párosodhat.
+          </p>
+          <PilotButton
+            variant="secondary"
+            size="action"
+            disabled={busy !== null}
+            onClick={() => setConfirmBefore(true)}
+          >
+            {beforeBank.count} javaslat elvetése
+          </PilotButton>
+        </section>
+      ) : null}
+      <ConfirmDialog
+        open={confirmBefore && Boolean(beforeBank?.before)}
+        title={`Elveted a ${beforeBank?.before ? formatDay(beforeBank.before) : ""} előtt érkezett ${beforeBank?.count ?? 0} javaslatot?`}
+        consequence="A Nem számla kupacba kerülnek „elvetve” okkal, és nem lesznek a párosítás jelöltjei. A PDF-jük megmarad."
+        recovery="A Nem számla kupacból egyenként visszaállíthatók a Javasolt számlák közé."
+        confirmLabel="Elvetés"
+        busy={busy === "before-bank-data"}
+        onConfirm={() => void rejectBeforeBank()}
+        onCancel={() => setConfirmBefore(false)}
+      />
       {error ? (
         <Alert
           variant="danger"

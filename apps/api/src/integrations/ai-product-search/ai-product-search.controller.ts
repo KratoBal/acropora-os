@@ -1,13 +1,19 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   Get,
+  HttpCode,
+  Post,
   Query,
   UseGuards,
 } from "@nestjs/common";
 
 import { Public } from "../../auth/decorators/public.decorator.js";
-import { AI_PRODUCT_SEARCH_MAX_HITS } from "./ai-product-search.config.js";
+import {
+  AI_PRODUCT_SEARCH_DEFAULT_HITS,
+  AI_PRODUCT_SEARCH_MAX_HITS,
+} from "./ai-product-search.config.js";
 import { AiProductSearchGuard } from "./ai-product-search.guard.js";
 import { AiProductSearchService } from "./ai-product-search.service.js";
 import type { AiProductSearchResult } from "./ai-product-search.types.js";
@@ -27,9 +33,15 @@ import type { AiProductSearchResult } from "./ai-product-search.types.js";
  * endpoint accepts - **including the user-context token**, which opens a
  * different door.
  *
- * Read-only by construction: there is no write verb here and none is
- * planned. A catalogue search that could also write would be a second
- * authority hiding inside a first.
+ * Read-only by construction: nothing here writes, and none is planned. A
+ * catalogue search that could also write would be a second authority hiding
+ * inside a first.
+ *
+ * THE SAME SEARCH ANSWERS TWO VERBS (card 99a83bee). The question is a
+ * customer's own words, and a guest is told their conversation is not kept. In
+ * a GET it is part of the address, which a proxy or an access log may write
+ * down; in the POST body it is not. The GET stays for the callers that use it
+ * today, until the AI service has moved over.
  */
 @Controller("integrations/ai-product-search")
 @Public()
@@ -41,6 +53,28 @@ export class AiProductSearchController {
   search(
     @Query("q") query?: string,
     @Query("limit") limit?: string,
+  ): Promise<AiProductSearchResult> {
+    return this.answer(query, limit);
+  }
+
+  /** 200, not Nest's default 201: nothing is created. */
+  @Post()
+  @HttpCode(200)
+  searchFromBody(@Body() body?: unknown): Promise<AiProductSearchResult> {
+    const { q, limit } = (body ?? {}) as { q?: unknown; limit?: unknown };
+
+    return this.answer(
+      typeof q === "string" ? q : undefined,
+      typeof limit === "number" || typeof limit === "string"
+        ? String(limit)
+        : undefined,
+    );
+  }
+
+  /** One rule for both verbs, so the two cannot refuse different questions. */
+  private answer(
+    query: string | undefined,
+    limit: string | undefined,
   ): Promise<AiProductSearchResult> {
     const trimmed = query?.trim();
 
@@ -70,7 +104,7 @@ export class AiProductSearchController {
 }
 
 /**
- * A malformed `limit` falls back to the ceiling rather than failing.
+ * A missing or malformed `limit` falls back to the default rather than failing.
  *
  * The parameter is a convenience for the caller, not a contract: refusing the
  * whole search over a mistyped number would trade a useful answer for a
@@ -81,7 +115,7 @@ function parseLimit(raw: string | undefined): number {
   const parsed = Number(raw);
 
   if (!raw || !Number.isInteger(parsed) || parsed < 1)
-    return AI_PRODUCT_SEARCH_MAX_HITS;
+    return AI_PRODUCT_SEARCH_DEFAULT_HITS;
 
   return Math.min(parsed, AI_PRODUCT_SEARCH_MAX_HITS);
 }

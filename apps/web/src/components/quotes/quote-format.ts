@@ -41,6 +41,7 @@ export const QUOTE_ACCEPTANCE_RECORDED_SOURCE: Record<
 > = {
   ...QUOTE_ACCEPTANCE_SOURCE,
   PUBLIC_LINK: "Az elfogadó linken",
+  AMENDMENT: "Módosítás, új vevői elfogadás nélkül",
 };
 
 /** P4a: az elutasítás vagy visszavonás oka (a riport ebből készülhet). */

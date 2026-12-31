@@ -2,14 +2,20 @@
  * WEBSHOP KUPONOK (kártya 393ae5cb; Balázs, 2026-11-18 21:30 UTC: „a kuponkód kell, és kell hozzá rögzítő felület is, ahol fel
  * tudjuk vinni a kuponokat”). A kupon a Medusa promóciója: az OS nem tart saját táblát, a webshop admin végpontján ír és olvas.
  *
- * Két szabály Balázstól, ami a rögzítő alakját adja:
- *  - a kedvezmény CSAK A TERMÉKÁRBÓL jön le, a szállításból nem (790da0cd): a kupon célja mindig a rendelés tételei,
- *    szállításra szóló kupont ez a felület nem tud felvenni (és a webshop maga is elutasítja);
+ * Szabályok Balázstól, ami a rögzítő alakját adja:
+ *  - a százalékos és a forintos kedvezmény CSAK A TERMÉKÁRBÓL jön le, a szállításból nem (790da0cd): a kupon célja ilyenkor
+ *    a rendelés tételei;
+ *  - KIVÉTEL AZ INGYENES SZÁLLÍTÁS (kártya 2cc0fb18, Balázs 2026-12-12 17:28 UTC: „csinaljatok meg a szallitasra is”): a kupon
+ *    adhat ingyenes szállítást, kívánt esetben csak megadott szállítási módokra (például csak Foxpost), hogy a YouTube-tagok
+ *    UNAS-kuponja átvihető legyen. Ez mindig 100 százalék a szállításból; a webshop ezt az alakot engedi (commerce #977);
  *  - a vevőnkénti korlát az első változatban nincs (acrobot 56447: Balázs döntési csomagjába kerül).
  */
 
-/** A kedvezmény fajtája: százalék a termékárból, vagy fix forint a termékárból. */
-export type WebshopCouponKind = "PERCENT" | "AMOUNT";
+/** A kedvezmény fajtája: százalék a termékárból, fix forint a termékárból, vagy ingyenes szállítás. */
+export type WebshopCouponKind = "PERCENT" | "AMOUNT" | "FREE_SHIPPING";
+
+/** Egy szállítási mód a webshopból, ahogy a kupon-űrlap kínálja (az azonosító környezetenként más, a név az, amit az ember lát). */
+export type CouponShippingOption = { id: string; name: string };
 
 /** Az állapot, ahogy a lista mutatja: a lejárt és a még nem induló a dátumokból jön, nem a Medusa státuszából. */
 export type WebshopCouponState =
@@ -19,8 +25,10 @@ export type WebshopCoupon = {
   id: string;
   code: string;
   kind: WebshopCouponKind;
-  /** Százalék (1-100) vagy forint, a fajta szerint. */
+  /** Százalék (1-100) vagy forint, a fajta szerint; az ingyenes szállításnál mindig 100. */
   value: number;
+  /** Az ingyenes szállítás módjai (a webshop szállítási mód azonosítói); üres: minden mód. A többi fajtánál mindig üres. */
+  shippingOptionIds: string[];
   /** ISO dátum vagy null: az érvényesség kezdete és vége (a nap egészét jelenti). */
   validFrom: string | null;
   validUntil: string | null;
@@ -34,6 +42,8 @@ export type WebshopCouponInput = {
   code: string;
   kind: WebshopCouponKind;
   value: number;
+  /** Csak az ingyenes szállításnál: melyik módokra érvényes (üres: mindre). A többi fajtánál üres. */
+  shippingOptionIds: string[];
   validFrom: string | null;
   validUntil: string | null;
   usageLimit: number | null;
@@ -47,6 +57,8 @@ export const WEBSHOP_COUPON_LIMITS = {
   amountMin: 1,
   amountMax: 1_000_000,
   usageMax: 1_000_000,
+  shippingOptionsMax: 20,
+  shippingOptionIdMax: 100,
 } as const;
 
 /** Nagybetű, szám, kötőjel, aláhúzás: a vevő ezt gépeli be, kis-nagybetű nélkül, szóköz nélkül. */
@@ -83,10 +95,22 @@ export function parseWebshopCouponInput(raw: unknown): WebshopCouponParse {
       "A kódban csak betű (ékezet nélkül), szám, kötőjel és aláhúzás lehet.";
 
   const kind =
-    input.kind === "PERCENT" || input.kind === "AMOUNT" ? input.kind : null;
-  if (!kind) errors.kind = "Válaszd ki, százalék vagy forint a kedvezmény.";
+    input.kind === "PERCENT" ||
+    input.kind === "AMOUNT" ||
+    input.kind === "FREE_SHIPPING"
+      ? input.kind
+      : null;
+  if (!kind)
+    errors.kind =
+      "Válaszd ki, százalék, forint vagy ingyenes szállítás a kedvezmény.";
 
-  const value = typeof input.value === "number" ? input.value : Number.NaN;
+  // az ingyenes szállítás mindig 100 százalék a szállításból: a megadott érték nem számít
+  const value =
+    kind === "FREE_SHIPPING"
+      ? 100
+      : typeof input.value === "number"
+        ? input.value
+        : Number.NaN;
   if (
     kind === "PERCENT" &&
     (!Number.isInteger(value) || value < L.percentMin || value > L.percentMax)
@@ -97,6 +121,32 @@ export function parseWebshopCouponInput(raw: unknown): WebshopCouponParse {
     (!Number.isInteger(value) || value < L.amountMin || value > L.amountMax)
   )
     errors.value = "A kedvezmény egész forint, legalább 1.";
+
+  // a szállítási módok: csak az ingyenes szállításnál, egyedi, nem üres azonosítók
+  const rawOptions = input.shippingOptionIds;
+  const shippingOptionIds: string[] = [];
+  if (rawOptions !== undefined && rawOptions !== null) {
+    if (
+      !Array.isArray(rawOptions) ||
+      rawOptions.some(
+        (id) =>
+          typeof id !== "string" ||
+          id.trim() === "" ||
+          id.length > L.shippingOptionIdMax,
+      )
+    )
+      errors.shippingOptionIds =
+        "A szállítási módok azonosítók listája legyen.";
+    else {
+      for (const id of rawOptions as string[])
+        if (!shippingOptionIds.includes(id)) shippingOptionIds.push(id);
+      if (shippingOptionIds.length > L.shippingOptionsMax)
+        errors.shippingOptionIds = `Legfeljebb ${L.shippingOptionsMax} szállítási mód adható meg.`;
+      else if (shippingOptionIds.length && kind !== "FREE_SHIPPING")
+        errors.shippingOptionIds =
+          "Szállítási mód csak az ingyenes szállítású kuponnál adható meg.";
+    }
+  }
 
   const day = (key: "validFrom" | "validUntil") => {
     const v = input[key];
@@ -129,6 +179,14 @@ export function parseWebshopCouponInput(raw: unknown): WebshopCouponParse {
   if (Object.keys(errors).length || !kind) return { ok: false, errors };
   return {
     ok: true,
-    value: { code, kind, value, validFrom, validUntil, usageLimit },
+    value: {
+      code,
+      kind,
+      value,
+      shippingOptionIds,
+      validFrom,
+      validUntil,
+      usageLimit,
+    },
   };
 }

@@ -75,3 +75,24 @@ describe("PaymentBadge for an incoming invoice paired to the bank", () => {
     expect(screen.getByText("Eltér a banki párosítástól")).toBeInTheDocument();
   });
 });
+
+/*
+  THE GIFT CARD AT THE ORDER (card 50df4bfe). WHAT TURNS THIS RED: a gift card invoice labelled as a card payment, which reads as a bank
+  card and sends the bank reconciliation looking for money that never comes.
+*/
+describe("PaymentBadge for an invoice paid by gift card", () => {
+  it("says gift card, not card", () => {
+    render(
+      <PaymentBadge
+        paymentState="PAID"
+        paidAmount="0"
+        lastPaymentDate={null}
+        paymentSource="GIFT_CARD_AT_ORDER"
+        currency="HUF"
+      />,
+    );
+    expect(
+      screen.getByText("Fizetve (ajándékkártya, a rendeléskor)"),
+    ).toBeInTheDocument();
+  });
+});

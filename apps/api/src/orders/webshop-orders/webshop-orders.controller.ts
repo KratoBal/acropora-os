@@ -32,6 +32,7 @@ import {
   WebshopOrderNoteDto,
   WebshopLoyaltyAdjustmentDto,
   WebshopOrderManualRefundSettleDto,
+  WebshopTransferRefundDto,
   WebshopOrderNotesDto,
   WebshopOrderMethodDto,
   WebshopOrderPointDto,
@@ -47,6 +48,7 @@ import { WebshopOrderInvoiceService } from "./webshop-order-invoice.service.js";
 import { WebshopOrderTaxCheckService } from "./webshop-order-tax-check.service.js";
 import {
   WebshopOrderInvoiceIssueDto,
+  WebshopOrderInvoiceSummaryDto,
   WebshopProformaAdvanceDto,
   WebshopProformaSendDto,
   proformaAdvanceOf,
@@ -84,6 +86,17 @@ export class WebshopOrdersController {
   @RequirePermissions(PERMISSIONS.ORDERS_MANAGE, PERMISSIONS.FINANCE_VIEW)
   transferPairing() {
     return loadTransferPairing();
+  }
+
+  /**
+   * AZ MPL NAPI ZÁRÁSA (card 0588e52b, d2): a Posta lezárja a nap MPL-csomagjait, és a feladójegyzéket adja (a csomagokkal együtt a
+   * postára kell vinni). Gombnyomásra, soha nem magától. A `:id` útvonalak előtt áll, hogy az `mpl` ne rendelés-azonosító legyen.
+   */
+  @Post("mpl/day-close")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  closeMplDay(@CurrentUser() user: AuthenticatedUser) {
+    return this.parcels.closeMplDay(user);
   }
 
   /** A számlázási vagy a szállítási cím (a név is) szerkesztése. */
@@ -194,6 +207,18 @@ export class WebshopOrdersController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.edits.settleManualRefund(id, body, user);
+  }
+
+  /** "Visszautaltuk" (card 30372fb9): records that a canceled order's bank transfer was sent back; moves no money. */
+  @Post(":id/transfer-refund")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  recordTransferRefund(
+    @Param("id") id: string,
+    @Body() body: WebshopTransferRefundDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.edits.recordTransferRefund(id, body, user);
   }
 
   /** A rendelés vevőjének hűségpontjai: egyenleg és a legújabb sorok (commerce #808). Vendég rendelésnél `available: false`. */
@@ -340,6 +365,9 @@ export class WebshopOrdersController {
       {
         overrideReason: body.overrideReason,
         personalDelivery: body.personalDelivery === true,
+        withoutInvoice: body.withoutInvoice,
+        closeUnpaid: body.closeUnpaid === true,
+        receiptNumber: body.receiptNumber,
         // a külön jog dönti el, nem a rendelés-kezelés: a kapu felülbírálása számla és csomag nélkül mozgat pénzt (33a0d3c7)
         canOverride: hasPermission(user, PERMISSIONS.ORDERS_SHIPPING_OVERRIDE),
       },
@@ -376,7 +404,27 @@ export class WebshopOrdersController {
       dueDate: input.dueDate ?? null,
       fingerprint: input.fingerprint,
       send: input.send,
+      paymentMethod: input.paymentMethod ?? null,
     });
+  }
+
+  /**
+   * "PARTNER FRISSÍTÉSE A RENDELÉS ADATAIVAL" (Balázs 2026-12-17, acrobot 75969): a kiállítás ablakából, ha az OS-partner adatai
+   * eltérnek a rendelés számlázási adataitól. A partner (a kiállítás által választott) a rendelés nevét, adószámát és számlázási címét
+   * kapja; az előzőek az auditsorba kerülnek. A számla jogai, és a partneré is.
+   */
+  @Post(":id/invoice/buyer-sync")
+  @HttpCode(200)
+  @RequirePermissions(
+    PERMISSIONS.ORDERS_MANAGE,
+    PERMISSIONS.BILLING_ISSUE,
+    PERMISSIONS.CUSTOMERS_MANAGE,
+  )
+  syncInvoiceBuyer(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.invoices.syncBuyer(id, user);
   }
 
   /**
@@ -391,8 +439,14 @@ export class WebshopOrdersController {
   invoiceSummary(
     @Param("id") id: string,
     @CurrentUser() user: AuthenticatedUser,
+    @Body() input: WebshopOrderInvoiceSummaryDto = {},
   ) {
-    return this.invoices.invoiceSummary(id, user);
+    return this.invoices.invoiceSummary(
+      id,
+      user,
+      new Date(),
+      input?.paymentMethod ?? null,
+    );
   }
 
   /**
@@ -552,6 +606,7 @@ export class WebshopOrdersController {
         : undefined,
       proformaAdvanceOf(input),
       input?.grossAmount,
+      { requestId: input?.requestId, mode: input?.mode },
     );
   }
 
@@ -593,7 +648,11 @@ export class WebshopOrdersController {
     @Body() body: WebshopOrderParcelCreateDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.parcels.create(id, body.size, user);
+    return this.parcels.create(
+      id,
+      { size: body.size, weightKg: body.weightKg },
+      user,
+    );
   }
 
   /** A címke: a meglévő csomagé, újranyomtatáshoz is. */
@@ -614,6 +673,17 @@ export class WebshopOrdersController {
   @RequirePermissions(PERMISSIONS.ORDERS_VIEW)
   parcelTracking(@Param("id") id: string) {
     return this.parcels.tracking(id);
+  }
+
+  /** A kész MPL-csomag törlése a Postánál, a napi zárásig (card 0588e52b). */
+  @Post(":id/parcel/cancel")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  cancelParcel(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.parcels.cancel(id, user);
   }
 
   /** A bizonytalan foglalás feloldása, miután a szállító felületén megnézték. */

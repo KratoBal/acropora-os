@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  navFill,
   normalizeEuTaxNumber,
   splitViesAddress,
   viesCountry,
@@ -135,5 +136,55 @@ describe("a közösségi adószám tárolt alakja", () => {
       ["SK2020123456", "ATU12345678", null, null, null],
       "TAX-EU-NORMALIZE",
     );
+  });
+});
+
+describe("a NAV-válasz mezőkre", () => {
+  const answer = {
+    name: "Aqua Kft.",
+    address: { postalCode: "1138", city: "Budapest", line1: "Váci út 117." },
+  };
+  const empty = { name: "", addressLine1: "", postalCode: "", city: "" };
+
+  it("üres mezőbe kitölt, országot nem javasol", () => {
+    assert.deepEqual(navFill(empty, answer), {
+      fill: {
+        name: "Aqua Kft.",
+        addressLine1: "Váci út 117.",
+        postalCode: "1138",
+        city: "Budapest",
+      },
+      conflicts: [],
+    });
+  });
+
+  it("az azonos érték (kisbetű, szóköz eltérés) nem eltérés, a más érték az, és nem kerül a kitöltésbe", () => {
+    const r = navFill(
+      {
+        name: "  aqua   kft. ",
+        addressLine1: "",
+        postalCode: "1139",
+        city: "",
+      },
+      answer,
+    );
+    assert.deepEqual(r.fill, {
+      addressLine1: "Váci út 117.",
+      city: "Budapest",
+    });
+    assert.deepEqual(r.conflicts, [
+      { field: "postalCode", current: "1139", vies: "1138" },
+    ]);
+  });
+
+  it("cím nélküli válasznál csak a név, és a hiányzó mezőt nem találja ki", () => {
+    assert.deepEqual(navFill(empty, { name: "Aqua Kft.", address: null }), {
+      fill: { name: "Aqua Kft." },
+      conflicts: [],
+    });
+  });
+
+  it("a mezőt, amit az űrlap nem ad át, nem javasolja", () => {
+    assert.deepEqual(navFill({ name: "" }, answer).fill, { name: "Aqua Kft." });
   });
 });

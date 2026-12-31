@@ -247,8 +247,11 @@ const BUDAPEST_DAY = new Intl.DateTimeFormat("en-CA", {
  *                 újraolvasás nélkül
  *   2026-12-02.2  az eladó neve a szövegből (sellerName, t-20261202-javasolt-67-atnezes): a Javasolt számlák továbbított sorai
  *                 megmondják, ki a szállító; a 150 napos ablakon kívüliekre: invoice-text:reread --pending
+ *   2026-12-10.1  egy nem jelölt postafiókos bájtazonos példány nem ejti ki a gyűjtött számlát (#3386, Aquarioom CM9480): az első
+ *                 futás a 150 napos ablak dokumentum nélküli DUPLICATE/SAME_CONTENT leveleit IS újraolvassa (csak a verzió
+ *                 váltásakor, a napi újraolvasáskor nem: task os-begyujtes-ujrafeldolgozas)
  */
-export const INVOICE_COLLECTION_RULES_VERSION = "2026-12-02.2";
+export const INVOICE_COLLECTION_RULES_VERSION = "2026-12-10.1";
 
 /**
  * Az UNMATCHED újraolvasás döntése: nincs még teljes futás, az utolsó teljes

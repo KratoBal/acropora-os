@@ -11,7 +11,9 @@ import { BadRequestException, Injectable } from "@nestjs/common";
 
 import {
   InvoiceCollectionItemsRepository,
+  STORED_VERDICTS,
   type CollectionItemRow,
+  type CollectionItemsCursor,
   type CollectionRunRecord,
 } from "./invoice-collection-items.repository.js";
 
@@ -33,6 +35,36 @@ function oneOf<T extends string>(
   return value as T;
 }
 
+/** A page's cursor: `<createdAt ISO>_<id>`, the last row of the previous page (the list is newest first, ties by id). */
+export function cursorOf(row: { createdAt: Date; id: string }): string {
+  return `${row.createdAt.toISOString()}_${row.id}`;
+}
+
+export function parseCursor(
+  value: string | undefined,
+): CollectionItemsCursor | undefined {
+  if (value === undefined || value === "") return undefined;
+  const match =
+    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)_([A-Za-z0-9-]{1,64})$/.exec(
+      value,
+    );
+  const createdAt = match ? new Date(match[1]!) : null;
+  if (!match || !createdAt || Number.isNaN(createdAt.getTime()))
+    throw new BadRequestException(
+      "A before értéke a nextBefore alakja legyen: <időpont>_<azonosító>.",
+    );
+  return { createdAt, id: match[2]! };
+}
+
+/** The search: 2 to 64 characters after trimming (a file name part or an invoice number). */
+export function parseSearch(value: string | undefined): string | undefined {
+  const text = value?.trim();
+  if (!text) return undefined;
+  if (text.length < 2 || text.length > 64)
+    throw new BadRequestException("A keresés 2 és 64 karakter közötti legyen.");
+  return text;
+}
+
 export function parseLimit(value: string | undefined): number {
   if (value === undefined || value === "")
     return COLLECTION_ITEMS_DEFAULT_LIMIT;
@@ -49,7 +81,6 @@ export function parseLimit(value: string | undefined): number {
 }
 
 /** A tárolt fájlok ítéletei: ezek dokumentumként úgyis ott vannak a rendszerben. */
-const STORED_VERDICTS: ReadonlySet<string> = new Set(["STORED", "SUGGESTED"]);
 
 /**
  * A balazs@ postafiók (Balázs saját levelezése) NEM tárolt fájljairól a
@@ -92,6 +123,8 @@ export class InvoiceCollectionItemsService {
     verdict?: string;
     source?: string;
     limit?: string;
+    before?: string;
+    q?: string;
   }): Promise<InvoiceCollectionItemsResponse> {
     const verdict = oneOf(
       query.verdict,
@@ -104,9 +137,17 @@ export class InvoiceCollectionItemsService {
       "forrás",
     );
     const limit = parseLimit(query.limit);
+    const before = parseCursor(query.before);
+    const text = parseSearch(query.q);
+    const q = text
+      ? { text, documentIds: await this.repository.numberDocumentIds(text) }
+      : undefined;
     // eggyel többet kérünk: ebből látszik, hogy a lista csonka
     const [rows, counts] = await Promise.all([
-      this.repository.list({ verdict, source }, limit + 1),
+      this.repository.list(
+        { verdict, source, ...(before ? { before } : {}), ...(q ? { q } : {}) },
+        limit + 1,
+      ),
       this.repository.counts(source),
     ]);
     const byVerdict = Object.fromEntries(
@@ -119,11 +160,15 @@ export class InvoiceCollectionItemsService {
         )
       )
         byVerdict[entry.verdict as InvoiceCollectionItemVerdict] = entry.count;
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
     return {
-      items: rows.slice(0, limit).map(toRow),
+      items: page.map(toRow),
       counts: byVerdict,
       limit,
       truncated: rows.length > limit,
+      // where the next page starts: `before=<this>`; null on the last page
+      nextBefore: rows.length > limit && last ? cursorOf(last) : null,
     };
   }
 

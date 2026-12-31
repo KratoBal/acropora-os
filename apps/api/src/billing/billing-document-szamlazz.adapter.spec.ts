@@ -546,3 +546,16 @@ describe("an invoice settling a paid proforma", () => {
     }
   });
 });
+
+// a webshop order paid in full by a gift card, points or a coupon (card 50df4bfe): 0 to pay, so paid and due on its issue day
+describe("an invoice with nothing left to pay", () => {
+  it("goes out paid, due on its issue day", () => {
+    const xml = xmlOf({ nothingToPay: true, issueDate: "2026-10-01" });
+    assert.match(xml, /<fizetve>true<\/fizetve>/);
+    assert.match(
+      xml,
+      /<fizetesiHataridoDatum>2026-10-01<\/fizetesiHataridoDatum>/,
+    );
+    assert.doesNotMatch(xmlOf({ issueDate: "2026-10-01" }), /<fizetve>/);
+  });
+});

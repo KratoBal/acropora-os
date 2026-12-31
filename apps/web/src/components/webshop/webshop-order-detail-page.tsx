@@ -74,6 +74,37 @@ const INVOICE_SYNC_STATUS_BADGE_VARIANT: Record<
   ERROR: "danger",
 };
 
+/**
+ * A RÉGI BOLT NYITOTT BOLTI ÁTVÉTELE (kártya 37232444, acrobot 85709): a beolvasás a készletet már levonta, az OS pénztára pedig nem tud a
+ * rendelésről, tehát ott eladva másodszor is levonná. A pénztárgép külön rendszer: abba a boltban fizetett rendelés kell, az előre kifizetett
+ * vagy már számlázott nem (második bizonylat lenne).
+ */
+export function oldPickupTillNote(
+  order: Pick<
+    UnasOrderDetail,
+    | "status"
+    | "unasStatusLabel"
+    | "unasDeletedAt"
+    | "shippingName"
+    | "paymentName"
+    | "invoices"
+  >,
+): string | null {
+  const ended =
+    order.unasDeletedAt !== null ||
+    order.status === "COMPLETED" ||
+    order.status === "CANCELLED" ||
+    /lezár/i.test(order.unasStatusLabel ?? "");
+  if (ended || !/személyes átvétel/i.test(order.shippingName ?? ""))
+    return null;
+  const till =
+    "Az OS pénztárában ne add el: a készletet ez a rendelés már levonta, és ott másodszor is csökkenne.";
+  return /üzletünkben/i.test(order.paymentName ?? "") &&
+    !order.invoices.some((invoice) => invoice.invoiceNumber)
+    ? `${till} Átadáskor a pénztárgépbe be kell ütni.`
+    : till;
+}
+
 export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
   const { session } = useAuth();
   const backToList = useReturnTo("/webshop");
@@ -94,6 +125,28 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
   const [restoredFalseDeletion, setRestoredFalseDeletion] = useState(false);
   const [stockPublish, setStockPublish] =
     useState<UnasOrderStockPublishSummary | null>(null);
+
+  const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  // the tab opens on the click itself: one opened after the download would be a blocked popup on a phone, where the plain link worked
+  const openStoredPdf = async (invoiceId: string) => {
+    const tab = window.open("", "_blank");
+    setPdfBusyId(invoiceId);
+    setPdfError(null);
+    try {
+      const blob = await unasOrdersApi.invoicePdf(token, orderId, invoiceId);
+      const url = URL.createObjectURL(blob);
+      if (tab) tab.location.href = url;
+      else window.open(url, "_blank");
+    } catch (cause) {
+      tab?.close();
+      setPdfError(
+        cause instanceof Error ? cause.message : "A PDF nem tölthető le.",
+      );
+    } finally {
+      setPdfBusyId(null);
+    }
+  };
 
   const handleRefresh = () => {
     const wasMarkedDeleted = Boolean(detail?.unasDeletedAt);
@@ -160,6 +213,7 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
     );
   }
 
+  const tillNote = detail && oldPickupTillNote(detail);
   return (
     <div className="space-y-6">
       <PilotBackLink href={backToList.href} flush>
@@ -198,6 +252,14 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
           variant="danger"
           title="A rendelés frissítése nem sikerült"
           description={refreshError}
+        />
+      ) : null}
+
+      {stockPublish?.writeBlockedBy ? (
+        <Alert
+          variant="info"
+          title="A UNAS-ba küldés ezen a szerveren ki van kapcsolva"
+          description={`A rendelés frissült, a készlete nem ment a UNAS-ba (${stockPublish.writeBlockedBy}). A sorok várakoznak.`}
         />
       ) : null}
 
@@ -246,6 +308,10 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
           title="A rendelés adatai frissültek"
           description={`Utolsó UNAS-frissítés: ${refreshSuccessAt.toLocaleString("hu-HU")}`}
         />
+      ) : null}
+
+      {tillNote ? (
+        <Alert variant="info" title="Bolti átvétel" description={tillNote} />
       ) : null}
 
       {detail ? (
@@ -363,6 +429,13 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
               </Badge>
             </CardHeader>
             <CardContent>
+              {pdfError ? (
+                <Alert
+                  variant="danger"
+                  title="A számla nem nyitható meg"
+                  description={pdfError}
+                />
+              ) : null}
               {detail.invoices.length > 0 ? (
                 <ul className="divide-y divide-dusk-100">
                   {detail.invoices.map((invoice) => (
@@ -375,6 +448,11 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
                         <p className="mt-1 text-sm font-semibold text-dusk-900">
                           {invoice.invoiceNumber}
                         </p>
+                        {invoice.note ? (
+                          <p className="mt-1 text-xs text-dusk-500">
+                            {invoice.note}
+                          </p>
+                        ) : null}
                       </div>
                       <Badge
                         variant={
@@ -383,7 +461,21 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
                       >
                         {INVOICE_SYNC_STATUS_LABEL[invoice.syncStatus]}
                       </Badge>
-                      {invoice.externalUrl ? (
+                      {invoice.cancelled ? (
+                        <Badge variant="danger">Érvénytelenítve</Badge>
+                      ) : null}
+                      {invoice.pdfAvailable ? (
+                        // our own copy: it opens after the cmfx link is gone too (16e1caf1)
+                        <Button
+                          variant="secondary"
+                          disabled={pdfBusyId !== null}
+                          onClick={() => void openStoredPdf(invoice.id)}
+                        >
+                          {pdfBusyId === invoice.id
+                            ? "Megnyitás…"
+                            : "Számla megnyitása (PDF)"}
+                        </Button>
+                      ) : invoice.externalUrl ? (
                         <a
                           href={invoice.externalUrl}
                           target="_blank"

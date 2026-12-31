@@ -16,6 +16,7 @@ export const PAID_MARK_SOURCE_LABEL: Record<PaidMarkSource, string> = {
   FOXPOST: "Foxpost utánvét",
   SIMPLEPAY: "SimplePay kártyás fizetés",
   BANK_TRANSFER: "Banki átutalás",
+  STRIPE: "Stripe kártyás fizetés",
 };
 
 const errorText = (cause: unknown) =>

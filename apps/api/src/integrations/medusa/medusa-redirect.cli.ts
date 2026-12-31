@@ -39,6 +39,7 @@ const REDIRECT_PRODUCT_SELECT = {
   catalogAuthority: true,
   isActive: true,
   webshopSellable: true,
+  webshopHiddenByOs: true,
   variants: { where: { isActive: true }, select: { sku: true } },
   channelListings: {
     where: { channel: { in: ["UNAS", "WEBSHOP"] } },
@@ -53,6 +54,32 @@ const REDIRECT_PRODUCT_SELECT = {
   },
   discontinuation: { select: { id: true } },
 } satisfies Prisma.ProductSelect;
+
+/** A kirakaton ma elo kategoriak utjai (`/hu/categories/<slug>`): aktiv es a Medusaban van. Hiba eseten ures: a hivo ilyenkor nem dont. */
+async function liveCategoryPaths(): Promise<Set<string>> {
+  try {
+    const kategoriak = await prisma.storeCategory.findMany({
+      where: { isActive: true },
+      select: { id: true, slug: true },
+    });
+    if (kategoriak.length === 0) return new Set();
+    const kotesek = await prisma.externalReference.findMany({
+      where: {
+        ...MEDUSA_STORE_CATEGORY_REFERENCE,
+        entityId: { in: kategoriak.map((k) => k.id) },
+      },
+      select: { entityId: true },
+    });
+    const kotott = new Set(kotesek.map((k) => k.entityId));
+    return new Set(
+      kategoriak
+        .filter((k) => kotott.has(k.id))
+        .map((k) => storefrontCategoryPath(k.slug)),
+    );
+  } catch {
+    return new Set();
+  }
+}
 
 /**
  * Az aktív `UrlRedirect` sorok (PR 6), a termék-szabályok a termék mai lapja
@@ -91,7 +118,10 @@ export const prismaRedirectSource: RedirectSource = {
         ),
       ]),
     ];
-    if (ids.length === 0) return shopRedirects(szabalyok, new Map());
+    // az ELO kategoriak utjai: aktiv es a Medusaban van (a termek-cel `categoryPath` szabalyaval azonos); olvasasi hibanal ures halmaz = nincs dontes
+    const eloKategoriak = await liveCategoryPaths();
+    if (ids.length === 0)
+      return shopRedirects(szabalyok, new Map(), eloKategoriak);
     const [termekek, kotesek] = await Promise.all([
       prisma.product.findMany({
         where: { id: { in: ids } },
@@ -125,6 +155,7 @@ export const prismaRedirectSource: RedirectSource = {
       catalogAuthority: t.catalogAuthority,
       isActive: t.isActive,
       webshopSellable: t.webshopSellable,
+      hiddenByOs: t.webshopHiddenByOs,
       activeVariantCount: t.variants.length,
       variantSkus: t.variants.map((v) => v.sku),
     });
@@ -172,7 +203,7 @@ export const prismaRedirectSource: RedirectSource = {
         ];
       }),
     );
-    return shopRedirects(szabalyok, allapot);
+    return shopRedirects(szabalyok, allapot, eloKategoriak);
   },
 };
 

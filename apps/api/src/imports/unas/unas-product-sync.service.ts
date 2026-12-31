@@ -12,6 +12,7 @@ import { UnasApiClient } from "./unas-api.client.js";
 import { UnasProductCanonicalizer } from "./unas-product-canonicalizer.js";
 import { UnasProductSyncDiffEngine } from "./unas-product-sync-diff.engine.js";
 import { UnasProductSyncRepository } from "./unas-product-sync.repository.js";
+import { assertUnasImportOn } from "./unas-import-switch.js";
 
 const OVERLAP_MS = 120_000;
 const DEFAULT_PAGE_SIZE = 500;
@@ -59,6 +60,7 @@ export class UnasProductSyncService {
     pageSize = DEFAULT_PAGE_SIZE,
     teljesOsszevetes = false,
   ): Promise<UnasProductSyncSummary> {
+    assertUnasImportOn();
     const cursor = teljesOsszevetes ? null : await this.repository.getCursor();
     const stockCursor = teljesOsszevetes
       ? null

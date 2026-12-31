@@ -122,6 +122,8 @@ function setup(over: {
   emailStatus?: string | null;
   issueEnds?: string;
   orderStatus?: string | null;
+  /** Medusa's own order is canceled. */
+  canceled?: boolean;
   /** A levél-kapu mondata, ha zárva van (`gateRefusal`). */
   mailClosed?: string;
   /** The order's `storefront_locale` metadata, as the shop wrote it (d5c6befd, P4). */
@@ -134,6 +136,7 @@ function setup(over: {
   const drafts: Record<string, unknown>[] = [];
   const languages: unknown[] = [];
   const sentSubjects: string[] = [];
+  const requestIds: string[] = [];
   const confirmations: unknown[] = [];
   const sendTos: unknown[] = [];
   const marks: string[] = [];
@@ -153,6 +156,7 @@ function setup(over: {
             over.email === undefined ? "vevo@example.test" : over.email,
           ),
           customer_id: over.customerId ?? null,
+          ...(over.canceled ? { status: "canceled" } : {}),
           metadata:
             over.locale === undefined
               ? null
@@ -180,6 +184,7 @@ function setup(over: {
         );
       },
       customerByKey: async () => "cust_1",
+      unitsBySku: async () => new Map([["NRP", "10 ml"]]),
       markProformaAdvance: async (id: string, advance: boolean) => {
         marks.push(`${id} ${advance}`);
         if (advance === marked) return false;
@@ -261,9 +266,15 @@ function setup(over: {
       gateRefusal: () => over.mailClosed ?? null,
       send: async (
         id: string,
-        input: { mode: string; to: string[]; subject: string },
+        input: {
+          requestId: string;
+          mode: string;
+          to: string[];
+          subject: string;
+        },
       ) => {
         calls.push(`send ${id} ${input.mode} to ${input.to.join(",")}`);
+        requestIds.push(input.requestId);
         sentSubjects.push(input.subject);
         return {} as BillingDocumentDetail;
       },
@@ -281,6 +292,10 @@ function setup(over: {
       ),
     } as never,
     { check: async () => ({ state: "NONE" }) } as never,
+    // no gift card credit on these orders (S5): the card client is never asked
+    async () => {
+      throw new Error("no gift card client in this test");
+    },
   );
   return {
     service,
@@ -288,6 +303,7 @@ function setup(over: {
     drafts,
     languages,
     sentSubjects,
+    requestIds,
     confirmations,
     sendTos,
     marks,
@@ -355,6 +371,33 @@ describe("sending the proforma from the order page", () => {
     }
   });
 
+  // kártya cc4a8ccb. MI PIROSÍT: a webshopban lemondott rendelésre díjbekérő készül vagy újra kimegy
+  it("a canceled order gets none, and an issued one is not sent again", async () => {
+    for (const proforma of [
+      undefined,
+      { id: "webshop-proforma-order_55", status: "ISSUED", number: "D-1" },
+    ]) {
+      const { service, calls } = setup({
+        canceled: true,
+        proforma: proforma as never,
+      });
+      await assert.rejects(
+        service.sendProforma(
+          "order_55",
+          USER,
+          NOW,
+          CONFIRMED,
+          undefined,
+          "4800",
+        ),
+        { status: 409, message: /le van mondva a webshopban/ },
+      );
+      assert.ok(
+        !calls.some((c) => c.startsWith("create") || c.startsWith("send")),
+      );
+    }
+  });
+
   it("the first press issues it and sends it to the buyer's address", async () => {
     const { service, calls, drafts } = setup({});
     await service.sendProforma(
@@ -374,6 +417,11 @@ describe("sending the proforma from the order page", () => {
       ],
     );
     assert.equal(drafts[0]!.documentType, "PROFORMA");
+    assert.ok(
+      (drafts[0]!.lines as { unit: string }[]).some(
+        (line) => line.unit === "10 ml",
+      ),
+    );
   });
 
   it("once issued and sent, the button resends it and issues nothing", async () => {
@@ -393,6 +441,36 @@ describe("sending the proforma from the order page", () => {
       calls.filter((c) => !c.startsWith("invoices")),
       ["send doc_1 RESEND to vevo@example.test"],
     );
+  });
+
+  /*
+    THE PAGE SAYS WHICH SEND IT MEANS (card 67fea282): its key and mode go to the sending service, which drops a repeated press and refuses a
+    first send when one already went out. An older page names neither, and the send goes as before.
+  */
+  it("passes the page's key and mode to the sending; an older page without them sends as before", async () => {
+    const stored = {
+      proforma: { id: "doc_1", status: "ISSUED", number: "D-1" },
+      emailStatus: "SENT",
+    } as const;
+    const named = setup(stored);
+    await named.service.sendProforma(
+      "order_55",
+      USER,
+      NOW,
+      undefined,
+      undefined,
+      undefined,
+      { requestId: "7d1f3c2e-2f4b-4c1a-9e1d-0a1b2c3d4e5f", mode: "SEND" },
+    );
+    assert.deepEqual(named.requestIds, [
+      "7d1f3c2e-2f4b-4c1a-9e1d-0a1b2c3d4e5f",
+    ]);
+    assert.ok(named.calls.includes("send doc_1 SEND to vevo@example.test"));
+
+    const old = setup(stored);
+    await old.service.sendProforma("order_55", USER, NOW);
+    assert.match(old.requestIds[0]!, /^[0-9a-f-]{36}$/);
+    assert.ok(old.calls.includes("send doc_1 RESEND to vevo@example.test"));
   });
 
   it("a proforma being issued or refused is not replaced by a new one", async () => {

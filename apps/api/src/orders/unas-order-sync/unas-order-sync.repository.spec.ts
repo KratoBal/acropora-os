@@ -83,6 +83,11 @@ class FakeDb implements UnasOrderSyncDatabase {
     warehouseId: string;
     onHand: Prisma.Decimal;
   }> = [];
+  /// the corrections of the stock counts the old shop does not get
+  heldCountLines: Array<{
+    variantId: string;
+    signedQuantity: Prisma.Decimal;
+  }> = [];
   orders: FakeOrder[] = [];
   externalReferences: ExternalReferenceRow[] = [];
   movements: FakeMovement[] = [];
@@ -119,6 +124,8 @@ class FakeDb implements UnasOrderSyncDatabase {
   products: Array<{
     id: string;
     name: string;
+    /** missing = as a product without a master (`null`) */
+    catalogAuthority?: "UNAS" | "ACROPORA" | null;
     unasSnapshot: {
       reportedStock: Prisma.Decimal | null;
       reportedStockSyncedAt: Date | null;
@@ -462,6 +469,7 @@ class FakeDb implements UnasOrderSyncDatabase {
   };
 
   stockMovementLine = {
+    findMany: async (_args: unknown) => this.heldCountLines,
     create: async (args: any) => {
       const movement = this.movements.find(
         (movement_) => movement_.id === args.data.movementId,
@@ -516,7 +524,20 @@ class FakeDb implements UnasOrderSyncDatabase {
   };
 
   product = {
-    findMany: async () => this.products,
+    // only the master filter of the where is applied: that is what a test here can turn red
+    findMany: async (args?: unknown) => {
+      const any = (
+        args as { where?: { OR?: { catalogAuthority: string | null }[] } }
+      )?.where?.OR;
+      return any
+        ? this.products.filter((product) =>
+            any.some(
+              (arm) =>
+                arm.catalogAuthority === (product.catalogAuthority ?? null),
+            ),
+          )
+        : this.products;
+    },
   };
 
   /// Typed, not `any`: `this` is what reaches the movement-writer helpers, so
@@ -2794,6 +2815,36 @@ describe("UnasOrderSyncRepository.apply - read-only UNAS invoice mirror", () => 
     assert.equal(db.invoices.length, 0);
   });
 
+  // the live shop leaves some issued invoices at BILLABLE for good (measured 2026-12-28, 33d62d78): the number AND the link prove them
+  it("mirrors an issued invoice left at BILLABLE, but not a number without a link", async () => {
+    for (const [invoiceUrl, rows] of [
+      ["https://www.cmfx.hu/FxPrint/?x", 1],
+      [null, 0],
+    ] as const) {
+      const db = runningDb();
+      db.runs.push({
+        id: "run-1",
+        status: "RUNNING",
+        activeKey: "UNAS_ORDERS",
+      });
+      await repositoryWith(db).apply(
+        "run-1",
+        [
+          baseOrder({
+            invoiceStatus: "BILLABLE",
+            invoiceNumber: "ACRW-2026/00558",
+            invoiceUrl,
+          }),
+        ],
+        null,
+        new Date(),
+      );
+      assert.equal(db.invoices.length, rows);
+      // the order still says what UNAS says
+      assert.equal(db.orders[0]?.unasInvoiceStatus, "BILLABLE");
+    }
+  });
+
   it("does not fabricate an Invoice row when BILLED but the invoice number or buyer name is missing", async () => {
     const db = runningDb();
     db.runs.push({ id: "run-1", status: "RUNNING", activeKey: "UNAS_ORDERS" });
@@ -3053,6 +3104,86 @@ describe("UnasOrderSyncRepository.findStockDiscrepancies", () => {
     assert.equal(report.mismatches.length, 1);
     assert.equal(report.mismatches[0]?.sku, "pump_1");
     assert.equal(report.mismatches[0]?.difference, "3");
+  });
+
+  it("a stock count kept out of the old shop is not a discrepancy; the rest of the difference is", async () => {
+    const db = new FakeDb();
+    for (const [n, onHand] of [
+      ["1", 8],
+      ["2", 9],
+    ] as const) {
+      db.products.push({
+        id: `p${n}`,
+        name: `Counted ${n}`,
+        unasSnapshot: {
+          reportedStock: new Prisma.Decimal(5),
+          reportedStockSyncedAt: new Date(),
+          isPackageProduct: false,
+        },
+        variants: [{ id: `variant-${n}`, sku: `counted_${n}` }],
+      });
+      db.stockItems.push({
+        id: `s${n}`,
+        variantId: `variant-${n}`,
+        warehouseId: "wh-1",
+        onHand: new Prisma.Decimal(onHand),
+      });
+      db.heldCountLines.push({
+        variantId: `variant-${n}`,
+        signedQuantity: new Prisma.Decimal(3),
+      });
+    }
+    const name = "STOCK_COUNT_NEW_SHOP_ONLY_FROM";
+    const before = process.env[name];
+    try {
+      process.env[name] = "2027-01-02T00:00:00Z";
+      const report = await repositoryWith(db).findStockDiscrepancies();
+      assert.equal(report.checkedCount, 2);
+      assert.deepEqual(
+        report.mismatches.map((row) => [row.sku, row.difference]),
+        [["counted_2", "1"]],
+      );
+    } finally {
+      if (before === undefined) delete process.env[name];
+      else process.env[name] = before;
+    }
+  });
+
+  // MI PIROSÍT: ha egy átvett termék a régi bolt befagyott számához mérve eltérésnek látszana; ha a gazda nélküli vagy a
+  // UNAS-gazdájú termék kimaradna.
+  it("leaves a taken-over product out of the comparison with the old shop", async () => {
+    const db = new FakeDb();
+    for (const [n, catalogAuthority] of [
+      ["1", "UNAS"],
+      ["2", "ACROPORA"],
+      ["3", null],
+    ] as const) {
+      db.products.push({
+        id: `p${n}`,
+        name: `Product ${n}`,
+        catalogAuthority,
+        unasSnapshot: {
+          reportedStock: new Prisma.Decimal(5),
+          reportedStockSyncedAt: new Date(),
+          isPackageProduct: false,
+        },
+        variants: [{ id: `variant-${n}`, sku: `sku_${n}` }],
+      });
+      db.stockItems.push({
+        id: `s${n}`,
+        variantId: `variant-${n}`,
+        warehouseId: "wh-1",
+        onHand: new Prisma.Decimal(8),
+      });
+    }
+
+    const report = await repositoryWith(db).findStockDiscrepancies();
+
+    assert.equal(report.checkedCount, 2);
+    assert.deepEqual(
+      report.mismatches.map((row) => row.sku),
+      ["sku_1", "sku_3"],
+    );
   });
 
   it("skips products that have never had a StockItem row instead of treating them as zero stock", async () => {

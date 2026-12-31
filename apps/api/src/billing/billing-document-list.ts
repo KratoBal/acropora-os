@@ -1,5 +1,6 @@
 import { Prisma } from "@acropora/database";
 import {
+  billingEmailUnanswered,
   szamlazzDocumentTotals,
   outgoingMissingPayments,
   paymentStateOf,
@@ -25,9 +26,13 @@ import {
   EXTERNAL_KIND_LABELS,
   type ExternalInvoicePayment,
 } from "./external-szamlazz-invoice.js";
-import { TIG_DRAFT_ROWS } from "./billing-own-rows.js";
+import { OWN_STORNO_ROWS, TIG_DRAFT_ROWS } from "./billing-own-rows.js";
 import { OWN_ROWS } from "./billing-documents.repository.js";
 import { externalSourceOf } from "./external-billing-one-row.js";
+import {
+  numberPrefixWhere,
+  parseNumberPrefixes,
+} from "./billing-number-prefix.js";
 
 /**
  * A BIZONYLATLISTA (Számlázás v0.1; szerződés:
@@ -47,10 +52,12 @@ import { externalSourceOf } from "./external-billing-one-row.js";
 
 export function listWhere(
   query: BillingDocumentListQuery,
+  /** a számlaszám-előtagok választéka (`numberPrefixFacets`): a hosszabb, ismert előtagok kizárásához */
+  knownPrefixes: readonly string[] = [],
 ): Prisma.InvoiceWhereInput {
   // a saját sorok ÉS a TIG-számla piszkozatai (`TIG_DRAFT_ROWS`); a keresés saját `OR`-ja külön áll, ezért `AND` alatt
   const where: Prisma.InvoiceWhereInput = {
-    AND: [{ OR: [OWN_ROWS, TIG_DRAFT_ROWS] }],
+    AND: [{ OR: [OWN_ROWS, TIG_DRAFT_ROWS, OWN_STORNO_ROWS] }],
   };
   if (query.documentType) where.documentType = query.documentType;
   if (query.invoiceFormat) where.invoiceFormat = query.invoiceFormat;
@@ -61,6 +68,13 @@ export function listWhere(
   if (issued) where.issueDate = issued;
   const method = query.paymentMethod?.trim();
   if (method) where.paymentMethod = { equals: method, mode: "insensitive" };
+  // a számlaszám előtagja (Luca, 2026-12-16): a saját számokon; a keresés saját `OR`-ja külön áll, ezért `AND` alatt
+  const prefixes = numberPrefixWhere<Prisma.InvoiceWhereInput>(
+    "invoiceNumber",
+    parseNumberPrefixes(query.numberPrefix),
+    knownPrefixes,
+  );
+  if (prefixes) (where.AND as Prisma.InvoiceWhereInput[]).push(prefixes);
   const q = query.q?.trim();
   if (q) {
     const contains = { contains: q, mode: "insensitive" as const };
@@ -243,6 +257,20 @@ export function toListItem(
     currency: row.currency,
     status,
     emailStatus: (row.emailStatus as BillingEmailStatus | null) ?? null,
+    // a saját sztornó sora az eredeti számla lapjára nyit (`OWN_STORNO_ROWS`)
+    ...(row.documentType === "STORNO" && row.referencedInvoiceId
+      ? { stornoOf: row.referencedInvoiceId }
+      : {}),
+    emailSentAt:
+      row.mailDeliveries
+        ?.find((delivery) => delivery.outcome === "SENT")
+        ?.createdAt.toISOString() ?? null,
+    ...(billingEmailUnanswered(
+      row.emailStatus,
+      row.mailDeliveries?.[0]?.outcome,
+    )
+      ? { emailUnanswered: true as const }
+      : {}),
     opens: maintenanceDraft
       ? "DETAIL"
       : status === "DRAFT"
@@ -250,7 +278,12 @@ export function toListItem(
         : "DETAIL",
     ...(maintenanceDraft ? { maintenanceDraft } : {}),
     origin: "OWN",
-    externalKindLabel: null,
+    /*
+      A SAJÁT SZTORNÓ FELIRATA (#3550 regressziója a teszt OS-en, 2026-12-16): a web a sor típusát a `getDocumentCapabilities`-ből
+      írja ki, és a STORNO-nak ott nincs bejegyzése, ezért egy saját sztornó sor az egész listát összeomlasztotta. A felirat ezért a
+      szerverről jön (a web ezt olvassa elsőként), így a már kint lévő web sem omlik össze.
+    */
+    externalKindLabel: row.documentType === "STORNO" ? "Sztornó" : null,
     // a saját bizonylat kifizetéséről ma nincs forrásunk
     paymentState: null,
     paidAmount: null,
@@ -326,6 +359,8 @@ export function externalWhere(
    * (`externalCustomerName`), tehát a keresésnek is ott kell néznie.
    */
   buyerOrderNumbers: readonly string[] = [],
+  /** a számlaszám-előtagok választéka (`numberPrefixFacets`): a hosszabb, ismert előtagok kizárásához */
+  knownPrefixes: readonly string[] = [],
 ): Prisma.ExternalBillingDocumentWhereInput | null {
   if (query.origin === "OWN") return null;
   if (query.status && query.status !== "ISSUED") return null;
@@ -355,6 +390,13 @@ export function externalWhere(
     };
   const method = query.paymentMethod?.trim();
   if (method) where.paymentMethod = { equals: method, mode: "insensitive" };
+  // a számlaszám előtagja (Luca, 2026-12-16): a külső számokon is, ugyanazzal a szabállyal
+  const prefixes = numberPrefixWhere<Prisma.ExternalBillingDocumentWhereInput>(
+    "documentNumber",
+    parseNumberPrefixes(query.numberPrefix),
+    knownPrefixes,
+  );
+  if (prefixes) where.AND = [prefixes];
   const q = query.q?.trim();
   if (q) {
     const contains = { contains: q, mode: "insensitive" as const };
@@ -417,8 +459,9 @@ export function withTwinPayment(
 /** A mieink ugyanígy: `null`, ha a lekérdezés csak a külsőket kéri. */
 export function ownWhere(
   query: BillingDocumentListQuery,
+  knownPrefixes: readonly string[] = [],
 ): Prisma.InvoiceWhereInput | null {
-  return query.origin === "EXTERNAL" ? null : listWhere(query);
+  return query.origin === "EXTERNAL" ? null : listWhere(query, knownPrefixes);
 }
 
 /** A külső lista sorrendje, a mieinkével azonos szabállyal (LIST_ORDER_BY). */
@@ -507,10 +550,11 @@ export interface ExternalListRow {
 /**
  * EGY SAJÁT KIFIZETETT-JELÖLÉS, AMIT A SZÁMLÁZZ.HU ELFOGADOTT (`OutgoingPaymentMark`,
  * WRITTEN; acrobot 26027). A forrás a jelölés oka: GLS utánvét, SimplePay,
- * Foxpost.
+ * Foxpost, Stripe.
  */
 export interface OwnPaymentMark {
-  source: "GLS_COD" | "SIMPLEPAY" | "FOXPOST" | "MANUAL" | "BANK_TRANSFER";
+  source:
+    "GLS_COD" | "SIMPLEPAY" | "FOXPOST" | "MANUAL" | "BANK_TRANSFER" | "STRIPE";
   markDate: Date;
   amount: Prisma.Decimal;
 }
@@ -669,6 +713,13 @@ export function simplePayPayment(
   };
 }
 
+const isGiftCardMethod = (paymentMethod: string | null) =>
+  paymentMethod
+    ?.normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .trim()
+    .toLowerCase() === "ajandekkartya";
+
 export function externalPaymentFields(
   row: {
     grossAmount: Prisma.Decimal;
@@ -753,6 +804,14 @@ export function externalPaymentFields(
   );
   if (missing === "UNPAID") return recorded(true);
   if (missing === "UNKNOWN") return recorded(false);
+  // az „Ajándékkártya” szövege a „kártya” szó miatt a kártyás ágra esik; a forrás mégis a sajátja, mert bankkártyának olvasható
+  if (missing === "CARD_AT_ORDER" && isGiftCardMethod(row.paymentMethod))
+    return {
+      paymentState: "PAID",
+      paidAmount: row.grossAmount.toFixed(decimals),
+      lastPaymentDate: null,
+      paymentSource: "GIFT_CARD_AT_ORDER",
+    };
   // a kártyás számla tényleges kifizetése, ha a SimplePay elszámolta
   if (missing === "CARD_AT_ORDER") {
     const settled = simplePayPayment(simplePay, row.grossAmount, row.currency);
@@ -856,6 +915,21 @@ export function mergeListRows(
 ): BillingDocumentListItem[] {
   const field = sort?.field;
   const direction: SortDirection = sort?.direction ?? "asc";
+  /*
+    A KELT A KÉT FORRÁSBAN MÁS PONTOSSÁGÚ (Balázs hibajelzése 2026-12-16, acrobot 75325): a saját sor kelte időpont (10:35:40), a
+    Számlázz.hu feed sora csak nap (éjfél UTC). A nyers időbélyeg szerint egy nap minden külső sora a saját sorok alá csúszott. A kelt
+    ezért előbb a budapesti NAP szerint dönt, napon belül az ismert időpont szerint: a sajátnál a kelt, a külsőnél a beérkezése
+    (`createdAt`, a feed vetítésének ideje, a Számlázz.hu a kiállításkor küldi). Mindkét forrás az adatbázisban is így rendez (saját:
+    kelt; külső: kelt-nap, majd létrehozás), tehát az összefésülés sorrendtartó. Egy később behúzott külső sor (feed-pull, NAV-pótlás)
+    órája ismeretlen: a napja tetején áll.
+  */
+  const dayOf = (row: MergeRow): string | null => budapestDay(row.issueDate);
+  // the external row's arrival (`createdAt`), as the database orders it within a day: a row pulled in later (feed-pull, NAV backfill)
+  // has no known hour and stands at the top of its day; keeping the database's order is what keeps the merge correct
+  const instantOf = (row: MergeRow): number =>
+    row.item.origin === "EXTERNAL"
+      ? row.createdAt.getTime()
+      : (row.issueDate ?? row.createdAt).getTime();
   // a RENDEZETT összefésülés: ugyanaz a kulcs, mint az adatbázisban (üres = legnagyobb), a döntetlen a létrehozás és az azonosító
   const keyOf = (row: MergeRow): number | null => {
     const value =
@@ -868,9 +942,19 @@ export function mergeListRows(
     return value instanceof Date ? value.getTime() : value.toNumber();
   };
   const sortedBefore = (a: MergeRow, b: MergeRow): boolean => {
-    const x = keyOf(a);
-    const y = keyOf(b);
     const sign = direction === "asc" ? 1 : -1;
+    if (field === "issueDate") {
+      const [p, q] = [dayOf(a), dayOf(b)];
+      if (p !== q) {
+        if (p === null) return sign < 0;
+        if (q === null) return sign > 0;
+        return (p < q ? -1 : 1) * sign < 0;
+      }
+      if (p !== null && instantOf(a) !== instantOf(b))
+        return (instantOf(a) - instantOf(b)) * sign < 0;
+    }
+    const x = field === "issueDate" ? null : keyOf(a);
+    const y = field === "issueDate" ? null : keyOf(b);
     if (x !== y) {
       // üres = legnagyobb: növekvőben hátul, csökkenőben elöl
       if (x === null) return sign < 0;
@@ -885,12 +969,10 @@ export function mergeListRows(
     if (field) return sortedBefore(a, b);
     if ((a.issueDate === null) !== (b.issueDate === null))
       return a.issueDate === null;
-    if (
-      a.issueDate &&
-      b.issueDate &&
-      a.issueDate.getTime() !== b.issueDate.getTime()
-    )
-      return a.issueDate.getTime() > b.issueDate.getTime();
+    const [p, q] = [dayOf(a), dayOf(b)];
+    if (p !== null && q !== null && p !== q) return p > q;
+    if (p !== null && instantOf(a) !== instantOf(b))
+      return instantOf(a) > instantOf(b);
     if (a.createdAt.getTime() !== b.createdAt.getTime())
       return a.createdAt.getTime() > b.createdAt.getTime();
     return a.id > b.id;

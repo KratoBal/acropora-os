@@ -64,6 +64,11 @@ export class AquariumsService {
     return aquariumVisibilityWhere({ scope, unitIds, mode });
   }
 
+  /** The aquarium READ visibility of the caller, for the modules that list rows hanging on aquariums (the ICP menu): the same filter as the list. */
+  readVisibility(user: AuthenticatedUser): Promise<Prisma.AquariumWhereInput> {
+    return this.visibilityFor(user, "READ");
+  }
+
   /**
    * The list is a read too (acrobot's decision on barracuda's #1726 review):
    * the name and the mark of a shared ReefClub aquarium are the customer's

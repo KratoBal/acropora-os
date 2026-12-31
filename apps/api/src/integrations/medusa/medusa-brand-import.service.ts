@@ -44,12 +44,17 @@ export interface BrandImportReport {
    * eredmenye pedig egyetlen hibasor volt -- azt nem lehetett latni, MELYIK marka es MI bukott.
    */
   failures: BrandImportFailure[];
+  /** Hany gyujtemenyt cimkeztunk at (K22): kulso azonosito es handle, vagy csak a handle, ha a Medusa a kulso azonositot nem engedte. */
+  relabeled?: number;
+  relabeledHandleOnly?: number;
+  /** Az ELSO elutasitott (kulso azonositos) hivas rovid szovege: a tartalek ut oka (validator, idotullepes, 5xx) ne maradjon kitalalt (barracuda, #3527). */
+  relabelFirstError?: string;
   verification: BrandImportVerification;
 }
 
 export interface BrandImportFailure {
   ourId: string;
-  phase: "link" | "create" | "relink";
+  phase: "link" | "create" | "relink" | "relabel";
   /** A hiba rovid szovege (azonosito es titok nelkul, a hosszat korlatozza a hivo). */
   message: string;
 }
@@ -144,6 +149,38 @@ export class MedusaBrandImportService {
         expected: brands.length - terv.skipArchived.length,
       },
     };
+
+    /**
+     * A LEKEPEZETT, DE A MARKAOLDAL SZAMARA ELERHETETLEN GYUJTEMENYEK ATCIMKEZESE (K22). ELOSZOR a kulso azonosito ES a handle egyutt; ha
+     * a Medusa ezt elutasitja (a frissito validator kulso azonosito mezoje nem mert), a handle EGYEDUL is eleg: a markaoldal masodik
+     * keresese a handle. Ha az is elbukik, a marka hibasora marad, a tobbi folytatodik.
+     */
+    for (const teendo of terv.relabel) {
+      try {
+        await client.updateProductCollection(teendo.medusaId, {
+          external_id: teendo.ourId,
+          handle: teendo.handle,
+        });
+        report.relabeled = (report.relabeled ?? 0) + 1;
+        continue;
+      } catch (error) {
+        // a kulso azonosito nelkul probaljuk: a handle onmagaban eleg; az ok az elso hibabol latszik
+        report.relabelFirstError ??= hiba(
+          teendo.ourId,
+          "relabel",
+          error,
+        ).message;
+      }
+      try {
+        await client.updateProductCollection(teendo.medusaId, {
+          handle: teendo.handle,
+        });
+        report.relabeled = (report.relabeled ?? 0) + 1;
+        report.relabeledHandleOnly = (report.relabeledHandleOnly ?? 0) + 1;
+      } catch (error) {
+        report.failures.push(hiba(teendo.ourId, "relabel", error));
+      }
+    }
 
     for (const par of terv.mapOnly) {
       try {

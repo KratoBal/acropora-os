@@ -1,6 +1,7 @@
 "use client";
 
 import { PilotBackLink } from "@/components/pilot/pilot-back-link";
+import { buildProductDescription } from "@acropora/rich-text";
 import {
   Alert,
   PilotDataGrid,
@@ -49,6 +50,11 @@ import { currencyLabel } from "@/lib/format/currency";
 import { BarcodeEditor } from "./barcode-editor";
 import { unasStatusWithCode } from "@/lib/integrations/unas-status";
 import { VariantPriceEditor } from "./variant-price-editor";
+import { ProductStockCorrectionCard } from "./product-stock-correction-card";
+import { ProductStockTrackingCard } from "./product-stock-tracking-card";
+import { ProductStoreCategoriesCard } from "./product-store-categories-card";
+import { ProductWebshopCard } from "./product-webshop-card";
+import { VariantUnitEditor } from "./variant-unit-editor";
 import { VariantVatRateEditor, vatRateLabel } from "./variant-vat-rate-editor";
 import { VariantSaleEditor } from "./variant-sale-editor";
 import { ProductImagesEditor } from "./product-images-editor";
@@ -678,6 +684,13 @@ export function ProductDetailPage({ productId }: { productId: string }) {
   const canApproveClaims = Boolean(
     session && hasPermission(session.user, PERMISSIONS.CONTENT_APPROVE),
   );
+  // The hand correction of one product's stock (card f4ee9eb6): seen with inventory.view, done with inventory.manage.
+  const canViewInventory = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.INVENTORY_VIEW),
+  );
+  const canManageInventory = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.INVENTORY_MANAGE),
+  );
   const canViewPurchasing = Boolean(
     session && hasPermission(session.user, PERMISSIONS.PURCHASING_VIEW),
   );
@@ -720,8 +733,15 @@ export function ProductDetailPage({ productId }: { productId: string }) {
   }, [canView, productId, requestVersion, token]);
 
   const descriptionHtml = useMemo(
-    () => sanitizeDescriptionHtml(product?.description ?? ""),
-    [product?.description],
+    () =>
+      sanitizeDescriptionHtml(
+        // both texts, joined as the shop's product page shows them (card 33dcdc59)
+        buildProductDescription(
+          product?.description ?? null,
+          product?.descriptionLong ?? null,
+        ).description ?? "",
+      ),
+    [product?.description, product?.descriptionLong],
   );
 
   if (!canView) {
@@ -932,10 +952,16 @@ export function ProductDetailPage({ productId }: { productId: string }) {
     </PilotSection>
   );
 
+  // after the takeover the import no longer writes the mirror: its prices and stock are the old shop's last ones
+  const mirrorFrozen = product.catalogAuthority === "ACROPORA";
   const mirror = product.unasMirror ? (
     <PilotSection
       title="UNAS terméktükör"
-      subtitle="Product Master adatok · csak olvasható"
+      subtitle={
+        mirrorFrozen
+          ? "A régi bolt utolsó adatai, az átvétel óta nem frissülnek · csak olvasható"
+          : "Product Master adatok · csak olvasható"
+      }
       action={
         <div className="flex flex-wrap items-center justify-end gap-2">
           {product.unasMirror.isPackageProduct ? (
@@ -944,14 +970,18 @@ export function ProductDetailPage({ productId }: { productId: string }) {
           <PilotBadge
             variant={
               product.unasMirror.state === "ACTIVE"
-                ? "success"
+                ? mirrorFrozen
+                  ? "grey"
+                  : "success"
                 : product.unasMirror.state === "MISSING"
                   ? "amber"
                   : "danger"
             }
           >
             {product.unasMirror.state === "ACTIVE"
-              ? "Szinkronban"
+              ? mirrorFrozen
+                ? "Befagyott"
+                : "Szinkronban"
               : product.unasMirror.state === "MISSING"
                 ? "Hiányzik az UNAS-ból"
                 : product.unasMirror.state === "CONFLICT"
@@ -1065,7 +1095,10 @@ export function ProductDetailPage({ productId }: { productId: string }) {
         </div>
       ) : null}
     </PilotSection>
-  ) : (
+  ) : product.origin === "LOCAL" ? null : (
+    /*
+      AZ OS-BEN FELVETT TERMÉKNÉL NINCS SÁV (kártya 94f8e5d0, acrobot 71060): sosem volt a UNAS-ban, a Katalógusgazda kártya ezt már kimondja; a "nem tartozik UNAS terméktükör" sáv UNAS-szagú lenne.
+    */
     <Alert
       title="Acropora által kezelt termék"
       description="Ehhez a termékhez nem tartozik UNAS terméktükör."
@@ -1100,9 +1133,11 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                         .join(", ")}
                     </PilotDataItem>
                   ) : null}
-                  <PilotDataItem label="UNAS készlet">
-                    {value(variant.unasReportedStock)}
-                  </PilotDataItem>
+                  {product.origin !== "LOCAL" ? (
+                    <PilotDataItem label="UNAS készlet">
+                      {value(variant.unasReportedStock)}
+                    </PilotDataItem>
+                  ) : null}
                   <PilotDataItem label="Egység">{variant.unit}</PilotDataItem>
                   {/*
                     AZ ÁFA-KULCS (kártya f95615b5): az OS-gazdájú terméknél a lenti szerkesztő mutatja és állítja (az üres ott
@@ -1124,6 +1159,17 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 </PilotDataGrid>
               </div>
 
+              {product.catalogAuthority === "ACROPORA" &&
+              product.origin === "LOCAL" ? (
+                <VariantUnitEditor
+                  productId={product.id}
+                  variantId={variant.id}
+                  unit={variant.unit}
+                  canManage={canManage}
+                  token={token}
+                  onSaved={() => setRequestVersion((current) => current + 1)}
+                />
+              ) : null}
               {product.catalogAuthority === "ACROPORA" ? (
                 <VariantVatRateEditor
                   productId={product.id}
@@ -1196,7 +1242,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
 
   const description = (
     <PilotSection title="Termékleírás">
-      {product.description ? (
+      {descriptionHtml ? (
         <div
           data-testid="product-description"
           className={DESCRIPTION_HTML_CLASS}
@@ -1274,12 +1320,50 @@ export function ProductDetailPage({ productId }: { productId: string }) {
           {
             id: "authority",
             main: (
-              <ProductAuthorityCard
-                token={token}
-                product={product}
-                canTransfer={canTransferAuthority}
-                onTransferred={setProduct}
-              />
+              /*
+                These three read the product again instead of taking the answer
+                of their save: only the detail endpoint says what the
+                description editor below has to know (the image hosts, and
+                whether the shop shows an approved text).
+              */
+              <div className="space-y-4">
+                <ProductAuthorityCard
+                  token={token}
+                  product={product}
+                  canTransfer={canTransferAuthority}
+                  onTransferred={() => setRequestVersion((n) => n + 1)}
+                />
+                {/*
+                  A KÉSZLETKEZELÉS (kártya 94f8e5d0, acrobot 71040): csak az OS-ben felvett terméken; a UNAS- és az átvett termékre nem nyitjuk.
+                */}
+                {product.catalogAuthority === "ACROPORA" &&
+                product.origin === "LOCAL" ? (
+                  <ProductStockTrackingCard
+                    token={token}
+                    product={product}
+                    canManage={canManage}
+                    onChanged={() => setRequestVersion((n) => n + 1)}
+                  />
+                ) : null}
+                {product.catalogAuthority === "ACROPORA" &&
+                product.origin === "LOCAL" ? (
+                  <ProductWebshopCard
+                    token={token}
+                    product={product}
+                    canManage={canManage}
+                    onChanged={() => setRequestVersion((n) => n + 1)}
+                  />
+                ) : null}
+                {product.catalogAuthority === "ACROPORA" &&
+                product.origin === "LOCAL" &&
+                product.webshopExcluded === false ? (
+                  <ProductStoreCategoriesCard
+                    token={token}
+                    productId={product.id}
+                    canManage={canManage}
+                  />
+                ) : null}
+              </div>
             ),
             side: basics,
           },
@@ -1294,6 +1378,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 token={token}
                 productId={product.id}
                 canManage={canManage}
+                local={product.origin === "LOCAL"}
               />
             ),
           },
@@ -1365,6 +1450,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                   token={token}
                   productId={product.id}
                   canManage={canManage}
+                  local={product.origin === "LOCAL"}
                 />
                 {/*
                   A termék-adag lista (ReefClub 7. szelet): kézzel gondozott,
@@ -1392,7 +1478,21 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 />
               </>
             ),
-            side: stock,
+            side: canViewInventory ? (
+              <div className="space-y-4">
+                {stock}
+                <ProductStockCorrectionCard
+                  token={token}
+                  productId={product.id}
+                  canManage={canManageInventory}
+                  onCorrected={() =>
+                    setRequestVersion((current) => current + 1)
+                  }
+                />
+              </div>
+            ) : (
+              stock
+            ),
           },
           { id: "mirror", main: mirror, side: channels },
           { id: "variants", main: variants, side: note },

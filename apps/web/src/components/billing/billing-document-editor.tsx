@@ -11,6 +11,8 @@ import {
 import {
   billingEmailDelivery,
   billingEmailModeFor,
+  BILLING_MAIL_NOT_SENT,
+  BILLING_MAIL_OUTCOME_UNKNOWN,
   billingIssueConfirm,
   getDocumentCapabilities,
   hasAnyPermission,
@@ -30,6 +32,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { UnsavedChangesGuard } from "@/components/common/unsaved-changes-guard";
 import { useMailImages } from "@/components/settings/mail-image-picker";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
+import { ApiError } from "@/lib/api/client";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
 import {
   BillingDocumentEmailDrawer,
@@ -41,6 +44,7 @@ import {
 } from "./billing-document-email-drawer";
 import { BillingDocumentFields } from "./billing-document-fields";
 import { BillingIssueConfirmDialog } from "./billing-issue-confirm-dialog";
+import { useBillingTestIssuer } from "./use-billing-test-issuer";
 import {
   BillingCancellationNotice,
   BillingStornoButton,
@@ -83,6 +87,7 @@ import {
   editorLinesFromPosHandoff,
   readPosInvoiceHandoff,
 } from "./pos-invoice-handoff";
+import { withPosSale } from "./pos-sale-invoice";
 import {
   takeSendResultHandoff,
   writeSendResultHandoff,
@@ -115,6 +120,21 @@ function today(): string {
 }
 
 /**
+ * DID THE LETTER GO, after the send failed? The status alone does not say (the server answers 502 and 503 both for "did not go" and,
+ * 503, for "no answer"), so its code decides. A 4xx is refused before anything is sent. Everything else is a lost answer.
+ */
+function letterDoubt(cause: unknown): { unknown?: "answer-lost" | "server" } {
+  if (cause instanceof ApiError) {
+    if (cause.code === BILLING_MAIL_OUTCOME_UNKNOWN)
+      return { unknown: "server" };
+    if (cause.code === BILLING_MAIL_NOT_SENT) return {};
+    if (cause.status >= 400 && cause.status < 500 && cause.status !== 408)
+      return {};
+  }
+  return { unknown: "answer-lost" };
+}
+
+/**
  * A SZÁMLÁZÁS SZERKESZTŐJE (Számlázás v0.1): EGY oldal a négy bizonylattípusra
  * (brief 6. pont), a képesség-tábla szerint alkalmazkodva.
  *
@@ -126,12 +146,15 @@ export function BillingDocumentEditor({
   documentId,
   initialType,
   posHandoffKey,
+  posSaleId,
   contractHandoffKey,
 }: {
   documentId?: string;
   initialType?: BillingDocumentType;
   /** A pénztár kosarának kulcsa (`pos-invoice-handoff`); csak új számlánál. */
   posHandoffKey?: string;
+  /** A recorded till sale's id (`pos-sale-invoice`); only on a new invoice. */
+  posSaleId?: string;
   /** A beszerzési szerződés csomagjának kulcsa (`contract-invoice-handoff`). */
   contractHandoffKey?: string;
 }) {
@@ -162,6 +185,11 @@ export function BillingDocumentEditor({
           id: crypto.randomUUID(),
           today: today(),
           documentType: initialType,
+          // the source is the sale's from the first render: a failed load must not leave an ordinary invoice behind, which would
+          // take the goods off the stock again (card 159ffef1)
+          ...(posSaleId
+            ? { sourceType: "POS_TRANSACTION", sourceId: posSaleId }
+            : {}),
         }),
   );
   const [status, setStatus] =
@@ -169,6 +197,9 @@ export function BillingDocumentEditor({
   /** Végszámlán a levonandó előleg (számlázási brief, 3. pont). */
   const [deductedAdvance, setDeductedAdvance] =
     useState<BillingDocumentDetail["deductedAdvance"]>(null);
+  // a végszámla levonó sorai (2026-12-16): a szerver számolja az előleg saját összegéből, itt csak látszanak
+  const [advanceDeduction, setAdvanceDeduction] =
+    useState<BillingDocumentDetail["advanceDeduction"]>(null);
   /** Üresen indult végszámla-vázlaton a magyarázat (több előleg-mérföldkő; kártya 02fc4b7f). */
   const [finalNotice, setFinalNotice] =
     useState<BillingDocumentDetail["finalInvoiceNotice"]>(null);
@@ -179,7 +210,11 @@ export function BillingDocumentEditor({
   const [saveError, setSaveError] = useState<string | null>(null);
   // az előnézet SAJÁT hibája: a mentés sikerülhetett, az előnézet nem (Luca, 2026-11-16: a doboz címe tévesen azt mondta, a mentés bukott)
   const [previewError, setPreviewError] = useState<string | null>(null);
+  /** Why the till sale could not fill the form (card 159ffef1): refused, or not loaded. */
+  const [posSaleError, setPosSaleError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // the final draft's lines rebuilt from the quote (2026-12-15); a hook, so above the early return
+  const [refreshing, setRefreshing] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   /*
     AZ ELMENTETLEN VÁLTOZÁS (acrobot 62936, barracuda #3034): a szerkesztőnek nincs automatikus mentése, ezért egy oldalsávos vagy nyilas kilépés a beírt
@@ -188,6 +223,14 @@ export function BillingDocumentEditor({
   */
   const [dirty, setDirty] = useState(false);
   const skipDirty = useRef(!documentId);
+  /*
+    A MENTÉSEK SORBAN, A LEGFRISSEBB IDŐBÉLYEGGEL (éles kapu, barracuda 3.8, 2026-12-16; reprodukálva a teszt OS-en): az Előnézet
+    elmenti a vázlatot, és ha a "Kiállítás" a mentés közben érkezett, a két mentés ugyanazzal a régi `updatedAt`-tal ment ki; a
+    második 409 lett ("időközben más is mentette"), és a megerősítő ablak megállt. A mentések most egymás után futnak, és mindegyik
+    a legutóbb kapott időbélyeget viszi (az állapot frissülése egy renderrel később érkezne).
+  */
+  const persistQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const lastSavedAt = useRef<string | null>(null);
   useEffect(() => {
     if (!state) return;
     if (skipDirty.current) {
@@ -217,6 +260,7 @@ export function BillingDocumentEditor({
     enabled: canReadMailImages && drawerOpen,
   });
   const [confirmIssue, setConfirmIssue] = useState(false);
+  const testIssuer = useBillingTestIssuer(token, confirmIssue);
   /*
     A MEGERŐSÍTŐ ABLAK (kártya 7ba97e0d): a mentett vázlat, amit kiállítunk, a szerver összesítője róla, és hogy
     kimegy-e e-mailben. A vázlat az ablak NYITÁSAKOR mentődik, így az összesítő azt mutatja, amit a kiállítás küld.
@@ -275,6 +319,64 @@ export function BillingDocumentEditor({
   }, [documentId, posHandoffKey]);
 
   /*
+    A RECORDED TILL SALE (card 159ffef1): the lines at the paid price, the day and the payment of the sale, and its customer if it had
+    one. The server says why an invoice cannot be made; then the form stays empty and cannot be saved.
+  */
+  useEffect(() => {
+    if (documentId || !posSaleId || !canView) return;
+    const controller = new AbortController();
+    billingDocumentsApi
+      .posSale(token, posSaleId, controller.signal)
+      .then(async (sale) => {
+        if (sale.refusal) {
+          setPosSaleError(sale.refusal);
+          return;
+        }
+        setState((current) =>
+          current && current.lines.length === 0
+            ? withPosSale(current, sale, today())
+            : current,
+        );
+        if (!sale.customerId) return;
+        try {
+          const chosen = billingCustomerFromDetail(
+            await customersApi.detail(
+              token,
+              sale.customerId,
+              controller.signal,
+            ),
+          );
+          setState((current) =>
+            current && !current.customer
+              ? withCustomer(
+                  current,
+                  chosen.customer,
+                  chosen.terms.paymentDueDays,
+                )
+              : current,
+          );
+        } catch (cause) {
+          // the lines are in: only the customer has to be picked by hand
+          if (controller.signal.aborted) return;
+          setSaveError(
+            cause instanceof Error
+              ? `Az eladás vevője nem tölthető be: ${cause.message}`
+              : "Az eladás vevője nem tölthető be; válaszd ki kézzel.",
+          );
+        }
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        setPosSaleError(
+          cause instanceof Error
+            ? cause.message
+            : "A pénztári eladás nem tölthető be.",
+        );
+      });
+    return () => controller.abort();
+  }, [canView, documentId, posSaleId, token]);
+
+  /*
     A BESZERZÉSI SZERZŐDÉS (hétfői lista M4): az új számla a szerződés
     tételeivel, a szerződés számával hivatkozásként és a vevővel nyílik. A vevő
     a részletlapjáról jön, ugyanazzal a képzéssel, mint a kártya választásakor
@@ -331,9 +433,11 @@ export function BillingDocumentEditor({
       .detail(token, documentId, controller.signal)
       .then((detail) => {
         skipDirty.current = true;
+        lastSavedAt.current = detail.updatedAt;
         setState(fromDetail(detail));
         setStatus(detail.status);
         setDeductedAdvance(detail.deductedAdvance ?? null);
+        setAdvanceDeduction(detail.advanceDeduction ?? null);
         setFinalNotice(detail.finalInvoiceNotice ?? null);
         setProforma(detail.proforma ?? null);
         setIssued(issuedOf(detail));
@@ -406,16 +510,24 @@ export function BillingDocumentEditor({
     splitAddresses(emailDraft.to),
   );
 
-  /** A mentés maga: a tárolt bizonylat, vagy hiba. A kiállítás is ezzel kezd. */
-  const persist = async () => {
-    const created = state.savedUpdatedAt === null;
+  /** A mentés maga: a tárolt bizonylat, vagy hiba. A kiállítás is ezzel kezd. Az előző mentés után fut (`persistQueue`). */
+  const persist = () => {
+    const run = persistQueue.current
+      .catch(() => undefined)
+      .then(() => persistNow());
+    persistQueue.current = run;
+    return run;
+  };
+  const persistNow = async () => {
+    const savedAt = lastSavedAt.current ?? state.savedUpdatedAt;
+    const created = savedAt === null;
     const detail = created
       ? await billingDocumentsApi.create(token, toDraftInput(state, "create"))
-      : await billingDocumentsApi.update(
-          token,
-          state.id,
-          toDraftInput(state, "update"),
-        );
+      : await billingDocumentsApi.update(token, state.id, {
+          ...toDraftInput(state, "update"),
+          expectedUpdatedAt: savedAt,
+        });
+    lastSavedAt.current = detail.updatedAt;
     // A PÉNZTÁR KOSARA EGYSZER LESZ VÁZLAT (barracuda, #1642): az első mentés
     // után a kulcs törlődik, különben egy visszalépés ugyanazokkal a sorokkal
     // nyitna, és a következő mentés egy második vázlatot hozna létre.
@@ -427,6 +539,31 @@ export function BillingDocumentEditor({
         contractHandoffKey,
       );
     return { detail, created };
+  };
+
+  /** A végszámla-vázlat tételei újra az ajánlatból (2026-12-15): a szerver építi, a válasz az új állapot. */
+  const refreshFinalLines = async (id: string) => {
+    setRefreshing(true);
+    setSaveError(null);
+    try {
+      const detail = await billingDocumentsApi.refreshFinalLines(
+        token,
+        id,
+        lastSavedAt.current ?? state?.savedUpdatedAt ?? "",
+      );
+      skipDirty.current = true;
+      lastSavedAt.current = detail.updatedAt;
+      setState(fromDetail(detail));
+      setFinalNotice(detail.finalInvoiceNotice ?? null);
+    } catch (cause) {
+      setSaveError(
+        cause instanceof Error
+          ? cause.message
+          : "A tételek frissítése nem sikerült.",
+      );
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const save = async (): Promise<string | null> => {
@@ -562,6 +699,7 @@ export function BillingDocumentEditor({
         confirmation,
       );
       skipDirty.current = true;
+      lastSavedAt.current = issued.updatedAt;
       setState(fromDetail(issued));
       setStatus(issued.status);
       setIssued(issuedOf(issued));
@@ -594,6 +732,7 @@ export function BillingDocumentEditor({
         );
         setStatus(current.status);
         skipDirty.current = true;
+        lastSavedAt.current = current.updatedAt;
         setState((previous) => {
           const next = fromDetail(current);
           // a termék-sor alcíme csak a szerkesztőben él: sorrend szerint átvesszük, mint a mentés
@@ -632,6 +771,8 @@ export function BillingDocumentEditor({
         error: "A bizonylat most nem küldhető ki.",
       };
     }
+    // before the send itself nothing can have gone out, whatever fails
+    let posted = false;
     try {
       // AMIHEZ NEM NYÚLTAK, AZ A LEVELEZÉS OLDAL SABLONJA (nautilus #1293): a
       // helyi alapszöveg csak a fiók előnézete, a kiküldés a szerver vázlatát
@@ -646,6 +787,7 @@ export function BillingDocumentEditor({
           bodyHtml: draft.bodyHtml ?? billingEmailHtmlFromText(draft.body),
         };
       }
+      posted = true;
       const after = await billingDocumentsApi.email(token, issued.id, {
         requestId: crypto.randomUUID(),
         mode,
@@ -662,6 +804,7 @@ export function BillingDocumentEditor({
       return {
         ok: false,
         error: cause instanceof Error ? cause.message : "A levél nem ment ki.",
+        ...(posted ? letterDoubt(cause) : {}),
       };
     }
   };
@@ -713,8 +856,19 @@ export function BillingDocumentEditor({
             ? "Add meg a kiküldési e-mail címzettjét."
             : companyTaxNumberReason(state.customer);
 
+  // végszámlán a fizetendő (a tételek és a levonás együtt): ezt kéri a számla, ez megy a levélbe
+  const deductionGross =
+    state.documentType === "FINAL_INVOICE" && advanceDeduction
+      ? advanceDeduction.lines.reduce(
+          (sum, line) => sum + Number(line.grossAmount),
+          0,
+        )
+      : 0;
   const grossLabel = preview
-    ? formatMoney(preview.totals.grossAmount, state.currency)
+    ? formatMoney(
+        (Number(preview.totals.grossAmount) + deductionGross).toString(),
+        state.currency,
+      )
     : "—";
 
   return (
@@ -748,6 +902,20 @@ export function BillingDocumentEditor({
         }
       />
 
+      {posSaleError ? (
+        <Alert
+          variant="danger"
+          title="Az eladás adatai nem kerültek a számlára"
+          description={posSaleError}
+        />
+      ) : state.sourceType === "POS_TRANSACTION" && !issued ? (
+        <PilotCallout
+          tone="aqua"
+          title="Pénztári eladás számlája"
+          description="A készletet az eladás már levonta, ez a számla nem vonja le újra. Ezért új terméket ide ne vegyél fel: azt külön számlázd."
+        />
+      ) : null}
+
       {proforma?.paid === true && status !== "ISSUED" ? (
         // Autokassza (emlék 2141, számlázási brief, 2. pont): figyelmeztet,
         // nem tilt
@@ -763,8 +931,26 @@ export function BillingDocumentEditor({
         <Alert
           // a túlszámlázás kockázata: egy kiállított végszámla csak sztornóval javítható
           variant="danger"
-          title="Több előleg-mérföldkő az ajánlaton"
+          title={
+            finalNotice.code === "QUOTE_AMENDED"
+              ? "Az ajánlat a vázlat óta módosult"
+              : "Több előleg-mérföldkő az ajánlaton"
+          }
           description={finalNotice.message}
+          action={
+            finalNotice.code === "QUOTE_AMENDED" && documentId ? (
+              <PilotButton
+                variant="secondary"
+                size="regular"
+                // a frissítés a tételeket cseréli: egy nem mentett módosítás elveszne, ezért előbb mentés
+                disabled={dirty || saving || refreshing}
+                title={dirty ? "Előbb mentsd a vázlatot." : undefined}
+                onClick={() => void refreshFinalLines(documentId)}
+              >
+                Tételek frissítése az ajánlatból
+              </PilotButton>
+            ) : undefined
+          }
         />
       ) : null}
 
@@ -780,8 +966,8 @@ export function BillingDocumentEditor({
                   deductedAdvance.grossAmount
                     ? ` (bruttó ${formatMoney(deductedAdvance.grossAmount, state.currency)})`
                     : ""
-                } a Számlázz.hu vonja le a végszámlán.`
-              : "A levonandó előleget a Számlázz.hu vonja le a végszámlán."
+                } kiállításkor egy levonó sor vonja le a végszámlán (ÁFA-kulcsonként, az előleg saját összegével); a fizetendő a tételek összege mínusz az előleg.`
+              : "A levonandó előleget kiállításkor egy levonó sor vonja le a végszámlán; a fizetendő a tételek összege mínusz az előleg."
           }`}
         />
       ) : null}
@@ -869,7 +1055,28 @@ export function BillingDocumentEditor({
           description={`Az értesítő levél elment: ${sent.to}.`}
         />
       ) : null}
-      {sent && !sent.ok ? (
+      {sent && !sent.ok && sent.unknown ? (
+        <Alert
+          variant="danger"
+          title="A bizonylat kiállítva, de nem tudni, kiment-e a levél"
+          description={
+            sent.unknown === "server"
+              ? `${sent.error} A kiállítás ettől érvényes.`
+              : `${sent.error} A kiállítás ettől érvényes. Mielőtt újra küldöd, a bizonylat lapján nézd meg, hogy elküldöttként áll-e.`
+          }
+          action={
+            sent.unknown === "server" ? undefined : (
+              <Link
+                href={`${BILLING_LIST_PATH}/${state.id}`}
+                className="text-sm font-semibold text-pilot-aqua-700 underline"
+              >
+                Megnézem a bizonylat lapján
+              </Link>
+            )
+          }
+        />
+      ) : null}
+      {sent && !sent.ok && !sent.unknown ? (
         <Alert
           variant="danger"
           title="A bizonylat kiállítva, de a levél nem ment ki"
@@ -955,6 +1162,17 @@ export function BillingDocumentEditor({
               )
             }
             disabled={!editable}
+            // a végszámla levonó sorai a tételek UTÁN, a táblázatban (2026-12-16): a szerver számolja, nem szerkeszthetők
+            trailingLines={
+              state.documentType === "FINAL_INVOICE" && advanceDeduction
+                ? advanceDeduction.lines.map((line) => ({
+                    key: `levonas-${line.vatRatePercent}`,
+                    description: line.description,
+                    vatRatePercent: line.vatRatePercent,
+                    grossAmount: line.grossAmount,
+                  }))
+                : []
+            }
           />
         </div>
 
@@ -965,6 +1183,11 @@ export function BillingDocumentEditor({
             currency={state.currency}
             paymentMethod={state.paymentMethod || null}
             preview={preview}
+            deduction={
+              state.documentType === "FINAL_INVOICE"
+                ? (advanceDeduction?.lines ?? null)
+                : null
+            }
             onSave={() => void save()}
             saving={saving}
             saveDisabledReason={
@@ -1077,6 +1300,7 @@ export function BillingDocumentEditor({
       ) : null}
       <BillingIssueConfirmDialog
         open={confirmIssue}
+        testIssuer={testIssuer}
         title={issueConfirm.question}
         consequence={`A kiállítással valódi ${capabilities.label.toLowerCase()} készül a Számlázz.hu-n, saját számmal. A bizonylat ezután nem szerkeszthető.`}
         confirmLabel={issueConfirm.confirmLabel}
@@ -1099,6 +1323,7 @@ export function BillingDocumentEditor({
       {issued ? (
         <BillingStornoDialog
           number={issued.number}
+          fromPosSale={state.sourceType === "POS_TRANSACTION"}
           open={storno.open}
           busy={storno.busy}
           onConfirm={() => void storno.confirm(issued.id)}

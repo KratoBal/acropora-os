@@ -82,7 +82,7 @@ export default function LoginPage() {
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               required
-              className="w-full rounded-lg border border-pilot-grey-300 px-3 py-2.5 text-pilot-grey-900"
+              className="w-full rounded-lg border border-pilot-grey-500 px-3 py-2.5 text-pilot-grey-900"
             />
           </label>
           <label className="grid gap-1.5">
@@ -95,7 +95,7 @@ export default function LoginPage() {
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               required
-              className="w-full rounded-lg border border-pilot-grey-300 px-3 py-2.5 text-pilot-grey-900"
+              className="w-full rounded-lg border border-pilot-grey-500 px-3 py-2.5 text-pilot-grey-900"
             />
           </label>
           <button

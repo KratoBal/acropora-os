@@ -40,6 +40,25 @@ export function isOwnRow(row: {
  * a `OWN_ROWS` nem változik, tehát a számlázás vázlat-szerkesztője, törlése, kiállítása és sztornója ugyanúgy nem éri el
  * (a tétel az igazolásból jön, nem szerkeszthető; a törlése a karbantartási modul saját útja).
  */
+/**
+ * A SAJÁT SZÁMLA OS-BEN KIÁLLÍTOTT SZTORNÓJA A LISTÁN (Balázs hibajelzése 2026-12-16 14:25 UTC, acrobot 75325: az E-CRPR-2026-38
+ * sztornó KÜLSŐ sorként állt, mert a sztornónak nincs `sourceType`-ja, tehát az `OWN_ROWS` kizárja, és a Számlázz.hu feed-ikre
+ * jelent meg helyette). A lista ezt is saját sorként mutatja, de CSAK a listában: az `OWN_ROWS` nem változik, a sztornónak nincs
+ * saját részletek-oldala és szerkesztője; a sora az eredeti számla lapjára nyit (`stornoOf`), ahol a sztornó és a PDF-je áll.
+ */
+export const OWN_STORNO_ROWS = {
+  direction: "OUTBOUND",
+  source: "SZAMLAZZ",
+  documentType: "STORNO",
+  referencedInvoice: {
+    is: {
+      direction: "OUTBOUND",
+      source: "SZAMLAZZ",
+      sourceType: { not: null },
+    },
+  },
+} satisfies Prisma.InvoiceWhereInput;
+
 export const TIG_DRAFT_ROWS = {
   direction: "OUTBOUND",
   source: "SZAMLAZZ",

@@ -24,6 +24,8 @@ const rowSelect = {
   scheduledFor: true,
   sentAt: true,
   externalPostId: true,
+  mirrorImageId: true,
+  mirrorImageSource: true,
 } satisfies Prisma.ContentItemSelect;
 
 /**
@@ -176,6 +178,25 @@ export class ContentMirrorRepository {
         });
       return true;
     });
+  }
+
+  /**
+   * A TÜKRÖZÖTT POSZT KÉPE (os-friss-a-boltbol): a tárolt kép azonosítója és a forrás kulcsa, vagy mindkettő `null` (törlés). Csak tükrözött
+   * sor; `false`, ha a sor közben megszűnt vagy nem tükrözött.
+   */
+  async setImage(input: {
+    id: string;
+    mirrorImageId: string | null;
+    mirrorImageSource: string | null;
+  }): Promise<boolean> {
+    const result = await prisma.contentItem.updateMany({
+      where: { id: input.id, origin: "MIRROR" },
+      data: {
+        mirrorImageId: input.mirrorImageId,
+        mirrorImageSource: input.mirrorImageSource,
+      },
+    });
+    return result.count === 1;
   }
 
   /** A csatorna ÜTEMEZETT tükrözött sorai: ezek közül esik ki, amit a teljes olvasás nem talált meg. */

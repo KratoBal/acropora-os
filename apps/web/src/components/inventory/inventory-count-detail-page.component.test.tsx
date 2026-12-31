@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   COUNT_LINE_TABLE_MIN_WIDTH,
   countLineColumns,
+  countedByLabel,
   isPendingLine,
   lineDifference,
 } from "./inventory-count-detail-page";
@@ -39,6 +40,7 @@ function line(
 
 function renderTable({
   status = "UPLOADED",
+  newShopOnly,
   canManage = true,
   lines = [line()],
   lineDrafts = {},
@@ -46,6 +48,7 @@ function renderTable({
   setDraft = vi.fn(),
 }: {
   status?: InventoryCountStatus;
+  newShopOnly?: boolean;
   canManage?: boolean;
   lines?: InventoryCountLineDetail[];
   lineDrafts?: Record<string, string>;
@@ -56,6 +59,7 @@ function renderTable({
     <PilotDataTable
       columns={countLineColumns({
         status,
+        newShopOnly,
         canManage,
         lineDrafts,
         savingLineId: null,
@@ -71,6 +75,42 @@ function renderTable({
 }
 
 describe("countLineColumns", () => {
+  it("names who counted the line and when, editable or not (review point 7)", () => {
+    const counted = line({
+      countedQty: "9",
+      differenceQty: "-1",
+      countedByName: "Kiss Anna",
+      countedAt: "2026-12-16T19:05:00.000Z",
+    });
+    expect(countedByLabel(counted)).toBe("12. 16. 20:05 · Kiss Anna");
+    const view = renderTable({ status: "UPLOADED", lines: [counted] });
+    const label = screen.getByText("12. 16. 20:05 · Kiss Anna");
+    // one line, cut with the full text in its title (seen wrapping to three lines on the test, 2026-12-17)
+    expect(label.className).toContain("whitespace-nowrap");
+    expect(label.className).toContain("truncate");
+    expect(label.getAttribute("title")).toBe("12. 16. 20:05 · Kiss Anna");
+    view.unmount();
+    renderTable({ status: "CORRECTED", lines: [counted] });
+    expect(screen.getByText("12. 16. 20:05 · Kiss Anna")).toBeTruthy();
+    // no name, no label (not counted yet, or an older API)
+    expect(countedByLabel(line({ countedQty: "9" }))).toBeNull();
+  });
+
+  it("shows the primary barcode, marks a missing one, and offers no field to a viewer or a closed count", () => {
+    renderTable({
+      lines: [
+        line({ id: "line-1", sku: "SKU-1", barcodes: ["5998200310010", "B2"] }),
+        line({ id: "line-2", sku: "SKU-2", barcodes: [] }),
+        // an older API's line: no list, so no claim that it is missing
+        line({ id: "line-3", sku: "SKU-3" }),
+      ],
+    });
+    expect(screen.getByText("5998200310010 +1")).toBeInTheDocument();
+    expect(screen.getAllByText("Vonalkód hiányzik")).toHaveLength(1);
+    // no actions handed in: no field
+    expect(screen.queryByLabelText("Vonalkód – SKU-2")).toBeNull();
+  });
+
   it("labels every cell with its column for the phone card view", () => {
     renderTable();
     const row = screen.getAllByTestId("count-line-row")[0]!;
@@ -80,6 +120,7 @@ describe("countLineColumns", () => {
     expect(labels).toEqual([
       "Cikkszám",
       "Termék",
+      "Vonalkód",
       "Jelenlegi",
       "Leltározott",
       "Eltérés",
@@ -97,7 +138,11 @@ describe("countLineColumns", () => {
     expect(screen.getByText("Hiba")).toBeTruthy();
     expect(screen.getByText("hiba")).toBeTruthy();
     corrected.unmount();
-    renderTable({ status: "UPLOADED" });
+    const open = renderTable({ status: "UPLOADED" });
+    expect(screen.queryByText("UNAS szinkron")).toBeNull();
+    open.unmount();
+    // a count kept out of the old shop has no sync to show
+    renderTable({ status: "CORRECTED", newShopOnly: true });
     expect(screen.queryByText("UNAS szinkron")).toBeNull();
   });
 
@@ -148,6 +193,34 @@ describe("countLineColumns", () => {
       // The product name is the one flexible column: at the minimum it still needs room.
       expect(sum + 200).toBeLessThanOrEqual(COUNT_LINE_TABLE_MIN_WIDTH);
     }
+  });
+
+  /*
+    A SZÁMOLT TÉTEL IS JAVÍTHATÓ, FELTÖLTÉS NÉLKÜL IS (os-leltar-s1). MI PIROSÍT: a már számolt sor nem szerkeszthető; a piszkozatban
+    nem lehet beírni; a mező nem a tárolt számot mutatja; a lezárt leltárban szerkeszthető marad.
+  */
+  it("lets a manager correct a counted line and count in a draft, until the count is closed", () => {
+    const counted = renderTable({
+      status: "UPLOADED",
+      lines: [line({ countedQty: "9", differenceQty: "-1" })],
+    });
+    expect(
+      (
+        screen.getByLabelText(
+          "Leltározott mennyiség – SKU-1",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("9");
+    counted.unmount();
+    const draft = renderTable({ status: "DRAFT" });
+    expect(screen.getByLabelText("Leltározott mennyiség – SKU-1")).toBeTruthy();
+    draft.unmount();
+    renderTable({
+      status: "CORRECTED",
+      lines: [line({ countedQty: "9", differenceQty: "-1" })],
+    });
+    expect(screen.queryByLabelText("Leltározott mennyiség – SKU-1")).toBeNull();
+    expect(screen.getByText("9")).toBeTruthy();
   });
 });
 

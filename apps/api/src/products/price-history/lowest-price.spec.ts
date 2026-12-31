@@ -335,6 +335,30 @@ describe("lowestPriceForVariant", () => {
 });
 
 describe("currentReductionStart", () => {
+  it("with the mirror's reductions switched off: no reduction from the mirror, the own sale still counts", () => {
+    const rows = [
+      row({ observedAt: day(0), grossPrice: D(1500) }),
+      row({
+        observedAt: day(38),
+        grossPrice: D(1500),
+        saleGrossPrice: D(1000),
+      }),
+    ];
+    assert.equal(currentReductionStart(rows, "v1", null, NOW, false), null);
+    // the same rows, default: the mirror reduction runs
+    assert.notEqual(currentReductionStart(rows, "v1", null, NOW), null);
+    // an own sale that runs now is the reduction whatever the switch says
+    const own = {
+      sellingSaleGrossPrice: D(900),
+      sellingSaleStartsAt: day(30),
+      sellingSaleEndsAt: day(60),
+    };
+    assert.equal(
+      currentReductionStart(rows, "v1", own as never, NOW, false)?.getTime(),
+      day(30).getTime(),
+    );
+  });
+
   const sale = (n: number, price: string | null) =>
     row({
       observedAt: day(n),
@@ -453,5 +477,44 @@ describe("the own sale of a taken-over variant", () => {
     const lowest = await lowestPriceBeforeCurrentReduction(database, "v1", NOW);
     assert.equal(lowest?.amount.toString(), "900");
     assert.equal(lowest?.reductionStart.getTime(), day(38).getTime());
+    // the own sale's end goes with it (barracuda 77278, 3.): the Omnibus key can say when the reduction stops
+    assert.equal(lowest?.reductionEnd?.getTime(), day(45).getTime());
+  });
+
+  it("a mirror reduction carries no end", async () => {
+    const database: LowestPriceDatabase = {
+      productVariant: {
+        findUnique: async () => ({
+          productId: "p1",
+          unasVariantExtraGrossPrice: null,
+          sellingSaleGrossPrice: null,
+          sellingSaleStartsAt: null,
+          sellingSaleEndsAt: null,
+        }),
+      },
+      productPriceHistory: {
+        findMany: async () => [
+          row({
+            observedAt: day(0),
+            variantId: null,
+            grossPrice: D("1000"),
+            saleGrossPrice: null,
+          }),
+          row({
+            observedAt: day(38),
+            variantId: null,
+            grossPrice: D("1000"),
+            saleGrossPrice: D("850"),
+          }),
+        ],
+      },
+    };
+    const lowest = await lowestPriceBeforeCurrentReduction(database, "v1", NOW);
+    assert.equal(
+      lowest?.reductionStart.getTime(),
+      day(38).getTime(),
+      "control: a mirror reduction runs",
+    );
+    assert.equal(lowest?.reductionEnd, null);
   });
 });

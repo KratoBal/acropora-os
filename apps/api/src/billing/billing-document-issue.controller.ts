@@ -45,6 +45,7 @@ export class BillingDocumentIssueController {
       fulfillmentDate: input.fulfillmentDate,
       dueDate: input.dueDate ?? null,
       fingerprint: input.fingerprint,
+      otherWorkConfirmed: input.otherWorkConfirmed === true,
     });
   }
 

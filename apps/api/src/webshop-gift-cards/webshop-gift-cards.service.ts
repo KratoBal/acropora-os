@@ -7,8 +7,10 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import {
+  parseWebshopGiftCardDesignsInput,
   parseWebshopGiftCardIssueInput,
   type WebshopGiftCard,
+  type WebshopGiftCardDesign,
   type WebshopGiftCardDetail,
   type WebshopGiftCardIssued,
 } from "@acropora/types";
@@ -20,6 +22,7 @@ import { medusaMessage } from "../webshop-coupons/webshop-coupons.service.js";
 import type { MedusaGiftCardClient } from "./webshop-gift-cards.client.js";
 import {
   toWebshopGiftCard,
+  toWebshopGiftCardDesign,
   toWebshopGiftCardTransaction,
 } from "./webshop-gift-cards.rules.js";
 
@@ -189,6 +192,63 @@ export class WebshopGiftCardsService {
       );
     }
     return issued;
+  }
+
+  /** A dizájnok (fc2b3d19, S3): az inaktívak is, hogy a szerkesztő lássa, mire hivatkozhat még egy megvett kártya. */
+  async designs(): Promise<{ designs: WebshopGiftCardDesign[] }> {
+    this.requireAllowed();
+    return this.call(async (client) => ({
+      designs: (await client.designs()).map(toWebshopGiftCardDesign),
+    }));
+  }
+
+  /**
+   * A DIZÁJNOK MENTÉSE (S3): a teljes lista megy a webshopba, a kimaradt dizájn ott inaktív lesz. Ugyanaz a szabály, mint a
+   * webshopé, hogy a hiba a mezőnél álljon. A napló a felhasználó nevén, a slugokkal, a webshop-hívás UTÁN íródik: ez nem pénz,
+   * a kiadással ellentétben egy elveszett naplósor nem ad névtelen értéket; a hibája csak naplózódik.
+   */
+  async saveDesigns(
+    raw: unknown,
+    userId: string,
+  ): Promise<{ designs: WebshopGiftCardDesign[] }> {
+    this.requireAllowed();
+    const parsed = parseWebshopGiftCardDesignsInput(raw);
+    if (!parsed.ok)
+      throw new BadRequestException({
+        message: "A dizájnok adatai hibásak.",
+        errors: parsed.errors,
+      });
+    const designs = await this.call(async (client) =>
+      (
+        await client.putDesigns(
+          parsed.value.map((d) => ({
+            slug: d.slug,
+            name_hu: d.nameHu,
+            name_en: d.nameEn,
+            image_url: d.imageUrl,
+          })),
+        )
+      ).map(toWebshopGiftCardDesign),
+    );
+    try {
+      await this.audit.auditLog.create({
+        data: {
+          userId,
+          action: "webshop_gift_card.designs",
+          entityType: GIFT_CARD_AUDIT_ENTITY,
+          entityId: null,
+          metadata: {
+            count: parsed.value.length,
+            slugs: parsed.value.map((d) => d.slug).join(","),
+          },
+        },
+      });
+    } catch (error) {
+      this.logger.error(
+        `Gift card designs saved by user ${userId}, but the audit row was not written: ${errorText(error)}`,
+      );
+    }
+    return { designs };
   }
 
   /** A kikapcsolás is a felhasználó nevén áll a naplóban; a kártya ekkor már ki van kapcsolva, tehát a napló-hiba csak naplózódik. */

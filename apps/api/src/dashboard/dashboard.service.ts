@@ -59,6 +59,15 @@ export class DashboardService {
           this.repository.deadlines(new Date()),
           this.repository.teamLoad(),
         ]);
+      // the right that opens a sheet (the order's button), not the service right of the tiles
+      if (hasPermission(user, PERMISSIONS.PARTNERS_MANAGE)) {
+        const waiting = await this.repository.signedOrdersWithoutSheet();
+        if (waiting)
+          result.managerTiles = {
+            ...result.managerTiles,
+            signedOrdersWithoutSheet: waiting,
+          };
+      }
       if (await this.repository.hasMaterialRequestCapability(user.id))
         result.materialRequests = await this.repository.materialRequests();
       result.activity = await this.repository.activity();

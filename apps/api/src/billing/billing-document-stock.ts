@@ -1,7 +1,10 @@
 import { Prisma } from "@acropora/database";
 import type { BillingLineStockOutcome } from "@acropora/types";
 
-import { parseUnasPackageComponents } from "../common/unas-package-product.util.js";
+import {
+  resolvePackageStock,
+  type PackageComponentFacts,
+} from "../common/package-stock.js";
 import { isUnasMasteredVariant } from "../products/catalog-authority.js";
 
 /**
@@ -42,15 +45,17 @@ export interface StockVariant {
 export interface StockProduct {
   id: string;
   type: string;
+  /** `Product.stockTracked`: a hamis (vízmérés, ozmózisvíz) terméken az eladás nem mozgat készletet; hiányzó = készletkezelt */
+  stockTracked?: boolean;
   catalogAuthority: "UNAS" | "ACROPORA" | null;
   variants: StockVariant[];
   isPackageProduct: boolean;
   packageComponents: Prisma.JsonValue | null;
 }
 
-export interface StockComponentVariant extends StockVariant {
+export interface StockComponentVariant
+  extends StockVariant, PackageComponentFacts {
   catalogAuthority: "UNAS" | "ACROPORA" | null;
-  isPackageProduct: boolean;
 }
 
 export interface StockPlanLine {
@@ -75,6 +80,12 @@ export interface StockPlan {
   outcomes: Map<string, BillingLineStockOutcome>;
   /** Változatonként összevonva, negatív előjellel. */
   movement: PlannedMovementLine[];
+  /**
+   * The lines of a package whose parts are all without stock (their outcome is `NOT_STOCKED`): the package resolved, there is
+   * simply nothing to move. Not the same as a line that could not be booked, so the webshop side says nothing about it and
+   * releases its reservation like a moved one.
+   */
+  nothingToMove: Set<string>;
 }
 
 export function planInvoiceStock(input: {
@@ -86,6 +97,7 @@ export function planInvoiceStock(input: {
 }): StockPlan {
   const outcomes = new Map<string, BillingLineStockOutcome>();
   const byVariant = new Map<string, PlannedMovementLine>();
+  const nothingToMove = new Set<string>();
   const add = (variant: StockVariant, delta: Prisma.Decimal, sync: boolean) => {
     const existing = byVariant.get(variant.id);
     if (existing) existing.quantityDelta = existing.quantityDelta.plus(delta);
@@ -113,7 +125,11 @@ export function planInvoiceStock(input: {
       continue;
     }
     const product = input.products.get(line.productId);
-    if (!product || product.type === "SERVICE") {
+    if (
+      !product ||
+      product.type === "SERVICE" ||
+      product.stockTracked === false
+    ) {
       outcomes.set(line.id, "NOT_STOCKED");
       continue;
     }
@@ -137,27 +153,20 @@ export function planInvoiceStock(input: {
     const sold = line.quantity.negated();
 
     if (product.isPackageProduct) {
-      // A POS-szal azonosan: a csomag az összetevőit mozgatja, és ha
+      // A POS-szal azonosan (`package-stock.ts`): a csomag az összetevőit mozgatja, és ha
       // bármelyik nem oldható fel biztonságosan, egyiket sem.
-      const components = parseUnasPackageComponents(product.packageComponents);
-      const resolved = components.flatMap((component) => {
-        const found = input.componentsBySku.get(component.sku);
-        if (
-          !found ||
-          found.isPackageProduct ||
-          !isUnasMasteredVariant({
-            product: { catalogAuthority: found.catalogAuthority },
-          })
-        )
-          return [];
-        return [{ found, qty: component.qty }];
-      });
-      if (resolved.length === 0 || resolved.length !== components.length) {
+      const stock = resolvePackageStock(
+        product.packageComponents,
+        input.componentsBySku,
+      );
+      if (stock.kind === "unresolved") {
         outcomes.set(line.id, "PACKAGE_UNRESOLVED");
         continue;
       }
-      for (const { found, qty } of resolved) add(found, sold.times(qty), true);
-      outcomes.set(line.id, "MOVED");
+      for (const part of stock.parts)
+        add(part.variant, sold.times(part.quantityPerSale), part.syncToUnas);
+      outcomes.set(line.id, stock.parts.length ? "MOVED" : "NOT_STOCKED");
+      if (!stock.parts.length) nothingToMove.add(line.id);
       continue;
     }
 
@@ -173,6 +182,7 @@ export function planInvoiceStock(input: {
 
   return {
     outcomes,
+    nothingToMove,
     movement: [...byVariant.values()].filter(
       (line) => !line.quantityDelta.isZero(),
     ),

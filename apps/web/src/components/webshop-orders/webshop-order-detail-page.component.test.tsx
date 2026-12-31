@@ -13,8 +13,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   WebshopOrderDetailPage,
+  mailStateOf,
   methodChangeText,
+  statusMailText,
 } from "./webshop-order-detail-page";
+import { ApiError } from "@/lib/api/client";
 
 /*
   A WEBSHOP RENDELÉS ADATLAPJA, OLVASVA. MI PIROSÍT: a csomag lépés nem mondja,
@@ -56,11 +59,13 @@ const api = vi.hoisted(() => ({
   sendProforma: vi.fn(),
   proformaSummary: vi.fn(),
   recordTransferReceived: vi.fn(),
+  recordTransferRefund: vi.fn(),
   recordBalanceReceived: vi.fn(),
   syncTransferToShop: vi.fn(),
   createParcel: vi.fn(),
   parcelLabel: vi.fn(),
   releaseParcel: vi.fn(),
+  cancelParcel: vi.fn(),
   parcelTracking: vi.fn(),
   loyalty: vi.fn(),
   adjustLoyalty: vi.fn(),
@@ -359,10 +364,153 @@ beforeEach(() => {
   api.createParcel.mockReset();
   api.parcelLabel.mockReset();
   api.releaseParcel.mockReset();
+  api.cancelParcel.mockReset();
   billing.pdf.mockReset();
 });
 
 describe("WebshopOrderDetailPage", () => {
+  // card c550937d: what the close would end with the shipped order, said before it is confirmed
+  it.each([
+    [
+      "the hold released",
+      { cardHeld: true, closeCancels: true },
+      /zárolás is feloldódik/,
+    ],
+    [
+      "the hold staying",
+      { cardHeld: true, closeCancels: false },
+      /zárolás viszont megmarad/,
+    ],
+    [
+      "no card",
+      { cardHeld: false, closeCancels: true },
+      /bolti rendelés nem lesz\.$/,
+    ],
+  ])(
+    "warns before the unsuccessful close while the pickup order is missing: %s",
+    async (_name, pickupMissing, words) => {
+      api.detail.mockResolvedValue({
+        ...detail,
+        pickupMissing,
+        nextStatuses: [
+          { status: "stocking", label: "Készletezés alatt" },
+          {
+            status: "closed_unsuccessfully",
+            label: "Sikertelenül lezárt rendelés",
+          },
+        ],
+      });
+      render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Státusz módosítása" }),
+      );
+      const dialog = screen.getByRole("dialog", { name: "Státusz módosítása" });
+      expect(within(dialog).queryByTestId("lezaras-bolti-hianyzik")).toBeNull();
+      fireEvent.change(within(dialog).getByLabelText("Következő státusz"), {
+        target: { value: "closed_unsuccessfully" },
+      });
+      expect(
+        within(dialog).getByTestId("lezaras-bolti-hianyzik").textContent,
+      ).toMatch(words);
+    },
+  );
+
+  it("says nothing before the close when the webshop names no missing pickup order", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      nextStatuses: [
+        {
+          status: "closed_unsuccessfully",
+          label: "Sikertelenül lezárt rendelés",
+        },
+      ],
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Státusz módosítása" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Státusz módosítása" });
+    expect(within(dialog).queryByTestId("lezaras-bolti-hianyzik")).toBeNull();
+  });
+
+  // card 24a40d20: what the invoice does not take from stock is said on the invoice card
+  it("lists the stock warnings on the invoice card, and none without them", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      stockWarnings: ["„A”: ezt a tételt az OS készletéből nem vonjuk le."],
+    });
+    const view = render(
+      createElement(WebshopOrderDetailPage, { id: "order_38" }),
+    );
+    const card = await screen.findByRole("region", { name: "Számla" });
+    expect(
+      within(card).getByTestId("webshop-stock-warnings").textContent,
+    ).toContain("„A”: ezt a tételt");
+    view.unmount();
+    api.detail.mockResolvedValue(detail);
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    await screen.findByRole("region", { name: "Számla" });
+    expect(screen.queryByTestId("webshop-stock-warnings")).toBeNull();
+  });
+
+  // card 24a40d20: a storno'd invoice does not count and is named, and the card offers the button again
+  it("names the storno'd invoice and offers a new one", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      cancelledInvoice: { id: "webshop-order_38", number: "E-2027-1" },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Számla" });
+    const note = within(card).getByTestId("webshop-cancelled-invoice");
+    expect(note.textContent).toContain("E-2027-1 számlát sztornózták");
+    expect(
+      within(note).getByRole("link", { name: "E-2027-1" }).getAttribute("href"),
+    ).toBe("/penzugy/szamlazas/webshop-order_38");
+    expect(
+      within(card).getByRole("button", { name: "Számla kiállítása" }),
+    ).toBeTruthy();
+  });
+
+  // card d305e78a: more gift card than the order costs (the test shop's #333)
+  it("says why there is no invoice button on a total below zero", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      totals: { ...detail.totals, total: -500 },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Számla" });
+    expect(
+      within(card).getByTestId("webshop-negative-total").textContent,
+    ).toContain("A rendelés végösszege negatív (-500 Ft)");
+    expect(
+      within(card).queryByRole("button", { name: "Számla kiállítása" }),
+    ).toBeNull();
+  });
+
+  // card d305e78a: the surplus of a gift card went back to the card
+  it("says on the credit's row how much went back to the card", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      totals: {
+        ...detail.totals,
+        credits: [
+          {
+            id: "cl_1",
+            kind: "gift_card",
+            label: "Ajándékkártya",
+            amount: 11500,
+            points: null,
+            returned: 500,
+          },
+        ],
+      },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    expect(
+      (await screen.findByTestId("order-credit-label")).textContent,
+    ).toMatch(/^Ajándékkártya \(500\sFt visszaírva a kártyára\)$/);
+  });
+
   it("shows the order the way the design does", async () => {
     api.detail.mockResolvedValue(detail);
     render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
@@ -449,6 +597,34 @@ describe("WebshopOrderDetailPage", () => {
     expect(amounts).toHaveLength(2);
     expect(amounts[0]).toMatch(/^−.*400/);
     expect(amounts[1]).toMatch(/^−.*5\s?000/);
+  });
+
+  it("marks the line whose ordered quantity exceeds the stock, and only that line (task os-webshop-rendeles-keszlet-jelzo)", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      lines: [
+        {
+          ...detail.lines[0]!,
+          quantity: 2,
+          stockOnHand: 1,
+          exceedsStock: true,
+        },
+        {
+          ...detail.lines[0]!,
+          id: "i9",
+          sku: "OK-1",
+          quantity: 1,
+          stockOnHand: 5,
+          exceedsStock: false,
+        },
+      ],
+    });
+    api.shortages.mockResolvedValue([]);
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    await screen.findByRole("heading", { name: "#38" });
+    const marks = await screen.findAllByTestId("line-exceeds-stock");
+    expect(marks).toHaveLength(1);
+    expect(marks[0]!.textContent).toContain("1 db");
   });
 
   it("an order without a credit shows no credit row", async () => {
@@ -575,6 +751,251 @@ describe("WebshopOrderDetailPage", () => {
     expect(
       screen.getByText("Ehhez az állapothoz nem tartozik levél."),
     ).toBeTruthy();
+  });
+
+  /*
+    A BOLTI ÁTVÉTEL LEZÁRÁSA SZÁMLA VAGY PÉNZ NÉLKÜL (acrobot 85698, 85963; barracuda 85961). MI PIROSÍT: ha az elsődleges gomb nem a számlát
+    nyitja, vagy maga lezár; ha a nyugta ott is választható, ahol nem a boltban fizettek; ha a hiányzó pénz külön jelölése nélkül elküldhető;
+    ha a választás nem jut el a kérésig; ha két mondat ellentmond a készletről; ha a lezárt rendelésen nem látszik, ki és hogyan zárta.
+  */
+  describe("closing a store pickup without its invoice or its money", () => {
+    const pickup = {
+      ...detail,
+      invoice: null,
+      shipping: { ...detail.shipping, storePickup: true, pickupPoint: null },
+      status: { ...detail.status, code: "ready_for_pickup", label: "Átvehető" },
+      nextStatuses: [{ status: "closed", label: "Megrendelés lezárva" }],
+      pickupInvoiceMissing: { stockByInvoice: true, receipt: true },
+    } as WebshopOrderDetail;
+    const LATER = "Számla nélkül zárom, a számla később készül";
+    const RECEIPT = "A vevő nyugtát kapott a pénztárgépből";
+    const UNPAID = "Tudom, hogy a pénz nincs meg, így is lezárom";
+    const open = async (order: WebshopOrderDetail) => {
+      api.detail.mockResolvedValue(order);
+      render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Státusz módosítása" }),
+      );
+      return within(screen.getByRole("dialog", { name: "Státusz módosítása" }));
+    };
+    type Dialog = ReturnType<typeof within>;
+    const names = (dialog: Dialog) =>
+      dialog
+        .getAllByRole("button")
+        .map((button: HTMLElement) => button.textContent);
+    const choices = (dialog: Dialog) =>
+      dialog
+        .getAllByRole("radio")
+        .map((radio: HTMLElement) => radio.closest("label")!.textContent);
+    const closes = (order: object = {}) =>
+      api.changeStatus.mockResolvedValue({
+        order: {
+          ...pickup,
+          nextStatuses: [],
+          status: { ...pickup.status, code: "closed" },
+          ...order,
+        },
+        mail: { sent: false, reason: "no_mail_for_status" },
+      });
+    const sent = () => api.changeStatus.mock.calls[0]!.slice(2);
+
+    it("offers the invoice first: the button closes nothing, it opens the invoice's own window", async () => {
+      const dialog = await open(pickup);
+      expect(dialog.getByTestId("lezaras-szamla-nelkul").textContent).toContain(
+        "nincs kiállított számla",
+      );
+      expect(dialog.getByTestId("lezaras-keszlet").textContent).toContain(
+        "akkor a készlet kétszer csökken",
+      );
+      expect(choices(dialog)).toEqual([
+        "Most állítom ki a számlát",
+        RECEIPT,
+        LATER,
+      ]);
+      expect(names(dialog)).toEqual(["Mégse", "Számla kiállítása"]);
+      fireEvent.click(
+        dialog.getByRole("button", { name: "Számla kiállítása" }),
+      );
+      expect((await invoiceDialog()).textContent).toContain(
+        "valódi számla készül",
+      );
+      expect(
+        screen.queryByRole("dialog", { name: "Státusz módosítása" }),
+      ).toBeNull();
+      expect(api.changeStatus).not.toHaveBeenCalled();
+      expect(api.issueInvoice).not.toHaveBeenCalled();
+    });
+
+    it("with the receipt it closes, the number trimmed; the hand work with the stock replaces the other stock sentence", async () => {
+      closes({
+        pickupClosed: {
+          at: "2026-12-29T17:00:00.000Z",
+          by: "Minta Mária",
+          invoice: "receipt",
+          receiptNumber: "2876/00003",
+          unpaid: null,
+        },
+      });
+      const dialog = await open(pickup);
+      expect(dialog.queryByLabelText("Nyugta száma, ha tudod")).toBeNull();
+      fireEvent.click(dialog.getByRole("radio", { name: RECEIPT }));
+      const stock = dialog.getByTestId("lezaras-keszlet").textContent;
+      expect(stock).toContain("mindkettőt kézzel kell rendezni");
+      expect(stock).not.toContain("kétszer csökken");
+      fireEvent.change(dialog.getByLabelText("Nyugta száma, ha tudod"), {
+        target: { value: " 2876/00003 " },
+      });
+      expect(names(dialog)).toEqual(["Mégse", "Lezárás számla nélkül"]);
+      fireEvent.click(
+        dialog.getByRole("button", { name: "Lezárás számla nélkül" }),
+      );
+      const kept = await screen.findByTestId("szamla-nelkul-zarva");
+      expect(kept.textContent).toMatch(
+        /^Számla nélkül zárva: a vevő nyugtát kapott \(2876\/00003\)\. Minta Mária, /,
+      );
+      expect(sent()).toEqual([
+        "closed",
+        true,
+        undefined,
+        undefined,
+        { withoutInvoice: "receipt", receiptNumber: "2876/00003" },
+      ]);
+    });
+
+    it("a prepaid order gets no receipt; the invoice can come later, and a number typed before does not go with it", async () => {
+      closes({
+        pickupClosed: {
+          at: "2026-12-29T17:00:00.000Z",
+          by: null,
+          invoice: "later",
+          receiptNumber: null,
+          unpaid: null,
+        },
+      });
+      const prepaid = await open({
+        ...pickup,
+        pickupInvoiceMissing: { stockByInvoice: false, receipt: false },
+      });
+      expect(choices(prepaid)).toEqual(["Most állítom ki a számlát", LATER]);
+      expect(prepaid.queryByTestId("lezaras-keszlet")).toBeNull();
+      cleanup();
+      const dialog = await open(pickup);
+      fireEvent.click(dialog.getByRole("radio", { name: RECEIPT }));
+      fireEvent.change(dialog.getByLabelText("Nyugta száma, ha tudod"), {
+        target: { value: "1" },
+      });
+      fireEvent.click(dialog.getByRole("radio", { name: LATER }));
+      fireEvent.click(
+        dialog.getByRole("button", { name: "Lezárás számla nélkül" }),
+      );
+      expect(
+        (await screen.findByTestId("szamla-nelkul-zarva")).textContent,
+      ).toMatch(/a számla még hátravan\. Ismeretlen kezelő, /);
+      expect(sent()[4]).toEqual({ withoutInvoice: "later" });
+    });
+
+    it("an invoice on its way is looked at, not issued again, and no receipt goes beside it", async () => {
+      const dialog = await open({
+        ...pickup,
+        invoice: { id: "inv", status: "ISSUING", number: null },
+        pickupInvoiceMissing: {
+          stockByInvoice: true,
+          receipt: false,
+          issuing: true,
+        },
+      });
+      expect(dialog.getByTestId("lezaras-szamla-nelkul").textContent).toContain(
+        "nyugtát ne adj mellé",
+      );
+      expect(choices(dialog)).toEqual(["Megnézem a számlát", LATER]);
+      expect(names(dialog)).toEqual(["Mégse", "Számla megnézése"]);
+    });
+
+    it("the missing money is said by itself: no closing until it is, with an invoice or without one", async () => {
+      closes({ pickupUnpaid: "transfer" });
+      const dialog = await open({ ...pickup, pickupUnpaid: "transfer" });
+      expect(dialog.getByTestId("lezaras-penz-nelkul").textContent).toContain(
+        "Az átutalás nem érkezett meg.",
+      );
+      fireEvent.click(dialog.getByRole("radio", { name: LATER }));
+      const button = () =>
+        dialog.getByRole("button", { name: "Lezárás számla nélkül" });
+      expect(button()).toBeDisabled();
+      fireEvent.click(dialog.getByRole("checkbox", { name: UNPAID }));
+      fireEvent.click(button());
+      expect(
+        (await screen.findByTestId("szamla-nelkul-zarva")).textContent,
+      ).toBe(
+        "Lezárva. Ennek a rendelésnek a pénze még nincs nálunk. Az átutalás nem érkezett meg.",
+      );
+      expect(sent()[4]).toEqual({ withoutInvoice: "later", closeUnpaid: true });
+
+      cleanup();
+      api.changeStatus.mockClear();
+      const invoiced = await open({
+        ...pickup,
+        pickupInvoiceMissing: undefined,
+        pickupUnpaid: "shared_card",
+      });
+      expect(invoiced.queryByTestId("lezaras-szamla-nelkul")).toBeNull();
+      const plain = invoiced.getByRole("button", {
+        name: "Státusz módosítása",
+      });
+      expect(plain).toBeDisabled();
+      fireEvent.click(invoiced.getByRole("checkbox", { name: UNPAID }));
+      fireEvent.click(plain);
+      await waitFor(() => expect(api.changeStatus).toHaveBeenCalled());
+      expect(sent()[4]).toEqual({ closeUnpaid: true });
+    });
+
+    it("a choice the server refuses is not swallowed: somebody else began the invoice meanwhile", async () => {
+      const refusal =
+        "Ehhez a rendeléshez nincs kiállított számla. A kiállítása folyamatban van, vagy az eredménye bizonytalan.";
+      api.changeStatus.mockRejectedValue(new Error(refusal));
+      const dialog = await open(pickup);
+      fireEvent.click(dialog.getByRole("radio", { name: RECEIPT }));
+      fireEvent.click(
+        dialog.getByRole("button", { name: "Lezárás számla nélkül" }),
+      );
+      expect((await dialog.findByRole("alert")).textContent).toBe(refusal);
+    });
+
+    it("asks on a stale page too, when the server stopped at one of them, and only for the closing", async () => {
+      api.changeStatus.mockRejectedValue(
+        new Error(
+          "Ennek a rendelésnek a pénze még nincs nálunk. Az átutalás nem érkezett meg. Ehhez a rendeléshez nincs kiállított számla.",
+        ),
+      );
+      const stale = { ...pickup, pickupInvoiceMissing: undefined };
+      const dialog = await open({
+        ...stale,
+        nextStatuses: [
+          ...stale.nextStatuses,
+          { status: "closed_unsuccessfully", label: "Sikertelenül lezárt" },
+        ],
+      });
+      expect(dialog.queryByTestId("lezaras-szamla-nelkul")).toBeNull();
+      expect(dialog.queryByTestId("lezaras-penz-nelkul")).toBeNull();
+      fireEvent.click(
+        dialog.getByRole("button", { name: "Státusz módosítása" }),
+      );
+      expect(await dialog.findByTestId("lezaras-szamla-nelkul")).toBeTruthy();
+      // the page does not know why the money is missing: only the server's sentence says it, not a guess beside it
+      expect(dialog.getByTestId("lezaras-penz-nelkul").textContent).toBe(
+        UNPAID,
+      );
+      expect(dialog.getByRole("alert").textContent).toContain(
+        "Az átutalás nem érkezett meg.",
+      );
+      fireEvent.change(
+        dialog.getByRole("combobox", { name: "Következő státusz" }),
+        { target: { value: "closed_unsuccessfully" } },
+      );
+      expect(dialog.queryByTestId("lezaras-szamla-nelkul")).toBeNull();
+      expect(dialog.queryByTestId("lezaras-penz-nelkul")).toBeNull();
+      // nor does the refusal of the other step stay above this one
+      expect(dialog.queryByRole("alert")).toBeNull();
+    });
   });
 
   /*
@@ -822,6 +1243,208 @@ describe("WebshopOrderDetailPage", () => {
     );
   });
 
+  // kártya b0720d6d. MI PIROSÍT: a hiányzó visszaigazolás nem látszik, vagy olyan teendőt mond, ami abból az állapotból nem megy
+  it("says what to do about a missing confirmation, by the order's status", async () => {
+    const said = async (
+      code: WebshopOrderDetail["status"]["code"],
+      confirmationMissing?: WebshopOrderDetail["confirmationMissing"],
+    ) => {
+      api.detail.mockResolvedValue({
+        ...detail,
+        status: { ...detail.status, code },
+        confirmationMissing,
+      });
+      const { unmount } = render(
+        createElement(WebshopOrderDetailPage, { id: "order_38" }),
+      );
+      await screen.findByRole("button", { name: "Státusz módosítása" });
+      const text =
+        screen.queryByTestId("nincs-visszaigazolva")?.textContent ?? null;
+      unmount();
+      return text;
+    };
+    expect(await said("confirmed")).toBeNull();
+    expect(await said("pending_processing", "status")).toMatch(
+      /^Több mint 24 órája nincs visszaigazolva\. A szerződés a visszaigazoló levéllel jön létre/,
+    );
+    expect(await said("confirmed", "letter")).toMatch(
+      /Küldd újra az értesítőt/,
+    );
+    // a stuck letter is put back in the shop's queue: a resend would be a second one
+    const stuck = await said("confirmed", "queue");
+    expect(stuck).toMatch(/„Elakadt webshop levelek” között tedd újra sorba/);
+    expect(stuck).not.toMatch(/újra az értesítőt/);
+    expect(await said("stocking", "letter")).toMatch(
+      /már nem küldhető, írj neki külön/,
+    );
+  });
+
+  /*
+    ELŐBB A VISSZAIGAZOLÁS (kártya b0720d6d). MI PIROSÍT: a Visszaigazolva lépés értesítése kivehető; az ablak nem mondja meg, hogy a vevő
+    most a visszaigazolót is megkapja, vagy lezárásnál is mondja; az elmaradt lépés oka nem látszik.
+  */
+  const fresh: WebshopOrderDetail = {
+    ...detail,
+    status: {
+      ...detail.status,
+      code: "pending_processing",
+      label: "Feldolgozásra vár",
+    },
+    nextStatuses: [
+      { status: "confirmed", label: "Visszaigazolva" },
+      { status: "stocking", label: "Készletezés alatt" },
+      {
+        status: "closed_unsuccessfully",
+        label: "Sikertelenül lezárt rendelés",
+      },
+    ],
+  };
+  const openStatus = async (order: WebshopOrderDetail) => {
+    api.detail.mockResolvedValue(order);
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Státusz módosítása" }),
+    );
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Státusz módosítása" }),
+    );
+    return {
+      dialog,
+      box: dialog.getByRole("checkbox", {
+        name: "Vevő értesítése",
+      }) as HTMLInputElement,
+      choose: (value: string) =>
+        fireEvent.change(
+          dialog.getByRole("combobox", { name: "Következő státusz" }),
+          { target: { value } },
+        ),
+      send: () =>
+        fireEvent.click(
+          dialog.getByRole("button", { name: "Státusz módosítása" }),
+        ),
+    };
+  };
+  const NOTE = "A vevő most megkapja a visszaigazoló levelet is.";
+
+  it("the confirmation's letter cannot be unticked, not even by an earlier choice", async () => {
+    api.changeStatus.mockResolvedValue({ order: detail, mail: { sent: true } });
+    const { dialog, box, choose, send } = await openStatus(fresh);
+    expect([box.checked, box.disabled]).toEqual([true, true]);
+    expect(dialog.queryByText(NOTE)).toBeNull();
+    choose("stocking");
+    fireEvent.click(box);
+    expect([box.checked, box.disabled]).toEqual([false, false]);
+    choose("confirmed");
+    expect([box.checked, box.disabled]).toEqual([true, true]);
+    send();
+    await screen.findByText("A vevő megkapta a státuszlevelet.");
+    expect(api.changeStatus.mock.calls.at(-1)?.slice(2, 4)).toEqual([
+      "confirmed",
+      true,
+    ]);
+  });
+
+  it("a new order stepped on says the confirmation goes too, a close does not; then both letters are said", async () => {
+    api.changeStatus.mockResolvedValue({
+      order: detail,
+      mail: { sent: false, reason: "event_off" },
+      confirmation: { sent: true },
+    });
+    const { dialog, choose, send } = await openStatus(fresh);
+    choose("closed_unsuccessfully");
+    expect(dialog.queryByText(NOTE)).toBeNull();
+    choose("stocking");
+    expect(dialog.getByText(NOTE)).toBeTruthy();
+    send();
+    expect(
+      await screen.findByText(
+        /^Visszaigazoló levél: A vevő megkapta a státuszlevelet\. A mostani állapot levele: Ez a levél a beállításokban ki van kapcsolva/,
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("lepes-elmaradt")).toBeNull();
+  });
+
+  // RED when: a letter that may be stuck for good reads as one on its way, or the page asks for a resend, which would send a second one
+  it("a queued letter is not said to be on its way, and says where a stuck one is", () => {
+    const text = statusMailText({ sent: false, reason: "queued" });
+    expect(text).toContain("még nem ment ki");
+    expect(text).toContain("„Elakadt webshop levelek”");
+    expect(text).not.toContain("újraküldése");
+  });
+
+  it("a confirmed order's step does not promise the confirmation again", async () => {
+    const { dialog } = await openStatus(detail);
+    expect(dialog.queryByText(NOTE)).toBeNull();
+  });
+
+  it("a step left out after the confirmation is said at the top, until the next step", async () => {
+    const stopped =
+      "A rendelés visszaigazolva lett, de a „Készletezés alatt” lépés elmaradt. A webshop válasza: Nincs készlet";
+    api.changeStatus.mockResolvedValueOnce({
+      order: detail,
+      mail: { sent: true },
+      confirmation: { sent: true },
+      stopped,
+    });
+    const { choose, send } = await openStatus(fresh);
+    choose("stocking");
+    send();
+    expect((await screen.findByRole("alert")).textContent).toBe(stopped);
+    expect(
+      screen.getByText(
+        "Visszaigazoló levél: A vevő megkapta a státuszlevelet.",
+      ),
+    ).toBeTruthy();
+    api.changeStatus.mockResolvedValueOnce({
+      order: detail,
+      mail: { sent: true },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Státusz módosítása" }));
+    fireEvent.click(
+      within(
+        screen.getByRole("dialog", { name: "Státusz módosítása" }),
+      ).getByRole("button", { name: "Státusz módosítása" }),
+    );
+    await screen.findByText("A vevő megkapta a státuszlevelet.");
+    expect(screen.queryByTestId("lepes-elmaradt")).toBeNull();
+  });
+
+  it("a collected test mail says it reached nobody; a state the page does not know shows as pending, the page does not break", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      history: [
+        {
+          at: "2026-12-18T12:05:00.000Z",
+          text: "Rendelés létrejött · Feldolgozásra vár",
+          mail: {
+            status: "collected" as const,
+            at: "2026-12-18T12:05:42.000Z",
+            resent: 0,
+          },
+        },
+        {
+          at: "2026-12-18T12:06:00.000Z",
+          text: "Feldolgozásra vár → Visszaigazolva",
+          // a newer commerce than this page
+          mail: {
+            status: "valami-uj" as never,
+            at: "2026-12-18T12:06:02.000Z",
+            resent: 0,
+          },
+        },
+      ],
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Előzmények" });
+    expect(
+      within(card).getByText(
+        /^Értesítő a teszt-gyűjtőbe került, senkinek nem ment ki · /,
+      ),
+    ).toBeTruthy();
+    expect(within(card).getByText(/^Értesítő küldés alatt · /)).toBeTruthy();
+    expect(mailStateOf("collected").label).toContain("teszt-gyűjtőbe");
+  });
+
   it("the history shows each row's mail, and the latest one can be resent", async () => {
     const withMail = {
       ...detail,
@@ -1003,6 +1626,60 @@ describe("WebshopOrderDetailPage", () => {
     open.mockRestore();
   });
 
+  /*
+    A PAY-AT-STORE ORDER (Balázs, 2026-12-17 08:12:52 UTC): the window offers Készpénz and Bankkártya; a pick asks the server for the
+    summary with it, and the issue carries the pick with the new summary's values. WHAT TURNS RED: the pick not asked of the server,
+    the issue without the pick, or with the old summary's digest.
+  */
+  it("a pay-at-store order: the pick asks for a new summary, and the issue carries it", async () => {
+    api.detail.mockResolvedValue(detail);
+    api.invoiceSummary.mockImplementation(
+      async (_token: string, _id: string, method?: string) => ({
+        ...INVOICE_SUMMARY,
+        paymentMethod: method ?? "Készpénz",
+        paymentMethodChoices: ["Készpénz", "Bankkártya"],
+        fingerprint: method ? "b".repeat(64) : INVOICE_SUMMARY.fingerprint,
+      }),
+    );
+    api.issueInvoice.mockResolvedValue({ order: detail, mail: null });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Számla" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Számla kiállítása" }),
+    );
+    const confirm = await invoiceDialog();
+    const select = await within(confirm).findByRole("combobox", {
+      name: "Fizetési mód",
+    });
+    expect((select as HTMLSelectElement).value).toBe("Készpénz");
+    fireEvent.change(select, { target: { value: "Bankkártya" } });
+    await vi.waitFor(() =>
+      expect(api.invoiceSummary).toHaveBeenCalledWith(
+        "token",
+        "order_38",
+        "Bankkártya",
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(
+        (
+          within(confirm).getByRole("combobox", {
+            name: "Fizetési mód",
+          }) as HTMLSelectElement
+        ).value,
+      ).toBe("Bankkártya"),
+    );
+    fireEvent.click(within(confirm).getByRole("button", { name: "Kiállítom" }));
+    await vi.waitFor(() =>
+      expect(api.issueInvoice).toHaveBeenCalledWith("token", "order_38", {
+        ...CONFIRMED,
+        fingerprint: "b".repeat(64),
+        send: false,
+        paymentMethod: "Bankkártya",
+      }),
+    );
+  });
+
   it("a refused issue keeps the reason in the card", async () => {
     api.detail.mockResolvedValue(detail);
     api.issueInvoice.mockRejectedValue(
@@ -1089,6 +1766,42 @@ describe("WebshopOrderDetailPage", () => {
     expect(await within(card).findByText("TESZT-2026-1A2B3C4D")).toBeTruthy();
     expect(within(card).getByTestId("invoice-mail").textContent).toMatch(
       /elkészült, de a levél nem ment ki.*ki van kapcsolva/,
+    );
+    expect(
+      within(card).queryByRole("button", { name: "Számla kiállítása" }),
+    ).toBeNull();
+  });
+
+  it("unanswered: issued, but the letter failed: the number shows, and the send's failure beside it", async () => {
+    api.detail.mockResolvedValue(detail);
+    api.issueInvoice.mockResolvedValue({
+      order: {
+        ...detail,
+        invoiceNumber: "TESZT-2026-1A2B3C4D",
+        invoice: {
+          id: "webshop-order_38",
+          status: "ISSUED",
+          number: "TESZT-2026-1A2B3C4D",
+        },
+      },
+      mail: {
+        to: "emese@example.hu",
+        sent: false,
+        error: "Előbb nézd meg a címzettnél.",
+        unanswered: true,
+      },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Számla" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Számla kiállítása" }),
+    );
+    const dialog = await invoiceDialog();
+    fireEvent.click(within(dialog).getByLabelText("Elküldöm e-mailben"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Kiállítom" }));
+    expect(await within(card).findByText("TESZT-2026-1A2B3C4D")).toBeTruthy();
+    expect(within(card).getByTestId("invoice-mail").textContent).toMatch(
+      /elkészült, de nem tudni, kiment-e a levél.*címzettnél/,
     );
     expect(
       within(card).queryByRole("button", { name: "Számla kiállítása" }),
@@ -1381,6 +2094,68 @@ describe("WebshopOrderDetailPage", () => {
     open.mockRestore();
   });
 
+  // card 0588e52b: an MPL parcel needs the weight and an MPL size before it goes, and the order shows MPL with its point's kind
+  it("an MPL order: named MPL with its point's kind; the parcel needs an MPL size and the weight, and both go", async () => {
+    const mplOrder = {
+      ...invoiced,
+      shipping: {
+        ...invoiced.shipping,
+        carrier: "MPL" as const,
+        pickupPoint: {
+          id: "PP-77",
+          name: "MOL Teréz krt.",
+          address: "1062 Budapest, Teréz krt. 51.",
+          kind: null,
+          type: "MPL Postapont",
+        },
+      },
+    };
+    api.detail.mockResolvedValue(mplOrder);
+    api.createParcel.mockResolvedValue({
+      order: withParcel({}),
+      notice: { sent: false, reason: "carrier_not_supported" },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Szállítás" });
+    expect(within(card).getByText("MPL · MPL Postapont")).toBeTruthy();
+    const button = within(card).getByRole("button", {
+      name: "Csomag feladása",
+    }) as HTMLButtonElement;
+    const sizes = within(card).getByRole("combobox", {
+      name: "Csomagméret",
+    }) as HTMLSelectElement;
+    // MPL has no XL
+    expect(Array.from(sizes.options).map((o) => o.value)).toEqual([
+      "",
+      "xs",
+      "s",
+      "m",
+      "l",
+    ]);
+    expect(button.disabled).toBe(true);
+    fireEvent.change(sizes, { target: { value: "m" } });
+    expect(button.disabled).toBe(true);
+    const weight = within(card).getByRole("textbox", {
+      name: "Csomag súlya kilogrammban",
+    });
+    fireEvent.change(weight, { target: { value: "45" } });
+    expect(button.disabled).toBe(true);
+    fireEvent.change(weight, { target: { value: "2,5" } });
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    await vi.waitFor(() =>
+      expect(api.createParcel).toHaveBeenCalledWith(
+        "token",
+        "order_38",
+        "m",
+        2.5,
+      ),
+    );
+    expect((await within(card).findByRole("status")).textContent).toMatch(
+      /ezt a szállítót még nem ismeri/,
+    );
+  });
+
   it("a carrier refusal stays in the card", async () => {
     api.detail.mockResolvedValue(invoiced);
     api.createParcel.mockRejectedValue(
@@ -1396,6 +2171,158 @@ describe("WebshopOrderDetailPage", () => {
     expect((await within(card).findByRole("alert")).textContent).toMatch(
       /Érvénytelen átvételi pont/,
     );
+  });
+
+  it("an MPL parcel is cancelled only after the question, and then a new one can be made", async () => {
+    api.detail.mockResolvedValue(
+      withParcel({ carrier: "MPL", parcelNumber: "PNRB250000092" }),
+    );
+    api.cancelParcel.mockResolvedValue({ order: invoiced });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Szállítás" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Csomag törlése" }),
+    );
+    expect(api.cancelParcel).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toMatch(/PNRB250000092/);
+    expect(dialog.textContent).toMatch(/új levelet kap/);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Csomag törlése" }),
+    );
+    expect(
+      await within(card).findByRole("button", { name: "Csomag feladása" }),
+    ).toBeTruthy();
+    expect(within(card).getByRole("status").textContent).toMatch(
+      /^A csomagot töröltük\. Új csomag adható fel\.$/,
+    );
+    expect(api.cancelParcel).toHaveBeenCalledWith("token", "order_38");
+  });
+
+  // card 16852913, acrobot 85179: RED WHEN closing the order as unsuccessful does not say that the MPL parcel is cancelled first, or
+  // says it where there is nothing to cancel: a parcel the day's close took, another carrier's, another step
+  it.each([
+    ["an MPL parcel still open", {}, "closed_unsuccessfully", true],
+    ["another step", {}, "stocking", false],
+    [
+      "after the day's close",
+      { dayClosedAt: "2026-12-28T18:58:00.000Z" },
+      "closed_unsuccessfully",
+      false,
+    ],
+    ["a GLS parcel", { carrier: "GLS" }, "closed_unsuccessfully", false],
+  ] as const)(
+    "the unsuccessful close asks for the parcel's cancel first: %s",
+    async (_name, parcel, to, said) => {
+      api.detail.mockResolvedValue({
+        ...withParcel({
+          carrier: "MPL",
+          parcelNumber: "PNRB250000092",
+          ...parcel,
+        }),
+        nextStatuses: [
+          { status: "stocking", label: "Készletezés alatt" },
+          {
+            status: "closed_unsuccessfully",
+            label: "Sikertelenül lezárt rendelés",
+          },
+        ],
+      });
+      render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Státusz módosítása" }),
+      );
+      const dialog = screen.getByRole("dialog", { name: "Státusz módosítása" });
+      fireEvent.change(within(dialog).getByLabelText("Következő státusz"), {
+        target: { value: to },
+      });
+      const words = within(dialog).queryByTestId("lezaras-elobb-a-csomag");
+      if (said)
+        expect(words?.textContent).toMatch(
+          /\(PNRB250000092\).*előbb a csomagot töröld, és csak utána zárd le/,
+        );
+      else expect(words).toBeNull();
+    },
+  );
+
+  it("a cancelled order's parcel can be cancelled, and no new one is promised", async () => {
+    const over = { cancelled: true as const };
+    api.detail.mockResolvedValue({
+      ...withParcel({ carrier: "MPL", parcelNumber: "PNRB250000092" }),
+      ...over,
+    });
+    api.cancelParcel.mockResolvedValue({
+      order: { ...invoiced, ...over },
+      trackingLeft: true,
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Szállítás" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Csomag törlése" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toMatch(/új csomag nem adható fel/);
+    expect(dialog.textContent).not.toMatch(/új levelet kap/);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Csomag törlése" }),
+    );
+    // the shop could not be told either: the customer's page still has the number
+    expect((await within(card).findByRole("status")).textContent).toMatch(
+      /^A csomagot töröltük\. A webshop ezt nem vette át, .*még a törölt csomagszámot látja\.$/,
+    );
+    expect(card.textContent).toMatch(/csomag nem adható fel/);
+  });
+
+  it("a refused cancel says why, and the parcel stays", async () => {
+    api.detail.mockResolvedValue(
+      withParcel({ carrier: "MPL", parcelNumber: "PNRB250000092" }),
+    );
+    api.cancelParcel.mockRejectedValue(
+      new Error("A Posta nem törölte a csomagot."),
+    );
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Szállítás" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Csomag törlése" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Csomag törlése",
+      }),
+    );
+    expect((await within(card).findByRole("alert")).textContent).toMatch(
+      /nem törölte/,
+    );
+    expect(within(card).queryByText(/töröltük/)).toBeNull();
+    expect(within(card).getByText("PNRB250000092")).toBeTruthy();
+  });
+
+  it("no cancelling after the day's close, and none for GLS", async () => {
+    api.detail.mockResolvedValue(
+      withParcel({
+        carrier: "MPL",
+        parcelNumber: "PNRB250000092",
+        dayClosedAt: "2026-12-28T15:00:00.000Z",
+      }),
+    );
+    const { unmount } = render(
+      createElement(WebshopOrderDetailPage, { id: "order_38" }),
+    );
+    const card = await screen.findByRole("region", { name: "Szállítás" });
+    expect(card.textContent).toMatch(/zárása lezárta.*már nem törölhető/);
+    expect(
+      within(card).queryByRole("button", { name: "Csomag törlése" }),
+    ).toBeNull();
+    unmount();
+    api.detail.mockResolvedValue(withParcel({ carrier: "GLS" }));
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const gls = await screen.findByRole("region", { name: "Szállítás" });
+    expect(
+      within(gls).getByRole("button", { name: "Címke nyomtatása" }),
+    ).toBeTruthy();
+    expect(
+      within(gls).queryByRole("button", { name: "Csomag törlése" }),
+    ).toBeNull();
   });
 
   it("an uncertain parcel offers the release, not a new parcel", async () => {
@@ -1879,6 +2806,7 @@ describe("WebshopOrderDetailPage", () => {
         amount: 40700,
         creditLines: 1,
         at: "2026-11-24T20:11:59.000Z",
+        shopCancelled: false,
       },
     });
     render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
@@ -1894,7 +2822,93 @@ describe("WebshopOrderDetailPage", () => {
     creditLines: 1,
     at: "2026-11-24T20:11:59.000Z",
     settled: null,
+    shopCancelled: false,
   };
+
+  /*
+    KÉT HELYZET, KÉT SZÖVEG (kártya de520d71). MI PIROSÍT: lemondott (vagy ismeretlen állapotú) rendelésnél a kezelőt a webshop adminjába
+    küldi; vegyes kosárnál a Stripe irányítópultját ajánlja; a korábban már jelzett vagy a bank által visszaküldött eset nincs kimondva.
+  */
+  const noticeText = async (
+    manualRefund: Record<string, unknown>,
+    extra: Record<string, unknown> = {},
+  ) => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      cardPayment: null,
+      // the base fixture is a mixed cart's order; these read a plain one unless a test says otherwise
+      relatedOrder: null,
+      ...extra,
+      manualRefund: {
+        amount: 40700,
+        creditLines: 0,
+        at: null,
+        ...manualRefund,
+      },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const notice = await screen.findByTestId("manual-refund-notice");
+    const text = notice.textContent ?? "";
+    cleanup();
+    return text;
+  };
+
+  it("a canceled order is not sent to the shop's admin; an unknown state gets the same way without the claim", async () => {
+    const canceled = await noticeText({ shopCancelled: true });
+    expect(canceled).toContain("le van mondva a webshopban");
+    expect(canceled).toContain(
+      "Térítsd vissza a Stripe irányítópultján vagy átutalással",
+    );
+    expect(canceled).not.toContain("adminjában");
+    expect(canceled).not.toContain("sikertelen lezáráskor");
+
+    const unknown = await noticeText({});
+    expect(unknown).toContain(
+      "Térítsd vissza a Stripe irányítópultján vagy átutalással",
+    );
+    expect(unknown).not.toContain("le van mondva");
+    expect(unknown).not.toContain("adminjában");
+  });
+
+  it("a mixed cart's order is told to transfer, not to refund at Stripe", async () => {
+    const mixed = {
+      relatedOrder: { id: "order_39", displayId: 39, role: "pickup" },
+    };
+    const canceled = await noticeText({ shopCancelled: true }, mixed);
+    expect(canceled).toContain("Térítsd vissza átutalással");
+    expect(canceled).not.toContain("Stripe irányítópultján vagy");
+    const open = await noticeText({ shopCancelled: false }, mixed);
+    expect(open).toContain("a Stripe irányítópultján ne téríts vissza");
+    expect(open).not.toContain("Ha a Stripe irányítópultján térítetted vissza");
+  });
+
+  it("says the bank sent a refund back, and that it was flagged before", async () => {
+    const text = await noticeText({
+      shopCancelled: true,
+      refundReturned: true,
+      notedBefore: true,
+    });
+    expect(text).toContain("A visszatérítést a bank visszaküldte");
+    expect(text).toContain(
+      "Ezt korábban már jeleztük: előbb nézd meg, nem ment-e vissza azóta átutalással. Ha visszament, elég rögzítened a „Visszatérítve” gombbal.",
+    );
+    expect(text.indexOf("Ezt korábban már jeleztük")).toBeLessThan(
+      text.indexOf("Térítsd vissza"),
+    );
+    expect(await noticeText({ shopCancelled: true })).not.toContain(
+      "korábban már jeleztük",
+    );
+    // a returned refund of an order that is not canceled: not the admin again
+    const open = await noticeText({
+      shopCancelled: false,
+      refundReturned: true,
+    });
+    expect(open).toContain(
+      "Térítsd vissza a Stripe irányítópultján vagy átutalással",
+    );
+    expect(open).not.toContain("adminjában");
+    expect(open).not.toContain("sikertelen lezáráskor");
+  });
 
   it("the Visszatérítve button asks first, sends the optional note, and the notice turns into who and when (card abf3f8f4)", async () => {
     api.detail.mockResolvedValue({
@@ -2845,6 +3859,7 @@ describe("the proforma on the Fizetés card", () => {
       "order_38",
       PROFORMA_CONFIRMED,
       { grossAmount: PROFORMA_SUMMARY.grossAmount },
+      { requestId: expect.any(String), mode: "SEND" },
     );
     expect(within(payment).getByText("2026-10-14")).toBeTruthy();
     expect(within(payment).getByText("Kiküldve")).toBeTruthy();
@@ -2896,6 +3911,7 @@ describe("the proforma on the Fizetés card", () => {
       "order_38",
       PROFORMA_CONFIRMED,
       { advance: { amount: "10000" }, grossAmount: "10000.0000" },
+      { requestId: expect.any(String), mode: "SEND" },
     );
     expect(within(payment).getByTestId("proforma-amount").textContent).toMatch(
       /\(előleg\)$/,
@@ -2937,8 +3953,147 @@ describe("the proforma on the Fizetés card", () => {
       within(confirm).getByRole("button", { name: "Díjbekérő újraküldése" }),
     );
     await vi.waitFor(() =>
-      expect(api.sendProforma).toHaveBeenCalledWith("token", "order_38"),
+      expect(api.sendProforma).toHaveBeenCalledWith(
+        "token",
+        "order_38",
+        undefined,
+        undefined,
+        { requestId: expect.any(String), mode: "RESEND" },
+      ),
     );
+  });
+
+  it("an unanswered send is not shown as not gone: the card says it is not known", async () => {
+    api.detail.mockResolvedValue(
+      issued({ emailStatus: "FAILED", emailUnanswered: true }),
+    );
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const payment = await card();
+    expect(payment.textContent).toContain("Nem tudni, kiment-e");
+    expect(payment.textContent).toContain("kérdezd meg a címzettet");
+    expect(payment.textContent).not.toContain("Nem ment ki");
+  });
+
+  /*
+    A RETRY THAT GOT NO ANSWER (card abe56bac): the card reads FAILED before and after, so the mode does not change. WHAT TURNS RED:
+    the meant next press carrying the same key, which the server only answers, so no letter goes.
+  */
+  it("after an unanswered retry the next press is a new request", async () => {
+    api.detail.mockResolvedValue(issued({ emailStatus: "FAILED" }));
+    api.sendProforma
+      .mockRejectedValueOnce(
+        new ApiError(
+          "Előbb nézd meg a címzettnél.",
+          503,
+          "MAIL_OUTCOME_UNKNOWN",
+        ),
+      )
+      .mockResolvedValue(issued());
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const payment = await card();
+    const press = async () => {
+      fireEvent.click(
+        await within(payment).findByRole("button", {
+          name: "Díjbekérő újraküldése",
+        }),
+      );
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Díjbekérő újraküldése",
+        }),
+      );
+    };
+    await press();
+    await within(payment).findByText("Előbb nézd meg a címzettnél.");
+    await press();
+    await vi.waitFor(() => expect(api.sendProforma).toHaveBeenCalledTimes(2));
+    const [one, two] = api.sendProforma.mock.calls.map(
+      (call) => call[4] as { requestId: string; mode: string },
+    );
+    expect(two!.requestId).not.toBe(one!.requestId);
+  });
+
+  /*
+    A LOST ANSWER (card 67fea282): the press after it carries the same key, so the letter goes once. WHAT TURNS RED: a new key on every
+    press (two letters), or a key kept after a success (the next, meant resend would be swallowed).
+  */
+  it("the press after a lost answer carries the same key; after a success the next one is a new send", async () => {
+    api.detail.mockResolvedValue(issued());
+    api.sendProforma
+      .mockRejectedValueOnce(new Error("A szerver nem érhető el."))
+      .mockResolvedValue(issued());
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const payment = await card();
+    const resend = async (times: number) => {
+      fireEvent.click(
+        within(payment).getByRole("button", {
+          name: "Díjbekérő újraküldése",
+        }),
+      );
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Díjbekérő újraküldése",
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(api.sendProforma).toHaveBeenCalledTimes(times),
+      );
+      await vi.waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+    };
+    await resend(1);
+    await resend(2);
+    await resend(3);
+    const keys = api.sendProforma.mock.calls.map(
+      (call) => (call[4] as { requestId: string }).requestId,
+    );
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[1]);
+  });
+
+  /*
+    AFTER A FAILED PRESS THE ORDER IS READ AGAIN (card 67fea282, barracuda on #3675): the server may have issued the proforma and failed
+    the letter. WHAT TURNS RED: the card still saying there is none, or the next press repeating the old request instead of retrying.
+  */
+  it("reads the order again after a failed send, so the next press is the retry the card now offers", async () => {
+    api.detail
+      .mockResolvedValueOnce(transfer)
+      .mockResolvedValue(issued({ emailStatus: "FAILED" }));
+    api.sendProforma
+      .mockRejectedValueOnce(new Error("A levél kiküldése nem sikerült."))
+      .mockResolvedValue(issued());
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const payment = await card();
+    fireEvent.click(
+      within(payment).getByRole("button", { name: "Díjbekérő kiküldése" }),
+    );
+    const first = await screen.findByRole("dialog", {
+      name: "Díjbekérő kiküldése",
+    });
+    await within(first).findByText(PROFORMA_SUMMARY.buyerName);
+    fireEvent.click(
+      within(first).getByRole("button", { name: "Díjbekérő kiküldése" }),
+    );
+    fireEvent.click(
+      await within(payment).findByRole("button", {
+        name: "Díjbekérő újraküldése",
+      }),
+    );
+    expect(within(payment).getByRole("alert").textContent).toMatch(
+      /kiküldése nem sikerült/,
+    );
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Díjbekérő újraküldése",
+      }),
+    );
+    await vi.waitFor(() => expect(api.sendProforma).toHaveBeenCalledTimes(2));
+    const [one, two] = api.sendProforma.mock.calls.map(
+      (call) => call[4] as { requestId: string; mode: string },
+    );
+    expect([one!.mode, two!.mode]).toEqual(["SEND", "RETRY"]);
+    expect(two!.requestId).not.toBe(one!.requestId);
   });
 
   it("no button while issuing, while sending, without the billing rights, or on a failed order", async () => {
@@ -3268,6 +4423,22 @@ describe("the proforma on the Fizetés card", () => {
     expect(within(invoiceCard).queryByRole("button")).toBeNull();
   });
 
+  // a pro forma went out, then a gift card covered everything: the card must not go on waiting for a transfer (card 50df4bfe)
+  it("a prepaid order with nothing left to pay offers the invoice, not the wait", async () => {
+    api.detail.mockResolvedValue({
+      ...issued(),
+      totals: { ...issued().totals, total: 0 },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const invoiceCard = await screen.findByRole("region", { name: "Számla" });
+    expect(invoiceCard.textContent).not.toContain(
+      "az utalás beérkezése után állítható ki",
+    );
+    expect(
+      within(invoiceCard).getByRole("button", { name: "Számla kiállítása" }),
+    ).toBeTruthy();
+  });
+
   it("an advance transfer gets no whole-order invoice button", async () => {
     api.detail.mockResolvedValue(paid({ advance: true }));
     render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
@@ -3472,6 +4643,295 @@ describe("the proforma on the Fizetés card", () => {
     );
     expect((await within(payment).findByRole("alert")).textContent).toMatch(
       /nincs e-mail cím/,
+    );
+  });
+});
+
+/*
+  A LEMONDOTT ÉS A SIKERTELEN VÉG (kártya cc4a8ccb). MI PIROSÍT: a sikertelen vég zöld pipát kap vagy „kész”-t mond; a
+  webshopban lemondott rendelés léptethető, számlázható vagy feladható marad.
+*/
+describe("a cancelled order", () => {
+  const open = {
+    ...detail,
+    invoiceNumber: "E-1",
+    status: {
+      ...detail.status,
+      code: "stocking" as const,
+      label: "Készletezés alatt",
+    },
+  };
+  const cancelled = {
+    ...open,
+    cancelled: true as const,
+    status: { ...open.status, label: "Lemondva", changedAt: null },
+    steps: [
+      { ...detail.steps[0]! },
+      {
+        key: "closed",
+        label: "Lemondva",
+        detail: "Végállapot",
+        state: "done" as const,
+        unsuccessful: true as const,
+      },
+    ],
+  };
+  const show = async (order: object) => {
+    api.detail.mockResolvedValue(order);
+    const view = render(
+      createElement(WebshopOrderDetailPage, { id: "order_38" }),
+    );
+    await screen.findByRole("heading", { name: "#38" });
+    return view;
+  };
+
+  it("the end step has no tick and says the end, the done step keeps both", async () => {
+    await show(cancelled);
+    const steps = screen.getByRole("list", { name: "Feldolgozási lépések" });
+    const end = within(steps).getByRole("listitem", {
+      name: "2. Lemondva: végállapot",
+    });
+    expect(end.textContent).toContain("✕");
+    expect(end.textContent).not.toContain("✓");
+    const confirm = within(steps).getByRole("listitem", {
+      name: "1. Visszaigazolás: kész",
+    });
+    expect(confirm.textContent).toContain("✓");
+  });
+
+  it("the header says Lemondva and Végállapot, with no status button even if a step came along", async () => {
+    await show(cancelled);
+    expect(
+      screen.getByText("Lemondva", { selector: "span.rounded-full" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Végállapot", { selector: "header > div > span" }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Státusz módosítása" }),
+    ).toBeNull();
+    expect(document.body.textContent).not.toContain("ebben a státuszban");
+  });
+
+  // the storno of an invoice issued before the cancel is reached through the billing editor's link
+  it("keeps the way to an already issued invoice", async () => {
+    await show({
+      ...cancelled,
+      invoice: { id: "webshop-order_38", status: "ISSUED", number: "E-1" },
+    });
+    const card = screen.getByRole("region", { name: "Számla" });
+    expect(
+      within(card)
+        .getByRole("link", { name: "Megnyitás a Számlázásban" })
+        .getAttribute("href"),
+    ).toBe("/penzugy/szamlazas/webshop-order_38");
+  });
+
+  // RED when: an invoiced order closed as unsuccessful still offers a delivery note the server refuses
+  it("offers no delivery note on an invoiced order closed as unsuccessful or canceled", async () => {
+    const issued = {
+      invoiceNumber: "E-1",
+      invoice: {
+        id: "webshop-order_38",
+        status: "ISSUED" as const,
+        number: "E-1",
+      },
+    };
+    const name = { name: "Szállítólevél kiállítása" };
+    const view = await show({ ...open, ...issued });
+    expect(screen.getByRole("button", name)).toBeTruthy();
+    view.unmount();
+    for (const order of [
+      {
+        ...open,
+        status: { ...open.status, code: "closed_unsuccessfully" },
+      },
+      cancelled,
+    ]) {
+      const gone = await show({ ...order, ...issued });
+      expect(screen.queryByRole("button", name)).toBeNull();
+      gone.unmount();
+    }
+  });
+
+  it("records the sent back transfer: amount from the shop, day in the dialog", async () => {
+    api.recordTransferRefund.mockResolvedValue({
+      ...cancelled,
+      transferRefund: {
+        amount: 5000,
+        sent: { refundedOn: "2026-10-05", by: "Kiss Anna", at: "x" },
+        available: true,
+      },
+    });
+    await show({
+      ...cancelled,
+      transferRefund: { available: true, amount: 5000, sent: null },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Visszautaltuk" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    const done = (await screen.findByText(/^Visszautaltuk: /)).textContent!;
+    // the day as given, with no clock time it never had
+    expect(done).toContain("2026. 10. 05. · Kiss Anna");
+    expect(done).not.toMatch(/\d{1,2}:\d{2}/);
+    expect(api.recordTransferRefund.mock.calls[0]?.[2]).toMatchObject({
+      amount: 5000,
+    });
+    expect(screen.queryByRole("button", { name: "Visszautaltuk" })).toBeNull();
+  });
+
+  it("says so instead of the button while the shop does not know the record", async () => {
+    await show({ ...cancelled, transferRefund: { available: false } });
+    expect(screen.getByText(/a webshop még nem ismeri/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Visszautaltuk" })).toBeNull();
+  });
+
+  // RED when: under „Visszautaltuk” the refused switch still says the money has to be sent back by hand
+  it("says nothing about switching to transfer once a transfer came in", async () => {
+    const refused = {
+      ...cancelled,
+      transferSwitch: { allowed: false, reason: "A rendelés le van mondva." },
+    };
+    const view = await show(refused);
+    expect(screen.getByTestId("transfer-switch-reason")).toBeTruthy();
+    view.unmount();
+    await show({
+      ...refused,
+      transferRefund: { available: true as const, amount: 5000, sent: null },
+    });
+    expect(screen.queryByTestId("transfer-switch-reason")).toBeNull();
+  });
+
+  // RED when: the box says the money was refunded (the shop's own booking on cancel) while nobody has sent it yet
+  it("says nothing was refunded until the transfer is recorded as sent", async () => {
+    const paid = {
+      ...cancelled,
+      payment: {
+        ...cancelled.payment!,
+        state: "REFUNDED" as const,
+        refunded: 5000,
+      },
+    };
+    const sent = { refundedOn: "2026-10-05", by: "Kiss Anna", at: "x" };
+    for (const transferRefund of [
+      { available: true as const, amount: 5000, sent: null },
+      { available: false as const },
+    ]) {
+      const view = await show({ ...paid, transferRefund });
+      expect(screen.queryByText("Visszatérítve")).toBeNull();
+      view.unmount();
+    }
+    await show({
+      ...paid,
+      transferRefund: { available: true as const, amount: 5000, sent },
+    });
+    // the badge and the field
+    expect(screen.getAllByText("Visszatérítve")).toHaveLength(2);
+  });
+
+  it("offers no parcel and does not ask for an invoice first", async () => {
+    const view = await show({ ...open, parcel: null, invoiceNumber: null });
+    expect(
+      screen.getByRole("button", { name: "Csomag feladása" }),
+    ).toBeTruthy();
+    view.unmount();
+    await show({ ...cancelled, parcel: null, invoiceNumber: null });
+    expect(
+      screen.queryByRole("button", { name: "Csomag feladása" }),
+    ).toBeNull();
+    expect(
+      screen.getByText("A rendelés nem teljesül, csomag nem adható fel."),
+    ).toBeTruthy();
+  });
+
+  it("shows no amount to capture and offers no shortage; the open order has both", async () => {
+    const payment = {
+      method: "Utánvét",
+      state: "AWAITING" as const,
+      authorized: 0,
+      toCapture: 9600,
+      captured: 0,
+      refunded: 0,
+      stripePaymentIntentId: null,
+    };
+    const view = await show({ ...open, payment });
+    expect(screen.getByText("Levonandó")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Hiány felvétele" }),
+    ).toBeTruthy();
+    view.unmount();
+    await show({ ...cancelled, payment });
+    expect(screen.queryByText("Levonandó")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Hiány felvétele" }),
+    ).toBeNull();
+  });
+
+  it("offers no mail resend and no receipt button, and says to send money back by hand", async () => {
+    const proforma = {
+      id: "p-38",
+      status: "ISSUED" as const,
+      number: "D-ACR-38",
+      dueDate: "2026-10-14",
+      emailStatus: "SENT" as const,
+      grossAmount: "18900.0000",
+      expired: false,
+    };
+    const money = { invoiceNumber: null, bankTransfer: true, proforma };
+    const view = await show({ ...open, ...money });
+    expect(
+      screen.getByRole("button", { name: "Értesítő újraküldése" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Utalás beérkezett" }),
+    ).toBeTruthy();
+    view.unmount();
+    await show({ ...cancelled, ...money });
+    expect(
+      screen.queryByRole("button", { name: "Értesítő újraküldése" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /beérkezett/ })).toBeNull();
+    expect(document.body.textContent).toContain(
+      "Ha már érkezett rá pénz, azt kézzel kell visszautalni.",
+    );
+  });
+
+  it("offers no proforma; the open transfer order offers one", async () => {
+    const transfer = { ...open, invoiceNumber: null, bankTransfer: true };
+    const view = await show(transfer);
+    expect(
+      screen.getByRole("button", { name: "Díjbekérő kiküldése" }),
+    ).toBeTruthy();
+    view.unmount();
+    await show({ ...cancelled, invoiceNumber: null, bankTransfer: true });
+    expect(screen.queryByRole("button", { name: /Díjbekérő/ })).toBeNull();
+  });
+
+  it("offers neither a parcel nor an invoice; the open order offers both", async () => {
+    const view = await show(open);
+    expect(
+      screen.getByRole("button", { name: "Csomag feladása" }),
+    ).toBeTruthy();
+    view.unmount();
+
+    const gone = await show(cancelled);
+    expect(
+      screen.queryByRole("button", { name: "Csomag feladása" }),
+    ).toBeNull();
+    gone.unmount();
+
+    const unbilled = await show({ ...open, invoiceNumber: null });
+    expect(
+      screen.getByRole("button", { name: "Számla kiállítása" }),
+    ).toBeTruthy();
+    unbilled.unmount();
+
+    await show({ ...cancelled, invoiceNumber: null });
+    const card = screen.getByRole("region", { name: "Számla" });
+    expect(
+      within(card).queryByRole("button", { name: "Számla kiállítása" }),
+    ).toBeNull();
+    expect(card.textContent).toContain(
+      "Erre a rendelésre nem állítunk ki számlát.",
     );
   });
 });

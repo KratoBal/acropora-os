@@ -24,10 +24,37 @@ const money = (value: unknown): number => {
   return Number(raw.numeric ?? raw.value ?? 0);
 };
 
+const cents = (value: number) => Math.round(value * 100) / 100;
+
+/**
+ * WHAT WAS WRITTEN BACK TO EACH GIFT CARD (card d305e78a): when the order costs less than the card paid on it (an item removed),
+ * the shop gives the surplus back to the card and records it as a NEGATIVE `gift_card` line naming the same card. Read as one
+ * with the card's own line, so the view, the "paid" sum and the invoice all carry what the card really paid.
+ */
+function writtenBackByCard(
+  lines: NonNullable<MedusaOrderDetailRow["credit_lines"]>,
+): Map<string, number> {
+  const returned = new Map<string, number>();
+  for (const line of lines) {
+    const amount = money(line.amount);
+    if (
+      line.reference === GIFT_CARD_CREDIT_REFERENCE &&
+      line.reference_id &&
+      amount < 0
+    )
+      returned.set(
+        line.reference_id,
+        cents((returned.get(line.reference_id) ?? 0) - amount),
+      );
+  }
+  return returned;
+}
+
 export function orderCreditsOf(
   order: Pick<MedusaOrderDetailRow, "credit_lines">,
 ): WebshopOrderCredit[] {
   const credits: WebshopOrderCredit[] = [];
+  const returned = writtenBackByCard(order.credit_lines ?? []);
   for (const line of order.credit_lines ?? []) {
     const amount = money(line.amount);
     if (!(amount > 0)) continue;
@@ -41,18 +68,24 @@ export function orderCreditsOf(
         points: Number.isInteger(points) && points > 0 ? points : null,
       });
     } else if (line.reference === GIFT_CARD_CREDIT_REFERENCE) {
+      const card = line.reference_id ?? "";
+      const back = Math.min(amount, returned.get(card) ?? 0);
+      if (back > 0) returned.set(card, cents(returned.get(card)! - back));
+      const paid = cents(amount - back);
+      if (!(paid > 0)) continue;
       credits.push({
         id: line.id,
         kind: "gift_card",
         label: "Ajándékkártya",
-        amount,
+        amount: paid,
         points: null,
+        ...(back > 0 ? { returned: back } : {}),
       });
     } else {
       credits.push({
         id: line.id,
         kind: "other",
-        label: line.reference ? `Jóváírás (${line.reference})` : "Jóváírás",
+        label: creditLabelOf(line.reference),
         amount,
         points: null,
       });
@@ -61,9 +94,88 @@ export function orderCreditsOf(
   return credits;
 }
 
+/**
+ * `payment_collection` is Medusa's own reference on the credit line it books for a refund (a cancel, or a refund without a
+ * reason): the paid money credited against the total. It does not say the money went back, so neither does the name.
+ */
+const creditLabelOf = (reference: string | null | undefined): string => {
+  if (reference === "payment_collection") return "Befizetés jóváírása";
+  return reference ? `Jóváírás (${reference})` : "Jóváírás";
+};
+
 export const creditTotalOf = (credits: readonly WebshopOrderCredit[]): number =>
   Math.round(credits.reduce((sum, credit) => sum + credit.amount, 0) * 100) /
   100;
+
+/**
+ * A JÓVÁÍRÁSOKKAL TELJESEN KIFIZETETT RENDELÉS (kártya 50df4bfe; a teszt boltban a #332: 10 700 Ft ajándékkártya, végösszeg 0): nincs mit
+ * fizetni, tehát fizetett, akármit mond a webshop fizetési gyűjtője (nincs, vagy üres és örökké vár). A mód a jóváírásé. Ismeretlen
+ * jóváírásnál nem találgatunk. A végösszeg egész forintra kerekítve nulla (a Medusa -6,1e-21 alakú maradékot is ad).
+ */
+export function creditCoverOf(
+  total: number,
+  paid: { giftCard: number; loyalty: number },
+): { method: "Ajándékkártya" | "Hűségpont"; amount: number } | null {
+  if (!Number.isFinite(total) || Math.round(total) > 0) return null;
+  const amount = paid.giftCard + paid.loyalty;
+  if (!(amount > 0)) return null;
+  return {
+    method: paid.giftCard > 0 ? "Ajándékkártya" : "Hűségpont",
+    amount: Math.round(amount * 100) / 100,
+  };
+}
+
+/** A jóváírások fajtánként, a `creditCoverOf`-hoz; ismeretlen hivatkozásnál mindkettő nulla (nem mondunk fizetettet). */
+export function creditsPaidOf(credits: readonly WebshopOrderCredit[]): {
+  giftCard: number;
+  loyalty: number;
+} {
+  if (credits.some((credit) => credit.kind === "other"))
+    return { giftCard: 0, loyalty: 0 };
+  const sumOf = (kind: WebshopOrderCredit["kind"]) =>
+    creditTotalOf(credits.filter((credit) => credit.kind === kind));
+  return { giftCard: sumOf("gift_card"), loyalty: sumOf("loyalty") };
+}
+
+/** PÉNZ ÁLL A RENDELÉSEN: valamelyik fizetési gyűjtőn levont, visszatérített vagy zárolt összeg van. A puszta kért összeg nem pénz. */
+export function moneyOnOrder(
+  collections: MedusaOrderDetailRow["payment_collections"] | undefined,
+): boolean {
+  return (collections ?? []).some(
+    (collection) =>
+      money(collection.captured_amount) > 0 ||
+      money(collection.refunded_amount) > 0 ||
+      money(collection.authorized_amount) > 0,
+  );
+}
+
+/**
+ * NINCS MIT FIZETNI (kártya 50df4bfe): a végösszeg egész forintra nulla, mert jóváírás vagy kedvezmény mindent fedez, és a
+ * rendelésen nem áll pénz. A lemondott rendelés és az ismeretlen jóváírás nem ilyen. A hiányzó végösszeg nem nulla.
+ * `giftCard`: a fedezetben ajándékkártya is van.
+ */
+export function nothingToPayOf(
+  order: Pick<
+    MedusaOrderDetailRow,
+    | "total"
+    | "status"
+    | "discount_total"
+    | "credit_lines"
+    | "payment_collections"
+  >,
+): { giftCard: boolean } | null {
+  if (order.total === null || order.total === undefined) return null;
+  const total = money(order.total);
+  if (!Number.isFinite(total) || Math.round(total) > 0) return null;
+  if (order.status === "canceled" || moneyOnOrder(order.payment_collections))
+    return null;
+  const credits = orderCreditsOf(order);
+  if (credits.some((credit) => credit.kind === "other")) return null;
+  const paid = creditsPaidOf(credits);
+  if (!(paid.giftCard + paid.loyalty > 0) && !(money(order.discount_total) > 0))
+    return null;
+  return { giftCard: paid.giftCard > 0 };
+}
 
 /**
  * A HŰSÉGPONT SORÁNAK ALAKJA A SZÁMLÁN (lásd `creditLinesOf` a `webshop-order-invoice.rules.ts`-ben): `discount` (ALAP, A: árengedmény,
@@ -80,3 +192,17 @@ export const loyaltyInvoiceShapeOf = (
   env[LOYALTY_INVOICE_SHAPE_ENV]?.trim().toLowerCase() === "payment"
     ? "payment"
     : "discount";
+
+/**
+ * AZ AJÁNDÉKKÁRTYA SZÁMLA-ALAKJA, EGY HELYEN (kártya fc2b3d19, S5; a könyvelő megerősítése még nincs, a K1 komment kéri, hogy egy
+ * válasz után egy helyen változzon). A kártya egycélú utalvány: az ÁFA az eladáskor fizetendő (Balázs, OS szál 2026-12-12 17:36:06 UTC,
+ * msg 1581364035792670853; az élő boltban minden kitöltött kulcs 27%, acrobot mérése a K1 kommentben).
+ *   `advance` (ALAP, az A változat; acrobot 72148, 2026-12-14): a kártya eladása ELŐLEGSZÁMLA a kártya összegéről, a beváltás rendes
+ *     számla az áruval, és egy negatív levonási sor viszi le a beváltott részt, az előlegszámla számával.
+ *   `voucher` (a C változat): a kártya eladása rendes számla, a beváltás levonási sora „utalvánnyal fizetve, ÁFA az eladáskor
+ *     elszámolva”. A számlák alakja ugyanaz, csak a bizonylat típusa és a sor szövege más.
+ * A beváltás nem a Számlázz.hu végszámlájával megy: az előlegenként egy végszámlát enged, és a teljes előleget vonja le, egy kártyát
+ * viszont részben, több rendelésben is be lehet váltani (a felmérés: fc2b3d19, 8429-es komment).
+ */
+export type GiftCardInvoiceShape = "advance" | "voucher";
+export const GIFT_CARD_INVOICE_SHAPE: GiftCardInvoiceShape = "advance";

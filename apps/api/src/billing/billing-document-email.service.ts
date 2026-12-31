@@ -2,6 +2,7 @@ import {
   BadGatewayException,
   BadRequestException,
   ConflictException,
+  HttpException,
   Inject,
   Injectable,
   InternalServerErrorException,
@@ -13,6 +14,8 @@ import {
 import {
   billingEmailDelivery,
   billingEmailModeFor,
+  BILLING_MAIL_NOT_SENT,
+  BILLING_MAIL_OUTCOME_UNKNOWN,
   type AuthenticatedUser,
   type BillingDocumentDetail,
   type BillingDocumentEmailInput,
@@ -35,7 +38,7 @@ import { richHtmlToText, sanitizeRichHtml } from "@acropora/rich-text";
 import {
   mailGate,
   mailModeOf,
-  mailRedirect,
+  mailDestination,
 } from "../notifications/mail/ticket-mail.rules.js";
 import { DOCUMENT_STORE } from "../service-assets/document-store/document-store.provider.js";
 import type { DocumentStore } from "../service-assets/document-store/document-store.js";
@@ -45,12 +48,19 @@ import {
   MODE_LABEL,
   renderBillingEmail,
   renderBillingEmailHtml,
+  billingDocumentMailFrom,
 } from "./billing-document-email.js";
 import { BillingDocumentLanguageService } from "./billing-document-language.service.js";
 import { BillingDocumentEmailRepository } from "./billing-document-email.repository.js";
 import { issuedPdfKey } from "./issued-pdf-key.js";
-import { BillingDocumentsRepository } from "./billing-documents.repository.js";
+import {
+  BillingDocumentsRepository,
+  type BillingDocumentRow,
+} from "./billing-documents.repository.js";
 import { toBillingDocumentDetail } from "./billing-documents.service.js";
+import { WebshopOrderCancellationService } from "./webshop-order-cancellation.service.js";
+import { webshopOrderOf } from "./billing-document-issue.js";
+import { cancelledOrderRefusal } from "../orders/webshop-orders/webshop-order-invoice.rules.js";
 
 /** Miért nem megy ki levél ebben a környezetben: a teendő a hibaüzenetben. */
 const GATE_SENTENCE = {
@@ -63,13 +73,29 @@ const GATE_SENTENCE = {
   "no-sender": "A levélküldő (Gmail) nincs beállítva ebben a környezetben.",
 } as const;
 
+/** The send got no answer from the mail service: the letter may have arrived. */
+export function isUnansweredLetter(error: unknown): boolean {
+  return (
+    error instanceof HttpException &&
+    (error.getResponse() as { code?: string }).code ===
+      BILLING_MAIL_OUTCOME_UNKNOWN
+  );
+}
+
+const notSent = (message: string) => ({ code: BILLING_MAIL_NOT_SENT, message });
+const unknownOutcome = (message: string) => ({
+  code: BILLING_MAIL_OUTCOME_UNKNOWN,
+  message,
+});
+
 /**
  * A KIÁLLÍTOTT BIZONYLAT KIKÜLDÉSE (szerződés, `POST :id/email`).
  *
  * SOHA NEM ÁLLÍT KI ÚJ BIZONYLATOT és a Számlázz.hu-t sem hívja: csak `ISSUED`
  * sorra fut, és a kiállításkor tárolt PDF megy csatolmányként. A sorrend:
  *
- *   1. ugyanaz a `requestId` a meglévő kézbesítést adja vissza, küldés nélkül;
+ *   1. ugyanaz a `requestId` a meglévő kézbesítést adja vissza, küldés nélkül; a SIKERTELEN (FAILED) küldés kérése
+ *      viszont újra küld (kártya 67fea282): arról tudjuk, hogy nem ment ki;
  *   2. az állapot és a mód (`billingEmailModeFor`, ugyanaz a szabály, mint a
  *      felületé): rossz mód 409, és megmondja, melyik illik;
  *   3. a címzettek és a sablon: hibás cím vagy feloldhatatlan változó 400, és
@@ -98,6 +124,10 @@ export class BillingDocumentEmailService {
     @Optional()
     @Inject(BillingDocumentLanguageService)
     private readonly language: BillingDocumentLanguageService | null = null,
+    /** Whether a webshop order is over (card cc4a8ccb); without it a webshop proforma is not sent. */
+    @Optional()
+    @Inject(WebshopOrderCancellationService)
+    private readonly cancellation: WebshopOrderCancellationService | null = null,
   ) {}
 
   /**
@@ -111,11 +141,34 @@ export class BillingDocumentEmailService {
     const gate = mailGate({
       mode: mailModeOf(this.environment.TICKET_MAIL_MODE),
       pathMode: mailModeOf(this.environment.TICKET_MAIL_BILLING_DOCUMENT),
-      redirect: mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+      redirect: mailDestination(this.environment),
     });
     if (gate.kind === "closed") return GATE_SENTENCE[gate.reason];
     if (!this.sender) return GATE_SENTENCE["no-sender"];
     return null;
+  }
+
+  /**
+   * A proforma asks for money, so it does not go out for an order that is over, even one issued before (card cc4a8ccb).
+   * An invoice, a storno or a correction still does.
+   */
+  private async refuseProformaOfCalledOffOrder(
+    row: BillingDocumentRow,
+  ): Promise<void> {
+    const orderId =
+      row.documentType === "PROFORMA" ? webshopOrderOf(row) : null;
+    if (!orderId) return;
+    const state = (await this.cancellation?.of(orderId)) ?? null;
+    if (state === "unreadable" || !this.cancellation)
+      throw new ServiceUnavailableException(
+        notSent(
+          "A webshop nem olvasható, ezért nem tudjuk, le van-e mondva a rendelés: a díjbekérő most nem megy ki. Próbáld újra, amikor a webshop elérhető.",
+        ),
+      );
+    if (state)
+      throw new ConflictException(
+        cancelledOrderRefusal(state, "a díjbekérő nem küldhető"),
+      );
   }
 
   async send(
@@ -124,13 +177,13 @@ export class BillingDocumentEmailService {
     user: AuthenticatedUser,
   ): Promise<BillingDocumentDetail> {
     const previous = await this.repository.deliveryByRequestId(input.requestId);
-    if (previous) {
-      if (previous.invoiceId !== id)
-        throw new ConflictException(
-          "Ez a kérés-azonosító egy másik bizonylat kiküldéséhez tartozik.",
-        );
-      return this.detail(id);
-    }
+    if (previous && previous.invoiceId !== id)
+      throw new ConflictException(
+        "Ez a kérés-azonosító egy másik bizonylat kiküldéséhez tartozik.",
+      );
+    // a failed send is known not to have gone, so the same request sends again; every other one is only answered
+    const again = previous?.outcome === "FAILED";
+    if (previous && !again) return this.detail(id);
 
     const row = await this.documents.find(id);
     if (!row) throw new NotFoundException("A bizonylat nem található.");
@@ -145,12 +198,20 @@ export class BillingDocumentEmailService {
       ) === "NONE"
     )
       throw new ConflictException("Ez a bizonylattípus nem küldhető ki.");
+    await this.refuseProformaOfCalledOffOrder(row);
+    // ...unless the letter went out, is going, or may have gone since that failure (another, unanswered send)
+    if (
+      again &&
+      (emailStatus !== "FAILED" ||
+        row.mailDeliveries[0]?.outcome === "INDETERMINATE")
+    )
+      return toBillingDocumentDetail(row);
     const mode = billingEmailModeFor(status, emailStatus);
     if (mode === null)
       throw new ConflictException(
         "Épp fut egy kiküldés ennél a bizonylatnál; várd meg az eredményét.",
       );
-    if (input.mode !== mode)
+    if (!again && input.mode !== mode)
       throw new ConflictException(
         `Ennél a bizonylatnál most ${MODE_LABEL[mode]} indítható, nem ${MODE_LABEL[input.mode]}.`,
       );
@@ -200,11 +261,13 @@ export class BillingDocumentEmailService {
     }
 
     const closed = this.gateRefusal();
-    if (closed) throw new ServiceUnavailableException(closed);
+    if (closed) throw new ServiceUnavailableException(notSent(closed));
     // a `gateRefusal` mar kimondta, ha nincs kuldo; ez a sor a forditonak szol
     const sender = this.sender;
     if (!sender)
-      throw new ServiceUnavailableException(GATE_SENTENCE["no-sender"]);
+      throw new ServiceUnavailableException(
+        notSent(GATE_SENTENCE["no-sender"]),
+      );
 
     const pdfMissing = new ConflictException(
       `A(z) ${row.invoiceNumber ?? row.id} bizonylat PDF-je nem érhető el nálunk, ezért nincs mit csatolni.`,
@@ -216,7 +279,10 @@ export class BillingDocumentEmailService {
     if (!(await this.repository.claim(id, mode))) {
       // A párhuzamos kérés nyert. Ha ugyanez a kérés volt, és már rögzítve
       // van, annak az eredménye a válasz; különben még fut.
-      if (await this.repository.deliveryByRequestId(input.requestId))
+      if (
+        !again &&
+        (await this.repository.deliveryByRequestId(input.requestId))
+      )
         return this.detail(id);
       throw new ConflictException(
         "Épp fut egy kiküldés ennél a bizonylatnál; várd meg az eredményét.",
@@ -234,6 +300,7 @@ export class BillingDocumentEmailService {
     try {
       await sender.send({
         ...sentTo,
+        from: billingDocumentMailFrom(row, this.environment),
         subject: safeSubject,
         ...(input.bodyHtml?.trim()
           ? (() => {
@@ -274,20 +341,29 @@ export class BillingDocumentEmailService {
       this.logger.error(
         `A(z) ${row.invoiceNumber ?? id} kiküldésének rögzítése nem sikerült (kimenet: ${outcome}).`,
       );
+      // a letter that went out carries no code: it must not be read as "not sent"
       throw new InternalServerErrorException(
         outcome === "SENT"
           ? "A levél kiment, de a rögzítése nálunk nem sikerült. NE küldd újra; szólj a fejlesztőnek."
-          : "A kiküldés nem sikerült, és a rögzítése sem.",
+          : outcome === "FAILED"
+            ? notSent("A kiküldés nem sikerült, és a rögzítése sem.")
+            : unknownOutcome(
+                "Nem tudni, megérkezett-e a levél, és a kísérlet rögzítése sem sikerült. Előbb nézd meg a címzettnél; szólj a fejlesztőnek.",
+              ),
       );
     }
 
     if (outcome === "INDETERMINATE")
       throw new ServiceUnavailableException(
-        "A levél kiküldésének kimenetele bizonytalan: nem kaptunk választ, ezért nem tudjuk, megérkezett-e. NE próbáld újra azonnal: előbb nézd meg a címzettnél, hogy megkapta-e.",
+        unknownOutcome(
+          "A levél kiküldésének kimenetele bizonytalan: nem kaptunk választ, ezért nem tudjuk, megérkezett-e. NE próbáld újra azonnal: előbb nézd meg a címzettnél, hogy megkapta-e.",
+        ),
       );
     if (outcome === "FAILED")
       throw new BadGatewayException(
-        `A levél kiküldése nem sikerült (${error}). Az újrapróbálással megismételheted.`,
+        notSent(
+          `A levél kiküldése nem sikerült (${error}). Az újrapróbálással megismételheted.`,
+        ),
       );
     return this.detail(id);
   }

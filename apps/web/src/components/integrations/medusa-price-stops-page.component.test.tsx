@@ -64,6 +64,7 @@ const list = (
   over: Partial<MedusaPriceStopsView> = {},
 ): MedusaPriceStopsView => ({
   total: stops.length,
+  outOfShop: 0,
   needingPerson: stops.filter((s) => s.kinds.some((k) => k.needsPerson)).length,
   truncated: false,
   stops,
@@ -230,6 +231,30 @@ describe("MedusaPriceStopsPage", () => {
     api.get.mockResolvedValue(list([]));
     render(<MedusaPriceStopsPage />);
     expect(await screen.findByText("Nincs megállt termék")).toBeTruthy();
+  });
+
+  /*
+    THE STOPS OF PRODUCTS THE SHOP NO LONGER PRICES (acrobot 77452). WHAT TURNS RED: the count not said next to the list or the empty
+    state, or a note shown when there are none.
+  */
+  it("says how many stops are on products out of the shop, next to the list and next to the empty state, and nothing when none", async () => {
+    api.get.mockResolvedValue(list([stop()], { outOfShop: 10 }));
+    const { unmount } = render(<MedusaPriceStopsPage />);
+    expect(
+      (await screen.findByTestId("price-stops-out-of-shop")).textContent,
+    ).toMatch(
+      /^További 10 megállás olyan termékre szól, amely már\s+nincs a webshopban/,
+    );
+    unmount();
+    api.get.mockResolvedValue(list([], { outOfShop: 10 }));
+    const empty = render(<MedusaPriceStopsPage />);
+    expect(await screen.findByText("Nincs megállt termék")).toBeTruthy();
+    expect(screen.getByTestId("price-stops-out-of-shop")).toBeTruthy();
+    empty.unmount();
+    api.get.mockResolvedValue(list([stop()]));
+    render(<MedusaPriceStopsPage />);
+    await screen.findByTestId("price-stops-summary");
+    expect(screen.queryByTestId("price-stops-out-of-shop")).toBeNull();
   });
 
   it("says the list is cut when the server cut it", async () => {

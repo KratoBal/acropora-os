@@ -1,4 +1,5 @@
 import type { DecimalText } from "./billing-document-amounts.js";
+import { formatMoney } from "./number-format.js";
 
 /**
  * LEJÁRÓ SZÁMLÁK (Balázs, Acropora OS szál, 2026-11-20 14:50 UTC; acrobot 58227): a bejövő számlák, amelyeket átutalással kell
@@ -38,6 +39,22 @@ export const DUE_INVOICE_ACCOUNT_SOURCE_NOTES: Readonly<
  * Egy tétel. A hiányzó adat NEM ejti ki a sort: a `missing` mondja meg, melyik mező hiányzik, és a felület „nincs adat”-ot ír
  * (Balázs jóváhagyta, 2026-11-20 14:51 UTC).
  */
+/**
+ * A CREDIT, STORNO OR CORRECTIVE DOCUMENT OF THE SUPPLIER (card 74aae2d1, slice 3; Számlázz.hu kinds JS, SS, HS). Its gross is negative
+ * on the live data (measured 2026-12-12: four rows, all negative HUF).
+ */
+export interface DueInvoiceCredit {
+  kindCode: string;
+  documentNumber: string;
+  /** `ÉÉÉÉ-HH-NN` */
+  issueDate: string;
+  /** the document's gross, as it stands (negative for a credit) */
+  amount: DecimalText;
+  currency: string;
+  /** the invoice number it names (`hivszamlaszam`), as it stands; `null`: it names none */
+  referencedInvoiceNumber: string | null;
+}
+
 export interface DueInvoiceItem {
   /** a bejövő számla sorának azonosítója (a Bejövő számlák listáé) */
   id: string;
@@ -71,6 +88,17 @@ export interface DueInvoiceItem {
     supplierBankAccount: boolean;
     paymentMethod: boolean;
   };
+  /**
+   * The documents that REFERENCE this invoice (their `hivszamlaszam` is this number; same supplier and currency) and were SUBTRACTED
+   * from `outstanding`. Absent or empty: none.
+   */
+  credits?: DueInvoiceCredit[];
+  /**
+   * The supplier's credit or corrective documents that NO row subtracted: those WITHOUT a reference (the MVM case: a -78 700 Ft
+   * corrective next to two open invoices), and those whose reference meets no listed row (the original is paid, or not in the feed).
+   * NOT subtracted; the row names them, so a person checks before paying. Absent or empty: none.
+   */
+  unappliedCredits?: DueInvoiceCredit[];
 }
 
 /**
@@ -108,6 +136,31 @@ export function probablyNotTransferNote(
   return evidence.cardInvoices === 1
     ? "a szállító másik számláját kártyával fizettük"
     : `a szállító másik ${evidence.cardInvoices} számláját kártyával fizettük`;
+}
+
+const CREDIT_KIND_WORDS: Readonly<Record<string, string>> = {
+  JS: "jóváíró",
+  SS: "sztornó",
+  HS: "helyesbítő",
+};
+const creditText = (credit: DueInvoiceCredit) =>
+  `${CREDIT_KIND_WORDS[credit.kindCode.toUpperCase()] ?? credit.kindCode} ${credit.documentNumber} (${formatMoney(credit.amount, credit.currency)})`;
+
+/**
+ * The lines written under the supplier for the row's credit documents (card 74aae2d1); the list and the PDF show the same. The
+ * subtracted ones are named as subtracted, the unreferenced ones as NOT subtracted, so a person checks them before paying.
+ */
+export function dueInvoiceCreditNotes(
+  item: Pick<DueInvoiceItem, "credits" | "unappliedCredits">,
+): string[] {
+  return [
+    ...(item.credits ?? []).map((credit) => `levonva: ${creditText(credit)}`),
+    ...(item.unappliedCredits ?? []).map((credit) =>
+      credit.referencedInvoiceNumber === null
+        ? `hivatkozás nélküli ${creditText(credit)}, nincs levonva: utalás előtt ellenőrizd`
+        : `${creditText(credit)} a listán nem szereplő ${credit.referencedInvoiceNumber} számlára hivatkozik, nincs levonva: utalás előtt ellenőrizd`,
+    ),
+  ];
 }
 
 export interface DueInvoicesResponse {
@@ -168,3 +221,51 @@ export interface DueInvoicesMailSettingsView extends DueInvoicesMailSettings {
 }
 
 export type DueInvoicesMailSettingsInput = DueInvoicesMailSettings;
+
+/**
+ * A SZÁLLÍTÓI BANKSZÁMLASZÁM KITÖLTÉS SZÁRAZ TERVE JSON-BAN (acrobot 70877, kártya 4900497b): ugyanaz a terv, amit a `billing:supplier-account-fill` parancs szárazon kiír, csak olvasó végponton
+ * (`GET /billing/supplier-account-fill-plan`, `billing.view`), hogy az éles adatbázist ne egy kézi parancs olvassa. A számlaszámból csak az utolsó négy jegy jön; a PDF-ek szövege és a terhelések
+ * azonosítói nem.
+ */
+export type SupplierAccountFillState =
+  "WRITE" | "HOLD" | "HAS_ACCOUNT" | "CONFLICT" | "NONE";
+
+export interface SupplierAccountFillPlanRow {
+  supplierName: string;
+  /** a szállító kulcsának fajtája: `hu` (adószám-törzs), `eu` (közösségi adószám) vagy `name` (csak a név) */
+  keyKind: "hu" | "eu" | "name";
+  /** a számlaszám nélküli, fizetendő sorok száma ennél a szállítónál */
+  targetRows: number;
+  state: SupplierAccountFillState;
+  /** `HOLD`: miért nem ír az `--apply` (egy gyenge jelölt) */
+  holdReason: "NAME_KEY" | "SINGLE_DEBIT" | "NOT_NAMED" | null;
+  /** a szállító kulcsa (`hu:<adószám-törzs>`, `eu:<közösségi adószám>` vagy `name:<név>`): ezzel nevezhető meg az `--only` kapcsolóban */
+  supplierKey: string;
+  /** `WRITE` és `HOLD`: honnan jött a jelölt (a PDF is adta, különben a párosított terhelés) */
+  candidateSource: "INVOICE_PDF" | "PAIRED_DEBIT" | null;
+  /** `WRITE` és `HOLD`: a jelölt számlaszám utolsó négy jegye */
+  candidateLast4: string | null;
+  /** `HAS_ACCOUNT`: hány különböző meglévő számlaszáma van */
+  existingDistinct: number | null;
+  /** `CONFLICT`: hány különböző jelölt */
+  conflictDistinct: number | null;
+  /** a bizonyítékok darabszáma forrásonként, és hogy hány KÜLÖNBÖZŐ számlaszámot adnak együtt (a `HAS_ACCOUNT` sornál is megvan, de ott nem számít) */
+  evidence: {
+    pdf: number;
+    manualPair: number;
+    rulePair: number;
+    distinctAccounts: number;
+  };
+}
+
+export interface SupplierAccountFillPlanResponse {
+  suppliers: number;
+  write: number;
+  hold: number;
+  hasAccount: number;
+  conflict: number;
+  none: number;
+  /** ennyi számlaszám nélküli sor kapna számlaszámot a `WRITE` ítéletű szállítóknál */
+  rowsFilled: number;
+  rows: SupplierAccountFillPlanRow[];
+}

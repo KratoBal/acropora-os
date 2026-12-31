@@ -14,6 +14,10 @@ import { WebshopOrderPaymentService } from "./webshop-order-payment.service.js";
 import { WebshopOrderEditsService } from "./webshop-order-edits.service.js";
 import { WebshopOrderLoyaltyService } from "./webshop-order-loyalty.service.js";
 import { WebshopOrderParcelService } from "./webshop-order-parcel.service.js";
+import { MplDayClosesController } from "./mpl-day-closes.controller.js";
+import { MplDayClosesRepository } from "./mpl-day-closes.repository.js";
+import { MplDayClosesService } from "./mpl-day-closes.service.js";
+import { documentStoreProvider } from "../../service-assets/document-store/document-store.provider.js";
 import { WebshopOrderSplitService } from "./webshop-order-split.service.js";
 import { WebshopOrderShortagesController } from "./webshop-order-shortages.controller.js";
 import { PrismaWebshopShortageStore } from "./webshop-order-shortages.repository.js";
@@ -39,11 +43,15 @@ import { WebshopTransferPairingScheduler } from "./webshop-transfer-pairing.sche
 import { WebshopTransferPairingService } from "./webshop-transfer-pairing.service.js";
 import { WebshopWithdrawalPullService } from "./webshop-withdrawal-pull.service.js";
 
+import { WebshopMailOutboxHealthController } from "./webshop-mail-outbox-health.controller.js";
 import { WebshopMailOutboxController } from "./webshop-mail-outbox.controller.js";
 import {
   WEBSHOP_MAIL_AUDIT,
   WebshopMailOutboxService,
 } from "./webshop-mail-outbox.service.js";
+// the sold gift cards behind a redemption's deduction (card fc2b3d19, S5): the same per-call client as the gift card page
+import { giftCardClientFactory } from "../../webshop-gift-cards/webshop-gift-cards.module.js";
+import { GIFT_CARD_CLIENT } from "../../webshop-gift-cards/webshop-gift-cards.service.js";
 @Module({
   imports: [
     MedusaModule,
@@ -55,8 +63,10 @@ import {
   ],
   controllers: [
     WebshopOrdersController,
+    MplDayClosesController,
     WebshopOrderShortagesController,
     WebshopMailOutboxController,
+    WebshopMailOutboxHealthController,
     WebshopParcelStatusHealthController,
     ParcelStatusCodesController,
   ],
@@ -74,10 +84,14 @@ import {
     WebshopOrderInvoiceService,
     WebshopOrderTaxCheckService,
     WebshopOrderParcelService,
+    MplDayClosesService,
+    MplDayClosesRepository,
+    documentStoreProvider,
     WebshopOrderLinesService,
     WebshopOrderPaymentService,
     WebshopMailOutboxService,
     { provide: WEBSHOP_MAIL_AUDIT, useValue: prisma },
+    { provide: GIFT_CARD_CLIENT, useValue: giftCardClientFactory },
     WebshopOrderEditsService,
     WebshopOrderLoyaltyService,
     WebshopOrderSplitService,

@@ -568,19 +568,20 @@ describe("which channel a missing-data line goes to", () => {
   it("reads the calls it claims to read", () => {
     const calls = missingReporterCalls();
 
-    // A NEVEZO: ket parancs, OT hiany-jelzessel (a vetitesben kategoria, marka,
-    // hasonlo ES kiegeszito kapcsolat, a keszlet-parancsban a hianyzo sor). Ha
+    // A NEVEZO: ket parancs, HAT hiany-jelzessel (a vetitesben kategoria, marka,
+    // hasonlo ES kiegeszito kapcsolat es a csomag-osszetevo, a keszlet-parancsban a hianyzo sor). Ha
     // ez nulla lenne, a csatorna-allitas nem a kodrol szolna, hanem a sajat
     // mintajarol.
     //
     // A SZAM BEEGETVE ALL, ES EZ SZANDEKOS: ha valaki uj hiany-jelzest vesz
     // fel, EZ a sor pirosodik ki, es akkor kell eldontenie, melyik csatornara
     // valo. Egy `toBeGreaterThan(0)` alaku also korlat ezt atengedne.
-    assert.equal(calls.length, 5);
+    assert.equal(calls.length, 6);
     assert.deepEqual(calls.map((call) => call.reporter).sort(), [
       "describeMissingAccessoryMapping",
       "describeMissingBrandMapping",
       "describeMissingCategoryMapping",
+      "describeMissingPackageComponents",
       "describeMissingSimilarMapping",
       "describeMissingStockRow",
     ]);
@@ -894,6 +895,51 @@ describe("projectRendelesiKorlatok", () => {
    * termeknek egyszeruen nem lehet tukre. Ilyenkor mind a harom `null`, es a
    * vetites oldalan ebbol az kovetkezik, hogy a kulcsok ki sem mennek.
    */
+  /**
+   * AZ OS SAJAT KORLATA ELOBB, MEZONKENT (acrobot 77810): a kimondott minimum es lepeskoz felulirja a tukret, az ures sajat ertek a tukret hagyja,
+   * a maximumnak nincs sajat mezoje.
+   */
+  it("az OS sajat korlatja mezonkent elobb all a tukornel; az ures sajat ertek a tukret hagyja", () => {
+    const tukor = {
+      minimumOrderQuantity: { toString: () => "100" },
+      maximumOrderQuantity: { toString: () => "400" },
+      orderQuantityStep: { toString: () => "100" },
+    };
+    assert.deepEqual(
+      projectRendelesiKorlatok(tukor, {
+        ownMinimumOrderQuantity: { toString: () => "1.000000" },
+        ownOrderQuantityStep: { toString: () => "1.000000" },
+      }),
+      {
+        minimumOrderQuantity: "1.000000",
+        maximumOrderQuantity: "400",
+        orderQuantityStep: "1.000000",
+      },
+    );
+    assert.deepEqual(
+      projectRendelesiKorlatok(tukor, {
+        ownMinimumOrderQuantity: { toString: () => "1" },
+        ownOrderQuantityStep: null,
+      }),
+      {
+        minimumOrderQuantity: "1",
+        maximumOrderQuantity: "400",
+        orderQuantityStep: "100",
+      },
+    );
+    assert.deepEqual(
+      projectRendelesiKorlatok(null, {
+        ownMinimumOrderQuantity: null,
+        ownOrderQuantityStep: { toString: () => "5" },
+      }),
+      {
+        minimumOrderQuantity: null,
+        maximumOrderQuantity: null,
+        orderQuantityStep: "5",
+      },
+    );
+  });
+
   it("tukor nelkul mind a harom ertek null", () => {
     assert.deepEqual(projectRendelesiKorlatok(null), {
       minimumOrderQuantity: null,
@@ -1269,6 +1315,9 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
         findMany: async (args: { where?: { medusaNativeField?: unknown } }) =>
           args?.where?.medusaNativeField ? [] : [{ key: "packSize" }],
       },
+      // az elo allat bevetelezese (e4352fe7): itt nincs; a hivas nem kerul a listaba, hogy a sorrend-allitasok maradjanak
+      stockMovementLine: { findMany: async () => [] },
+      purchaseInvoice: { findMany: async () => [] },
       ...overrides,
     } as unknown as ProjectionDatabase;
     return { db, hivasok };
@@ -1894,6 +1943,14 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
       metaDescription: null,
       logoUrl: null,
       websiteUrl: "https://aquaforest.eu",
+      accentColor: null,
+      heroImageUrl: null,
+      heroImageMobileUrl: null,
+      tagline: null,
+      facts: null,
+      gallery: null,
+      categoryImages: null,
+      showTileSection: true,
       isActive: true,
       archivedAt: null,
     };
@@ -1952,6 +2009,15 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
       meta_description: null,
       logo_url: null,
       website_url: "https://aquaforest.eu",
+      // the template's fields go out too (card 15b5ad54, O3): an empty template is null, empty lists and maps, the switch on
+      accent_color: null,
+      hero_image_url: null,
+      hero_image_mobile_url: null,
+      tagline: null,
+      facts: [],
+      gallery: [],
+      category_images: {},
+      show_tile_section: true,
     });
     assert.deepEqual(markaKeresek[3]!.body, { os_brand_id: "brand-1" });
     assert.match(stdout.join(""), /márka-kapcsolat: most állítottuk be/);
@@ -2399,6 +2465,51 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
     const adat = (irasok[0]!.args as { data: Record<string, unknown> }).data;
     assert.equal(adat.entityId, "prod-1");
     assert.equal(adat.externalId, "prod_medusa_1");
+  });
+
+  /**
+   * A KÖTÉS IDEJE A BEOLVASÁSÉ, NEM AZ ÍRÁSÉ (kártya 25155727, barracuda 77287). MI PIROSÍT: a kötés `lastSyncedAt`-je a termék
+   * beolvasása UTÁNI idő; akkor egy, a beolvasás és az írás között levett akció vetítettnek látszana, és az ütemező nem venné elő
+   * újra. A teszt a beolvasás után 20 ms-ot vár, hogy a két idő biztosan szétváljon.
+   */
+  it("a kötés lastSyncedAt-je nem későbbi a termék beolvasásánál", async () => {
+    const { out, stdout, stderr } = collector();
+    const { db, hivasok } = adatbazis();
+    const termekek = (
+      db as unknown as {
+        product: { findUnique: (a: unknown) => Promise<unknown> };
+      }
+    ).product;
+    const eredeti = termekek.findUnique;
+    let olvasva: number | null = null;
+    termekek.findUnique = async (args: unknown) => {
+      olvasva ??= Date.now();
+      const sor = await eredeti(args);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return sor;
+    };
+
+    const code = await boltiKorben(() =>
+      runProjectionCli(
+        ["prod-1"],
+        out,
+        provider(environmentSetting),
+        boltiKornyezet,
+        db,
+        boltiFetch([]),
+      ),
+    );
+
+    assert.equal(code, 0, stderr.join("") + stdout.join(""));
+    const iras = hivasok.find((h) => h.metodus === "externalReference.create");
+    const ido = (iras?.args as { data: { lastSyncedAt: Date } } | undefined)
+      ?.data.lastSyncedAt;
+    assert.ok(ido instanceof Date, "a kötés sora megszületik");
+    assert.ok(olvasva !== null);
+    assert.ok(
+      ido.getTime() <= olvasva,
+      `a kötés ideje (${ido.toISOString()}) a beolvasás (${new Date(olvasva).toISOString()}) után áll`,
+    );
   });
 
   /**

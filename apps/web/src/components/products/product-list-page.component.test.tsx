@@ -201,6 +201,35 @@ describe("ProductListPage", () => {
     );
   });
 
+  // T7a (card 4ab450d7). WHAT TURNS IT RED: the old shop's frozen number standing unmarked beside our own prices; the mark on a price that is live.
+  it("says 'régi bolti ár' only where the price is the frozen mirror's", async () => {
+    const base = populatedResponse.items[0]!;
+    const row = (
+      id: string,
+      priceSource: (typeof base)["priceSource"],
+      grossPrice: string | null = "850",
+    ) => ({ ...base, id, name: `Termék ${id}`, priceSource, grossPrice });
+    api.list.mockResolvedValue({
+      ...populatedResponse,
+      items: [
+        row("frozen", "unas_frozen"),
+        row("frozen-empty", "unas_frozen", null),
+        row("own", "own"),
+        row("unas", "unas"),
+      ],
+    });
+    render(createElement(ProductListPage));
+    await screen.findByRole("table");
+    const marked = (id: string) =>
+      screen
+        .getByText(`Termék ${id}`)
+        .closest("tr")!
+        .textContent!.includes("régi bolti ár");
+    expect(marked("frozen")).toBe(true);
+    for (const id of ["frozen-empty", "own", "unas"])
+      expect(marked(id), id).toBe(false);
+  });
+
   it("a negatív készlet piros és megjegyzéses (Picasso 3.10), a nulla és a hiányzó nem", async () => {
     const base = populatedResponse.items[0]!;
     api.list.mockResolvedValue({
@@ -514,6 +543,49 @@ describe("ProductListPage", () => {
     expect(table.style.getPropertyValue("--pilot-table-min")).toBe("1160px");
   });
 
+  // A BOLTI SZŰRŐ ÉS A QR-LAP (Balázs 2026-12-12). MI PIROSÍT: ha a szűrő nem menne a kérésbe; ha a QR-lap gomb nem a kijelölt azonosítókkal nyitná a lapot; ha a gomb kijelölés nélkül is látszana.
+  it("a Csak bolti termékek szűrő a kérésbe megy, és a kijelöltek QR-lapja a kijelölt azonosítókkal nyílik", async () => {
+    api.list.mockResolvedValue(populatedResponse);
+    render(createElement(ProductListPage));
+    const box = await screen.findByRole("checkbox", {
+      name: "Red Sea ReefMat 500 kijelölése",
+    });
+    expect(
+      screen.queryByRole("button", { name: "QR-lap nyomtatása" }),
+    ).toBeNull();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "QR-lap nyomtatása" }));
+    expect(navigation.push).toHaveBeenCalledWith(
+      `/products/qr-lap?ids=${populatedResponse.items[0]!.id}`,
+    );
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Csak bolti termékek" }),
+    );
+    await waitFor(() =>
+      expect(api.list).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ shopOnly: true }),
+      ),
+    );
+  });
+
+  // b926aeaa. MI PIROSÍT: ha a jelölő nem menne a kérésbe, vagy a címből érkező szűrő nem lenne bejelölve.
+  it("a kategória nélküli, vásárolható termékek szűrője a kérésbe megy", async () => {
+    api.list.mockResolvedValue(populatedResponse);
+    render(createElement(ProductListPage));
+    fireEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Vásárolható, bolti kategória nélkül",
+      }),
+    );
+    await waitFor(() =>
+      expect(api.list).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ noShopCategory: true }),
+      ),
+    );
+  });
+
   // a82ed229, 2c: WHAT TURNS THIS RED: a bulk save that sends a flag nobody touched (it would overwrite the
   // product's own value and turn it MANUAL); a checkbox that opens the product; the selection for a viewer.
   it("a kijelölt termékek szállítási jelzői: csak az átállított jelző megy, és a lista újratölt", async () => {
@@ -617,7 +689,28 @@ describe("ProductListPage", () => {
     };
     render(createElement(ProductListPage));
     await screen.findByRole("table");
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    // a sor- és az oldal-kijelölő nincs; a "Csak bolti termékek" szűrő mindenkinek látszik, az nem kijelölő
+    expect(screen.queryByRole("checkbox", { name: /kijelölése/ })).toBeNull();
+  });
+
+  // AZ "ÚJ TERMÉK" GOMB (kártya 94f8e5d0): a letiltott "hamarosan" helyett a termékkezelő jogú felhasználó az új-termék űrlapra jut; aki nem kezelhet terméket, nem látja.
+  it("az Új termék gomb az űrlapra visz, és csak a termékkezelő jogúnak látszik", async () => {
+    api.list.mockResolvedValue(populatedResponse);
+    const { unmount } = render(createElement(ProductListPage));
+    await screen.findByRole("table");
+    expect(screen.getByRole("link", { name: "Új termék" })).toHaveAttribute(
+      "href",
+      "/products/uj",
+    );
+    expect(screen.queryByText(/hamarosan/)).toBeNull();
+    unmount();
+    auth.session = {
+      ...ownerSession,
+      user: { ...ownerSession.user, role: "WAREHOUSE" },
+    };
+    render(createElement(ProductListPage));
+    await screen.findByRole("table");
+    expect(screen.queryByRole("link", { name: "Új termék" })).toBeNull();
   });
 
   it("üres katalógus állapotot jelenít meg", async () => {

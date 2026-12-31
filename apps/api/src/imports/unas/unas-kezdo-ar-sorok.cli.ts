@@ -4,6 +4,7 @@ import { Prisma, prisma } from "@acropora/database";
 
 import { kezdoSorIdopontja } from "./unas-ar-tortenet.js";
 import { TUKOR_SOR } from "./unas-ar-tortenet-olvaso.js";
+import { exitIfUnasImportOff } from "./unas-import-switch.js";
 
 /**
  * A KEZDO AR-SOROK FELVETELE -- EGYSZER, MINDEN TERMEKRE.
@@ -277,6 +278,7 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
+  exitIfUnasImportOff();
   /**
    * ITT KOTODIK OSSZE A PARANCS A VALODI ADATBAZISSAL, es CSAK itt.
    *

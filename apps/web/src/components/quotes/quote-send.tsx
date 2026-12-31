@@ -11,10 +11,11 @@ import {
   PilotInput,
   Skeleton,
 } from "@acropora/ui";
-import type {
-  QuoteDetailDto,
-  QuoteInternalVersion,
-  QuoteSendDraftDto,
+import {
+  QUOTE_SEND_COLLECTED,
+  type QuoteDetailDto,
+  type QuoteInternalVersion,
+  type QuoteSendDraftDto,
 } from "@acropora/types";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -30,7 +31,7 @@ const OUTCOME = {
 } as const;
 
 const BODY_CLASS =
-  "min-h-48 w-full rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500";
+  "min-h-48 w-full rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500";
 
 /** Addresses typed with commas, semicolons or spaces, as a list. */
 const addresses = (value: string) =>
@@ -102,7 +103,11 @@ export function QuoteDeliveryLog({ quote }: { quote: QuoteDetailDto }) {
               {d.isResend ? " · újraküldés" : ""}
             </span>
             <span className="text-pilot-grey-700">{d.to.join(", ")}</span>
-            {d.redirectedTo ? (
+            {d.redirectedTo === QUOTE_SEND_COLLECTED ? (
+              <span className="text-xs text-pilot-amber-700">
+                teszt-gyűjtőbe került, senkinek nem ment ki
+              </span>
+            ) : d.redirectedTo ? (
               <span className="text-xs text-pilot-amber-700">
                 próbacímre irányítva: {d.redirectedTo}
               </span>

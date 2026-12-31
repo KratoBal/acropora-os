@@ -115,10 +115,31 @@ describe("the game's sender", () => {
     );
   });
 
-  it("on stage the redirect holds: the mail goes to the test address, never to the player", async () => {
+  it("on stage, collecting (the default): the mail goes to the collector, the transport sends nothing", async () => {
     const t = transport();
+    const kept: string[][] = [];
     const sender = createGameMailSender(
       { ...ENV, TICKET_MAIL_REDIRECT_TO: "teszt@acropora.hu" },
+      t.factory as never,
+      { capture: async (mail) => (kept.push([...mail.to]), { id: "tm_1" }) },
+    )!;
+    await sender.send({
+      to: ["jatekos@example.com"],
+      subject: "Tárgy",
+      text: "szöveg",
+    });
+    assert.deepEqual(kept, [["jatekos@example.com"]]);
+    assert.equal(t.sent.length, 0);
+  });
+
+  it("on stage with the old redirect: the mail goes to the test address, never to the player", async () => {
+    const t = transport();
+    const sender = createGameMailSender(
+      {
+        ...ENV,
+        TICKET_MAIL_REDIRECT_TO: "teszt@acropora.hu",
+        TICKET_MAIL_SINK: "redirect",
+      },
       t.factory as never,
     )!;
     await sender.send({

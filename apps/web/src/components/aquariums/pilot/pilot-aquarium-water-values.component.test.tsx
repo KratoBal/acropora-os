@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import type { AquariumMeasurementOccasion } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -78,5 +78,63 @@ describe("PilotAquariumWaterValues görbéje", () => {
     ]);
     await screen.findByText(/elmúlt 90 nap/);
     expect(ys(container)).toEqual([64, 0]);
+  });
+});
+
+/*
+  THE CARD IS THE MANUAL MEASUREMENTS (task os-meresnaplo-lapozas, barracuda 70742 binding 2). The AquaWiz import writes an occasion
+  every hour: a last-30 page of an aquarium with it is 30 hours of KH and pH, and the calcium curve would be empty. A fake server here
+  filters and cuts like the real one. WHAT TURNS IT RED: the card asking without source=manual (the calcium curve loses its points).
+*/
+describe("the water values card on an AquaWiz aquarium", () => {
+  it("asks for the manual measurements, so the calcium curve keeps its 3 points among 40 AquaWiz occasions", async () => {
+    const aquawiz = Array.from({ length: 40 }, (_, i) => ({
+      id: `aw-${i}`,
+      measuredAt: daysAgo(i / 24),
+      source: "AQUAWIZ",
+      values: [
+        { parameterCode: "KH", value: 7.4 },
+        { parameterCode: "PH", value: 8.1 },
+      ],
+    }));
+    const manual = [3, 10, 20].map((days, i) => ({
+      id: `m-${i}`,
+      measuredAt: daysAgo(days),
+      values: [{ parameterCode: "KALCIUM", value: 410 + i * 5 }],
+    }));
+    const all = [...aquawiz, ...manual] as AquariumMeasurementOccasion[];
+    api.listMeasurements.mockImplementation(
+      async (
+        _t: string,
+        _id: string,
+        _s: unknown,
+        query?: { source?: string; limit?: number },
+      ) => {
+        const picked = all
+          .filter((o) =>
+            query?.source === "manual"
+              ? o.source !== "AQUAWIZ"
+              : query?.source === "aquawiz"
+                ? o.source === "AQUAWIZ"
+                : true,
+          )
+          .sort((a, b) => b.measuredAt.localeCompare(a.measuredAt));
+        return {
+          occasions: query?.limit ? picked.slice(0, query.limit) : picked,
+        };
+      },
+    );
+    const { container } = render(
+      <PilotAquariumWaterValues
+        token="t1"
+        aquariumId="aq-1"
+        canSendEmail={false}
+      />,
+    );
+    await waitFor(() => expect(ys(container).length).toBe(3));
+    expect(api.listMeasurements).toHaveBeenCalledWith("t1", "aq-1", undefined, {
+      source: "manual",
+      limit: 30,
+    });
   });
 });

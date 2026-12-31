@@ -1,10 +1,12 @@
 import {
   Controller,
   Get,
+  Header,
   NotFoundException,
   Param,
   Post,
   Query,
+  StreamableFile,
 } from "@nestjs/common";
 import {
   PERMISSIONS,
@@ -17,8 +19,10 @@ import { UnasOrderListQueryDto } from "./dto/unas-order-list-query.dto.js";
 import { UnasOrderSyncRunsQueryDto } from "./dto/unas-order-sync-runs-query.dto.js";
 import { unasOrderDeletionReconciliationConfig } from "./unas-order-deletion-reconciliation.service.js";
 import { UnasOrderDeletionReconciliationScheduler } from "./unas-order-deletion-reconciliation.scheduler.js";
+import { UnasOrderInvoicePdfService } from "./unas-order-invoice-pdf.js";
 import { UnasOrderSyncRepository } from "./unas-order-sync.repository.js";
 import { UnasOrderSyncService } from "./unas-order-sync.service.js";
+import { assertUnasImportOn } from "../../imports/unas/unas-import-switch.js";
 
 @Controller("integrations/unas/orders")
 export class UnasOrderSyncController {
@@ -27,11 +31,14 @@ export class UnasOrderSyncController {
     private readonly sync: UnasOrderSyncService,
     private readonly repository: UnasOrderSyncRepository,
     private readonly deletionReconciliationScheduler: UnasOrderDeletionReconciliationScheduler,
+    private readonly invoicePdfs: UnasOrderInvoicePdfService,
   ) {}
 
   @Post("sync")
   @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
   async run() {
+    // the switch first: after the switchover the UNAS login itself may fail, and that error would hide the real reason (barracuda, #3615)
+    assertUnasImportOn();
     const token = await this.auth.getToken();
     return this.sync.runIncremental(token);
   }
@@ -45,8 +52,10 @@ export class UnasOrderSyncController {
   @Post(":id/refresh")
   @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
   async refresh(@Param("id") id: string) {
+    // the switch first: after the switchover the UNAS login itself may fail, and that error would hide the real reason (barracuda, #3615)
+    assertUnasImportOn();
     const token = await this.auth.getToken();
-    return this.sync.refreshOrder(token, id);
+    return this.invoicePdfs.mark(await this.sync.refreshOrder(token, id));
   }
 
   @Get("sync-runs/:runId")
@@ -105,6 +114,22 @@ export class UnasOrderSyncController {
   async getOne(@Param("id") id: string) {
     const order = await this.repository.findById(id);
     if (!order) throw new NotFoundException("A rendelés nem található.");
-    return order;
+    return this.invoicePdfs.mark(order);
+  }
+
+  /** The invoice PDF we keep ourselves; the same right as the order page, where the invoice's cmfx link is shown (16e1caf1). */
+  @Get(":id/invoices/:invoiceId/pdf")
+  @RequirePermissions(PERMISSIONS.ORDERS_VIEW)
+  @Header("Cache-Control", "private, no-store")
+  async invoicePdf(
+    @Param("id") id: string,
+    @Param("invoiceId") invoiceId: string,
+  ): Promise<StreamableFile> {
+    const { bytes, fileName } = await this.invoicePdfs.read(id, invoiceId);
+    return new StreamableFile(bytes, {
+      type: "application/pdf",
+      length: bytes.length,
+      disposition: `inline; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+    });
   }
 }

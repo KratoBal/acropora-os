@@ -14,8 +14,12 @@ import { ProductDetailPage } from "./product-detail-page";
 const api = vi.hoisted(() => ({
   detail: vi.fn(),
   updateExtension: vi.fn(),
+  takeCatalogAuthority: vi.fn(),
+  setStockTracked: vi.fn(),
+  setWebshopExcluded: vi.fn(),
   update: vi.fn(),
   categoryOptions: vi.fn(),
+  brandOptions: vi.fn(),
   /*
     A SZALLITASI PROFIL LEKERESE IS A DUPLA RESZE, KULONBEN A LAP ELHASAL.
 
@@ -70,6 +74,18 @@ vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({ session: auth.session, isLoading: false }),
 }));
 vi.mock("@/lib/api/products", () => ({ productApi: api }));
+// the stock correction card reads on its own (card f4ee9eb6); unmocked it would call a server
+vi.mock("@/lib/api/stock-corrections", () => ({
+  stockCorrectionApi: {
+    view: vi.fn(async (_token: string, productId: string) => ({
+      productId,
+      variants: [],
+      packageComponents: [],
+      history: [],
+    })),
+    correct: vi.fn(),
+  },
+}));
 vi.mock("@/lib/api/price-lists", () => ({ priceListsApi: priceLists }));
 // the Mediatar pictures card (os-mediatar-menu, slice 3) asks for the product's links: an empty, instant answer
 vi.mock("@/lib/api/mediatar", () => ({
@@ -133,6 +149,7 @@ const detail: ProductDetail = {
   saleGrossPrice: null,
   stockOnHand: null,
   description: "Tengeri só",
+  descriptionLong: null,
   categories: [],
   images: [],
   channelListings: [],
@@ -311,6 +328,7 @@ describe("ProductDetailPage mirror ownership", () => {
     api.detail.mockResolvedValue(detail);
     api.updateExtension.mockResolvedValue(detail.variants[0]!.extension);
     api.categoryOptions.mockResolvedValue([]);
+    api.brandOptions.mockResolvedValue([]);
   });
 
   /*
@@ -379,6 +397,8 @@ describe("ProductDetailPage mirror ownership", () => {
       // the manufacturer claims (T5.3) in the same left stack, content rights
       "Gyártói állítások",
       "Készlet és beszerzés",
+      // the hand stock correction (card f4ee9eb6) under it, in the same right stack
+      "Készlet javítása",
       "UNAS terméktükör",
       "Csatornák",
       "Változatok és SKU-k",
@@ -555,6 +575,25 @@ describe("ProductDetailPage mirror ownership", () => {
     }
   });
 
+  // T7a (card 4ab450d7). WHAT TURNS IT RED: a taken-over product's mirror still saying "Szinkronban", or a shop-mastered one saying "Befagyott".
+  it("az átvett termék tükre befagyottnak látszik, a UNAS-gazdájúé szinkronban", async () => {
+    api.detail.mockResolvedValue({ ...detail, catalogAuthority: "ACROPORA" });
+    const taken = render(<ProductDetailPage productId="product-1" />);
+    await screen.findByText("UNAS terméktükör");
+    expect(screen.getByText("Befagyott")).toBeInTheDocument();
+    expect(
+      screen.getByText(/az átvétel óta nem frissülnek/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Szinkronban")).toBeNull();
+    taken.unmount();
+
+    api.detail.mockResolvedValue({ ...detail, catalogAuthority: "UNAS" });
+    render(<ProductDetailPage productId="product-1" />);
+    await screen.findByText("UNAS terméktükör");
+    expect(screen.getByText("Szinkronban")).toBeInTheDocument();
+    expect(screen.queryByText("Befagyott")).toBeNull();
+  });
+
   it("az UNAS terméktükör árai Ft-tal és tizedes kerekítéssel jelennek meg, nem nyers számként", async () => {
     api.detail.mockResolvedValue({
       ...detail,
@@ -658,7 +697,7 @@ describe("ProductDetailPage mirror ownership", () => {
     expect(screen.queryByText("Alapadatok szerkesztése")).toBeNull();
   });
 
-  it("az átvett terméken megjeleníti a három mező szerkesztőjét", async () => {
+  it("az átvett terméken megjeleníti az alapadatok szerkesztőjét", async () => {
     api.detail.mockResolvedValue(localDetail);
 
     render(<ProductDetailPage productId="product-1" />);
@@ -671,7 +710,8 @@ describe("ProductDetailPage mirror ownership", () => {
       A LEIRAS A KOZOS SZERKESZTO: a TipTap egy effektben jon letre
       (`immediatelyRender: false`), tehat a neve egy korrel kesobb all ott.
     */
-    expect(await screen.findByLabelText("Leírás")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Rövid leírás")).toBeInTheDocument();
+    expect(screen.getByLabelText("Hosszú leírás")).toBeInTheDocument();
     expect(screen.getByLabelText("Elsődleges kategória")).toBeInTheDocument();
   });
 
@@ -684,6 +724,88 @@ describe("ProductDetailPage mirror ownership", () => {
       await screen.findByText("Helyi Acropora OS-termék"),
     ).toBeInTheDocument();
     expect(screen.queryByText("UNAS terméktükör")).not.toBeInTheDocument();
+  });
+
+  // A KÉSZLETKEZELÉS ÉS A MÉRTÉKEGYSÉG SZERKESZTŐJE (kártya 94f8e5d0, acrobot 71040): csak az OS-ben felvett terméken. MI PIROSÍT: ha a UNAS-terméken is megjelenne; ha a helyin nem.
+  it("a készletkezelés kártya és a mértékegység szerkesztője csak a helyi terméken látszik", async () => {
+    api.detail.mockResolvedValue(localDetail);
+    const { unmount } = render(<ProductDetailPage productId="product-1" />);
+    expect(await screen.findByText("Készletkezelés")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Mértékegység módosítása" }),
+    ).toBeInTheDocument();
+    unmount();
+    api.detail.mockResolvedValue(detail);
+    render(<ProductDetailPage productId="product-1" />);
+    expect(await screen.findByText("UNAS-termék")).toBeInTheDocument();
+    expect(screen.queryByText("Készletkezelés")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Mértékegység módosítása" }),
+    ).toBeNull();
+  });
+
+  // A WEBSHOP KÁRTYA (kártya 94f8e5d0, S1, acrobot 71091): csak az OS-ben felvett terméken. MI PIROSÍT: ha a UNAS-terméken is megjelenne; ha a helyin nem; ha a hiányzó jelző (régi szerver) webshopos terméknek látszana.
+  it("a webshop kártya csak a helyi terméken látszik, és a hiányzó jelzőt kizártnak olvassa", async () => {
+    api.detail.mockResolvedValue(localDetail);
+    const { unmount } = render(<ProductDetailPage productId="product-1" />);
+    expect(await screen.findByText("Webshop")).toBeInTheDocument();
+    expect(screen.getByText("Csak bolti")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Webshopra is felveszem" }),
+    ).toBeInTheDocument();
+    unmount();
+    api.detail.mockResolvedValue(detail);
+    const second = render(<ProductDetailPage productId="product-1" />);
+    expect(await screen.findByText("UNAS-termék")).toBeInTheDocument();
+    expect(screen.queryByText("Csak bolti")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Webshopra is felveszem" }),
+    ).toBeNull();
+    // az ÁTVETT termék (UNAS-eredet, Acropora-gazda) sem kapja meg: a kártya a helyi termék dolga
+    second.unmount();
+    api.detail.mockResolvedValue({ ...detail, catalogAuthority: "ACROPORA" });
+    render(<ProductDetailPage productId="product-1" />);
+    expect(
+      await screen.findByText("Alapadatok szerkesztése"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Csak bolti")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Webshopra is felveszem" }),
+    ).toBeNull();
+  });
+
+  // AZ OS-BEN FELVETT TERMÉK SZÖVEGEI (kártya 94f8e5d0, acrobot 71030). MI PIROSÍT: ha a helyi termék adatlapján átvételkori UNAS-érték vagy "a UNAS-ból töltődik" állna; ha az oldal nem adná át a helyi jelzést; ha a UNAS-termék szövege megváltozna.
+  it("a helyi terméken nincs átvételkori UNAS-érték és UNAS-ból töltődő szállítás, a UNAS-terméken marad", async () => {
+    api.detail.mockResolvedValue(localDetail);
+    const { unmount } = render(<ProductDetailPage productId="product-1" />);
+    expect(
+      await screen.findByText("Helyi Acropora OS-termék"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/az OS-ben vették fel/)).toBeInTheDocument();
+    expect(screen.queryByText(/Az átvételkori UNAS-értéken áll/)).toBeNull();
+    expect(screen.getByText(/nincs UNAS-adata/)).toBeInTheDocument();
+    expect(screen.queryByText(/A UNAS-ból töltődik/)).toBeNull();
+    // a további UNAS-szagú szövegek (kártya 94f8e5d0, acrobot 71060): a UNAS-készlet felirat, a "nem tartozik terméktükör" sáv, a megszűnt-kártya UNAS-állapot mondata, a leírás-súgó szinkron-mondata
+    expect(screen.queryByText("UNAS készlet")).toBeNull();
+    expect(screen.queryByText(/nem tartozik UNAS terméktükör/)).toBeNull();
+    // a megszűnt-kártya aszinkron tölt: előbb megvárjuk, hogy kiírja a saját mondatát, különben a hiány-állítás üres világot mérne
+    expect(
+      await screen.findByText(/Nincs végleg megszűntnek jelölve/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/a UNAS-állapotból jelzi/)).toBeNull();
+    expect(await screen.findByLabelText("Rövid leírás")).toBeInTheDocument();
+    expect(screen.queryByText(/a szinkron nem hozza vissza/)).toBeNull();
+    expect(screen.getByText(/nem lehet visszahozni/)).toBeInTheDocument();
+    unmount();
+    api.detail.mockResolvedValue(detail);
+    render(<ProductDetailPage productId="product-1" />);
+    expect(await screen.findByText("UNAS-termék")).toBeInTheDocument();
+    expect(screen.getByText(/A UNAS-ból töltődik/)).toBeInTheDocument();
+    expect(screen.getByText("UNAS készlet")).toBeInTheDocument();
+    // aszinkron tölt (a CI-n a getByText még üres kártyát talált): megvárjuk
+    expect(
+      await screen.findByText(/a UNAS-állapotból jelzi/),
+    ).toBeInTheDocument();
   });
 
   it("a csomagterméket számított készlettel és komponenslistával jelöli", async () => {
@@ -925,6 +1047,69 @@ describe("ProductDetailPage mirror ownership", () => {
     const field = findMirrorField("Utolsó beszerár");
     expect(field.getByText("—")).toBeInTheDocument();
     expect(field.queryByText(/EUR|HUF|USD/)).not.toBeInTheDocument();
+  });
+
+  /*
+    WHAT ONLY THE DETAIL SAYS SURVIVES THE THREE SAVES ABOVE THE EDITOR
+    (barracuda, #3754). The answer of these saves has neither the sentence's
+    flag nor the image hosts. What turns this red: the page showing that answer
+    instead of reading the product again, so the sentence is missing until a
+    reload (the takeover) or disappears (the two switches).
+  */
+  it.each([
+    {
+      save: "a törzsadat átvétele",
+      before: detail,
+      call: api.takeCatalogAuthority,
+      buttons: ["Törzsadat átvétele", "Átvesszük a törzsadatot"],
+    },
+    {
+      save: "a készletkezelés kapcsolója",
+      before: { ...localDetail, stockTracked: true },
+      call: api.setStockTracked,
+      buttons: ["Készlet nélkülivé teszem"],
+    },
+    {
+      save: "a webshop kapcsolója",
+      before: { ...localDetail, webshopExcluded: true },
+      call: api.setWebshopExcluded,
+      buttons: ["Webshopra is felveszem"],
+    },
+  ])(
+    "$save után újratöltés nélkül ott a mondat a leírások fölött",
+    async ({ before, call, buttons }) => {
+      const sentence = "A webshop most nem ezt a két leírást mutatja";
+      const after = { ...before, catalogAuthority: "ACROPORA" as const };
+      api.detail.mockResolvedValueOnce(before);
+      call.mockImplementation(async () => {
+        // from here on the server's detail carries the flag; the answer does not
+        api.detail.mockResolvedValue({ ...after, shopShowsApprovedCopy: true });
+        return after;
+      });
+      render(<ProductDetailPage productId="product-1" />);
+      for (const name of buttons)
+        fireEvent.click(await screen.findByRole("button", { name }));
+      expect(await screen.findByText(sentence)).toBeInTheDocument();
+      expect(call).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  /*
+    BOTH TEXTS, AS THE SHOP SHOWS THEM (card 33dcdc59). What turns this red: the
+    long text missing from the page (it was, until the editor could write it),
+    or the order turned round.
+  */
+  it("a termékleírás a rövid és utána a hosszú szöveget mutatja", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      description: "<p>Rövid szöveg.</p>",
+      descriptionLong: "<p>Hosszú szöveg.</p>",
+    });
+    render(<ProductDetailPage productId="product-1" />);
+    const description = await screen.findByTestId("product-description");
+    expect(description.textContent?.replace(/\s+/g, "")).toBe(
+      "Rövidszöveg.Hosszúszöveg.",
+    );
   });
 
   it("a termékleírásban megtartja az engedélyezett HTML-formázást", async () => {

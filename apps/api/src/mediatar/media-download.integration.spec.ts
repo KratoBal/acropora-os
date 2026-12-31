@@ -119,6 +119,35 @@ describe(
       assert.notEqual(first.rows[0]!.id, second.rows[0]!.id);
     });
 
+    it("a video's whole size over 2 GiB (the video upload takes up to 4 GiB) is written and read back exactly: the byte column holds more than 32 bits", async () => {
+      // 2 147 483 647 is the 32-bit limit; the stage's 2 GiB and 3,96 GiB test videos (2 162 683 965 and 4 250 560 275 bytes) are the sizes that answered 500 on the playback
+      const sizes = [
+        2_147_483_647,
+        2_162_683_965,
+        4_250_560_275,
+        4 * 1024 ** 3,
+      ];
+      for (const [n, bytes] of sizes.entries())
+        assert.equal(
+          await repo.recordPlayback({
+            assetId: PIC_A,
+            actorId: userIds[n % 2]!,
+            bytes,
+            at: new Date(Date.UTC(2026, 11, 9, 12, 0) + n * 2 * 60 * 60_000),
+            windowMs: 60 * 60_000,
+          }),
+          true,
+        );
+      const rows = (
+        await repo.list({ assetId: PIC_A, page: 1, size: 200 })
+      ).rows.filter((r) => r.variant === "PLAYBACK");
+      assert.deepEqual(
+        rows.map((r) => r.bytes).sort((a, b) => a - b),
+        [...sizes].sort((a, b) => a - b),
+      );
+      assert.ok(rows.every((r) => typeof r.bytes === "number"));
+    });
+
     it("a playback start is a PLAYBACK row once per person and video in the window: a second start inside it writes none, another person or after the window writes (task os-mediatar-video-lejatszas)", async () => {
       const at = new Date(Date.UTC(2026, 11, 9, 12, 0));
       const hour = 60 * 60_000;

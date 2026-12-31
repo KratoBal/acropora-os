@@ -125,5 +125,17 @@ export function spanDays(
     withYear ? yearFormatter.format(at(day)) : shortDayLabel(day);
   return [label(from), label(to)];
 }
+/**
+ * Egy nap rövid alakja, és az évszám, ha nem az idei (korall, 669545aa, 8441-es komment): a hiány-lista egy „jan. 14."
+ * sora nem mondta meg, melyik január. Ugyanaz a szabály, mint a `spanDays`-é.
+ */
+export function shortDayLabelWithYear(
+  day: string,
+  today: string = budapestToday(),
+): string {
+  return day.slice(0, 4) === today.slice(0, 4)
+    ? shortDayLabel(day)
+    : yearFormatter.format(at(day));
+}
 export const monthLabel = (day: string) => monthFormatter.format(at(day));
 export const dayOfMonth = (day: string) => Number(day.slice(8, 10));

@@ -21,6 +21,7 @@ import {
   type ProductListItem,
   type ProductListResponse,
 } from "@acropora/types";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -243,6 +244,8 @@ export function ProductListPage() {
         brandId: state.brandId || undefined,
         shipping: state.shipping || undefined,
         husbandry: state.husbandry || undefined,
+        shopOnly: state.shopOnly || undefined,
+        noShopCategory: state.noShopCategory || undefined,
       })
       .then((response) => {
         if (!active) return;
@@ -318,7 +321,9 @@ export function ProductListPage() {
     state.categoryId ||
     state.brandId ||
     state.shipping ||
-    state.husbandry,
+    state.husbandry ||
+    state.shopOnly ||
+    state.noShopCategory,
   );
   const viewState = deriveProductListViewState({
     loading: loading && !data,
@@ -340,6 +345,11 @@ export function ProductListPage() {
 
   const openDetail = (product: ProductListItem) =>
     router.push(detailHref(product.id));
+  // A KIJELÖLT TERMÉKEK QR-LAPJA (Balázs 2026-12-12): az azonosítók az útvonalban mennek, a lap maga kéri el a kódokat (a bolti termékekre készül, a többit megnevezve kihagyja)
+  const openQrSheet = (ids: string[]) =>
+    router.push(
+      `/products/qr-lap?ids=${ids.map(encodeURIComponent).join(",")}`,
+    );
   const pageChange = (page: number) =>
     data
       ? replaceState(changeProductPage(state, page, data.pagination.totalPages))
@@ -469,6 +479,12 @@ export function ProductListPage() {
       cell: (product) => (
         <span className="text-pilot-grey-600">
           {formatMoney(product.grossPrice, "HUF", { fractionDigits: 2 })}
+          {product.priceSource === "unas_frozen" && product.grossPrice ? (
+            // a taken-over product with no own price: the number is the old shop's last one, and the row has to say so
+            <span className="block text-xs text-pilot-amber-700">
+              régi bolti ár
+            </span>
+          ) : null}
         </span>
       ),
     },
@@ -562,14 +578,13 @@ export function ProductListPage() {
         title="Termékek"
         description="A teljes termékkatalógus és webshop-megjelenések operatív áttekintése."
         actions={
-          <PilotButton
-            size="regular"
-            variant="secondary"
-            disabled
-            title="A termékszerkesztő egy következő sprintben készül el."
-          >
-            Új termék · hamarosan
-          </PilotButton>
+          canManage ? (
+            <Link href="/products/uj">
+              <PilotButton size="regular" variant="primary">
+                Új termék
+              </PilotButton>
+            </Link>
+          ) : null
         }
       />
 
@@ -642,6 +657,28 @@ export function ProductListPage() {
             onChange={(value) => updateFilter({ husbandry: value })}
             className="min-w-[160px] flex-[1_1_180px] [&_select]:h-10"
           />
+          <label className="flex h-10 items-center gap-2 whitespace-nowrap text-sm text-pilot-grey-700">
+            <input
+              type="checkbox"
+              aria-label="Csak bolti termékek"
+              checked={state.shopOnly}
+              onChange={(event) =>
+                updateFilter({ shopOnly: event.target.checked })
+              }
+            />
+            Csak bolti termékek
+          </label>
+          <label className="flex h-10 items-center gap-2 whitespace-nowrap text-sm text-pilot-grey-700">
+            <input
+              type="checkbox"
+              aria-label="Vásárolható, bolti kategória nélkül"
+              checked={state.noShopCategory}
+              onChange={(event) =>
+                updateFilter({ noShopCategory: event.target.checked })
+              }
+            />
+            Vásárolható, bolti kategória nélkül
+          </label>
           {/*
             A SÁV "SZŰRŐK TÖRLÉSE" LINKJE (Figma "Clear", meleg szöveg) CSAK
             AKKOR, HA VAN MIT TÖRÖLNI, ÉS NEM A "NINCS TALÁLAT" ÁLLAPOTBAN: ott
@@ -790,6 +827,13 @@ export function ProductListPage() {
                 }}
               >
                 Szállítási jelzők…
+              </PilotButton>
+              <PilotButton
+                size="regular"
+                variant="secondary"
+                onClick={() => openQrSheet([...selected])}
+              >
+                QR-lap nyomtatása
               </PilotButton>
               <button
                 type="button"

@@ -13,7 +13,10 @@ import {
 import {
   WEBSHOP_MAIL_KEYS,
   parseWebshopMailFacts,
+  WEBSHOP_LEGAL_TEST_VERSION,
+  WEBSHOP_LEGAL_VERSIONS,
   webshopLegalSendRefusal,
+  webshopLegalVersionKnown,
   webshopMailKey,
 } from "@acropora/types";
 
@@ -26,6 +29,7 @@ import {
   WEBSHOP_MAIL_FACTS_VERSION,
   webshopMailUsageGuidesOn,
 } from "./webshop-mail.config.js";
+import { WebshopLegalRepository } from "../../webshop-legal/webshop-legal.repository.js";
 import { WebshopMailGuard } from "./webshop-mail.guard.js";
 
 /**
@@ -58,6 +62,12 @@ export class WebshopMailController {
     @Optional()
     @Inject(WEBSHOP_MAIL_ENVIRONMENT)
     environment?: NodeJS.ProcessEnv,
+    /*
+      THE LEGAL TEXTS THE SETTINGS PAGE SAVES (acrobot 77757). Optional only so a test can build the controller without a database: with none
+      every legal block is the code's marked placeholder, which holds a live confirmation (the safe side).
+    */
+    @Optional()
+    private readonly legal?: WebshopLegalRepository,
   ) {
     this.environment = environment ?? process.env;
   }
@@ -82,13 +92,68 @@ export class WebshopMailController {
       the shop holds the mail and raises it instead of retrying. Logged here
       with the version only, no customer data: the shop's queue has the order.
     */
+    const legalTexts =
+      parsed.facts.template === "order-placed"
+        ? ((await this.legal?.texts()) ?? {})
+        : {};
+    const legalVersions =
+      parsed.facts.template === "order-placed"
+        ? ((await this.legal?.versionLabels()) ?? {})
+        : {};
+    let renderTexts = legalTexts;
     if (parsed.facts.template === "order-placed") {
-      const refusal = webshopLegalSendRefusal(parsed.facts.legal_version);
+      const refusal = webshopLegalSendRefusal(
+        parsed.facts.legal_version,
+        legalTexts,
+        undefined,
+        legalVersions,
+      );
       if (refusal) {
         this.logger.warn(
           `order-placed held: legal version ${JSON.stringify(parsed.facts.legal_version)} still has placeholders`,
         );
         throw new UnprocessableEntityException(refusal);
+      }
+      /*
+        A LIVE CONFIRMATION IS GOING OUT WITH THIS VERSION: it is locked from now on (acrobot 77794, 2026-12-22), and the mail carries the texts READ UNDER THAT LOCK
+        (barracuda, #3634): reading them before and stamping after would let a save land in between, and the mail would carry the old text while the version locks with
+        the new one. The judgement above was on texts read without the lock, so it is made again on the locked ones; a version that is not complete then is not
+        stamped (a held mail must not lock it). If the stamp cannot be written this throws (a 5xx: the shop retries): sending without it would leave a version that has
+        gone out and is still editable. The test shop's version is never locked (it sends all day with marked placeholders).
+      */
+      const sent = parsed.facts.legal_version?.trim();
+      /*
+        Only a version the OS KNOWS is stamped: the refusal above leaves an unknown id to the renderer (a 422 there), and a stamp would CREATE a row for it.
+      */
+      if (
+        this.legal &&
+        sent &&
+        sent !== WEBSHOP_LEGAL_TEST_VERSION &&
+        webshopLegalVersionKnown(sent, legalVersions)
+      ) {
+        const locked = await this.legal.stampAndRead(
+          sent,
+          legalVersions[sent]?.label ??
+            WEBSHOP_LEGAL_VERSIONS[sent]?.label ??
+            sent,
+          (texts) =>
+            webshopLegalSendRefusal(sent, texts, undefined, legalVersions) ===
+            null,
+        );
+        if (!locked.stamped) {
+          this.logger.warn(
+            `order-placed held: legal version ${JSON.stringify(sent)} changed to incomplete while it was being rendered`,
+          );
+          throw new UnprocessableEntityException(
+            webshopLegalSendRefusal(
+              sent,
+              locked.texts,
+              undefined,
+              legalVersions,
+            ) ?? "A jogi szövegek közben hiányossá váltak.",
+          );
+        }
+        renderTexts = locked.texts;
       }
     }
 
@@ -138,7 +203,7 @@ export class WebshopMailController {
     /* every webshop key has a default; a missing one is a code error, a 500 */
     if (!template) throw new Error(`No default template for ${key}`);
 
-    const mail = renderWebshopMail(template, facts);
+    const mail = renderWebshopMail(template, facts, renderTexts, legalVersions);
     if (!mail.ok) throw new UnprocessableEntityException(mail.reason);
     return {
       subject: mail.subject,

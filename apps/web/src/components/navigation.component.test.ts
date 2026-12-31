@@ -84,6 +84,7 @@ describe("navigation", () => {
       ["/webshop/rendelesek", "Rendelések"],
       ["/vevok", "Vevők"],
       ["/webshop/termekek", "Termékek a webshopban"],
+      ["/admin/kategoriak", "Kategóriák"],
       ["/admin/kezdolap", "Kezdőlap"],
       ["/admin/valogatasok", "Válogatások"],
       ["/admin/brands", "Márkák"],
@@ -96,6 +97,27 @@ describe("navigation", () => {
     1564264593444839436; "Akvarisztika" is acrobot's working name). The four
     pages keep their own entries, so their visibility does not change.
   */
+  it("the ICP entry needs the ICP right AND the aquariums right: either alone is not enough", () => {
+    expect(
+      isNavigationEntryVisible("icp", {
+        role: "OWNER",
+        permissions: ["icp.view", "aquariums.view"],
+      }),
+    ).toBe(true);
+    expect(
+      isNavigationEntryVisible("icp", {
+        role: "OWNER",
+        permissions: ["icp.view"],
+      }),
+    ).toBe(false);
+    expect(
+      isNavigationEntryVisible("icp", {
+        role: "OWNER",
+        permissions: ["aquariums.view"],
+      }),
+    ).toBe(false);
+  });
+
   it("puts the aquariums, the calculators, the ICP, the mortality log and the live animal arrivals under Akvarisztika", () => {
     expect(
       group("Akvarisztika").children.map((item) => [item.href, item.entryId]),
@@ -209,6 +231,7 @@ describe("navigation", () => {
           "Beszerzés",
           "Várható beérkezések",
           "Beszállítói árlisták",
+          "Vevői megkeresések",
           "Leltár",
           "Készlet-egyeztetés",
           "Készlet-kimenősor",
@@ -249,6 +272,7 @@ describe("navigation", () => {
           "Rendelések",
           "Vevők",
           "Termékek a webshopban",
+          "Kategóriák",
           "Kezdőlap",
           "Válogatások",
           "Márkák",
@@ -263,6 +287,7 @@ describe("navigation", () => {
           "Jelenléti ív",
           "NAV",
           "Számlázz.hu kapcsolat",
+          "AquaWiz",
           "Mértékegységek",
           "Eszköz-kategóriák",
           "Üzemeltetési napló sablonjai",
@@ -418,6 +443,7 @@ describe("navigation", () => {
       [null, "attendance"],
       ["Kapcsolatok", "nav-integration"],
       ["Kapcsolatok", "szamlazz-connection"],
+      ["Kapcsolatok", "aquawiz-connection"],
       ["Törzsadatok", "units-of-measure"],
       ["Törzsadatok", "asset-categories"],
       ["Törzsadatok", "operations-log-templates"],
@@ -456,6 +482,7 @@ describe("navigation", () => {
     ["/webshop/rendelesek", "webshop-medusa-orders", "Rendelések"],
     ["/vevok", "webshop-customers", "Vevők"],
     ["/webshop/termekek", "webshop-products", "Termékek a webshopban"],
+    ["/admin/kategoriak", "store-categories", "Kategóriák"],
     ["/admin/kezdolap", "homepage-content", "Kezdőlap"],
     ["/admin/valogatasok", "brands", "Válogatások"],
     ["/admin/brands", "brands", "Márkák"],
@@ -468,6 +495,11 @@ describe("navigation", () => {
     ["/beszerzes/varhato", "expected-arrivals", "Várható beérkezések"],
     ["/beszerzes/nav-szamlak", "nav-invoices", "NAV számla lekérés"],
     ["/beszerzes/arlistak", "price-lists", "Beszállítói árlisták"],
+    [
+      "/beszerzes/vevoi-megkeresesek",
+      "sourcing-requests",
+      "Vevői megkeresések",
+    ],
     ["/penzugy/szamlazas", "billing", "Számlázás"],
     ["/ajanlatok", "quotes", "Árajánlatok"],
     ["/megrendelesek", "partner-orders", "Megrendelések"],
@@ -511,6 +543,7 @@ describe("navigation", () => {
       "szamlazz-connection",
       "Számlázz.hu kapcsolat",
     ],
+    ["/admin/integrations/aquawiz", "aquawiz-connection", "AquaWiz"],
     ["/admin/users", "users", "Felhasználók"],
     ["/admin/jelenleti-iv", "attendance", "Jelenléti ív"],
     ["/beallitasok/matricak", "asset-labels", "QR-kód nyomtatás"],
@@ -878,6 +911,8 @@ describe("navigation", () => {
     // A Beszállítói árlisták a bevezetés UTÁN jöttek; a jog a forrásé
     // (`price-lists`, purchasing.view)
     "/beszerzes/arlistak": "purchasing.view",
+    // a Vevői megkeresések (beszerzes-s2) a bevezetés UTÁN jött; a jog a forrásé (sourcing.view, #3496)
+    "/beszerzes/vevoi-megkeresesek": "sourcing.view",
     // Az Elszámolások menüpont 2026-09-30-án váltotta a három külön tételt;
     // a jog ugyanaz, mint a három fülé volt.
     // A Számlázás menüpontja 2026-09-30-án jött, a bevezetés UTÁN; a jog az,
@@ -922,9 +957,12 @@ describe("navigation", () => {
     // a kutatási tudástár (S4): a bevezetés után felvett sor, a menü joga az olvasásé
     "/tudasbazis": "knowledge.view",
     "/admin/brands": "products.view",
+    // a bolti kategóriafa (kártya adf9ee85): a márkák joga, mint az API végpontjaié
+    "/admin/kategoriak": "products.view",
     "/beallitasok": "settings.manage",
     "/admin/integrations/nav": "settings.manage",
     "/admin/integrations/szamlazz/connection": "settings.manage",
+    "/admin/integrations/aquawiz": "settings.manage",
     "/admin/users": "users.manage",
     // Jelenléti ív (os-jelenleti-iv, S2b): a saját jogán, a felhasználó-kezelés nélkül is
     "/admin/jelenleti-iv": "attendance.manage",

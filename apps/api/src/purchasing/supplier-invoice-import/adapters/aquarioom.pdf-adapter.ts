@@ -49,20 +49,38 @@ import type {
  *     `documentKind: "PROFORMA"`. The order number on the first row links
  *     the proforma to its later invoice (`orderReference`).
  *
+ *   - FROM 2026-11-25 A DISCOUNT COLUMN (measured on the four documents the
+ *     production reader refused with PDF_LAYOUT_UNKNOWN: CM9437, FA00009368,
+ *     CM9480, FA00009423; card e07293b0). The header became "Reference |
+ *     Description | Qty | Unit Price | Disc. | Amount | VAT". The cell holds a
+ *     percent ("10,00") and stands only on a discounted row: the PDF has no
+ *     text in an empty cell, so an undiscounted row still has four numbers.
+ *     The amount is per-unit rounded (6 x 281,46 at 10 % is 1 519,86, not
+ *     1 519,88) and is taken as printed.
+ *   - From 2026-12-03 (CM9480 and its invoice FA00009423) the order row may
+ *     lose the space after "n°" ("AQUARIOOM Order n°14xxx"). Without it the
+ *     row was read as a 0,00 item and the order number was lost, so the
+ *     proforma no longer linked to its invoice.
+ *   - Everything else (the breaks, the totals, the proforma) is unchanged.
+ *
  * The seller's VAT id is "TVA Intra. : FR67529301244"; our own id on the
  * same page is "VAT Reg No. : HU23916229" and is never read as the seller's.
  */
 
 const SELLER_VAT = "FR67529301244";
 const TABLE_HEADER =
-  /^Reference \| Description \| Qty \| Unit Price \| Amount \| VAT$/;
+  /^Reference \| Description \| Qty \| Unit Price(?<disc> \| Disc\.)? \| Amount \| VAT$/;
 const TABLE_END =
   /^(Rate \||\d+ sur \d+|Bankverbindung|Bank Account|Banque|WEEE|=== oldal)/;
 const NUMBER = String.raw`-?\d{1,3}(?: \d{3})*(?:,\d+)?`;
 const ROW = new RegExp(
   String.raw`^(?<sku>[^|]*?) \| (?<name>[^|]+?) \| (?<qty>${NUMBER}) \| (?<price>${NUMBER}) \| (?<total>${NUMBER}) \| (?<vat>${NUMBER})$`,
 );
-const ORDER_ROW = /^CDE \| AQUARIOOM Order n° \d+/;
+/** A discounted row of the table with a "Disc." column. */
+const DISCOUNTED_ROW = new RegExp(
+  String.raw`^(?<sku>[^|]*?) \| (?<name>[^|]+?) \| (?<qty>${NUMBER}) \| (?<price>${NUMBER}) \| (?<disc>${NUMBER}) \| (?<total>${NUMBER}) \| (?<vat>${NUMBER})$`,
+);
+const ORDER_ROW = /^CDE \| AQUARIOOM Order n° ?\d+/;
 const CODE_TAIL = /^[A-Z0-9][A-Z0-9._/-]*$/;
 
 /** "1 094,66" -> 1094.66 */
@@ -79,11 +97,14 @@ function frenchDate(raw: string | undefined): string | null {
 function readLines(lines: readonly string[]): SupplierInvoiceImportLine[] {
   const out: SupplierInvoiceImportLine[] = [];
   let inTable = false;
+  let withDiscount = false;
   let last: SupplierInvoiceImportLine | null = null;
   for (const raw of lines) {
     const line = raw.trim();
-    if (TABLE_HEADER.test(line)) {
+    const header = TABLE_HEADER.exec(line);
+    if (header) {
       inTable = true;
+      withDiscount = header.groups?.disc !== undefined;
       last = null;
       continue;
     }
@@ -94,7 +115,10 @@ function readLines(lines: readonly string[]): SupplierInvoiceImportLine[] {
       continue;
     }
     if (ORDER_ROW.test(line)) continue;
-    const row = ROW.exec(line);
+    // a discount only where the table has its column: an old table's row
+    // never has five numbers, so nothing there is read as a percent
+    const row =
+      (withDiscount ? DISCOUNTED_ROW.exec(line) : null) ?? ROW.exec(line);
     if (row?.groups) {
       const sku = row.groups.sku!.trim();
       // the free-replacement note ("Free - SAV 875 | 0,00 | ...") has no
@@ -108,7 +132,8 @@ function readLines(lines: readonly string[]): SupplierInvoiceImportLine[] {
         quantity: frenchNumber(row.groups.qty!),
         unit: "db",
         unitNet: frenchNumber(row.groups.price!),
-        discountPercent: null,
+        discountPercent:
+          row.groups.disc === undefined ? null : frenchNumber(row.groups.disc),
         lineNet: frenchNumber(row.groups.total!),
         isCharge: isChargeDescription(row.groups.name!),
       };
@@ -148,7 +173,7 @@ export const aquarioomPdfAdapter: SupplierPdfAdapter = {
     const number = proforma
       ? /^Proforma No\. : \| (\S+)/m.exec(text)
       : /^Invoice No\. : \| (\S+)/m.exec(text);
-    const order = /^CDE \| AQUARIOOM Order n° (\d+)/m.exec(text);
+    const order = /^CDE \| AQUARIOOM Order n° ?(\d+)/m.exec(text);
     const date = /^Date : \| (\d{2}\/\d{2}\/\d{4})/m.exec(text);
     // the net total: "Total HT Net" where there is carriage; without it, the
     // FIRST "Grand Total" (the second is what is still to pay after the

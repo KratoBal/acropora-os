@@ -26,6 +26,7 @@ export const AI_SEARCH_DOCUMENT_SELECT = {
   mirrorState: true,
   catalogAuthority: true,
   description: true,
+  descriptionLong: true,
   brand: { select: { name: true } },
   categories: { select: { category: { select: { name: true } } } },
   variants: {
@@ -167,7 +168,11 @@ export class AiProductSearchWriter extends Repository {
          */
         where: {
           isActive: true,
-          OR: [{ mirrorState: null }, { mirrorState: { not: "MISSING" } }],
+          OR: [
+            { catalogAuthority: "ACROPORA" },
+            { mirrorState: null },
+            { mirrorState: { not: "MISSING" } },
+          ],
         },
       }),
       this.database.aiProductSearchDocument.count({

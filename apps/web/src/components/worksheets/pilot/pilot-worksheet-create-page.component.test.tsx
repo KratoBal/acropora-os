@@ -136,7 +136,7 @@ describe("PilotWorksheetCreatePage partner picker", () => {
     });
     expect(waiting.closest("select")).toBeDisabled();
     const hint = screen.getByText("Az eszközök a helyszín részfájából jönnek.");
-    expect(hint.className).toBe("text-xs text-pilot-grey-400");
+    expect(hint.className).toBe("text-xs text-pilot-grey-600");
     expect(hint.className).not.toContain("italic");
     // the location select is disabled too, and says what it waits for
     expect(

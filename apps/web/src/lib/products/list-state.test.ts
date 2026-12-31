@@ -25,6 +25,8 @@ describe("product list URL state", () => {
       brandId: "brand",
       shipping: "",
       husbandry: "",
+      shopOnly: false,
+      noShopCategory: false,
       page: 1,
       pageSize: 25,
     });
@@ -80,6 +82,47 @@ describe("product list URL state", () => {
       "tartas=verified",
     );
     assert.equal(serializeProductListState(DEFAULT_PRODUCT_LIST_STATE), "");
+  });
+
+  it("the shop-only filter goes in the URL as bolti=1, only that exact value counts, the default is omitted", () => {
+    assert.equal(
+      parseProductListState(new URLSearchParams("bolti=1")).shopOnly,
+      true,
+    );
+    for (const odd of ["bolti=0", "bolti=true", "bolti="])
+      assert.equal(
+        parseProductListState(new URLSearchParams(odd)).shopOnly,
+        false,
+        odd,
+      );
+    assert.equal(
+      serializeProductListState({
+        ...DEFAULT_PRODUCT_LIST_STATE,
+        shopOnly: true,
+      }),
+      "bolti=1",
+    );
+    assert.equal(serializeProductListState(DEFAULT_PRODUCT_LIST_STATE), "");
+  });
+
+  it("the no-shop-category filter goes in the URL as kategoriaNelkul=1, and only that value counts", () => {
+    assert.equal(
+      parseProductListState(new URLSearchParams("kategoriaNelkul=1"))
+        .noShopCategory,
+      true,
+    );
+    assert.equal(
+      parseProductListState(new URLSearchParams("kategoriaNelkul=true"))
+        .noShopCategory,
+      false,
+    );
+    assert.equal(
+      serializeProductListState({
+        ...DEFAULT_PRODUCT_LIST_STATE,
+        noShopCategory: true,
+      }),
+      "kategoriaNelkul=1",
+    );
   });
 
   it("resets the page when filters change and clamps pagination", () => {

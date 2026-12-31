@@ -50,6 +50,7 @@ export async function medusaClientForProjection(
   out: { stdout(value: string): void; stderr(value: string): void },
   env: Record<string, string | undefined> = process.env,
   fetchImpl?: typeof fetch,
+  timeoutMs?: number,
 ): Promise<MedusaAdminClient> {
   const resolved = await credentials.resolve();
 
@@ -61,7 +62,12 @@ export async function medusaClientForProjection(
       `A tárolt hitelesítő adatot használom (${resolved.revision}).\n`,
     );
 
-  return medusaClientFromEnvironment(resolved.apiKey, env, fetchImpl);
+  return medusaClientFromEnvironment(
+    resolved.apiKey,
+    env,
+    fetchImpl,
+    timeoutMs,
+  );
 }
 
 /** Amit a parancs használ, ha a hívó nem ad mást: a tárolt kulcs útja. */

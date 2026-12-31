@@ -47,6 +47,35 @@ const bill = {
 };
 
 describe("collectedPdfIds", () => {
+  /*
+    A FIZETÉSI FELSZÓLÍTÁS NEM A SZÁMLA PDF-JE (kártya 67fb09ca; a GLS dunning@ levelei élesen ugyanazt a számlaszámot olvassák ki).
+    MI PIROSÍT: a korábban érkezett felszólítás áll elöl a számla PDF-jeként; a feladó "Név <cím>" alakja átmegy; a fájlnév-alapú
+    felszólítás jelölt marad; egy a szót csak a domainben viselő feladó kimarad.
+  */
+  it("leaves out a payment reminder, by its sender or its file name, though it arrived first", () => {
+    const reminder = doc({
+      id: "dunning-1",
+      fileName: "100031291_20261210.pdf",
+      createdAt: new Date("2026-10-01T08:00:00Z"),
+      sender: "GLS Hungary <dunning@gls-hungary.com>",
+    });
+    const named = doc({
+      id: "reminder-2",
+      fileName: "Payment_Reminder_KS2611679.pdf",
+      createdAt: new Date("2026-10-01T09:00:00Z"),
+    });
+    const invoice = doc({ sender: "szamlamelleklet@gls-hungary.com" });
+    assert.deepEqual(
+      collectedPdfIds(bill, collectedPdfIndex([reminder, named, invoice])),
+      ["col-1"],
+    );
+    // the word only in the domain says nothing about the letter
+    const domain = doc({ id: "col-2", sender: "szamla@dunning-tools.hu" });
+    assert.deepEqual(collectedPdfIds(bill, collectedPdfIndex([domain])), [
+      "col-2",
+    ]);
+  });
+
   it("párosít számlaszám és adószám-törzs szerint", () => {
     assert.deepEqual(collectedPdfIds(bill, collectedPdfIndex([doc()])), [
       "col-1",

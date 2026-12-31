@@ -35,6 +35,7 @@ import {
 import {
   SOURCE_EVIDENCE_TYPE,
   baseDomainOf,
+  unasLinkIsManufacturerSite,
   manufacturerSites,
   pageKey,
   sourceUrlProblem,
@@ -363,7 +364,15 @@ export function sourcesFor(
   facts: ProductFacts,
 ): RunSourceInput[] {
   const all: RunSourceInput[] = [...input.sources];
-  if (facts.unasManufacturerUrl && baseDomainOf(facts.unasManufacturerUrl))
+  // the UNAS link is a source only when it is plausibly the maker's own (card ee6b25a8): not our shop, and on a site we know for the brand
+  if (
+    facts.unasManufacturerUrl &&
+    unasLinkIsManufacturerSite(
+      facts.unasManufacturerUrl,
+      facts.brandWebsiteUrl,
+      facts.categoryBrandSites,
+    )
+  )
     all.push({ kind: "MANUFACTURER", url: facts.unasManufacturerUrl });
   const seen = new Set<string>();
   const unique = all.filter((source) => {

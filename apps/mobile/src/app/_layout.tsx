@@ -19,7 +19,7 @@ import { MessagesBadgeSync } from "@/components/messages/MessagesBadge";
 import { usePushNavigation } from "@/lib/notifications/usePushNavigation";
 import { queryClient } from "@/lib/query-client";
 import {
-  nativeSchemeFor,
+  applyNativeScheme,
   statusBarStyleFor,
 } from "@/lib/theme/theme-preference";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
@@ -63,7 +63,7 @@ export default function RootLayout() {
    * választásához kötjük; "system" esetén "unspecified", a rendszer állását követi (lásd `nativeSchemeFor`).
    */
   useEffect(() => {
-    Appearance.setColorScheme(nativeSchemeFor(preference));
+    applyNativeScheme(Appearance, preference);
   }, [preference]);
 
   // Checked before anything else mounts. A missing or unreadable server
@@ -315,6 +315,18 @@ function RootNavigator() {
       />
       <Stack.Screen name="szamlak/index" options={{ title: "Számlák" }} />
       <Stack.Screen name="szamlak/[id]" options={{ title: "Számla adatlap" }} />
+      <Stack.Screen
+        name="vevoi-megkeresesek/index"
+        options={{ title: "Vevői megkeresések" }}
+      />
+      <Stack.Screen
+        name="vevoi-megkeresesek/uj"
+        options={{ title: "Új megkeresés" }}
+      />
+      <Stack.Screen
+        name="vevoi-megkeresesek/[id]"
+        options={{ title: "Megkeresés" }}
+      />
       <Stack.Screen name="aquariums/index" options={{ title: "Akváriumok" }} />
       <Stack.Screen name="aquariums/new" options={{ title: "Új akvárium" }} />
       {/*

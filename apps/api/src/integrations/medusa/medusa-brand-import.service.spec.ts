@@ -40,7 +40,11 @@ function fakes(input: {
   createFails?: string[];
   /** a markak, amelyeknel a lekepezes irasa elbukik */
   linkFails?: string[];
+  /** az atcimkezes: a kulso azonositot elutasito Medusa (csak a handle megy), es a teljesen elbukó */
+  relabelRejectsExternalId?: boolean;
+  relabelFails?: boolean;
 }) {
+  const relabels: { id: string; patch: Record<string, string> }[] = [];
   const created: MedusaCollectionInput[] = [];
   const linked: { brandId: string; medusaId: string }[] = [];
   const relinked: { brandId: string; medusaId: string }[] = [];
@@ -68,6 +72,16 @@ function fakes(input: {
         external_id: payload.external_id,
       };
     },
+    updateProductCollection: async (
+      id: string,
+      patch: Record<string, string>,
+    ) => {
+      if (input.relabelFails) throw new Error("HTTP 500");
+      if (input.relabelRejectsExternalId && "external_id" in patch)
+        throw new Error("HTTP 400 Unrecognized fields: external_id");
+      relabels.push({ id, patch });
+      return { id, title: "x", handle: patch.handle ?? "x", external_id: null };
+    },
   } as unknown as MedusaAdminClient;
 
   const links = {
@@ -91,9 +105,101 @@ function fakes(input: {
     created,
     linked,
     relinked,
+    relabels,
     listCalls: () => listCalls,
   };
 }
+
+/*
+  A LEKEPEZETT, DE A MARKAOLDAL SZAMARA ELERHETETLEN GYUJTEMENY ATCIMKEZESE (K22). MI PIROSIT: ha a regi koteg gyujtemenye (`redsea`, halott
+  kulso azonosito) a marka sorara marad, es a markaoldal 404; ha a Medusa kulso-azonosito-elutasitasa leallitja a lepest ahelyett, hogy a
+  handle onmagaban menne; ha egy hiba a tobbi markat is leallitja; ha egy mar rendben levo gyujtemenyt (azonos handle) is atirunk.
+*/
+describe("MedusaBrandImportService: atcimkezes", () => {
+  const redSea = brand({ id: "brand-rs", name: "Red Sea", slug: "red-sea" });
+  const oldRedSea = {
+    id: "pcol_regi",
+    title: "RedSea",
+    handle: "redsea",
+    external_id: "regi-halott-azonosito",
+  };
+  const mapping = { brandId: "brand-rs", medusaCollectionId: "pcol_regi" };
+
+  it("a regi gyujtemenyre kulso azonositot es a marka handle-jet allitja, nem hoz letre masikat", async () => {
+    const f = fakes({ existing: [oldRedSea], mappings: [mapping] });
+    const report = await f.service.run(f.client, [redSea], now);
+    assert.deepEqual(f.relabels, [
+      {
+        id: "pcol_regi",
+        patch: { external_id: "brand-rs", handle: "red-sea" },
+      },
+    ]);
+    assert.deepEqual(f.created, []);
+    assert.equal(report.relabeled, 1);
+    assert.equal(report.relabeledHandleOnly ?? 0, 0);
+  });
+
+  it("ha a Medusa a kulso azonositot elutasitja, a handle onmagaban megy, es ez latszik a jelentesben", async () => {
+    const f = fakes({
+      existing: [oldRedSea],
+      mappings: [mapping],
+      relabelRejectsExternalId: true,
+    });
+    const report = await f.service.run(f.client, [redSea], now);
+    assert.deepEqual(f.relabels, [
+      { id: "pcol_regi", patch: { handle: "red-sea" } },
+    ]);
+    assert.equal(report.relabeled, 1);
+    assert.equal(report.relabeledHandleOnly, 1);
+    assert.match(report.relabelFirstError ?? "", /external_id/);
+    assert.deepEqual(report.failures, []);
+  });
+
+  it("ha az atcimkezes teljesen elbukik, a marka hibasort kap, es a tobbi marka folytatodik", async () => {
+    const other = brand({ id: "brand-2", name: "Tunze", slug: "tunze" });
+    const f = fakes({
+      existing: [oldRedSea],
+      mappings: [mapping],
+      relabelFails: true,
+    });
+    const report = await f.service.run(f.client, [redSea, other], now);
+    assert.deepEqual(
+      report.failures.map((x) => [x.ourId, x.phase]),
+      [["brand-rs", "relabel"]],
+    );
+    assert.deepEqual(f.created, [
+      { title: "Tunze", handle: "tunze", external_id: "brand-2" },
+    ]);
+  });
+
+  it("amit a markaoldal mar megtalal (azonos handle vagy a mi kulso azonositonk), ahhoz nem nyul", async () => {
+    const f = fakes({
+      existing: [
+        { id: "pcol_a", title: "OASE", handle: "oase", external_id: null },
+        {
+          id: "pcol_b",
+          title: "X",
+          handle: "regi-nev",
+          external_id: "brand-b",
+        },
+      ],
+      mappings: [
+        { brandId: "brand-a", medusaCollectionId: "pcol_a" },
+        { brandId: "brand-b", medusaCollectionId: "pcol_b" },
+      ],
+    });
+    const report = await f.service.run(
+      f.client,
+      [
+        brand({ id: "brand-a", name: "OASE", slug: "oase" }),
+        brand({ id: "brand-b", name: "Y", slug: "uj-nev" }),
+      ],
+      now,
+    );
+    assert.deepEqual(f.relabels, []);
+    assert.equal(report.relabeled ?? 0, 0);
+  });
+});
 
 describe("MedusaBrandImportService", () => {
   it("letrehozza a hianyzo gyujtemenyt, a mi handle es kulso azonosito ertekeinkkel", async () => {

@@ -19,12 +19,20 @@ import {
   tagsWithAdvance,
   WEBSHOP_ADVANCE_TAG,
   customerKeyOf,
+  giftCardSaleOf,
+  goodsOf,
   invoiceDraftOf,
+  invoicePaymentMethodChoices,
+  missingBuyerFill,
   invoiceRefusal,
   newCustomerOf,
   proformaDraftOf,
+  proformaOf,
   orderLanguageOf,
+  cancelledOrderRefusal,
 } from "./webshop-order-invoice.rules.js";
+import { linesOf } from "./webshop-order-detail.rules.js";
+import { nothingToPayOf } from "./webshop-order-credits.rules.js";
 
 /*
   A WEBSHOP RENDELÉS SZÁMLÁJÁNAK SZABÁLYAI. MI PIROSÍT: a számla bruttója nem a
@@ -138,7 +146,57 @@ const grossOf = (
     return Math.round((sum + Number(amounts.grossAmount)) * 100) / 100;
   }, 0);
 
+describe("the proforma on the order card: an unanswered letter", () => {
+  const shown = (emailStatus: string, lastOutcome: string | null) =>
+    proformaOf(
+      {
+        id: "p",
+        status: "ISSUED",
+        number: "D-1",
+        dueDate: null,
+        emailStatus,
+        lastOutcome,
+      },
+      new Date("2026-12-24T10:00:00Z"),
+    ).emailUnanswered;
+
+  it("is marked only when the stored FAILED comes from a send with no answer", () => {
+    assert.equal(shown("FAILED", "INDETERMINATE"), true);
+    assert.equal(shown("FAILED", "FAILED"), undefined);
+    // a new send is going: the old attempt says nothing about it
+    assert.equal(shown("SENDING", "INDETERMINATE"), undefined);
+  });
+});
+
 describe("the invoice draft from a webshop order", () => {
+  // card 243c26b7: a measured product is sold in packs ("10 ml", "kg"); the line says the pack, the count stays the count
+  it("a goods line says its product's OS unit, the count and the money unchanged; the rest is db", () => {
+    const plain = invoiceDraftOf(order(), { customerId: "cust_1", now: NOW });
+    const measured = invoiceDraftOf(order(), {
+      customerId: "cust_1",
+      now: NOW,
+      units: new Map([["CF-100", "10 ml"]]),
+    });
+    assert.ok(plain.ok && measured.ok);
+    assert.deepEqual(
+      measured.draft.lines.map((line) => line.unit),
+      ["db", "10 ml", "db", "db"],
+    );
+    assert.deepEqual(
+      measured.draft.lines.map((line) => ({ ...line, unit: "db" })),
+      plain.draft.lines,
+    );
+  });
+
+  it("a variant that only repeats the product in other spacing or case is not named twice", () => {
+    const input = order();
+    input.items![1] = { ...input.items![1]!, variant_title: "CORAL  Food " };
+    const result = invoiceDraftOf(input, { customerId: "cust_1", now: NOW });
+    assert.ok(result.ok);
+    assert.equal(result.draft.lines[1]!.description, "Coral Food");
+    assert.equal(linesOf(input.items).lines[1]!.variantTitle, null);
+  });
+
   it("every line, the shipping and the COD fee; the gross is the order total", () => {
     const result = invoiceDraftOf(order(), { customerId: "cust_1", now: NOW });
     assert.ok(result.ok);
@@ -199,10 +257,15 @@ describe("the invoice draft from a webshop order", () => {
               },
             ],
     });
-  const dueFor = (provider: string | null, now: Date) => {
+  const dueFor = (
+    provider: string | null,
+    now: Date,
+    paymentMethod?: string | null,
+  ) => {
     const result = invoiceDraftOf(paidWith(provider), {
       customerId: "cust_1",
       now,
+      paymentMethod,
     });
     assert.equal(result.ok, true);
     return result.ok ? result.draft : null;
@@ -230,7 +293,6 @@ describe("the invoice draft from a webshop order", () => {
   it("every other payment method (cash on delivery, transfer, nothing recorded, an unknown provider): the issue day + 8", () => {
     for (const [provider, method] of [
       ["pp_acropora_cod", "Utánvét"],
-      ["pp_system_default", "Átutalás"],
       ["pp_something_new", "Átutalás"],
       [null, "Átutalás"],
     ] as const) {
@@ -239,6 +301,46 @@ describe("the invoice draft from a webshop order", () => {
       assert.equal(draft.dueDate, "2026-11-19", String(provider));
       assert.equal(draft.fulfillmentDate, "2026-11-11", String(provider));
     }
+  });
+
+  /*
+    A PAY-AT-STORE ORDER (Balázs, 2026-12-17 08:12:52 UTC): "Készpénz" by default, "Bankkártya" when the person picks it; it
+    stood as "Átutalás" before (the test purchase, f3d9e083). WHAT TURNS RED: the old "Átutalás"; a pick ignored; a pick that is
+    not offered taking effect; a pick changing another order's method.
+  */
+  it("a pay-at-store order: Készpénz by default, Bankkártya when picked, both due the same day (paid at the counter), nothing else", () => {
+    const now = new Date("2026-11-11T10:00:00.000Z");
+    assert.equal(
+      invoicePaymentMethodChoices(paidWith("pp_system_default"))?.join(","),
+      "Készpénz,Bankkártya",
+    );
+    assert.equal(
+      invoicePaymentMethodChoices(paidWith("pp_stripe_stripe")),
+      null,
+    );
+    assert.equal(invoicePaymentMethodChoices(paidWith(null)), null);
+    const card = dueFor("pp_system_default", now, "Bankkártya")!;
+    assert.deepEqual(
+      [card.paymentMethod, card.dueDate],
+      ["Bankkártya", "2026-11-11"],
+    );
+    // paid at the counter on the fulfilment: due the same day, cash or card (acrobot 75865)
+    for (const pick of ["Készpénz", null]) {
+      const cash = dueFor("pp_system_default", now, pick)!;
+      assert.deepEqual(
+        [cash.paymentMethod, cash.dueDate],
+        ["Készpénz", "2026-11-11"],
+        String(pick),
+      );
+    }
+    assert.equal(
+      dueFor("pp_system_default", now, "Átutalás")!.paymentMethod,
+      "Készpénz",
+    );
+    assert.equal(
+      dueFor("pp_acropora_cod", now, "Bankkártya")!.paymentMethod,
+      "Utánvét",
+    );
   });
 
   it("the (default, cash on delivery) webshop invoice's due date is the issue day plus 8 days, the fulfilment is the issue day", () => {
@@ -1063,5 +1165,586 @@ describe("a cancelled webshop order", () => {
 
   it("the order is read with Medusa's own state", () => {
     assert.ok(ORDER_DETAIL_FIELDS.split(",").includes("status"));
+  });
+
+  // without these the invoice line silently names a default variant's stale name again (d39c4bd0)
+  it("the order is read with the product's options, to tell a default variant", () => {
+    const fields = ORDER_DETAIL_FIELDS.split(",");
+    assert.ok(fields.includes("items.variant.product.options.title"));
+    assert.ok(fields.includes("items.variant.product.options.values.value"));
+  });
+});
+
+/*
+  A KÁRTYA ELADÁSA (kártya fc2b3d19, S5; az A változat, acrobot 72148). MI PIROSÍT: a kártya eladása rendes számla lesz az
+  előlegszámla helyett; a vázlat azonosítója nem a rendelésé (két bizonylat jöhetne egy rendelésre); a sor nem mondja, hogy előleg;
+  a vegyes rendelésre mégis készül vázlat; egy áru-rendelés alakja megváltozik.
+*/
+describe("ajándékkártya eladása (S5)", () => {
+  const card = (over: Record<string, unknown> = {}) => ({
+    id: "gc1",
+    title: "Ajándékkártya",
+    product_title: "Ajándékkártya",
+    variant_title: null,
+    variant_sku: null,
+    quantity: 1,
+    unit_price: 5000,
+    is_tax_inclusive: true,
+    total: 5000,
+    metadata: { acropora_line_item_kind: "gift_card" },
+    tax_lines: rate(27),
+    ...over,
+  });
+  // the stage order #175 (acrobot 72065): one card, 5 000 Ft, 27%, paid by Stripe
+  // captured 2026-10-03 22:30 UTC: already 10-04 in Budapest, two days before NOW (10-05 23:30 Budapest)
+  const CAPTURED_AT = "2026-10-03T22:30:00.000Z";
+  const cardOrder = (
+    items = [card()],
+    capturedAt: string | null = CAPTURED_AT,
+  ) =>
+    order({
+      id: "order_175",
+      display_id: 175,
+      total: 5000,
+      subtotal: 5000,
+      shipping_total: 0,
+      items: items as MedusaOrderDetailRow["items"],
+      shipping_methods: [],
+      payment_collections: [
+        {
+          status: "captured",
+          amount: 5000,
+          authorized_amount: 5000,
+          captured_amount: 5000,
+          refunded_amount: 0,
+          payments: [
+            {
+              id: "pay_s",
+              provider_id: "pp_stripe_stripe",
+              data: null,
+              captured_at: capturedAt,
+            },
+          ],
+        },
+      ],
+    });
+
+  it("a kártya-rendelés eladás, az áru-rendelés nem, a kettő keverve vegyes", () => {
+    assert.equal(giftCardSaleOf(cardOrder()), "sale");
+    assert.equal(giftCardSaleOf(order()), "none");
+    assert.equal(
+      giftCardSaleOf({
+        items: [
+          ...(order().items ?? []),
+          card(),
+        ] as MedusaOrderDetailRow["items"],
+      }),
+      "mixed",
+    );
+    assert.equal(giftCardSaleOf({ items: [] }), "none");
+  });
+
+  it("az előleg-alakban előlegszámla a rendelés saját azonosítóján, 27%, előleg-sorral", () => {
+    const result = invoiceDraftOf(cardOrder(), {
+      customerId: "c1",
+      now: NOW,
+      giftCardShape: "advance",
+    });
+    assert.ok(result.ok, result.ok ? "" : result.message);
+    assert.equal(result.draft.documentType, "ADVANCE_INVOICE");
+    assert.equal(result.draft.id, "webshop-order_175");
+    assert.deepEqual(
+      result.draft.lines.map((line) => [line.description, line.vatRatePercent]),
+      [["Előleg: Ajándékkártya (egycélú utalvány)", "27"]],
+    );
+    assert.equal(grossOf(result.draft.lines), 5000);
+  });
+
+  it("a teljesítés és a határidő a pénz levonásának budapesti napja, nem a kiállításé (barracuda, #3489)", () => {
+    const result = invoiceDraftOf(cardOrder(), { customerId: "c1", now: NOW });
+    assert.ok(result.ok);
+    assert.equal(result.draft.fulfillmentDate, "2026-10-04");
+    assert.equal(result.draft.dueDate, "2026-10-04");
+  });
+
+  it("levonás nélkül nincs bizonylat, és a mondat megmondja, mire vár", () => {
+    const result = invoiceDraftOf(cardOrder([card()], null), {
+      customerId: "c1",
+      now: NOW,
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.ok ? "" : result.message, /még nem vonták le/);
+  });
+
+  it("egy áru-rendelés napja változatlanul a kiállításé, akkor is, ha a fizetésen capture-idő áll", () => {
+    const goods = order({
+      payment_collections: [
+        {
+          status: "captured",
+          amount: 26840,
+          authorized_amount: 26840,
+          captured_amount: 26840,
+          refunded_amount: 0,
+          payments: [
+            {
+              id: "pay_g",
+              provider_id: "pp_stripe_stripe",
+              data: null,
+              captured_at: CAPTURED_AT,
+            },
+          ],
+        },
+      ],
+    });
+    const result = invoiceDraftOf(goods, { customerId: "c1", now: NOW });
+    assert.ok(result.ok, result.ok ? "" : result.message);
+    assert.equal(result.draft.fulfillmentDate, "2026-10-05");
+  });
+
+  it("az alapértelmezett alak az előleg", () => {
+    const result = invoiceDraftOf(cardOrder(), { customerId: "c1", now: NOW });
+    assert.ok(result.ok);
+    assert.equal(result.draft.documentType, "ADVANCE_INVOICE");
+  });
+
+  it("az utalvány-alakban rendes számla, a sor a webshop neve", () => {
+    const result = invoiceDraftOf(cardOrder(), {
+      customerId: "c1",
+      now: NOW,
+      giftCardShape: "voucher",
+    });
+    assert.ok(result.ok);
+    assert.equal(result.draft.documentType, "INVOICE");
+    assert.equal(result.draft.lines[0]!.description, "Ajándékkártya");
+  });
+
+  it("a vegyes rendelésre nem készül vázlat, és a mondat megmondja, miért", () => {
+    const mixed = cardOrder([card(), ...(order().items ?? [])] as never);
+    const result = invoiceDraftOf(mixed, { customerId: "c1", now: NOW });
+    assert.equal(result.ok, false);
+    assert.match(
+      result.ok ? "" : result.message,
+      /ajándékkártya és áru is áll/,
+    );
+  });
+
+  it("ÁFA-kulcs nélküli kártya-sor: a megnevezett hiba áll, a tétel nevével", () => {
+    const result = invoiceDraftOf(cardOrder([card({ tax_lines: [] })]), {
+      customerId: "c1",
+      now: NOW,
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.ok ? "" : result.message, /„Ajándékkártya”/);
+  });
+
+  it("egy áru-rendelés változatlanul rendes számla, előleg-szó nélkül", () => {
+    const result = invoiceDraftOf(order(), {
+      customerId: "c1",
+      now: NOW,
+      giftCardShape: "advance",
+    });
+    assert.ok(result.ok);
+    assert.equal(result.draft.documentType, "INVOICE");
+    assert.ok(
+      result.draft.lines.every(
+        (line) => !line.description.startsWith("Előleg"),
+      ),
+    );
+  });
+});
+
+/*
+  A KÁRTYA BEVÁLTÁSA A SZÁMLÁN (kártya fc2b3d19, S5 2. PR). MI PIROSÍT: a levonás nem az eladás kulcsán áll, vagy a bruttója nem a
+  beváltott összeg; a számla bruttója nem a pénzben fizetett rész; egy más kulcsú tétel mellett mégis levon; az eladásnál többet vonna
+  le; a kártya nélküli jóváírásra mégis készül vázlat; a régi (díjbekérő) út megváltozik.
+*/
+describe("ajándékkártya beváltása (S5)", () => {
+  const credited = (over: Partial<MedusaOrderDetailRow> = {}) =>
+    order({
+      total: 21840,
+      credit_lines: [
+        {
+          id: "cl_1",
+          amount: 5000,
+          reference: "gift_card",
+          reference_id: "gcard_1",
+          metadata: null,
+        },
+      ],
+      ...over,
+    });
+  const deduction = {
+    documentNumber: "E-ELO-175",
+    rate: 27,
+    saleGross: 5000,
+    redeemedTotal: 5000,
+    last4: "9Q71",
+  };
+  const draft = (
+    o: MedusaOrderDetailRow,
+    deductions: Map<string, typeof deduction | null>,
+    giftCardShape?: "advance" | "voucher",
+  ) =>
+    invoiceDraftOf(o, {
+      customerId: "c1",
+      now: NOW,
+      giftCardDeductions: deductions,
+      ...(giftCardShape ? { giftCardShape } : {}),
+    });
+
+  it("a beváltott rész negatív 27%-os sor az eladás bizonylatának számával, a számla a pénzben fizetett rész", () => {
+    const result = draft(credited(), new Map([["cl_1", deduction]]));
+    assert.ok(result.ok, result.ok ? "" : result.message);
+    const last = result.draft.lines.at(-1)!;
+    assert.equal(
+      last.description,
+      "Levont előleg: E-ELO-175 (ajándékkártya …9Q71)",
+    );
+    assert.equal(last.vatRatePercent, "27");
+    assert.ok(last.unitNet.startsWith("-"));
+    assert.equal(grossOf([last]), -5000);
+    assert.equal(grossOf(result.draft.lines), 21840);
+  });
+
+  it("az utalvány-alakban ugyanaz a sor, a másik szöveggel", () => {
+    const result = draft(credited(), new Map([["cl_1", deduction]]), "voucher");
+    assert.ok(result.ok);
+    assert.equal(
+      result.draft.lines.at(-1)!.description,
+      "Ajándékkártyával fizetve: …9Q71 (ÁFA az eladáskor elszámolva, E-ELO-175)",
+    );
+  });
+
+  it("egy OS-ből kiadott kártya (null) a régi 0%-os fizetési sor marad", () => {
+    const result = draft(credited(), new Map([["cl_1", null]]));
+    assert.ok(result.ok);
+    const last = result.draft.lines.at(-1)!;
+    assert.equal(last.description, "Ajándékkártyával kifizetve");
+    assert.equal(last.vatRatePercent, "0");
+  });
+
+  it("levonás-térkép nélkül (díjbekérő) a régi sor marad", () => {
+    const result = invoiceDraftOf(credited(), { customerId: "c1", now: NOW });
+    assert.ok(result.ok);
+    assert.equal(
+      result.draft.lines.at(-1)!.description,
+      "Ajándékkártyával kifizetve",
+    );
+  });
+
+  it("a térképben nem szereplő kártyás jóváírásra nincs vázlat", () => {
+    const result = draft(credited(), new Map());
+    assert.equal(result.ok, false);
+    assert.match(
+      result.ok ? "" : result.message,
+      /nem tudjuk, melyik kártyáról/,
+    );
+  });
+
+  it("más kulcsú tétel mellett nincs levonás, a mondat megnevezi a két kulcsot", () => {
+    const items = (order().items ?? []).map((item, index) =>
+      index === 0 ? { ...item, tax_lines: rate(5) } : item,
+    );
+    const result = draft(credited({ items }), new Map([["cl_1", deduction]]));
+    assert.equal(result.ok, false);
+    assert.match(
+      result.ok ? "" : result.message,
+      /27% ÁFA-val kelt el.*5%-os tétel/,
+    );
+  });
+
+  it("az eladásnál többet nem von le, és a webshop túlfogyását sem engedi", () => {
+    const tooMuch = draft(
+      credited(),
+      new Map([["cl_1", { ...deduction, saleGross: 4000 }]]),
+    );
+    assert.equal(tooMuch.ok, false);
+    assert.match(
+      tooMuch.ok ? "" : tooMuch.message,
+      /több, mint amennyiért eladtuk/,
+    );
+    const overUsed = draft(
+      credited(),
+      new Map([["cl_1", { ...deduction, redeemedTotal: 6000 }]]),
+    );
+    assert.equal(overUsed.ok, false);
+    assert.match(
+      overUsed.ok ? "" : overUsed.message,
+      /6000 HUF értékben fogyott/,
+    );
+  });
+});
+
+/*
+  AZ ÜRES PARTNER-MEZŐ HIÁNYZÓ ADAT (75969-75971). MI PIROSÍT: egy meglévő cím vagy adószám felülíródna; az üres cím vagy adószám nem
+  töltődik; egy hiányzó rendelés-cím mellett is kitöltés készül.
+*/
+/*
+  THE SURPLUS WRITTEN BACK TO THE CARD (card d305e78a): 27 340 on the card, 500 back, the order costs 26 840. MI PIROSÍT: the
+  negative line is ignored, so the lines do not add up to the total and no invoice is made.
+*/
+describe("an order whose card surplus went back", () => {
+  it("is invoiced with what the card really paid", () => {
+    const result = invoiceDraftOf(
+      order({
+        total: 0,
+        credit_lines: [27340, -500].map((amount, index) => ({
+          id: `cl_${index}`,
+          amount,
+          reference: "gift_card",
+          reference_id: "gcard_1",
+          metadata: null,
+        })),
+        payment_collections: [],
+      }),
+      { customerId: "c1", now: NOW },
+    );
+    assert.ok(result.ok, result.ok ? "" : result.message);
+    assert.equal(grossOf(result.draft.lines), 0);
+    assert.equal(result.draft.paymentMethod, "Ajándékkártya");
+  });
+});
+
+describe("missingBuyerFill", () => {
+  const company = order({
+    billing_address: {
+      first_name: "Anna",
+      last_name: "Kiss",
+      company: "Kitalált Kft.",
+      address_1: "Fő utca 1.",
+      city: "Budapest",
+      postal_code: "1011",
+      country_code: "hu",
+      metadata: { tax_id: "12345678-2-42" },
+    },
+  });
+  const empty = { taxNumber: null, postalCode: null, city: null, line: null };
+  it("fills the empty address and tax number from the order", () => {
+    const fill = missingBuyerFill(company, empty);
+    assert.equal(fill?.address?.postalCode, "1011");
+    assert.equal(fill?.address?.line1, "Fő utca 1.");
+    assert.equal(fill?.taxNumber, "12345678-2-42");
+    assert.equal(
+      missingBuyerFill(company, {
+        ...empty,
+        postalCode: " ",
+        city: "",
+        line: "",
+      })?.address?.city,
+      "Budapest",
+    );
+  });
+  it("leaves what the partner has, and fills nothing without an order address", () => {
+    assert.equal(
+      missingBuyerFill(company, {
+        taxNumber: "99999999-2-41",
+        postalCode: "1106",
+        city: "Budapest",
+        line: "Pesti Gábor utca 35",
+      }),
+      null,
+    );
+    assert.equal(
+      missingBuyerFill(company, { ...empty, taxNumber: "99999999-2-41" })
+        ?.taxNumber,
+      undefined,
+    );
+    assert.equal(
+      missingBuyerFill(
+        order({ billing_address: null, shipping_address: null }),
+        empty,
+      ),
+      null,
+    );
+  });
+});
+
+// card 24a40d20: the goods lines name their OS product (the invoice takes them from stock); nothing else does
+describe("invoiceDraftOf: the stock's products", () => {
+  const stockProducts = new Map([
+    ["RSP-20", { productId: "p1", variantId: "v1" }],
+    ["CF-100", { productId: "p2", variantId: "v2" }],
+  ]);
+  const productsOf = (input: Parameters<typeof invoiceDraftOf>[1]) => {
+    const result = invoiceDraftOf(order(), input);
+    assert.ok(result.ok);
+    return result.draft.lines.map((line) => [
+      line.productId,
+      line.variantId ?? null,
+    ]);
+  };
+  const base = { customerId: "c1", now: new Date("2026-10-05T12:00:00Z") };
+
+  it("goods lines get product and variant; the fee and the shipping none", () => {
+    assert.deepEqual(productsOf({ ...base, stockProducts }), [
+      ["p1", "v1"],
+      ["p2", "v2"],
+      [null, null],
+      [null, null],
+    ]);
+  });
+
+  it("without the map (switch off) no line names a product", () => {
+    assert.ok(productsOf(base).every(([product]) => product === null));
+  });
+
+  it("goodsOf leaves out the fee line", () => {
+    assert.deepEqual(
+      goodsOf(order()).map((line) => [line.sku, line.quantity]),
+      [
+        ["RSP-20", 1],
+        ["CF-100", 2],
+      ],
+    );
+  });
+});
+
+/*
+  A TELJESEN FEDEZETT RENDELÉS SZÁMLÁJA (kártya 50df4bfe; a teszt #332 alakja). MI PIROSÍT: a mód „Átutalás”, a határidő a
+  kiállítás utáni nyolcadik nap; a pont vagy a kupon fedezte rendelés utalást vár; a pultnál fizetősön módot kell választani; a
+  részben fedezett, a pénzt tartó, a lemondott vagy ismeretlen jóváírású rendelés is így megy ki.
+*/
+describe("the invoice of an order with nothing left to pay", () => {
+  const credit = (reference: string, amount: number) => ({
+    id: "cl_1",
+    amount,
+    reference,
+    reference_id: null,
+    metadata: null,
+  });
+  const collection = (over: Record<string, unknown> = {}) =>
+    [
+      {
+        status: "not_paid",
+        amount: 0,
+        authorized_amount: 0,
+        captured_amount: 0,
+        refunded_amount: 0,
+        payments: [],
+        ...over,
+      },
+    ] as unknown as MedusaOrderDetailRow["payment_collections"];
+  const covered = (over: Partial<MedusaOrderDetailRow> = {}) =>
+    order({
+      total: 0,
+      credit_lines: [credit("gift_card", 26840)],
+      payment_collections: [],
+      ...over,
+    });
+  const draftOf = (o: MedusaOrderDetailRow) => {
+    const result = invoiceDraftOf(o, { customerId: "c1", now: NOW });
+    assert.ok(result.ok, result.ok ? "" : result.message);
+    return result.draft;
+  };
+
+  it("names the gift card, is due on its issue day and comes to 0", () => {
+    const draft = draftOf(covered());
+    assert.equal(draft.paymentMethod, "Ajándékkártya");
+    assert.equal(draft.dueDate, "2026-10-05");
+    assert.equal(grossOf(draft.lines), 0);
+  });
+
+  it("covered by points or a coupon alone, it is cash on the same day", () => {
+    const points = draftOf(
+      covered({ credit_lines: [credit("loyalty_points", 26840)] }),
+    );
+    assert.deepEqual(
+      [points.paymentMethod, points.dueDate],
+      ["Készpénz", "2026-10-05"],
+    );
+    const coupon = draftOf(
+      covered({
+        credit_lines: [],
+        discount_total: 26840,
+        items: order().items.map((item) => ({ ...item, total: 0 })),
+        shipping_methods: [],
+      }),
+    );
+    assert.deepEqual(
+      [coupon.paymentMethod, coupon.dueDate],
+      ["Készpénz", "2026-10-05"],
+    );
+  });
+
+  it("offers no choice of payment at the till", () => {
+    const atStore = collection({
+      payments: [{ id: "p", provider_id: "pp_system_default", data: null }],
+    });
+    assert.equal(
+      invoicePaymentMethodChoices(covered({ payment_collections: atStore })),
+      null,
+    );
+    assert.ok(
+      invoicePaymentMethodChoices(order({ payment_collections: atStore })),
+    );
+  });
+
+  it("is not one when money is on it, it is cancelled, partly covered or carries an unknown credit", () => {
+    for (const over of [
+      { total: 500 },
+      { status: "canceled" },
+      { credit_lines: [credit("mystery", 26840)] },
+      { credit_lines: [] },
+      { payment_collections: collection({ captured_amount: 100 }) },
+      { payment_collections: collection({ authorized_amount: 100 }) },
+      { total: null as unknown as number },
+    ])
+      assert.equal(nothingToPayOf(covered(over)), null, JSON.stringify(over));
+    // an amount only asked for is no money
+    assert.deepEqual(
+      nothingToPayOf(
+        covered({ payment_collections: collection({ amount: 26840 }) }),
+      ),
+      { giftCard: true },
+    );
+  });
+});
+
+/*
+  MORE CREDIT THAN THE ORDER (card d305e78a; on the test shop, order #333: items 11 500, gift card 12 000, total -500). MI PIROSÍT:
+  a negative total makes a draft (the invoice, the proforma), or a fully covered order (0, or Medusa's dust) stops being invoiceable.
+*/
+describe("an order with more credit than it costs", () => {
+  const overCovered = (total: number) =>
+    order({
+      total,
+      credit_lines: [
+        {
+          id: "cl_1",
+          amount: 26840 - total,
+          reference: "gift_card",
+          reference_id: null,
+          metadata: null,
+        },
+      ],
+      payment_collections: [],
+    });
+
+  it("makes neither an invoice nor a proforma, and says why", () => {
+    for (const build of [invoiceDraftOf, proformaDraftOf]) {
+      const result = build(overCovered(-500), { customerId: "c1", now: NOW });
+      assert.ok(!result.ok);
+      assert.match(result.message, /végösszege negatív \(-500 Ft\)/);
+    }
+  });
+
+  it("still invoices a total of 0 and the dust below it", () => {
+    for (const total of [0, -6.1e-21]) {
+      const result = invoiceDraftOf(overCovered(total), {
+        customerId: "c1",
+        now: NOW,
+      });
+      assert.ok(result.ok, result.ok ? "" : result.message);
+    }
+  });
+});
+
+// acrobot 81681. MI PIROSÍT: a soha ki nem fizetett rendelésen is visszatérítést állító mondat jön vissza
+describe("the sentence of a cancelled order", () => {
+  it("says what does not happen, and what to do only if money came", () => {
+    assert.equal(
+      cancelledOrderRefusal("canceled", "számla nem állítható ki"),
+      "A rendelés le van mondva a webshopban: számla nem állítható ki. Ha már érkezett rá pénz, azt kézzel kell visszautalni.",
+    );
   });
 });

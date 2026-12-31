@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post } from "@nestjs/common";
+import { Body, Controller, Get, Param, Post, Put } from "@nestjs/common";
 import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
 
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
@@ -17,6 +17,19 @@ export class WebshopGiftCardsController {
   @RequirePermissions(PERMISSIONS.SETTINGS_MANAGE)
   list() {
     return this.giftCards.list();
+  }
+
+  /* A dizájnok (fc2b3d19, S3), az `:id` ELŐTT, hogy a `designs` ne kártya-azonosítóként menjen. */
+  @Get("designs")
+  @RequirePermissions(PERMISSIONS.SETTINGS_MANAGE)
+  designs() {
+    return this.giftCards.designs();
+  }
+
+  @Put("designs")
+  @RequirePermissions(PERMISSIONS.SETTINGS_MANAGE)
+  saveDesigns(@Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
+    return this.giftCards.saveDesigns(body, user.id);
   }
 
   @Get(":id")

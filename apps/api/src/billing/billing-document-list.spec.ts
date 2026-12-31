@@ -28,7 +28,13 @@ import {
   type SimplePaySettlementLine,
   type MergeRow,
 } from "./billing-document-list.js";
-import { OWN_ROWS, TIG_DRAFT_ROWS } from "./billing-own-rows.js";
+import { projectExternalInvoice } from "./external-szamlazz-invoice.js";
+import { billingDocumentPath } from "@acropora/types";
+import {
+  OWN_ROWS,
+  OWN_STORNO_ROWS,
+  TIG_DRAFT_ROWS,
+} from "./billing-own-rows.js";
 import {
   BillingDocumentListRepository,
   orderNumbersByBuyerName,
@@ -96,6 +102,44 @@ describe("toListItem", () => {
       }),
     );
     assert.equal(item.grossAmount, "2985");
+  });
+
+  /* card abe56bac. WHAT TURNS RED: an unanswered send listed as a failed one, or an older success lost behind a newer attempt. */
+  it("marks an unanswered sending, and keeps the last success behind a newer attempt", () => {
+    const item = toListItem(
+      row({
+        status: "ISSUED",
+        emailStatus: "FAILED",
+        mailDeliveries: [
+          {
+            createdAt: new Date("2026-12-17T08:00:00Z"),
+            outcome: "INDETERMINATE",
+          },
+          { createdAt: new Date("2026-12-16T12:05:00Z"), outcome: "SENT" },
+        ],
+      } as never),
+    );
+    assert.equal(item.emailUnanswered, true);
+    assert.equal(item.emailSentAt, "2026-12-16T12:05:00.000Z");
+    assert.equal(
+      toListItem(row({ status: "ISSUED", emailStatus: "FAILED" }))
+        .emailUnanswered,
+      undefined,
+    );
+  });
+
+  it("names the last successful sending's time next to 'Kiküldve' (card ac1ac9b8), and none without one", () => {
+    const sent = toListItem(
+      row({
+        status: "ISSUED",
+        emailStatus: "SENT",
+        mailDeliveries: [
+          { createdAt: new Date("2026-12-16T12:05:00Z"), outcome: "SENT" },
+        ],
+      } as never),
+    );
+    assert.equal(sent.emailSentAt, "2026-12-16T12:05:00.000Z");
+    assert.equal(toListItem(row({ status: "ISSUED" })).emailSentAt, null);
   });
 
   it("keeps two decimals outside HUF", () => {
@@ -374,7 +418,10 @@ describe("listWhere", () => {
       listWhere({ q: "x", status: "ISSUED", documentType: "PROFORMA" }),
     ]) {
       // the scope sits under AND so the search's own OR cannot replace it
-      assert.deepEqual(where.AND, [{ OR: [OWN_ROWS, TIG_DRAFT_ROWS] }]);
+      // plus the own storno (acrobot 75325): an own invoice's storno is listed as own, not as its Számlázz.hu twin
+      assert.deepEqual(where.AND, [
+        { OR: [OWN_ROWS, TIG_DRAFT_ROWS, OWN_STORNO_ROWS] },
+      ]);
       // and nothing of it leaks to the top level where a filter could overwrite it
       assert.equal("direction" in where, false);
       assert.equal("sourceType" in where, false);
@@ -846,6 +893,103 @@ describe("the external documents on the list", () => {
       [ids(0, 2), ids(2, 2), ids(4, 2)],
       [["draft", "ext-01"], ["own-30", "ext-29"], ["own-28"]],
     );
+  });
+
+  /*
+    EGY NAPON BELÜL IS IDŐRENDBEN (Balázs hibajelzése 2026-12-16 14:25 UTC, acrobot 75325): a saját sor kelte időpont, a Számlázz.hu
+    feed soráé csak nap (éjfél UTC), ezért egy nap minden külső sora a saját sorok alá csúszott, és a 10:35-ös sztornó a 08:48-as
+    számlája alatt állt, közte négy külső számlával. MI PIROSÍT: a külső sor a nap saját sorai alá csúszik, ha közben érkezett; a
+    napon belül nem az időpont dönt; egy másik nap sora közéjük kerül.
+  */
+  it("within one day the known time decides: an own issue time against an external row's arrival", () => {
+    const own = (id: string, iso: string): MergeRow => ({
+      issueDate: new Date(iso),
+      createdAt: new Date(iso),
+      id,
+      item: { ...toListItem(row()), id },
+    });
+    const ext = (id: string, day: string, arrived: string): MergeRow => ({
+      issueDate: new Date(`${day}T00:00:00.000Z`),
+      createdAt: new Date(arrived),
+      id,
+      item: { ...toListItem(row()), id, origin: "EXTERNAL" },
+    });
+    const ids = mergeListRows(
+      [
+        own("E-CRPR-38-sztorno", "2026-12-16T09:35:40.000Z"),
+        own("E-CRPR-37", "2026-12-16T07:48:35.000Z"),
+        own("tegnapi", "2026-12-15T15:00:00.000Z"),
+      ],
+      [
+        ext("ACRW-dél", "2026-12-16", "2026-12-16T11:02:00.000Z"),
+        ext("ACRW-reggel", "2026-12-16", "2026-12-16T08:10:00.000Z"),
+        // pulled in a week later (feed-pull, NAV backfill): its hour is unknown; it stands where the database puts it, at the
+        // top of its day (the database orders a day's external rows by arrival, and the merge must follow that order)
+        ext("ACRW-behuzott", "2026-12-15", "2026-12-22T10:00:00.000Z"),
+        ext("ACRW-tegnap", "2026-12-15", "2026-12-15T18:00:00.000Z"),
+      ],
+      0,
+      10,
+    ).map((i) => i.id);
+    assert.deepEqual(ids, [
+      "ACRW-dél",
+      "E-CRPR-38-sztorno",
+      "ACRW-reggel",
+      "E-CRPR-37",
+      "ACRW-behuzott",
+      "ACRW-tegnap",
+      "tegnapi",
+    ]);
+    // the chosen issue-date sort the same way, both directions
+    const sorted = (direction: "asc" | "desc") =>
+      mergeListRows(
+        // each source comes sorted from the database in the chosen direction
+        direction === "asc"
+          ? [
+              own("E-CRPR-37", "2026-12-16T07:48:35.000Z"),
+              own("E-CRPR-38-sztorno", "2026-12-16T09:35:40.000Z"),
+            ]
+          : [
+              own("E-CRPR-38-sztorno", "2026-12-16T09:35:40.000Z"),
+              own("E-CRPR-37", "2026-12-16T07:48:35.000Z"),
+            ],
+        [ext("ACRW-reggel", "2026-12-16", "2026-12-16T08:10:00.000Z")],
+        0,
+        10,
+        { field: "issueDate", direction },
+      ).map((i) => i.id);
+    assert.deepEqual(sorted("asc"), [
+      "E-CRPR-37",
+      "ACRW-reggel",
+      "E-CRPR-38-sztorno",
+    ]);
+    assert.deepEqual(sorted("desc"), [
+      "E-CRPR-38-sztorno",
+      "ACRW-reggel",
+      "E-CRPR-37",
+    ]);
+  });
+
+  /*
+    A SAJÁT SZTORNÓ SAJÁT SOR (acrobot 75325): az OS-ben kiállított sztornó a listán saját, és az eredeti számla lapjára nyit, mert
+    saját részletek-oldala nincs. MI PIROSÍT: a sztornó sora nem nevezi meg az eredetit, vagy a saját azonosítójára (404) nyit.
+  */
+  it("an own storno is an own row that opens its original invoice's page", () => {
+    const storno = toListItem(
+      row({
+        documentType: "STORNO",
+        status: "ISSUED",
+        invoiceNumber: "E-CRPR-2026-38",
+        referencedInvoiceId: "inv-37",
+      } as never),
+    );
+    assert.equal(storno.origin, "OWN");
+    assert.equal(storno.stornoOf, "inv-37");
+    assert.equal(billingDocumentPath(storno), "/penzugy/szamlazas/inv-37");
+    assert.equal(toListItem(row()).stornoOf, undefined);
+    // its type label comes from the server: the web has no capabilities entry for STORNO (#3550 crashed the list without it)
+    assert.equal(storno.externalKindLabel, "Sztornó");
+    assert.equal(toListItem(row()).externalKindLabel, null);
   });
 });
 
@@ -1392,9 +1536,11 @@ describe("the own invoice and its Számlázz.hu twin (N2)", () => {
     const list = await repository.list({ page: 1, pageSize: 25 });
     assert.deepEqual(
       list.items.map((i) => [i.origin, i.documentNumber, i.paymentState]),
+      // the same day (09-30): the external row came in 10-01, the own one was issued 09-30 08:00; within a day the known time
+      // decides (acrobot 75325), and an external row's time is its arrival
       [
-        ["OWN", "ACRW-2026/00508", "PAID"],
         ["EXTERNAL", "KULSO-1", "UNKNOWN"],
+        ["OWN", "ACRW-2026/00508", "PAID"],
       ],
     );
     assert.equal(list.pagination.totalItems, 2);
@@ -1722,7 +1868,8 @@ describe("the search finds an external invoice by the name the list shows", () =
   });
 
   it("the list passes the order numbers of the query to the external filter", async () => {
-    let externalWhereSeen: unknown;
+    // a választék-lekérdezés (`where: {}`) is hívja: az összes látott feltétel közt kell lennie a rendelésszámosnak
+    const externalWhereSeen: unknown[] = [];
     const repository = new BillingDocumentListRepository();
     (repository as unknown as { database: unknown }).database = {
       $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
@@ -1734,7 +1881,7 @@ describe("the search finds an external invoice by the name the list shows", () =
       externalBillingDocument: {
         groupBy: async () => [],
         findMany: async (args: { where: unknown }) => {
-          externalWhereSeen ??= args.where;
+          externalWhereSeen.push(args.where);
           return [];
         },
         count: async () => 0,
@@ -1750,6 +1897,128 @@ describe("the search finds an external invoice by the name the list shows", () =
         '{"orderNumber":{"in":["47679-558779"]}}',
       ),
       JSON.stringify(externalWhereSeen),
+    );
+  });
+});
+
+/*
+  A SZÁMLASZÁM-ELŐTAG VÁLASZTÉKA UGYANABBÓL A HALMAZBÓL ÉPÜL, AMIT A LISTA MUTATHAT (Luca, 2026-12-16; a stage mérése: hat `TESZT-SZTORNO-` számú sor
+  látszott a listán, de a választék az `OWN_ROWS`-ból épült és nem látta őket, így a `TESZT` szűrő 97 sort adott a választék 91-e helyett). MI PIROSÍT: ha
+  a választék olvasása nem a lista feltételét (`ownWhere`, `externalWhere` szűrő nélkül) használja; ha a lista sorainak száma nem egyezik a választék
+  darabszámaival.
+*/
+describe("the number prefix choices are read from the list's own set", () => {
+  it("the facet reads use the list's where, and every number the list can show is counted under its own prefix", async () => {
+    const seen: { own: unknown[]; external: unknown[] } = {
+      own: [],
+      external: [],
+    };
+    const repository = new BillingDocumentListRepository();
+    (repository as unknown as { database: unknown }).database = {
+      $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
+      invoice: {
+        groupBy: async () => [],
+        findMany: async (args: {
+          where?: unknown;
+          select: Record<string, unknown>;
+        }) => {
+          if ("invoiceNumber" in args.select && !("lines" in args.select))
+            seen.own.push(args.where);
+          return "invoiceNumber" in args.select && !("lines" in args.select)
+            ? [
+                { invoiceNumber: "TESZT-2026-1" },
+                { invoiceNumber: "TESZT-2026-2" },
+                { invoiceNumber: "TESZT-SZTORNO-2026-3" },
+              ]
+            : [];
+        },
+        count: async () => 0,
+      },
+      externalBillingDocument: {
+        groupBy: async () => [],
+        findMany: async (args: { where?: unknown }) => {
+          seen.external.push(args.where);
+          return [];
+        },
+        count: async () => 0,
+      },
+      simplePayTransactionLine: { findMany: async () => [] },
+      outgoingPaymentMark: { findMany: async () => [] },
+      salesOrder: { findMany: async () => [] },
+      $queryRaw: async () => [],
+    };
+    const list = await repository.list({ page: 1, pageSize: 25 });
+    assert.deepEqual(list.facets.numberPrefixes, [
+      { prefix: "TESZT", count: 2 },
+      { prefix: "TESZT-SZTORNO", count: 1 },
+    ]);
+    // a választék saját olvasása a lista feltételét hordozza, nem az OWN_ROWS-t egymagában
+    const ownAll = ownWhere({});
+    assert.ok(
+      seen.own.some(
+        (where) =>
+          JSON.stringify(where) ===
+          JSON.stringify({
+            AND: [ownAll, { invoiceNumber: { not: null } }],
+          }),
+      ),
+      JSON.stringify(seen.own),
+    );
+    assert.ok(
+      seen.external.some(
+        (where) => JSON.stringify(where) === JSON.stringify(externalWhere({})),
+      ),
+      JSON.stringify(seen.external),
+    );
+  });
+});
+
+/*
+  THE 0 Ft INVOICE OF A FULLY COVERED ORDER, AS SZÁMLÁZZ.HU SENDS IT BACK (card 50df4bfe; acrobot read E-CR-2026-13 and -14 back from the
+  test account on 2026-12-25): `fizmodunified` is "egyéb" for the gift card, the gross is 0 and there is NO `kifizetesek` element,
+  although the invoice went out `fizetve=true`. WHAT TURNS THIS RED: such an invoice listed as unpaid or as "no data".
+  Only the fields the reading uses are copied; the parties are made up.
+*/
+describe("a 0 Ft invoice read back from the feed", () => {
+  const readBack = (method: string, unified: string) =>
+    projectExternalInvoice(`<?xml version="1.0" encoding="UTF-8"?>
+<szamla xmlns="http://www.szamlazz.hu/szamla">
+  <szallito><id>1</id><nev>Teszt Kft.</nev></szallito>
+  <alap><id>987942028</id><szamlaszam>E-CR-2026-13</szamlaszam><tipus>SZ</tipus><eszamla>3</eszamla>
+    <kelt>2026-12-25</kelt><telj>2026-12-25</telj><fizh>2026-12-25</fizh>
+    <fizmod>${method}</fizmod><fizmodunified>${unified}</fizmodunified>
+    <devizanem>HUF</devizanem></alap>
+  <vevo><nev>Teszt Vevő</nev></vevo>
+  <tetelek></tetelek>
+  <osszegek><totalossz><netto>0</netto><afa>0</afa><brutto>0</brutto></totalossz></osszegek>
+</szamla>`);
+  const stateOf = (method: string, unified: string) => {
+    const read = readBack(method, unified);
+    assert.equal(read.paymentsKnown, false);
+    return externalPaymentFields(
+      external({
+        grossAmount: D(read.grossAmount),
+        paidAmount: D(read.paidAmount),
+        paymentsKnown: read.paymentsKnown,
+        paymentMethod: read.paymentMethod,
+        paymentMethodUnified: read.paymentMethodUnified,
+      }),
+    );
+  };
+
+  it("is paid, for the gift card and for cash", () => {
+    assert.deepEqual(stateOf("Ajándékkártya", "egyéb"), {
+      paymentState: "PAID",
+      paidAmount: "0",
+      lastPaymentDate: null,
+      // not "CARD_AT_ORDER": read as a bank card it would mislead the bank reconciliation
+      paymentSource: "GIFT_CARD_AT_ORDER",
+    });
+    assert.equal(stateOf("Készpénz", "készpénz").paymentState, "PAID");
+    // the control: a bank card stays a bank card
+    assert.equal(
+      stateOf("Bankkártya", "bankkártya").paymentSource,
+      "CARD_AT_ORDER",
     );
   });
 });

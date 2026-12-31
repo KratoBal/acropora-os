@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   connectionErrorText,
   hasConnectionErrorText,
+  navLookupErrorText,
   type ConnectionSystem,
 } from "./connection-error-text";
 
@@ -67,5 +68,53 @@ describe("a kapcsolat-hibakódok mondatai", () => {
     expect(connectionErrorText("UNAS_CONNECTION_TIMEOUT", "UNAS")).toBe(
       "Az UNAS nem válaszolt időben.",
     );
+  });
+});
+
+/*
+  A NAV-LEKÉRDEZÉS HIBÁJA A PARTNER-ŰRLAPOKON (barracuda kapu 7.3, kártya 00fee78b). MI PIROSÍT: a NAV-kód nyersen marad a mondatban;
+  egy magyar mondat vagy egy böngésző-hiba elvész; egy űrlap, ami a NAV-ból tölt, a hibát a régi úton (a nyers `message`-dzsel) írja ki.
+*/
+describe("navLookupErrorText", () => {
+  it("turns a NAV code into a sentence, without the code", () => {
+    const mondat = navLookupErrorText(
+      new Error("NAV_CONNECTION_CONFIGURATION_MISSING"),
+    );
+    expect(mondat).toBe(
+      "A cégadatok nem kérdezhetők le a NAV-tól. A kapcsolat beállítása hiányzik.",
+    );
+    expect(navLookupErrorText(new Error("NAV_TAX_NUMBER_INVALID"))).toBe(
+      "A cégadatok nem kérdezhetők le a NAV-tól. A lekérdezéshez az adószám első nyolc számjegye kell.",
+    );
+    for (const cause of [
+      new Error("NAV_CONNECTION_TIMEOUT"),
+      new Error("NAV_VALAMI_UJ"),
+    ])
+      expect(navLookupErrorText(cause)).not.toMatch(/NAV_[A-Z]/);
+  });
+
+  it("keeps a sentence that is not a code, and has a fallback", () => {
+    expect(navLookupErrorText(new Error("Failed to fetch"))).toBe(
+      "Failed to fetch",
+    );
+    expect(navLookupErrorText("x")).toBe("A cégadatok nem kérdezhetők le.");
+  });
+
+  it("every form that fills from NAV reports its failure through it", () => {
+    const gyoker = join(process.cwd(), "src", "components");
+    const hivok = (readdirSync(gyoker, { recursive: true }) as string[])
+      .filter((ut) => /\.tsx?$/.test(ut) && !/\.test\./.test(ut))
+      .filter((ut) =>
+        readFileSync(join(gyoker, ut), "utf8").includes(
+          "navTaxpayerApi.lookup(",
+        ),
+      );
+    // the control: the four forms that fill from NAV today are found
+    expect(hivok.length).toBeGreaterThanOrEqual(4);
+    for (const ut of hivok)
+      expect(
+        readFileSync(join(gyoker, ut), "utf8"),
+        `${ut}: a NAV-hiba a navLookupErrorText-en át menjen`,
+      ).toContain("navLookupErrorText(cause)");
   });
 });

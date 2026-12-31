@@ -211,6 +211,18 @@ function OutgoingList({
     "",
   );
   const paymentMethod = params.get("fizmod") ?? "";
+  // a számlaszám előtagja (Luca, 2026-12-16): többes választás, vesszővel az URL-ben (`?elotag=ACRW,E-CRPR`); csak betűcsoport kötőjellel fogadható el
+  const numberPrefixes = useMemo(
+    () =>
+      (params.get("elotag") ?? "")
+        .split(",")
+        .map((part) => part.trim().toUpperCase())
+        .filter(
+          (part, index, all) =>
+            /^[A-Z]+(-[A-Z]+)*$/.test(part) && all.indexOf(part) === index,
+        ),
+    [params],
+  );
   // Fizetve / Nincs fizetve (Balázs, 2026-11-04); a részben fizetett a Nincs fizetve alá esik
   const paymentState = urlChoice(
     params,
@@ -229,6 +241,7 @@ function OutgoingList({
     origin ||
     period ||
     paymentMethod ||
+    numberPrefixes.length > 0 ||
     paymentState,
   );
 
@@ -263,6 +276,8 @@ function OutgoingList({
       value.set("to", range.to);
     }
     if (paymentMethod) value.set("paymentMethod", paymentMethod);
+    if (numberPrefixes.length)
+      value.set("numberPrefix", numberPrefixes.join(","));
     if (paymentState) value.set("paymentState", paymentState);
     if (apiSort) {
       value.set("sort", apiSort.sort);
@@ -276,6 +291,7 @@ function OutgoingList({
     origin,
     page,
     paymentMethod,
+    numberPrefixes,
     paymentState,
     period,
     status,
@@ -320,10 +336,20 @@ function OutgoingList({
       origin: null,
       idoszak: null,
       fizmod: null,
+      elotag: null,
       fizetes: null,
       page: null,
     });
   };
+  const togglePrefix = (prefix: string) =>
+    update({
+      elotag:
+        (numberPrefixes.includes(prefix)
+          ? numberPrefixes.filter((value) => value !== prefix)
+          : [...numberPrefixes, prefix]
+        ).join(",") || null,
+      page: null,
+    });
   const goToPage = (next: number) =>
     update({ page: next === 1 ? null : String(next) });
   const open = (item: BillingDocumentListItem) =>
@@ -446,6 +472,47 @@ function OutgoingList({
                 </option>
               ))}
             </PilotSelect>
+            <div
+              role="group"
+              aria-label="Számlaszám előtagja"
+              className="flex w-full flex-wrap items-center gap-2"
+            >
+              <span className="text-xs font-medium text-pilot-grey-500">
+                Számlaszám előtagja
+              </span>
+              {/* a választék a meglévő számokból jön; a választott előtag akkor is áll, ha a választék még nem jött meg */}
+              {[
+                ...new Set([
+                  ...(data?.facets?.numberPrefixes ?? []).map((f) => f.prefix),
+                  ...numberPrefixes,
+                ]),
+              ].map((prefix) => {
+                const active = numberPrefixes.includes(prefix);
+                const count = data?.facets?.numberPrefixes?.find(
+                  (f) => f.prefix === prefix,
+                )?.count;
+                return (
+                  <button
+                    key={prefix}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => togglePrefix(prefix)}
+                    className={`h-8 cursor-pointer rounded-full px-3 text-xs font-semibold ring-1 transition-colors ${
+                      active
+                        ? "bg-pilot-aqua-50 text-pilot-aqua-700 ring-pilot-aqua-200"
+                        : "bg-white text-pilot-grey-900 ring-pilot-grey-200 hover:bg-pilot-grey-50"
+                    }`}
+                  >
+                    {prefix}
+                    {count !== undefined ? (
+                      <span className="ml-1 font-normal text-pilot-grey-500">
+                        {count}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
           </>
         }
         primaryCount={
@@ -455,7 +522,8 @@ function OutgoingList({
           (period ? 1 : 0) +
           (invoiceFormat ? 1 : 0) +
           (origin ? 1 : 0) +
-          (paymentMethod ? 1 : 0)
+          (paymentMethod ? 1 : 0) +
+          (numberPrefixes.length ? 1 : 0)
         }
         hasFilters={hasFilters}
         onClear={clearFilters}

@@ -255,6 +255,40 @@ describe(
       assert.equal(draft.totals.grossAmount, "2985");
     });
 
+    /**
+     * A SZÁMLASZÁM ELŐTAGJA (Luca, 2026-12-16), valódi adatbázison: a kiállított szám (`SZAMLLIST-2026-1`) előtagja `SZAMLLIST`; a szám nélküli
+     * vázlat előtag-szűrővel nem jön; egy rövidebb előtag (`SZAMLL`) nem hozza a hosszabb, ismert előtag számait; a választék tartalmazza.
+     */
+    it("filters by the number's prefix, exactly, and offers the prefixes found", async () => {
+      const hit = await page(PREFIX, { numberPrefix: PREFIX });
+      assert.deepEqual(
+        hit.items.map((item) => item.id),
+        [issuedId],
+      );
+      assert.equal(hit.pagination.totalItems, 1);
+      const lower = await page(PREFIX, {
+        numberPrefix: `${PREFIX.toLowerCase()},ACRW`,
+      });
+      assert.deepEqual(
+        lower.items.map((item) => item.id),
+        [issuedId],
+      );
+      assert.equal(
+        (await page(PREFIX, { numberPrefix: "NEMLETEZIK" })).pagination
+          .totalItems,
+        0,
+      );
+      assert.equal(
+        (await page(PREFIX, { numberPrefix: "SZAMLL" })).pagination.totalItems,
+        0,
+      );
+      assert.ok(
+        hit.facets.numberPrefixes.some(
+          (facet) => facet.prefix === PREFIX && facet.count >= 1,
+        ),
+      );
+    });
+
     it("filters by status and counts the filtered set for the pages", async () => {
       const issued = await page(PREFIX, { status: "ISSUED" });
       assert.deepEqual(
@@ -273,6 +307,121 @@ describe(
         [...first.items, ...second.items].map((item) => item.id),
         [draftId, issuedId],
       );
+    });
+
+    /*
+      A SAJÁT SZTORNÓ SAJÁT SOR, ÉS A FEED-IKRE NEM ÁLL MELLETTE (Balázs hibajelzése 2026-12-16 14:25 UTC, acrobot 75325): az OS-ben
+      kiállított sztornónak nincs `sourceType`-ja, ezért eddig kiesett a saját sorok közül, és a Számlázz.hu feed-ikre jelent meg
+      KÜLSŐ-ként. MI PIROSÍT: a sztornó nem saját sorként jön, nem az eredeti számlára nyit, vagy az ikre külön sorként is ott áll.
+    */
+    it("lists the module's own storno as an own row opening its invoice, and not its Számlázz.hu twin", async () => {
+      const number = `${PREFIX}-STORNO-1`;
+      const storno = await prisma.invoice.create({
+        data: {
+          direction: "OUTBOUND",
+          source: "SZAMLAZZ",
+          documentType: "STORNO",
+          status: "ISSUED",
+          invoiceNumber: number,
+          referencedInvoiceId: issuedId,
+          partnerName: `${PREFIX} régi név`,
+          customerId,
+          currency: "HUF",
+          grossAmount: -2985,
+          issueDate: new Date(),
+        },
+        select: { id: true },
+      });
+      await prisma.externalBillingDocument.create({
+        data: {
+          externalId: `${PREFIX}-storno-iker`,
+          documentNumber: number,
+          feedMessageId: `${PREFIX}-storno-iker`,
+          feedReceivedAt: new Date(),
+          kindCode: "SZ",
+          electronic: true,
+          issueDate: new Date(),
+          currency: "HUF",
+          customerName: `${PREFIX} régi név`,
+          netAmount: -2350,
+          vatAmount: -635,
+          grossAmount: -2985,
+          lines: [],
+        },
+      });
+      try {
+        const result = await page(PREFIX);
+        const rows = result.items.filter(
+          (item) => item.documentNumber === number,
+        );
+        assert.deepEqual(
+          rows.map((item) => [item.id, item.origin, item.stornoOf]),
+          [[storno.id, "OWN", issuedId]],
+        );
+      } finally {
+        await prisma.externalBillingDocument.deleteMany({
+          where: { externalId: `${PREFIX}-storno-iker` },
+        });
+        await prisma.invoice.delete({ where: { id: storno.id } });
+      }
+    });
+
+    /*
+      A KIÁLLÍTOTT BIZONYLAT LAPJA IS MUTATJA A FIZETETTSÉGET (acrobot 75381; Balázs: az előleg lapja is legyen Fizetve), ugyanabból a
+      feed-ikerből, amiből a lista sora. MI PIROSÍT: a lap nem a lista kiolvasását adja (PAID helyett más vagy semmi); a feed nélküli
+      számla nem null-t ad; a fizetettség-forrás nélkül épített szolgáltatás (a régi hívók) mégis kitalál valamit.
+    */
+    it("the issued document's page shows its payment from the same feed twin as the list row", async () => {
+      const withPayments = new BillingDocumentsService(
+        new BillingDocumentsRepository(),
+        list,
+      );
+      const issued = await prisma.invoice.findUniqueOrThrow({
+        where: { id: issuedId },
+        select: { invoiceNumber: true, grossAmount: true },
+      });
+      assert.equal((await withPayments.detail(issuedId)).payment, null);
+      assert.equal((await drafts.detail(issuedId)).payment, undefined);
+      await prisma.externalBillingDocument.create({
+        data: {
+          externalId: `${PREFIX}-fizetett-iker`,
+          documentNumber: issued.invoiceNumber!,
+          feedMessageId: `${PREFIX}-fizetett-iker`,
+          feedReceivedAt: new Date(),
+          kindCode: "SZ",
+          electronic: true,
+          issueDate: new Date(),
+          currency: "HUF",
+          customerName: `${PREFIX} régi név`,
+          netAmount: 2350,
+          vatAmount: 635,
+          grossAmount: issued.grossAmount!,
+          lines: [],
+          paymentsKnown: true,
+          paidAmount: issued.grossAmount!,
+          lastPaymentDate: new Date("2026-12-16T00:00:00Z"),
+        },
+      });
+      try {
+        const page = (await withPayments.detail(issuedId)).payment;
+        const row = (
+          await list.list({ page: 1, pageSize: 25, q: PREFIX })
+        ).items.find((item) => item.id === issuedId);
+        assert.equal(page?.paymentState, "PAID");
+        assert.equal(page?.lastPaymentDate, "2026-12-16");
+        assert.deepEqual(page, {
+          paymentState: row?.paymentState,
+          paidAmount: row?.paidAmount,
+          lastPaymentDate: row?.lastPaymentDate,
+          paymentSource: row?.paymentSource,
+        });
+        // a draft has no payment line on its page
+        assert.equal((await withPayments.detail(draftId)).payment, undefined);
+      } finally {
+        await prisma.externalBillingDocument.deleteMany({
+          where: { externalId: `${PREFIX}-fizetett-iker` },
+        });
+      }
     });
   },
 );

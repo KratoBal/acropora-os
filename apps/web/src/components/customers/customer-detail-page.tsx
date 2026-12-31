@@ -31,6 +31,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { useReturnTo } from "@/components/navigation-history";
 import { customersApi } from "@/lib/api/customers";
 import { navTaxpayerApi } from "@/lib/api/nav-taxpayer";
+import { navLookupErrorText } from "@/lib/integrations/connection-error-text";
 
 import {
   type AddressState,
@@ -239,11 +240,7 @@ export function CustomerDetailPage({ customerId }: { customerId: string }) {
         "Cégadatok betöltve a NAV nyilvántartásából (a cím nem módosult).",
       );
     } catch (cause) {
-      setNavNotice(
-        cause instanceof Error
-          ? cause.message
-          : "A cégadatok nem kérdezhetők le.",
-      );
+      setNavNotice(navLookupErrorText(cause));
     } finally {
       setNavBusy(false);
     }

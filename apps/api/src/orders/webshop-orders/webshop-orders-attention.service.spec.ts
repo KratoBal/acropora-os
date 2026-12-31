@@ -126,6 +126,79 @@ describe("WebshopOrdersService.attention", () => {
     assert.equal(older.items[0]!.retryStopped, null);
   });
 
+  it("marks an entry whose shipped order is called off, and none for an older webshop", async () => {
+    const result = await service({
+      body: {
+        generated_at: "x",
+        count: 2,
+        items: [
+          { ...ATTENTION.items[0]!, parent_canceled: true },
+          { ...ATTENTION.items[1]!, parent_canceled: false },
+        ],
+      },
+    }).attention();
+    assert.equal(result.items[0]!.calledOff, true);
+    assert.equal(result.items[1]!.calledOff, undefined);
+    const older = await service({}).attention();
+    assert.equal(older.items[0]!.calledOff, undefined);
+  });
+
+  it("carries the live pickup order of a closed shipped order, and whether nothing was taken", async () => {
+    const result = await service({
+      body: {
+        generated_at: "x",
+        count: 1,
+        items: [
+          {
+            ...ATTENTION.items[0]!,
+            kind: "closed_pickup_live",
+            pickup_order: { order_id: "order_p", display_id: 61 },
+            card_unpaid: true,
+          },
+        ],
+      },
+    }).attention();
+    assert.equal(result.items[0]!.kind, "closed_pickup_live");
+    assert.deepEqual(result.items[0]!.pickupOrder, {
+      orderId: "order_p",
+      displayId: 61,
+    });
+    assert.equal(result.items[0]!.cardUnpaid, true);
+    const plain = await service({}).attention();
+    assert.equal(plain.items[0]!.pickupOrder, undefined);
+    assert.equal(plain.items[0]!.cardUnpaid, undefined);
+  });
+
+  it("carries a live order's card refund the bank sent back, and nothing where the webshop sends none (909d3764)", async () => {
+    const result = await service({
+      body: {
+        generated_at: "x",
+        count: 1,
+        items: [
+          {
+            ...ATTENTION.items[0]!,
+            kind: "card_refund_sent_back",
+            parent_cart_id: null,
+            pickup_cart_id: null,
+            card_refund: {
+              amount: 3000,
+              stripe_refund_id: "re_1",
+              shared: true,
+            },
+          },
+        ],
+      },
+    }).attention();
+    assert.equal(result.items[0]!.kind, "card_refund_sent_back");
+    assert.deepEqual(result.items[0]!.cardRefund, {
+      amount: 3000,
+      stripeRefundId: "re_1",
+      shared: true,
+    });
+    const older = await service({}).attention();
+    assert.equal("cardRefund" in older.items[0]!, false);
+  });
+
   it("an empty list from the webshop is available and empty: nothing needs attention", async () => {
     const result = await service({
       body: { generated_at: "x", count: 0, items: [] },

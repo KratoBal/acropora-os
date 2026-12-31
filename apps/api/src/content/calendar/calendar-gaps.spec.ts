@@ -6,7 +6,12 @@ import type {
   ContentTemplateRule,
 } from "@acropora/types";
 
-import { computeGaps, slotStatus, type SlotRow } from "./calendar-gaps.js";
+import {
+  computeGaps,
+  LATE_WINDOW_DAYS,
+  slotStatus,
+  type SlotRow,
+} from "./calendar-gaps.js";
 
 /*
   THE GAP AND COLLISION SIGNALS (T5.5 S6). What turns this red: an event shown as covered while a slot is an idea or a
@@ -229,5 +234,82 @@ describe("computeGaps", () => {
       ].map((state) => slotStatus(state as SlotRow["state"] | null)),
       ["NOT_OPENED", "IDEA", "DRAFT", "DRAFT", "APPROVED", "SENT", "DISCARDED"],
     );
+  });
+});
+
+/**
+ * A LATE SLOT IS NEWS ONLY WHILE IT IS RECENT (korall on 669545aa, comment 8441; card b0fd7165). What turns this red: a slot
+ * of a running sale that lapsed months ago listed as "334 napja késik"; the cut moved off 14 days; a late slot of an event
+ * that has not started dropped (the announcement can still go out); an unknown start (a mirror sale) treated as not started.
+ */
+describe("computeGaps: the late slots of a running event", () => {
+  const REMINDER = rule({
+    id: "remind",
+    label: "Emlékeztető",
+    anchor: "END",
+    offsetDays: 0,
+  });
+  const LONG_SALE: ContentCalendarEntry = {
+    ...SALE,
+    key: "sale:long",
+    title: "Akció: 2 termék",
+    startsOn: "2026-01-17",
+    endsOn: "2026-12-31",
+  };
+  const rows = (result: ReturnType<typeof computeGaps>, key: string) =>
+    result.events
+      .find((e) => e.eventKey === key)
+      ?.slots.map((s) => [s.ruleId, s.plannedOn, s.daysLeft]);
+
+  it("korall's stage case: only the reminder ahead stays, the January announcement and letter do not", () => {
+    const result = gaps({
+      today: "2026-12-14",
+      from: "2026-12-14",
+      to: "2026-12-27",
+      entries: [LONG_SALE],
+      rules: [...RULES, REMINDER],
+    });
+    assert.deepEqual(rows(result, "sale:long"), [["remind", "2026-12-31", 17]]);
+    // the reminder is not opened: the event is still missing, for the slot that can still be done
+    assert.equal(result.events[0]!.missing, true);
+  });
+
+  it(`the cut is ${LATE_WINDOW_DAYS} days: ${LATE_WINDOW_DAYS} days late stays, one more does not`, () => {
+    assert.equal(LATE_WINDOW_DAYS, 14);
+    const started = { ...LONG_SALE, startsOn: "2026-11-01" };
+    // the announcement is 3 days before the start: 2026-10-29
+    const at = (today: string) =>
+      rows(gaps({ today, entries: [started], rules: RULES }), "sale:long");
+    assert.deepEqual(at("2026-11-12")?.[0], ["announce", "2026-10-29", -14]);
+    assert.equal(
+      at("2026-11-13")?.some(([id]) => id === "announce"),
+      false,
+    );
+  });
+
+  it("before the event starts, a late slot stays however old", () => {
+    const later = { ...LONG_SALE, startsOn: "2026-12-20" };
+    const result = gaps({
+      today: "2026-12-14",
+      entries: [later],
+      rules: [rule({ offsetDays: -30 })],
+    });
+    assert.deepEqual(rows(result, "sale:long"), [
+      ["announce", "2026-11-20", -24],
+    ]);
+  });
+
+  it("an unknown start counts as started: its old end-anchored slot is left out", () => {
+    const mirror = {
+      ...LONG_SALE,
+      startsOn: "ismeretlen" as const,
+      endsOn: "2026-11-20",
+    };
+    const result = gaps({
+      today: "2026-12-14",
+      entries: [mirror],
+      rules: [REMINDER],
+    });
+    assert.equal(rows(result, "sale:long"), undefined);
   });
 });

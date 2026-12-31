@@ -251,4 +251,29 @@ describe("DashboardCards", () => {
     expect(screen.getByText("Anyagigény")).toBeInTheDocument();
     expect(screen.getByText("Megrendelőlap")).toBeInTheDocument();
   });
+
+  it("the signed order without a sheet has its own tile, to the contract that holds its button", () => {
+    const tiles = {
+      openTickets: 0,
+      worksheetsWaitingForSignature: 0,
+      materialRequestsWaiting: 0,
+      maintenanceOrderFormsWaitingForSignature: 0,
+    };
+    const { rerender } = render(
+      <DashboardCards
+        summary={{
+          managerTiles: {
+            ...tiles,
+            signedOrdersWithoutSheet: { count: 2, contractId: "contract-7" },
+          },
+        }}
+      />,
+    );
+    expect(
+      screen.getByRole("link", { name: /2 ?Aláírt, lap nélkül/ }),
+    ).toHaveAttribute("href", "/partnerek/szerzodesek/contract-7");
+
+    rerender(<DashboardCards summary={{ managerTiles: tiles }} />);
+    expect(screen.queryByText("Aláírt, lap nélkül")).not.toBeInTheDocument();
+  });
 });

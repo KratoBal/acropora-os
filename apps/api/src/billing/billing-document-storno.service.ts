@@ -25,6 +25,7 @@ import {
 import { buildSzamlazzAgentStornoXml } from "../integrations/szamlazz/szamlazz-agent-xml.js";
 import { SzamlazzConnectionError } from "../integrations/szamlazz/szamlazz-connection.types.js";
 import { SzamlazzCredentialProvider } from "../integrations/szamlazz/szamlazz-credential.provider.js";
+import { giftCardSaleOrderOf } from "../orders/webshop-orders/webshop-order-invoice.rules.js";
 import { storageKeyFor } from "../service-assets/document-store/document-storage-key.js";
 import { DOCUMENT_STORE } from "../service-assets/document-store/document-store.provider.js";
 import type { DocumentStore } from "../service-assets/document-store/document-store.js";
@@ -33,7 +34,9 @@ import {
   httpsUrl,
   ISSUED_PDF,
 } from "./billing-document-issue.service.js";
-import { BillingDocumentStockRepository } from "./billing-document-stock.repository.js";
+import type { InvoiceStockPoster } from "./billing-document-stock.repository.js";
+import { WebshopGiftCardSaleService } from "./webshop-gift-card-sale.service.js";
+import { WebshopInvoiceStockService } from "./webshop-invoice-stock.service.js";
 import { BillingDocumentsRepository } from "./billing-documents.repository.js";
 import { toBillingDocumentDetail } from "./billing-documents.service.js";
 import { billingIssueMode } from "./billing-issue.config.js";
@@ -51,7 +54,8 @@ const negate = (value: Prisma.Decimal | null) =>
  * A kiállítás mintáján (`BillingDocumentIssueService.issue`):
  *
  *   1. a kapcsoló a legelső: kikapcsolva nincs hívás, álszámlázóval a stub;
- *   2. csak kiállított számla vagy előlegszámla sztornózható;
+ *   2. csak kiállított számla vagy előlegszámla sztornózható; egy ajándékkártya
+ *      eladásáé csak akkor, ha a kártyával még nem fizettek (`requireUnspentGiftCard`);
  *   3. a FOGLALÁS egy STORNO sor ISSUING állapotban, az eredetire hivatkozva.
  *      Számlánként legfeljebb egy ilyen sor lehet (a migráció részleges egyedi
  *      indexe): két egyidejű kattintásból egy hívás lesz. Az elutasított
@@ -76,7 +80,9 @@ export class BillingDocumentStornoService {
     private readonly documents: BillingDocumentsRepository,
     private readonly credentials: SzamlazzCredentialProvider,
     @Inject(DOCUMENT_STORE) private readonly documentStore: DocumentStore,
-    private readonly stock: BillingDocumentStockRepository,
+    @Inject(WebshopInvoiceStockService)
+    private readonly stock: InvoiceStockPoster,
+    private readonly giftCardSale: WebshopGiftCardSaleService,
     @Optional()
     @Inject(BILLING_SZAMLAZZ_STORNO_CLIENT)
     private readonly client: SzamlazzAgentStornoClient = new HttpSzamlazzAgentClient(),
@@ -125,6 +131,7 @@ export class BillingDocumentStornoService {
       throw new ConflictException(
         "Ennek a számlának a sztornózása már elindult, és ellenőrzésre vár: nézd meg a Számlázz.hu-n, mielőtt bármit újra próbálsz.",
       );
+    await this.requireUnspentGiftCard(original);
 
     let agentKey: string;
     try {
@@ -304,6 +311,38 @@ export class BillingDocumentStornoService {
     )
       return `Erre az előlegszámlára a(z) ${final.invoiceNumber ?? "kiállítás alatt álló"} végszámla hivatkozik: előbb a végszámlát sztornózd.`;
     return null;
+  }
+
+  /**
+   * A MEGVETT AJÁNDÉKKÁRTYA ELADÁSA (kártya 737b26cf). Elköltött kártyánál a bolt a rendelést nem mondja le, tehát a számlájának sem
+   * szabad eltűnnie; a beváltás számlája ráadásul erre a bizonylatra hivatkozik. Itt áll, a foglalás és a Számlázz.hu előtt, tehát
+   * minden út, ami ezen a szolgáltatáson sztornóz, átmegy rajta. Ha a bolt nem felel, nem sztornózunk vakon.
+   *
+   * A SORREND, AMIT ENGED: a visszavont (lekapcsolt) és a még ki nem adott kártya nem elköltött, a számlája sztornózható.
+   */
+  private async requireUnspentGiftCard(original: {
+    id: string;
+    documentType: string;
+  }): Promise<void> {
+    const orderId = giftCardSaleOrderOf(original);
+    if (!orderId) return;
+    const sale = await this.giftCardSale.of(orderId);
+    if (sale.state === "spent")
+      throw new ConflictException(
+        `A számla nincs sztornózva: a benne eladott ajándékkártyával már fizettek (${sale.cards
+          .map((card) => `…${card.last4}: ${card.spent} Ft`)
+          .join(
+            ", ",
+          )}). Elköltött kártya eladása innen nem vonható vissza, ezt kézzel kell rendezni.`,
+      );
+    if (sale.state === "unlisted")
+      throw new ConflictException(
+        "A számla nincs sztornózva: a benne eladott ajándékkártya régebbi annál, amit a webshop listája mutat, ezért nem látszik, fizettek-e már vele. Nézd meg a kártyát a webshopban, és rendezd kézzel.",
+      );
+    if (sale.state === "unreadable")
+      throw new ServiceUnavailableException(
+        "A számla nincs sztornózva: a webshop most nem olvasható, ezért nem tudjuk, fizettek-e már a benne eladott ajándékkártyával. Próbáld újra, amikor a webshop elérhető.",
+      );
   }
 
   /**

@@ -111,7 +111,7 @@ describe("hibajegy gép nélkül: az eszköz-választó", () => {
   it("a lista a helyszínre szűrve, a szerverről jön", () => {
     assert.match(
       forras,
-      /listAssets\(eszkozOldal, 50, eszkozKereses, departmentId\)/,
+      /listAssets\(eszkozOldal, 50, eszkozKereses, departmentId, "IN_PLACE"\)/,
     );
   });
 
@@ -119,6 +119,16 @@ describe("hibajegy gép nélkül: az eszköz-választó", () => {
    * A VALASZTO CSAK HELYSZINNEL EGYUTT INDUL EL, es ez a szerver harmadik
    * orzojenek az alakja: az eszkoz csak helyszinnel egyutt ervenyes.
    */
+  /**
+   * A HIBAS GEP IS VALASZTHATO (Balazs, 2026-12-14). A lista alapertelmezese
+   * `ACTIVE`, es azzal a javitas alatt allo es az uzemen kivuli eszkoz nem jott
+   * fel -- pont az, amire a jegy szol. MI PIROSIT: az allapot elhagyasa vagy
+   * `ACTIVE` (a fenti hivas-alak nem illeszkedik).
+   */
+  it("az eszköz-választó a kivezetett kivételével minden állapotot hoz", () => {
+    assert.doesNotMatch(forras, /listAssets\([^)]*"ACTIVE"/);
+  });
+
   it("a lekérdezés a helyszín meglétéhez kötött", () => {
     assert.match(forras, /eszkozValasztoNyitva/);
     assert.match(forras, /Boolean\(departmentId\)/);
@@ -179,5 +189,24 @@ describe("hibajegy gép nélkül: az eszköz-választó", () => {
       forras,
       /assetIds: valasztottEszkozok\.map\(\(item\) => item\.id\)/,
     );
+  });
+});
+
+describe("hibajegy a listáról: a gép-választó állapota", () => {
+  const LISTA = join(
+    __dirname,
+    "..",
+    "..",
+    "..",
+    "src",
+    "app",
+    "service-jobs",
+    "index.tsx",
+  );
+  const lista = readFileSync(LISTA, "utf8");
+
+  // the same rule as the new ticket screen: a broken machine is what gets a ticket (Balázs, 2026-12-14)
+  it("a lista képernyő gép-választója is IN_PLACE-t kér", () => {
+    assert.match(lista, /listAssets\(1, 50, eszkozKereses, "", "IN_PLACE"\)/);
   });
 });

@@ -29,6 +29,15 @@ import { describe, it } from "node:test";
  */
 
 const CONTROLLERS = [
+  // The Live Studio's draw keys (task os-sorsolas-studio-kulcs-20261222): users.manage. The studio routes themselves are
+  // behind their own key guard, not a permission (game-studio.http.spec.ts).
+  "src/game/game-studio-key.controller.ts",
+  // One variant's stock set by hand (acrobot 77877): inventory.manage, like the leltar.
+  "src/inventory/stock-correction.controller.ts",
+  // The order confirmation's legal texts (acrobot 77757): both routes behind settings.manage, like the mail templates.
+  "src/webshop-legal/webshop-legal.controller.ts",
+  // The UNAS import switch's state (T7, b7b882ec): read only, behind orders.view like the store points' UNAS health.
+  "src/imports/unas/unas-import-health.controller.ts",
   // The Mediatar's video projects (mediatar-projektek-s1): every route behind mediatar.view, the list, one project, making and changing one.
   "src/mediatar/media-project.controller.ts",
   // The share links' log, read (mediatar-megosztas-naplo): mediatar.view and mediatar.share.
@@ -49,6 +58,8 @@ const CONTROLLERS = [
   "src/documents/document-retention-summary.controller.ts",
   // The agents' keys (card c5a8e6d6, 2026-11-10): secret-making, behind users.manage.
   "src/tasks/service-token-admin.controller.ts",
+  // The retired powerConsumption key's drop count, read back (kanban b9191d3a): read only, settings.manage. Removed with the key.
+  "src/service-assets/legacy-power-consumption-count.controller.ts",
   "src/service-assets/service-assets.controller.ts",
   "src/operations-log/operations-log-entries.controller.ts",
   "src/operations-log/operations-report.controller.ts",
@@ -57,6 +68,22 @@ const CONTROLLERS = [
   "src/worksheets/worksheets.controller.ts",
   // The carriers' status code observer (cards ef84489d, 17fe0cfd): it calls the carrier, behind orders.manage.
   "src/orders/webshop-orders/parcel-status-codes.controller.ts",
+  // The saved MPL day closes and their handover lists (card 0588e52b): both routes behind orders.manage, the list names the recipients.
+  "src/orders/webshop-orders/mpl-day-closes.controller.ts",
+  /*
+    A WEBSHOP-RENDELESEK TOBBI VEZERLOJE, 2026-12-14-tol (kartya 8ca2bd90; barracuda 71255, a #3467 review-jabol).
+
+    Mert a felvetel elott, a main c568fbda fejen, ennek a fajlnak a mintajaval: 43/43, 3/3, 4/4, 1/1 utvonal, mind dekoratorral,
+    tehat ma nem javit semmit. Amiert most kerul ide: a #3467-nel egy rontas, ami az uj MPL-zaras utvonalrol levette a jogot,
+    ZOLD maradt, mert a mappabol csak a csomagallapot-kodok vezerloje allt itt. A rendeles-oldal a jog-szuksegessegben a
+    legsurubb vezerlo (43 utvonal), es a kovetkezo ide kerulo utvonala ne csendben szulessen meg jog nelkul.
+  */
+  "src/orders/webshop-orders/webshop-orders.controller.ts",
+  "src/orders/webshop-orders/webshop-mail-outbox.controller.ts",
+  "src/orders/webshop-orders/webshop-order-shortages.controller.ts",
+  "src/orders/webshop-orders/webshop-parcel-status-health.controller.ts",
+  // The number of stuck webshop mails (acrobot 78759): inventory.view, unlike the list itself (settings.manage).
+  "src/orders/webshop-orders/webshop-mail-outbox-health.controller.ts",
   "src/suppliers/suppliers.controller.ts",
   // The digital loyalty card request (card e295215d): customers.manage.
   "src/loyalty-card/loyalty-card.controller.ts",
@@ -149,6 +176,10 @@ const CONTROLLERS = [
   // The attendance sheet (os-jelenleti-iv, S1): every route behind attendance.manage.
   "src/attendance/attendance.controller.ts",
   "src/attendance/attendance-employees.controller.ts",
+  // Beszerzéstámogatás (beszerzes-s1): reads behind sourcing.view, writes behind sourcing.manage.
+  "src/sourcing-requests/sourcing-requests.controller.ts",
+  // The items' photos (beszerzes-kep): read behind sourcing.view, upload and remove behind sourcing.manage.
+  "src/sourcing-requests/sourcing-item-photos.controller.ts",
   // The partner portal's overview (card 28f31715): read-only, behind service.view, as the lists it counts from.
   "src/partner-overview/partner-overview.controller.ts",
 ];

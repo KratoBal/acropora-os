@@ -15,14 +15,21 @@ import { ServiceJobsService } from "./service-jobs.service.js";
 */
 function serviceWith() {
   const created: unknown[] = [];
-  const repository: Pick<ServiceJobsRepository, "lastNumberOfYear" | "create"> =
-    {
-      lastNumberOfYear: async () => null,
-      create: async (input) => {
-        created.push(input);
-        return { id: "job-1", jobNumber: "HJ-2026-0001" } as never;
-      },
-    };
+  const repository: Pick<
+    ServiceJobsRepository,
+    | "lastNumberOfYear"
+    | "create"
+    | "departmentBelongsToCustomer"
+    | "assignedUnitIds"
+  > = {
+    departmentBelongsToCustomer: async () => true,
+    assignedUnitIds: async () => ["dep-1"],
+    lastNumberOfYear: async () => null,
+    create: async (input) => {
+      created.push(input);
+      return { id: "job-1", jobNumber: "HJ-2026-0001" } as never;
+    },
+  };
   return {
     service: new ServiceJobsService(repository as ServiceJobsRepository),
     created,
@@ -41,7 +48,12 @@ const SZALLITO = {
 } as AuthenticatedUser;
 const BELSOS = { id: "user-1" } as AuthenticatedUser;
 const torzs = (over: Record<string, unknown> = {}) =>
-  ({ title: "Szivattyú zúg", ...over }) as never;
+  ({
+    title: "Szivattyú zúg",
+    customerId: "customer-1",
+    departmentId: "dep-1",
+    ...over,
+  }) as never;
 
 describe("a partner nem nyithat karbantartási lapot", () => {
   it("a partner MAINTENANCE kérése 400, és nem jön létre semmi", async () => {

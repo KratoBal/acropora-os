@@ -3,7 +3,7 @@
 import { PilotBadge, PilotButton, PilotCallout } from "@acropora/ui";
 import {
   HOMEPAGE_LIMITS,
-  isShopHref,
+  isSlideHref,
   normalizeShopHref,
   SHOP_HREF_RULE,
   type HomepageSlide,
@@ -39,7 +39,7 @@ export const emptySlide = (): HomepageSlide => ({
  */
 const ALAP_DIAK = [
   [
-    "A zátonyod darabjait egyenként válogatjuk.",
+    "A korallos akváriumod darabjait egyenként válogatjuk.",
     "Tengeri akvarisztikai szaküzlet · Budapest",
   ],
   ["Új korallok kerültek a medencékbe.", "Friss érkezés · minden pénteken"],
@@ -284,7 +284,7 @@ function SlideFields({
           title={(slide[key] as string | null) ?? ""}
           maxLength={max}
           aria-invalid={
-            options.button && !isShopHref((slide[key] as string | null) ?? "")
+            options.button && !isSlideHref((slide[key] as string | null) ?? "")
               ? true
               : undefined
           }
@@ -312,7 +312,7 @@ function SlideFields({
           className={HOMEPAGE_INPUT_CLASS}
         />
       )}
-      {options.button && !isShopHref((slide[key] as string | null) ?? "") ? (
+      {options.button && !isSlideHref((slide[key] as string | null) ?? "") ? (
         <span role="alert" className="mt-1 block text-xs text-red-700">
           {`${n}. dia, ${label}: ${SHOP_HREF_RULE}`}
         </span>

@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Get,
   Header,
@@ -10,12 +11,15 @@ import {
 import {
   PERMISSIONS,
   type AuthenticatedUser,
+  type InvoiceCollectionBeforeBankData,
   type InvoiceCollectionNotInvoiceResponse,
+  type InvoiceCollectionRejectBeforeResult,
   type InvoiceCollectionSuggestionsResponse,
 } from "@acropora/types";
 
 import { CurrentUser } from "../../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../../auth/decorators/require-permissions.decorator.js";
+import { RejectBeforeDto } from "./invoice-collection-suggestions.dto.js";
 import { InvoiceCollectionSuggestionsService } from "./invoice-collection-suggestions.service.js";
 
 /**
@@ -40,6 +44,23 @@ export class InvoiceCollectionSuggestionsController {
   @RequirePermissions(PERMISSIONS.FINANCE_VIEW)
   notInvoice(): Promise<InvoiceCollectionNotInvoiceResponse> {
     return this.suggestions.notInvoice();
+  }
+
+  /** A banki adat előtt érkezett javaslatok száma és a dátum, a gombhoz (task os-javaslat-tomeges-elvetes). Csak olvas, számítás nélkül. */
+  @Get("before-bank-data")
+  @RequirePermissions(PERMISSIONS.FINANCE_VIEW)
+  beforeBankData(): Promise<InvoiceCollectionBeforeBankData> {
+    return this.suggestions.beforeBankData();
+  }
+
+  /** A dátum előtt érkezett javaslatok elvetése egyszerre: a „Nem számla” kupacba, egyenként visszaállítható. */
+  @Post("reject-before")
+  @RequirePermissions(PERMISSIONS.FINANCE_MANAGE)
+  rejectBefore(
+    @Body() body: RejectBeforeDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<InvoiceCollectionRejectBeforeResult> {
+    return this.suggestions.rejectBefore(body.before, user);
   }
 
   /** A javasolt PDF, a böngészőben megnyitva (inline): a döntéshez látni kell. */

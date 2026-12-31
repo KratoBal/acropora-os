@@ -105,7 +105,16 @@ describe(
       { BILLING_ISSUE_ENABLED: "true" },
     );
     const sent: OutgoingMail[] = [];
-    const sender: MailSender = { send: async (mail) => void sent.push(mail) };
+    let refuseNext = false;
+    const sender: MailSender = {
+      send: async (mail) => {
+        if (refuseNext) {
+          refuseNext = false;
+          throw new Error("SMTP 550");
+        }
+        sent.push(mail);
+      },
+    };
     const email = new BillingDocumentEmailService(
       new BillingDocumentsRepository(),
       new BillingDocumentEmailRepository(),
@@ -286,6 +295,47 @@ describe(
       assert.deepEqual(
         actions.map((row) => row.action),
         ["billing.document.email-sent", "billing.document.email-resent"],
+      );
+    });
+
+    it("sends again when the same request failed, and keeps one delivery row for it", async () => {
+      const again = message({ mode: "RESEND" });
+      const before = sent.length;
+      refuseNext = true;
+      await assert.rejects(email.send(documentId, again, user));
+      assert.equal(sent.length, before);
+      const detail = await email.send(documentId, again, user);
+      assert.equal(sent.length, before + 1);
+      assert.equal(detail.emailStatus, "SENT");
+      assert.deepEqual(
+        await prisma.billingDocumentMailDelivery.findMany({
+          where: { requestId: again.requestId },
+          select: { outcome: true, error: true },
+        }),
+        [{ outcome: "SENT", error: null }],
+      );
+    });
+
+    it("rewrites only a FAILED delivery row: a second send recorded under a sent one's key is loud", async () => {
+      const sentKey = (
+        await prisma.billingDocumentMailDelivery.findFirst({
+          where: { invoiceId: documentId, outcome: "SENT" },
+          select: { requestId: true },
+        })
+      )?.requestId;
+      assert.ok(sentKey);
+      await assert.rejects(
+        new BillingDocumentEmailRepository().finish({
+          id: documentId,
+          requestId: sentKey,
+          mode: "RESEND",
+          userId: user.id,
+          previousEmailStatus: "SENT",
+          recipients: { to: ["szamla@example.invalid"], cc: [], bcc: [] },
+          subject: "x",
+          outcome: "SENT",
+          error: null,
+        }),
       );
     });
 

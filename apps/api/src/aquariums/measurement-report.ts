@@ -1,4 +1,7 @@
 import {
+  icpRowRank,
+  icpRangePosition,
+  type IcpLabRating,
   aquariumEffectiveMeasurementTargetRange,
   aquariumMeasurementParameter,
   measurementDistanceFromRange,
@@ -48,6 +51,10 @@ export interface ReportRow {
   status: ReportStatus | null;
   direction: "LOW" | "HIGH" | null;
   trend: ReportTrend | null;
+  /** an ICP pollutant that was found where the laboratory's target is zero: said, not graded */
+  detected?: true;
+  /** the laboratory marks this ICP row yellow or red: it is listed with the deviating ones even where the limits say nothing */
+  flagged?: true;
 }
 
 /** Hungarian decimals: a comma, and the number as it was measured. */
@@ -124,31 +131,89 @@ export function measuredRows(
 
 export interface IcpReportRowInput {
   elementCode: string;
-  value: number;
+  /** NULL = the laboratory found none ("n.d."): never a zero, never counted as one (a heavy metal's good news, a nutrient's depletion). */
+  value: number | null;
+  /** `unit` of a "not detected" row still names what was looked for. */
   unit: string;
   minimum: number | null;
   maximum: number | null;
+  target: number | null;
   trend: string | null;
+  /** the laboratory's own colour mark, where the report has one: never contradicted (`icpRangePosition`) */
+  labRating?: IcpLabRating | null;
 }
 
-/** ICP rows: the laboratory's own range and trend (D3 picks the report). */
+/** ICP rows: the laboratory's own range and trend (D3 picks the report); deviating first, then the detected pollutants. */
 export function icpRows(results: readonly IcpReportRowInput[]): ReportRow[] {
-  return results.map((r) => {
+  const rows = results.map((r): ReportRow => {
     const range: ReportRange = {
       ...(r.minimum !== null ? { min: r.minimum } : {}),
       ...(r.maximum !== null ? { max: r.maximum } : {}),
     };
     const hasRange = range.min !== undefined || range.max !== undefined;
+    // the shared rule, the laboratory's mark included
+    const position = icpRangePosition(r);
+    const flagged =
+      r.labRating === "YELLOW" || r.labRating === "RED"
+        ? { flagged: true as const }
+        : {};
+    // not detected: low where the laboratory asks for something above zero, graded as a zero; else no mark
+    if (r.value === null) {
+      const low = position === "BELOW";
+      return {
+        label: r.elementCode,
+        measured: "n.d.",
+        previous: null,
+        target: hasRange ? formatReportRange(range, r.unit) : null,
+        status: low
+          ? reportStatus(0, range)
+          : position === "WITHIN"
+            ? "OK"
+            : null,
+        direction: low ? "LOW" : null,
+        trend: null,
+        ...flagged,
+      };
+    }
+    const graded = hasRange ? reportStatus(r.value, range) : null;
+    // a green row is fine; a flagged one inside the limits is not called fine
+    const status =
+      r.labRating === "GREEN"
+        ? hasRange
+          ? "OK"
+          : null
+        : r.labRating && graded === "OK"
+          ? null
+          : graded;
     return {
       label: r.elementCode,
       measured: `${formatReportNumber(r.value)} ${r.unit}`.trim(),
       previous: null,
       target: hasRange ? formatReportRange(range, r.unit) : null,
-      status: hasRange ? reportStatus(r.value, range) : null,
-      direction: hasRange ? distanceFromRange(r.value, range).direction : null,
+      status,
+      direction:
+        hasRange && r.labRating !== "GREEN"
+          ? distanceFromRange(r.value, range).direction
+          : null,
       trend: null,
+      ...(position === "DETECTED" ? { detected: true } : {}),
+      ...flagged,
     };
   });
+  // a stable sort: within each part the input's order stays
+  const rank = (row: ReportRow) =>
+    icpRowRank({
+      position:
+        row.status === "WARN" || row.status === "ALERT"
+          ? row.direction === "LOW"
+            ? "BELOW"
+            : "ABOVE"
+          : row.detected
+            ? "DETECTED"
+            : null,
+      labRating: row.flagged ? "YELLOW" : null,
+    });
+  return rows.sort((a, b) => rank(a) - rank(b));
 }
 
 /** D3: the latest ICP report sampled within 14 days before the occasion. */

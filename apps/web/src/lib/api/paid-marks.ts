@@ -2,7 +2,7 @@ import { apiRequest } from "./client";
 
 /** A source of the paid marks, as the API names it. */
 export type PaidMarkSource =
-  "GLS_COD" | "FOXPOST" | "SIMPLEPAY" | "BANK_TRANSFER";
+  "GLS_COD" | "FOXPOST" | "SIMPLEPAY" | "BANK_TRANSFER" | "STRIPE";
 export type PaidMarksMode = "off" | "dry" | "live" | "auto";
 
 /** Egy figyelmet kérő sor; a `key` a tartós kulcsa (banki átutalásnál a jóváírás), nélküle a `reference`. */

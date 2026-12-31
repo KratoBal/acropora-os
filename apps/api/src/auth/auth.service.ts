@@ -5,15 +5,19 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from "@nestjs/common";
-import type {
-  AuthenticatedUser,
-  Session,
-  ThemePreference,
+import {
+  isMachineRole,
+  type AuthenticatedUser,
+  type Session,
+  type ThemePreference,
 } from "@acropora/types";
 
 import { DEVELOPMENT_USERS } from "./development-users.js";
 import { developmentLoginRefusal } from "./development-login.guard.js";
-import { AuthUserResolver } from "./auth-user-resolver.js";
+import {
+  AuthUserResolver,
+  INVALID_CREDENTIALS_MESSAGE,
+} from "./auth-user-resolver.js";
 import { SessionRepository } from "./session.repository.js";
 import type { SessionKind } from "./session.repository.js";
 import { partnerScopeOf } from "./partner-scope.util.js";
@@ -57,20 +61,33 @@ export const MOBILE_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
  */
 export const MOBILE_TOKEN_PREFIX = "mobile_";
 
-export type LoginClient = "web" | "mobile";
+/** As with the phone's: the prefix chooses the length that slides. What the session may do is the stored `kind`, never the prefix. */
+export const ONDEMAND_TOKEN_PREFIX = "ondemand_";
 
-function sessionConfigForClient(client: LoginClient): {
-  ttlMs: number;
-  tokenPrefix: string;
-} {
-  return client === "mobile"
-    ? { ttlMs: MOBILE_SESSION_TTL_MS, tokenPrefix: MOBILE_TOKEN_PREFIX }
-    : { ttlMs: SESSION_TTL_MS, tokenPrefix: "" };
-}
+export type LoginClient = "web" | "mobile" | "ondemand";
+
+const SESSION_CONFIG: Record<
+  LoginClient,
+  { ttlMs: number; tokenPrefix: string; kind: "USER" | "ONDEMAND" }
+> = {
+  web: { ttlMs: SESSION_TTL_MS, tokenPrefix: "", kind: "USER" },
+  mobile: {
+    ttlMs: MOBILE_SESSION_TTL_MS,
+    tokenPrefix: MOBILE_TOKEN_PREFIX,
+    kind: "USER",
+  },
+  // as long as the phone's: OnDemand asked for a mobile session before this kind existed
+  ondemand: {
+    ttlMs: MOBILE_SESSION_TTL_MS,
+    tokenPrefix: ONDEMAND_TOKEN_PREFIX,
+    kind: "ONDEMAND",
+  },
+};
 
 /** Melyik hossz csuszik egy MAR KIADOTT, nyers tokenre -- lasd MOBILE_TOKEN_PREFIX. */
 export function ttlMsForToken(token: string): number {
-  return token.startsWith(MOBILE_TOKEN_PREFIX)
+  return token.startsWith(MOBILE_TOKEN_PREFIX) ||
+    token.startsWith(ONDEMAND_TOKEN_PREFIX)
     ? MOBILE_SESSION_TTL_MS
     : SESSION_TTL_MS;
 }
@@ -140,9 +157,9 @@ export class AuthService {
    * that already knows which endpoint it is (web vs mobile) — duplicating
    * that knowledge here would just move the same decision one layer down
    * for no benefit. See `AuthController.loginMobileWithPassword`, which
-   * passes `"mobile"` explicitly. `sessionConfigForClient` ties the ttl and
-   * the token prefix together on purpose — they must always agree, so a
-   * caller cannot pass one without the other.
+   * passes `"mobile"` explicitly. `SESSION_CONFIG` ties the ttl, the token
+   * prefix and the session's kind together on purpose — they must always
+   * agree, so a caller cannot pass one without the other.
    */
   async loginWithPassword(
     email: string,
@@ -153,8 +170,8 @@ export class AuthService {
       email,
       password,
     );
-    const { ttlMs, tokenPrefix } = sessionConfigForClient(client);
-    return this.issueSession(internalUser, tokenPrefix, ttlMs);
+    const { ttlMs, tokenPrefix, kind } = SESSION_CONFIG[client];
+    return this.issueSession(internalUser, tokenPrefix, ttlMs, kind);
   }
 
   /**
@@ -183,6 +200,13 @@ export class AuthService {
     }
 
     const user = await this.users.resolveById(result.session.userId);
+    // a session a machine account got before sessions were refused to it (`issueSession`) does not resolve either
+    if (isMachineRole(user.role)) {
+      this.logger.warn(
+        `Gépi szerepű fiók munkamenete elutasítva: userId=${user.id}, role=${user.role}.`,
+      );
+      throw new UnauthorizedException("Érvénytelen vagy lejárt munkamenet.");
+    }
     return {
       user,
       kind: result.session.kind,
@@ -222,13 +246,26 @@ export class AuthService {
     await this.sessions.deleteByToken(token);
   }
 
+  /**
+   * A MACHINE ACCOUNT GETS NO SESSION (card 3e89d0b4). The machine roles work with their service token behind their own guards
+   * (`ContentAgentGuard` and the like); a session would hand them every route their role passes, through the global guard. The
+   * password check has run by now, and the answer is the wrong-password one on purpose: it does not tell the caller the password
+   * was right. The reason goes to the log.
+   */
   private async issueSession(
     user: AuthenticatedUser,
     tokenPrefix = "",
     ttlMs: number = SESSION_TTL_MS,
+    kind: "USER" | "ONDEMAND" = "USER",
   ): Promise<Session> {
+    if (isMachineRole(user.role)) {
+      this.logger.warn(
+        `Gépi szerepű fiók belépése elutasítva: userId=${user.id}, role=${user.role}.`,
+      );
+      throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
+    }
     const token = generateSessionToken(tokenPrefix);
-    const stored = await this.sessions.create(user.id, token, ttlMs);
+    const stored = await this.sessions.create(user.id, token, ttlMs, kind);
     return {
       id: stored.id,
       user,

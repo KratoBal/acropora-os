@@ -240,10 +240,10 @@ function Entry({
         </Pressable>
       ) : null}
       {/*
-        A JAVITAS GOMB AZ ELAKADT SORON, es KIZARJA az ujraprobalast: ott a
-        szerverrel van baj, itt a felvitellel. Ugyanaz a keres ugyanazt a
-        valaszt kapna, tehat egy "ujraprobalom" gomb itt azt igerne, hogy
-        megoldodik.
+        A JAVITAS GOMB AZ ELAKADT SORON, es ahol all, KIZARJA az ujraprobalast:
+        valtozatlanul ujrakuldve ugyanaz a valasz jonne. Ahol nincs javitas, ott
+        az elakadt felvitelen is van "Ujraprobalom", mert az ok az irodaban
+        elharithato (`canRetry`).
       */}
       {entry.canFix ? (
         <Pressable

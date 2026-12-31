@@ -22,6 +22,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { webshopGiftCardsApi } from "@/lib/api/webshop-gift-cards";
 
+import { WebshopGiftCardDesigns } from "./webshop-gift-card-designs";
+
 /**
  * A WEBSHOP AJÁNDÉKKÁRTYÁI (kártya 495c0007). Kiadás, lista, napló, kikapcsolás. A kód titok: a webshop csak az utolsó
  * négy jelét tartja, a teljes kódot EGYSZER mutatja, a kiadás után, itt. Lejárat nincs az első változatban (Balázs
@@ -319,6 +321,8 @@ export function WebshopGiftCardsPage() {
           )}
         </PilotCard>
       ) : null}
+      {/* a dizájnok (fc2b3d19, S3): ahol a kártyák betöltöttek, ott a kapcsoló is engedi */}
+      {canManage && cards ? <WebshopGiftCardDesigns token={token} /> : null}
       <ConfirmDialog
         open={disabling !== null}
         title={`Kikapcsolod a …${disabling?.codeLast4 ?? ""} kártyát?`}

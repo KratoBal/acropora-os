@@ -37,13 +37,18 @@ export type NavigationSurface = "web" | "mobile";
  * A `permission` az általános eset: ma mind a 26 webes oldal és a 7 csempéből
  * 6 pontosan egy jogon áll (mérve).
  *
- * JOG-HALMAZ (bármelyik/mindegyik) SZÁNDÉKOSAN NINCS. Ma egyetlen tétel sem
- * kéri, és előrelátást nem építünk oda, ahol a mérés azt mondja, hogy senki nem
- * kéri. Ami ezt olcsóvá teszi: a bővítés visszafelé kompatibilis -- egy jogból
- * bármikor lehet egyelemű halmaz úgy, hogy a régi alak értelmezése megmarad.
+ * JOG-HALMAZ (bármelyik/mindegyik) SZÁNDÉKOSAN NEM VOLT, amíg egyetlen tétel sem kérte. Az első kérő az ICP menü
+ * (2026-12-11, acrobot): a jelentés akvárium- és vevőnevet mutat, ezért `icp.view` ÉS `aquariums.view` kell hozzá, és a
+ * kettő jövőbeli szétválásától nem a szándék véd, hanem a szabály. A `permissions` alak ezért MINDEGYIKET kéri (nincs
+ * "bármelyik" alak: azt még senki nem kérte), és a végpontok `RequirePermissions` listája ugyanez.
  */
 export type NavigationVisibility =
   | { readonly kind: "permission"; readonly permission: Permission }
+  /** MINDEGYIK jog kell (nem bármelyik); a végpont `RequirePermissions(...)` listájának a mása. */
+  | {
+      readonly kind: "permissions";
+      readonly permissions: readonly Permission[];
+    }
   | {
       readonly kind: "roles";
       readonly roles: readonly UserRole[];
@@ -95,6 +100,7 @@ export const NAVIGATION_FEATURES = [
   "reefclub-linking",
   "webshop-coupons",
   "webshop-shipping-settings",
+  "webshop-mail-events",
   "webshop-price-rules",
   "webshop-customer-texts",
   "webshop-customer-texts-shop",
@@ -126,6 +132,10 @@ const permission = (value: Permission): NavigationVisibility => ({
   kind: "permission",
   permission: value,
 });
+
+const allPermissions = (
+  ...values: readonly Permission[]
+): NavigationVisibility => ({ kind: "permissions", permissions: values });
 
 /**
  * A NAV-CSEMPE AZ EGYETLEN SZEREP-LISTÁS TÉTEL, ÉS KÜLÖN ÁLL A WEBES NAV
@@ -414,6 +424,12 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     visibility: permission(PERMISSIONS.PURCHASING_VIEW),
   },
   {
+    /** Vevői megkeresések: amit a vevő kért és nincs raktáron (task beszerzes-s2); a telefonon az S3 óta (beszerzes-s3). */
+    id: "sourcing-requests",
+    surfaces: ["web", "mobile"],
+    visibility: permission(PERMISSIONS.SOURCING_VIEW),
+  },
+  {
     /**
      * SZÁMLÁZÁS (Balázs briefje, 2026-09-30): a bizonylatok listája, a négy
      * típussal. A menüpont annak látszik, aki a listát láthatja (`billing.view`);
@@ -583,7 +599,11 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
   {
     id: "icp",
     surfaces: ["web"],
-    visibility: permission(PERMISSIONS.ICP_VIEW),
+    // a jelentés akvárium- és vevőnevet mutat: az akváriumok olvasása nélkül nem látszik (acrobot, 2026-12-11)
+    visibility: allPermissions(
+      PERMISSIONS.ICP_VIEW,
+      PERMISSIONS.AQUARIUMS_VIEW,
+    ),
   },
   {
     /** Az elhullási napló (kártya 115c9740); a telefonra most nem kerül. */
@@ -654,6 +674,16 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
   },
   {
     id: "brands",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.PRODUCTS_VIEW),
+  },
+  {
+    /**
+     * A WEBSHOP KATEGÓRIAFÁJA (/admin/kategoriak; kártya adf9ee85, 2. szelet): az Acropora bolti fa szerkesztője. A márkák joga, mint
+     * az API végpontjaié (olvasás `products.view`, írás `products.manage`). Élesen is látszik: a fa az OS-é, a szerkesztés az OS
+     * adatbázisába ír; a webshopba a vetítés viszi ki.
+     */
+    id: "store-categories",
     surfaces: ["web"],
     visibility: permission(PERMISSIONS.PRODUCTS_VIEW),
   },
@@ -733,6 +763,17 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
   },
   {
     /**
+     * A WEBSHOP VEVŐI LEVELEINEK KAPCSOLÓI (/webshop/ertesitesek; kártya cdb171a9, az UNAS "Értesítések" táblája). Nem menüpont: a
+     * Webshop beállítások lap kártyája. Ugyanaz a jog, mint a végpontoké (`settings.manage`), és csak ahol az OS a teszt-webshop
+     * beállításaiba írhat (`webshop-mail-events`).
+     */
+    id: "webshop-mail-events",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.SETTINGS_MANAGE),
+    feature: "webshop-mail-events",
+  },
+  {
+    /**
      * A WEBSHOP HŰSÉGPONT- ÉS ÁRSZABÁLYAI (/webshop/arszabalyok; acrobot 60467): a pontbeváltás és az Omnibus-küszöb. Nem
      * menüpont: a Webshop beállítások lap kártyája. Ugyanaz a jog, mint a végpontoké (`settings.manage`), és csak ahol az OS
      * a teszt-webshopba írhat (`webshop-price-rules`).
@@ -803,6 +844,11 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
   },
   {
     id: "szamlazz-connection",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.SETTINGS_MANAGE),
+  },
+  {
+    id: "aquawiz-connection",
     surfaces: ["web"],
     visibility: permission(PERMISSIONS.SETTINGS_MANAGE),
   },
@@ -1002,9 +1048,10 @@ export function isNavigationEntryVisible(
   if (entry.feature && !features.has(entry.feature)) return false;
   const rule = entry.visibility;
   // a permission rule asks the person (their own list), a role rule the role
-  return rule.kind === "roles"
-    ? rule.roles.includes(viewer.role)
-    : hasPermission(viewer, rule.permission);
+  if (rule.kind === "roles") return rule.roles.includes(viewer.role);
+  if (rule.kind === "permissions")
+    return rule.permissions.every((value) => hasPermission(viewer, value));
+  return hasPermission(viewer, rule.permission);
 }
 
 export function navigationIdsFor(

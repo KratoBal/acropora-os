@@ -1,4 +1,8 @@
-import type { WebshopCoupon, WebshopCouponInput } from "@acropora/types";
+import type {
+  CouponShippingOption,
+  WebshopCoupon,
+  WebshopCouponInput,
+} from "@acropora/types";
 
 import { apiRequest } from "./client";
 
@@ -7,6 +11,14 @@ export const webshopCouponsApi = {
   list(token: string, signal?: AbortSignal) {
     return apiRequest<{ coupons: WebshopCoupon[]; truncated: boolean }>(
       "/webshop-coupons",
+      token,
+      { signal },
+    );
+  },
+  /** A webshop szállítási módjai név szerint, az ingyenes szállítású kupon űrlapjához (kártya 2cc0fb18). */
+  shippingOptions(token: string, signal?: AbortSignal) {
+    return apiRequest<CouponShippingOption[]>(
+      "/webshop-coupons/shipping-options",
       token,
       { signal },
     );

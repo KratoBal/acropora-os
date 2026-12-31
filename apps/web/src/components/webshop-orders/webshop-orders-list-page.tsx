@@ -3,6 +3,7 @@ import { formatDateTimeHu } from "@/lib/format/date";
 import Link from "next/link";
 import {
   Alert,
+  ConfirmDialog,
   EmptyState,
   Icon,
   Pagination,
@@ -39,6 +40,7 @@ import {
 } from "@/components/pilot/pilot-ui";
 import { formatStatusAge } from "@/components/webshop/webshop-orders-page";
 import { webshopOrdersApi } from "@/lib/api/webshop-orders";
+import { MplDayCloses } from "./mpl-day-closes";
 import { WebshopOrderAttention } from "./webshop-order-attention";
 
 /**
@@ -155,6 +157,61 @@ function useWide(): boolean {
   );
 }
 
+/** What stands under the payment method, in the table's cell and on the phone card alike. */
+function PaymentMarks({ item }: { item: WebshopOrderListItem }) {
+  // a canceled order's total reads 0: the amount to send back stands with the mark
+  const refundAmount = item.transferRefundAmount
+    ? `: ${formatMoney(item.transferRefundAmount, item.currency)}`
+    : "";
+  return (
+    <>
+      {item.payment.holdWarning ? (
+        <span
+          className={`block text-xs font-medium ${item.payment.holdWarning === "expired" ? "text-pilot-red-700" : "text-pilot-amber-700"}`}
+        >
+          {item.payment.holdWarning === "expired"
+            ? "A zárolás lejárt"
+            : "A zárolás 2 napon belül lejár"}
+        </span>
+      ) : null}
+      {item.transferRefund === "due" ? (
+        <span className="block text-xs font-medium text-pilot-red-700">
+          Visszautalandó{refundAmount}
+        </span>
+      ) : item.transferRefund === "sent" ? (
+        <span className="block text-xs font-medium text-pilot-grey-700">
+          Visszautaltuk{refundAmount}
+        </span>
+      ) : item.transferReceived ? (
+        <span className="block text-xs font-medium text-pilot-green-700">
+          Kifizetve
+        </span>
+      ) : item.proformaExpired ? (
+        <span className="block text-xs font-medium text-pilot-red-700">
+          Lejárt díjbekérő
+        </span>
+      ) : item.proformaMissing ? (
+        <span
+          className="block text-xs font-medium text-pilot-amber-700"
+          data-testid="nincs-dijbekero"
+        >
+          Nincs díjbekérő
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+/** Handed over and not invoiced (card 5f3248f4), in the table's cell and on the phone card alike. */
+const InvoiceOwedMark = () => (
+  <span
+    className="text-xs font-medium text-pilot-red-700"
+    data-testid="szamla-hianyzik"
+  >
+    Számla hiányzik
+  </span>
+);
+
 /** Egy rendelés kártyaként (tablet, Figma 493:232): ugyanazok az adatok, mint a sorban. */
 function OrderCard({
   item,
@@ -169,7 +226,7 @@ function OrderCard({
     <li>
       <button
         type="button"
-        aria-label={`${orderNumber(item.displayId)} megnyitása${item.status.stale ? ", elavult" : ""}`}
+        aria-label={`${orderNumber(item.displayId)} megnyitása${markSuffix(item)}`}
         onClick={() => onOpen(item)}
         className="block w-full rounded-xl border border-pilot-grey-200 bg-white p-4 text-left transition-colors hover:border-pilot-accent-warm"
       >
@@ -197,10 +254,13 @@ function OrderCard({
           </span>
           <span className="text-[13px] text-pilot-grey-700">
             {paymentText(item)}
+            <PaymentMarks item={item} />
           </span>
           <span className="text-xs">
             {item.invoiceNumber ? (
               <span className="text-pilot-grey-600">{item.invoiceNumber}</span>
+            ) : item.invoiceOwed ? (
+              <InvoiceOwedMark />
             ) : item.stage === "invoice" ? (
               <span className="text-pilot-accent-warm-text">Számlára vár</span>
             ) : null}
@@ -218,6 +278,10 @@ function OrderCard({
   );
 }
 
+/** What the row's name adds for a screen reader: its marks. */
+const markSuffix = (item: WebshopOrderListItem) =>
+  `${item.confirmationMissing ? ", nincs visszaigazolva" : ""}${item.invoiceOwed ? ", számla hiányzik" : ""}${item.status.stale ? ", elavult" : ""}`;
+
 function StatusCell({
   item,
   now,
@@ -225,14 +289,17 @@ function StatusCell({
   item: WebshopOrderListItem;
   now: number;
 }) {
-  if (!item.status.code)
+  if (!item.status.code && !item.cancelled)
     return (
       <span className="block">
         <span className="text-pilot-grey-500">Nincs státusz</span>
         <ShortageFlag item={item} />
       </span>
     );
-  const tile = STATUS_TILE[item.status.code];
+  // canceled in the shop: the unsuccessful tile, and no status age (the stored status did not change then)
+  // a canceled order may have no business status at all
+  const tile =
+    STATUS_TILE[item.cancelled ? "closed_unsuccessfully" : item.status.code!];
   return (
     <span className="flex items-start gap-2">
       <span
@@ -245,12 +312,24 @@ function StatusCell({
         <span className="block text-[13px] font-semibold text-pilot-grey-900">
           {item.status.label}
         </span>
-        <span
-          className={`block text-xs ${item.status.stale ? "font-medium text-pilot-amber-700" : "text-pilot-grey-500"}`}
-        >
-          {formatStatusAge(item.status.changedAt, now)}
-          {item.status.stale ? " · elavult" : ""}
-        </span>
+        {item.confirmationMissing ? (
+          <span
+            className="block text-xs font-medium text-pilot-red-700"
+            data-testid="nincs-visszaigazolva"
+          >
+            {item.confirmationMissing === "status"
+              ? `${formatStatusAge(item.createdAt, now)} nincs visszaigazolva`
+              : "Nem ment visszaigazoló levél"}
+          </span>
+        ) : null}
+        {item.cancelled || item.confirmationMissing === "status" ? null : (
+          <span
+            className={`block text-xs ${item.status.stale ? "font-medium text-pilot-amber-700" : "text-pilot-grey-500"}`}
+          >
+            {formatStatusAge(item.status.changedAt, now)}
+            {item.status.stale ? " · elavult" : ""}
+          </span>
+        )}
         <ShortageFlag item={item} />
       </span>
     </span>
@@ -300,6 +379,8 @@ const FILTER_KEYS = [
   "customerType",
   "newCustomer",
   "shortage",
+  "transferRefund",
+  "invoiceOwed",
 ] as const;
 const MORE_FILTER_KEYS = [
   "paymentMethod",
@@ -308,6 +389,10 @@ const MORE_FILTER_KEYS = [
   "customerType",
   "newCustomer",
 ] as const;
+
+/** The choices are of the orders read: the chosen one stays among them, or the filter would work unseen as "Minden…". */
+const withChosen = (choices: string[] = [], chosen: string | null) =>
+  chosen && !choices.includes(chosen) ? [chosen, ...choices] : choices;
 
 export function WebshopOrdersListPage() {
   const { session } = useAuth();
@@ -329,6 +414,63 @@ export function WebshopOrdersListPage() {
   );
   const token = session?.token ?? "";
   const paramsKey = params.toString();
+  // card 0588e52b, d2: the MPL day's close, pressed by a person (Balázs: "mi megnyomjuk"); only with orders.manage
+  const canManage = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.ORDERS_MANAGE),
+  );
+  const [dayCloseOpen, setDayCloseOpen] = useState(false);
+  const [dayCloseBusy, setDayCloseBusy] = useState(false);
+  const [dayCloseNote, setDayCloseNote] = useState<string | null>(null);
+  const [dayCloseError, setDayCloseError] = useState<string | null>(null);
+  // the lists stay here as links: a blocked popup would lose them, and a closed day gives no second one
+  const [dayCloseLists, setDayCloseLists] = useState<
+    { url: string; saved: boolean }[]
+  >([]);
+  // the close happened, its saving did not (or not all of it): these links are then the only copy
+  const [dayCloseSaveError, setDayCloseSaveError] = useState<string | null>(
+    null,
+  );
+  const [dayClosesOpen, setDayClosesOpen] = useState(false);
+  const closeMplDay = async () => {
+    setDayCloseBusy(true);
+    setDayCloseError(null);
+    setDayCloseNote(null);
+    try {
+      const closed = await webshopOrdersApi.closeMplDay(token);
+      // every handover list opens as a PDF, to be printed and taken to the post office
+      const lists = closed.manifests.map((manifest) => {
+        const bytes = Uint8Array.from(atob(manifest), (c) => c.charCodeAt(0));
+        return URL.createObjectURL(
+          new Blob([bytes], { type: "application/pdf" }),
+        );
+      });
+      const saved = !closed.saveError;
+      setDayCloseLists((earlier) => [
+        ...earlier,
+        ...lists.map((url) => ({ url, saved })),
+      ]);
+      // never cleared by a later press: the unsaved list's only copy is the link that is still on the page
+      if (closed.saveError) setDayCloseSaveError(closed.saveError);
+      // an open list of the earlier closes does not hold this one
+      setDayClosesOpen(false);
+      for (const url of lists) window.open(url, "_blank");
+      setDayCloseNote(
+        closed.refused
+          ? `Az MPL-zárás csak részben ment át: ${closed.parcels.length} csomag lezárva, ${closed.manifests.length} feladójegyzék, a Posta ${closed.refused} hibát jelzett. Nézd meg, melyik csomag maradt ki.`
+          : `MPL-zárás kész: ${closed.parcels.length} csomag, ${closed.manifests.length} feladójegyzék.`,
+      );
+      setDayCloseOpen(false);
+    } catch (cause) {
+      setDayCloseError(
+        cause instanceof Error
+          ? cause.message
+          : "Az MPL napi zárása nem sikerült.",
+      );
+      setDayCloseOpen(false);
+    } finally {
+      setDayCloseBusy(false);
+    }
+  };
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -530,31 +672,7 @@ export function WebshopOrdersListPage() {
       cell: (item) => (
         <span className="text-[13px] text-pilot-grey-700">
           {paymentText(item)}
-          {item.payment.holdWarning ? (
-            <span
-              className={`block text-xs font-medium ${item.payment.holdWarning === "expired" ? "text-pilot-red-700" : "text-pilot-amber-700"}`}
-            >
-              {item.payment.holdWarning === "expired"
-                ? "A zárolás lejárt"
-                : "A zárolás 2 napon belül lejár"}
-            </span>
-          ) : null}
-          {item.transferReceived ? (
-            <span className="block text-xs font-medium text-pilot-green-700">
-              Kifizetve
-            </span>
-          ) : item.proformaExpired ? (
-            <span className="block text-xs font-medium text-pilot-red-700">
-              Lejárt díjbekérő
-            </span>
-          ) : item.proformaMissing ? (
-            <span
-              className="block text-xs font-medium text-pilot-amber-700"
-              data-testid="nincs-dijbekero"
-            >
-              Nincs díjbekérő
-            </span>
-          ) : null}
+          <PaymentMarks item={item} />
         </span>
       ),
     },
@@ -567,6 +685,8 @@ export function WebshopOrdersListPage() {
           <span className="text-xs text-pilot-grey-600">
             {item.invoiceNumber}
           </span>
+        ) : item.invoiceOwed ? (
+          <InvoiceOwedMark />
         ) : item.stage === "invoice" ? (
           <span className="text-xs text-pilot-accent-warm-text">
             Számlára vár
@@ -594,6 +714,8 @@ export function WebshopOrdersListPage() {
 
   const stage = params.get("stage") ?? "";
   const shortageFilter = params.get("shortage") === "active";
+  const refundFilter = params.get("transferRefund") === "due";
+  const owedFilter = params.get("invoiceOwed") === "due";
   const totalPages = data
     ? Math.max(1, Math.ceil(data.total / data.pageSize))
     : 1;
@@ -604,14 +726,85 @@ export function WebshopOrdersListPage() {
         eyebrow="Webshop / Rendelések"
         title="Rendelések"
         description="Új webshop rendelések feldolgozása, számlázása és feladása egy helyen."
+        actions={
+          canManage ? (
+            <div className="flex flex-wrap gap-2">
+              <PilotButton
+                size="regular"
+                variant="secondary"
+                aria-expanded={dayClosesOpen}
+                onClick={() => setDayClosesOpen((open) => !open)}
+              >
+                Korábbi MPL-zárások
+              </PilotButton>
+              <PilotButton
+                size="regular"
+                variant="secondary"
+                onClick={() => setDayCloseOpen(true)}
+              >
+                MPL napi zárás
+              </PilotButton>
+            </div>
+          ) : undefined
+        }
       />
+
+      {dayCloseNote ? (
+        <p role="status" className="text-sm text-pilot-grey-700">
+          {dayCloseNote}
+        </p>
+      ) : null}
+      {dayCloseLists.length > 0 ? (
+        <p className="flex flex-wrap items-center gap-x-3 text-sm text-pilot-grey-700">
+          {dayCloseLists.map(({ url, saved }, i) => (
+            <a
+              key={url}
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-11 items-center font-medium underline"
+            >
+              {`Feladójegyzék ${i + 1} (PDF)${saved ? "" : ": mentsd el"}`}
+            </a>
+          ))}
+          {dayCloseSaveError ? null : (
+            <span>Később a Korábbi MPL-zárások között is megtalálod.</span>
+          )}
+        </p>
+      ) : null}
+      {dayCloseSaveError ? (
+        <Alert
+          variant="danger"
+          title="A zárás megtörtént, de a mentése nem sikerült"
+          description={`${dayCloseSaveError} A „mentsd el” jelű feladójegyzéket most nyomtasd ki vagy mentsd el: az oldal elhagyása után nem kérhető le újra.`}
+        />
+      ) : null}
+      {dayCloseError ? (
+        <Alert
+          variant="danger"
+          title="Az MPL napi zárása nem sikerült"
+          description={dayCloseError}
+        />
+      ) : null}
+      <ConfirmDialog
+        open={dayCloseOpen}
+        title="Lezárod a mai MPL-csomagokat?"
+        consequence="A Posta lezárja a nap összes MPL-csomagját, és megadja a feladójegyzéket: ezt a csomagokkal együtt kell a postára vinni. Lezárás után a csomagok már nem törölhetők."
+        recovery="Egy lezárt csomag nem nyitható újra: ha hibás, a Postán kell rendezni."
+        confirmLabel="Lezárás"
+        busy={dayCloseBusy}
+        onConfirm={() => void closeMplDay()}
+        onCancel={() => setDayCloseOpen(false)}
+      />
+
+      {canManage && dayClosesOpen ? <MplDayCloses token={token} /> : null}
 
       <WebshopOrderAttention token={token} />
 
       <div
         role="group"
         aria-label="Feldolgozási számlálók"
-        className="grid grid-cols-2 gap-2 md:grid-cols-6"
+        className="grid grid-cols-2 gap-2 md:grid-cols-4 2xl:grid-cols-8"
       >
         {WEBSHOP_ORDER_STAGES.map((key) => {
           const active = stage === key;
@@ -620,7 +813,15 @@ export function WebshopOrdersListPage() {
               key={key}
               type="button"
               aria-pressed={active}
-              onClick={() => setParam("stage", active ? "" : key)}
+              onClick={() =>
+                // called-off and closed orders have no stage: their filters left on would show an empty list
+                replace((next) => {
+                  if (active) return next.delete("stage");
+                  next.set("stage", key);
+                  next.delete("transferRefund");
+                  next.delete("invoiceOwed");
+                })
+              }
               className={`flex items-baseline justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-left transition-colors hover:border-pilot-accent-warm ${active ? "border-pilot-accent-warm" : "border-pilot-grey-200"}`}
             >
               <span
@@ -645,6 +846,54 @@ export function WebshopOrdersListPage() {
           </span>
           <span className="text-lg font-semibold leading-6 text-pilot-grey-900">
             {data ? data.shortageOrders : "–"}
+          </span>
+        </button>
+        {/* handed over and not invoiced, the closed ones too; unknown is a dash, never a zero (card 5f3248f4) */}
+        <button
+          type="button"
+          aria-pressed={owedFilter}
+          disabled={data?.invoiceOwed == null && !owedFilter}
+          title={
+            data && data.invoiceOwed == null
+              ? "Most nem tudjuk: a webshop nem adta meg az átadott rendeléseket."
+              : "Kiszállított vagy lezárt rendelések, amelyekhez nincs számla. A nyugtával lezárt bolti átvétel nem számít ide."
+          }
+          onClick={() =>
+            replace((next) => {
+              if (owedFilter) return next.delete("invoiceOwed");
+              next.set("invoiceOwed", "due");
+              next.delete("stage");
+              next.delete("transferRefund");
+            })
+          }
+          className={`flex items-baseline justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-left transition-colors enabled:hover:border-pilot-accent-warm ${owedFilter ? "border-pilot-accent-warm" : "border-pilot-grey-200"}`}
+        >
+          <span className="text-xs font-semibold text-pilot-red-700">
+            Számla hiányzik
+          </span>
+          <span className="text-lg font-semibold leading-6 text-pilot-grey-900">
+            {data?.invoiceOwed ?? "–"}
+          </span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={refundFilter}
+          onClick={() =>
+            // a canceled order has no stage: a stage filter left on would show an empty list beside the count
+            replace((next) => {
+              if (refundFilter) return next.delete("transferRefund");
+              next.set("transferRefund", "due");
+              next.delete("stage");
+              next.delete("invoiceOwed");
+            })
+          }
+          className={`flex items-baseline justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-left transition-colors hover:border-pilot-accent-warm ${refundFilter ? "border-pilot-accent-warm" : "border-pilot-grey-200"}`}
+        >
+          <span className="text-xs font-semibold text-pilot-red-700">
+            Visszautalandó
+          </span>
+          <span className="text-lg font-semibold leading-6 text-pilot-grey-900">
+            {data ? data.transferRefundDue : "–"}
           </span>
         </button>
       </div>
@@ -696,7 +945,15 @@ export function WebshopOrdersListPage() {
             chevron
             aria-label="Státusz"
             value={params.get("status") ?? ""}
-            onChange={(value) => setParam("status", value)}
+            onChange={(value) =>
+              value === "cancelled"
+                ? // canceled orders are not open: the filter shows them in the all view
+                  replace((next) => {
+                    next.set("status", value);
+                    next.set("view", "all");
+                  })
+                : setParam("status", value)
+            }
             className="min-w-[180px] flex-[1_1_180px] [&_select]:h-10"
           >
             <option value="">Minden státusz</option>
@@ -705,6 +962,7 @@ export function WebshopOrdersListPage() {
                 {WEBSHOP_ORDER_STATUS_LABELS[status]}
               </option>
             ))}
+            <option value="cancelled">Lemondva</option>
           </PilotSelect>
           <PilotSelect
             chevron
@@ -714,7 +972,10 @@ export function WebshopOrdersListPage() {
             className="min-w-[180px] flex-[1_1_180px] [&_select]:h-10"
           >
             <option value="">Minden szállítási mód</option>
-            {(data?.shippingMethods ?? []).map((method) => (
+            {withChosen(
+              data?.shippingMethods,
+              params.get("shippingMethod"),
+            ).map((method) => (
               <option key={method} value={method}>
                 {method}
               </option>
@@ -748,7 +1009,10 @@ export function WebshopOrdersListPage() {
               className="min-w-[180px] [&_select]:h-10"
             >
               <option value="">Minden fizetési mód</option>
-              {(data?.paymentMethods ?? []).map((method) => (
+              {withChosen(
+                data?.paymentMethods,
+                params.get("paymentMethod"),
+              ).map((method) => (
                 <option key={method} value={method}>
                   {method}
                 </option>
@@ -843,7 +1107,7 @@ export function WebshopOrdersListPage() {
                 rows={data.items}
                 rowKey={(item) => item.id}
                 rowLabel={(item) =>
-                  `${orderNumber(item.displayId)} megnyitása${item.status.stale ? ", elavult" : ""}`
+                  `${orderNumber(item.displayId)} megnyitása${markSuffix(item)}`
                 }
                 dense
                 onRowActivate={openOrder}

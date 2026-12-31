@@ -14,6 +14,7 @@ import {
   PERMISSIONS,
   type ExpectedArrivalListItem,
   type ExpectedArrivalSource,
+  type SupplierDocumentUnread,
   type SupplierInvoiceMailSyncStatus,
 } from "@acropora/types";
 import { useRouter } from "next/navigation";
@@ -83,6 +84,29 @@ function syncSentence(run: {
 }
 
 /** A "Nem kell" csak a levélből jött, még nyitott tételnek jár. */
+/** Miért olvasatlan egy levélmelléklet, a kezelő nyelvén; az ismeretlen kód maga a kód. */
+const UNREAD_REASONS: Record<string, string> = {
+  PDF_LAYOUT_UNKNOWN: "ismeretlen PDF-elrendezés",
+  NO_ARRIVAL_KEY: "nincs benne rendelésszám",
+  NO_LINES: "nincs benne tételsor",
+  PDF_INVALID: "a PDF nem olvasható",
+};
+
+/** Az Újraolvasás eredménye egy mondatban: hová került, vagy miért maradt olvasatlan. */
+export function rereadSentence(outcome: string): string {
+  switch (outcome) {
+    case "READ":
+      return "A melléklet beolvasva: a rendeléséhez került, a várható beérkezések között látszik.";
+    case "DUPLICATE":
+      return "A melléklet beolvasva: egy már meglévő példány másolata, a rendeléséhez került.";
+    case "SUPERSEDED":
+    case "LATE_CORRECTION":
+      return "A melléklet beolvasva: a rendelés egy korábbi vagy utólag javított változata, a rendeléséhez került.";
+    default:
+      return `A melléklet most sem olvasható (${UNREAD_REASONS[outcome] ?? outcome}); olvasatlan maradt.`;
+  }
+}
+
 function dismissable(item: ExpectedArrivalListItem): boolean {
   return item.source === "MAIL" && item.stage !== "LATE_CORRECTION";
 }
@@ -120,6 +144,8 @@ export function ExpectedArrivalListPage() {
   const [items, setItems] = useState<ExpectedArrivalListItem[] | null>(null);
   const [dismissed, setDismissed] = useState<ExpectedArrivalListItem[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // null: a lista nem töltődött be (nem azonos azzal, hogy nincs olvasatlan melléklet)
+  const [unread, setUnread] = useState<SupplierDocumentUnread[] | null>([]);
   const [mailStatus, setMailStatus] =
     useState<SupplierInvoiceMailSyncStatus | null>(null);
   // A FORRÁS-SZŰRŐ AZ URL-BEN (Balázs kérése, 2026-09-30): a szerkesztőből
@@ -154,13 +180,15 @@ export function ExpectedArrivalListPage() {
     setLoading(true);
     setError(null);
     try {
-      const [list, status] = await Promise.all([
+      const [list, status, unreadDocuments] = await Promise.all([
         expectedArrivalsApi.list(token),
         expectedArrivalsApi.syncStatus(token).catch(() => null),
+        expectedArrivalsApi.unreadDocuments(token).catch(() => null),
       ]);
       setItems(list.items);
       setDismissed(list.dismissed ?? []);
       setMailStatus(status);
+      setUnread(unreadDocuments);
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "A lista nem tölthető be.",
@@ -209,6 +237,24 @@ export function ExpectedArrivalListPage() {
     }
   };
 
+  /** Újraolvasás: a szerver dönt (csak a kezeletlen olvasatlan mellékletre), az eredmény egy mondat, a lista újratöltődik. */
+  const handleReread = async (documentId: string) => {
+    setBusyId(documentId);
+    setError(null);
+    setSyncNotice(null);
+    try {
+      const { outcome } = await expectedArrivalsApi.reread(token, documentId);
+      setSyncNotice(rereadSentence(outcome));
+      await load();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Az újraolvasás nem sikerült.",
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   if (!canView)
     return (
       <Alert
@@ -222,6 +268,8 @@ export function ExpectedArrivalListPage() {
     <ExpectedArrivalView
       items={items}
       dismissed={dismissed}
+      unread={unread}
+      onReread={(id) => void handleReread(id)}
       loading={loading}
       error={error}
       syncing={syncing}
@@ -283,6 +331,8 @@ const ARRIVAL_GETTERS: RowGetters<ExpectedArrivalListItem> = {
 function ExpectedArrivalView(props: {
   items: ExpectedArrivalListItem[] | null;
   dismissed: ExpectedArrivalListItem[];
+  unread: SupplierDocumentUnread[] | null;
+  onReread: (documentId: string) => void;
   loading: boolean;
   error: string | null;
   syncing: boolean;
@@ -478,11 +528,7 @@ function ExpectedArrivalView(props: {
         </p>
       ) : null}
       {props.syncNotice ? (
-        <Alert
-          variant="info"
-          title="Ellenőrzés kész"
-          description={props.syncNotice}
-        />
+        <Alert variant="info" title="Kész" description={props.syncNotice} />
       ) : null}
       {props.error ? (
         <Alert
@@ -584,6 +630,58 @@ function ExpectedArrivalView(props: {
             }
           />
         )
+      ) : null}
+      {props.unread === null ? (
+        <p
+          className="text-sm text-pilot-grey-600"
+          data-testid="olvasatlan-hiba"
+        >
+          Az olvasatlan levélmellékletek listája most nem tölthető be.
+        </p>
+      ) : props.unread.length ? (
+        <section className="rounded-2xl border border-pilot-grey-200 bg-white p-5">
+          <details data-testid="olvasatlan-mellekletek" open>
+            <summary className="cursor-pointer text-sm font-semibold text-pilot-grey-900">
+              Olvasatlan levélmellékletek ({props.unread.length})
+            </summary>
+            <p className="mt-2 text-xs text-pilot-grey-600">
+              Ezeket a PDF-eket egyik beszállítói illesztő sem tudta beolvasni.
+              Ha az illesztőt azóta javítottuk, az Újraolvasás oda viszi őket,
+              ahová egy friss beolvasás tenné.
+            </p>
+            <ul className="mt-3 space-y-2 text-sm">
+              {props.unread.map((document) => (
+                <li
+                  key={document.id}
+                  data-testid="olvasatlan-sor"
+                  className="flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span>
+                    <span className="font-semibold text-pilot-grey-900">
+                      {document.fileName}
+                    </span>{" "}
+                    <span className="text-xs text-pilot-grey-600">
+                      {document.sender ?? "—"} ·{" "}
+                      {formatDate(document.receivedAt)} ·{" "}
+                      {UNREAD_REASONS[document.errorCode ?? ""] ??
+                        document.errorCode ??
+                        "—"}
+                    </span>
+                  </span>
+                  {canManage ? (
+                    <PilotButton
+                      variant="secondary"
+                      disabled={busyId === document.id}
+                      onClick={() => props.onReread(document.id)}
+                    >
+                      Újraolvasás
+                    </PilotButton>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </details>
+        </section>
       ) : null}
       {props.dismissed.length ? (
         <section className="rounded-2xl border border-pilot-grey-200 bg-white p-5">

@@ -480,6 +480,47 @@ function orderClientReturning(rows: { id: string; created_at: string }[]) {
   };
 }
 
+describe("HttpMedusaAdminClient.orderOverview", () => {
+  // card 52fe30b1: an older shop refuses a query it does not know, so the list must go without the key
+  it("names the order only when it is asked for one", async () => {
+    const { client, urls } = orderClientReturning([]);
+    await client.orderOverview({ limit: 1, offset: 0, orderId: "order_38" });
+    await client.orderOverview({ limit: 100, offset: 200 });
+    assert.deepEqual(
+      urls.map((url) => new URL(url).search),
+      ["?limit=1&offset=0&order_id=order_38", "?limit=100&offset=200"],
+    );
+  });
+
+  it("asks for the current ones, for several by id, and for the ones handed over (card 5f3248f4)", async () => {
+    const { client, urls } = orderClientReturning([]);
+    await client.orderOverview({ limit: 100, offset: 0, view: "current" });
+    await client.orderOverview({
+      limit: 100,
+      offset: 0,
+      orderIds: ["order_1", "order_2"],
+    });
+    await client.handedOverOrders({ limit: 5000, offset: 0 });
+    assert.deepEqual(
+      urls.map((url) => {
+        const { pathname, searchParams } = new URL(url);
+        return [pathname, Object.fromEntries(searchParams)];
+      }),
+      [
+        [
+          "/admin/order-overview",
+          { limit: "100", offset: "0", view: "current" },
+        ],
+        [
+          "/admin/order-overview",
+          { limit: "100", offset: "0", order_ids: "order_1,order_2" },
+        ],
+        ["/admin/order-overview/handed-over", { limit: "5000", offset: "0" }],
+      ],
+    );
+  });
+});
+
 describe("HttpMedusaAdminClient.listOrders", () => {
   it("az elso futasban idoszuro NELKUL kerdez, de rendezve", async () => {
     const { client, urls } = orderClientReturning([
@@ -866,5 +907,65 @@ describe("HttpMedusaAdminClient.listCollectionProductIds", () => {
     const { client } = server(tobb);
     const out = await client.listCollectionProductIds("pcol_fm");
     assert.equal(out.truncated, true);
+  });
+});
+
+describe("HttpMedusaAdminClient.revalidateStorefront (category manager, card adf9ee85)", () => {
+  it("posts the tags to the shop's revalidate route and reads 200 as ok", async () => {
+    const { client, keresek } = uploadClient({ body: { ok: true } });
+
+    const result = await client.revalidateStorefront(["categories"]);
+
+    assert.deepEqual(
+      {
+        result,
+        url: keresek[0]?.url,
+        method: keresek[0]?.init.method,
+        body: keresek[0]?.init.body,
+      },
+      {
+        result: "ok",
+        url: "https://példa.invalid/admin/storefront-revalidate",
+        method: "POST",
+        body: JSON.stringify({ tags: ["categories"] }),
+      },
+    );
+  });
+
+  it("409 is not-configured and 502 is failed, both as an answer, not an exception", async () => {
+    const results = [];
+    for (const status of [409, 502])
+      results.push(
+        await uploadClient({ ok: false, status }).client.revalidateStorefront([
+          "categories",
+        ]),
+      );
+
+    assert.deepEqual(results, ["not-configured", "failed"]);
+  });
+});
+
+describe("HttpMedusaAdminClient, a kérés saját időkorlátja (kártya 90195257)", () => {
+  it("a lógó bolti kérés a kliens korlátján megszakad, nem a futtatókörnyezetén", async () => {
+    // a fetch dupla úgy viselkedik, mint a valódi: a jelzésre elutasít, magától sosem válaszol
+    const fetchImpl = ((_url: string, init?: RequestInit) =>
+      new Promise((_kesz, hiba) => {
+        init?.signal?.addEventListener("abort", () =>
+          hiba(init.signal!.reason as Error),
+        );
+      })) as unknown as typeof fetch;
+    const client = new HttpMedusaAdminClient(
+      { baseUrl: "http://medusa.teszt", apiKey: "kulcs" },
+      fetchImpl,
+      20,
+    );
+    const or = setTimeout(() => {}, 5_000);
+    try {
+      await assert.rejects(client.listProductHandles(0, 1), {
+        name: "TimeoutError",
+      });
+    } finally {
+      clearTimeout(or);
+    }
   });
 });

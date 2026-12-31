@@ -6,6 +6,7 @@ import {
   inquiryOnly,
 } from "./unas-webshop-sellable-backfill.js";
 import { webshopSellableFromUnas } from "./unas-product-sync.repository.js";
+import { assertUnasImportOn } from "./unas-import-switch.js";
 
 /**
  * THE STORED `webshopSellable` CANNOT STAY BEHIND THE RULE (card e1de003d, 2026-11-11).
@@ -168,6 +169,8 @@ export const prismaSellableStore: SellableStore = {
 @Injectable()
 export class UnasWebshopSellableReconciler {
   run(options: { apply: boolean; maxToFalse?: number }) {
+    // writing the value from the stored UNAS snapshot is a UNAS -> OS write; the dry run only reads (T7)
+    if (options.apply) assertUnasImportOn();
     return reconcileWebshopSellable(prismaSellableStore, options);
   }
 }

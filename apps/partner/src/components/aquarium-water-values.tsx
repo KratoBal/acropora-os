@@ -375,7 +375,7 @@ export function AquariumWaterValues({
                           [param.code]: event.target.value,
                         }))
                       }
-                      className="w-full rounded-md py-1.5 pl-3 pr-10 text-right text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 placeholder:text-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                      className="w-full rounded-md py-1.5 pl-3 pr-10 text-right text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
                     />
                     <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-pilot-grey-300">
                       {param.unit}

@@ -183,6 +183,40 @@ const DOCUMENT_FLAG: Record<SzamlazzDocumentType, string | null> = {
   FINAL_INVOICE: "vegszamla",
 };
 
+/**
+ * AZ ELŐLEGSZÁMLA MEGJEGYZÉSE (Balázs 2026-12-16 17:36 UTC, kártya 34b1577a): a következő előlegszámlától a számlára kerül, pontosan ez a szöveg, ékezettel.
+ * CSAK az előlegszámlára (`ADVANCE_INVOICE`): a díjbekérő, a végszámla, a szállítólevél és a sima számla megjegyzése változatlan (a sztornó külön építőn
+ * megy). EGY HELYEN áll, ezen az építőn, mert minden számla ezen megy a Számlázz.hu felé (lásd a végső kaput): a kézi "Előlegszámla készítése", az
+ * automatikus előleg (`proforma-auto-advance`), a webshop előleges rendelése és az ajándékkártya-előleg, és az előnézet is, ugyanaz a kód.
+ */
+export const ADVANCE_NO_PAYMENT_NOTE = "Pénzügyi teljesítést nem igényel";
+
+/**
+ * A `fejlec` megjegyzés mezője: a meglévő megjegyzés NEM íródik felül, a szöveg új sorban FOLYTATJA; ha a megjegyzés már tartalmazza (újrakiállítás,
+ * kézzel beírt azonos szöveg), nem kerül rá kétszer. Más típusnál a megjegyzés az, ami volt.
+ */
+export function invoiceHeaderComment(
+  documentType: SzamlazzDocumentType | undefined,
+  comment: string | undefined,
+): string | undefined {
+  if (documentType !== "ADVANCE_INVOICE") return comment;
+  const own = comment?.trim();
+  if (!own) return ADVANCE_NO_PAYMENT_NOTE;
+  if (own.toLowerCase().includes(ADVANCE_NO_PAYMENT_NOTE.toLowerCase()))
+    return comment;
+  return `${own}\n${ADVANCE_NO_PAYMENT_NOTE}`;
+}
+
+/**
+ * THE UNIT AS IT STANDS ON THE DOCUMENT (card 243c26b7). The document prints the count and the unit side by side, so a unit
+ * that starts with a number ("10 ml") runs into the count: 3 of them read "3 10 ml", which looks like 310 ml. Such a unit
+ * goes out as "× 10 ml". One place, the builder every invoice, final invoice, proforma and delivery note goes through; the
+ * stored unit and the stock do not change.
+ */
+export function documentUnit(unit: string): string {
+  return /^\s*\d/.test(unit) ? `× ${unit.trim()}` : unit;
+}
+
 export function buildSzamlazzAgentInvoiceXml(
   input: SzamlazzAgentInvoiceInput,
 ): string {
@@ -210,6 +244,7 @@ export function buildSzamlazzAgentInvoiceXml(
 
   const flag = DOCUMENT_FLAG[input.documentType ?? "INVOICE"];
 
+  const headerComment = invoiceHeaderComment(input.documentType, input.comment);
   const header =
     (input.issueDate === undefined ? "" : tag("keltDatum", input.issueDate)) +
     tag("teljesitesDatum", input.fulfillmentDate) +
@@ -217,7 +252,7 @@ export function buildSzamlazzAgentInvoiceXml(
     tag("fizmod", input.paymentMethod) +
     tag("penznem", input.currency) +
     tag("szamlaNyelve", input.language ?? "hu") +
-    (input.comment === undefined ? "" : tag("megjegyzes", input.comment)) +
+    (headerComment === undefined ? "" : tag("megjegyzes", headerComment)) +
     (input.orderNumber === undefined
       ? ""
       : tag("rendelesSzam", input.orderNumber)) +
@@ -288,7 +323,7 @@ export function buildSzamlazzAgentInvoiceXml(
           ? ""
           : tag("azonosito", item.externalId)) +
         tag("mennyiseg", item.quantity) +
-        tag("mennyisegiEgyseg", item.unit) +
+        tag("mennyisegiEgyseg", documentUnit(item.unit)) +
         tag("nettoEgysegar", item.netUnitPrice) +
         tag("afakulcs", item.vatRatePercent) +
         tag("nettoErtek", item.netAmount) +

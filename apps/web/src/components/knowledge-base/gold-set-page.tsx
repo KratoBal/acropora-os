@@ -554,7 +554,7 @@ function SourceCard({
                 Kimaradt állítás
               </span>
               <textarea
-                className="w-full rounded-lg border border-pilot-grey-300 p-2"
+                className="w-full rounded-lg border border-pilot-grey-500 p-2"
                 rows={2}
                 maxLength={500}
                 value={text}
@@ -566,7 +566,7 @@ function SourceCard({
                 Hol áll (oldal, szakasz, táblázat)
               </span>
               <input
-                className="w-full rounded-lg border border-pilot-grey-300 p-2"
+                className="w-full rounded-lg border border-pilot-grey-500 p-2"
                 maxLength={128}
                 value={locator}
                 onChange={(e) => setLocator(e.target.value)}

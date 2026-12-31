@@ -9,6 +9,7 @@ import {
 
 import { livestockKindFromRootNames } from "../integrations/medusa/medusa-livestock.policy.js";
 import { parseStoredUnasVariantValues } from "../common/unas-variant.util.js";
+import { shownPrice } from "./shown-price.js";
 
 export type ProductWithRelations = Prisma.ProductGetPayload<{
   include: {
@@ -90,37 +91,6 @@ function packageComponents(
   });
 }
 
-/**
- * WHICH PRICE THE LIST SHOWS, AND WHY THE VALUE DOES NOT CHANGE HERE.
- *
- * The list price has one source and only one: the UNAS snapshot. That is fine
- * while the shop owns the product - the import keeps writing it. After an
- * authority takeover the import stops, so the same column goes on showing the
- * last price the shop had, and nothing on the row says which of the two it is.
- *
- * The product DETAIL screen already solves this by NAME: the same value appears
- * there under `unasMirror.grossPrice`, and a reader cannot mistake it for ours.
- * The list has no such name, so it gets the source as a field. This is the
- * existing habit carried through, not a new one.
- *
- * THE NUMBER IS DELIBERATELY UNCHANGED. We do have a price of our own
- * (`ProductVariant.sellingGrossPrice`, which the Medusa projection uses), and
- * showing it here instead would decide, on the business's behalf, what a
- * colleague sees on a screen they use today. That is a decision for the owner,
- * not a side effect of adding a label. What is forbidden is the SILENCE, not
- * the value.
- */
-export type ProductListPriceSource = "unas" | "unas_frozen" | "none";
-
-export function listPriceSource(product: {
-  catalogAuthority: string | null;
-  unasSnapshot: { grossPrice: unknown } | null;
-}): ProductListPriceSource {
-  if (!product.unasSnapshot) return "none";
-
-  return product.catalogAuthority === "ACROPORA" ? "unas_frozen" : "unas";
-}
-
 /** A category with as many ancestors as the query loaded. */
 interface CategoryNode {
   name: string;
@@ -141,6 +111,7 @@ export function categoryPath(category: CategoryNode): string[] {
 
 export function toProductListItem(
   product: ProductWithRelations,
+  now: Date = new Date(),
 ): ProductListItem {
   const primaryCategory = product.categories.find((item) => item.isPrimary);
   const unasListing = product.channelListings.find(
@@ -150,6 +121,12 @@ export function toProductListItem(
   const stockItems = product.variants
     .filter((variant) => variant.isActive)
     .flatMap((variant) => variant.stockItems);
+  const price = shownPrice({
+    catalogAuthority: product.catalogAuthority,
+    mirror: product.unasSnapshot,
+    variant: primaryVariant,
+    now,
+  });
 
   return {
     id: product.id,
@@ -178,9 +155,9 @@ export function toProductListItem(
       ? SHIPPING_FLAG_KEYS.filter((key) => product.shippingProfile![key])
       : null,
     unasListing: unasListing ? channelSummary(unasListing) : null,
-    grossPrice: product.unasSnapshot?.grossPrice?.toString() ?? null,
-    saleGrossPrice: product.unasSnapshot?.saleGrossPrice?.toString() ?? null,
-    priceSource: listPriceSource(product),
+    grossPrice: price.grossPrice,
+    saleGrossPrice: price.saleGrossPrice,
+    priceSource: price.source,
     stockOnHand:
       !product.unasSnapshot?.isPackageProduct && stockItems.length > 0
         ? stockItems
@@ -193,12 +170,22 @@ export function toProductListItem(
 export function toProductDetail(
   product: ProductWithRelations,
   externalId: string | null = null,
+  now: Date = new Date(),
 ): ProductDetail {
   const snapshot = product.unasSnapshot;
   return {
-    ...toProductListItem(product),
+    ...toProductListItem(product, now),
     description: product.description,
+    descriptionLong: product.descriptionLong,
     webshopSellable: product.webshopSellable,
+    stockTracked: product.stockTracked,
+    webshopExcluded: product.webshopExcluded,
+    webshopHiddenByOs: product.webshopHiddenByOs,
+    // the OS's own order limits (acrobot 77810): null = the product follows the UNAS mirror's (unasMirror.minimumOrderQuantity, orderQuantityStep)
+    ownOrderLimits: {
+      minimumOrderQuantity: product.ownMinimumOrderQuantity?.toString() ?? null,
+      orderQuantityStep: product.ownOrderQuantityStep?.toString() ?? null,
+    },
     advisorKind: product.advisorKind,
     fenyIgeny: product.datasheet?.fenyIgeny ?? null,
     aramlasIgeny: product.datasheet?.aramlasIgeny ?? null,

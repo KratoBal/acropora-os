@@ -347,7 +347,7 @@ export function PilotMaintenanceListPage() {
           placeholder="Munkaszám, partner vagy cím"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          className="min-w-0 flex-[1_1_10rem] rounded-md bg-white px-3 py-2.5 sm:w-full sm:max-w-[390px] sm:flex-none text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 placeholder:text-pilot-grey-400 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+          className="min-w-0 flex-[1_1_10rem] rounded-md bg-white px-3 py-2.5 sm:w-full sm:max-w-[390px] sm:flex-none text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
         />
         {canHide ? (
           <PilotButton

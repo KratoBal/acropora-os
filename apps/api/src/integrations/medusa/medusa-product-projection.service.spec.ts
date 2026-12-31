@@ -51,6 +51,7 @@ const product: ProjectableProduct = {
   medusaCategoryIds: null,
   primaryMedusaCategoryId: null,
   medusaSimilarIds: [],
+  medusaPackageComponents: "",
   medusaAccessoryIds: [],
   uniquePiece: false,
   medusaCollectionId: null,
@@ -120,6 +121,8 @@ function fakes(options: {
   const medusa = {
     // SEO P0 PR 8 árva-kezelés: a frissítés mindig lekéri; alapból nincs mérték
     listVariantMeasures: async () => [],
+    // a default variant's name is read on every update; by default the shop has no row to compare
+    listVariantTitles: async () => [],
     findByExternalId: async () => {
       calls.push("search");
       return {
@@ -207,6 +210,7 @@ const MEZO_SORSA: Record<string, "atmegy" | "szandekosan-nem"> = {
   primaryMedusaCategoryId: "atmegy", // -> metadata.primary_category_id, ha van
   medusaSimilarIds: "atmegy", // -> metadata.unas_similar_ids, ha nem ures
   medusaAccessoryIds: "atmegy", // -> metadata.unas_accessory_ids, ha nem ures
+  medusaPackageComponents: "atmegy", // -> metadata.unas_package_components, ha nem ures
   medusaCollectionId: "atmegy", // -> collection_id (a marka gyujtemenye)
   barcode: "atmegy", // -> a valtozat ean vagy upc mezoje, hossz szerint
   // -> a valtozatok ean/upc mezoje a frissites-agon es a tobbvaltozatos
@@ -269,6 +273,7 @@ describe("MedusaProductProjectionService -- nem ejt mezot csendben", () => {
         medusaCategoryIds: ["cat_1"],
         primaryMedusaCategoryId: "cat_1",
         medusaSimilarIds: ["prod_medusa_9", "prod_medusa_8"],
+        medusaPackageComponents: "prod_medusa_5:2,prod_medusa_4:1",
         medusaAccessoryIds: ["prod_medusa_7", "prod_medusa_6"],
         medusaCollectionId: "pcol_1",
         barcode: { field: "ean" as const, value: "4006381333931" },
@@ -348,6 +353,10 @@ describe("MedusaProductProjectionService -- nem ejt mezot csendben", () => {
        */
       medusaAccessoryIds:
         torzs.metadata?.unas_accessory_ids === "prod_medusa_7,prod_medusa_6",
+      /** The package contents travel as `id:qty` pairs, and their ORDER is the UNAS row order the storefront shows. */
+      medusaPackageComponents:
+        torzs.metadata?.unas_package_components ===
+        "prod_medusa_5:2,prod_medusa_4:1",
       medusaCollectionId: torzs.collection_id === "pcol_1",
       barcode: torzs.variants[0]?.ean === "4006381333931",
       variantBarcodes:
@@ -2514,6 +2523,53 @@ describe("MedusaProductProjectionService -- a valtozatok tomege es meretei (SEO 
       { weight: 250 },
     ]);
     assert.deepEqual(outcome.measures?.written, ["A"]);
+  });
+
+  /*
+    THE DEFAULT VARIANT'S NAME (card d39c4bd0). FAILS IF a renamed product leaves the old name on its variant; if a name
+    that already matches is written again every round; if a product with two variants has one renamed; if a failed
+    write is silent or stops the product.
+  */
+  it("the default variant's name follows the product's, and is written only when it differs", async () => {
+    const run = async (
+      titles: (string | null)[],
+      write: () => Promise<void> = async () => {},
+    ) => {
+      const f = fakes({ link, found: [] });
+      const writes: unknown[] = [];
+      Object.assign(f.medusa, {
+        listVariantTitles: async () =>
+          titles.map((title, i) => ({ id: `v_${i}`, title })),
+        updateVariantTitle: async (p: string, id: string, title: string) => {
+          writes.push([p, id, title]);
+          await write();
+        },
+      });
+      const outcome = await f.service.project(product, now);
+      assert.equal(outcome.action, "updated");
+      return {
+        writes,
+        report: outcome.action === "updated" ? outcome.variantTitle : undefined,
+      };
+    };
+
+    const stale = await run(["Old name"]);
+    assert.deepEqual(stale.writes, [
+      [link.medusaProductId, "v_0", product.name],
+    ]);
+    assert.deepEqual(stale.report, { written: true });
+
+    const same = await run([product.name]);
+    assert.deepEqual(same.writes, []);
+    assert.equal(same.report, undefined);
+
+    const two = await run(["Old name", "Other"]);
+    assert.deepEqual(two.writes, []);
+
+    const failed = await run(["Old name"], async () => {
+      throw new Error("502");
+    });
+    assert.equal(failed.report?.written, false);
   });
 
   it("mertek nelkul is megnezi a valtozatokat, de ures jelentest nem ad", async () => {

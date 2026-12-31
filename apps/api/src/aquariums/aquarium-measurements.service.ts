@@ -9,12 +9,16 @@ import type {
   AquariumMeasurementOccasion,
   AuthenticatedUser,
 } from "@acropora/types";
+import { icpLaboratoryName, icpReportNote } from "@acropora/types";
 
 import { AquariumMeasurementMailService } from "../notifications/mail/aquarium-measurement-mail.service.js";
 import { NotificationsService } from "../notifications/notifications.service.js";
 import { requireInternalWriter } from "../worksheets/worksheet-internal-write.js";
 import { AquariumMeasurementXlsx } from "./aquarium-measurement-xlsx.js";
-import { AquariumMeasurementsRepository } from "./aquarium-measurements.repository.js";
+import {
+  AquariumMeasurementsRepository,
+  type MeasurementListOptions,
+} from "./aquarium-measurements.repository.js";
 import { AquariumReefClubService } from "./aquarium-reefclub.service.js";
 import { AquariumsService } from "./aquariums.service.js";
 import {
@@ -31,6 +35,9 @@ import { renderMeasurementReportPdf } from "./measurement-report-pdf.js";
 import { MeasurementRecommendationService } from "./recommendation/measurement-recommendation.service.js";
 import type { CreateAquariumMeasurementDto } from "./dto/aquarium-measurement.dto.js";
 
+/** A phone clock may run a few minutes ahead of the server; its measurement is still accepted. */
+const FUTURE_TOLERANCE_MS = 5 * 60_000;
+
 @Injectable()
 export class AquariumMeasurementsService {
   private readonly logger = new Logger(AquariumMeasurementsService.name);
@@ -46,9 +53,13 @@ export class AquariumMeasurementsService {
     private readonly reefclub: AquariumReefClubService,
   ) {}
 
-  async list(aquariumId: string, user: AuthenticatedUser) {
+  async list(
+    aquariumId: string,
+    user: AuthenticatedUser,
+    options: MeasurementListOptions = {},
+  ) {
     await this.requireAquarium(aquariumId, user, "mérések");
-    const list = await this.repository.list(aquariumId);
+    const list = await this.repository.list(aquariumId, options);
     // the APPROVED recommendation only (2b3983e1): a draft never leaves here
     const approved = await this.recommendations.approvedSegments(aquariumId);
     return {
@@ -103,6 +114,32 @@ export class AquariumMeasurementsService {
     }
 
     return result.occasion;
+  }
+
+  /**
+   * THE WRITE OF AN UNATTENDED SOURCE (the AquaWiz hourly import, card af1c6852): the same row write as `create`, and NO PUSH.
+   *
+   * Balázs, 2026-12-11 16:35 UTC: the hourly readings go into the log "értesítés nélkül". `create` notifies the maintainers of every
+   * new occasion, so an hourly import through it would send twenty-four notices a day per aquarium. This method is the only door
+   * that skips them, named for what it is, so the quiet path is a visible choice at the call site and not a flag that defaults to
+   * quiet. There is no colleague behind it: the actor is null, and the caller states the `source`.
+   *
+   * No access check either: there is no user. The caller (the sync) takes the aquarium from the stored connection, which only accepts
+   * an internal aquarium an admin may write to.
+   */
+  async recordFromIntegration(
+    aquariumId: string,
+    input: CreateAquariumMeasurementDto,
+  ): Promise<{ created: boolean }> {
+    this.rejectFutureMeasuredAt(input.measuredAt);
+    // the domain event is `imported`, not `recorded`: the dashboard's activity list is the colleagues' work, and an hourly import must not fill it
+    const result = await this.repository.create(
+      aquariumId,
+      input,
+      null,
+      "IMPORTED",
+    );
+    return { created: result.created };
   }
 
   /**
@@ -251,13 +288,14 @@ export class AquariumMeasurementsService {
    * A "MÉRÉS IDEJE" MEZŐ MOSTANTÓL SZERKESZTHETŐ (Balázs kérése,
    * 2026-09-25: "elofordulhat, hogy nem akkor mertuk, amikor rogzitjuk"),
    * DE A JÖVŐBE NEM MUTATHAT: az akvárium ma nem tud olyan mérést, amit
-   * még nem végeztek el. Csak akkor ellenőrizzük, ha a hívó egyáltalán
+   * még nem végeztek el. 5 PERC TŰRÉSSEL, mint az üzemeltetési naplónál: a
+   * pár perccel siető telefon mérése különben a sorban végleg elakadna. Csak akkor ellenőrizzük, ha a hívó egyáltalán
    * küldött `measuredAt`-et -- a mező hiányában a repository a mentés
    * pillanatát írja, ami definíció szerint nem lehet jövőbeli.
    */
   private rejectFutureMeasuredAt(measuredAt: string | undefined): void {
     if (!measuredAt) return;
-    if (new Date(measuredAt).getTime() > Date.now())
+    if (new Date(measuredAt).getTime() > Date.now() + FUTURE_TOLERANCE_MS)
       throw new BadRequestException("A mérés ideje nem lehet a jövőben.");
   }
 
@@ -301,15 +339,18 @@ export class AquariumMeasurementsService {
     const icp = report
       ? {
           // the sampling day, or the upload day when the laboratory gave none
-          title: `ICP eredmények · ${report.laboratoryCode} · ${report.sampledAt ? "minta" : "feltöltve"}: ${formatReportMoment(icpReportDay(report).toISOString()).replace(/ \d{1,2}:\d{2}$/, "")}`,
+          title: `ICP eredmények · ${icpLaboratoryName(report.laboratoryCode)} · ${report.sampledAt ? "minta" : "feltöltve"}: ${formatReportMoment(icpReportDay(report).toISOString()).replace(/ \d{1,2}:\d{2}$/, "")}`,
+          note: icpReportNote(report.laboratoryCode),
           rows: icpRows(
             report.results.map((r) => ({
               elementCode: r.elementCode,
-              value: Number(r.value),
+              value: r.value === null ? null : Number(r.value),
               unit: r.unit,
               minimum: r.minimum === null ? null : Number(r.minimum),
               maximum: r.maximum === null ? null : Number(r.maximum),
+              target: r.target === null ? null : Number(r.target),
               trend: r.trend,
+              labRating: r.labRating,
             })),
           ),
         }
@@ -335,6 +376,15 @@ export class AquariumMeasurementsService {
           occasion.id,
         ) ?? null,
     });
+  }
+
+  /**
+   * EACH PARAMETER'S MOST RECENT VALUE (task os-meresnaplo-lapozas, plan point 2). The SAME guard as the list, with the same purpose, so
+   * a private ReefClub aquarium is the same 404 and a shared one's read is logged the same way (barracuda 70742, binding 3).
+   */
+  async latest(aquariumId: string, user: AuthenticatedUser) {
+    await this.requireAquarium(aquariumId, user, "mérések");
+    return this.repository.latest(aquariumId);
   }
 
   /** A read; a write path asks `aquariums.writable` instead. */

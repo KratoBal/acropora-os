@@ -332,7 +332,7 @@ export function WorksheetLineEditor({
                       aria-label={`${index + 1}. tétel munkaóra`}
                       checked={line.kind === "LABOR"}
                       disabled={disabled}
-                      className="size-4 rounded border-pilot-grey-300"
+                      className="size-4 rounded border-pilot-grey-500"
                       onChange={(event) =>
                         update(index, {
                           kind: event.target.checked ? "LABOR" : "OTHER",

@@ -452,6 +452,10 @@ export function prismaDemoStore(db: typeof prisma): DemoStore {
         });
         await tx.quoteVersion.deleteMany({ where: { id: { in: versionIds } } });
         await tx.quote.deleteMany({ where: { id: { in: quoteIds } } });
+        // a return holds its sale (Restrict): it goes first, with its lines and stock rows
+        await tx.posReturn.deleteMany({
+          where: { salesOrder: { orderNumber: prefix } },
+        });
         const sales = await tx.salesOrder.deleteMany({
           where: { orderNumber: prefix },
         });

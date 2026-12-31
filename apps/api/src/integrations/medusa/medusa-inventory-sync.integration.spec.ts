@@ -4,6 +4,7 @@ import { after, before, describe, it } from "node:test";
 import { Prisma, prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../../common/integration-database.js";
+import { resolveTargets } from "./medusa-inventory.cli.js";
 import {
   inventoryDueProducts,
   MEDUSA_INVENTORY_REFERENCE,
@@ -149,6 +150,67 @@ describe(
       });
       assert.deepEqual(after?.lastSyncedAt, before?.lastSyncedAt);
       assert.match(JSON.stringify(after?.metadata), /variant-not-found/);
+    });
+
+    // a csomag száma az összetevőkből jön: a kapcsolt lekérdezések (csomag-pillanatkép, cikkszám szerinti készletsor) itt futnak élesben
+    it("az összetevő készletének mozgása a csomagot is esedékessé teszi", async () => {
+      const pack = await prisma.product.create({
+        data: {
+          name: `${PREFIX}csomag-${suffix}`,
+          catalogAuthority: "ACROPORA",
+          variants: { create: { sku: `${PREFIX}PACK-SKU-${suffix}` } },
+          unasSnapshot: {
+            create: {
+              rawPayload: {},
+              isPackageProduct: true,
+              packageComponents: [{ sku: `${PREFIX}SKU-${suffix}`, qty: "1" }],
+            },
+          },
+        },
+      });
+      await prisma.externalReference.create({
+        data: {
+          system: "MEDUSA",
+          entityType: "Product",
+          entityId: pack.id,
+          externalId: `prod_${PREFIX}PACK-${suffix}`,
+        },
+      });
+      const duePack = async () =>
+        (
+          await inventoryDueProducts(
+            prisma as never,
+            warehouseId,
+            500,
+            new Date(),
+          )
+        ).some((row) => row.productId === pack.id);
+      await recordInventoryAttempt(prisma as never, {
+        productId: pack.id,
+        medusaProductId: `prod_${PREFIX}PACK-${suffix}`,
+        startedAt: new Date(Date.now() + 1000),
+        failure: null,
+      });
+      assert.equal(await duePack(), false);
+
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      await prisma.stockItem.updateMany({
+        where: { variantId },
+        data: { onHand: new Prisma.Decimal(1) },
+      });
+      assert.equal(await duePack(), true);
+
+      // és a kiküldött szám is az összetevőé, a csomag saját (nem létező) sora helyett
+      const resolved = await resolveTargets(
+        pack.id,
+        warehouseId,
+        prisma as never,
+      );
+      assert.ok(!("error" in resolved));
+      assert.deepEqual(
+        [resolved[0]?.onHand.toString(), resolved[0]?.packageUnresolved],
+        ["1", false],
+      );
     });
   },
 );

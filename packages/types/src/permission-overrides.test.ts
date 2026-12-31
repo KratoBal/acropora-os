@@ -385,8 +385,8 @@ describe("permissionOverrideChangeProblem", () => {
     // game.view, kártya 31445d0f); 17: az eszközbérlés (rentals.manage -> rentals.view, task eszkozberles);
     // 18: az AI csevegés beállításai (ai-test.settings.manage -> ai-test.view, kártya f5b8f7ba, kézzel felvett pár);
     // 19: az üzemeltetési napló sablonjai (operations-log.templates.manage -> operations-log.view, task os-uzemeltetesi-naplo,
-    // kézzel felvett pár)
-    assert.equal(MANAGE_VIEW_PAIRS.length, 19);
+    // kézzel felvett pár); 20: a beszerzéstámogatás (sourcing.manage -> sourcing.view, task beszerzes-s1)
+    assert.equal(MANAGE_VIEW_PAIRS.length, 20);
     assert.ok(
       MANAGE_VIEW_PAIRS.some(
         ([manage, view]) =>

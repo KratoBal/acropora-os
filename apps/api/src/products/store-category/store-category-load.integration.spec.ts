@@ -193,8 +193,9 @@ describe(
         select: { sourcePath: true, destinationPath: true, isActive: true },
       });
       assert.deepEqual(szabaly, {
-        sourcePath: `/hu/kategoria/${slug("led")}`,
-        destinationPath: `/hu/kategoria/${slug("led-lampak")}`,
+        // the storefront's real category address (category manager, card adf9ee85)
+        sourcePath: `/hu/categories/${slug("led")}`,
+        destinationPath: `/hu/categories/${slug("led-lampak")}`,
         isActive: true,
       });
     });

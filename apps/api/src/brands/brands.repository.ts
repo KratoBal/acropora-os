@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 
 import { Injectable } from "@nestjs/common";
 import { Prisma, Repository, prisma } from "@acropora/database";
-import type { BrandDetail, BrandListResponse } from "@acropora/types";
+import type {
+  BrandDetail,
+  BrandFact,
+  BrandGalleryImage,
+  BrandListResponse,
+} from "@acropora/types";
 
 import { listOrderBy } from "../common/list-sort.js";
 import { BRAND_LIST_SORT } from "./brand-list-sort.js";
@@ -39,6 +44,63 @@ const slugify = (value: string) => normalize(value).replace(/ /g, "-");
  * string clears it, the same as `null`, so an emptied form field does not
  * leave a whitespace title behind.
  */
+/**
+ * THE BRAND PAGE TEMPLATE'S COLUMNS FROM AN UPDATE (card 15b5ad54): an ABSENT key stays out of the data (Prisma leaves the column), `null` clears it (a blank text too);
+ * a JSON column is cleared with `Prisma.DbNull`. The rules were judged before this (`brandTemplateErrors`).
+ */
+function templateData(input: UpdateBrandDto) {
+  const data: Prisma.BrandUpdateInput = {};
+  const text = (value: string | null | undefined) => blankToNull(value);
+  if (input.accentColor !== undefined)
+    data.accentColor = text(input.accentColor)?.toLowerCase() ?? null;
+  if (input.heroImageUrl !== undefined)
+    data.heroImageUrl = text(input.heroImageUrl);
+  if (input.heroImageMobileUrl !== undefined)
+    data.heroImageMobileUrl = text(input.heroImageMobileUrl);
+  if (input.tagline !== undefined) data.tagline = text(input.tagline);
+  const json = (value: unknown[] | Record<string, unknown> | null) =>
+    value === null ? Prisma.DbNull : (value as Prisma.InputJsonValue);
+  if (input.facts !== undefined) data.facts = json(input.facts);
+  if (input.gallery !== undefined) data.gallery = json(input.gallery);
+  if (input.categoryImages !== undefined)
+    data.categoryImages = json(input.categoryImages);
+  if (input.showTileSection !== undefined)
+    data.showTileSection = input.showTileSection;
+  return data;
+}
+
+/** The template fields of a stored brand as the detail shows them (an empty list or map is simply absent). */
+function templateDetail(brand: {
+  accentColor: string | null;
+  heroImageUrl: string | null;
+  heroImageMobileUrl: string | null;
+  tagline: string | null;
+  facts: unknown;
+  gallery: unknown;
+  categoryImages: unknown;
+  showTileSection: boolean;
+}) {
+  const list = <T>(value: unknown): T[] | undefined =>
+    Array.isArray(value) && value.length > 0 ? (value as T[]) : undefined;
+  const map =
+    brand.categoryImages &&
+    typeof brand.categoryImages === "object" &&
+    !Array.isArray(brand.categoryImages) &&
+    Object.keys(brand.categoryImages).length > 0
+      ? (brand.categoryImages as Record<string, string>)
+      : undefined;
+  return {
+    accentColor: brand.accentColor ?? undefined,
+    heroImageUrl: brand.heroImageUrl ?? undefined,
+    heroImageMobileUrl: brand.heroImageMobileUrl ?? undefined,
+    tagline: brand.tagline ?? undefined,
+    facts: list<BrandFact>(brand.facts),
+    gallery: list<BrandGalleryImage>(brand.gallery),
+    categoryImages: map,
+    showTileSection: brand.showTileSection,
+  };
+}
+
 function blankToNull(value: string | null | undefined) {
   if (value === undefined) return undefined;
   return value?.trim() ? value.trim() : null;
@@ -196,6 +258,7 @@ export class BrandsRepository extends Repository {
             metaDescription: blankToNull(input.metaDescription),
             intro: blankToNull(input.intro),
             merchantBrandName: blankToNull(input.merchantBrandName),
+            ...templateData(input),
           },
         });
         if (changed.count !== 1) throw new Error("STALE_UPDATE");
@@ -373,6 +436,7 @@ export class BrandsRepository extends Repository {
       metaDescription: brand.metaDescription ?? undefined,
       intro: brand.intro ?? undefined,
       merchantBrandName: brand.merchantBrandName ?? undefined,
+      ...templateDetail(brand),
       isActive: brand.isActive,
       archivedAt: brand.archivedAt?.toISOString(),
       metadata: brand.metadata ?? undefined,

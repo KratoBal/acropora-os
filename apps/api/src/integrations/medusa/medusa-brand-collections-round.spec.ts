@@ -30,6 +30,7 @@ const plan = (over: Partial<BrandImportPlan> = {}): BrandImportPlan => ({
   skipArchived: [],
   handleTaken: [],
   mapByHandle: [],
+  relabel: [],
   ...over,
 });
 const report = (over: Partial<BrandImportReport> = {}): BrandImportReport => ({
@@ -117,6 +118,8 @@ describe("ensureBrandCollections", () => {
         handleOtherBrand: 0,
         handleStaleMapping: 0,
         handleUnchecked: 0,
+        relabel: 0,
+        handleMappedTaken: 0,
       },
     });
     assert.deepEqual(calls, ["plan"]);
@@ -149,6 +152,8 @@ describe("ensureBrandCollections", () => {
         handleOtherBrand: 0,
         handleStaleMapping: 0,
         handleUnchecked: 0,
+        relabel: 0,
+        handleMappedTaken: 0,
       },
       created: 2,
       linkedOnly: 1,
@@ -220,6 +225,8 @@ describe("ensureBrandCollections", () => {
         handleOtherBrand: 0,
         handleStaleMapping: 0,
         handleUnchecked: 0,
+        relabel: 0,
+        handleMappedTaken: 0,
       },
       created: 0,
       linkedOnly: 0,
@@ -283,6 +290,8 @@ describe("describeBrandCollections", () => {
         handleOtherBrand: 0,
         handleStaleMapping: 0,
         handleUnchecked: 0,
+        relabel: 0,
+        handleMappedTaken: 0,
       },
       created: 3,
       linkedOnly: 1,
@@ -343,6 +352,8 @@ describe("a lépés a kör állapotában (kártya ec82b629, mérhetővé tétel)
       handleOtherBrand: 0,
       handleStaleMapping: 0,
       handleUnchecked: 0,
+      relabel: 0,
+      handleMappedTaken: 0,
     };
     const valtozatlan = brandCollectionsStep({ status: "unchanged", planned });
     assert.equal(
@@ -479,6 +490,8 @@ describe("a foglalt handle és a márkánkénti hiba a jelentésben", () => {
         handleOtherBrand: 0,
         handleStaleMapping: 0,
         handleUnchecked: 0,
+        relabel: 0,
+        handleMappedTaken: 0,
       },
       created: 1,
       linkedOnly: 0,
@@ -511,6 +524,8 @@ describe("a foglalt handle és a márkánkénti hiba a jelentésben", () => {
       handleOtherBrand: 0,
       handleStaleMapping: 0,
       handleUnchecked: 0,
+      relabel: 0,
+      handleMappedTaken: 0,
     };
     const lep = brandCollectionsStep({
       status: "applied",
@@ -573,5 +588,36 @@ describe("brandPlanCounts: a handle-esetek szamai", () => {
       ],
       [1, 2, 2, 1, 1, 6],
     );
+  });
+});
+
+/*
+  AZ ATCIMKEZES A KOR SZAMAIBAN (K22). MI PIROSIT: az atcimkezett marka nem esedekes (a `changedBrandIds` nem veszi be: a markaoldal
+  gyorsitotara nem frissul, es a termekei nem kapnak uj kort); a terv szamaiban nem latszik.
+*/
+describe("az atcimkezes a kor szamaiban", () => {
+  it("a terv szamai kozott latszik, es a marka erintett (esedekes) lesz", () => {
+    const p = plan({
+      relabel: [
+        { ourId: "brand-rs", medusaId: "pcol_regi", handle: "red-sea" },
+      ],
+    });
+    const counts = brandPlanCounts(p);
+    assert.deepEqual([counts.relabel, counts.handleMappedTaken], [1, 0]);
+  });
+
+  it("az atcimkezett marka erintett: a lepes ir, es a marka termekei esedekesse valnak", async () => {
+    const { d, calls, touched } = deps({
+      p: plan({
+        relabel: [
+          { ourId: "brand-rs", medusaId: "pcol_regi", handle: "red-sea" },
+        ],
+      }),
+      r: report({ relabeled: 1 }),
+    });
+    const outcome = await ensureBrandCollections(d);
+    assert.equal(outcome.status, "applied");
+    assert.deepEqual(calls, ["plan", "apply", "mapped", "touch"]);
+    assert.deepEqual(touched, [{ ids: ["brand-rs"], now: NOW }]);
   });
 });

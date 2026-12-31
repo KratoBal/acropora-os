@@ -588,6 +588,21 @@ describe("ImmichHttpClient.thumbnail", () => {
       );
   });
 
+  it("a missing thumbnail carries the library's status: 404 (the file not made yet) and 400 (not for this key) apart (acrobot 69676)", async () => {
+    for (const status of [404, 400])
+      await assert.rejects(
+        new ImmichHttpClient(CONFIG, image({ status }).impl).thumbnail(
+          ID,
+          "preview",
+        ),
+        (e: Error) =>
+          e instanceof ImmichApiError &&
+          e.code === "not_found" &&
+          e.httpStatus === status,
+        String(status),
+      );
+  });
+
   it("an answer that is not a plain image, is empty or is over 10 MB is bad_response", async () => {
     for (const over of [
       { type: "text/html" },

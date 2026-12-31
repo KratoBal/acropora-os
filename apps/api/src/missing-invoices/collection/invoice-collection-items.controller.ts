@@ -22,8 +22,12 @@ export class InvoiceCollectionItemsController {
     @Query("verdict") verdict?: string,
     @Query("source") source?: string,
     @Query("limit") limit?: string,
+    // the next page (task os-begyujtes-sorok-lapozas): the previous answer's `nextBefore`
+    @Query("before") before?: string,
+    // a file name part or an invoice number; the withheld balazs@ rows are not searched
+    @Query("q") q?: string,
   ): Promise<InvoiceCollectionItemsResponse> {
-    return this.items.list({ verdict, source, limit });
+    return this.items.list({ verdict, source, limit, before, q });
   }
 }
 

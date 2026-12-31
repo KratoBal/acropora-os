@@ -12,12 +12,27 @@ export interface PosProductSearchResult {
   unit: string;
   /** VAT rate percentage, e.g. "27". Null when unknown (blocks checkout). */
   vatRate: string | null;
-  /** Current UNAS gross sell price; prefills the cart line, editable. */
+  /** Gross sell price (UNAS mirror, or the OS's own for an Acropora product); prefills the cart line, editable. */
   grossPrice: string | null;
   /** Best known current quantity (StockItem, falling back to the UNAS snapshot). */
   currentStock: string;
   /** Same UNAS snapshot flag used by POS sale stock-component resolution. */
   isPackageProduct: boolean;
+  /**
+   * `false`: a készlet nélküli, OS-ben felvett termék (vízmérés, ozmózisvíz; `Product.stockTracked`). Az eladás nem ír készletmozgást, és a
+   * `currentStock` nem jelent semmit (a felület nem figyelmeztet). Hiányzó = készletkezelt.
+   */
+  stockTracked?: boolean;
+  /**
+   * Jelen van, ha a termék a pénztárban nem adható el, és megmondja, mi hiányzik (saját ár, ÁFA-kulcs). Az eladás a szerveren is
+   * elutasítja.
+   */
+  unsellableReason?: string;
+  /**
+   * `true`: a beírt (vagy a magyar kiosztásból visszafordított) szöveg PONTOSAN ennek a változatnak a cikkszáma, vagyis a pénztár olvasója (QR-lap, vonalkód) találta el, nem a keresés tippje.
+   * A felület az egyetlen ilyen találatot rögtön a kosárba teszi.
+   */
+  exactSku?: boolean;
 }
 
 /**
@@ -53,7 +68,12 @@ export interface PosLoyaltyRedeemInput {
   key: string;
 }
 
+/** The key of one request at the till; the same key again gives the record that is already there, not a second one. */
+export const POS_REQUEST_KEY_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
+
 export interface CreatePosSaleInput {
+  /** `POS_REQUEST_KEY_PATTERN`; absent from a till page opened before the key existed, and then a repeat is not recognised. */
+  key?: string;
   paymentMethod: PosPaymentMethod;
   customerId?: string | null;
   /** Hűségpont beváltása az eladásra (vevő kell hozzá); a `totalGross` marad az áru értéke, a fizetési mód a maradékra szól. */
@@ -106,6 +126,8 @@ export interface PosSaleListItem {
   customerName: string | null;
   soldByName: string | null;
   totalGross: string;
+  /** The money given back for what came back of the sale; `null`: nothing came back. `totalGross` stays what was sold. */
+  returnedGross: string | null;
   lineCount: number;
   createdAt: string;
 }
@@ -211,6 +233,14 @@ export interface PosPaymentSummaryDay {
   date: string;
   byMethod: Partial<Record<PosPaymentSummaryKey, PosPaymentSummaryCell>>;
   total: PosPaymentSummaryCell;
+  /**
+   * The money given back on this day (card 0beddccf), by how it was given back; only the methods that were used are present. It is
+   * NOT taken off `byMethod` and `total`: those stay the day's sales, and a return never changes the day of its sale.
+   */
+  returned: {
+    byMethod: Partial<Record<PosPaymentMethod, PosPaymentSummaryCell>>;
+    total: PosPaymentSummaryCell;
+  };
 }
 
 export interface PosPaymentSummaryResponse {
@@ -232,6 +262,8 @@ export interface PosPaymentSummaryResponse {
 export const POS_INTERNAL_USE_NOTE_MAX = 500;
 
 export interface CreatePosInternalUseInput {
+  /** As `CreatePosSaleInput.key`. */
+  key?: string;
   /** Miért vették ki (kötelező, legfeljebb `POS_INTERNAL_USE_NOTE_MAX` karakter). */
   note: string;
   lines: { variantId: string; quantity: number }[];

@@ -303,3 +303,62 @@ describe("a kifutott termek (V4.2)", () => {
       );
   });
 });
+
+/*
+  AZ OS ELREJTÉSE (`hiddenByOs`, task os-webshop-kategoria-felulir, acrobot 74679). MI PIROSÍTJA: egy elrejtett termék értékesíthetőként ment ki; az indoklás a "nincs jelölve" lett az elrejtés helyett; a UNAS-szinkron
+  újraszámolása (a `webshopSellable` igazra váltása) feloldotta az elrejtést; egy nem elrejtett termék döntése megváltozott.
+*/
+describe("az OS elrejtése a publikációs döntésben", () => {
+  it("a UNAS szerint vásárolható, az OS mégis elrejtette: piszkozat, nincs értékesítési csatorna, és az indok az elrejtés", () => {
+    const decision = decidePublication(
+      state({
+        catalogAuthority: "UNAS",
+        webshopSellable: true,
+        hiddenByOs: true,
+      }),
+    );
+    assert.deepEqual(decision, {
+      sellable: false,
+      reason: "hidden-by-os",
+      status: "draft",
+      salesChannel: "detach",
+    });
+    // the reason names the hiding, not a missing mark, when both are true
+    assert.equal(
+      decidePublication(state({ webshopSellable: false, hiddenByOs: true }))
+        .reason,
+      "hidden-by-os",
+    );
+  });
+
+  it("a szinkron újraszámolása a jelölést igazra állítja, az elrejtett termék mégis rejtve marad; az elrejtés feloldása a mai szabályra tér vissza", () => {
+    // the sync turned the derived mark off, then back on: only the OS's own field decides
+    const afterRecompute = state({
+      catalogAuthority: "UNAS",
+      webshopSellable: true,
+      hiddenByOs: true,
+    });
+    assert.equal(decidePublication(afterRecompute).sellable, false);
+    assert.equal(
+      decidePublication({ ...afterRecompute, hiddenByOs: false }).sellable,
+      true,
+    );
+    // an old caller that does not know the field decides as before
+    assert.equal(decidePublication(state()).sellable, true);
+  });
+
+  it("az újraszámoló (reconcile) soha nem írja és nem olvassa a felülírást: az őr a forrásszövegen", () => {
+    const reconcile = readFileSync(
+      join(
+        process.cwd(),
+        "src/imports/unas/unas-webshop-sellable-reconcile.ts",
+      ),
+      "utf8",
+    );
+    assert.equal(
+      reconcile.includes("webshopHiddenByOs"),
+      false,
+      "a reconcile a felülírást nem érintheti: az OS-é, nem a UNAS másolata",
+    );
+  });
+});

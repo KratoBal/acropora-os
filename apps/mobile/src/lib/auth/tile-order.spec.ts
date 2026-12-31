@@ -84,6 +84,8 @@ describe("a csempék sorrendje", () => {
       "PA",
       // a Számlák a Partnerek után, a képernyő nélküliek előtt (kártya 050e138b, 2026-11-03)
       "SZ",
+      // a Vevői megkeresések a Számlák után, a képernyő nélküliek előtt (task beszerzes-s3, 2026-12-15)
+      "VM",
       "BE",
       "TE",
       "NAV",

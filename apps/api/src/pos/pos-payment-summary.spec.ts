@@ -32,11 +32,16 @@ function row(
 
 describe("summarizePosPayments: the points paid part (4th slice)", () => {
   it("counts the money that came in: the gross without the part paid by points, in the method, the day and the total; a sale fully paid by points is still a sale", () => {
-    const result = summarizePosPayments("2026-12-02", "2026-12-02", [
-      row("2026-12-02T08:00:00Z", "CARD", "10000", "1000"),
-      row("2026-12-02T09:00:00Z", "CASH", "6000", "6000"),
-      row("2026-12-02T10:00:00Z", "CARD", "500"),
-    ]);
+    const result = summarizePosPayments(
+      "2026-12-02",
+      "2026-12-02",
+      [
+        row("2026-12-02T08:00:00Z", "CARD", "10000", "1000"),
+        row("2026-12-02T09:00:00Z", "CASH", "6000", "6000"),
+        row("2026-12-02T10:00:00Z", "CARD", "500"),
+      ],
+      [],
+    );
     const day = result.days[0]!;
     assert.deepEqual(day.byMethod.CARD, { count: 2, totalGross: "9500.00" });
     assert.deepEqual(day.byMethod.CASH, { count: 1, totalGross: "0.00" });
@@ -47,12 +52,17 @@ describe("summarizePosPayments: the points paid part (4th slice)", () => {
 
 describe("summarizePosPayments", () => {
   it("keeps CASH_DESK on its own line next to CASH, per day and in total", () => {
-    const result = summarizePosPayments("2026-10-29", "2026-10-29", [
-      row("2026-10-29T08:00:00Z", "CASH", "1000"),
-      row("2026-10-29T09:00:00Z", "CASH_DESK", "2500.50"),
-      row("2026-10-29T10:00:00Z", "CASH_DESK", "500"),
-      row("2026-10-29T11:00:00Z", "CARD", "700"),
-    ]);
+    const result = summarizePosPayments(
+      "2026-10-29",
+      "2026-10-29",
+      [
+        row("2026-10-29T08:00:00Z", "CASH", "1000"),
+        row("2026-10-29T09:00:00Z", "CASH_DESK", "2500.50"),
+        row("2026-10-29T10:00:00Z", "CASH_DESK", "500"),
+        row("2026-10-29T11:00:00Z", "CARD", "700"),
+      ],
+      [],
+    );
 
     assert.deepEqual(result.methods, ["CARD", "CASH", "CASH_DESK"]);
     const day = result.days[0]!;
@@ -72,26 +82,39 @@ describe("summarizePosPayments", () => {
     assert.equal(budapestDay(new Date("2026-08-08T22:30:00Z")), "2026-08-09");
     assert.equal(budapestDay(new Date("2026-08-08T21:30:00Z")), "2026-08-08");
 
-    const result = summarizePosPayments("2026-10-28", "2026-10-29", [
-      row("2026-10-28T22:30:00Z", "CARD", "100"), // 23:30 on the 28th (CET)
-      row("2026-10-28T23:30:00Z", "CARD", "200"), // 00:30 on the 29th
-    ]);
+    const result = summarizePosPayments(
+      "2026-10-28",
+      "2026-10-29",
+      [
+        row("2026-10-28T22:30:00Z", "CARD", "100"), // 23:30 on the 28th (CET)
+        row("2026-10-28T23:30:00Z", "CARD", "200"), // 00:30 on the 29th
+      ],
+      [],
+    );
     assert.equal(result.days[0]!.byMethod.CARD!.totalGross, "100.00");
     assert.equal(result.days[1]!.byMethod.CARD!.totalGross, "200.00");
   });
 
   it("ignores rows outside the requested days (the read is padded)", () => {
-    const result = summarizePosPayments("2026-10-29", "2026-10-29", [
-      row("2026-10-28T10:00:00Z", "CARD", "999"),
-      row("2026-10-30T10:00:00Z", "CARD", "999"),
-    ]);
+    const result = summarizePosPayments(
+      "2026-10-29",
+      "2026-10-29",
+      [
+        row("2026-10-28T10:00:00Z", "CARD", "999"),
+        row("2026-10-30T10:00:00Z", "CARD", "999"),
+      ],
+      [],
+    );
     assert.deepEqual(result.totals.total, { count: 0, totalGross: "0.00" });
   });
 
   it("lists every requested day, sales or not, oldest first", () => {
-    const result = summarizePosPayments("2026-10-27", "2026-10-29", [
-      row("2026-10-29T08:00:00Z", "CARD", "100"),
-    ]);
+    const result = summarizePosPayments(
+      "2026-10-27",
+      "2026-10-29",
+      [row("2026-10-29T08:00:00Z", "CARD", "100")],
+      [],
+    );
     assert.deepEqual(
       result.days.map((day) => day.date),
       ["2026-10-27", "2026-10-28", "2026-10-29"],
@@ -104,15 +127,23 @@ describe("summarizePosPayments", () => {
   });
 
   it("shows TRANSFER and the unknown method only when a sale has them", () => {
-    const without = summarizePosPayments("2026-10-29", "2026-10-29", [
-      row("2026-10-29T08:00:00Z", "CARD", "100"),
-    ]);
+    const without = summarizePosPayments(
+      "2026-10-29",
+      "2026-10-29",
+      [row("2026-10-29T08:00:00Z", "CARD", "100")],
+      [],
+    );
     assert.deepEqual(without.methods, ["CARD", "CASH", "CASH_DESK"]);
 
-    const withBoth = summarizePosPayments("2026-10-29", "2026-10-29", [
-      row("2026-10-29T08:00:00Z", "TRANSFER", "300"),
-      row("2026-10-29T09:00:00Z", null, "50"),
-    ]);
+    const withBoth = summarizePosPayments(
+      "2026-10-29",
+      "2026-10-29",
+      [
+        row("2026-10-29T08:00:00Z", "TRANSFER", "300"),
+        row("2026-10-29T09:00:00Z", null, "50"),
+      ],
+      [],
+    );
     assert.deepEqual(withBoth.methods, [
       "CARD",
       "CASH",
@@ -125,6 +156,56 @@ describe("summarizePosPayments", () => {
       totalGross: "50.00",
     });
     assert.deepEqual(withBoth.totals.total, { count: 2, totalGross: "350.00" });
+  });
+});
+
+/*
+  THE RETURNS' OWN COLUMN (card 0beddccf). What turns this red: a return taken off the day's sales, counted on the day of its sale
+  instead of its own, or put under a method it was not given back by.
+*/
+describe("summarizePosPayments: the returns", () => {
+  it("stand next to the sales, on their own Budapest day, by how the money went back", () => {
+    const back = (
+      at: string,
+      refundMethod: "CASH" | "CARD",
+      gross: string,
+    ) => ({
+      occurredAt: new Date(at),
+      refundMethod,
+      totalGross: new Prisma.Decimal(gross),
+    });
+    const result = summarizePosPayments(
+      "2026-10-28",
+      "2026-10-29",
+      [row("2026-10-28T10:00:00Z", "CARD", "5000")],
+      [
+        back("2026-10-28T23:30:00Z", "CASH", "2000"), // 00:30 on the 29th
+        back("2026-10-29T10:00:00Z", "CASH", "500"),
+        back("2026-10-29T11:00:00Z", "CARD", "100"),
+        back("2026-10-30T11:00:00Z", "CARD", "999"), // the padded read
+      ],
+    );
+    const none = { byMethod: {}, total: { count: 0, totalGross: "0.00" } };
+    const all = {
+      byMethod: {
+        CASH: { count: 2, totalGross: "2500.00" },
+        CARD: { count: 1, totalGross: "100.00" },
+      },
+      total: { count: 3, totalGross: "2600.00" },
+    };
+    assert.deepEqual(
+      result.days.map((day) => day.returned),
+      [none, all],
+    );
+    assert.deepEqual(result.totals.returned, all);
+    assert.deepEqual(
+      [result.days[0]!.total, result.days[1]!.total, result.totals.total],
+      [
+        { count: 1, totalGross: "5000.00" },
+        { count: 0, totalGross: "0.00" },
+        { count: 1, totalGross: "5000.00" },
+      ],
+    );
   });
 });
 

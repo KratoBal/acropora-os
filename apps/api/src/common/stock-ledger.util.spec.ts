@@ -60,6 +60,47 @@ describe("classifyLedgerMovements", () => {
     assert.equal(result.unprovableVariantIds.has("v1"), true);
   });
 
+  /*
+    A SUPPLIER INVOICE CANCEL WRITTEN AS ADJUSTMENT (task os-beszerzes-sztorno-mozgastipus, murena 60c1aa6b): its sign is known from the
+    code that wrote it (always the negated received quantity), so its key makes it provable; any other ADJUSTMENT stays ambiguous.
+  */
+  it("reads an ADJUSTMENT under the supplier invoice cancel's key as a decrease; another ADJUSTMENT stays unprovable", () => {
+    const result = classifyLedgerMovements([
+      {
+        type: "PURCHASE_RECEIPT",
+        lines: [{ variantId: "old", quantity: d("3") }],
+      },
+      {
+        type: "ADJUSTMENT",
+        idempotencyKey: "PURCHASE_INVOICE_CANCEL:inv-1",
+        lines: [{ variantId: "old", quantity: d("3") }],
+      },
+      {
+        type: "PURCHASE_RECEIPT",
+        lines: [{ variantId: "count", quantity: d("3") }],
+      },
+      {
+        type: "ADJUSTMENT",
+        idempotencyKey: "INVENTORY_COUNT:c-1",
+        lines: [{ variantId: "count", quantity: d("3") }],
+      },
+      // the prefix must start the key: a key that only contains it is not the cancel's
+      {
+        type: "ADJUSTMENT",
+        idempotencyKey: "X:PURCHASE_INVOICE_CANCEL:inv-2",
+        lines: [{ variantId: "inside", quantity: d("1") }],
+      },
+      { type: "ADJUSTMENT", lines: [{ variantId: "nokey", quantity: d("1") }] },
+    ]);
+    assert.equal(result.provableNetByVariant.get("old")?.toString(), "0");
+    assert.equal(result.unprovableVariantIds.has("old"), false);
+    assert.deepEqual([...result.unprovableVariantIds].sort(), [
+      "count",
+      "inside",
+      "nokey",
+    ]);
+  });
+
   it("marks a variant unprovable for an unrecognized/future movement type instead of guessing a sign", () => {
     const movements: LedgerMovement[] = [
       { type: "TRANSFER", lines: [{ variantId: "v1", quantity: d("5") }] },
@@ -84,6 +125,38 @@ describe("classifyLedgerMovements", () => {
     const result = classifyLedgerMovements([]);
     assert.equal(result.provableNetByVariant.size, 0);
     assert.equal(result.unprovableVariantIds.size, 0);
+  });
+  it("sums an ADJUSTMENT by its signed quantity, in both directions (stock-take review point 17)", () => {
+    const result = classifyLedgerMovements([
+      {
+        type: "ADJUSTMENT",
+        lines: [
+          { variantId: "v1", quantity: d("6"), signedQuantity: d("6") },
+          { variantId: "v2", quantity: d("1"), signedQuantity: d("-1") },
+        ],
+      },
+      {
+        type: "SALE",
+        lines: [{ variantId: "v1", quantity: d("2"), signedQuantity: d("-2") }],
+      },
+    ]);
+    assert.equal(result.provableNetByVariant.get("v1")?.toString(), "4");
+    assert.equal(result.provableNetByVariant.get("v2")?.toString(), "-1");
+    assert.equal(result.unprovableVariantIds.size, 0);
+  });
+
+  it("keeps an unsigned (old) ADJUSTMENT line unprovable, even beside a signed one", () => {
+    const result = classifyLedgerMovements([
+      {
+        type: "ADJUSTMENT",
+        lines: [{ variantId: "v1", quantity: d("6"), signedQuantity: d("6") }],
+      },
+      {
+        type: "ADJUSTMENT",
+        lines: [{ variantId: "v1", quantity: d("1"), signedQuantity: null }],
+      },
+    ]);
+    assert.equal(result.unprovableVariantIds.has("v1"), true);
   });
 });
 

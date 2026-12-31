@@ -76,6 +76,7 @@ class FakeServer {
         chunkBytes: CHUNK,
         dailyBytes: 20 * 1024 ** 3,
         current: null,
+        failed: null,
       }),
       init: async (input) => {
         this.calls.push(`init ${input.sizeBytes} ${input.extension}`);
@@ -282,6 +283,7 @@ describe("startOrResume", () => {
     chunkBytes: CHUNK,
     dailyBytes: 1,
     current,
+    failed: null,
   });
 
   it("starts a new upload when there is none", async () => {

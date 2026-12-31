@@ -2,6 +2,7 @@ import type { NavigationFeature } from "@acropora/types";
 
 import { homepageProjectionAllowed } from "../homepage-content/homepage-content.service.js";
 import { couponsAllowed } from "../webshop-coupons/webshop-coupons.service.js";
+import { mailEventsAllowed } from "../webshop-mail-events/webshop-mail-events.service.js";
 import { shippingSettingsAllowed } from "../webshop-shipping-settings/webshop-shipping-settings.service.js";
 import { priceRulesAllowed } from "../webshop-price-rules/webshop-price-rules.service.js";
 import { aiGlossaryAllowed } from "../ai-glossary/ai-glossary.service.js";
@@ -44,6 +45,10 @@ export const NAVIGATION_ENV = Symbol("NAVIGATION_ENV");
  *                            methods per shipping method: the environment may
  *                            write the test shop (`MEDUSA_WEBSHOP_SHIPPING_SETTINGS=true`).
  *                            The endpoints follow the same switch (404 off).
+ *   webshop-mail-events      the web shop's customer mail switches (one per event):
+ *                            the environment may write the test shop
+ *                            (`MEDUSA_WEBSHOP_MAIL_EVENTS=true`). The endpoints
+ *                            follow the same switch (404 off).
  *   webshop-price-rules      the web shop's loyalty redemption and Omnibus
  *                            threshold: the environment may write the test shop
  *                            (`MEDUSA_WEBSHOP_PRICE_RULES=true`). The endpoints
@@ -82,6 +87,7 @@ export function navigationFeatures(
   if (reefClubLinkingOn(env)) features.add("reefclub-linking");
   if (couponsAllowed(env)) features.add("webshop-coupons");
   if (shippingSettingsAllowed(env)) features.add("webshop-shipping-settings");
+  if (mailEventsAllowed(env)) features.add("webshop-mail-events");
   if (priceRulesAllowed(env)) features.add("webshop-price-rules");
   // the page exists where the webshop texts may be written (test) OR the loyalty card is on (its texts and images live there)
   if (loyaltyCardTextsAvailable(env)) features.add("webshop-customer-texts");

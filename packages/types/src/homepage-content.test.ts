@@ -8,9 +8,11 @@ import {
   HOMEPAGE_TEXT_FIELDS,
   isShopHref,
   isShortTextKey,
+  isSlideHref,
   looksLikeShortHtml,
   normalizeShopHref,
   parseHomepageContentInput,
+  SHOP_HREF_RULE,
 } from "./homepage-content.js";
 
 /*
@@ -145,7 +147,7 @@ describe("parseHomepageContentInput", () => {
         `slide image ${bad}`,
       );
     }
-    // an external address is fine for a field, never for a slide button
+    // an external address is fine for a field, and for a slide button only on the shop's own channels (see the channel test below)
     assert.ok(
       ok(input({ texts: { "bolt.gomb.link": "https://maps.example/x" } })),
     );
@@ -529,5 +531,73 @@ describe("the header info bar fields", () => {
     assert.ok(text.includes("személyes átvétellel"));
     assert.ok(text.includes("Foxpost"));
     assert.doesNotMatch(text, /házhozszállítás 2[–-]3 munkanap/);
+  });
+});
+
+/*
+  A SLIDE BUTTON ON THE SHOP'S OWN CHANNELS (Balázs 2026-12-13: "Facebook es youtube mehet"; acrobot 71627). What turns these red: a channel address on
+  either button refused; a look-alike host, `user@host`, http, a script, whitespace or another site accepted; the editor's rule (`isSlideHref`) and the
+  save's rule saying different things (the shop's validator, commerce #1001, answers 400 to what the editor let through).
+*/
+describe("a slide button on the shop's own YouTube and Facebook channels", () => {
+  const GOOD = [
+    "https://www.youtube.com/@acropora",
+    "https://youtube.com/channel/UCtQwjyC9gaFl2kPsp5ZVxZQ",
+    "https://m.youtube.com/watch?v=abc",
+    "https://youtu.be/abcdefghijk",
+    "https://www.facebook.com/acropora",
+    "https://facebook.com/acropora",
+    "https://m.facebook.com/acropora",
+  ];
+  const BAD = [
+    "http://www.youtube.com/@acropora",
+    "https://youtube.com.evil.example/x",
+    "https://www.youtube.com@evil.example/x",
+    "https://user:pw@www.youtube.com/x",
+    "https://evil.example/www.youtube.com",
+    "https://instagram.com/acropora",
+    "https://www.youtube.com/a b",
+    "javascript:alert(1)",
+    "//www.youtube.com/x",
+  ];
+
+  it("both buttons accept a channel address and keep it as it was typed", () => {
+    for (const good of GOOD) {
+      assert.ok(
+        ok(input({ slides: [slide({ ctaHref: good })] })),
+        `cta ${good}`,
+      );
+      assert.ok(
+        ok(input({ slides: [slide({ cta2Href: good })] })),
+        `cta2 ${good}`,
+      );
+      assert.equal(normalizeShopHref(good, ["shop.test"]), good);
+    }
+  });
+
+  it("a look-alike, credentials, http, script, whitespace and another site are refused", () => {
+    for (const bad of BAD) {
+      assert.ok(
+        !ok(input({ slides: [slide({ ctaHref: bad })] })),
+        `cta ${bad}`,
+      );
+      assert.ok(
+        !ok(input({ slides: [slide({ cta2Href: bad })] })),
+        `cta2 ${bad}`,
+      );
+    }
+  });
+
+  it("the editor's rule is the save's rule: isSlideHref agrees on every case, and a shop path and empty still pass", () => {
+    for (const good of GOOD) assert.ok(isSlideHref(good), good);
+    for (const bad of BAD) assert.ok(!isSlideHref(bad), bad);
+    assert.ok(isSlideHref(""));
+    assert.ok(isSlideHref("/hu/categories/sps"));
+    assert.ok(!isShopHref("https://www.youtube.com/@acropora"));
+  });
+
+  it("the rule the user reads names the channels", () => {
+    assert.match(SHOP_HREF_RULE, /YouTube/);
+    assert.match(SHOP_HREF_RULE, /Facebook/);
   });
 });

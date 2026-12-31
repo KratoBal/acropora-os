@@ -8,6 +8,7 @@ import {
 
 import { UnasAuthService } from "../../imports/unas/unas-auth.service.js";
 import { UnasOrderSyncService } from "./unas-order-sync.service.js";
+import { unasImportState } from "../../imports/unas/unas-import-switch.js";
 
 export interface UnasOrderSyncScheduleConfig {
   enabled: boolean;
@@ -37,7 +38,10 @@ function boundedInteger(
 export function unasOrderSyncScheduleConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): UnasOrderSyncScheduleConfig {
-  const enabled = environment.UNAS_ORDER_SYNC_ENABLED === "true";
+  // UNAS_IMPORT=off stops it whatever its own flag says (T7)
+  const enabled =
+    environment.UNAS_ORDER_SYNC_ENABLED === "true" &&
+    unasImportState(environment) === "on";
   if (!enabled) return { enabled: false, intervalMs: 0, startupDelayMs: 0 };
   const intervalMinutes = boundedInteger(
     environment.UNAS_ORDER_SYNC_INTERVAL_MINUTES,

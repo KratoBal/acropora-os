@@ -716,9 +716,10 @@ describe("--unas-link: the UNAS mirror row without a twin", () => {
     const ownSets: Array<[string, string]> = [];
     const linksAsked: string[][] = [];
     let out = "";
+    let err = "";
     const code = await main(
       argv,
-      { out: (t) => (out += t), err: () => undefined },
+      { out: (t) => (out += t), err: (t) => (err += t) },
       {
         candidates: async () => [],
         unasOwnCandidates: async () => [
@@ -751,7 +752,7 @@ describe("--unas-link: the UNAS mirror row without a twin", () => {
       },
       {},
     );
-    return { code, out, linksAsked, ownSets, ...r };
+    return { code, out, err, linksAsked, ownSets, ...r };
   };
 
   it("--apply stores the PDF on the mirror row, under the own row's issued-PDF name", async () => {
@@ -819,6 +820,120 @@ describe("--unas-link: the UNAS mirror row without a twin", () => {
       /^AMOUNT_MISMATCH\s+ACRW-2026\/00777 \(a sor: 31000\.0000, a PDF: 29210\) UNAS-sorra$/m,
     );
     assert.deepEqual([r.puts, r.ownSets], [[], []]);
+  });
+
+  // 33d62d78, acrobot 85049: RED WHEN an amount passes that nobody named; a feed row passes by it; the row does not say why its PDF
+  // has another amount; a named number that is not among the month's rows goes unsaid
+  const OTHER = {
+    unasOwnCandidates: async () => [
+      candidate("inv-1", "ACRW-2026/00777", "21650"),
+    ],
+  };
+  const named = (value: string) => [
+    "--month",
+    "2026-08",
+    "--unas-link",
+    "--pdf-osszeg",
+    value,
+  ];
+
+  it("a named invoice is stored with the PDF's own amount, and the row says both; a dry run says it and writes nothing", async () => {
+    const notes: unknown[] = [];
+    const store = {
+      unasStore: {
+        async setPdf(...args: unknown[]) {
+          notes.push(args);
+          return true;
+        },
+      },
+    };
+    const dry = await run(named("ACRW-2026/00777=29210"), {
+      ...OTHER,
+      ...store,
+    });
+    assert.equal(dry.code, 1);
+    assert.match(
+      dry.out,
+      /^WOULD_STORE\s+ACRW-2026\/00777 \(\d+ bájt\) UNAS-sorra, névsorból \(a sor: 21650, a PDF: 29210\)$/m,
+    );
+    assert.deepEqual(notes, []);
+    const r = await run([...named("ACRW-2026/00777=29210"), "--apply"], {
+      ...OTHER,
+      ...store,
+    });
+    assert.equal(r.code, 0);
+    assert.deepEqual(notes, [
+      [
+        "inv-1",
+        storageKeyFor({
+          owner: "invoice",
+          ownerId: "inv-1",
+          documentId: ISSUED_PDF,
+        }),
+        null,
+        "A számla 29 210 Ft, a rendelés 21 650 Ft.",
+      ],
+    ]);
+  });
+
+  it("one forint beside the named amount is still a mismatch, and so is another invoice's name", async () => {
+    for (const value of ["ACRW-2026/00777=29211", "ACRW-2026/00778=29210"]) {
+      const r = await run([...named(value), "--apply"], OTHER);
+      assert.equal(r.code, 3);
+      assert.match(r.out, /^AMOUNT_MISMATCH\s+ACRW-2026\/00777 /m);
+      assert.deepEqual([r.puts, r.ownSets], [[], []]);
+      assert.equal(
+        /^NEM_JELOLT\s+ACRW-2026\/00778 /m.test(r.out),
+        value.includes("00778"),
+      );
+    }
+  });
+
+  it("a named invoice that is not among the month's rows makes the run a failure, even when all else is stored", async () => {
+    const r = await run([...named("ACRW-2026/00778=29210"), "--apply"]);
+    assert.match(r.out, /^STORED\s+ACRW-2026\/00777 /m);
+    assert.match(r.out, /^NEM_JELOLT\s+ACRW-2026\/00778 /m);
+    assert.equal(r.code, 3);
+  });
+
+  it("the name does not reach the feed rows, whose amount is the invoice's own", async () => {
+    const r = await run([...named("ACRW-2026/00536=29210"), "--apply"], {
+      candidates: async () => [candidate("row-1", "ACRW-2026/00536", "21650")],
+      unasOwnCandidates: async () => [],
+    });
+    assert.equal(r.code, 3);
+    assert.match(r.out, /^AMOUNT_MISMATCH\s+ACRW-2026\/00536 /m);
+    assert.match(r.out, /^NEM_JELOLT\s+ACRW-2026\/00536 /m);
+    assert.deepEqual([r.puts, r.sets], [[], []]);
+  });
+
+  it("a named invoice whose PDF has the order's amount after all carries no note", async () => {
+    const notes: number[] = [];
+    const r = await run([...named("ACRW-2026/00777=30000"), "--apply"], {
+      unasStore: {
+        async setPdf(...args: unknown[]) {
+          notes.push(args.length);
+          return true;
+        },
+      },
+    });
+    assert.equal(r.code, 0);
+    assert.deepEqual(notes, [3]);
+  });
+
+  it("a list of another shape, or without --unas-link, stops before anything is read", async () => {
+    for (const argv of [
+      named("ACRW-2026/00777"),
+      named("ACRW-2026/00777=29210,"),
+      named("ACRW-2026/00777=1,ACRW-2026/00777=2"),
+      named("--apply"),
+      ["--month", "2026-08", "--pdf-osszeg", "ACRW-2026/00777=29210"],
+    ]) {
+      const r = await run(argv);
+      assert.equal(r.code, 2, argv.join(" "));
+      assert.match(r.err, /^A --pdf-osszeg csak a --unas-link mellett megy/);
+      assert.deepEqual(r.linksAsked, []);
+    }
   });
 
   it("CONTROL: without --unas-link the mirror rows are not even asked for", async () => {

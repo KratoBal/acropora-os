@@ -55,7 +55,9 @@ export type ReconciliationStatus =
   /** At least one ADJUSTMENT (or otherwise sign-ambiguous/unrecognized)
    * movement touches this pair, so the ledger's sum can't be trusted as the
    * whole story - see stock-ledger.util.ts's long doc comment on why
-   * ADJUSTMENT's sign isn't recoverable from the stored row. */
+   * ADJUSTMENT's sign isn't recoverable from the stored row. Since the
+   * stock-take review's point 17 only a line written before the signed
+   * quantity can cause this; a newer line carries its own sign. */
   | "INVALID_LEDGER_DATA";
 
 export type OutboxLatestStatus =

@@ -84,6 +84,11 @@ export interface PurchaseInvoiceScan {
  */
 export interface UpdatePurchaseInvoiceInput {
   supplierInvoiceNumber?: string;
+  /**
+   * The supplier: only on a DRAFT (nothing received yet, so no stock or cost is tied to it), a supplier of the invoice's own country kind, and not on a draft that a NAV invoice, an expected
+   * arrival or an approved incoming row is already tied to.
+   */
+  supplierId?: string;
   /** YYYY-MM-DD; only on a HUF invoice (a foreign one's rate came from it) */
   invoiceDate?: string;
   dueDate?: string | null;
@@ -98,6 +103,29 @@ export interface UpdatePurchaseInvoiceInput {
    * The web editor always sends it, and the HTTP endpoint requires it.
    */
   expectedUpdatedAt?: string;
+}
+
+/**
+ * A RÖGZÍTETT SZÁMLA TÉTELEINEK UTÓLAGOS JAVÍTÁSA (2026-12-10, Luca fél számlája: a rögzítés közben a rendszer újraindult, és a tételek nagy része nem kötődött termékhez).
+ * Két dolog, mindkettő a lezárt számlán, sztornó nélkül, KORREKCIÓS KÉSZLETMOZGÁSSAL:
+ *   - `variantId`: egy NEM KÖTÖTT tétel (nincs terméke) utólag termékhez kötődik; a tétel mennyisége bevételeződik, a beszerzési ár és a UNAS-push úgy áll, mint a rögzítéskor;
+ *   - `actualQuantity`: a tétel beérkezett mennyisége javul; a különbség megy a készletbe (többlet: bevétel, hiány: kivét), a UNAS-push az új abszolút értékkel.
+ * A kötött tétel terméke itt nem cserélhető, és projektfoglalású tétel mennyisége sem: azokhoz sztornó kell.
+ */
+export interface PurchaseInvoiceLineCorrection {
+  lineId: string;
+  /** a termék, amihez a nem kötött tétel kötődik */
+  variantId?: string;
+  /** a tétel új, beérkezett mennyisége (nem negatív) */
+  actualQuantity?: number;
+}
+
+export interface CorrectPurchaseInvoiceLinesInput {
+  /** az `updatedAt`, amit a szerkesztő látott: más mentése után 409 STALE_WRITE, és semmi nem íródik */
+  expectedUpdatedAt: string;
+  lines: PurchaseInvoiceLineCorrection[];
+  /** miért (a naplóba kerül) */
+  note?: string;
 }
 
 export interface PurchaseInvoiceDetail extends PurchaseInvoiceSummary {
@@ -218,7 +246,14 @@ export interface CreatePurchaseInvoiceInput {
    * mentés ugyanabban a tranzakcióban RECEIVED-re állítja, és lekerül a listáról.
    */
   expectedArrivalId?: string;
+  /** Piszkozat: a számla megvan, de a készlet, az ár és a UNAS-küldés csak a „Bevételezés lezárása” után mozdul. Projektfoglalás piszkozaton nincs. */
+  draft?: boolean;
   lines: CreatePurchaseInvoiceLineInput[];
+}
+
+/** A piszkozat számla bevételezésének lezárása: a látott állapotra ír (409 STALE_WRITE, ha közben változott). */
+export interface ClosePurchaseInvoiceReceivingInput {
+  expectedUpdatedAt: string;
 }
 
 export interface ExchangeRateLookupResult {
@@ -419,6 +454,25 @@ export interface SupplierInvoiceMailSyncStatus {
   senders: string[];
   lastRun?: SupplierInvoiceMailSyncRunSummary;
   lastScheduledRun?: SupplierInvoiceMailSyncRunSummary;
+}
+
+/**
+ * OLVASATLAN LEVÉLMELLÉKLET (kártya bc73bb39): egy figyelt feladó PDF-je, amit egyik illesztő sem tudott beolvasni (FAILED), és
+ * amit azóta senki nem kezelt. Illesztő-javítás után az Újraolvasás oda viszi, ahová egy friss olvasás tenné.
+ */
+export interface SupplierDocumentUnread {
+  id: string;
+  fileName: string;
+  sender: string | null;
+  subject: string | null;
+  receivedAt: string | null;
+  /** Miért nem sikerült (pl. PDF_LAYOUT_UNKNOWN, NO_ARRIVAL_KEY). */
+  errorCode: string | null;
+}
+
+/** Az Újraolvasás eredménye: READ, DUPLICATE, SUPERSEDED, LATE_CORRECTION, vagy az új hibakód (a sor olvasatlan marad). */
+export interface SupplierDocumentRereadResult {
+  outcome: string;
 }
 
 /** Honnan jött a várható beérkezés: az info@ postafiókból vagy a NAV-ból. */

@@ -9,6 +9,7 @@ import type { BillingDocumentDetail, Session, UserRole } from "@acropora/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { answered } from "@/test/answered";
+import { ApiError } from "@/lib/api/client";
 import { BillingDocumentDetailPage } from "./billing-document-detail-page";
 
 /**
@@ -411,6 +412,88 @@ describe("BillingDocumentDetailPage", () => {
     kézbesítés. MI PIROSÍT: ha a hiba utáni újrapróbálás új azonosítóval menne
     (a szerver kétszer küldene), vagy ha a mód nem a "hiba utáni" lenne.
   */
+  /*
+    AN UNANSWERED SEND is stored as FAILED, but the letter may have arrived. WHAT TURNS RED: the page saying after a reload that it
+    did not go.
+  */
+  it("an unanswered send: the page says it is not known, not that the letter did not go", async () => {
+    api.detail.mockResolvedValue(
+      detail({
+        emailStatus: "FAILED",
+        delivery: {
+          status: "FAILED",
+          lastAttempt: {
+            recipients: { to: ["szamlazas@partner.hu"], cc: [], bcc: [] },
+            outcome: "INDETERMINATE",
+            at: "2026-09-30T12:32:00.000Z",
+            error: "Nem jött válasz a levélküldőtől.",
+          },
+          canResend: true,
+        },
+      }),
+    );
+    render(<BillingDocumentDetailPage documentId="doc-1" />);
+    await screen.findByText("Nem jött válasz a levélküldőtől.");
+    expect(screen.getByRole("alert").textContent).toContain(
+      "kérdezd meg a címzettet",
+    );
+    expect(screen.queryByText("A levél nem ment ki")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sikertelen kiküldés")).not.toBeInTheDocument();
+    // the header badge and the sending card
+    expect(screen.getAllByText("Nem tudni, kiment-e")).toHaveLength(2);
+  });
+
+  /*
+    AFTER "WE DO NOT KNOW" the colleague asks the recipient and presses again (card abe56bac). WHAT TURNS RED: the same request id,
+    which the server only answers, so nothing is sent and the page looks done; or the first press's mode on a row that is now FAILED.
+  */
+  it("after an unanswered send the next press is a new request, with the mode the document now needs", async () => {
+    api.detail.mockResolvedValueOnce(detail()).mockResolvedValue(
+      detail({
+        emailStatus: "FAILED",
+        delivery: {
+          status: "FAILED",
+          lastAttempt: {
+            recipients: { to: ["szamlazas@partner.hu"], cc: [], bcc: [] },
+            outcome: "INDETERMINATE",
+            at: "2026-09-30T12:32:00.000Z",
+            error: null,
+          },
+          canResend: true,
+        },
+      }),
+    );
+    api.email
+      .mockRejectedValueOnce(
+        new ApiError(
+          "Előbb nézd meg a címzettnél.",
+          503,
+          "MAIL_OUTCOME_UNKNOWN",
+        ),
+      )
+      .mockResolvedValue(detail());
+    render(<BillingDocumentDetailPage documentId="doc-1" />);
+    await screen.findByText("A levél újraküldése nem állít ki új számlát.");
+    fireEvent.click(
+      within(actions()).getByRole("button", { name: "E-mail újraküldése" }),
+    );
+    const drawer = await screen.findByRole("dialog");
+    await answered(api.emailDraft);
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: "E-mail újraküldése" }),
+    );
+    await within(drawer).findByText("Előbb nézd meg a címzettnél.");
+    fireEvent.click(
+      await within(drawer).findByRole("button", {
+        name: "Kiküldés újrapróbálása",
+      }),
+    );
+    await waitFor(() => expect(api.email).toHaveBeenCalledTimes(2));
+    const [first, second] = api.email.mock.calls.map((call) => call[2]);
+    expect([first.mode, second.mode]).toEqual(["RESEND", "RETRY"]);
+    expect(second.requestId).not.toBe(first.requestId);
+  });
+
   it("a failed e-mail: the warning, a retry with the same request id, and only the e-mail endpoint", async () => {
     api.detail.mockResolvedValue(
       detail({
@@ -801,6 +884,29 @@ describe("storno", () => {
   };
   const question = "Biztos, hogy sztornózod a(z) AC-2026-001248 számlát?";
 
+  // the goods came off by the sale (card 159ffef1). WHAT TURNS IT RED: the dialog promises goods back that never return
+  it("a till sale's invoice: the dialog says the stock does not change, and the header names the sale", async () => {
+    api.detail.mockResolvedValue(
+      detail({
+        sourceType: "POS_TRANSACTION",
+        sourceId: "sale-1",
+        reference: "POS-20261223-1",
+      }),
+    );
+    render(<BillingDocumentDetailPage documentId="doc-1" />);
+    await openMore();
+    fireEvent.click(await screen.findByRole("button", { name: "Sztornó" }));
+    const dialog = screen.getByRole("dialog", { name: question });
+    expect(
+      within(dialog).getByText(/A készlet nem változik/),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/visszakerül/)).toBeNull();
+    expect(
+      screen.getByText(/Forrás: Pénztári eladás · POS-20261223-1/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/sale-1/)).toBeNull();
+  });
+
   it("an issued invoice: the button, the brief's dialog, then the storno shown", async () => {
     api.storno.mockResolvedValue(detail({ cancellation: done }));
     render(<BillingDocumentDetailPage documentId="doc-1" />);
@@ -1087,7 +1193,7 @@ describe("the final invoice from an advance", () => {
     ).toBeNull();
   });
 
-  it("the final invoice names the advance Számlázz.hu deducts", async () => {
+  it("the final invoice names the advance its deduction line takes off", async () => {
     api.detail.mockResolvedValue(
       detail({
         documentType: "FINAL_INVOICE",
@@ -1104,6 +1210,38 @@ describe("the final invoice from an advance", () => {
     ).toHaveAttribute("href", "/penzugy/szamlazas/adv-1");
     expect(screen.getByText(/bruttó 38\s100/)).toBeInTheDocument();
   });
+
+  /*
+    A LEVONÓ SOR A RÉSZLETEKEN (2026-12-16, acrobot 75060). MI PIROSÍT: a levonó sor nem az utolsó tételsor, vagy az összesítő nem a
+    fizetendőt mutatja kiemelve.
+  */
+  it("the final invoice shows its deduction line as the last line and the payable in the summary", async () => {
+    api.detail.mockResolvedValue(
+      detail({
+        documentType: "FINAL_INVOICE",
+        advanceDeduction: {
+          lines: [
+            {
+              description: "Előleg levonása (E-ELO-1, 27% ÁFA)",
+              vatRatePercent: "27",
+              netAmount: "-1000",
+              vatAmount: "-270",
+              grossAmount: "-1270",
+            },
+          ],
+          payable: { netAmount: "2000", vatAmount: "540", grossAmount: "2540" },
+        },
+      }),
+    );
+    render(<BillingDocumentDetailPage documentId="doc-1" />);
+    const row = await screen.findByTestId("billing-advance-deduction-line");
+    expect(row).toHaveTextContent("Előleg levonása (E-ELO-1, 27% ÁFA)");
+    expect(row.parentElement!.lastElementChild).toBe(row);
+    expect(screen.getByText("Előleg levonása (27%)")).toBeInTheDocument();
+    expect(screen.getByText("Fizetendő").parentElement!).toHaveTextContent(
+      /2\s?540 Ft/,
+    );
+  });
 });
 
 /*
@@ -1112,6 +1250,47 @@ describe("the final invoice from an advance", () => {
   szerkesztőjére visz; meglévő előleg mellett újat kínál; az Autokassza
   figyelmeztetése hiányzik a gomb mellől; vázlat díjbekérőn is kínálja.
 */
+/*
+  A FIZETETTSÉG A LAPON (acrobot 75381; Balázs: az előleg lapja is legyen Fizetve): a kiállított bizonylat a lista feed-ikréből kapja.
+  MI PIROSÍT: a fizetett bizonylat lapja nem mondja, hogy Fizetve (és mikor); a feed nélküli bizonylat nem mondja, hogy a Számlázz.hu
+  adata még nem jött meg; egy vázlat lapján fizetés-sor áll.
+*/
+describe("the payment on the document's page", () => {
+  it("an issued document says Fizetve with its day, one without feed data says it has not come, a draft says nothing", async () => {
+    api.detail.mockResolvedValue(
+      detail({
+        documentType: "ADVANCE_INVOICE",
+        payment: {
+          paymentState: "PAID",
+          paidAmount: "933000",
+          lastPaymentDate: "2026-12-16",
+          paymentSource: "SZAMLAZZ",
+        },
+      }),
+    );
+    const { unmount } = render(
+      <BillingDocumentDetailPage documentId="doc-1" />,
+    );
+    expect(await screen.findByText("Fizetve")).toBeInTheDocument();
+    expect(screen.getByText("2026. 12. 16.")).toBeInTheDocument();
+    unmount();
+
+    api.detail.mockResolvedValue(detail({ payment: null }));
+    const second = render(<BillingDocumentDetailPage documentId="doc-1" />);
+    expect(
+      await screen.findByText(/a Számlázz.hu adata még nem érkezett meg/),
+    ).toBeInTheDocument();
+    second.unmount();
+
+    api.detail.mockResolvedValue(
+      detail({ status: "DRAFT", documentNumber: null }),
+    );
+    render(<BillingDocumentDetailPage documentId="doc-1" />);
+    await screen.findByText(/még nincs hivatalos száma/);
+    expect(screen.queryByText("Fizetés")).toBeNull();
+  });
+});
+
 describe("the advance from a proforma", () => {
   const proforma = (over: Partial<BillingDocumentDetail> = {}) =>
     detail({
@@ -1151,6 +1330,67 @@ describe("the advance from a proforma", () => {
     expect(
       screen.queryByRole("button", { name: "Előlegszámla készítése" }),
     ).toBeNull();
+  });
+
+  /*
+    AZ AUTOMATIKUS ELŐLEG A DÍJBEKÉRŐ LAPJÁN (kártya ac1ac9b8). MI PIROSÍT: a kiállított automatikus előlegnél nem mondja, hogy
+    automatikusan készült; a ki nem ment levél oka hiányzik; egy elbukott kísérlet oka nem látszik, vagy a kézi gomb eltűnik mellőle.
+  */
+  it("the automatic advance: says it was issued automatically, a mail that did not go out, and a failed attempt keeps the button", async () => {
+    api.detail.mockResolvedValue(
+      proforma({
+        advance: { id: "adv-1", number: "E-ELO-1", status: "ISSUED" },
+        autoAdvance: {
+          state: "ISSUED",
+          error: null,
+          at: "2026-12-16T12:00:00.000Z",
+        },
+      }),
+    );
+    const { unmount } = render(
+      <BillingDocumentDetailPage documentId="doc-1" />,
+    );
+    expect(
+      await screen.findByText(/Automatikusan kiállítva a fizetés után/),
+    ).toBeInTheDocument();
+    unmount();
+
+    api.detail.mockResolvedValue(
+      proforma({
+        advance: { id: "adv-1", number: "E-ELO-1", status: "ISSUED" },
+        autoAdvance: {
+          state: "ISSUED",
+          error:
+            "Az előlegszámla kiállítva, de a vevőnek nincs e-mail címe: a levél nem ment ki.",
+          at: "2026-12-16T12:00:00.000Z",
+        },
+      }),
+    );
+    const second = render(<BillingDocumentDetailPage documentId="doc-1" />);
+    expect(
+      await screen.findByText(/a vevőnek nincs e-mail címe/),
+    ).toBeInTheDocument();
+    second.unmount();
+
+    api.detail.mockResolvedValue(
+      proforma({
+        autoAdvance: {
+          state: "FAILED",
+          error:
+            "A Számlázz.hu-ban már van számla erre a díjbekérőre (E-AK-1).",
+          at: "2026-12-16T12:00:00.000Z",
+        },
+      }),
+    );
+    render(<BillingDocumentDetailPage documentId="doc-1" />);
+    expect(
+      await screen.findByText(
+        /Az automatikus előlegszámla nem készült el .*E-AK-1.* Kézzel elkészítheted/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Előlegszámla készítése" }),
+    ).toBeInTheDocument();
   });
 
   it("a proforma not yet issued offers nothing", async () => {

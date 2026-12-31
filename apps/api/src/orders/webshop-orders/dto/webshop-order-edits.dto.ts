@@ -3,6 +3,7 @@ import {
   WEBSHOP_CUSTOMER_NOTE_MAX,
   WEBSHOP_MANUAL_REFUND_NOTE_MAX,
   type WebshopOrderManualRefundSettleInput,
+  type WebshopTransferRefundInput,
   type WebshopOrderAddressInput,
   type WebshopOrderMethodInput,
   type WebshopOrderNotesInput,
@@ -18,6 +19,7 @@ import {
   IsOptional,
   IsString,
   Length,
+  Matches,
   MaxLength,
   Min,
   MinLength,
@@ -107,4 +109,14 @@ export class WebshopLoyaltyAdjustmentDto {
   @IsInt() points!: number;
   @IsString() @MinLength(1) @MaxLength(500) reason!: string;
   @IsString() @MinLength(1) @MaxLength(100) requestId!: string;
+}
+
+/** The day the transfer was sent back, and the amount the page showed; the "who" is the logged-in user (card 30372fb9). */
+export class WebshopTransferRefundDto implements WebshopTransferRefundInput {
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  refundedOn!: string;
+
+  @IsInt()
+  @Min(1)
+  amount!: number;
 }

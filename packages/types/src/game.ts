@@ -138,6 +138,13 @@ export function christmasCandidates(
  * later (22:00): in that hour nobody can enter. The rules' table is text, approved word for word, so it is not generated from
  * this; `game-schedule.test.ts` reads the table and checks every row against these numbers, so the two cannot drift apart silently.
  */
+/**
+ * THE GRAND PRIZE, as the rules name it (jatek.acropora.hu, Játékszabályzat 7.2: "1 db Aquaforest AF Nano Tank akvárium."; task
+ * os-jatek-fodij-nev, acrobot 70502). The Christmas draw has no question, so no prize field: the live draw page shows this under its title,
+ * as a weekly draw shows its week's prize. A change of the prize is a change of the rules, and of this line.
+ */
+export const GAME_GRAND_PRIZE_NAME = "Aquaforest AF Nano Tank akvárium";
+
 export const GAME_WEEK_SCHEDULE = {
   timeZone: "Europe/Budapest",
   /** 0 Sunday ... 6 Saturday */

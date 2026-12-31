@@ -147,7 +147,7 @@ function TextEditor({
             {LOCALE_LABEL[locale]}
             <textarea
               aria-label={`${LOCALE_LABEL[locale]} szöveg`}
-              className="w-full rounded-lg border border-pilot-grey-200 px-3 py-2 text-sm"
+              className="w-full rounded-lg border border-pilot-grey-500 px-3 py-2 text-sm"
               rows={Math.min(
                 6,
                 Math.max(2, Math.ceil(draft[locale].length / 80)),

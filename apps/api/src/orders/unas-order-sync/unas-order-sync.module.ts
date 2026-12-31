@@ -3,9 +3,11 @@ import { Module } from "@nestjs/common";
 import { UnasImportModule } from "../../imports/unas/unas-import.module.js";
 import { InventoryModule } from "../../inventory/inventory.module.js";
 import { OrderBusinessStatusModule } from "../order-business-status/order-business-status.module.js";
+import { documentStoreProvider } from "../../service-assets/document-store/document-store.provider.js";
 import { UnasOrderDeletionReconciliationRepository } from "./unas-order-deletion-reconciliation.repository.js";
 import { UnasOrderDeletionReconciliationScheduler } from "./unas-order-deletion-reconciliation.scheduler.js";
 import { UnasOrderDeletionReconciliationService } from "./unas-order-deletion-reconciliation.service.js";
+import { UnasOrderInvoicePdfService } from "./unas-order-invoice-pdf.js";
 import { UnasOrderStockAuditController } from "./unas-order-stock-audit.controller.js";
 import { UnasOrderStockAuditRepository } from "./unas-order-stock-audit.repository.js";
 import { UnasOrderStockAuditService } from "./unas-order-stock-audit.service.js";
@@ -21,6 +23,8 @@ import { UnasOrderSyncService } from "./unas-order-sync.service.js";
     UnasOrderSyncRepository,
     UnasOrderSyncService,
     UnasOrderSyncScheduler,
+    UnasOrderInvoicePdfService,
+    documentStoreProvider,
     UnasOrderStockAuditRepository,
     UnasOrderStockAuditService,
     UnasOrderDeletionReconciliationRepository,

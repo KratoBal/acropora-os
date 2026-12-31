@@ -6,6 +6,7 @@ import { runRedirectCli } from "./medusa-redirect.cli.js";
 import {
   describeRedirectProjection,
   projectUrlRedirects,
+  redirectRetargetedOf,
   urlRedirectsHash,
   type RedirectSource,
 } from "./medusa-redirect-projection.js";
@@ -240,5 +241,64 @@ describe("a medusa:redirects parancs", () => {
       1,
     );
     assert.deepEqual(b.kuldott, []);
+  });
+});
+
+/*
+  A MEGSZUNT KATEGORIA 410-ES SORAI A JELENTESBEN (K19). MI PIROSIT: a szam csak akkor jelenik meg, ha van ilyen sor (a regi jelentes-alak valtozatlan);
+  a jelentes a 410-es kategoria-cimeket nem a "lap nelkuli termek" rovatba szamolja.
+*/
+describe("megszunt kategoria a vetitesi jelentesben", () => {
+  const sor = (target?: "category-gone" | "gone") => ({
+    sourcePath: "/x",
+    destinationPath: "/x",
+    httpStatus: 410,
+    target,
+  });
+  it("a categoryGone csak nem nullan szerepel, es nem keveredik a termek 410-zel", () => {
+    assert.deepEqual(redirectRetargetedOf([sor("gone")]), {
+      brand: 0,
+      gone: 1,
+      moved: 0,
+    });
+    assert.deepEqual(
+      redirectRetargetedOf([sor("category-gone"), sor("category-gone")]),
+      {
+        brand: 0,
+        gone: 0,
+        moved: 0,
+        categoryGone: 2,
+      },
+    );
+  });
+  it("a visszatartott sorok kulon szamlalodnak, es a leiras figyelmeztet", () => {
+    const held = redirectRetargetedOf([
+      {
+        sourcePath: "/x",
+        destinationPath: "/hu/categories/y",
+        httpStatus: 301,
+        target: "category-gone-held" as never,
+      },
+    ]);
+    assert.equal(held.categoryGoneHeld, 1);
+    assert.match(
+      describeRedirectProjection({
+        status: "unchanged",
+        count: 1,
+        hash: "h",
+        retargeted: held,
+      }),
+      /VISSZATARTVA: 1/,
+    );
+  });
+  it("a leiras megnevezi a megszunt kategoria 410-es soraira", () => {
+    const text = describeRedirectProjection({
+      status: "unchanged",
+      count: 5,
+      hash: "h",
+      retargeted: { brand: 0, gone: 0, moved: 0, categoryGone: 4 },
+    });
+    assert.match(text, /megszunt kategoria: 4 regi cim 410/);
+    assert.doesNotMatch(text, /lap nelkuli termek/);
   });
 });

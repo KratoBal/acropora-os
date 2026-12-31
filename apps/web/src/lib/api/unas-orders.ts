@@ -8,7 +8,9 @@ import type {
   UnasOrderSyncSummary,
 } from "@acropora/types";
 
-import { apiRequest } from "./client";
+import { API_PREFIX } from "./api-prefix";
+import { pdfBlob } from "./billing-documents";
+import { apiAuthHeaders, apiRequest } from "./client";
 
 export interface UnasOrderListQuery {
   page?: number;
@@ -23,6 +25,18 @@ function listQueryString(query: UnasOrderListQuery): string {
 }
 
 export const unasOrdersApi = {
+  /** The invoice PDF we keep ourselves (`pdfAvailable`); 404 when there is none. */
+  async invoicePdf(
+    token: string,
+    orderId: string,
+    invoiceId: string,
+  ): Promise<Blob> {
+    const response = await fetch(
+      `${API_PREFIX}/integrations/unas/orders/${encodeURIComponent(orderId)}/invoices/${encodeURIComponent(invoiceId)}/pdf`,
+      { credentials: "same-origin", headers: apiAuthHeaders(token) },
+    );
+    return pdfBlob(response, "A számla PDF-je nem tölthető le.");
+  },
   list(token: string, query: UnasOrderListQuery) {
     return apiRequest<UnasOrderListResponse>(
       `/integrations/unas/orders?${listQueryString(query)}`,

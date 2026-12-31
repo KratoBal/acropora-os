@@ -10,6 +10,8 @@ import {
 } from "@acropora/rich-text";
 import {
   renderWebshopMail as render,
+  type WebshopLegalTexts,
+  type WebshopLegalVersions,
   type WebshopMailFacts,
   type WebshopMailRender,
   type WebshopRenderSteps,
@@ -26,6 +28,8 @@ export const webshopMailSteps: WebshopRenderSteps = {
 export function renderWebshopMail(
   template: WebshopTemplateText,
   facts: WebshopMailFacts,
+  legalTexts: WebshopLegalTexts = {},
+  legalVersions: WebshopLegalVersions = {},
 ): WebshopMailRender {
-  return render(template, facts, webshopMailSteps);
+  return render(template, facts, webshopMailSteps, legalTexts, legalVersions);
 }

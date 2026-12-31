@@ -10,8 +10,10 @@ import type {
 } from "./product.repository.js";
 import {
   ProductRepository,
+  StockRuleConflict,
   UPLOAD_TRANSACTION_TIMEOUT_MS,
   VariantSaleConflict,
+  WebshopRuleConflict,
 } from "./product.repository.js";
 import type { ProductWithRelations } from "./product.types.js";
 import type {
@@ -235,6 +237,25 @@ function createDatabase({
     sellingPriceCurrency: "HUF",
     ...NO_SALE,
   } as VariantPriceBefore | null,
+  /** a helyi termék tényei a készletkezelés és a mértékegység átírásához (acrobot 71040): a termék sora és a készlet-, mozgás- és eladás-tények */
+  localProduct = null as {
+    origin: string;
+    catalogAuthority: string;
+    stockTracked: boolean;
+    webshopSellable?: boolean;
+    webshopExcluded?: boolean;
+  } | null,
+  stockFacts = { nonZeroStock: false, movementLines: 0, posSaleLines: 0 },
+  /** the webshop switches' facts (S1): a complete local product by default */
+  webshopFacts = {
+    activeVariants: 1,
+    unpricedVariants: 0,
+    variantsWithoutVat: 0,
+    images: 1,
+    primaryWebshopCategories: 1,
+    slugRows: 1,
+    medusaLinks: 0,
+  },
   /** the product's own images (id only), and how many rows an image write touches */
   ownImages = [{ id: "img-1" }, { id: "img-2" }, { id: "img-3" }],
   imageWriteCount = 1,
@@ -272,7 +293,10 @@ function createDatabase({
       },
       findUnique: async (args: unknown) => {
         calls.push({ operation: "transactionFind", args });
-        return missingProduct ? null : product;
+        if (missingProduct) return null;
+        return (
+          localProduct ? { ...product, ...localProduct } : product
+        ) as typeof product;
       },
       update: async (args: unknown) => {
         calls.push({ operation: "transactionUpdate", args });
@@ -283,7 +307,18 @@ function createDatabase({
         return { count: authorityUpdateCount };
       },
     },
+    // a vásárolhatóság előfeltétele a WEBSHOP-kategória (S2c): a tényt a webshop-kategória sorai adják, a belső kategória száma ma nem számít
+    storeCategoryProduct: {
+      count: async (args: unknown) => {
+        calls.push({ operation: "storeCategoryCount", args });
+        return webshopFacts.primaryWebshopCategories;
+      },
+    },
     productCategory: {
+      count: async (args: unknown) => {
+        calls.push({ operation: "categoryCount", args });
+        return 1;
+      },
       updateMany: async (args: unknown) => {
         calls.push({ operation: "categoryUpdateMany", args });
         return { count: 1 };
@@ -346,8 +381,50 @@ function createDatabase({
         calls.push({ operation: "variantUpdateMany", args });
         return { count: variantCopyCount };
       },
+      count: async (args: unknown) => {
+        calls.push({ operation: "variantCount", args });
+        const where = (args as { where: Record<string, unknown> }).where;
+        if (where.sellingGrossPrice === null)
+          return webshopFacts.unpricedVariants;
+        if (where.vatRate === null) return webshopFacts.variantsWithoutVat;
+        return webshopFacts.activeVariants;
+      },
+    },
+    channelListing: {
+      count: async (args: unknown) => {
+        calls.push({ operation: "channelListingCount", args });
+        return webshopFacts.slugRows;
+      },
+    },
+    externalReference: {
+      count: async (args: unknown) => {
+        calls.push({ operation: "externalReferenceCount", args });
+        return webshopFacts.medusaLinks;
+      },
+    },
+    stockItem: {
+      findFirst: async (args: unknown) => {
+        calls.push({ operation: "stockItemFind", args });
+        return stockFacts.nonZeroStock ? { id: "stock-1" } : null;
+      },
+    },
+    stockMovementLine: {
+      count: async (args: unknown) => {
+        calls.push({ operation: "movementCount", args });
+        return stockFacts.movementLines;
+      },
+    },
+    salesOrderLine: {
+      count: async (args: unknown) => {
+        calls.push({ operation: "posSaleCount", args });
+        return stockFacts.posSaleLines;
+      },
     },
     productImage: {
+      count: async (args: unknown) => {
+        calls.push({ operation: "imageCount", args });
+        return webshopFacts.images;
+      },
       findMany: async (args: unknown) => {
         calls.push({ operation: "imageFindMany", args });
         return ownImages;
@@ -374,7 +451,13 @@ function createDatabase({
       },
     },
     $queryRaw: async (query: TemplateStringsArray, ...values: unknown[]) => {
-      calls.push({ operation: "lock", args: { sql: query.join("?"), values } });
+      const sql = query.join("?");
+      // a helyi cikkszám-sorozat következő értéke (a létrehozás), a többi a termék-sor zárolása
+      if (sql.includes("LocalProductSkuSequence")) {
+        calls.push({ operation: "sequence", args: { sql, values } });
+        return [{ value: 123n }];
+      }
+      calls.push({ operation: "lock", args: { sql, values } });
       return [];
     },
     productShippingProfile: {
@@ -405,6 +488,10 @@ function createDatabase({
     },
   };
   const database: ProductDatabase = {
+    // b926aeaa: the store tree, read only by the filter of products without a shop category
+    storeCategory: {
+      findMany: async () => [],
+    },
     product: {
       findUnique: async () => product,
       findMany: async (args) => {
@@ -463,7 +550,7 @@ function createDatabase({
 }
 
 describe("ProductRepository", () => {
-  it("creates the product and ProductCreated event in one transaction", async () => {
+  it("creates the product, its variant and the ProductCreated event in one transaction", async () => {
     const { database, calls } = createDatabase();
     const repository = new ProductRepository(database);
 
@@ -482,27 +569,45 @@ describe("ProductRepository", () => {
      * A ket utolso muvelet nem diszites a sorban: a `transactionFind` az iro
      * olvasasa, a `searchDocumentUpsert` maga az iras - mindketto a
      * tranzakcio-kliensen, nem a kapcsolaton. Ha valaki kesobb kiviszi a
-     * tranzakciobol, ez a sor pirosodik.
+     * tranzakciobol, ez a sor pirosodik. A cikkszam a KOZOS helyi sorozatbol jon
+     * (`sequence`), a termek elott; ar nelkul nincs arelozmeny-sor.
      */
     assert.deepEqual(
       calls.map((call) => call.operation),
-      ["create", "event", "transactionFind", "searchDocumentUpsert"],
+      [
+        "sequence",
+        "create",
+        "event",
+        "transactionFind",
+        "searchDocumentUpsert",
+      ],
     );
     assert.equal(
       (
-        calls[1]?.args as {
+        calls[2]?.args as {
           data: { eventType: string; actorUserId: string };
         }
       ).data.eventType,
       "product.created",
     );
-    const createArgs = calls[0]?.args as {
+    const createArgs = calls[1]?.args as {
       data: {
         origin: string;
         catalogAuthority: string;
         createdById: string;
         categoryId: string;
         categories: { create: { isPrimary: boolean } };
+        stockTracked: boolean;
+        webshopExcluded: boolean;
+        webshopSellable: boolean;
+        variants: {
+          create: {
+            sku: string;
+            unit: string;
+            vatRate: Prisma.Decimal | null;
+            sellingGrossPrice?: Prisma.Decimal;
+          };
+        };
       };
     };
     assert.equal(createArgs.data.origin, "LOCAL");
@@ -510,6 +615,142 @@ describe("ProductRepository", () => {
     assert.equal(createArgs.data.createdById, "user-1");
     assert.equal(createArgs.data.categoryId, "category-1");
     assert.equal(createArgs.data.categories.create.isPrimary, true);
+    // az alapértékek: készletkezelt, a webshopot kihagyja, soha nem eladható magától
+    assert.equal(createArgs.data.stockTracked, true);
+    assert.equal(createArgs.data.webshopExcluded, true);
+    assert.equal(createArgs.data.webshopSellable, false);
+    assert.equal(createArgs.data.variants.create.sku, "ACR-L-000123");
+    assert.equal(createArgs.data.variants.create.unit, "db");
+    assert.equal(createArgs.data.variants.create.vatRate, null);
+    assert.equal("sellingGrossPrice" in createArgs.data.variants.create, false);
+  });
+
+  it("writes the form's price, VAT rate, unit and no-stock flag, and the price history in the same transaction", async () => {
+    const { database, calls } = createDatabase();
+    const repository = new ProductRepository(database);
+
+    await repository.create(
+      {
+        name: "Vízmérés",
+        productType: "SERVICE",
+        sellingGrossPrice: "12700",
+        vatRate: 27,
+        unit: "alkalom",
+        stockTracked: false,
+      },
+      "user-1",
+    );
+
+    assert.deepEqual(
+      calls.map((call) => call.operation),
+      [
+        "sequence",
+        "create",
+        "historyFind",
+        "historyCreate",
+        "event",
+        "transactionFind",
+        "searchDocumentUpsert",
+      ],
+    );
+    const data = (
+      calls[1]?.args as {
+        data: {
+          stockTracked: boolean;
+          variants: {
+            create: {
+              unit: string;
+              vatRate: Prisma.Decimal;
+              sellingGrossPrice: Prisma.Decimal;
+              sellingPriceCurrency: string;
+            };
+          };
+        };
+      }
+    ).data;
+    assert.equal(data.stockTracked, false);
+    assert.equal(data.variants.create.unit, "alkalom");
+    assert.equal(data.variants.create.vatRate.toString(), "27");
+    assert.equal(data.variants.create.sellingGrossPrice.toString(), "12700");
+    assert.equal(data.variants.create.sellingPriceCurrency, "HUF");
+    const history = (
+      calls[3]?.args as {
+        data: { variantId: string; grossPrice: Prisma.Decimal; source: string };
+      }
+    ).data;
+    assert.equal(history.source, "OWN");
+    assert.equal(history.grossPrice.toString(), "12700");
+  });
+
+  /**
+   * DOUBLE CLICK (barracuda, #3450): two simultaneous creations, Serializable aborts one with P2034. The whole transaction runs again (a fresh SKU from the sequence),
+   * and only the successful run writes anything.
+   */
+  it("retries the creation once Postgres reports a serialization conflict, and writes the product once", async () => {
+    const { database, calls } = createDatabase();
+    let attempts = 0;
+    const flaky: ProductDatabase = {
+      ...database,
+      $transaction: (operation, options) => {
+        attempts += 1;
+        if (attempts === 1)
+          return Promise.reject(
+            Object.assign(new Error("serialization failure"), {
+              code: "P2034",
+            }),
+          );
+        return database.$transaction(operation, options);
+      },
+    };
+    await new ProductRepository(flaky).create(
+      { name: "Reef Salt", productType: "PHYSICAL" },
+      "user-1",
+    );
+    assert.equal(attempts, 2);
+    assert.equal(calls.filter((call) => call.operation === "create").length, 1);
+    assert.equal(
+      calls.filter((call) => call.operation === "sequence").length,
+      1,
+    );
+  });
+
+  it("does not retry another error", async () => {
+    const { database } = createDatabase();
+    let attempts = 0;
+    const broken: ProductDatabase = {
+      ...database,
+      $transaction: () => {
+        attempts += 1;
+        return Promise.reject(new Error("boom"));
+      },
+    };
+    await assert.rejects(
+      () =>
+        new ProductRepository(broken).create(
+          { name: "Reef Salt", productType: "PHYSICAL" },
+          "user-1",
+        ),
+      /boom/,
+    );
+    assert.equal(attempts, 1);
+  });
+
+  it("a webshop draft request makes the product visible to the webshop projection, and still never sellable", async () => {
+    const { database, calls } = createDatabase();
+    const repository = new ProductRepository(database);
+
+    await repository.create(
+      { name: "Reef Salt", productType: "PHYSICAL", webshopDraft: true },
+      "user-1",
+    );
+
+    const data = (
+      calls[1]?.args as {
+        data: { webshopExcluded: boolean; webshopSellable: boolean };
+      }
+    ).data;
+    assert.equal(data.webshopExcluded, false);
+    assert.equal(data.webshopSellable, false);
   });
 
   /**
@@ -538,6 +779,9 @@ describe("ProductRepository", () => {
         "historyCreate",
         // no profile row: nothing to pin (T4.1-D3)
         "shippingFind",
+        // the AI search document is rebuilt for the new owner (T7a): without it the frozen parameters stay in the index
+        "transactionFind",
+        "searchDocumentUpsert",
         "event",
         "transactionFind",
       ],
@@ -548,7 +792,8 @@ describe("ProductRepository", () => {
     };
     assert.equal(updateArgs.where.catalogAuthority, "UNAS");
     assert.equal(updateArgs.data.catalogAuthority, "ACROPORA");
-    const eventArgs = calls[7]?.args as {
+    const eventArgs = calls.find((call) => call.operation === "event")
+      ?.args as {
       data: { eventType: string; actorUserId: string; payload: unknown };
     };
     assert.equal(
@@ -2336,5 +2581,542 @@ describe("ProductRepository", () => {
       { id: "brand-1", label: "Aqua Medic" },
       { id: "brand-2", label: "Red Sea" },
     ]);
+  });
+});
+
+/*
+  A HELYI TERMÉK KÉSZLETKEZELÉSE ÉS MÉRTÉKEGYSÉGE (acrobot 71040, kártya 94f8e5d0). MI PIROSÍT: ha a tiltott átkapcsolás mégis írna (a tiltásnál NEM lehet termék-írás, domain esemény);
+  ha az egyértelmű átkapcsolás nem írna, vagy az esemény kimaradna; ha az azonos érték írna; ha a szabály nem a termék változatainak készletét, mozgását és eladásait kérdezné.
+*/
+describe("ProductRepository.setStockTracked and setVariantUnit", () => {
+  const local = (stockTracked: boolean) => ({
+    origin: "LOCAL",
+    catalogAuthority: "ACROPORA",
+    stockTracked,
+  });
+  const writes = (calls: Array<{ operation: string }>) =>
+    calls.filter((call) =>
+      ["transactionUpdate", "event", "variantUpdateMany"].includes(
+        call.operation,
+      ),
+    );
+
+  it("switches an empty local product off, writes the product and the event once", async () => {
+    const { database, calls } = createDatabase({ localProduct: local(true) });
+    const detail = await new ProductRepository(database).setStockTracked(
+      "product-1",
+      false,
+      "user-1",
+    );
+    assert.ok(detail);
+    assert.deepEqual(
+      writes(calls).map((call) => call.operation),
+      ["transactionUpdate", "event"],
+    );
+    const update = calls.find((call) => call.operation === "transactionUpdate")!
+      .args as { data: { stockTracked: boolean } };
+    assert.equal(update.data.stockTracked, false);
+    const event = calls.find((call) => call.operation === "event")!.args as {
+      data: { eventType: string; payload: { from: boolean; to: boolean } };
+    };
+    assert.equal(event.data.eventType, "product.stock-tracked.set");
+    assert.deepEqual(event.data.payload, { from: true, to: false });
+    // a szabály a termék VÁLTOZATAIN kérdez
+    for (const operation of ["stockItemFind", "movementCount", "posSaleCount"])
+      assert.deepEqual(
+        (
+          calls.find((call) => call.operation === operation)!.args as {
+            where: { variant?: { productId: string } };
+          }
+        ).where.variant,
+        { productId: "product-1" },
+        operation,
+      );
+  });
+
+  it("refuses a switch that stock, a movement or a till sale makes unclear, and writes nothing", async () => {
+    const cases: Array<
+      [
+        boolean,
+        Partial<{
+          nonZeroStock: boolean;
+          movementLines: number;
+          posSaleLines: number;
+        }>,
+        string,
+      ]
+    > = [
+      [true, { nonZeroStock: true }, "HAS_STOCK"],
+      [true, { movementLines: 2 }, "HAS_MOVEMENTS"],
+      [false, { posSaleLines: 1 }, "SOLD_WITHOUT_STOCK"],
+    ];
+    for (const [current, facts, code] of cases) {
+      const { database, calls } = createDatabase({
+        localProduct: local(current),
+        stockFacts: {
+          nonZeroStock: false,
+          movementLines: 0,
+          posSaleLines: 0,
+          ...facts,
+        },
+      });
+      await assert.rejects(
+        () =>
+          new ProductRepository(database).setStockTracked(
+            "product-1",
+            !current,
+            "user-1",
+          ),
+        (error: unknown) =>
+          error instanceof StockRuleConflict &&
+          error.code === code &&
+          error.detail.length > 40,
+        code,
+      );
+      assert.deepEqual(writes(calls), [], code);
+    }
+  });
+
+  it("refuses a UNAS product and a taken-over one", async () => {
+    const cases: Array<[string, string]> = [
+      ["UNAS", "UNAS"],
+      ["UNAS", "ACROPORA"],
+    ];
+    for (const [origin, catalogAuthority] of cases) {
+      const { database, calls } = createDatabase({
+        localProduct: { origin, catalogAuthority, stockTracked: true },
+      });
+      await assert.rejects(
+        () =>
+          new ProductRepository(database).setStockTracked(
+            "product-1",
+            false,
+            "user-1",
+          ),
+        (error: unknown) =>
+          error instanceof StockRuleConflict && error.code === "NOT_LOCAL",
+      );
+      assert.deepEqual(writes(calls), []);
+    }
+  });
+
+  it("an unchanged value writes nothing", async () => {
+    const { database, calls } = createDatabase({
+      localProduct: local(false),
+      stockFacts: { nonZeroStock: true, movementLines: 4, posSaleLines: 4 },
+    });
+    assert.ok(
+      await new ProductRepository(database).setStockTracked(
+        "product-1",
+        false,
+        "user-1",
+      ),
+    );
+    assert.deepEqual(writes(calls), []);
+  });
+
+  it("returns null for a missing product", async () => {
+    const { database } = createDatabase({ missingProduct: true });
+    assert.equal(
+      await new ProductRepository(database).setStockTracked("x", false),
+      null,
+    );
+  });
+
+  it("sets the unit of an empty local product's variant with an event, and refuses it with stock", async () => {
+    const before = { unit: "db" } as unknown as VariantPriceBefore;
+    const ok = createDatabase({
+      localProduct: local(false),
+      variantBefore: before,
+    });
+    assert.ok(
+      await new ProductRepository(ok.database).setVariantUnit(
+        "product-1",
+        "variant-1",
+        "l",
+        "user-1",
+      ),
+    );
+    assert.deepEqual(
+      writes(ok.calls).map((call) => call.operation),
+      ["variantUpdateMany", "transactionUpdate", "event"],
+    );
+    const refused = createDatabase({
+      localProduct: local(true),
+      variantBefore: before,
+      stockFacts: { nonZeroStock: true, movementLines: 0, posSaleLines: 0 },
+    });
+    await assert.rejects(
+      () =>
+        new ProductRepository(refused.database).setVariantUnit(
+          "product-1",
+          "variant-1",
+          "l",
+          "user-1",
+        ),
+      (error: unknown) =>
+        error instanceof StockRuleConflict && error.code === "HAS_STOCK",
+    );
+    assert.deepEqual(writes(refused.calls), []);
+    const other = createDatabase({
+      localProduct: local(false),
+      variantBefore: null,
+    });
+    assert.equal(
+      await new ProductRepository(other.database).setVariantUnit(
+        "product-1",
+        "variant-x",
+        "l",
+      ),
+      null,
+    );
+    assert.deepEqual(writes(other.calls), []);
+  });
+});
+
+describe("ProductRepository webshop switches (S1)", () => {
+  const local = (extra: {
+    webshopSellable?: boolean;
+    webshopExcluded?: boolean;
+  }) => ({
+    origin: "LOCAL",
+    catalogAuthority: "ACROPORA",
+    stockTracked: true,
+    ...extra,
+  });
+  const writes = (calls: Array<{ operation: string }>) =>
+    calls.filter((call) =>
+      ["transactionUpdate", "event"].includes(call.operation),
+    );
+  const complete = {
+    activeVariants: 1,
+    unpricedVariants: 0,
+    variantsWithoutVat: 0,
+    images: 1,
+    primaryWebshopCategories: 1,
+    slugRows: 1,
+    medusaLinks: 0,
+  };
+
+  it("makes a complete local product purchasable, and names every missing precondition when it is not", async () => {
+    const ok = createDatabase({
+      localProduct: local({ webshopSellable: false, webshopExcluded: false }),
+    });
+    await new ProductRepository(ok.database).update("product-1", {
+      webshopSellable: true,
+    });
+    assert.equal(
+      (
+        ok.calls.find((call) => call.operation === "transactionUpdate")!
+          .args as { data: { webshopSellable?: boolean } }
+      ).data.webshopSellable,
+      true,
+    );
+
+    const bad = createDatabase({
+      localProduct: local({ webshopSellable: false, webshopExcluded: true }),
+      webshopFacts: {
+        ...complete,
+        unpricedVariants: 1,
+        images: 0,
+        primaryWebshopCategories: 0,
+        slugRows: 0,
+      },
+    });
+    await assert.rejects(
+      () =>
+        new ProductRepository(bad.database).update("product-1", {
+          webshopSellable: true,
+        }),
+      (error: unknown) =>
+        error instanceof WebshopRuleConflict &&
+        error.code === "NOT_READY" &&
+        [
+          "ki van zárva",
+          "eladási ár",
+          "képe",
+          "webshop-kategóriája",
+          "slugja",
+        ].every((part) => error.detail.includes(part)),
+    );
+    assert.deepEqual(writes(bad.calls), []);
+  });
+
+  it("does not ask again about a flag that is already on, and does not read the facts for a UNAS or a taken-over product", async () => {
+    const already = createDatabase({
+      localProduct: local({ webshopSellable: true, webshopExcluded: true }),
+      webshopFacts: { ...complete, images: 0 },
+    });
+    await new ProductRepository(already.database).update("product-1", {
+      webshopSellable: true,
+    });
+    assert.equal(
+      already.calls.filter((call) => call.operation === "imageCount").length,
+      0,
+    );
+    const owners: Array<[string, string]> = [
+      ["UNAS", "UNAS"],
+      ["UNAS", "ACROPORA"],
+    ];
+    for (const [origin, catalogAuthority] of owners) {
+      const other = createDatabase({
+        localProduct: {
+          origin,
+          catalogAuthority,
+          stockTracked: true,
+          webshopSellable: false,
+          webshopExcluded: true,
+        },
+        webshopFacts: { ...complete, images: 0, slugRows: 0 },
+      });
+      await new ProductRepository(other.database).update("product-1", {
+        webshopSellable: true,
+      });
+      assert.equal(
+        other.calls.filter((call) => call.operation === "imageCount").length,
+        0,
+        origin + "/" + catalogAuthority,
+      );
+    }
+  });
+
+  it("takes a product onto the webshop and writes the event once", async () => {
+    const { database, calls } = createDatabase({
+      localProduct: local({ webshopSellable: false, webshopExcluded: true }),
+    });
+    const detail = await new ProductRepository(database).setWebshopExcluded(
+      "product-1",
+      false,
+      "user-1",
+    );
+    assert.ok(detail);
+    assert.deepEqual(
+      writes(calls).map((call) => call.operation),
+      ["transactionUpdate", "event"],
+    );
+    const update = calls.find((call) => call.operation === "transactionUpdate")!
+      .args as { data: { webshopExcluded: boolean } };
+    assert.equal(update.data.webshopExcluded, false);
+    const event = calls.find((call) => call.operation === "event")!.args as {
+      data: { eventType: string; payload: { from: boolean; to: boolean } };
+    };
+    assert.equal(event.data.eventType, "product.webshop-excluded.set");
+    assert.deepEqual(event.data.payload, { from: true, to: false });
+  });
+
+  it("refuses the exclusion of a purchasable or an already projected product, and writes nothing", async () => {
+    for (const [code, sellable, links] of [
+      ["SELLABLE", true, 0],
+      ["LINKED", false, 1],
+    ] as const) {
+      const { database, calls } = createDatabase({
+        localProduct: local({
+          webshopSellable: sellable,
+          webshopExcluded: false,
+        }),
+        webshopFacts: { ...complete, medusaLinks: links },
+      });
+      await assert.rejects(
+        () =>
+          new ProductRepository(database).setWebshopExcluded(
+            "product-1",
+            true,
+            "user-1",
+          ),
+        (error: unknown) =>
+          error instanceof WebshopRuleConflict &&
+          error.code === code &&
+          error.detail.length > 40,
+        code,
+      );
+      assert.deepEqual(writes(calls), [], code);
+    }
+  });
+
+  /*
+    AZ OS ELREJTÉSE BÁRMELY GAZDÁJÚ TERMÉKEN (task os-webshop-kategoria-felulir). MI PIROSÍTJA: a UNAS-gazdájú terméken az elrejtés nem írható; a változatlan érték ír; a váltás nem ír eseményt, vagy nem mozdítja
+    a termék sorát (a vetítés nem venné észre); a felülírás összekeveredik a `webshopSellable` jelöléssel (azt a UNAS-szinkron újraszámolja, ezt soha).
+  */
+  const unasProduct = (hidden: boolean) => ({
+    origin: "UNAS",
+    catalogAuthority: "UNAS",
+    stockTracked: true,
+    webshopSellable: true,
+    webshopExcluded: false,
+    webshopHiddenByOs: hidden,
+  });
+
+  it("hides a UNAS product from the shop with the OS's own field, and writes the update and the event once", async () => {
+    const { database, calls } = createDatabase({
+      localProduct: unasProduct(false),
+    });
+    const detail = await new ProductRepository(database).setWebshopHidden(
+      "product-1",
+      true,
+      "user-1",
+    );
+    assert.ok(detail);
+    assert.deepEqual(
+      writes(calls).map((call) => call.operation),
+      ["transactionUpdate", "event"],
+    );
+    const update = calls.find((call) => call.operation === "transactionUpdate")!
+      .args as {
+      data: {
+        webshopHiddenByOs: boolean;
+        updatedAt: Date;
+        webshopSellable?: boolean;
+      };
+    };
+    assert.equal(update.data.webshopHiddenByOs, true);
+    assert.ok(update.data.updatedAt instanceof Date);
+    // the derived mark is NOT touched: the sync owns it
+    assert.equal("webshopSellable" in update.data, false);
+    const event = calls.find((call) => call.operation === "event")!.args as {
+      data: { eventType: string; payload: { from: boolean; to: boolean } };
+    };
+    assert.equal(event.data.eventType, "product.webshop-hidden.set");
+    assert.deepEqual(event.data.payload, { from: false, to: true });
+  });
+
+  it("writes nothing when the product is already in that state, and un-hides with the same single write", async () => {
+    const same = createDatabase({ localProduct: unasProduct(true) });
+    await new ProductRepository(same.database).setWebshopHidden(
+      "product-1",
+      true,
+      "user-1",
+    );
+    assert.deepEqual(writes(same.calls), []);
+    const back = createDatabase({ localProduct: unasProduct(true) });
+    await new ProductRepository(back.database).setWebshopHidden(
+      "product-1",
+      false,
+      "user-1",
+    );
+    assert.deepEqual(
+      writes(back.calls).map((call) => call.operation),
+      ["transactionUpdate", "event"],
+    );
+  });
+
+  /*
+    AZ OS SAJAT RENDELESI KORLATA (acrobot 77810, kartya 53e6be68). MI PIROSITJA: a UNAS-gazdaju terméken nem irhato; a valtozatlan ertek ir; a
+    valtas nem ir esemenyt vagy nem mozditja a termek sorat; a torles (null) nem torol; a tarolt alak (Decimal 19,6) szamma alakulva kerekit.
+  */
+  const limitsProduct = (min: string | null, step: string | null) => ({
+    ...unasProduct(false),
+    ownMinimumOrderQuantity: min === null ? null : { toString: () => min },
+    ownOrderQuantityStep: step === null ? null : { toString: () => step },
+  });
+
+  it("writes the OS's own order limits on a UNAS product, once, with the event and the row moved", async () => {
+    const { database, calls } = createDatabase({
+      localProduct: limitsProduct(null, null),
+    });
+    const detail = await new ProductRepository(database).setOrderLimits(
+      "product-1",
+      { minimumOrderQuantity: 1, orderQuantityStep: 0.25 },
+      "user-1",
+    );
+    assert.ok(detail);
+    assert.deepEqual(
+      writes(calls).map((call) => call.operation),
+      ["transactionUpdate", "event"],
+    );
+    const update = calls.find((call) => call.operation === "transactionUpdate")!
+      .args as {
+      data: {
+        ownMinimumOrderQuantity: { toString(): string } | null;
+        ownOrderQuantityStep: { toString(): string } | null;
+        updatedAt: Date;
+      };
+    };
+    assert.equal(update.data.ownMinimumOrderQuantity?.toString(), "1");
+    assert.equal(update.data.ownOrderQuantityStep?.toString(), "0.25");
+    assert.ok(update.data.updatedAt instanceof Date);
+    const event = calls.find((call) => call.operation === "event")!.args as {
+      data: { eventType: string; payload: unknown };
+    };
+    assert.equal(event.data.eventType, "product.order-limits.set");
+    assert.deepEqual(event.data.payload, {
+      from: { minimumOrderQuantity: null, orderQuantityStep: null },
+      to: { minimumOrderQuantity: "1", orderQuantityStep: "0.25" },
+    });
+  });
+
+  it("writes nothing when the limits are unchanged (the stored 1.000000 equals 1), and clears them with null", async () => {
+    const same = createDatabase({
+      localProduct: limitsProduct("1.000000", "0.250000"),
+    });
+    await new ProductRepository(same.database).setOrderLimits(
+      "product-1",
+      { minimumOrderQuantity: 1, orderQuantityStep: 0.25 },
+      "user-1",
+    );
+    assert.deepEqual(writes(same.calls), []);
+    const clear = createDatabase({
+      localProduct: limitsProduct("1.000000", "0.250000"),
+    });
+    await new ProductRepository(clear.database).setOrderLimits(
+      "product-1",
+      { minimumOrderQuantity: null, orderQuantityStep: null },
+      "user-1",
+    );
+    const update = clear.calls.find(
+      (call) => call.operation === "transactionUpdate",
+    )!.args as {
+      data: { ownMinimumOrderQuantity: unknown; ownOrderQuantityStep: unknown };
+    };
+    assert.equal(update.data.ownMinimumOrderQuantity, null);
+    assert.equal(update.data.ownOrderQuantityStep, null);
+  });
+
+  it("answers null for a missing product", async () => {
+    const missing = createDatabase({ missingProduct: true });
+    assert.equal(
+      await new ProductRepository(missing.database).setWebshopHidden(
+        "product-1",
+        true,
+      ),
+      null,
+    );
+    assert.deepEqual(writes(missing.calls), []);
+  });
+
+  it("refuses a UNAS product and a taken-over one, and answers null for a missing product", async () => {
+    const owners: Array<[string, string]> = [
+      ["UNAS", "UNAS"],
+      ["UNAS", "ACROPORA"],
+    ];
+    for (const [origin, catalogAuthority] of owners) {
+      const { database, calls } = createDatabase({
+        localProduct: {
+          origin,
+          catalogAuthority,
+          stockTracked: true,
+          webshopExcluded: true,
+          webshopSellable: false,
+        },
+      });
+      await assert.rejects(
+        () =>
+          new ProductRepository(database).setWebshopExcluded(
+            "product-1",
+            false,
+            "user-1",
+          ),
+        (error: unknown) =>
+          error instanceof WebshopRuleConflict && error.code === "NOT_LOCAL",
+      );
+      assert.deepEqual(writes(calls), []);
+    }
+    const missing = createDatabase({ missingProduct: true });
+    assert.equal(
+      await new ProductRepository(missing.database).setWebshopExcluded(
+        "product-1",
+        false,
+      ),
+      null,
+    );
   });
 });

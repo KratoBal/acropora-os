@@ -133,7 +133,8 @@ describe("a nézet sorrendet ad, láthatóságot nem", () => {
     // a BE és a TE képernyő nélküli. A korlát (nyolc) ebben a nézetben nem vág,
     // mert csak nyolc képernyős modult hoz; a képernyős modulok száma 2026-11-03
     // óta kilenc (a Számlák, kártya 050e138b), 2026-11-18 óta tíz (a Karbantartás,
-    // acrobot 56224), tehát a tulajdonosi nézet nyolc helye mellett két modul
+    // acrobot 56224), 2026-12-15 óta tizenegy (a Vevői megkeresések, task
+    // beszerzes-s3), tehát a tulajdonosi nézet nyolc helye mellett három modul
     // a Modulok alatt marad
     assert.deepEqual(homeModules(long, ALL_SERVED), [
       "PA",
@@ -149,7 +150,7 @@ describe("a nézet sorrendet ad, láthatóságot nem", () => {
       (Object.keys(HOME_MODULES) as TileCode[]).filter(
         (c) => HOME_MODULES[c].route !== null,
       ).length,
-      10,
+      11,
     );
     assert.equal(HOME_MODULE_LIMIT, 8);
   });

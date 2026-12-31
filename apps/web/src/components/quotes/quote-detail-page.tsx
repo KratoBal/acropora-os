@@ -46,6 +46,7 @@ import { quoteDeleteVerdict } from "./quote-delete-rule";
 import { QuoteHandoffCard, QuoteHandoffDrawer } from "./quote-handoff";
 import { QuoteEventsCard } from "./quote-events";
 import { QuoteMilestonesCard } from "./quote-proforma";
+import { QuoteVersionContentCard } from "./quote-version-content";
 import { QuoteAcceptanceLinkCard } from "./quote-link";
 import {
   QuoteDeliveryLog,
@@ -156,6 +157,10 @@ function QuoteDetailView({ quoteId }: { quoteId: string }) {
   const latest = latestVersion(quote);
   const hasDraft = quote.versions.some((v) => v.status === "DRAFT");
   const editable = ["DRAFT", "SENT", "POSTPONED"].includes(quote.status);
+  // the versions of an ACCEPTED quote too: an amendment, until its invoice (the API says when it no longer is)
+  // an amendment is closed by an issued invoice or a partner order: the server says why (`amendmentBlock`)
+  const versionsEditable =
+    editable || (quote.status === "ACCEPTED" && !quote.amendmentBlock);
   const hasPublished = quote.versions.some((v) => v.status === "PUBLISHED");
   // P3: the version the customer gets is the one PUBLISHED now
   const {
@@ -279,13 +284,16 @@ function QuoteDetailView({ quoteId }: { quoteId: string }) {
   ];
   // acrobot 61941: the send is the primary button where a version is published, else the Publikálás of the draft; the
   // Szerkesztés / Új verzió becomes the secondary one then. The order of the steps (Publikálás, then Küldés) is unchanged.
+  // A DRAFT NEXT TO A PUBLISHED VERSION (card a105f221, barracuda's gate step 12): an accepted quote's amendment (v2 draft, v1
+  // published) offered only the v1's send, and the publish was on the PDF page alone. The draft's Publikálás is now the primary
+  // button whenever there is one to publish, the send stays next to it as a secondary one: sending first would send the old version.
   const canPublishDraft =
-    !canMail && canPublish && draftVersion !== null && editable;
+    canPublish && draftVersion !== null && versionsEditable;
   const sendOrPublishIsPrimary = canMail || canPublishDraft;
   const primaryActions =
     canPublishDraft ||
     canMail ||
-    (editable && canManage) ||
+    (versionsEditable && canManage) ||
     (editable && canRecord && hasPublished);
 
   const columns: PilotTableColumn<QuoteInternalVersion>[] = [
@@ -421,17 +429,22 @@ function QuoteDetailView({ quoteId }: { quoteId: string }) {
         actions={
           primaryActions || moreItems.length > 0 ? (
             <div className="flex flex-wrap items-center gap-2">
-              {canMail ? (
-                <PilotButton size="regular" onClick={() => setSending(true)}>
-                  {mailLabel}
-                </PilotButton>
-              ) : canPublishDraft ? (
+              {canPublishDraft ? (
                 <PilotButton
                   size="regular"
                   disabled={busy}
                   onClick={() => setPublishing(true)}
                 >
                   Publikálás
+                </PilotButton>
+              ) : null}
+              {canMail ? (
+                <PilotButton
+                  size="regular"
+                  variant={canPublishDraft ? "secondary" : "primary"}
+                  onClick={() => setSending(true)}
+                >
+                  {mailLabel}
                 </PilotButton>
               ) : null}
               {editable && canRecord && hasPublished ? (
@@ -443,7 +456,7 @@ function QuoteDetailView({ quoteId }: { quoteId: string }) {
                   Elfogadás rögzítése
                 </PilotButton>
               ) : null}
-              {editable && canManage ? (
+              {versionsEditable && canManage ? (
                 hasDraft ? (
                   <PilotButton
                     size="regular"
@@ -534,6 +547,21 @@ function QuoteDetailView({ quoteId }: { quoteId: string }) {
           />
         </div>
       </PilotCard>
+
+      {quote.status === "ACCEPTED" && quote.amendmentBlock ? (
+        <Alert
+          variant="info"
+          title="Az ajánlat már nem módosítható"
+          description={quote.amendmentBlock}
+        />
+      ) : null}
+
+      <QuoteVersionContentCard
+        quote={quote}
+        onOpenPdf={(versionId) =>
+          router.push(`${QUOTES_PATH}/${quote.id}/pdf?v=${versionId}`)
+        }
+      />
 
       <QuoteDeliveryLog quote={quote} />
 

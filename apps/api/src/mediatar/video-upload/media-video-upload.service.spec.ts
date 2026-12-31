@@ -137,6 +137,30 @@ class FakeStore extends MediaVideoUploadStore {
     const row = this.active().find((r) => r.userId === userId);
     return row ? { ...row } : null;
   }
+  async listKeptFailedOf(userId: string) {
+    return [...this.rows.values()]
+      .filter(
+        (r) =>
+          r.userId === userId && r.state === "FAILED" && r.reservedBytes > 0,
+      )
+      .sort(
+        (a, b) =>
+          (b.finishedAt?.getTime() ?? 0) - (a.finishedAt?.getTime() ?? 0),
+      )
+      .map((r) => ({ ...r }));
+  }
+  async findKeptFailedOf(userId: string) {
+    const kept = [...this.rows.values()]
+      .filter(
+        (r) =>
+          r.userId === userId && r.state === "FAILED" && r.reservedBytes > 0,
+      )
+      .sort(
+        (a, b) =>
+          (b.finishedAt?.getTime() ?? 0) - (a.finishedAt?.getTime() ?? 0),
+      )[0];
+    return kept ? { ...kept } : null;
+  }
   async touch(id: string, now: Date) {
     const row = this.rows.get(id);
     if (row?.state === "UPLOADING") row.lastActivityAt = now;
@@ -942,6 +966,61 @@ describe("MediaVideoUploadService", () => {
       const view = await init();
       assert.equal((await service.status(ALICE)).current?.id, view.id);
       assert.equal((await service.status(BOB)).current, null);
+    });
+
+    it("a new upload discards the person's OLDER kept FAILED uploads (not the newest, which they may still restart): their chunks do not hold the disk next to the new one", async () => {
+      library.uploadError = new ImmichApiError("unreachable", "POST /assets");
+      const first = await init(ALICE, 1000);
+      await send(ALICE, first.id, 0, video(1000));
+      await service.complete(ALICE, first.id);
+      await until(ALICE, first.id, "FAILED");
+      // the second failure: the first is the person's only kept one and the newest at that moment, so it stays
+      const second = await init(ALICE, 1000);
+      assert.equal(store.rows.get(first.id)!.state, "FAILED");
+      await send(ALICE, second.id, 0, video(1000));
+      await service.complete(ALICE, second.id);
+      await until(ALICE, second.id, "FAILED");
+      // the second failed LATER, so it is the newest; the first is the older one
+      store.rows.get(first.id)!.finishedAt = new Date(NOW.getTime() - 60_000);
+      store.rows.get(second.id)!.finishedAt = NOW;
+      assert.equal((await service.status(ALICE)).failed?.id, second.id);
+      assert.ok((await stat(join(root, first.id))).isDirectory());
+      library.uploadError = null;
+      const third = await init(ALICE, 1000);
+      // the older one is discarded (row and folder), the newest is kept, and another person's is never touched
+      assert.equal(store.rows.get(first.id)!.state, "ABORTED");
+      await assert.rejects(stat(join(root, first.id)));
+      assert.equal(store.rows.get(second.id)!.state, "FAILED");
+      assert.ok((await stat(join(root, second.id))).isDirectory());
+      assert.equal(store.rows.get(third.id)!.state, "UPLOADING");
+      await service.abort(ALICE, third.id);
+      await service.abort(ALICE, second.id);
+    });
+
+    it("a FAILED upload whose chunks are kept is in the status (the reason, the kept chunks, the restart), only while nothing runs, only for its owner, and not once the sweeper released it", async () => {
+      library.uploadError = new ImmichApiError("unreachable", "POST /assets");
+      const view = await init(ALICE, 1000);
+      await send(ALICE, view.id, 0, video(1000));
+      await service.complete(ALICE, view.id);
+      await until(ALICE, view.id, "FAILED");
+      const status = await service.status(ALICE);
+      assert.equal(status.current, null);
+      assert.equal(status.failed?.id, view.id);
+      assert.equal(status.failed?.state, "FAILED");
+      assert.equal(status.failed?.failureCode, "library_unreachable");
+      assert.deepEqual(status.failed?.receivedChunks, [0]);
+      assert.equal((await service.status(BOB)).failed, null);
+      // a new upload is running: the failed one is not what the person looks at
+      library.uploadError = null;
+      const next = await init(ALICE, 1000);
+      const running = await service.status(ALICE);
+      assert.equal(running.current?.id, next.id);
+      assert.equal(running.failed, null);
+      // the discard frees it; and a released one is gone from the status
+      await service.abort(ALICE, next.id);
+      assert.equal((await service.status(ALICE)).failed?.id, view.id);
+      await service.abort(ALICE, view.id);
+      assert.equal((await service.status(ALICE)).failed, null);
     });
   });
 });

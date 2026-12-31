@@ -88,8 +88,14 @@ export function PilotAquariumWaterValues({
 
   function load() {
     setLoading(true);
+    // the card's tiles, curve and list are the MANUAL measurements, the last 30 (task os-meresnaplo-lapozas, barracuda 70742 binding 2):
+    // the AquaWiz import writes an occasion every hour, and 30 of them would be 30 hours of KH and pH with every other curve empty.
+    // Its rows are on the measurement history page, under the AquaWiz source.
     aquariumsApi
-      .listMeasurements(token, aquariumId)
+      .listMeasurements(token, aquariumId, undefined, {
+        source: "manual",
+        limit: 30,
+      })
       .then((response) => setOccasions(response.occasions))
       .catch((cause) =>
         setError(
@@ -453,7 +459,7 @@ export function PilotAquariumWaterValues({
                           [param.code]: event.target.value,
                         }))
                       }
-                      className="w-full rounded-md py-1.5 pl-3 pr-10 text-right text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 placeholder:text-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                      className="w-full rounded-md py-1.5 pl-3 pr-10 text-right text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
                     />
                     <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-pilot-grey-300">
                       {param.unit}

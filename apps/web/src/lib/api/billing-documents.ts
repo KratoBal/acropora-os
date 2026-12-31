@@ -4,6 +4,7 @@ import type {
   BillingIssueSummary,
   BillingIssuingCheck,
   BillingIssuingResolveInput,
+  BillingPosSale,
   BillingDocumentDraftInput,
   BillingDocumentEmailInput,
   BillingDocumentListResponse,
@@ -426,6 +427,14 @@ export const billingDocumentsApi = {
       { signal },
     );
   },
+  /** A recorded till sale as the start of its invoice, and its live invoice or draft (card 159ffef1). */
+  posSale(token: string, saleId: string, signal?: AbortSignal) {
+    return apiRequest<BillingPosSale>(
+      `/billing/documents/pos-sale/${encodeURIComponent(saleId)}`,
+      token,
+      { signal },
+    );
+  },
   create(token: string, input: BillingDocumentDraftInput) {
     return apiRequest<BillingDocumentDetail>("/billing/documents", token, {
       method: "POST",
@@ -478,6 +487,18 @@ export const billingDocumentsApi = {
       { method: "POST" },
     );
   },
+  /** A végszámla-vázlat tételei újra az ajánlat mostani verziójából (2026-12-15), a legutóbb betöltött állapot őrével. */
+  refreshFinalLines(token: string, id: string, expectedUpdatedAt: string) {
+    return apiRequest<BillingDocumentDetail>(
+      `/billing/documents/${encodeURIComponent(id)}/final-lines`,
+      token,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedUpdatedAt }),
+      },
+    );
+  },
   /**
    * SZTORNÓ (számlázási brief, 1. pont, #1667): a kiállított számla
    * visszavonása a Számlázz.hu-n, `billing.issue` joggal. A második hívás a
@@ -528,6 +549,10 @@ export const billingDocumentsApi = {
    * A KIÁLLÍTÁS MEGERŐSÍTŐ ABLAKÁNAK ADATAI (kártya 7ba97e0d): a vevő, a három
    * dátum és a fizetési mód, ahogy a kiállítás küldené (ugyanabból az építőből).
    */
+  /** A kiállítás módja ezen a szerveren (barracuda 76010): `testIssuer`, ha álszámlázó állítana ki. Az összegzőtől független. */
+  issueMode(token: string) {
+    return apiRequest<{ testIssuer: boolean }>("/billing/issue-mode", token);
+  },
   issueSummary(token: string, id: string) {
     return apiRequest<BillingIssueSummary>(
       `/billing/documents/${encodeURIComponent(id)}/issue-summary`,

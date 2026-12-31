@@ -53,6 +53,12 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "API_KEEP_ALIVE_TIMEOUT_MS",
   "API_URL",
   "APP_URL",
+  // the brand page template's image address (card 15b5ad54): the webshop's public image prefix, an address, not a secret
+  "BRAND_IMAGE_URL_PREFIX",
+  // the AquaWiz hourly import (card af1c6852): a switch (exactly "true" turns it on) and a minute count, not secrets (the password is
+  // stored encrypted in the database; its AQUAWIZ_CREDENTIAL_* key variables are refused by the rule's shape)
+  "AQUAWIZ_SYNC_ENABLED",
+  "AQUAWIZ_SYNC_INTERVAL_MINUTES",
   "AQUARIUM_MEASUREMENT_MAIL_FROM",
   "AQUARIUM_MEASUREMENT_MAIL_FROM_NAME",
   // the article images' public address base (2026-10-26): an origin, not a secret
@@ -63,10 +69,22 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   // the OCR of a scanned asset document (card 126f9b92): exactly "true" turns it on, a boolean, not a secret
   "ASSET_DOCUMENT_OCR",
   "BILLING_ISSUE_ENABLED",
+  // the Live Studio's draw routes (task os-sorsolas-studio-kulcs-20261222): exactly "true" opens them, a boolean, not a secret; the
+  // keys live hashed in the database, not in the environment
+  "GAME_STUDIO_DRAW_ENABLED",
+  // the paid proforma's automatic advance (card ac1ac9b8): off, observe or on, a switch, not a secret
+  "BILLING_AUTO_ADVANCE",
+  // the final invoice's own issue switch (2026-12-16): exactly "true" turns it on, a boolean, not a secret
+  "BILLING_FINAL_INVOICE_ISSUE_ENABLED",
   // the loyalty point line's shape on the webshop invoice (card e62a1a64): `discount` or `payment`, a switch, not a secret
   "WEBSHOP_LOYALTY_INVOICE_SHAPE",
+  // the webshop invoice takes its lines from stock (card 24a40d20): a switch, not a secret
+  "WEBSHOP_STOCK_SETTLE",
+  "WEBSHOP_STOCK_SETTLE_SINCE",
   // the daily buyer tax-number check of the issued invoices (card aaf4f09d): a switch, not a secret
   "BUYER_TAX_CHECK_ENABLED",
+  // the instant from which a closed stock count stays out of the old shop (card faac4e7e): a date, not a secret
+  "STOCK_COUNT_NEW_SHOP_ONLY_FROM",
   // the one-partner-register duplicate measurement (step 1): a switch, not a secret
   "PARTNER_DUPLICATE_REPORT_ENABLED",
   // the test-only switch for the Brands page catalog buttons: a boolean, not a secret
@@ -143,6 +161,10 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   // the account-keeping bank's tax base for the due list's bank-deduction reason (barracuda 58920): company data, not a secret
   "DUE_INVOICES_ACCOUNT_BANK_TAX_BASES",
   "DUE_INVOICES_MAIL_SCHEDULER",
+  // the billing document mail's sender (acrobot 75812): an address and two display names, none a secret
+  "BILLING_DOCUMENT_MAIL_FROM",
+  "BILLING_DOCUMENT_MAIL_FROM_NAME",
+  "BILLING_DOCUMENT_WEBSHOP_MAIL_FROM_NAME",
   // the CI runner's own marker (set to "true" by GitHub Actions): the wallet tests read it to make a missing openssl a FAILURE in CI
   // instead of a silent skip; a boolean, not a secret
   "CI",
@@ -227,6 +249,8 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "WEBSHOP_COMPLAINT_PULL_ENABLED",
   "WEBSHOP_COMPLAINT_PULL_INTERVAL_MINUTES",
   "WEBSHOP_COMPLAINT_PULL_STARTUP_DELAY_MINUTES",
+  // the test OS's stub tracking-number notice switch (card cdb171a9, nautilus B6): exactly "true" lets a stub parcel number send the mail, a boolean, not a secret
+  "WEBSHOP_PARCEL_NOTICE_STUB",
   // the webshop withdrawal pull (V0.3): the same four kinds of name: a switch, two minute counts and a user id
   "WEBSHOP_WITHDRAWAL_ASSIGNEE_ID",
   "WEBSHOP_WITHDRAWAL_PULL_ENABLED",

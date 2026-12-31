@@ -22,6 +22,12 @@ export const BILLING_DOCUMENT_LIST_PAGE_SIZE = {
 } as const;
 
 /** `GET /billing/documents` lekérdezés-paraméterei, már értelmezve. */
+/** Egy számlaszám-előtag a szűrő választékában. */
+export interface BillingNumberPrefixFacet {
+  prefix: string;
+  count: number;
+}
+
 export interface BillingDocumentListQuery {
   /** 1-től; alapértelmezés 1. */
   page?: number;
@@ -58,6 +64,12 @@ export interface BillingDocumentListQuery {
    * (`UNKNOWN`, vagy a saját számla forrás nélkül: `null`), egyik szűrőbe sem kerül, a „mind” mutatja.
    */
   paymentState?: BillingListPaymentFilter;
+  /**
+   * A SZÁMLASZÁM ELŐTAGJA (Luca, 2026-12-16): vesszővel elválasztott előtagok (`ACRW,E-CRPR`), többes választás. Az előtag a szám elején álló
+   * betűcsoport, a kötőjellel kapcsolt betűcsoportokkal együtt (`ACRW-2026/00515` → `ACRW`, `E-CRPR-2026-7` → `E-CRPR`); a választék a válasz
+   * `facets.numberPrefixes` listája (a meglévő sorokból gyűjtve, nincs beégetve). A szám nélküli sor (vázlat) előtag-szűrővel nem jön.
+   */
+  numberPrefix?: string;
   /** A rendezett oszlop és az irány (`BILLING_LIST_SORT_FIELDS`); nélkülük az eddigi sorrend (kelt szerint csökkenő, a vázlat elöl). */
   sort?: BillingListSortField;
   direction?: "asc" | "desc";
@@ -137,7 +149,10 @@ export function billingDocumentPath(item: {
   id: string;
   opens: BillingDocumentListTarget;
   maintenanceDraft?: BillingMaintenanceDraftLink | null;
+  stornoOf?: string | null;
 }): string {
+  // a saját sztornónak nincs saját lapja: az eredeti számla lapja mutatja (a sztornót és a PDF-jét)
+  if (item.stornoOf) return `${BILLING_LIST_PATH}/${item.stornoOf}`;
   // a TIG piszkozat NEM számlázási szerkesztő-vázlat: a tétele az igazolásból jön, ezért a saját panelje (a szerviz munka vagy a
   // megrendelés lapja) a hely, ahol törölhető és újra elkészíthető
   const draft = item.maintenanceDraft;
@@ -192,6 +207,12 @@ export interface BillingDocumentListItem {
   currency: string;
   status: BillingDocumentStatus;
   emailStatus: BillingEmailStatus | null;
+  /** A legutóbbi sikeres kiküldés ideje (ISO; kártya ac1ac9b8); a külső soron és kiküldés nélkül hiányzik vagy `null`. */
+  emailSentAt?: string | null;
+  /** The last send got no answer: `emailStatus` is FAILED, but the letter may have arrived. */
+  emailUnanswered?: true;
+  /** A saját sztornó során az eredeti számla (`Invoice.id`): a sor annak a lapjára nyit. Máshol hiányzik. */
+  stornoOf?: string | null;
   opens: BillingDocumentListTarget;
   /** Csak a TIG-számla piszkozatán: hová vigyen a sor (lásd `BillingMaintenanceDraftLink`); a többi soron hiányzik. */
   maintenanceDraft?: BillingMaintenanceDraftLink | null;
@@ -268,6 +289,8 @@ export type BillingPaymentSource =
   | "EBIZ"
   | "CARD_AT_ORDER"
   | "CASH_AT_ORDER"
+  /** ajándékkártyával fizetve a rendeléskor: nem bankkártya, banki tétel nem tartozik hozzá (kártya 50df4bfe) */
+  | "GIFT_CARD_AT_ORDER"
   | "SIMPLEPAY"
   | "SIMPLEPAY_REFUNDED"
   // a saját, a Számlázz.hu-ba beírt jelölésünk (OutgoingPaymentMark), amíg a
@@ -279,6 +302,8 @@ export type BillingPaymentSource =
   | "MARK_MANUAL"
   /** egy banki jóváírás több saját számlára, a közleményből (kártya aeddb2c3) */
   | "MARK_BANK_TRANSFER"
+  /** a webshop kártyás (Stripe) fizetése, a Stripe-elszámolás feloldott sorából (E8, acrobot 77664) */
+  | "MARK_STRIPE"
   /** Bejövő számla: a Hiányzó számlák banki párosítása (acrobot 25988). */
   | "BANK_PAIRING"
   /**
@@ -297,7 +322,8 @@ export type BillingPaymentSource =
  * Az adatlap mindig mutatja; ha a feed már kifizetettet mond, kiegészítő adat.
  */
 export interface BillingOwnPaymentMark {
-  source: "GLS_COD" | "SIMPLEPAY" | "FOXPOST" | "MANUAL" | "BANK_TRANSFER";
+  source:
+    "GLS_COD" | "SIMPLEPAY" | "FOXPOST" | "MANUAL" | "BANK_TRANSFER" | "STRIPE";
   /** `YYYY-MM-DD`, a kifizetés napja, ahogy a Számlázz.hu-ba került. */
   date: string;
   amount: DecimalText;
@@ -408,7 +434,11 @@ export interface BillingDocumentListResponse {
    * A szűrő választéka: a mieink és a külsők fizetési módjai együtt, egyszer (kis- és nagybetű szerint
    * összevonva), ábécében.
    */
-  facets: { paymentMethods: string[] };
+  facets: {
+    paymentMethods: string[];
+    /** A számlaszámok előtagjai és darabszámuk (a saját és a külső sorok együtt, az ikerszám egyszer), ábécében. */
+    numberPrefixes: BillingNumberPrefixFacet[];
+  };
   /** A szűrt találatok összesítése pénznemenként (lásd `BillingListCurrencyTotal`); a lap és a rendezés nem hat rá. */
   totals: BillingListCurrencyTotal[];
 }
@@ -552,4 +582,16 @@ export function billingEmailModeFor(
     case "SENDING":
       return null;
   }
+}
+
+/** The `code` of a failed send's answer: the status alone does not say whether the letter went out. */
+export const BILLING_MAIL_NOT_SENT = "MAIL_NOT_SENT";
+export const BILLING_MAIL_OUTCOME_UNKNOWN = "MAIL_OUTCOME_UNKNOWN";
+
+/** The last send got no answer: FAILED is what is stored, but the letter may have arrived. */
+export function billingEmailUnanswered(
+  emailStatus: string | null,
+  lastOutcome: string | null | undefined,
+): boolean {
+  return emailStatus === "FAILED" && lastOutcome === "INDETERMINATE";
 }

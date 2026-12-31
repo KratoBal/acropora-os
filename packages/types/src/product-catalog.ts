@@ -217,28 +217,28 @@ export interface ProductListItem {
   husbandry?: ProductListHusbandry | null;
   unasListing: ProductChannelListingSummary | null;
   /**
-   * UNAS-mirrored list gross price. Null for a purely local product, which has
-   * no snapshot at all.
+   * The regular gross price. For an ACROPORA-mastered product it is the first active variant's OWN selling price
+   * (`priceSource` "own"); for a UNAS-mastered one the UNAS mirror's list price.
    *
-   * IT IS ALSO NON-NULL FOR A PRODUCT WE HAVE TAKEN OVER, and there the mirror
-   * is FROZEN: the import stopped writing it at the takeover. Read `priceSource`
-   * before quoting this number.
+   * A TAKEN-OVER PRODUCT WITHOUT AN OWN PRICE STILL CARRIES THE MIRROR'S NUMBER, and there the mirror is FROZEN: the
+   * import stopped writing it at the takeover. Read `priceSource` before quoting this number.
    */
   grossPrice: string | null;
-  /** UNAS-mirrored sale gross price; null when there's no active discount. */
+  /** The sale gross price from the same source: the own sale while it runs, or the UNAS mirror's; null without one. */
   saleGrossPrice: string | null;
   /**
    * WHERE THE TWO PRICES ABOVE CAME FROM.
    *
    * "unas" -- the mirror, still maintained by the import.
-   * "unas_frozen" -- the mirror, frozen since the authority takeover. The number
-   *   is the last one the shop had, not one of ours.
-   * "none" -- no snapshot at all, so both prices are null.
+   * "unas_frozen" -- a taken-over product with no own price: the mirror, frozen
+   *   since the takeover. The number is the last one the shop had, not one of ours.
+   * "own" -- the first active variant's own gross selling price, and its own sale while that runs.
+   * "none" -- no snapshot and no own price, so both prices are null.
    *
    * The detail screen names the same value `unasMirror.grossPrice`; the list has
    * no such name, so it carries the source instead.
    */
-  priceSource: "unas" | "unas_frozen" | "none";
+  priceSource: "unas" | "unas_frozen" | "own" | "none";
   /** Summed StockItem.onHand across warehouses and all active variants; null
    *  means no StockItem row exists yet (never counted/sold), which is
    *  distinct from a confirmed 0 in stock - see the stock-reconciliation
@@ -256,15 +256,20 @@ export type ElhelyezesiIgeny =
 /**
  * A termék üzleti mezői, amiket az Acropora OS felől szerkeszteni lehet.
  *
- * Csak az a három mező szerepel benne, aminek a tulajdonjoga átkerült:
- * `name`, `description`, `primaryCategoryId`. A tükör-könyvelési mezők
+ * Csak az a mező szerepel benne, aminek a tulajdonjoga átkerült (`name`,
+ * `description`, `descriptionLong`, `primaryCategoryId`, ...). A tükör-könyvelési mezők
  * szándékosan hiányoznak, mert azok a szinkron tulajdonában maradnak, és a
  * szerver ezen az úton nem is írná őket.
  */
 export interface ProductUpdateInput {
   name?: string;
+  /** The short text; it stands first on the shop's product page. */
   description?: string | null;
+  /** The long text; it follows the short one on the shop's product page. */
+  descriptionLong?: string | null;
   primaryCategoryId?: string | null;
+  /** A márka (kártya 94f8e5d0, S2): `null` törli; ismeretlen azonosítóra a szerver 400-at ad. */
+  brandId?: string | null;
   /**
    * A SAJÁT webshopunkban megvásárolható-e. A felületen "Vásárolható".
    *
@@ -287,6 +292,25 @@ export interface ProductUpdateInput {
   nemetNev?: string | null;
 }
 
+/**
+ * AZ OS "ÚJ TERMÉK" ŰRLAPJÁNAK BEMENETE (`POST /products`; Balázs, 2026-12-12 12:27 UTC, kártya 94f8e5d0): a termék és az egyetlen változata. Az első körben csak boltban (pénztár) eladott,
+ * készlet nélküli termék megy ezen az úton (`stockTracked: false`, webshopDraft nélkül); a szerver a cikkszámot adja (`ACR-L-`), a webshopot kihagyja, és az eladhatóságot magától soha nem állítja.
+ */
+export interface ProductCreateInput {
+  name: string;
+  productType: "PHYSICAL" | "SERVICE" | "LIVESTOCK";
+  description?: string;
+  brandId?: string;
+  primaryCategoryId?: string;
+  /** a változat saját bruttó eladási ára, EGÉSZ forint szövegként (a szerver ugyanazt a szabályt ellenőrzi, mint az ár-szerkesztőnél) */
+  sellingGrossPrice?: string;
+  /** 27, 18 vagy 5 */
+  vatRate?: number;
+  unit?: string;
+  stockTracked?: boolean;
+  webshopDraft?: boolean;
+}
+
 export interface ProductListResponse {
   items: ProductListItem[];
   pagination: {
@@ -301,7 +325,13 @@ export interface ProductListResponse {
 export type ProductLivestockKind = "FISH" | "INVERTEBRATE" | "CORAL";
 
 export interface ProductDetail extends ProductListItem {
+  /** The short text; it stands first on the shop's product page. */
   description: string | null;
+  /**
+   * The long text; it follows the short one on the shop's product page
+   * (`buildProductDescription` in `@acropora/rich-text` joins the two).
+   */
+  descriptionLong: string | null;
   /**
    * A SAJÁT webshopunkban megvásárolható-e; a felületen "Vásárolható".
    *
@@ -312,6 +342,26 @@ export interface ProductDetail extends ProductListItem {
    * kérdést fel sem tették.
    */
   webshopSellable: boolean;
+  /**
+   * Készletkezelt-e (`Product.stockTracked`, kártya 94f8e5d0): hamis = készlet nélküli termék (vízmérés, ozmózisvíz), az eladása nem ír készletmozgást. Opcionális: egy régebbi szerver nem
+   * küldi, a hiányzó készletkezeltet jelent.
+   */
+  stockTracked?: boolean;
+  /**
+   * Ki van-e zárva a webshopból (`Product.webshopExcluded`, kártya 94f8e5d0 S1): igaz = csak bolti termék, a vetítés kihagyja. Opcionális: egy régebbi szerver nem küldi, a hiányzó
+   * kizártat jelent.
+   */
+  webshopExcluded?: boolean;
+  /** Az OS elrejtette a webshopból (`Product.webshopHiddenByOs`, task os-webshop-kategoria-felulir): a UNAS szerint vásárolható is lehet, a bolt nem mutatja. Opcionális: egy régebbi szerver nem küldi (hiányában hamis). */
+  webshopHiddenByOs?: boolean;
+  /**
+   * Az OS saját rendelési korlátja (`Product.ownMinimumOrderQuantity`, `ownOrderQuantityStep`; acrobot 77810): a vetítés mezőnként ezt nézi előbb, a
+   * `null` a UNAS-tükröt hagyja (`unasMirror.minimumOrderQuantity`, `orderQuantityStep`). Decimális szövegként.
+   */
+  ownOrderLimits?: {
+    minimumOrderQuantity: string | null;
+    orderQuantityStep: string | null;
+  };
   advisorKind: ProductAdvisorKind | null;
   fenyIgeny: ElhelyezesiIgeny | null;
   aramlasIgeny: ElhelyezesiIgeny | null;
@@ -334,6 +384,18 @@ export interface ProductDetail extends ProductListItem {
    * passes no image: the safe direction.
    */
   descriptionImageHosts?: string[];
+  /**
+   * Where a shop path in a description leads (`https://host`), for the editor's
+   * preview. Only the test system has one today; `null` or absent means the
+   * preview does not open such a link anywhere. Only the detail endpoint sets it.
+   */
+  descriptionShopOrigin?: string | null;
+  /**
+   * The shop shows the approved product-knowledge text in place of
+   * `description` and `descriptionLong` (the projection's own rule, and its
+   * switch is on). Only the detail endpoint sets it.
+   */
+  shopShowsApprovedCopy?: boolean;
 }
 
 export interface CatalogOption {
@@ -353,6 +415,16 @@ export interface ProductListApiQuery {
   /** Live animals with a verified (or an unverified) husbandry block (V2.2 S6). */
   husbandry?: HusbandryFilterValue;
   /**
+   * Csak a bolti termékek (kártya QR-lap, Balázs 2026-12-12 19:21 UTC): az OS-ben felvett, Acropora-gazdájú, készlet nélküli termék, amit a pénztár elad és a webshopba nem kell kerülnie.
+   * Ugyanaz a halmaz, amit a pénztár kereső lát (`SELLABLE_UNTRACKED_LOCAL_VARIANT`), az ár és az ÁFA megléte nélkül.
+   */
+  shopOnly?: boolean;
+  /**
+   * The sellable products that would reach the shop without a category (card b926aeaa): the projection would publish them,
+   * with no effectively active Acropora-tree category and no UNAS category to fall back on.
+   */
+  noShopCategory?: boolean;
+  /**
    * Only products listed on this channel.
    *
    * Listed, not published: a `ChannelListing` row is written for every product
@@ -361,4 +433,27 @@ export interface ProductListApiQuery {
    * which is why the screen shows the channel's own status instead.
    */
   listedOn?: "UNAS";
+}
+
+/**
+ * A BOLTI TERMÉKEK QR-LAPJA (Balázs 2026-12-12 19:21 UTC: "nincs vonalkódjuk, generálhatna az OS QR-kódot, kinyomtatnánk egy oldalra 10 termék kódját, és a lapról csippantjuk le"). Egy sor egy termék első aktív
+ * változata; a QR tartalma a cikkszám (`ACR-L-000123`), amit a pénztár keresője közvetlen találatként kezel.
+ */
+export interface PosQrSheetItem {
+  productId: string;
+  name: string;
+  sku: string;
+  /** bruttó eladási ár, egész forint szövegként; null, ha még nincs ára */
+  grossPrice: string | null;
+  /** a QR SVG-je (vektoros, nyomtatásra) */
+  qrSvg: string;
+}
+
+export interface PosQrSheetResponse {
+  items: PosQrSheetItem[];
+  /** a kért termékek, amelyekre nem készült kód, és miért */
+  skipped: Array<{
+    productId: string;
+    reason: "NOT_FOUND" | "NOT_SHOP_ONLY" | "NO_VARIANT";
+  }>;
 }

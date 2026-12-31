@@ -2,6 +2,7 @@ import {
   WEBSHOP_ORDER_STATUSES,
   WEBSHOP_ORDER_STATUS_LABELS,
   foxpostPointType,
+  mplPointType,
   pointKindOf,
   type WebshopOrderAddress,
   type WebshopOrderDetail,
@@ -26,9 +27,19 @@ import {
   pointEditOf,
 } from "./webshop-order-address.rules.js";
 import { cardPaymentOf } from "./webshop-order-card-payment.rules.js";
+import { cancelledOrderReason } from "./webshop-order-invoice.rules.js";
 import { lineEditRefusal } from "./webshop-order-lines.rules.js";
-import { orderCreditsOf } from "./webshop-order-credits.rules.js";
+import { shippingGateMissing } from "./webshop-order-shipping-gate.rules.js";
 import {
+  creditCoverOf,
+  creditsPaidOf,
+  moneyOnOrder,
+  nothingToPayOf,
+  orderCreditsOf,
+} from "./webshop-order-credits.rules.js";
+import {
+  cancelledInShop,
+  confirmationMissingOf,
   isStorePickupMethod,
   storePickupOptionIdFrom,
   BANK_TRANSFER_PROVIDER_ID,
@@ -36,9 +47,11 @@ import {
   orderPaymentProviderId,
   paymentMethodLabel,
   paymentStateOf,
+  type ConfirmationLetter,
   type WebshopOrderFacts,
   primaryPaymentCollection,
 } from "./webshop-orders.rules.js";
+import { variantNameOf } from "./webshop-line-variant.js";
 
 /**
  * A WEBSHOP RENDELÉS ADATLAPJÁNAK SZABÁLYAI, hálózat nélkül: a Medusa
@@ -116,12 +129,7 @@ export function linesOf(items: MedusaOrderDetailRow["items"]): {
     .map((item) => ({
       id: item.id,
       title: item.product_title || item.title,
-      variantTitle:
-        item.variant_title &&
-        item.variant_title !== item.product_title &&
-        !/^default/i.test(item.variant_title)
-          ? item.variant_title
-          : null,
+      variantTitle: variantNameOf(item),
       sku: item.variant_sku,
       quantity: Number(item.quantity),
       unitPrice: Number(item.unit_price),
@@ -140,6 +148,9 @@ type PickupPointData = {
   type?: string;
   /** Foxpost: a pont típusa a Foxpost saját címkéjével („FOXPOST Z-BOX”). */
   variant?: string;
+  /** MPL (commerce #978): a pont fajtája (postapont, locker) és a Posta típusa (PM, PP, CS). */
+  kind?: string;
+  service_point_type?: string;
 } | null;
 
 export function shippingOf(
@@ -150,10 +161,12 @@ export function shippingOf(
   const data = (method?.data ?? {}) as {
     foxpost_pickup_point?: PickupPointData;
     gls_pickup_point?: PickupPointData;
+    mpl_pickup_point?: PickupPointData;
   };
   const foxpost = data.foxpost_pickup_point ?? null;
   const gls = data.gls_pickup_point ?? null;
-  const point = foxpost ?? gls;
+  const mpl = data.mpl_pickup_point ?? null;
+  const point = foxpost ?? gls ?? mpl;
   const name = method?.name ?? null;
   return {
     method: name,
@@ -166,7 +179,9 @@ export function shippingOf(
         ? "FOXPOST"
         : gls || /^gls/i.test(name ?? "")
           ? "GLS"
-          : null,
+          : mpl || /^mpl\b/i.test(name ?? "")
+            ? "MPL"
+            : null,
     pickupPoint: point?.name
       ? {
           id: point.id ?? null,
@@ -175,7 +190,9 @@ export function shippingOf(
           kind: gls ? pointKindOf(point.type) : null,
           type: foxpost?.variant?.trim()
             ? foxpostPointType(foxpost.variant)
-            : null,
+            : mpl
+              ? mplPointType(mpl.service_point_type, mpl.kind)
+              : null,
         }
       : null,
   };
@@ -219,22 +236,99 @@ export function paymentOf(
   };
 }
 
+const whole = (value: number) => Math.round(value * 100) / 100;
+
+/**
+ * AZ ÖSSZESÍTŐ SOROK A KEDVEZMÉNY ELŐTTI RÉSZÖSSZEGTŐL ADJÁK KI A VÉGÖSSZEGET (kártya 50df4bfe; mérve a teszten a #330-on: 8 000 Ft,
+ * 10% kupon: „7 200 / 800 / 7 200” állt): a részösszeg a tételek bruttója a kedvezmény ELŐTT (a díjsor nélkül), a szállítás is
+ * kedvezmény előtti, és a kettő kedvezménye együtt a `discount_total`. Ha a webshop válasza a kedvezmény előtti összegeket nem hozza,
+ * a sorok maradnak a kedvezmény utániak.
+ */
+export function orderSumsOf(
+  order: Pick<
+    MedusaOrderDetailRow,
+    | "original_item_total"
+    | "original_shipping_total"
+    | "discount_total"
+    | "shipping_total"
+  >,
+  lines: readonly WebshopOrderLine[],
+  feeTotal: number,
+): { subtotal: number; discount: number; shipping: number } {
+  const discount = whole(Number(order.discount_total ?? 0));
+  const items = order.original_item_total;
+  const shipping = order.original_shipping_total;
+  if (items == null || shipping == null)
+    return {
+      subtotal: lines.reduce((sum, line) => sum + line.total, 0),
+      discount,
+      shipping: Number(order.shipping_total ?? 0),
+    };
+  return {
+    subtotal: whole(Number(items) - feeTotal),
+    discount,
+    shipping: whole(Number(shipping)),
+  };
+}
+
+/**
+ * A FIZETÉS A JÓVÁÍRÁSOKKAL (lásd `creditCoverOf`): a teljesen fedezett rendelés fizetett, a mód a jóváírásé. A lemondott vagy
+ * sikertelenül lezárt rendelés marad, ahogy a webshop mondja (a jóváírás visszament), és az is, amelyiken pénz vagy zárolás áll.
+ */
+export function paymentWithCredits(
+  payment: WebshopOrderDetail["payment"],
+  input: {
+    total: number;
+    credits: WebshopOrderDetail["totals"]["credits"];
+    calledOff: boolean;
+    /** Lásd `moneyOnOrder`. */
+    moneyTaken: boolean;
+  },
+): WebshopOrderDetail["payment"] {
+  if (input.calledOff || input.moneyTaken) return payment;
+  const cover = creditCoverOf(input.total, creditsPaidOf(input.credits));
+  if (!cover) return payment;
+  return {
+    method: cover.method,
+    state: "CAPTURED",
+    authorized: null,
+    toCapture: 0,
+    captured: 0,
+    refunded: 0,
+    stripePaymentIntentId: null,
+    paidByCredits: cover.amount,
+  };
+}
+
 /** Előre utalásnál a Számla lépés: az OS állítja ki, az utalás beérkezése után (d31a66a3, S1). */
 export const TRANSFER_INVOICE_STEP = "Kiállítható az utalás beérkezése után";
 /** Előre utalásnál a csomag oka: a számla, és előtte az utalás beérkezése. */
 export const TRANSFER_PARCEL_WAIT = "A számla az utalás beérkezése után jön";
 
 const AFTER = (
-  code: WebshopOrderStatus | null,
+  reached: readonly (string | null)[],
   ...codes: WebshopOrderStatus[]
-) => code !== null && codes.includes(code);
+) =>
+  reached.some((code) => (codes as readonly (string | null)[]).includes(code));
+
+/** What the bar needs to know to tell an order that is over. */
+export interface WebshopOrderStepsEnd {
+  /** Medusa's own order is canceled, whatever the business status says. */
+  cancelled: boolean;
+  /** The business statuses the order has been through (the status history). */
+  passed: readonly string[];
+}
 
 /**
  * A FELDOLGOZÁSI SÁV (a prompt 5. pontja). Kiszállításnál öt lépés, bolti
  * átvételnél négy. Az első nem kész lépés a jelenlegi; egy későbbi lépés,
  * aminek konkrét akadálya van, „blocked” a mondatával (a csomag a számla
- * előtt: „Előbb állítsd ki a számlát”). Sikertelenül lezárt rendelésnél nincs
- * jelenlegi lépés.
+ * előtt: „Előbb állítsd ki a számlát”).
+ *
+ * VÉGÁLLAPOTBAN (lezárt, sikertelenül lezárt vagy lemondott rendelés) nincs
+ * függő lépés: a sáv a ténylegesen megtett lépéseket és magát a végállapotot
+ * mutatja. A webshopban lemondott rendelés vége „Lemondva” akkor is, ha
+ * üzletileg lezárt (`cancelledInShop`); a sikertelen vég jelzést kap.
  */
 export function stepsOf(
   code: WebshopOrderStatus | null,
@@ -243,9 +337,14 @@ export function stepsOf(
   cardPayment: boolean,
   /** A prepaid order whose whole transfer is not in yet (d31a66a3, S1): the invoice waits for it. */
   bankTransfer: boolean,
+  end: WebshopOrderStepsEnd,
 ): WebshopOrderStep[] {
+  const over =
+    code === "closed" || code === "closed_unsuccessfully" || end.cancelled;
+  // the history counts only once the order is over: an open one is where its status says
+  const reached = over ? [...end.passed, code] : [code];
   const confirmed = AFTER(
-    code,
+    reached,
     "confirmed",
     "stocking",
     "out_for_delivery",
@@ -282,7 +381,7 @@ export function stepsOf(
       label: "Átvehető",
       detail: "Értesítés a vevőnek",
     });
-    if (AFTER(code, "ready_for_pickup", "closed")) done.add("pickup");
+    if (AFTER(reached, "ready_for_pickup", "closed")) done.add("pickup");
     draft.push({
       key: "closed",
       label: "Átvéve a boltban",
@@ -305,16 +404,37 @@ export function stepsOf(
       label: "Kiszállítás",
       detail: cardPayment ? "Levonás a kártyáról" : "Átadás a futárnak",
     });
-    if (AFTER(code, "out_for_delivery", "closed")) done.add("delivery");
+    if (AFTER(reached, "out_for_delivery", "closed")) done.add("delivery");
     draft.push({
       key: "closed",
       label: "Átvéve / Lezárva",
       detail: "Végállapot",
     });
   }
-  if (code === "closed") done.add("closed");
+  if (over) {
+    const last = draft.at(-1)!;
+    const cancelled = cancelledInShop(end.cancelled, code);
+    const label = cancelled
+      ? "Lemondva"
+      : code === "closed_unsuccessfully"
+        ? "Sikertelenül lezárva"
+        : last.label;
+    const unsuccessful = cancelled || code === "closed_unsuccessfully";
+    return [
+      ...draft
+        .slice(0, -1)
+        .filter((step) => done.has(step.key))
+        .map((step) => ({ ...step, state: "done" as const })),
+      {
+        ...last,
+        label,
+        state: "done" as const,
+        ...(unsuccessful ? { unsuccessful: true as const } : {}),
+      },
+    ];
+  }
 
-  let currentGiven = code === "closed_unsuccessfully";
+  let currentGiven = false;
   return draft.map((step) => {
     if (done.has(step.key)) return { ...step, state: "done" as const };
     const reason = blocked.get(step.key);
@@ -350,7 +470,13 @@ export function historyOf(
   }));
 }
 
-const relatedOf = (
+/** The shop's cancel as a history row (card cc4a8ccb): the business status history does not carry it. */
+const cancelRowOf = (
+  at: string | null | undefined,
+): WebshopOrderDetail["history"] =>
+  at ? [{ at, text: "Lemondva a webshopban", mail: null }] : [];
+
+export const relatedOf = (
   metadata: Record<string, unknown> | null,
 ): { id: string; role: "pickup" | "parent" } | null => {
   const pickup = metadata?.acropora_pickup_order_id;
@@ -422,6 +548,33 @@ export function unfinishedSplitOf(
 }
 
 /**
+ * AZ ÁTUTALÁST NEM KÉRI KÉTSZER (kártya 33b57a00). A sikertelen lezárás nyomán rögzített összeg minden fizetését tartalmazza, az
+ * átutalást is; azt viszont a „Visszautalandó” blokk kéri és rögzíti, és a rögzítés a webshop fizetésén nem látszik. A nyitott kézi
+ * jelzés ezért az átutalás összegével kevesebb, és ha nem marad semmi, eltűnik. A már rendezett sor történet, változatlan.
+ */
+export function manualRefundBesideTransfer(
+  manual: WebshopOrderDetail["manualRefund"],
+  transfer: WebshopOrderDetail["transferRefund"],
+): WebshopOrderDetail["manualRefund"] {
+  if (!manual || manual.settled || !transfer?.available) return manual;
+  const amount = manual.amount - transfer.amount;
+  return amount > 0 ? { ...manual, amount } : null;
+}
+
+/**
+ * A JELZÉS MELLÉ: LE VAN-E MONDVA A RENDELÉS A WEBSHOPBAN (kártya de520d71). A lemondott rendelésre a webshop nem térít vissza (a
+ * Medusa elutasítja), ezért az oldal mást mond. Ez a webshop rendelés-státusza, nem az üzleti státusz: a sikertelen lezárás lemondhatja a
+ * rendelést, és maradhat vele pénz (commerce #1327). Ha a státusz nem olvasható, a mező hiányzik.
+ */
+function manualRefundInShop(
+  manual: WebshopOrderDetail["manualRefund"],
+  orderStatus: string | null | undefined,
+): WebshopOrderDetail["manualRefund"] {
+  if (!manual || !orderStatus) return manual;
+  return { ...manual, shopCancelled: orderStatus === "canceled" };
+}
+
+/**
  * A KÉZI KÁRTYA-VISSZATÉRÍTÉS JELZÉSE (kártya 527ba41e). A webshop a sikertelen lezáráskor, ha a rendelést nem tudja lemondani (feladott
  * csomag: nyitott fulfillment), a pontot és az ajándékkártyát közvetlenül adja vissza, és a rendelés metaadatán nyomot hagy
  * (`unsuccessful_close_credits_given_back`: `credit_lines`, `captured_unrefunded`, `at`). A kártyán rögzített összeget ilyenkor senki nem
@@ -442,6 +595,8 @@ export function manualRefundOf(
   creditLines: number;
   at: string | null;
   settled: { by: string; at: string; note: string | null } | null;
+  refundReturned?: true;
+  notedBefore?: true;
 } | null {
   const mark = metadata?.unsuccessful_close_credits_given_back;
   if (!mark || typeof mark !== "object") return null;
@@ -452,6 +607,8 @@ export function manualRefundOf(
     settled_at,
     settled_by,
     settled_note,
+    failed_refunds,
+    noted_before,
   } = mark as Record<string, unknown>;
   const marked = Number(captured_unrefunded);
   if (!Number.isFinite(marked) || marked <= 0) return null;
@@ -459,6 +616,10 @@ export function manualRefundOf(
   const base = {
     creditLines: Number.isFinite(lines) && lines > 0 ? lines : 0,
     at: typeof at === "string" ? at : null,
+    ...(Array.isArray(failed_refunds) && failed_refunds.length
+      ? { refundReturned: true as const }
+      : {}),
+    ...(noted_before === true ? { notedBefore: true as const } : {}),
   };
   /*
     RENDEZVE (kártya abf3f8f4): a nyomra valaki ráírta, hogy a visszatérítést elvégezte (a Stripe irányítópultján, amit a webshop nem lát).
@@ -478,10 +639,25 @@ export function manualRefundOf(
   }
   const amount =
     typeof outstanding === "number" && Number.isFinite(outstanding)
-      ? Math.min(marked, outstanding)
+      ? Math.min(marked, outstanding - settledBeforeOf(mark))
       : marked;
   if (!(amount > 0)) return null;
   return { amount, ...base, settled: null };
+}
+
+/**
+ * AMIT EGY EMBER MÁR VISSZAKÜLDÖTT, MIELŐTT A NYOM ÚJRA KINYÍLT (kártya 909d3764, commerce #1331): egy korábban rendezett nyom újra kér, ha egy
+ * másik visszatérítés elbukik, és a rendezett rész a `settled_before` listába kerül. A webshop fizetése erről a pénzről nem tud, ezért a
+ * maradékában még benne van: enélkül a jelzés azután is állna, hogy a bukott összeg a webshopból visszament (barracuda 85562). Régi webshop
+ * nyomán ez a mező nincs.
+ */
+function settledBeforeOf(mark: object): number {
+  const parts = (mark as { settled_before?: unknown }).settled_before;
+  if (!Array.isArray(parts)) return 0;
+  return parts.reduce((total: number, part: unknown) => {
+    const amount = Number((part as { amount?: unknown } | null)?.amount);
+    return amount > 0 ? total + amount : total;
+  }, 0);
 }
 
 /** A webshop fizetéseinek vissza nem térített, rögzített összege; `null`: nem olvasható (nincs fizetési gyűjtemény). */
@@ -497,6 +673,8 @@ export function transferSwitchOf(input: {
   paymentState: string | null;
   invoice: unknown;
   related: boolean;
+  /** Canceled in the shop (card cc4a8ccb). */
+  cancelled?: boolean;
 }): { allowed: boolean; reason: string | null } {
   const reason = input.bankTransfer
     ? "A rendelés már előre utalásos."
@@ -504,18 +682,20 @@ export function transferSwitchOf(input: {
         input.status === "closed" ||
         input.status === "closed_unsuccessfully"
       ? "A rendelés már úton van vagy lezárult."
-      : input.related
-        ? "Vegyes kosár rendelése (élő állat és kiszállítandó tétel két rendelésben): most nem állítható át."
-        : input.invoice
-          ? "A rendelésen már van számla."
-          : input.paymentState === "CAPTURED" ||
-              input.paymentState === "PARTIALLY_CAPTURED" ||
-              input.paymentState === "PARTIALLY_REFUNDED" ||
-              input.paymentState === "REFUNDED"
-            ? "A rendelést már kifizették."
-            : !input.paymentMethod
-              ? "A rendelés fizetési módja nem ismert."
-              : null;
+      : input.cancelled
+        ? cancelledOrderReason("canceled", "előre utalásra nem állítható")
+        : input.related
+          ? "Vegyes kosár rendelése (élő állat és kiszállítandó tétel két rendelésben): most nem állítható át."
+          : input.invoice
+            ? "A rendelésen már van számla."
+            : input.paymentState === "CAPTURED" ||
+                input.paymentState === "PARTIALLY_CAPTURED" ||
+                input.paymentState === "PARTIALLY_REFUNDED" ||
+                input.paymentState === "REFUNDED"
+              ? "A rendelést már kifizették."
+              : !input.paymentMethod
+                ? "A rendelés fizetési módja nem ismert."
+                : null;
   return { allowed: reason === null, reason };
 }
 
@@ -547,6 +727,31 @@ export function balanceDueOf(
   return due.greaterThan(0) ? due.toFixed(4) : null;
 }
 
+/**
+ * A „STÁTUSZ MÓDOSÍTÁSA” LISTA (Balázs, 2026-12-17 21:04 UTC: „ha kiállítom a számlát és megcsinálom a csomagot, akkor lehetne
+ * egyből választani a kiszállítást”). A webshop táblája Visszaigazolva állapotból is engedi a Kiszállítást (commerce #1158), de a
+ * lista CSAK akkor kínálja, ha a kiszállítás kapuja már teljesül (kiállított számla ÉS csomagszámos csomag), és a rendelés nem
+ * bolti átvétel. Másképp a Készletezés alatt marad a következő lépés, ahogy eddig: a kapu felülbírálása és a személyes kiszállítás
+ * onnan választható, nem a Visszaigazolva állapotból. A szerver a lépést ettől függetlenül a kapuval őrzi (409, vagy naplózott
+ * felülbírálás); ez a szűrő csak azt dönti el, mit kínál a lista.
+ */
+export function offeredNextStatuses(
+  code: WebshopOrderStatus | null,
+  next: { status: WebshopOrderStatus; label: string }[],
+  storePickup: boolean,
+  facts: Pick<WebshopOrderFacts, "invoiceNumber" | "hasParcel">,
+): { status: WebshopOrderStatus; label: string }[] {
+  if (code !== "confirmed") return next;
+  const ready =
+    !storePickup &&
+    shippingGateMissing("out_for_delivery", {
+      storePickup: false,
+      invoiceNumber: facts.invoiceNumber,
+      hasParcel: facts.hasParcel,
+    }).length === 0;
+  return ready ? next : next.filter((n) => n.status !== "out_for_delivery");
+}
+
 export function toDetail(input: {
   order: MedusaOrderDetailRow;
   status: MedusaOrderBusinessStatus | null;
@@ -561,6 +766,7 @@ export function toDetail(input: {
   deliveryNote?: WebshopOrderDetail["deliveryNote"];
   advanceInvoice?: WebshopOrderDetail["advanceInvoice"];
   finalInvoice?: WebshopOrderDetail["finalInvoice"];
+  cancelledInvoice?: WebshopOrderDetail["cancelledInvoice"];
   /** A díjbekérő (bb3a6bd5); nincs: `null`. */
   proforma?: WebshopOrderDetail["proforma"];
   transferReceipt?: WebshopOrderDetail["transferReceipt"];
@@ -576,13 +782,28 @@ export function toDetail(input: {
   staleHours?: Partial<Record<WebshopOrderStatus, { hours: number }>>;
   /** A kártyás fizetés útja a webshopból; `null` vagy hiányzó: nincs ilyen (vagy nem olvasható). */
   orderPayment?: MedusaOrderPayment | null;
+  /** What became of the confirmation letter; only where `needsConfirmationLetter`. */
+  letter?: ConfirmationLetter;
 }): WebshopOrderDetail {
   const { order, status, facts, now } = input;
   const code = isStatus(status?.status) ? status!.status : null;
   const total = Number(order.total);
   const { lines, feeTotal } = linesOf(order.items ?? []);
   const shipping = shippingOf(order.shipping_methods ?? []);
-  const payment = paymentOf(order.payment_collections ?? [], total);
+  const credits = orderCreditsOf(order);
+  const payment = paymentWithCredits(
+    paymentOf(order.payment_collections ?? [], total),
+    {
+      total,
+      credits,
+      calledOff:
+        order.status === "canceled" || code === "closed_unsuccessfully",
+      moneyTaken: moneyOnOrder(order.payment_collections),
+    },
+  );
+  // a teljesen fedezett előre utalásos rendelés nem vár utalásra; egy rögzített beérkezés pénz, az az utalás szabályai szerint megy
+  const nothingDue = !!nothingToPayOf(order) && !input.transferReceipt;
+  const sums = orderSumsOf(order, lines, feeTotal);
   const billing = addressOf(order.billing_address);
   const delivery = addressOf(order.shipping_address);
   const related = relatedOf(order.metadata);
@@ -590,23 +811,53 @@ export function toDetail(input: {
     orderPaymentProviderId(
       primaryPaymentCollection(order.payment_collections),
     ) === BANK_TRANSFER_PROVIDER_ID;
+  const cancelled = cancelledInShop(order.status === "canceled", code);
+  const confirmationMissing = confirmationMissingOf(
+    { code, createdAt: order.created_at, cancelled },
+    input.letter,
+    now,
+  );
   return {
     id: order.id,
     displayId: order.display_id,
     createdAt: order.created_at,
     currency: (order.currency_code ?? "huf").toUpperCase(),
+    // a cancelled order's stored status is not rewritten: the code stays, the words and the age do not
     status: {
       code,
-      label: code ? WEBSHOP_ORDER_STATUS_LABELS[code] : null,
-      changedAt: status?.changed_at ?? null,
-      stale: isStale(code, status?.changed_at ?? null, now, input.staleHours),
+      label: cancelled
+        ? "Lemondva"
+        : code
+          ? WEBSHOP_ORDER_STATUS_LABELS[code]
+          : null,
+      changedAt: cancelled ? null : (status?.changed_at ?? null),
+      stale:
+        !cancelled &&
+        isStale(code, status?.changed_at ?? null, now, input.staleHours),
     },
-    nextStatuses: (status?.next_statuses ?? [])
-      .filter((next) => isStatus(next.status))
-      .map((next) => ({
-        status: next.status as WebshopOrderStatus,
-        label: next.label,
-      })),
+    ...(cancelled ? { cancelled: true as const } : {}),
+    ...(confirmationMissing && { confirmationMissing }),
+    ...(!cancelled && status?.pickup_missing
+      ? {
+          pickupMissing: {
+            cardHeld: status.pickup_missing.card_held,
+            closeCancels: status.pickup_missing.close_cancels,
+          },
+        }
+      : {}),
+    nextStatuses: cancelled
+      ? []
+      : offeredNextStatuses(
+          code,
+          (status?.next_statuses ?? [])
+            .filter((next) => isStatus(next.status))
+            .map((next) => ({
+              status: next.status as WebshopOrderStatus,
+              label: next.label,
+            })),
+          shipping.storePickup,
+          facts,
+        ),
     customer: {
       name: delivery?.name ?? billing?.name ?? null,
       email: order.email ?? "",
@@ -626,18 +877,19 @@ export function toDetail(input: {
     shipping,
     lines,
     totals: {
-      subtotal: lines.reduce((sum, line) => sum + line.total, 0),
-      discount: Number(order.discount_total ?? 0),
-      shipping: Number(order.shipping_total ?? 0),
+      subtotal: sums.subtotal,
+      discount: sums.discount,
+      shipping: sums.shipping,
       codFee: feeTotal,
-      credits: orderCreditsOf(order),
+      credits,
       total,
     },
     payment,
     invoiceNumber: facts.invoiceNumber,
     invoice: facts.invoice,
     deliveryNote: input.deliveryNote ?? null,
-    bankTransfer,
+    // díjbekérő nélkül nincs mit mutatni róla: a fedezett rendelésen a díjbekérő küldése sem jelenik meg
+    bankTransfer: bankTransfer && !(nothingDue && !input.proforma),
     proforma: input.proforma ?? null,
     transferReceipt: input.transferReceipt ?? null,
     balanceReceipt: input.balanceReceipt ?? null,
@@ -648,12 +900,16 @@ export function toDetail(input: {
     ),
     advanceInvoice: input.advanceInvoice ?? null,
     finalInvoice: input.finalInvoice ?? null,
+    cancelledInvoice: input.cancelledInvoice ?? null,
     externalInvoice: input.externalInvoice ?? null,
     parcel: facts.parcel,
     cardPayment: cardPaymentOf(input.orderPayment ?? null, code, now),
-    manualRefund: manualRefundOf(
-      order.metadata,
-      outstandingCapturedOf(order.payment_collections),
+    manualRefund: manualRefundInShop(
+      manualRefundOf(
+        order.metadata,
+        outstandingCapturedOf(order.payment_collections),
+      ),
+      order.status,
     ),
     osCustomer: input.osCustomer ?? null,
     internalNote: input.internalNote ?? null,
@@ -669,32 +925,42 @@ export function toDetail(input: {
       invoice: facts.invoice,
       parcel: facts.parcel,
       storePickup: shipping.storePickup,
+      cancelled,
     }),
     pointEdit: pointEditOf({
       status: code,
       parcel: facts.parcel,
       hasPoint: !!shipping.pickupPoint,
+      mpl: shipping.carrier === "MPL",
+      cancelled,
     }),
     addressEdit: addressEditOf({
       status: code,
       invoice: facts.invoice,
       parcel: facts.parcel,
+      cancelled,
     }),
     lineEdit: (() => {
-      const reason = lineEditRefusal({
-        status: code,
-        invoice: facts.invoice,
-        parcel: facts.parcel,
-      });
+      const reason = cancelled
+        ? cancelledOrderReason("canceled", "a tétel nem módosítható")
+        : lineEditRefusal({
+            status: code,
+            invoice: facts.invoice,
+            parcel: facts.parcel,
+            cancelledInvoice: input.cancelledInvoice,
+          });
       return { allowed: reason === null, reason };
     })(),
     // a bontás az eredeti tételeit csökkenti: a tételek határa az övé is
     splitEdit: (() => {
-      const reason = lineEditRefusal({
-        status: code,
-        invoice: facts.invoice,
-        parcel: facts.parcel,
-      });
+      const reason = cancelled
+        ? cancelledOrderReason("canceled", "a rendelés nem bontható szét")
+        : lineEditRefusal({
+            status: code,
+            invoice: facts.invoice,
+            parcel: facts.parcel,
+            cancelledInvoice: input.cancelledInvoice,
+          });
       return { allowed: reason === null, reason };
     })(),
     transferSwitch: transferSwitchOf({
@@ -704,6 +970,7 @@ export function toDetail(input: {
       paymentState: payment?.state ?? null,
       invoice: facts.invoice,
       related: !!related,
+      cancelled,
     }),
     split: input.split ?? { from: null, into: [] },
     steps: stepsOf(
@@ -713,11 +980,20 @@ export function toDetail(input: {
       payment?.method === "Stripe",
       // a prepaid order waits for its transfer until the whole of it is in; then its invoice is issued as any other (S1)
       bankTransfer &&
+        !nothingDue &&
         !(input.transferReceipt && !input.transferReceipt.advance),
+      {
+        cancelled: order.status === "canceled",
+        passed: (status?.history ?? []).map((entry) => entry.to_status),
+      },
     ),
     relatedOrder: related
       ? { ...related, displayId: input.relatedDisplayId }
       : null,
-    history: historyOf(status),
+    history: cancelled
+      ? [...historyOf(status), ...cancelRowOf(order.canceled_at)].sort((a, b) =>
+          a.at.localeCompare(b.at),
+        )
+      : historyOf(status),
   };
 }

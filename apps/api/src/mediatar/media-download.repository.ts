@@ -100,7 +100,8 @@ export class MediaDownloadRepository {
         assetId: r.assetId,
         variant: r.variant,
         size: r.size,
-        bytes: r.bytes,
+        // BIGINT in the database (a video over 2 GiB): a number here, safe far past any file the library holds
+        bytes: Number(r.bytes),
         at: r.at,
         actorId: r.actorId,
         actorName: r.actor?.displayName ?? null,

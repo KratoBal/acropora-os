@@ -9,6 +9,10 @@ import type {
   ShippingFilterValue,
 } from "@acropora/types";
 
+import {
+  isSellableWithoutShopCategory,
+  type ShopCategoryCandidate,
+} from "./sellable-without-shop-category.js";
 import { everyWordIn, searchWords } from "../common/search-words.js";
 import { writeSearchDocument } from "../integrations/ai-product-search/ai-product-search.writer.js";
 import {
@@ -17,6 +21,19 @@ import {
   type TakeoverPriceMirror,
   type TakeoverPriceVariant,
 } from "./takeover-price.js";
+import { formatLocalProductSku } from "./local-product-sku.js";
+import {
+  stockTrackingVerdict,
+  unitChangeVerdict,
+  type LocalProductFacts,
+  type StockRuleCode,
+} from "./local-product-stock-rules.js";
+import {
+  webshopExclusionVerdict,
+  webshopSellableVerdict,
+  type WebshopFacts,
+  type WebshopRuleCode,
+} from "./local-product-webshop-rules.js";
 import { recordOwnPrice } from "./price-history/own-price-history.js";
 import { isOwnSaleActive } from "./own-sale.js";
 import {
@@ -32,7 +49,9 @@ import {
   husbandryListState,
   type HusbandryListRow,
 } from "./product-husbandry-list.js";
+import { knowledgeRowsFor } from "../integrations/medusa/medusa-product-knowledge.service.js";
 import { unasShippingProfile } from "../integrations/medusa/medusa-unas-shipping.policy.js";
+import { projectedCopy } from "./knowledge/knowledge.policy.js";
 import {
   manualFlagsDifferingFromUnas,
   pinUnasShippingFlags,
@@ -50,6 +69,10 @@ import {
   toProductListItem,
   type ProductWithRelations,
 } from "./product.types.js";
+import {
+  OWN_SALE_CLEARED_EVENT,
+  OWN_SALE_SET_EVENT,
+} from "./product-sale-events.js";
 
 const productInclude = {
   brand: true,
@@ -78,6 +101,8 @@ const productInclude = {
     ],
   },
   variants: {
+    // the same order as the list: the first active variant gives the shown price and SKU on both screens
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     include: {
       extension: true,
       stockItems: true,
@@ -288,6 +313,18 @@ interface ProductTransaction {
   productCategory: {
     updateMany(args: unknown): Promise<unknown>;
     upsert(args: unknown): Promise<unknown>;
+    count(args: unknown): Promise<number>;
+  };
+  /** A vásárolhatóság előfeltétele: van-e elsődleges webshop-kategória (S2c). */
+  storeCategoryProduct: {
+    count(args: unknown): Promise<number>;
+  };
+  /** A webshop-kapcsolók tényei (S1, acrobot 71091): webshop-slug és Medusa-kötés megléte. */
+  channelListing: {
+    count(args: unknown): Promise<number>;
+  };
+  externalReference: {
+    count(args: unknown): Promise<number>;
   };
   /** A nevek kozvetlen irasa (kartya 20b0dd47): az adatlap sora, a termek sora NELKUL. */
   productDatasheet: {
@@ -328,15 +365,27 @@ interface ProductTransaction {
     /** az ár- és az akció-szerkesztő előtte-képéhez (T4.1-D3) */
     findFirst(args: unknown): Promise<VariantPriceBefore | null>;
     updateMany(args: unknown): Promise<{ count: number }>;
+    count(args: unknown): Promise<number>;
   };
   /** A képek alt-szövege és sorrendje (4. szelet), feltöltése és törlése (6. szelet). */
   productImage: {
+    count(args: unknown): Promise<number>;
     findMany(args: unknown): Promise<Array<{ id: string }>>;
     findFirst(args: unknown): Promise<StoredProductImage | null>;
     aggregate(args: unknown): Promise<{ _max: { sortOrder: number | null } }>;
     create(args: unknown): Promise<{ id: string }>;
     deleteMany(args: unknown): Promise<{ count: number }>;
     updateMany(args: unknown): Promise<{ count: number }>;
+  };
+  /** A készletkezelés és a mértékegység átírásának tényei (acrobot 71040): van-e nem nulla készlet vagy foglalás, volt-e mozgás, adták-e el a pénztárban. */
+  stockItem: {
+    findFirst(args: unknown): Promise<{ id: string } | null>;
+  };
+  stockMovementLine: {
+    count(args: unknown): Promise<number>;
+  };
+  salesOrderLine: {
+    count(args: unknown): Promise<number>;
   };
   /** A termék sorának zárolása a képlista-írásokhoz (`SELECT ... FOR UPDATE`). */
   $queryRaw(
@@ -367,6 +416,12 @@ interface ProductTransaction {
 }
 
 export interface ProductDatabase {
+  /** The store tree's shape and activity, for the list filter of products without a shop category. */
+  storeCategory: {
+    findMany(
+      args: unknown,
+    ): Promise<{ id: string; parentId: string | null; isActive: boolean }[]>;
+  };
   product: {
     findUnique(args: unknown): Promise<ProductWithRelations | null>;
     findMany(args: unknown): Promise<ProductWithRelations[]>;
@@ -437,6 +492,31 @@ export interface VariantSale {
  * rendes ár nem csökkenhet a beállított akció alá. A tranzakcióban dobjuk, tehát
  * semmi nem íródik; a szolgáltatás 409-re fordítja.
  */
+/**
+ * A KÉSZLETKEZELÉS VAGY A MÉRTÉKEGYSÉG ÁTÍRÁSA TILOS (acrobot 71040): a szabály (`local-product-stock-rules.ts`) nemet mondott; semmi nem íródik, a szolgáltatás 409-re fordítja,
+ * a szabály magyar mondatával.
+ */
+export class StockRuleConflict extends Error {
+  constructor(
+    readonly code: StockRuleCode,
+    readonly detail: string,
+  ) {
+    super(code);
+  }
+}
+
+/**
+ * A WEBSHOP-KAPCSOLÓ TILOS (S1, acrobot 71091): a szabály (`local-product-webshop-rules.ts`) nemet mondott; semmi nem íródik, a szolgáltatás 409-re fordítja, a szabály magyar mondatával.
+ */
+export class WebshopRuleConflict extends Error {
+  constructor(
+    readonly code: WebshopRuleCode,
+    readonly detail: string,
+  ) {
+    super(code);
+  }
+}
+
 export class VariantSaleConflict extends Error {
   constructor(
     readonly code: "own-price-missing" | "sale-not-lower" | "sale-start-locked",
@@ -515,8 +595,32 @@ export class ProductRepository extends Repository {
     actorUserId?: string,
   ): Promise<ProductDetail> {
     const primaryCategoryId = input.primaryCategoryId ?? input.categoryId;
+    const now = new Date();
+    // két egyidejű létrehozás (egy dupla kattintás) a Serializable tranzakcióban P2034-et kaphat: az egész tranzakció újrafut, és a cikkszám-sorozat új értéket ad (barracuda, #3450)
+    return retryOnSerializationConflict(() =>
+      this.createOnce(input, actorUserId, primaryCategoryId, now),
+    );
+  }
+
+  private createOnce(
+    input: CreateProductDto,
+    actorUserId: string | undefined,
+    primaryCategoryId: string | undefined,
+    now: Date,
+  ): Promise<ProductDetail> {
     return this.productDatabase.$transaction(
       async (transaction) => {
+        // a közös helyi cikkszám-sorozat (a beszerzési számla és az ajánlat-BOM is ezt használja): két út nem oszthat ki ugyanazt a kódot
+        const sequence =
+          (await transaction.$queryRaw`SELECT nextval('"LocalProductSkuSequence"') AS value`) as Array<{
+            value: bigint;
+          }>;
+        const sequenceValue = sequence[0]?.value;
+        if (sequenceValue === undefined)
+          throw new Error("LOCAL_PRODUCT_SKU_SEQUENCE_FAILED");
+        const sellingGrossPrice = input.sellingGrossPrice
+          ? new Prisma.Decimal(input.sellingGrossPrice)
+          : null;
         const product = await transaction.product.create({
           data: {
             name: input.name,
@@ -527,6 +631,10 @@ export class ProductRepository extends Repository {
             catalogAuthority: "ACROPORA",
             createdById: actorUserId,
             categoryId: primaryCategoryId,
+            stockTracked: input.stockTracked ?? true,
+            // a webshopot alapból kihagyja (Balázs, 2026-09-28); piszkozatként csak kifejezett kérésre kerül be, eladhatóvá soha nem magától
+            webshopExcluded: input.webshopDraft !== true,
+            webshopSellable: false,
             ...(primaryCategoryId
               ? {
                   categories: {
@@ -538,9 +646,35 @@ export class ProductRepository extends Repository {
                   },
                 }
               : {}),
+            variants: {
+              create: {
+                sku: formatLocalProductSku(sequenceValue),
+                unit: input.unit ?? "db",
+                vatRate:
+                  input.vatRate === undefined
+                    ? null
+                    : new Prisma.Decimal(input.vatRate),
+                ...(sellingGrossPrice
+                  ? { sellingGrossPrice, sellingPriceCurrency: "HUF" }
+                  : {}),
+              },
+            },
           },
           include: productInclude,
         });
+        const variant = product.variants[0];
+        // az árelőzmény ugyanabban a tranzakcióban, mint az ár-szerkesztőnél (a D2 szabálya): az első ár is előzmény
+        const history =
+          variant && sellingGrossPrice
+            ? await recordOwnPrice(transaction, {
+                productId: product.id,
+                variantId: variant.id,
+                currency: "HUF",
+                grossPrice: sellingGrossPrice,
+                saleGrossPrice: null,
+                observedAt: now,
+              })
+            : null;
 
         await transaction.domainEvent.create({
           data: {
@@ -549,13 +683,17 @@ export class ProductRepository extends Repository {
             aggregateType: "Product",
             aggregateId: product.id,
             actorUserId,
-            occurredAt: new Date(),
+            occurredAt: now,
             schemaVersion: 1,
             payload: {
               name: product.name,
               productType: product.type,
               origin: product.origin,
               catalogAuthority: product.catalogAuthority,
+              stockTracked: input.stockTracked ?? true,
+              webshopExcluded: input.webshopDraft !== true,
+              sku: variant?.sku ?? null,
+              priceHistory: history,
             } satisfies Prisma.JsonObject,
           },
         });
@@ -566,6 +704,20 @@ export class ProductRepository extends Repository {
       },
       { isolationLevel: "Serializable" },
     );
+  }
+
+  /**
+   * Whether the approved product-knowledge text would replace this product's
+   * two texts on the shop's page: the projection's own rows and rule, so the
+   * form and the shop cannot disagree. The caller asks only when the
+   * projection of that text is on.
+   */
+  async hasApprovedCopyFor(
+    id: string,
+    catalogAuthority: string | null,
+  ): Promise<boolean> {
+    const { copy, facts } = await knowledgeRowsFor(this.productDatabase, id);
+    return Boolean(projectedCopy(copy, facts, catalogAuthority)?.description);
   }
 
   async findById(id: string): Promise<ProductDetail | null> {
@@ -624,9 +776,48 @@ export class ProductRepository extends Repository {
       .map((profile) => profile.productId);
   }
 
+  /**
+   * THE FILTER OF THE SELLABLE PRODUCTS WITHOUT A SHOP CATEGORY (card b926aeaa). The rule is the projection's own, so it
+   * runs in code (`isSellableWithoutShopCategory`); the query only drops what can never be sellable.
+   */
+  private async sellableWithoutShopCategoryIds(): Promise<string[]> {
+    const [nodes, candidates] = await Promise.all([
+      this.productDatabase.storeCategory.findMany({
+        select: { id: true, parentId: true, isActive: true },
+      }),
+      this.productDatabase.product.findMany({
+        where: {
+          isActive: true,
+          webshopSellable: true,
+          webshopExcluded: false,
+          webshopHiddenByOs: false,
+        },
+        select: {
+          id: true,
+          catalogAuthority: true,
+          isActive: true,
+          webshopSellable: true,
+          webshopHiddenByOs: true,
+          webshopExcluded: true,
+          variants: { select: { sku: true, isActive: true } },
+          storeCategories: { select: { storeCategoryId: true } },
+          categories: { select: { categoryId: true } },
+        },
+      } satisfies Prisma.ProductFindManyArgs),
+    ]);
+    const tree = new Map(nodes.map((node) => [node.id, node]));
+    return (candidates as unknown as (ShopCategoryCandidate & { id: string })[])
+      .filter((product) => isSellableWithoutShopCategory(product, tree))
+      .map((product) => product.id);
+  }
+
   async list(query: ProductListQueryDto): Promise<ProductListResponse> {
     const and: Prisma.ProductWhereInput[] = [
       ...husbandryFilterMembers(query.husbandry),
+      // an `AND` member, not a top-level `id`: the UNAS-difference filter already owns that key
+      ...(query.noShopCategory
+        ? [{ id: { in: await this.sellableWithoutShopCategoryIds() } }]
+        : []),
       // word by word (card 2c24953c): a stored double space or zero-width space no longer hides a name typed with single spaces;
       // the searchable names (card 20b0dd47, Balazs 2026-08-31): the Hungarian, English and German names find it too
       ...everyWordIn<Prisma.ProductWhereInput>(
@@ -655,6 +846,10 @@ export class ProductRepository extends Repository {
     const where: Prisma.ProductWhereInput = {
       ...(query.active === undefined ? {} : { isActive: query.active }),
       ...(query.brandId ? { brandId: query.brandId } : {}),
+      // a bolti termék: OS-ben felvett, Acropora-gazdájú, készlet nélküli (a pénztár ezt adja el, és a QR-lap ezekre készül)
+      ...(query.shopOnly
+        ? { origin: "LOCAL", catalogAuthority: "ACROPORA", stockTracked: false }
+        : {}),
       ...(query.categoryId
         ? { categories: { some: { categoryId: query.categoryId } } }
         : {}),
@@ -753,6 +948,41 @@ export class ProductRepository extends Repository {
     );
   }
 
+  /**
+   * A QR-LAP SORAI (Balázs 2026-12-12): a kért termékek, az első aktív változatukkal, és annyi, amennyi a jogosultság-döntéshez kell (eredet, gazda, készletkezelés). A döntést a szolgáltatás hozza:
+   * itt csak olvasunk.
+   */
+  async posQrSheetRows(ids: string[]): Promise<
+    Array<{
+      id: string;
+      name: string;
+      origin: string | null;
+      catalogAuthority: string | null;
+      stockTracked: boolean;
+      variants: Array<{
+        sku: string;
+        sellingGrossPrice: Prisma.Decimal | null;
+      }>;
+    }>
+  > {
+    return (await this.productDatabase.product.findMany({
+      where: { id: { in: ids } },
+      select: {
+        id: true,
+        name: true,
+        origin: true,
+        catalogAuthority: true,
+        stockTracked: true,
+        variants: {
+          where: { isActive: true },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          take: 1,
+          select: { sku: true, sellingGrossPrice: true },
+        },
+      },
+    })) as unknown as Awaited<ReturnType<ProductRepository["posQrSheetRows"]>>;
+  }
+
   update(id: string, input: UpdateProductDto): Promise<ProductDetail> {
     const primaryCategoryId =
       input.primaryCategoryId !== undefined
@@ -761,76 +991,110 @@ export class ProductRepository extends Repository {
     const primaryWasProvided =
       input.primaryCategoryId !== undefined || input.categoryId !== undefined;
     const datasheetPatch = datasheetPatchOf(input);
-    return this.productDatabase.$transaction(
-      async (transaction) => {
-        const withdrawal = await husbandryVerificationWithdrawal(
-          transaction,
-          id,
-          datasheetPatch,
-          null,
-          "product-update",
-        );
-        await transaction.product.update({
-          where: { id },
-          data: {
-            name: input.name,
-            description: input.description,
-            type: input.productType,
-            brandId: input.brandId,
-            webshopSellable: input.webshopSellable,
-            advisorKind: input.advisorKind,
-            ...(datasheetPatch
-              ? {
-                  datasheet: {
-                    upsert: {
-                      create: { ...datasheetPatch, ...withdrawal },
-                      update: { ...datasheetPatch, ...withdrawal },
-                    },
-                  },
-                }
-              : {}),
-            ...(primaryWasProvided ? { categoryId: primaryCategoryId } : {}),
-          },
-          include: productInclude,
-        });
-        await resolveRefusedNames(transaction, id, datasheetPatch, null);
-
-        if (primaryWasProvided) {
-          await transaction.productCategory.updateMany({
-            where: { productId: id, isPrimary: true },
-            data: { isPrimary: false },
-          });
-
-          if (primaryCategoryId) {
-            await transaction.productCategory.upsert({
-              where: {
-                productId_categoryId: {
-                  productId: id,
-                  categoryId: primaryCategoryId,
-                },
-              },
-              update: { isPrimary: true, source: "MANUAL" },
-              create: {
-                productId: id,
-                categoryId: primaryCategoryId,
-                isPrimary: true,
-                source: "MANUAL",
+    return retryOnSerializationConflict(() =>
+      this.productDatabase.$transaction(
+        async (transaction) => {
+          // A VÁSÁROLHATÓVÁ TÉTEL (hamisról igazra) előfeltétele az OS-ben felvett terméken, ugyanabban a tranzakcióban, mint az írás (S1, acrobot 71091).
+          // A szerkesztő minden mentésnél elküldi a jelölést, ezért csak a VÁLTOZÁS számít: az már igaz jelölést nem kérdezzük újra.
+          if (input.webshopSellable === true) {
+            const current = await transaction.product.findUnique({
+              where: { id },
+              select: {
+                origin: true,
+                catalogAuthority: true,
+                webshopSellable: true,
+                webshopExcluded: true,
               },
             });
+            const known = current as unknown as {
+              origin: string | null;
+              catalogAuthority: string | null;
+              webshopSellable: boolean;
+              webshopExcluded: boolean;
+            } | null;
+            if (
+              known &&
+              !known.webshopSellable &&
+              known.origin === "LOCAL" &&
+              known.catalogAuthority === "ACROPORA"
+            ) {
+              const verdict = webshopSellableVerdict(
+                await this.webshopFacts(transaction, id, known),
+              );
+              if (!verdict.allowed)
+                throw new WebshopRuleConflict(verdict.code, verdict.message);
+            }
           }
-        }
+          const withdrawal = await husbandryVerificationWithdrawal(
+            transaction,
+            id,
+            datasheetPatch,
+            null,
+            "product-update",
+          );
+          await transaction.product.update({
+            where: { id },
+            data: {
+              name: input.name,
+              description: input.description,
+              descriptionLong: input.descriptionLong,
+              type: input.productType,
+              brandId: input.brandId,
+              webshopSellable: input.webshopSellable,
+              advisorKind: input.advisorKind,
+              ...(datasheetPatch
+                ? {
+                    datasheet: {
+                      upsert: {
+                        create: { ...datasheetPatch, ...withdrawal },
+                        update: { ...datasheetPatch, ...withdrawal },
+                      },
+                    },
+                  }
+                : {}),
+              ...(primaryWasProvided ? { categoryId: primaryCategoryId } : {}),
+            },
+            include: productInclude,
+          });
+          await resolveRefusedNames(transaction, id, datasheetPatch, null);
 
-        await writeSearchDocument(transaction, id);
+          if (primaryWasProvided) {
+            await transaction.productCategory.updateMany({
+              where: { productId: id, isPrimary: true },
+              data: { isPrimary: false },
+            });
 
-        const product = await transaction.product.findUnique({
-          where: { id },
-          include: productInclude,
-        });
+            if (primaryCategoryId) {
+              await transaction.productCategory.upsert({
+                where: {
+                  productId_categoryId: {
+                    productId: id,
+                    categoryId: primaryCategoryId,
+                  },
+                },
+                update: { isPrimary: true, source: "MANUAL" },
+                create: {
+                  productId: id,
+                  categoryId: primaryCategoryId,
+                  isPrimary: true,
+                  source: "MANUAL",
+                },
+              });
+            }
+          }
 
-        if (!product) throw new Error("A frissített termék nem található.");
-        return toProductDetail(product);
-      },
-      { isolationLevel: "Serializable" },
+          await writeSearchDocument(transaction, id);
+
+          const product = await transaction.product.findUnique({
+            where: { id },
+            include: productInclude,
+          });
+
+          if (!product) throw new Error("A frissített termék nem található.");
+          return toProductDetail(product);
+        },
+        { isolationLevel: "Serializable" },
+      ),
     );
   }
 
@@ -959,6 +1223,8 @@ export class ProductRepository extends Repository {
             });
             shippingFlagsPinned = pin.flags;
           }
+          // the AI search document depends on the owner (description, frozen parameters, searchability): in the same transaction
+          await writeSearchDocument(transaction, id);
         }
 
         if (result.count > 0)
@@ -1028,6 +1294,431 @@ export class ProductRepository extends Repository {
         now,
       ),
     );
+  }
+
+  /**
+   * A HELYI TERMÉK KÉSZLETKEZELÉSE (kártya 94f8e5d0, acrobot 71040): a szabály a tényekből dönt (`stockTrackingVerdict`), nemnél `StockRuleConflict` és semmi nem íródik; `null`, ha a termék nincs.
+   * Egy Serializable tranzakcióban: a tények és az írás közé a SERIALIZABLE írók (a Postgres SSI csak Serializable tranzakciók között fogja meg az ütközést) nem férhetnek. Egy READ COMMITTED
+   * pénztári eladás vagy leltár-mozgás a tényolvasás után beszúrhat egy sort, és a kapcsoló ezt nem látja (barracuda, #3457): az ablak egy kattintás és egy közben lefutó eladás. A termék-sor
+   * `FOR UPDATE` zárja csak akkor védene, ha a mozgás-írók is zárolnák a sort; ezt előbb mérni kell.
+   */
+  setStockTracked(
+    productId: string,
+    next: boolean,
+    actorUserId?: string,
+    now: Date = new Date(),
+  ): Promise<ProductDetail | null> {
+    return retryOnSerializationConflict(() =>
+      this.productDatabase.$transaction(
+        async (transaction) => {
+          const current = (await transaction.product.findUnique({
+            where: { id: productId },
+            select: {
+              origin: true,
+              catalogAuthority: true,
+              stockTracked: true,
+            },
+          })) as unknown as {
+            origin: string | null;
+            catalogAuthority: string | null;
+            stockTracked: boolean;
+          } | null;
+          if (!current) return null;
+          const verdict = stockTrackingVerdict(
+            await this.localFacts(transaction, productId, current),
+            current.stockTracked,
+            next,
+          );
+          if (!verdict.allowed)
+            throw new StockRuleConflict(verdict.code, verdict.message);
+          if (current.stockTracked !== next) {
+            await transaction.product.update({
+              where: { id: productId },
+              data: { stockTracked: next, updatedAt: now },
+            });
+            await transaction.domainEvent.create({
+              data: {
+                id: randomUUID(),
+                eventType: "product.stock-tracked.set",
+                aggregateType: "Product",
+                aggregateId: productId,
+                actorUserId,
+                occurredAt: now,
+                schemaVersion: 1,
+                payload: {
+                  from: current.stockTracked,
+                  to: next,
+                } satisfies Prisma.JsonObject,
+              },
+            });
+          }
+          const product = await transaction.product.findUnique({
+            where: { id: productId },
+            include: productInclude,
+          });
+          if (!product) throw new Error("A termék nem található.");
+          return toProductDetail(product);
+        },
+        { isolationLevel: "Serializable" },
+      ),
+    );
+  }
+
+  /** A helyi termék változatának mértékegysége (kártya 94f8e5d0, acrobot 71040); `null`, ha a változat nem a termékéé. A szabály: `unitChangeVerdict`. */
+  setVariantUnit(
+    productId: string,
+    variantId: string,
+    unit: string,
+    actorUserId?: string,
+    now: Date = new Date(),
+  ): Promise<ProductDetail | null> {
+    return retryOnSerializationConflict(() =>
+      this.productDatabase.$transaction(
+        async (transaction) => {
+          const product = (await transaction.product.findUnique({
+            where: { id: productId },
+            select: { origin: true, catalogAuthority: true },
+          })) as unknown as {
+            origin: string | null;
+            catalogAuthority: string | null;
+          } | null;
+          if (!product) return null;
+          const before = (await transaction.productVariant.findFirst({
+            where: { id: variantId, productId },
+            select: { unit: true },
+          })) as unknown as { unit: string } | null;
+          if (!before) return null;
+          const verdict = unitChangeVerdict(
+            await this.localFacts(transaction, productId, product),
+          );
+          if (!verdict.allowed)
+            throw new StockRuleConflict(verdict.code, verdict.message);
+          if (before.unit !== unit) {
+            await transaction.productVariant.updateMany({
+              where: { id: variantId, productId },
+              data: { unit },
+            });
+            await transaction.product.update({
+              where: { id: productId },
+              data: { updatedAt: now },
+            });
+            await transaction.domainEvent.create({
+              data: {
+                id: randomUUID(),
+                eventType: "product.variant.unit.set",
+                aggregateType: "Product",
+                aggregateId: productId,
+                actorUserId,
+                occurredAt: now,
+                schemaVersion: 1,
+                payload: {
+                  variantId,
+                  from: before.unit,
+                  to: unit,
+                } satisfies Prisma.JsonObject,
+              },
+            });
+          }
+          const detail = await transaction.product.findUnique({
+            where: { id: productId },
+            include: productInclude,
+          });
+          if (!detail) throw new Error("A termék nem található.");
+          return toProductDetail(detail);
+        },
+        { isolationLevel: "Serializable" },
+      ),
+    );
+  }
+
+  /** A szabály tényei egy tranzakcióban: nem nulla készlet vagy foglalás, a mozgás-sorok és a pénztári eladás-sorok száma a termék változatain. */
+  /** A webshop-kapcsolók tényei egy termékről (S1). A hívó tranzakciójában fut. */
+  private async webshopFacts(
+    transaction: ProductTransaction,
+    productId: string,
+    product: {
+      origin: string | null;
+      catalogAuthority: string | null;
+      webshopSellable: boolean;
+      webshopExcluded: boolean;
+    },
+  ): Promise<WebshopFacts> {
+    const [
+      activeVariantCount,
+      unpricedActiveVariants,
+      activeVariantsWithoutVat,
+      imageCount,
+      primaryWebshopCategories,
+      slugRows,
+      medusaLinks,
+    ] = await Promise.all([
+      transaction.productVariant.count({
+        where: { productId, isActive: true },
+      }),
+      transaction.productVariant.count({
+        where: { productId, isActive: true, sellingGrossPrice: null },
+      }),
+      transaction.productVariant.count({
+        where: { productId, isActive: true, vatRate: null },
+      }),
+      transaction.productImage.count({ where: { productId } }),
+      // csak AKTÍV webshop-kategória számít: a vetítés az inaktívat kihagyná, és a termék kategória nélkül kerülne ki (barracuda 71396)
+      transaction.storeCategoryProduct.count({
+        where: {
+          productId,
+          isPrimary: true,
+          storeCategory: { isActive: true },
+        },
+      }),
+      transaction.channelListing.count({
+        where: { productId, channel: "WEBSHOP", slug: { not: null } },
+      }),
+      transaction.externalReference.count({
+        where: { system: "MEDUSA", entityType: "Product", entityId: productId },
+      }),
+    ]);
+    return {
+      origin: product.origin,
+      catalogAuthority: product.catalogAuthority,
+      webshopExcluded: product.webshopExcluded,
+      webshopSellable: product.webshopSellable,
+      hasMedusaLink: medusaLinks > 0,
+      activeVariantCount,
+      unpricedActiveVariants,
+      activeVariantsWithoutVat,
+      imageCount,
+      hasPrimaryWebshopCategory: primaryWebshopCategories > 0,
+      hasWebshopSlug: slugRows > 0,
+    };
+  }
+
+  /**
+   * A WEBSHOPRA FELVÉTEL / KIZÁRÁS (S1, acrobot 71091): a szabály `local-product-webshop-rules.ts`. Serializable tranzakcióban, mint a készletkezelés kapcsolója: a tények és az írás együtt.
+   * A felvétel után a slug a tranzakción kívül keletkezik (a hívó, `WebshopSlugService`), mert az egyediségét a saját útja dönti el.
+   */
+  setWebshopExcluded(
+    productId: string,
+    next: boolean,
+    actorUserId?: string,
+    now: Date = new Date(),
+  ): Promise<ProductDetail | null> {
+    return retryOnSerializationConflict(() =>
+      this.productDatabase.$transaction(
+        async (transaction) => {
+          const current = (await transaction.product.findUnique({
+            where: { id: productId },
+            select: {
+              origin: true,
+              catalogAuthority: true,
+              webshopSellable: true,
+              webshopExcluded: true,
+            },
+          })) as unknown as {
+            origin: string | null;
+            catalogAuthority: string | null;
+            webshopSellable: boolean;
+            webshopExcluded: boolean;
+          } | null;
+          if (!current) return null;
+          const verdict = webshopExclusionVerdict(
+            await this.webshopFacts(transaction, productId, current),
+            next,
+          );
+          if (!verdict.allowed)
+            throw new WebshopRuleConflict(verdict.code, verdict.message);
+          if (current.webshopExcluded !== next) {
+            await transaction.product.update({
+              where: { id: productId },
+              data: { webshopExcluded: next, updatedAt: now },
+            });
+            await transaction.domainEvent.create({
+              data: {
+                id: randomUUID(),
+                eventType: "product.webshop-excluded.set",
+                aggregateType: "Product",
+                aggregateId: productId,
+                actorUserId,
+                occurredAt: now,
+                schemaVersion: 1,
+                payload: {
+                  from: current.webshopExcluded,
+                  to: next,
+                } satisfies Prisma.JsonObject,
+              },
+            });
+          }
+          const product = await transaction.product.findUnique({
+            where: { id: productId },
+            include: productInclude,
+          });
+          if (!product) throw new Error("A termék nem található.");
+          return toProductDetail(product);
+        },
+        { isolationLevel: "Serializable" },
+      ),
+    );
+  }
+
+  /**
+   * AZ OS ELREJTÉSE (`webshopHiddenByOs`), BÁRMELY GAZDÁJÚ TERMÉKEN (task os-webshop-kategoria-felulir, acrobot 74679). Serializable tranzakcióban; nincs előfeltétel (az elrejtés mindig megengedett, a feloldás is: a
+   * termék ilyenkor a mostani `webshopSellable` és a többi kapu szerint dönt). A termék sora mozdul (`updatedAt`), mert a vetítés esedékesség-vizsgálata enélkül a váltást csak a következő teljes körben látná.
+   * A változatlan érték nem ír semmit.
+   */
+  setWebshopHidden(
+    productId: string,
+    next: boolean,
+    actorUserId?: string,
+    now: Date = new Date(),
+  ): Promise<ProductDetail | null> {
+    return retryOnSerializationConflict(() =>
+      this.productDatabase.$transaction(
+        async (transaction) => {
+          const current = (await transaction.product.findUnique({
+            where: { id: productId },
+            select: { webshopHiddenByOs: true },
+          })) as unknown as { webshopHiddenByOs: boolean } | null;
+          if (!current) return null;
+          if (current.webshopHiddenByOs !== next) {
+            await transaction.product.update({
+              where: { id: productId },
+              data: { webshopHiddenByOs: next, updatedAt: now },
+            });
+            await transaction.domainEvent.create({
+              data: {
+                id: randomUUID(),
+                eventType: "product.webshop-hidden.set",
+                aggregateType: "Product",
+                aggregateId: productId,
+                actorUserId,
+                occurredAt: now,
+                schemaVersion: 1,
+                payload: {
+                  from: current.webshopHiddenByOs,
+                  to: next,
+                } satisfies Prisma.JsonObject,
+              },
+            });
+          }
+          const product = await transaction.product.findUnique({
+            where: { id: productId },
+            include: productInclude,
+          });
+          if (!product) throw new Error("A termék nem található.");
+          return toProductDetail(product);
+        },
+        { isolationLevel: "Serializable" },
+      ),
+    );
+  }
+
+  /**
+   * AZ OS SAJAT RENDELESI KORLATA (`ownMinimumOrderQuantity`, `ownOrderQuantityStep`; acrobot 77810, kartya 53e6be68), barmely gazdaju termeken.
+   * Serializable tranzakcioban, mint az elrejtes: a valtozas egy `product.order-limits.set` esemeny (elotte es utana, szovegkent), es a termek sora
+   * mozdul (`updatedAt`), hogy a vetites esedekesseg-vizsgalata lassa. A valtozatlan ertek nem ir semmit.
+   */
+  setOrderLimits(
+    productId: string,
+    next: {
+      minimumOrderQuantity: number | null;
+      orderQuantityStep: number | null;
+    },
+    actorUserId?: string,
+    now: Date = new Date(),
+  ): Promise<ProductDetail | null> {
+    const text = (value: { toString(): string } | number | null | undefined) =>
+      value === null || value === undefined
+        ? null
+        : new Prisma.Decimal(value.toString()).toString();
+    return retryOnSerializationConflict(() =>
+      this.productDatabase.$transaction(
+        async (transaction) => {
+          const current = (await transaction.product.findUnique({
+            where: { id: productId },
+            select: {
+              ownMinimumOrderQuantity: true,
+              ownOrderQuantityStep: true,
+            },
+          })) as unknown as {
+            ownMinimumOrderQuantity: { toString(): string } | null;
+            ownOrderQuantityStep: { toString(): string } | null;
+          } | null;
+          if (!current) return null;
+          const from = {
+            minimumOrderQuantity: text(current.ownMinimumOrderQuantity),
+            orderQuantityStep: text(current.ownOrderQuantityStep),
+          };
+          const to = {
+            minimumOrderQuantity: text(next.minimumOrderQuantity),
+            orderQuantityStep: text(next.orderQuantityStep),
+          };
+          if (
+            from.minimumOrderQuantity !== to.minimumOrderQuantity ||
+            from.orderQuantityStep !== to.orderQuantityStep
+          ) {
+            await transaction.product.update({
+              where: { id: productId },
+              data: {
+                ownMinimumOrderQuantity:
+                  to.minimumOrderQuantity === null
+                    ? null
+                    : new Prisma.Decimal(to.minimumOrderQuantity),
+                ownOrderQuantityStep:
+                  to.orderQuantityStep === null
+                    ? null
+                    : new Prisma.Decimal(to.orderQuantityStep),
+                updatedAt: now,
+              },
+            });
+            await transaction.domainEvent.create({
+              data: {
+                id: randomUUID(),
+                eventType: "product.order-limits.set",
+                aggregateType: "Product",
+                aggregateId: productId,
+                actorUserId,
+                occurredAt: now,
+                schemaVersion: 1,
+                payload: { from, to } satisfies Prisma.JsonObject,
+              },
+            });
+          }
+          const product = await transaction.product.findUnique({
+            where: { id: productId },
+            include: productInclude,
+          });
+          if (!product) throw new Error("A termék nem található.");
+          return toProductDetail(product);
+        },
+        { isolationLevel: "Serializable" },
+      ),
+    );
+  }
+
+  private async localFacts(
+    transaction: ProductTransaction,
+    productId: string,
+    product: { origin: string | null; catalogAuthority: string | null },
+  ): Promise<LocalProductFacts> {
+    const [nonZero, movementLines, posSaleLines] = await Promise.all([
+      transaction.stockItem.findFirst({
+        where: {
+          variant: { productId },
+          OR: [{ onHand: { not: 0 } }, { reserved: { not: 0 } }],
+        },
+        select: { id: true },
+      }),
+      transaction.stockMovementLine.count({
+        where: { variant: { productId } },
+      }),
+      transaction.salesOrderLine.count({ where: { variant: { productId } } }),
+    ]);
+    return {
+      origin: product.origin,
+      catalogAuthority: product.catalogAuthority,
+      hasNonZeroStock: nonZero !== null,
+      movementLines,
+      posSaleLines,
+    };
   }
 
   /** A változat ÁFA-kulcsa (kártya f95615b5), egy tranzakcióban a domain-eseménnyel; `null`, ha a változat nem a termékéé. */
@@ -1222,9 +1913,7 @@ export class ProductRepository extends Repository {
             },
           });
           return this.touchAndRead(transaction, productId, actorUserId, {
-            eventType: sale
-              ? "product.variant.sale.set"
-              : "product.variant.sale.cleared",
+            eventType: sale ? OWN_SALE_SET_EVENT : OWN_SALE_CLEARED_EVENT,
             payload: {
               variantId,
               from: saleImage(before),

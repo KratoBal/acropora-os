@@ -1,6 +1,7 @@
 import type { WebshopParcel } from "@acropora/database";
 import { Inject, Injectable, Optional } from "@nestjs/common";
 
+import { MplApiClient, type MplDayClose } from "./mpl-api.client.js";
 import {
   type CarrierClient,
   type CarrierCode,
@@ -47,6 +48,8 @@ export interface CreateWebshopParcelInput {
   recipient: { name: string; phone: string; email: string };
   destination: ParcelDestination;
   size?: ParcelSize;
+  /** MPL only: the weight in kg (the Posta asks it; card 0588e52b). */
+  weightKg?: number;
   codHuf?: number;
   /** Az utanvet hivatkozasa (a szamla sorszama), a szallitonak tovabbadva. */
   codReference?: string;
@@ -134,6 +137,7 @@ export class WebshopParcelService {
         recipient: input.recipient,
         destination: input.destination,
         ...(input.size ? { size: input.size } : {}),
+        ...(input.weightKg !== undefined ? { weightKg: input.weightKg } : {}),
         ...(input.codHuf ? { codHuf: input.codHuf } : {}),
         ...(input.codReference ? { codReference: input.codReference } : {}),
         ...(input.labelContent ? { labelContent: input.labelContent } : {}),
@@ -234,5 +238,15 @@ export class WebshopParcelService {
     if (!parcel.parcelNumber)
       throw new CarrierError("UNCONFIRMED", parcel.carrier as CarrierCode);
     return parcel;
+  }
+
+  /**
+   * THE MPL DAY'S CLOSE (card 0588e52b, slice d2): only the Posta's own client can close a day. Null when the MPL connection is not it
+   * (Packli, the stub, the read-only connection: none of them closes anything), so the caller says why instead of calling.
+   */
+  async closeMplDay(): Promise<MplDayClose | null> {
+    const client = this.clients("mpl");
+    if (!(client instanceof MplApiClient)) return null;
+    return client.closeDay();
   }
 }

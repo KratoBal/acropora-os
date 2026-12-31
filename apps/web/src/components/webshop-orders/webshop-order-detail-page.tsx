@@ -6,12 +6,19 @@ import {
   formatMoney,
   hasPermission,
   PERMISSIONS,
+  PICKUP_INVOICE_SENTENCE_PREFIX,
+  PICKUP_RECEIPT_NUMBER_MAX,
+  PICKUP_UNPAID_SENTENCE_PREFIX,
+  pickupUnpaidSentence,
   SHIPPING_GATE_SENTENCE_PREFIX,
   SHIPPING_OVERRIDE_REASON_MAX,
   SHIPPING_OVERRIDE_REASON_MIN,
   WEBSHOP_ORDER_PAYMENT_STATE_LABELS,
   WEBSHOP_PROFORMA_DUE_DAYS,
   WEBSHOP_PARCEL_SIZES,
+  WEBSHOP_MPL_PARCEL_SIZES,
+  WEBSHOP_MPL_WEIGHT_MAX_KG,
+  WEBSHOP_MPL_WEIGHT_MIN_KG,
   webshopCardPaymentLabel,
   glsDeliveryLabel,
   type WebshopOrderAddress,
@@ -22,6 +29,7 @@ import {
   type WebshopOrderAddressInput,
   type WebshopVariantOption,
   type WebshopOrderStatus,
+  type WebshopOrderStatusChangeResult,
   type WebshopOrderStep,
   type WebshopParcelSize,
   type WebshopShippingNoticeOutcome,
@@ -35,15 +43,24 @@ import {
   type WebshopOrderSplitInput,
   type WebshopOrderSplitResult,
   type WebshopShippingOptions,
+  type WebshopPickupCloseChoice,
   type WebshopPickupPointSearch,
   type WebshopParcelTracking,
   type WebshopTransferReceiptInput,
+  type WebshopTransferRefundInput,
   type BillingIssueConfirmation,
   type WebshopInvoiceConfirmation,
   type WebshopInvoiceIssueResult,
   type WebshopInvoiceSummary,
   type WebshopProformaAdvance,
   type WebshopProformaSummary,
+  WEBSHOP_INVOICE_BUYER_MISMATCH_PREFIX,
+  webshopConfirmsFirst,
+  webshopNegativeTotalRefusal,
+  billingEmailModeFor,
+  BILLING_MAIL_OUTCOME_UNKNOWN,
+  type BillingEmailMode,
+  type BillingEmailStatus,
 } from "@acropora/types";
 import Link from "next/link";
 import {
@@ -52,6 +69,7 @@ import {
   useEffect,
   useState,
   type ReactNode,
+  useRef,
 } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import {
@@ -62,8 +80,14 @@ import {
 } from "@/components/pilot/pilot-ui";
 import { formatStatusAge } from "@/components/webshop/webshop-orders-page";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
-import { webshopOrdersApi } from "@/lib/api/webshop-orders";
+import { ApiError } from "@/lib/api/client";
+import { formatDateTimeHu, formatDayHu } from "@/lib/format/date";
+import {
+  type PickupCloseInput,
+  webshopOrdersApi,
+} from "@/lib/api/webshop-orders";
 import { BillingIssueConfirmDialog } from "@/components/billing/billing-issue-confirm-dialog";
+import { useBillingTestIssuer } from "@/components/billing/use-billing-test-issuer";
 import { useLineSelection } from "./line-selection";
 import {
   AddressDialog,
@@ -72,6 +96,7 @@ import {
   NoteDialog,
   PointDialog,
   TransferReceivedDialog,
+  TransferRefundDialog,
 } from "./webshop-order-edits";
 import {
   WebshopOrderLoyalty,
@@ -204,6 +229,14 @@ const STEP_STATE_LABEL: Record<WebshopOrderStep["state"], string> = {
   todo: "még nem",
 };
 
+/** A sikertelen vég (lemondva, sikertelenül lezárva): elért lépés, de sem pipa, sem „kész” (kártya cc4a8ccb). */
+const UNSUCCESSFUL_STEP = {
+  mark: "✕",
+  label: "végállapot",
+  circle: "bg-pilot-grey-100 text-pilot-grey-700",
+  detail: "text-pilot-grey-500",
+};
+
 function Address({ address }: { address: WebshopOrderAddress | null }) {
   if (!address) return <span className="text-pilot-grey-500">—</span>;
   return (
@@ -222,6 +255,19 @@ const TERMINAL: readonly WebshopOrderStatus[] = [
   "closed_unsuccessfully",
 ];
 
+/** Amit a „Sikertelenül lezárt” a még el nem készült bolti rendeléssel tesz (kártya c550937d). */
+function pickupMissingText({
+  cardHeld,
+  closeCancels,
+}: NonNullable<WebshopOrderDetail["pickupMissing"]>): string {
+  const first =
+    "A vásárlás bolti (élő állatos) rendelése még nem készült el. A lezárás azt is megszünteti: bolti rendelés nem lesz.";
+  if (!cardHeld) return first;
+  return closeCancels
+    ? `${first} A teljes kártyás zárolás is feloldódik, a bolti rész összege is.`
+    : `${first} A kártyás zárolás viszont megmarad: a feloldása kézi teendő.`;
+}
+
 /**
  * STÁTUSZ MÓDOSÍTÁSA (a prompt 9. pontja): csak a webshop átmenet-táblája
  * szerinti következő státuszok. A hiba (például a Kiszállításkori levonás
@@ -234,18 +280,24 @@ function StatusDialog({
   order,
   open,
   canOverrideShipping,
+  canIssue,
   onClose,
+  onIssueInvoice,
   onSubmit,
 }: {
   order: WebshopOrderDetail;
   open: boolean;
   canOverrideShipping: boolean;
+  canIssue: boolean;
   onClose: () => void;
+  /** Closes this window and opens the invoice's own (a store pickup closed without one). */
+  onIssueInvoice: () => void;
   onSubmit: (
     status: WebshopOrderStatus,
     notifyCustomer: boolean,
     overrideReason?: string,
     personalDelivery?: boolean,
+    pickup?: PickupCloseInput,
   ) => Promise<void>;
 }) {
   const [next, setNext] = useState<string>("");
@@ -261,6 +313,19 @@ function StatusDialog({
   const [personal, setPersonal] = useState(false);
   const personalOffered =
     next === "out_for_delivery" && !order.shipping.storePickup;
+  // A BOLTI ÁTVÉTEL LEZÁRÁSA SZÁMLA VAGY PÉNZ NÉLKÜL (acrobot 85698, 85963): az ablak rákérdez; a számla az elsődleges, a többi kimondott
+  // választás, a hiányzó pénz külön. Egy elavult lapról is megjelenik, ha a szerver ezzel a mondattal állt meg
+  const [invoiceAsked, setInvoiceAsked] = useState(false);
+  const [unpaidAsked, setUnpaidAsked] = useState(false);
+  const [choice, setChoice] = useState<WebshopPickupCloseChoice | null>(null);
+  const [receiptNumber, setReceiptNumber] = useState("");
+  const [unpaidSaid, setUnpaidSaid] = useState(false);
+  const closing = next === "closed";
+  const missing = order.pickupInvoiceMissing;
+  const invoiceQuestion = closing && (!!missing || invoiceAsked);
+  const unpaidQuestion = closing && (!!order.pickupUnpaid || unpaidAsked);
+  // an invoice on its way is looked at, not issued again
+  const invoiceOffered = canIssue || !!missing?.issuing;
   const reason = overrideReason.trim();
   const reasonValid =
     reason.length >= SHIPPING_OVERRIDE_REASON_MIN &&
@@ -273,6 +338,11 @@ function StatusDialog({
       setGateHeld(false);
       setOverrideReason("");
       setPersonal(false);
+      setInvoiceAsked(false);
+      setUnpaidAsked(false);
+      setChoice(null);
+      setReceiptNumber("");
+      setUnpaidSaid(false);
     }
   }, [open, order.nextStatuses]);
   const submit = async (withOverride: boolean) => {
@@ -282,15 +352,29 @@ function StatusDialog({
     try {
       await onSubmit(
         next as WebshopOrderStatus,
-        notify,
+        notify || next === "confirmed",
         withOverride && !personal ? reason : undefined,
         personalOffered && personal ? true : undefined,
+        invoiceQuestion || unpaidQuestion
+          ? {
+              ...(invoiceQuestion && choice && { withoutInvoice: choice }),
+              ...(choice === "receipt" &&
+                receiptNumber.trim() && {
+                  receiptNumber: receiptNumber.trim(),
+                }),
+              ...(unpaidQuestion && unpaidSaid && { closeUnpaid: true }),
+            }
+          : undefined,
       );
       onClose();
     } catch (cause) {
       const message =
         cause instanceof Error ? cause.message : "A státusz nem változott.";
       setGateHeld(message.startsWith(SHIPPING_GATE_SENTENCE_PREFIX));
+      // the two may come in one refusal, the money first
+      if (message.includes(PICKUP_INVOICE_SENTENCE_PREFIX))
+        setInvoiceAsked(true);
+      if (message.includes(PICKUP_UNPAID_SENTENCE_PREFIX)) setUnpaidAsked(true);
       setError(message);
     } finally {
       setBusy(false);
@@ -322,7 +406,12 @@ function StatusDialog({
             chevron
             aria-label="Következő státusz"
             value={next}
-            onChange={setNext}
+            onChange={(value) => {
+              setNext(value);
+              // the refusal spoke about the other step
+              setError(null);
+              setGateHeld(false);
+            }}
             className="mt-1 [&_select]:h-10"
           >
             {order.nextStatuses.map((option) => (
@@ -335,11 +424,47 @@ function StatusDialog({
         <label className="flex items-center gap-2 text-sm text-pilot-grey-700">
           <input
             type="checkbox"
-            checked={notify}
+            // the letter that makes the contract goes with this step (b0720d6d)
+            checked={notify || next === "confirmed"}
+            disabled={next === "confirmed"}
             onChange={(event) => setNotify(event.target.checked)}
           />
           Vevő értesítése
         </label>
+        {next &&
+        webshopConfirmsFirst(order.status.code, next as WebshopOrderStatus) ? (
+          <p
+            data-testid="visszaigazolas-elobb"
+            className="text-sm text-pilot-grey-700"
+          >
+            A vevő most megkapja a visszaigazoló levelet is.
+          </p>
+        ) : null}
+        {next === "closed_unsuccessfully" && order.pickupMissing ? (
+          <p
+            role="alert"
+            data-testid="lezaras-bolti-hianyzik"
+            className="rounded-lg border border-pilot-amber-100 bg-pilot-amber-50 p-3 text-sm text-pilot-grey-800"
+          >
+            {pickupMissingText(order.pickupMissing)}
+          </p>
+        ) : null}
+        {next === "closed_unsuccessfully" &&
+        order.parcel?.carrier === "MPL" &&
+        order.parcel.parcelNumber &&
+        !order.parcel.dayClosedAt ? (
+          // the close cancels the order in the shop, and a cancelled order no longer takes the emptied parcel number (card 16852913)
+          <p
+            role="alert"
+            data-testid="lezaras-elobb-a-csomag"
+            className="rounded-lg border border-pilot-amber-100 bg-pilot-amber-50 p-3 text-sm text-pilot-grey-800"
+          >
+            A rendelésnek van még nem törölt MPL-csomagja (
+            {order.parcel.parcelNumber}). Ha az sem megy el, előbb a csomagot
+            töröld, és csak utána zárd le a rendelést. Fordított sorrendben a
+            vevő a rendelése lapján továbbra is a törölt csomagszámot látja.
+          </p>
+        ) : null}
         {personalOffered ? (
           <div className="space-y-1 rounded-lg border border-pilot-grey-200 p-3">
             <label className="flex items-center gap-2 text-sm text-pilot-grey-800">
@@ -356,6 +481,7 @@ function StatusDialog({
             </p>
           </div>
         ) : null}
+        {/* the refusal is always said, above the questions: a choice already made can be refused too (barracuda 85973) */}
         {error ? (
           <p
             role="alert"
@@ -363,6 +489,91 @@ function StatusDialog({
           >
             {error}
           </p>
+        ) : null}
+        {unpaidQuestion ? (
+          <div
+            data-testid="lezaras-penz-nelkul"
+            className="space-y-3 rounded-lg border border-pilot-red-100 bg-pilot-red-50 p-3 text-sm text-pilot-grey-800"
+          >
+            {/* a stale page does not know why: the server's own sentence stands above */}
+            {order.pickupUnpaid ? (
+              <p>{pickupUnpaidSentence(order.pickupUnpaid)}</p>
+            ) : null}
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={unpaidSaid}
+                onChange={(event) => setUnpaidSaid(event.target.checked)}
+              />
+              Tudom, hogy a pénz nincs meg, így is lezárom
+            </label>
+          </div>
+        ) : null}
+        {invoiceQuestion ? (
+          <fieldset
+            data-testid="lezaras-szamla-nelkul"
+            className="space-y-3 rounded-lg border border-pilot-amber-100 bg-pilot-amber-50 p-3 text-sm text-pilot-grey-800"
+          >
+            <p>
+              {missing?.issuing
+                ? "A rendelés számlája most készül, vagy a kiállítás eredménye bizonytalan. Nézd meg a számlát, és nyugtát ne adj mellé."
+                : PICKUP_INVOICE_SENTENCE_PREFIX}
+            </p>
+            {invoiceOffered ? null : (
+              <p>A számlát az állíthatja ki, akinek van hozzá joga.</p>
+            )}
+            {(
+              [
+                [
+                  null,
+                  missing?.issuing
+                    ? "Megnézem a számlát"
+                    : "Most állítom ki a számlát",
+                  invoiceOffered,
+                ],
+                [
+                  "receipt",
+                  "A vevő nyugtát kapott a pénztárgépből",
+                  !!missing?.receipt,
+                ],
+                ["later", "Számla nélkül zárom, a számla később készül", true],
+              ] as const
+            ).map(([value, label, offered]) =>
+              offered ? (
+                <label key={label} className="flex items-start gap-2">
+                  <input
+                    type="radio"
+                    name="lezaras-szamla"
+                    className="mt-0.5"
+                    checked={choice === value}
+                    onChange={() => setChoice(value)}
+                  />
+                  {label}
+                </label>
+              ) : null,
+            )}
+            {choice === "receipt" ? (
+              <label className="block text-xs text-pilot-grey-600">
+                Nyugta száma, ha tudod
+                <input
+                  type="text"
+                  value={receiptNumber}
+                  maxLength={PICKUP_RECEIPT_NUMBER_MAX}
+                  onChange={(event) => setReceiptNumber(event.target.value)}
+                  className="mt-1 h-10 w-full rounded-lg border border-pilot-grey-500 px-2 text-sm"
+                />
+              </label>
+            ) : null}
+            {missing?.stockByInvoice ? (
+              <p data-testid="lezaras-keszlet">
+                {choice === "receipt"
+                  ? "Nyugtával a készlet nem csökken, és a webshop foglalása is megmarad: mindkettőt kézzel kell rendezni."
+                  : "A készletet a számla vonja le. Az OS pénztárába ne üsd be a rendelést, mert akkor a készlet kétszer csökken."}
+              </p>
+            ) : null}
+            {choice ? <p>A választás a rendelésen marad, a neveddel.</p> : null}
+          </fieldset>
         ) : null}
         {gateHeld && canOverrideShipping && !(personalOffered && personal) ? (
           <div className="space-y-2 rounded-lg border border-pilot-amber-100 bg-pilot-amber-50 p-3">
@@ -378,7 +589,7 @@ function StatusDialog({
                 onChange={(event) => setOverrideReason(event.target.value)}
                 maxLength={SHIPPING_OVERRIDE_REASON_MAX}
                 rows={3}
-                className="mt-1 w-full rounded-lg border border-pilot-grey-300 p-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-pilot-grey-500 p-2 text-sm"
               />
               <span className="mt-1 block">
                 {reason.length}/{SHIPPING_OVERRIDE_REASON_MAX} karakter,
@@ -395,7 +606,7 @@ function StatusDialog({
             </PilotButton>
           </div>
         ) : null}
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <PilotButton
             size="regular"
             variant="secondary"
@@ -404,13 +615,31 @@ function StatusDialog({
           >
             Mégse
           </PilotButton>
-          <PilotButton
-            size="regular"
-            onClick={() => void submit(false)}
-            disabled={busy || !next}
-          >
-            {busy ? "Folyamatban…" : "Státusz módosítása"}
-          </PilotButton>
+          {invoiceQuestion && (choice || !invoiceOffered) ? (
+            <PilotButton
+              size="regular"
+              onClick={() => void submit(false)}
+              disabled={busy || !choice || (unpaidQuestion && !unpaidSaid)}
+            >
+              {busy ? "Folyamatban…" : "Lezárás számla nélkül"}
+            </PilotButton>
+          ) : invoiceQuestion ? (
+            <PilotButton
+              size="regular"
+              onClick={onIssueInvoice}
+              disabled={busy}
+            >
+              {missing?.issuing ? "Számla megnézése" : "Számla kiállítása"}
+            </PilotButton>
+          ) : (
+            <PilotButton
+              size="regular"
+              onClick={() => void submit(false)}
+              disabled={busy || !next || (unpaidQuestion && !unpaidSaid)}
+            >
+              {busy ? "Folyamatban…" : "Státusz módosítása"}
+            </PilotButton>
+          )}
         </div>
       </div>
     </PilotDialog>
@@ -464,39 +693,54 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     hasPermission(session.user, PERMISSIONS.ORDERS_SHIPPING_OVERRIDE),
   );
   const token = session?.token ?? "";
+  const testIssuer = useBillingTestIssuer(token, canIssue || canSendProforma);
   const [mailNotice, setMailNotice] = useState<string | null>(null);
+  // the order was confirmed, the asked step did not happen: said under the header until the next step
+  const [stoppedStep, setStoppedStep] = useState<string | null>(null);
   const changeStatus = async (
     status: WebshopOrderStatus,
     notifyCustomer: boolean,
     overrideReason?: string,
     personalDelivery?: boolean,
+    pickup?: PickupCloseInput,
   ) => {
     // only what is set goes (the plain call stays the four arguments it always was)
-    const result = personalDelivery
+    const result = pickup
       ? await webshopOrdersApi.changeStatus(
           token,
           id,
           status,
           notifyCustomer,
-          overrideReason,
-          true,
+          undefined,
+          undefined,
+          pickup,
         )
-      : overrideReason
+      : personalDelivery
         ? await webshopOrdersApi.changeStatus(
             token,
             id,
             status,
             notifyCustomer,
             overrideReason,
+            true,
           )
-        : await webshopOrdersApi.changeStatus(
-            token,
-            id,
-            status,
-            notifyCustomer,
-          );
+        : overrideReason
+          ? await webshopOrdersApi.changeStatus(
+              token,
+              id,
+              status,
+              notifyCustomer,
+              overrideReason,
+            )
+          : await webshopOrdersApi.changeStatus(
+              token,
+              id,
+              status,
+              notifyCustomer,
+            );
     setOrder(result.order);
-    setMailNotice(statusMailText(result.mail));
+    setMailNotice(statusChangeText(result));
+    setStoppedStep(result.stopped ?? null);
     setNow(Date.now());
   };
   const resendStatusMail = async () => {
@@ -514,7 +758,13 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     setInvoiceMail(result.mail);
     setNow(Date.now());
   };
-  const invoiceSummary = () => webshopOrdersApi.invoiceSummary(token, id);
+  const syncInvoiceBuyer = async () => {
+    await webshopOrdersApi.syncInvoiceBuyer(token, id);
+  };
+  const invoiceSummary = (paymentMethod?: string | null) =>
+    paymentMethod
+      ? webshopOrdersApi.invoiceSummary(token, id, paymentMethod)
+      : webshopOrdersApi.invoiceSummary(token, id);
   const issueAdvanceInvoice = async (
     confirmation: WebshopInvoiceConfirmation,
   ) => {
@@ -548,16 +798,28 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     setNow(Date.now());
   };
   const sendProforma = async (
-    confirmation?: BillingIssueConfirmation,
-    advance?: ProformaAdvanceSend,
+    confirmation: BillingIssueConfirmation | undefined,
+    advance: ProformaAdvanceSend | undefined,
+    press: ProformaPress,
   ) => {
-    setOrder(
-      await (confirmation
-        ? advance
-          ? webshopOrdersApi.sendProforma(token, id, confirmation, advance)
-          : webshopOrdersApi.sendProforma(token, id, confirmation)
-        : webshopOrdersApi.sendProforma(token, id)),
-    );
+    try {
+      setOrder(
+        await webshopOrdersApi.sendProforma(
+          token,
+          id,
+          confirmation,
+          advance,
+          press,
+        ),
+      );
+    } catch (cause) {
+      // the server may have issued the proforma, or failed the letter: the card shows what stands before the next press
+      await webshopOrdersApi
+        .detail(token, id)
+        .then(setOrder)
+        .catch(() => undefined);
+      throw cause;
+    }
     setNow(Date.now());
   };
   const proformaSummary = (advance?: WebshopProformaAdvance) =>
@@ -653,6 +915,10 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     setOrder(result);
     setNow(Date.now());
   };
+  const recordTransferRefund = async (input: WebshopTransferRefundInput) => {
+    setOrder(await webshopOrdersApi.recordTransferRefund(token, id, input));
+    setNow(Date.now());
+  };
   const sendPaymentLink = async (notifyCustomer: boolean) => {
     const result = await webshopOrdersApi.sendPaymentLink(
       token,
@@ -665,8 +931,15 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
   };
   const searchVariants = (query: string) =>
     webshopOrdersApi.replacementVariants(token, id, query);
-  const createParcel = async (size: WebshopParcelSize | undefined) => {
-    const result = await webshopOrdersApi.createParcel(token, id, size);
+  const createParcel = async (
+    size: WebshopParcelSize | undefined,
+    weightKg?: number,
+  ) => {
+    // the weight only for MPL: the other carriers' call keeps its three arguments
+    const result =
+      weightKg === undefined
+        ? await webshopOrdersApi.createParcel(token, id, size)
+        : await webshopOrdersApi.createParcel(token, id, size, weightKg);
     setOrder(result.order);
     setNow(Date.now());
     return result.notice;
@@ -674,6 +947,15 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
   const parcelLabel = async () => {
     const blob = await webshopOrdersApi.parcelLabel(token, id);
     window.open(URL.createObjectURL(blob), "_blank");
+  };
+  const cancelParcel = async () => {
+    const { order: next, trackingLeft } = await webshopOrdersApi.cancelParcel(
+      token,
+      id,
+    );
+    setOrder(next);
+    setNow(Date.now());
+    return !!trackingLeft;
   };
   const releaseParcel = async () => {
     setOrder(await webshopOrdersApi.releaseParcel(token, id));
@@ -751,6 +1033,7 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           canManage={canManage}
           canOverrideShipping={canOverrideShipping}
           canIssue={canIssue}
+          testIssuer={testIssuer}
           canSendProforma={canSendProforma}
           canRecordTransfer={canRecordTransfer}
           onSendProforma={sendProforma}
@@ -761,10 +1044,12 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           onSyncTransferToShop={syncTransferToShop}
           onChangeStatus={changeStatus}
           mailNotice={mailNotice}
+          stoppedStep={stoppedStep}
           onResendStatusMail={resendStatusMail}
           onIssueInvoice={issueInvoice}
           invoiceMail={invoiceMail}
           onInvoiceSummary={invoiceSummary}
+          onSyncBuyer={syncInvoiceBuyer}
           onIssueAdvanceInvoice={issueAdvanceInvoice}
           onAdvanceInvoiceSummary={advanceInvoiceSummary}
           onIssueFinalInvoice={issueFinalInvoice}
@@ -773,12 +1058,14 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           onOpenPdf={openPdf}
           onCreateParcel={createParcel}
           onParcelLabel={parcelLabel}
+          onCancelParcel={cancelParcel}
           onReleaseParcel={releaseParcel}
           onParcelTracking={parcelTracking}
           onEditLine={editLine}
           onSearchVariants={searchVariants}
           onReleaseHold={releaseHold}
           onSettleManualRefund={settleManualRefund}
+          onRecordTransferRefund={recordTransferRefund}
           onSendPaymentLink={sendPaymentLink}
           onUpdateAddress={updateAddress}
           onSaveNote={saveNote}
@@ -803,6 +1090,35 @@ const NOT_INVOICEABLE: readonly (WebshopOrderStatus | null)[] = [
   "closed_unsuccessfully",
 ];
 
+/** A closed store pickup without its invoice or its money: what is missing, and who closed it so. */
+function PickupClosedNote({ order }: { order: WebshopOrderDetail }) {
+  const closed = order.status.code === "closed";
+  const said = order.pickupClosed;
+  const unpaid = closed && order.pickupUnpaid;
+  const invoice = closed && order.pickupInvoiceMissing && said?.invoice;
+  if (!unpaid && !invoice) return null;
+  return (
+    <p
+      data-testid="szamla-nelkul-zarva"
+      className={`text-sm ${unpaid ? "text-pilot-red-700" : "text-pilot-grey-700"}`}
+    >
+      {[
+        unpaid ? `Lezárva. ${pickupUnpaidSentence(unpaid)}` : null,
+        invoice === "receipt"
+          ? `Számla nélkül zárva: a vevő nyugtát kapott${said?.receiptNumber ? ` (${said.receiptNumber})` : ""}.`
+          : invoice === "later"
+            ? "Számla nélkül zárva: a számla még hátravan."
+            : null,
+        said
+          ? `${said.by ?? "Ismeretlen kezelő"}, ${formatDateTimeHu(said.at)}.`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" ")}
+    </p>
+  );
+}
+
 /**
  * A SZÁMLA KÁRTYA (Rendelések, 4. PR). A kiállítás a Számlázás kiállítása:
  * ugyanaz a zár és ugyanaz a Számlázz.hu-hívás, ezért a bizonylat a
@@ -812,22 +1128,31 @@ const NOT_INVOICEABLE: readonly (WebshopOrderStatus | null)[] = [
 function InvoiceCard({
   order,
   canIssue,
+  testIssuer,
   onIssue,
   mail,
   onSummary,
+  onSyncBuyer,
   onIssueAdvance,
   onAdvanceSummary,
   onIssueFinal,
   onFinalSummary,
   onIssueDeliveryNote,
   onOpenPdf,
+  asked,
 }: {
   order: WebshopOrderDetail;
   canIssue: boolean;
+  /** Grows when the closing window asks for the invoice: its window opens, or the card is shown if no invoice can be issued now. */
+  asked: number;
+  testIssuer: boolean;
   /** What happened to the sending of the invoice just issued; null: no sending was asked. */
   mail: WebshopInvoiceIssueResult<WebshopOrderDetail>["mail"];
   onIssue: (confirmation: WebshopInvoiceConfirmation) => Promise<void>;
-  onSummary: () => Promise<WebshopInvoiceSummary>;
+  /** The pay-at-store order's payment method pick (Készpénz or Bankkártya) asks for the summary with it. */
+  onSummary: (paymentMethod?: string | null) => Promise<WebshopInvoiceSummary>;
+  /** "Partner frissítése a rendelés adataival" (75969): the partner takes the order's billing data; the window then asks again. */
+  onSyncBuyer: () => Promise<void>;
   /** The advance invoice of an advance transfer (card d31a66a3, S2): the same window, its own draft. */
   onIssueAdvance: (confirmation: WebshopInvoiceConfirmation) => Promise<void>;
   onAdvanceSummary: () => Promise<WebshopInvoiceSummary>;
@@ -850,8 +1175,42 @@ function InvoiceCard({
     szállítólevél nem számla: annál a régi megerősítés marad.
   */
   const [summary, setSummary] = useState<WebshopInvoiceSummary | null>(null);
+  const [syncingBuyer, setSyncingBuyer] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [send, setSend] = useState(false);
+  // the invoice's payment method pick, when the summary offers one (a pay-at-store order); null: the order's own
+  const [paymentMethod, setPaymentMethod] = useState<string | null>(null);
+  const pickPaymentMethod = async (method: string) => {
+    setPaymentMethod(method);
+    setSummary(null);
+    setSummaryError(null);
+    try {
+      setSummary(await onSummary(method));
+    } catch (cause) {
+      setSummaryError(
+        cause instanceof Error
+          ? cause.message
+          : "A számla adatai nem tölthetők be.",
+      );
+    }
+  };
+  // "Partner frissítése a rendelés adataival" (75969): the partner takes the order's billing data, then the window asks again
+  const syncBuyer = async () => {
+    setSyncingBuyer(true);
+    try {
+      await onSyncBuyer();
+      setSummaryError(null);
+      setSummary(await onSummary(paymentMethod));
+    } catch (cause) {
+      setSummaryError(
+        cause instanceof Error
+          ? cause.message
+          : "A partner frissítése nem sikerült.",
+      );
+    } finally {
+      setSyncingBuyer(false);
+    }
+  };
   const openInvoiceConfirm = async (
     target: "invoice" | "advance" | "final" = "invoice",
   ) => {
@@ -859,6 +1218,7 @@ function InvoiceCard({
     setSummary(null);
     setSummaryError(null);
     setSend(false);
+    setPaymentMethod(null);
     setConfirming(target);
     try {
       setSummary(
@@ -898,15 +1258,65 @@ function InvoiceCard({
       Megnyitás a Számlázásban
     </Link>
   ) : null;
-  const waiting = NOT_INVOICEABLE.includes(order.status.code);
+  const waiting =
+    !!order.cancelled || NOT_INVOICEABLE.includes(order.status.code);
   const external = order.externalInvoice;
+  // a prepaid order covered in full after its pro forma waits for no transfer: nothing is left to pay, and no money came in by one
+  const nothingDue =
+    !order.transferReceipt && Math.round(order.totals.total) <= 0;
+  // more credit than the order costs: no invoice is issued, and the card says why instead of the button (card d305e78a)
+  const negative = webshopNegativeTotalRefusal(
+    order.totals.total,
+    order.currency,
+  );
   const transferWait =
-    !invoice && order.bankTransfer && !external
+    !invoice && order.bankTransfer && !external && !nothingDue
       ? transferInvoiceWait(order.transferReceipt)
       : null;
+  const issuable =
+    canIssue &&
+    !invoice &&
+    !transferWait &&
+    !(order.bankTransfer && external) &&
+    !waiting &&
+    !negative;
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!asked) return;
+    card.current?.scrollIntoView?.({ block: "center" });
+    if (issuable) void openInvoiceConfirm();
+    // only a new asking opens it, never a refreshed order
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked]);
   return (
     <Card title="Számla">
-      <div className="space-y-3">
+      <div className="space-y-3" ref={card}>
+        <PickupClosedNote order={order} />
+        {order.stockWarnings?.length ? (
+          <ul
+            className="space-y-1 rounded-lg border border-pilot-accent-warm bg-pilot-accent-warm-soft px-3 py-2 text-sm text-pilot-grey-900"
+            data-testid="webshop-stock-warnings"
+          >
+            {order.stockWarnings.map((warning, index) => (
+              <li key={index}>{warning}</li>
+            ))}
+          </ul>
+        ) : null}
+        {order.cancelledInvoice && !invoice ? (
+          <p
+            className="text-sm text-pilot-grey-700"
+            data-testid="webshop-cancelled-invoice"
+          >
+            A(z){" "}
+            <Link
+              href={`/penzugy/szamlazas/${encodeURIComponent(order.cancelledInvoice.id)}`}
+              className="font-medium text-pilot-aqua-700 underline"
+            >
+              {order.cancelledInvoice.number ?? "korábbi"}
+            </Link>{" "}
+            számlát sztornózták: a rendelés most nincs számlázva.
+          </p>
+        ) : null}
         {!invoice && order.bankTransfer && external ? (
           <ExternalInvoiceField external={external} />
         ) : transferWait ? (
@@ -962,7 +1372,11 @@ function InvoiceCard({
             </div>
             <DeliveryNoteField
               note={order.deliveryNote}
-              canIssue={canIssue}
+              canIssue={
+                canIssue &&
+                !order.cancelled &&
+                order.status.code !== "closed_unsuccessfully"
+              }
               busy={busy}
               onIssue={() => setConfirming("deliveryNote")}
               onOpenPdf={(documentId) => void run(() => onOpenPdf(documentId))}
@@ -990,9 +1404,17 @@ function InvoiceCard({
             </p>
             {waiting ? (
               <p className="text-xs text-pilot-grey-500">
-                {order.status.code === "pending_processing"
+                {!order.cancelled && order.status.code === "pending_processing"
                   ? "A számla a visszaigazolás után állítható ki."
                   : "Erre a rendelésre nem állítunk ki számlát."}
+              </p>
+            ) : negative ? (
+              <p
+                role="alert"
+                data-testid="webshop-negative-total"
+                className="rounded-lg bg-pilot-amber-50 p-3 text-sm text-pilot-amber-700"
+              >
+                {negative}
               </p>
             ) : canIssue ? (
               <PilotButton
@@ -1026,7 +1448,9 @@ function InvoiceCard({
           >
             {mail.sent
               ? `A számla elment: ${mail.to}.`
-              : `A számla elkészült, de a levél nem ment ki (${mail.to}): ${mail.error} A bizonylatnál újra elküldhető.`}
+              : mail.unanswered
+                ? `A számla elkészült, de nem tudni, kiment-e a levél (${mail.to}): ${mail.error}`
+                : `A számla elkészült, de a levél nem ment ki (${mail.to}): ${mail.error} A bizonylatnál újra elküldhető.`}
           </p>
         ) : null}
       </div>
@@ -1066,11 +1490,31 @@ function InvoiceCard({
         confirmLabel="Kiállítom"
         summary={summary}
         loadError={summaryError}
+        testIssuer={testIssuer}
         recipients={summary?.buyerEmail ? [summary.buyerEmail] : []}
         delivery="OPTIONAL"
         send={send}
         onSendChange={setSend}
         busy={busy}
+        paymentMethodChoices={
+          confirming === "invoice" ? summary?.paymentMethodChoices : null
+        }
+        customerHref={
+          confirming === "invoice" && order.osCustomer
+            ? `/vevok?search=${encodeURIComponent(order.osCustomer.customerNumber)}`
+            : undefined
+        }
+        loadErrorAction={
+          confirming === "invoice" &&
+          summaryError?.startsWith(WEBSHOP_INVOICE_BUYER_MISMATCH_PREFIX)
+            ? {
+                label: "Partner frissítése a rendelés adataival",
+                onClick: () => void syncBuyer(),
+                busy: syncingBuyer,
+              }
+            : undefined
+        }
+        onPaymentMethodChange={(method) => void pickPaymentMethod(method)}
         onConfirm={(confirmation, sendIt) =>
           void run(() =>
             (confirming === "advance"
@@ -1080,6 +1524,9 @@ function InvoiceCard({
                 : onIssue)({
               ...confirmation,
               send: sendIt,
+              ...(confirming === "invoice" && paymentMethod
+                ? { paymentMethod }
+                : {}),
             }),
           ).finally(() => setConfirming(null))
         }
@@ -1132,7 +1579,9 @@ function TransferSwitchSection({
         ? "Az utánvét kezelési díja lekerül a rendelésről."
         : "A mostani fizetési mód megszűnik.";
   if (!order.transferSwitch.allowed)
-    return order.transferSwitch.reason ? (
+    // money that already came in by transfer (card 30372fb9): there is nothing to switch, and the refusal would tell the
+    // operator to send back by hand what the box above records as sent
+    return order.transferSwitch.reason && !order.transferRefund ? (
       <p
         className="mt-3 text-xs text-pilot-grey-500"
         data-testid="transfer-switch-reason"
@@ -1217,10 +1666,13 @@ function TransferSwitchSection({
   );
 }
 
+type ProformaPress = { requestId: string; mode: BillingEmailMode };
+
 function ProformaSection({
   order,
   now,
   canSend,
+  testIssuer,
   canRecord,
   onSend,
   onSummary,
@@ -1231,11 +1683,13 @@ function ProformaSection({
   order: WebshopOrderDetail;
   now: number;
   canSend: boolean;
+  testIssuer: boolean;
   /** Az „Utalás beérkezett” joga (a rendelés kezelése és a kiállítás joga). */
   canRecord: boolean;
   onSend: (
-    confirmation?: BillingIssueConfirmation,
-    advance?: ProformaAdvanceSend,
+    confirmation: BillingIssueConfirmation | undefined,
+    advance: ProformaAdvanceSend | undefined,
+    press: ProformaPress,
   ) => Promise<void>;
   /** The first send's confirmation window (card 7ba97e0d follow-up), for the whole order or an advance (d31a66a3, 2a). */
   onSummary: (
@@ -1262,7 +1716,9 @@ function ProformaSection({
   const stuck =
     proforma?.status === "ISSUING" || proforma?.status === "ISSUE_FAILED";
   const sending = proforma?.emailStatus === "SENDING";
-  const closed = order.status.code === "closed_unsuccessfully";
+  // canceled in the shop (card cc4a8ccb): nothing is asked or recorded here, and money already in goes back by hand
+  const closed =
+    order.status.code === "closed_unsuccessfully" || !!order.cancelled;
   const today = BUDAPEST_DAY.format(new Date(now));
   const label = sentBefore ? "Díjbekérő újraküldése" : "Díjbekérő kiküldése";
   const runShop = async () => {
@@ -1278,9 +1734,28 @@ function ProformaSection({
       setBusy(false);
     }
   };
+  /*
+    ONE PRESS, ONE KEY (card 67fea282): the key stays until the send is answered with success, so the press after a lost answer is the
+    same request and the server sends once. The mode is what this card shows; when it changes (the order was read again), the next press
+    is a new send, not a repeat.
+  */
+  const pressed = useRef<(ProformaPress & { orderId: string }) | null>(null);
   const send = async (confirmation?: BillingIssueConfirmation) => {
     setBusy(true);
     setError(null);
+    const mode = issued
+      ? (billingEmailModeFor(
+          "ISSUED",
+          proforma.emailStatus as BillingEmailStatus | null,
+        ) ?? "RESEND")
+      : "SEND";
+    if (pressed.current?.mode !== mode || pressed.current.orderId !== order.id)
+      pressed.current = {
+        orderId: order.id,
+        mode,
+        requestId: crypto.randomUUID(),
+      };
+    const { requestId } = pressed.current;
     try {
       // every first send carries the amount its window showed, and the advance it was opened with (barracuda on #2837)
       await onSend(
@@ -1291,8 +1766,16 @@ function ProformaSection({
               grossAmount: summary.grossAmount,
             }
           : undefined,
+        { requestId, mode },
       );
+      pressed.current = null;
     } catch (cause) {
+      // "we do not know" (abe56bac): the same key would only be answered, so the meant next press is a new send
+      if (
+        cause instanceof ApiError &&
+        cause.code === BILLING_MAIL_OUTCOME_UNKNOWN
+      )
+        pressed.current = null;
       setError(
         cause instanceof Error ? cause.message : "A művelet nem sikerült.",
       );
@@ -1383,8 +1866,11 @@ function ProformaSection({
             </Field>
           ) : null}
           <Field label="Levél">
-            {(proforma.emailStatus && PROFORMA_MAIL[proforma.emailStatus]) ??
-              "Még nem ment ki"}
+            {proforma.emailUnanswered
+              ? "Nem tudni, kiment-e: kérdezd meg a címzettet, mielőtt újra küldöd."
+              : ((proforma.emailStatus &&
+                  PROFORMA_MAIL[proforma.emailStatus]) ??
+                "Még nem ment ki")}
           </Field>
         </div>
       ) : stuck ? (
@@ -1496,7 +1982,7 @@ function ProformaSection({
                 inputMode="decimal"
                 value={advanceText}
                 onChange={(event) => setAdvanceText(event.target.value)}
-                className="mt-1 block h-10 w-32 rounded-lg border border-pilot-grey-300 px-3 text-sm"
+                className="mt-1 block h-10 w-32 rounded-lg border border-pilot-grey-500 px-3 text-sm"
                 data-testid="proforma-advance-value"
               />
             </label>
@@ -1533,8 +2019,15 @@ function ProformaSection({
           Hátralék beérkezett
         </PilotButton>
       ) : null}
+      {order.cancelled &&
+      !(order.transferRefund?.available && order.transferRefund.sent) ? (
+        <p className="text-sm text-pilot-grey-700">
+          Ha már érkezett rá pénz, azt kézzel kell visszautalni.
+        </p>
+      ) : null}
       {canRecord &&
       receipt &&
+      !order.cancelled &&
       (order.payment?.state === "AWAITING" ||
         // the balance is in the OS, the shop still reads the advance only (its close failed): the same button repeats it
         (order.balanceReceipt &&
@@ -1596,6 +2089,7 @@ function ProformaSection({
         confirmLabel={label}
         summary={summary}
         loadError={summaryError}
+        testIssuer={testIssuer}
         recipients={summary?.buyerEmail ? [summary.buyerEmail] : []}
         delivery="REQUIRED"
         send
@@ -1911,7 +2405,55 @@ const MAIL_STATE: Record<
   sent: { label: "Értesítő elküldve", className: "text-pilot-green-700" },
   failed: { label: "Értesítő nem ment ki", className: "text-pilot-red-700" },
   pending: { label: "Értesítő küldés alatt", className: "text-pilot-grey-500" },
+  // a collecting test shop kept it (task teszt-levelgyujto-commerce): it went to nobody, the customer did NOT get it
+  collected: {
+    label: "Értesítő a teszt-gyűjtőbe került, senkinek nem ment ki",
+    className: "text-pilot-amber-700",
+  },
 };
+
+/**
+ * A state the commerce sends but this page does not know yet (a newer shop than the OS) shows as "pending" instead of breaking the
+ * page: `MAIL_STATE[unknown]` was undefined, and reading its `className` threw (task teszt-levelgyujto-commerce).
+ */
+export function mailStateOf(status: string): {
+  label: string;
+  className: string;
+} {
+  return (
+    (MAIL_STATE as Record<string, { label: string; className: string }>)[
+      status
+    ] ?? MAIL_STATE.pending
+  );
+}
+
+/** What to do about the missing confirmation (`WebshopConfirmationMissing`): the letter can be sent again only from its own status. */
+export function confirmationMissingText(
+  order: Pick<WebshopOrderDetail, "confirmationMissing" | "status">,
+): string {
+  if (order.confirmationMissing === "status")
+    return "Több mint 24 órája nincs visszaigazolva. A szerződés a visszaigazoló levéllel jön létre, addig a rendelés nincs elfogadva.";
+  // the queue sends it from any status; a resend would be a second letter
+  if (order.confirmationMissing === "queue")
+    return "A visszaigazoló levél elakadt a webshop sorában, a vevő nem kapta meg, pedig a szerződés azzal jön létre. A Levélsablonok lapon, az „Elakadt webshop levelek” között tedd újra sorba.";
+  return order.status.code === "confirmed"
+    ? "A vevő nem kapott visszaigazoló levelet, pedig a szerződés azzal jön létre. Küldd újra az értesítőt az előzményeknél, mielőtt továbblépteted."
+    : "A vevő nem kapott visszaigazoló levelet, pedig a szerződés azzal jön létre. Ebből az állapotból már nem küldhető, írj neki külön. Ez a jel a kiszállításig vagy az átvehető állapotig marad.";
+}
+
+/** A státuszváltás levele; ha az OS előbb visszaigazolta a rendelést (`webshopConfirmsFirst`), a két levél sorsa külön mondat. */
+export function statusChangeText(
+  result: Pick<
+    WebshopOrderStatusChangeResult,
+    "mail" | "confirmation" | "stopped"
+  >,
+): string {
+  if (!result.confirmation) return statusMailText(result.mail);
+  const confirmation = `Visszaigazoló levél: ${statusMailText(result.confirmation)}`;
+  return result.stopped
+    ? confirmation
+    : `${confirmation} A mostani állapot levele: ${statusMailText(result.mail)}`;
+}
 
 /** A státuszlevél sorsa egy mondatban (commerce #479 okai). */
 export function statusMailText(mail: WebshopStatusMailOutcome): string {
@@ -1929,6 +2471,11 @@ export function statusMailText(mail: WebshopStatusMailOutcome): string {
       return "Ez a levél már korábban kiment.";
     case "shipped_mail_sent":
       return "A „Feladtuk” levél már kiment, ezért státuszlevél nem ment.";
+    case "event_off":
+      return "Ez a levél a beállításokban ki van kapcsolva, a vevő nem kapta meg.";
+    case "queued":
+      // no promise that it still goes: a lasting failure stands in the queue too, until somebody puts it back (barracuda 85608)
+      return "A levél még nem ment ki, a webshop sorában áll. Ha elakadt, a Levélsablonok lapon, az „Elakadt webshop levelek” között látod, onnan tedd újra sorba.";
     case "failed":
       return "A levél küldése nem sikerült. Az „Értesítő újraküldése” gombbal megismételheted.";
     default:
@@ -1993,6 +2540,108 @@ function ResendStatusMail({ onResend }: { onResend: () => Promise<void> }) {
   );
 }
 
+/** The bank transfer of a canceled order (card 30372fb9): still to be sent back, or recorded as sent. */
+function TransferRefundNotice({
+  refund,
+  money,
+  today,
+  canRecord,
+  onSave,
+}: {
+  refund: NonNullable<WebshopOrderDetail["transferRefund"]>;
+  money: (value: number) => string;
+  today: string;
+  canRecord: boolean;
+  onSave: (refundedOn: string) => Promise<void>;
+}) {
+  const [recording, setRecording] = useState(false);
+  if (!refund.available)
+    return (
+      <p className="text-sm text-pilot-amber-700">
+        A visszautalás rögzítését a webshop még nem ismeri, ezért itt most nem
+        jelölhető.
+      </p>
+    );
+  if (refund.sent)
+    return (
+      <p className="text-sm text-pilot-green-700">
+        Visszautaltuk: {money(refund.amount)} ·{" "}
+        {formatDayHu(refund.sent.refundedOn)} · {refund.sent.by}
+      </p>
+    );
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-pilot-amber-700">
+        Visszautalandó: {money(refund.amount)}. Az utalást a bankban kell
+        elindítani; itt azt rögzíted, hogy megtörtént.
+      </p>
+      {canRecord ? (
+        <PilotButton
+          size="regular"
+          variant="secondary"
+          onClick={() => setRecording(true)}
+        >
+          Visszautaltuk
+        </PilotButton>
+      ) : null}
+      {recording ? (
+        <TransferRefundDialog
+          today={today}
+          amount={money(refund.amount)}
+          onClose={() => setRecording(false)}
+          onSave={onSave}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * A KÉZI VISSZATÉRÍTÉS TEENDŐJE (kártya de520d71). Ha a rendelés NINCS lemondva a webshopban (`shopCancelled === false`: a feladott
+ * csomag miatt nem lehetett), a webshop adminja visszatérít. Ha LE VAN mondva, a webshop elutasítja a visszatérítést, ezért oda nem
+ * küldünk senkit; ugyanez az út megy, ha nem tudjuk, mert az mindkét esetben járható. Vegyes kosárnál (két rendelés, egy fizetés) a
+ * Stripe irányítópultját nem ajánljuk: onnan a webshop nem tudja, melyik rendelésé a pénz.
+ */
+function manualRefundAdvice(
+  refund: NonNullable<WebshopOrderDetail["manualRefund"]>,
+  mixed: boolean,
+): string {
+  const inShop = refund.shopCancelled === false;
+  const cancelled = refund.shopCancelled
+    ? "A rendelés le van mondva a webshopban, ezért a webshop adminjából nem téríthető vissza."
+    : null;
+  const happened = refund.refundReturned
+    ? ["A visszatérítést a bank visszaküldte, a pénz nálunk van.", cancelled]
+    : inShop
+      ? [
+          "A sikertelen lezáráskor a pont és az ajándékkártya visszajárt, de a kártyán rögzített összeget a rendszer nem térítette vissza (a feladott csomag miatt a rendelés nem mondható le).",
+        ]
+      : [cancelled, "A kártyán rögzített összeg nem ment vissza a vevőnek."];
+  // a refund the bank sent back is not tried again from the shop's admin, canceled or not
+  const todo =
+    inShop && !refund.refundReturned
+      ? [
+          "Térítsd vissza a kártyás összeget a webshop adminjában: onnan megy a Stripe-ba, és a jelzés is onnan tűnik el.",
+          mixed
+            ? "Ez a rendelés egy közös fizetés egyik fele, ezért a Stripe irányítópultján ne téríts vissza: onnan a webshop nem tudja, melyik rendelésé a pénz. Ha az adminból nem megy, utald vissza, és rögzítsd a „Visszatérítve” gombbal."
+            : "Ha a Stripe irányítópultján térítetted vissza, azt a webshop nem látja: rögzítsd a „Visszatérítve” gombbal.",
+        ]
+      : [
+          mixed
+            ? "Térítsd vissza átutalással (két rendelés közös fizetése: a Stripe-ban indított visszatérítésből a webshop nem tudja, melyik rendelésé a pénz), utána rögzítsd a „Visszatérítve” gombbal."
+            : "Térítsd vissza a Stripe irányítópultján vagy átutalással, utána rögzítsd a „Visszatérítve” gombbal.",
+        ];
+  return [
+    ...happened,
+    refund.notedBefore
+      ? "Ezt korábban már jeleztük: előbb nézd meg, nem ment-e vissza azóta átutalással. Ha visszament, elég rögzítened a „Visszatérítve” gombbal."
+      : null,
+    ...todo,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /**
  * A KÉZI KÁRTYA-VISSZATÉRÍTÉS JELZÉSE ÉS RENDEZÉSE (kártyák 527ba41e, abf3f8f4). A jelzés eltűnik, ha a visszatérítés a webshopon át
  * megtörtént; a Stripe irányítópultján indítottat a webshop nem látja, ezért a „Visszatérítve” gombbal rögzíti valaki, hogy elvégezte
@@ -2001,10 +2650,12 @@ function ResendStatusMail({ onResend }: { onResend: () => Promise<void> }) {
 function ManualRefundNotice({
   refund,
   money,
+  mixed,
   canManage,
   onSettle,
 }: {
   refund: NonNullable<WebshopOrderDetail["manualRefund"]>;
+  mixed: boolean;
   money: (value: number) => string;
   canManage: boolean;
   onSettle: (note: string) => Promise<void>;
@@ -2013,6 +2664,7 @@ function ManualRefundNotice({
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const inShop = refund.shopCancelled === false;
   if (refund.settled) {
     return (
       <p
@@ -2022,8 +2674,8 @@ function ManualRefundNotice({
         Kézi visszatérítés rendezve ({money(refund.amount)}):{" "}
         {refund.settled.by || "ismeretlen"},{" "}
         {LONG_DATE.format(new Date(refund.settled.at))}
-        {refund.settled.note ? ` (${refund.settled.note})` : ""}. A sikertelen
-        lezárás nyoma megmarad.
+        {refund.settled.note ? ` (${refund.settled.note})` : ""}.{" "}
+        {inShop ? "A sikertelen lezárás nyoma megmarad." : "A nyoma megmarad."}
       </p>
     );
   }
@@ -2051,13 +2703,8 @@ function ManualRefundNotice({
         data-testid="manual-refund-notice"
         className="rounded-lg bg-pilot-red-50 p-3 text-sm text-pilot-red-700"
       >
-        Kézi visszatérítés kell: {money(refund.amount)}. A sikertelen lezáráskor
-        a pont és az ajándékkártya visszajárt, de a kártyán rögzített összeget a
-        rendszer nem térítette vissza (a feladott csomag miatt a rendelés nem
-        mondható le). Térítsd vissza a kártyás összeget a webshop adminjában:
-        onnan megy a Stripe-ba, és a jelzés is onnan tűnik el. Ha a Stripe
-        irányítópultján térítetted vissza, azt a webshop nem látja: rögzítsd a
-        „Visszatérítve” gombbal.
+        Kézi visszatérítés kell: {money(refund.amount)}.{" "}
+        {manualRefundAdvice(refund, mixed)}
       </p>
       {canManage && !open ? (
         <PilotButton
@@ -2071,8 +2718,9 @@ function ManualRefundNotice({
       {canManage && open ? (
         <div className="space-y-2 rounded-lg border border-pilot-grey-200 p-3">
           <p className="text-sm text-pilot-grey-700">
-            Biztosan elvégezted a kártyás visszatérítést? A rögzítés a jelzést
-            lezárja, és a nevedet meg az időt a rendelés nyomára írja.
+            Biztosan elvégezted a {inShop ? "kártyás " : ""}visszatérítést? A
+            rögzítés a jelzést lezárja, és a nevedet meg az időt a rendelés
+            nyomára írja.
           </p>
           <label className="block text-sm">
             Megjegyzés (nem kötelező)
@@ -2081,7 +2729,7 @@ function ManualRefundNotice({
               value={note}
               maxLength={WEBSHOP_MANUAL_REFUND_NOTE_MAX}
               onChange={(event) => setNote(event.target.value)}
-              className="mt-1 w-full rounded-lg border border-pilot-grey-300 px-3 py-2"
+              className="mt-1 w-full rounded-lg border border-pilot-grey-500 px-3 py-2"
               data-testid="manual-refund-note"
             />
           </label>
@@ -2377,6 +3025,8 @@ export function noticeText(notice: WebshopShippingNoticeOutcome): string {
       return "A „Feladtuk” levél már korábban kiment.";
     case "failed":
       return "A csomag létrejött, de a webshop nem volt elérhető, a levél nem ment ki.";
+    case "carrier_not_supported":
+      return "A csomag létrejött. A webshop „Feladtuk” levele ezt a szállítót még nem ismeri, a vevő nem kapott levelet.";
     default:
       return `A levél nem ment ki (${notice.reason}).`;
   }
@@ -2478,6 +3128,7 @@ function ParcelSection({
   canManage,
   onCreate,
   onLabel,
+  onCancel,
   onRelease,
   onTracking,
 }: {
@@ -2486,14 +3137,31 @@ function ParcelSection({
   onTracking: () => Promise<WebshopParcelTracking>;
   onCreate: (
     size: WebshopParcelSize | undefined,
+    weightKg?: number,
   ) => Promise<WebshopShippingNoticeOutcome>;
   onLabel: () => Promise<void>;
+  /** `true`: the customer still sees the cancelled number */
+  onCancel: () => Promise<boolean>;
   onRelease: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [size, setSize] = useState("");
+  // MPL (card 0588e52b): the Posta needs the weight and an MPL size, both before the parcel goes
+  const [weight, setWeight] = useState("");
+  // the order is over: no new parcel is made for it, and none is promised
+  const orderOver =
+    !!order.cancelled || order.status.code === "closed_unsuccessfully";
+  const mpl = order.shipping.carrier === "MPL";
+  const weightKg = Number(weight.replace(",", "."));
+  const mplReady =
+    !mpl ||
+    (!!size &&
+      Number.isFinite(weightKg) &&
+      weightKg >= WEBSHOP_MPL_WEIGHT_MIN_KG &&
+      weightKg <= WEBSHOP_MPL_WEIGHT_MAX_KG);
   const parcel = order.parcel;
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -2510,6 +3178,7 @@ function ParcelSection({
   };
   const canCreate =
     canManage &&
+    !order.cancelled &&
     !parcel &&
     !!order.invoiceNumber &&
     PARCEL_STATUSES.includes(order.status.code) &&
@@ -2554,6 +3223,52 @@ function ParcelSection({
               Címke nyomtatása
             </PilotButton>
           ) : null}
+          {parcel.dayClosedAt ? (
+            <p className="text-xs text-pilot-grey-500">
+              Az MPL napi zárása lezárta ({formatDateTimeHu(parcel.dayClosedAt)}
+              ): már nem törölhető.
+            </p>
+          ) : canManage && parcel.carrier === "MPL" ? (
+            // only MPL, and only until the day's close (card 0588e52b); GLS and Foxpost are cancelled on their own page
+            <PilotButton
+              size="regular"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => setCancelling(true)}
+            >
+              Csomag törlése
+            </PilotButton>
+          ) : null}
+          <ConfirmDialog
+            open={cancelling}
+            title="Törlöd az MPL-csomagot?"
+            consequence={`A Posta törli a(z) ${parcel.parcelNumber} számú csomagot, a címkéje nem használható tovább. Ha a vevő már megkapta a „Feladtuk” levelet, abban ez a szám áll.`}
+            recovery={
+              orderOver
+                ? "A törlés nem vonható vissza. A rendelés nem teljesül, új csomag nem adható fel hozzá."
+                : "A törlés nem vonható vissza, de a rendeléshez új csomag adható fel, új számmal; arról a vevő új levelet kap."
+            }
+            confirmLabel="Csomag törlése"
+            busy={busy}
+            onConfirm={() =>
+              void run(async () => {
+                setCancelling(false);
+                const numberLeft = await onCancel();
+                setNotice(
+                  [
+                    "A csomagot töröltük.",
+                    orderOver ? "" : "Új csomag adható fel.",
+                    numberLeft
+                      ? "A webshop ezt nem vette át, ezért a vevő a rendelése lapján még a törölt csomagszámot látja."
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" "),
+                );
+              })
+            }
+            onCancel={() => setCancelling(false)}
+          />
         </>
       ) : parcel ? (
         <>
@@ -2578,6 +3293,11 @@ function ParcelSection({
             </p>
           ) : null}
         </>
+      ) : orderOver ? (
+        // no parcel for an order that is over, so no button and no „issue the invoice first” (card cc4a8ccb)
+        <p className="text-xs text-pilot-grey-500">
+          A rendelés nem teljesül, csomag nem adható fel.
+        </p>
       ) : !order.invoiceNumber || order.dispatchPreview?.ready === false ? (
         /*
           A GOMB OTT ÁLL, LETILTVA, ÉS MEGMONDJA, MIÉRT (a prompt 6. pontja):
@@ -2607,7 +3327,37 @@ function ParcelSection({
         </div>
       ) : canCreate ? (
         <div className="flex flex-wrap items-end gap-2">
-          {order.shipping.carrier === "FOXPOST" ? (
+          {mpl ? (
+            <>
+              <label className="text-xs text-pilot-grey-600">
+                Méret
+                <PilotSelect
+                  chevron
+                  aria-label="Csomagméret"
+                  value={size}
+                  onChange={setSize}
+                  className="mt-1 [&_select]:h-10"
+                >
+                  <option value="">Válassz</option>
+                  {WEBSHOP_MPL_PARCEL_SIZES.map((option) => (
+                    <option key={option} value={option}>
+                      {option.toUpperCase()}
+                    </option>
+                  ))}
+                </PilotSelect>
+              </label>
+              <label className="text-xs text-pilot-grey-600">
+                Súly (kg)
+                <input
+                  aria-label="Csomag súlya kilogrammban"
+                  inputMode="decimal"
+                  value={weight}
+                  onChange={(event) => setWeight(event.target.value)}
+                  className="mt-1 block h-10 w-24 rounded-lg border border-pilot-grey-500 px-3 text-sm"
+                />
+              </label>
+            </>
+          ) : order.shipping.carrier === "FOXPOST" ? (
             <label className="text-xs text-pilot-grey-600">
               Méret
               <PilotSelect
@@ -2637,11 +3387,17 @@ function ParcelSection({
           <PilotButton
             size="regular"
             variant="primary"
-            disabled={busy}
+            disabled={busy || !mplReady}
+            title={
+              mplReady
+                ? undefined
+                : `Add meg a méretet és a súlyt (${WEBSHOP_MPL_WEIGHT_MIN_KG}–${WEBSHOP_MPL_WEIGHT_MAX_KG} kg)`
+            }
             onClick={() =>
               void run(async () => {
                 const outcome = await onCreate(
                   (size || undefined) as WebshopParcelSize | undefined,
+                  mpl ? weightKg : undefined,
                 );
                 setNotice(noticeText(outcome));
               })
@@ -2674,6 +3430,7 @@ function OrderBody({
   canManage,
   canOverrideShipping,
   canIssue,
+  testIssuer,
   canSendProforma,
   canRecordTransfer,
   onSendProforma,
@@ -2684,10 +3441,12 @@ function OrderBody({
   onSyncTransferToShop,
   onChangeStatus,
   mailNotice,
+  stoppedStep,
   onResendStatusMail,
   onIssueInvoice,
   invoiceMail,
   onInvoiceSummary,
+  onSyncBuyer,
   onIssueAdvanceInvoice,
   onIssueFinalInvoice,
   onFinalInvoiceSummary,
@@ -2696,12 +3455,14 @@ function OrderBody({
   onOpenPdf,
   onCreateParcel,
   onParcelLabel,
+  onCancelParcel,
   onReleaseParcel,
   onParcelTracking,
   onEditLine,
   onSearchVariants,
   onReleaseHold,
   onSettleManualRefund,
+  onRecordTransferRefund,
   onSendPaymentLink,
   onUpdateAddress,
   onSaveNote,
@@ -2719,11 +3480,14 @@ function OrderBody({
   canManage: boolean;
   canOverrideShipping: boolean;
   canIssue: boolean;
+  /** The server issues through the stub: the confirm windows say so in every state (barracuda 76010). */
+  testIssuer: boolean;
   canSendProforma: boolean;
   canRecordTransfer: boolean;
   onSendProforma: (
-    confirmation?: BillingIssueConfirmation,
-    advance?: ProformaAdvanceSend,
+    confirmation: BillingIssueConfirmation | undefined,
+    advance: ProformaAdvanceSend | undefined,
+    press: ProformaPress,
   ) => Promise<void>;
   /** Átállítás előre utalásra (kártya d31a66a3). */
   onSwitchToTransfer: () => Promise<void>;
@@ -2739,12 +3503,18 @@ function OrderBody({
     notifyCustomer: boolean,
     overrideReason?: string,
     personalDelivery?: boolean,
+    pickup?: PickupCloseInput,
   ) => Promise<void>;
   mailNotice: string | null;
+  stoppedStep: string | null;
   onResendStatusMail: () => Promise<void>;
   onIssueInvoice: (confirmation: WebshopInvoiceConfirmation) => Promise<void>;
   invoiceMail: WebshopInvoiceIssueResult<WebshopOrderDetail>["mail"];
-  onInvoiceSummary: () => Promise<WebshopInvoiceSummary>;
+  onInvoiceSummary: (
+    paymentMethod?: string | null,
+  ) => Promise<WebshopInvoiceSummary>;
+  /** "Partner frissítése a rendelés adataival" (75969). */
+  onSyncBuyer: () => Promise<void>;
   onIssueAdvanceInvoice: (
     confirmation: WebshopInvoiceConfirmation,
   ) => Promise<void>;
@@ -2760,6 +3530,7 @@ function OrderBody({
     size: WebshopParcelSize | undefined,
   ) => Promise<WebshopShippingNoticeOutcome>;
   onParcelLabel: () => Promise<void>;
+  onCancelParcel: () => Promise<boolean>;
   onReleaseParcel: () => Promise<void>;
   onParcelTracking: () => Promise<WebshopParcelTracking>;
   onEditLine: (itemId: string, edit: WebshopOrderLineEdit) => Promise<void>;
@@ -2767,6 +3538,7 @@ function OrderBody({
   onReleaseHold: (notifyCustomer: boolean) => Promise<string>;
   /** „Visszatérítve” (kártya abf3f8f4): a kézi kártya-visszatérítés rendezése; a „ki” a szerveren a bejelentkezett felhasználó. */
   onSettleManualRefund: (note: string) => Promise<void>;
+  onRecordTransferRefund: (input: WebshopTransferRefundInput) => Promise<void>;
   onSendPaymentLink: (notifyCustomer: boolean) => Promise<string>;
   onUpdateAddress: (input: WebshopOrderAddressInput) => Promise<void>;
   onSaveNote: (text: string) => Promise<void>;
@@ -2785,6 +3557,7 @@ function OrderBody({
   onSearchPoints: (query: string) => Promise<WebshopPickupPointSearch>;
 }) {
   const [statusOpen, setStatusOpen] = useState(false);
+  const [invoiceAsked, setInvoiceAsked] = useState(0);
   const [splitOpen, setSplitOpen] = useState(false);
   // a sikeres bontás után a kijelölés is kiürül, a megszakított után marad
   const [splitDone, setSplitDone] = useState(false);
@@ -2799,8 +3572,23 @@ function OrderBody({
     | null
   >(null);
   const selection = useLineSelection(order.lines.map((line) => line.id));
-  const terminal = !!order.status.code && TERMINAL.includes(order.status.code);
-  const tile = order.status.code ? STATUS_TILE[order.status.code] : null;
+  // nothing is captured on an order that was called off (card cc4a8ccb)
+  const calledOff =
+    !!order.cancelled || order.status.code === "closed_unsuccessfully";
+  // the shop books a refund on cancel for a bank transfer too, though no money moved (card 30372fb9): until a person has
+  // recorded it sent, the payment box does not say it was refunded
+  const transferUnsent =
+    !!order.transferRefund &&
+    !(order.transferRefund.available && order.transferRefund.sent);
+  // a webshopban lemondott rendelés is végállapot, akármit mond a tárolt státusza
+  const terminal =
+    !!order.cancelled ||
+    (!!order.status.code && TERMINAL.includes(order.status.code));
+  const tile = order.cancelled
+    ? STATUS_TILE.closed_unsuccessfully
+    : order.status.code
+      ? STATUS_TILE[order.status.code]
+      : null;
   const money = (value: number) =>
     formatMoney(value, order.currency, { fractionDigits: 2 });
   const payment = order.payment;
@@ -2842,6 +3630,14 @@ function OrderBody({
                   </span>
                 </>
               ) : null}
+              {order.confirmationMissing ? (
+                <span
+                  className="block font-medium text-pilot-red-700"
+                  data-testid="nincs-visszaigazolva"
+                >
+                  {confirmationMissingText(order)}
+                </span>
+              ) : null}
             </p>
           </>
         }
@@ -2868,9 +3664,24 @@ function OrderBody({
           order={order}
           open={statusOpen}
           canOverrideShipping={canOverrideShipping}
+          canIssue={canIssue && !order.cancelled}
+          onIssueInvoice={() => {
+            setStatusOpen(false);
+            setInvoiceAsked((count) => count + 1);
+          }}
           onClose={() => setStatusOpen(false)}
           onSubmit={onChangeStatus}
         />
+      ) : null}
+
+      {stoppedStep ? (
+        <p
+          role="alert"
+          data-testid="lepes-elmaradt"
+          className="rounded-2xl border border-pilot-amber-100 bg-pilot-amber-50 px-5 py-3 text-sm text-pilot-grey-800"
+        >
+          {stoppedStep}
+        </p>
       ) : null}
 
       <Card title="Feldolgozás">
@@ -2878,30 +3689,41 @@ function OrderBody({
           className="grid grid-cols-1 gap-3 md:grid-cols-5"
           aria-label="Feldolgozási lépések"
         >
-          {order.steps.map((step, index) => (
-            <li
-              key={step.key}
-              aria-label={`${index + 1}. ${step.label}: ${STEP_STATE_LABEL[step.state]}`}
-              className="rounded-xl border border-pilot-grey-200 p-3"
-            >
-              <span className="flex items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${STEP_STYLE[step.state].circle}`}
-                >
-                  {step.state === "done" ? "✓" : index + 1}
-                </span>
-                <span className="text-sm font-semibold text-pilot-grey-900">
-                  {step.label}
-                </span>
-              </span>
-              <span
-                className={`mt-2 block text-xs ${STEP_STYLE[step.state].detail}`}
+          {order.steps.map((step, index) => {
+            const style = step.unsuccessful
+              ? UNSUCCESSFUL_STEP
+              : STEP_STYLE[step.state];
+            const said = step.unsuccessful
+              ? UNSUCCESSFUL_STEP.label
+              : STEP_STATE_LABEL[step.state];
+            const mark = step.unsuccessful
+              ? UNSUCCESSFUL_STEP.mark
+              : step.state === "done"
+                ? "✓"
+                : index + 1;
+            return (
+              <li
+                key={step.key}
+                aria-label={`${index + 1}. ${step.label}: ${said}`}
+                className="rounded-xl border border-pilot-grey-200 p-3"
               >
-                {step.detail}
-              </span>
-            </li>
-          ))}
+                <span className="flex items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${style.circle}`}
+                  >
+                    {mark}
+                  </span>
+                  <span className="text-sm font-semibold text-pilot-grey-900">
+                    {step.label}
+                  </span>
+                </span>
+                <span className={`mt-2 block text-xs ${style.detail}`}>
+                  {step.detail}
+                </span>
+              </li>
+            );
+          })}
         </ol>
       </Card>
 
@@ -3209,7 +4031,8 @@ function OrderBody({
             ) : null}
             <div className="mt-4 flex flex-col-reverse gap-4 border-t border-pilot-grey-200 pt-4 sm:flex-row sm:items-end sm:justify-between">
               <div className="flex flex-wrap gap-2">
-                {payment?.authorized != null &&
+                {!calledOff &&
+                payment?.authorized != null &&
                 payment.state === "AUTHORIZED" ? (
                   <>
                     <span className="rounded-full bg-pilot-blue-50 px-3 py-1 text-xs font-medium text-pilot-blue-700">
@@ -3225,7 +4048,11 @@ function OrderBody({
                 <dt className="text-pilot-grey-500">Részösszeg</dt>
                 <dd className="text-right">{money(order.totals.subtotal)}</dd>
                 <dt className="text-pilot-grey-500">Kedvezmény</dt>
-                <dd className="text-right">{money(order.totals.discount)}</dd>
+                <dd className="text-right">
+                  {order.totals.discount > 0
+                    ? `−${money(order.totals.discount)}`
+                    : money(order.totals.discount)}
+                </dd>
                 <dt className="text-pilot-grey-500">Szállítási díj</dt>
                 <dd className="text-right">{money(order.totals.shipping)}</dd>
                 <dt className="text-pilot-grey-500">Utánvét kezelési díj</dt>
@@ -3239,7 +4066,9 @@ function OrderBody({
                     >
                       {credit.points
                         ? `${credit.label} (${credit.points} pont)`
-                        : credit.label}
+                        : credit.returned
+                          ? `${credit.label} (${money(credit.returned)} visszaírva a kártyára)`
+                          : credit.label}
                     </dt>
                     <dd
                       className="text-right"
@@ -3262,6 +4091,7 @@ function OrderBody({
           <ShortagesCard
             order={order}
             canManage={canManage}
+            calledOff={calledOff}
             onSearchVariants={onSearchVariants}
           />
         </div>
@@ -3271,27 +4101,43 @@ function OrderBody({
             {payment ? (
               <div className="space-y-4">
                 <Field label="Mód">{payment.method ?? "—"}</Field>
-                {payment.state ? (
+                {payment.state &&
+                !(
+                  transferUnsent &&
+                  (payment.state === "REFUNDED" ||
+                    payment.state === "PARTIALLY_REFUNDED")
+                ) ? (
                   <span className="inline-block rounded-full bg-pilot-blue-50 px-3 py-1 text-xs font-medium text-pilot-blue-700">
                     {WEBSHOP_ORDER_PAYMENT_STATE_LABELS[payment.state]}
                   </span>
                 ) : null}
-                <div className="grid grid-cols-2 gap-4">
-                  <Field label="Zárolt összeg">
-                    {payment.authorized != null
-                      ? money(payment.authorized)
-                      : "—"}
+                {payment.paidByCredits != null ? (
+                  // fedezet a jóváírásokból: itt nincs zárolás és nincs levonandó
+                  <Field label="Jóváírásból fizetve">
+                    {money(payment.paidByCredits)}
                   </Field>
-                  <Field label="Levonandó">{money(payment.toCapture)}</Field>
-                  {payment.captured ? (
-                    <Field label="Levonva">{money(payment.captured)}</Field>
-                  ) : null}
-                  {payment.refunded ? (
-                    <Field label="Visszatérítve">
-                      {money(payment.refunded)}
+                ) : (
+                  <div className="grid grid-cols-2 gap-4">
+                    <Field label="Zárolt összeg">
+                      {payment.authorized != null
+                        ? money(payment.authorized)
+                        : "—"}
                     </Field>
-                  ) : null}
-                </div>
+                    {calledOff ? null : (
+                      <Field label="Levonandó">
+                        {money(payment.toCapture)}
+                      </Field>
+                    )}
+                    {payment.captured ? (
+                      <Field label="Levonva">{money(payment.captured)}</Field>
+                    ) : null}
+                    {payment.refunded && !transferUnsent ? (
+                      <Field label="Visszatérítve">
+                        {money(payment.refunded)}
+                      </Field>
+                    ) : null}
+                  </div>
+                )}
                 {payment.stripePaymentIntentId ? (
                   <Field
                     label="Stripe ID"
@@ -3310,9 +4156,27 @@ function OrderBody({
                 {order.manualRefund ? (
                   <ManualRefundNotice
                     refund={order.manualRefund}
+                    mixed={Boolean(order.relatedOrder)}
                     money={money}
                     canManage={canManage}
                     onSettle={onSettleManualRefund}
+                  />
+                ) : null}
+                {order.transferRefund ? (
+                  <TransferRefundNotice
+                    refund={order.transferRefund}
+                    money={money}
+                    today={BUDAPEST_DAY.format(new Date(now))}
+                    canRecord={canManage}
+                    onSave={(refundedOn) =>
+                      onRecordTransferRefund({
+                        refundedOn,
+                        // the button exists only on an available one
+                        amount: order.transferRefund!.available
+                          ? order.transferRefund!.amount
+                          : 0,
+                      })
+                    }
                   />
                 ) : null}
                 {order.cardPayment ? (
@@ -3342,6 +4206,7 @@ function OrderBody({
                 order={order}
                 now={now}
                 canSend={canSendProforma}
+                testIssuer={testIssuer}
                 canRecord={canRecordTransfer}
                 onSend={onSendProforma}
                 onSummary={onProformaSummary}
@@ -3373,6 +4238,11 @@ function OrderBody({
                     height={28}
                     className="h-7 w-auto"
                   />
+                ) : order.shipping.carrier === "MPL" ? (
+                  // no official MPL logo in the OS yet: the name, and the point's kind when it has one
+                  ["MPL", order.shipping.pickupPoint?.type ?? null]
+                    .filter(Boolean)
+                    .join(" · ")
                 ) : order.shipping.storePickup ? (
                   "Bolti átvétel"
                 ) : (
@@ -3385,6 +4255,7 @@ function OrderBody({
                   canManage={canManage}
                   onCreate={onCreateParcel}
                   onLabel={onParcelLabel}
+                  onCancel={onCancelParcel}
                   onRelease={onReleaseParcel}
                   onTracking={onParcelTracking}
                 />
@@ -3394,10 +4265,13 @@ function OrderBody({
 
           <InvoiceCard
             order={order}
-            canIssue={canIssue}
+            canIssue={canIssue && !order.cancelled}
+            asked={invoiceAsked}
+            testIssuer={testIssuer}
             onIssue={onIssueInvoice}
             mail={invoiceMail}
             onSummary={onInvoiceSummary}
+            onSyncBuyer={onSyncBuyer}
             onIssueAdvance={onIssueAdvanceInvoice}
             onIssueFinal={onIssueFinalInvoice}
             onFinalSummary={onFinalInvoiceSummary}
@@ -3552,9 +4426,9 @@ function OrderBody({
                 <span className="text-pilot-grey-800">{entry.text}</span>
                 {entry.mail ? (
                   <span
-                    className={`text-xs ${MAIL_STATE[entry.mail.status].className}`}
+                    className={`text-xs ${mailStateOf(entry.mail.status).className}`}
                   >
-                    {MAIL_STATE[entry.mail.status].label}
+                    {mailStateOf(entry.mail.status).label}
                     {entry.mail.at
                       ? ` · ${TIME.format(new Date(entry.mail.at))}`
                       : ""}
@@ -3576,7 +4450,7 @@ function OrderBody({
             {mailNotice}
           </p>
         ) : null}
-        {canManage && order.history.length ? (
+        {canManage && order.history.length && !order.cancelled ? (
           <ResendStatusMail onResend={onResendStatusMail} />
         ) : null}
       </Card>

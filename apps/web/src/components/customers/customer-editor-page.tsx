@@ -18,6 +18,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { useReturnTo } from "@/components/navigation-history";
 import { customersApi } from "@/lib/api/customers";
 import { navTaxpayerApi } from "@/lib/api/nav-taxpayer";
+import { navLookupErrorText } from "@/lib/integrations/connection-error-text";
 import {
   type AddressState,
   AddressFields,
@@ -86,11 +87,7 @@ export function CustomerEditorPage() {
       }
       setNavLookupNotice("Cégadatok betöltve a NAV nyilvántartásából.");
     } catch (cause) {
-      setNavLookupNotice(
-        cause instanceof Error
-          ? cause.message
-          : "A cégadatok nem kérdezhetők le.",
-      );
+      setNavLookupNotice(navLookupErrorText(cause));
     } finally {
       setNavLookupBusy(false);
     }

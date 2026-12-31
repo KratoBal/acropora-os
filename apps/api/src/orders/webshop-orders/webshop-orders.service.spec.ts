@@ -4,11 +4,16 @@ import assert from "node:assert/strict";
 import {
   PERSONAL_DELIVERY_REASON,
   WEBSHOP_STALE_THRESHOLD_DEFAULTS,
+  type WebshopOrderStatus,
   type WebshopStaleThreshold,
+  type WebshopStatusMailOutcome,
 } from "@acropora/types";
 import { describe, it } from "node:test";
 
-import { ServiceUnavailableException } from "@nestjs/common";
+import {
+  ServiceUnavailableException,
+  UnprocessableEntityException,
+} from "@nestjs/common";
 
 import {
   MedusaAdminHttpError,
@@ -19,7 +24,10 @@ import { MedusaConnectionError } from "../../integrations/medusa/medusa-connecti
 import type { MedusaCredentialProvider } from "../../integrations/medusa/medusa-credential.provider.js";
 import type { WebshopParcelService } from "../../integrations/carriers/webshop-parcel.service.js";
 import type { WebshopOrdersRepository } from "./webshop-orders.repository.js";
-import { STORE_PICKUP_METHOD } from "./webshop-orders.rules.js";
+import {
+  STORE_PICKUP_METHOD,
+  type ConfirmationTrace,
+} from "./webshop-orders.rules.js";
 import {
   OVERVIEW_MAX_PAGES,
   OVERVIEW_PAGE_SIZE,
@@ -42,11 +50,21 @@ const thresholdsNow: { list: WebshopStaleThreshold[] } = {
 const proformasNow: { map: Map<string, unknown> } = { map: new Map() };
 const receiptsNow: { map: Map<string, unknown> } = { map: new Map() };
 const externalsNow: { map: Map<string, unknown> } = { map: new Map() };
+const tracesNow: { asked: string[][]; map: Map<string, ConfirmationTrace[]> } =
+  { asked: [], map: new Map() };
 /** Az aktív készlethiányok a hamis repositoryban (rendelésenként), és hogy melyik azonosítókra kérdezett a lista. */
 const shortagesNow: {
   map: Map<string, { open: number; agreed: number }>;
   asked: string[][];
 } = { map: new Map(), asked: [] };
+/** The orders' invoices, the ones closed on a receipt, and how the list asked for the invoices. */
+const invoicesNow: {
+  map: Map<string, unknown>;
+  receipts: Set<string>;
+  asked: number[];
+} = { map: new Map(), receipts: new Set(), asked: [] };
+/** Az OS készlete cikkszámonként a hamis repositoryban (a rendelés-adatlap tételjelzőjéhez, task os-webshop-rendeles-keszlet-jelzo). */
+const stockNow: { map: Map<string, number> } = { map: new Map() };
 const NO_AUDIT = {
   recordStatusChange: async () => undefined,
   // the order's invoice, or its issued final invoice (S4): the fake's own invoices here
@@ -56,7 +74,14 @@ const NO_AUDIT = {
   ) {
     return this.invoices(ids);
   },
-  invoices: async () => new Map(),
+  invoices: async (ids: string[]) => {
+    invoicesNow.asked.push(ids.length);
+    return new Map([...invoicesNow.map].filter(([id]) => ids.includes(id)));
+  },
+  closedOnReceipt: async (ids: string[]) =>
+    new Set(ids.filter((id) => invoicesNow.receipts.has(id))),
+  cancelledInvoices: async () => new Map(),
+  unplacedInvoiceStock: async () => [],
   staleThresholds: async () => thresholdsNow.list,
   osCustomerByKey: async () => null,
   internalNote: async () => null,
@@ -65,11 +90,19 @@ const NO_AUDIT = {
   // no balance after an advance in these cases (S3)
   balanceReceipts: async () => new Map(),
   externalInvoices: async () => externalsNow.map,
+  confirmationTraces: async (ids: string[]) => {
+    tracesNow.asked.push([...ids]);
+    return tracesNow.map;
+  },
+  discardedMailOrders: async (template: string) =>
+    new Set(template === "order-status-confirmed" ? ["order_3"] : []),
   activeShortages: async (ids: string[]) => {
     shortagesNow.asked.push([...ids]);
     return shortagesNow.map;
   },
+  stockOnHandBySku: async () => stockNow.map,
 } as unknown as WebshopOrdersRepository;
+type OverviewQuestion = { limit: number; offset: number; orderId?: string };
 const NO_PARCELS = {
   activeParcelsFor: async () => ({}),
 } as unknown as WebshopParcelService;
@@ -101,20 +134,81 @@ const order = (n: number, status = "confirmed"): MedusaOrderOverviewRow => ({
 
 function service(
   orders: MedusaOrderOverviewRow[],
-  options: { fail?: "http" | "credential" } = {},
+  options: {
+    fail?: "http" | "credential";
+    /** The shop's stuck mails, newest first; an error: the list cannot be read. */
+    stuck?: { template: string; resource_id: string }[] | Error;
+    /** A shop before card 5f3248f4: it refuses the questions it does not know. */
+    older?: boolean;
+    /** What happens in the shop after the n-th page (from 1) was given out. */
+    after?: (page: number, orders: MedusaOrderOverviewRow[]) => void;
+    /** What it gives as handed over; by default the ones among `orders`. An error: that read fails. */
+    handedOver?: { id: string; status: string }[] | Error;
+  } = {},
 ) {
   const asked: { limit: number; offset: number }[] = [];
+  const askedHandedOver: number[] = [];
+  const canceled = (row: MedusaOrderOverviewRow) => row.status === "canceled";
+  // commerce `order-current-ids.ts` and `order-handed-over.ts`
+  const current = () =>
+    orders.filter(
+      (row) =>
+        (!canceled(row) &&
+          !`${row.business_status.code}`.startsWith("closed")) ||
+        row.transfer_refund === "due",
+    );
+  const handedOver =
+    options.handedOver ??
+    orders.flatMap((row) =>
+      !canceled(row) &&
+      ["out_for_delivery", "closed"].includes(`${row.business_status.code}`)
+        ? { id: row.id, status: `${row.business_status.code}` }
+        : [],
+    );
+  const askedStuck: number[] = [];
   const client = {
-    orderOverview: async (page: { limit: number; offset: number }) => {
+    stuckMails: async (page: { limit: number; offset: number }) => {
+      askedStuck.push(page.offset);
+      const stuck = options.stuck ?? [];
+      if (stuck instanceof Error) throw stuck;
+      return {
+        items: stuck.slice(page.offset, page.offset + page.limit),
+        count: stuck.length,
+      };
+    },
+    handedOverOrders: async (page: { limit: number; offset: number }) => {
+      askedHandedOver.push(page.offset);
+      if (options.older) throw new MedusaAdminHttpError(404, "not found");
+      if (handedOver instanceof Error) throw handedOver;
+      const found = handedOver.slice(page.offset, page.offset + page.limit);
+      return { orders: found, count: found.length ? handedOver.length : 0 };
+    },
+    orderOverview: async (page: {
+      limit: number;
+      offset: number;
+      view?: "current";
+      orderIds?: string[];
+    }) => {
       asked.push(page);
       if (options.fail === "http")
         throw new MedusaAdminHttpError(502, "bad gateway");
-      return {
-        orders: orders.slice(page.offset, page.offset + page.limit),
-        count: orders.length,
+      if (options.older && (page.view || page.orderIds))
+        throw new MedusaAdminHttpError(400, "Unrecognized key");
+      const found = page.orderIds
+        ? page.orderIds.flatMap(
+            (id) => orders.find((row) => row.id === id) ?? [],
+          )
+        : page.view
+          ? current()
+          : orders;
+      const answer = {
+        orders: found.slice(page.offset, page.offset + page.limit),
+        count: found.length,
         offset: page.offset,
         limit: page.limit,
       };
+      options.after?.(asked.length, orders);
+      return answer;
     },
   } as unknown as MedusaAdminClient;
   const credentials = {
@@ -134,6 +228,8 @@ function service(
       () => client,
     ),
     asked,
+    askedStuck,
+    askedHandedOver,
   };
 }
 
@@ -161,6 +257,51 @@ describe("WebshopOrdersService.list", () => {
     const result = await orders.list({ view: "all" }, NOW);
     assert.equal(asked.length, OVERVIEW_MAX_PAGES);
     assert.equal(result.truncated, true);
+  });
+
+  /*
+    A LISTA OLVASÁS KÖZBEN MOZDUL (barracuda 85961). MI PIROSÍT: ha két lap között valaki lezár egy rendelést az első lapról, és a 101. egyik
+    lapon sincs rajta; ha egy közben érkező rendelés miatt egy sor kétszer szerepel; ha egy mozgó lista végtelen olvasást indít.
+  */
+  describe("an order leaves or comes while the pages are read", () => {
+    const open = () => Array.from({ length: 150 }, (_, n) => order(n + 1));
+    const read = async (
+      after: (page: number, all: MedusaOrderOverviewRow[]) => void,
+    ) => {
+      const { orders, asked } = service(open(), { after });
+      const result = await orders.list({ pageSize: 200 }, NOW);
+      const numbers = result.items
+        .map((item) => item.displayId)
+        .sort((a, b) => a - b);
+      return { result, numbers, offsets: asked.map((page) => page.offset) };
+    };
+
+    it("one is closed on the first page: the 101st is still there", async () => {
+      const { result, numbers, offsets } = await read((page, all) => {
+        if (page === 1) all[4] = order(5, "closed");
+      });
+      assert.deepEqual(offsets, [0, 100, 0, 100]);
+      assert.equal(result.total, 149);
+      assert.ok(numbers.includes(101));
+      assert.ok(!numbers.includes(5));
+    });
+
+    it("a new one comes: no row is there twice, and the new one is in", async () => {
+      const { result, numbers } = await read((page, all) => {
+        if (page === 1) all.unshift(order(999));
+      });
+      assert.equal(new Set(numbers).size, numbers.length);
+      assert.deepEqual([result.total, numbers.at(-1)], [151, 999]);
+    });
+
+    it("a list that never rests is read twice, not for ever, each row once", async () => {
+      let next = 1000;
+      const { numbers, offsets } = await read((_, all) => {
+        all.unshift(order(next++));
+      });
+      assert.deepEqual(offsets, [0, 100, 0, 100]);
+      assert.equal(new Set(numbers).size, numbers.length);
+    });
   });
 
   it("the counters follow the view, not the other filters; the page is the asked slice", async () => {
@@ -225,6 +366,164 @@ describe("WebshopOrdersService.list", () => {
 });
 
 /*
+  THE OPEN VIEW WITHOUT THE WHOLE SHOP (card 5f3248f4). WHAT TURNS THIS RED: the open view reads every order again; an older shop leaves the
+  list empty or broken, or answers otherwise than the new one; the refund tile loses the called-off ones.
+*/
+describe("the open view", () => {
+  const rows = [
+    order(1, "pending_processing"),
+    order(2),
+    order(3, "closed"),
+    order(4, "closed_unsuccessfully"),
+    { ...order(5), status: "canceled" },
+    { ...order(6), status: "canceled", transfer_refund: "due" as const },
+  ];
+
+  it("asks the shop only for the ones that still need somebody; an older shop is read whole, to the same answer", async () => {
+    const now = service(rows);
+    const open = await now.orders.list({}, NOW);
+    assert.deepEqual(now.asked, [{ limit: 100, offset: 0, view: "current" }]);
+    assert.deepEqual(
+      open.items.map((item) => item.id),
+      ["order_2", "order_1"],
+    );
+    assert.equal(open.transferRefundDue, 1);
+
+    const before = service(rows, { older: true });
+    const same = await before.orders.list({}, NOW);
+    assert.deepEqual(before.asked, [
+      { limit: 100, offset: 0, view: "current" },
+      { limit: 100, offset: 0 },
+    ]);
+    assert.deepEqual(
+      [same.items, same.counters, same.transferRefundDue],
+      [open.items, open.counters, open.transferRefundDue],
+    );
+  });
+});
+
+/*
+  HANDED OVER WITHOUT AN INVOICE (card 5f3248f4). WHAT TURNS THIS RED: a closed order without an invoice shown nowhere, as before; one with an
+  invoice, or a pickup closed on a receipt, called missing; a draft or an advance taken for the invoice; the shop's silence read as zero.
+*/
+describe("the orders handed over without an invoice", () => {
+  const rows = [
+    order(1, "out_for_delivery"),
+    order(2, "closed"),
+    order(3, "closed"),
+    order(4, "closed"),
+    order(5, "closed"),
+    order(6, "closed"),
+    order(7, "closed"),
+    order(8, "out_for_delivery"),
+    order(9, "ready_for_pickup"),
+    order(10, "closed_unsuccessfully"),
+    { ...order(11, "closed"), status: "canceled" },
+    order(12),
+  ];
+  const withDocuments = async (check: () => Promise<void>) => {
+    invoicesNow.map = new Map([
+      ["order_3", { id: "a", status: "ISSUED", number: "AC-3" }],
+      ["order_4", { id: "b", status: "DRAFT", number: null }],
+    ]);
+    // the receipt is of a closed pickup: on an order that is out for delivery an old one says nothing
+    invoicesNow.receipts = new Set(["order_5", "order_8"]);
+    externalsNow.map = new Map([
+      ["order_6", { number: "AC-6", kindCode: "SZ", paid: true }],
+      ["order_7", { number: "AC-7", kindCode: "ES", paid: true }],
+    ]);
+    try {
+      await check();
+    } finally {
+      invoicesNow.map = new Map();
+      invoicesNow.receipts = new Set();
+      externalsNow.map = new Map();
+    }
+  };
+  const OWED = ["order_8", "order_7", "order_4", "order_2", "order_1"];
+
+  it("counts them in either view, marks their rows, and no other's", () =>
+    withDocuments(async () => {
+      for (const view of ["open", "all"] as const) {
+        const { orders, asked } = service(rows);
+        const result = await orders.list({ view }, NOW);
+        assert.equal(result.invoiceOwed, OWED.length);
+        assert.deepEqual(
+          result.items
+            .filter((item) => item.invoiceOwed)
+            .map((item) => item.id),
+          view === "all" ? OWED : ["order_8", "order_1"],
+        );
+        // the closed ones' rows are not read for a number
+        assert.equal(asked.length, 1);
+      }
+    }));
+
+  it("the filter finds the closed ones in the open view too; the counters stay the view's, the other filters work beside it", () =>
+    withDocuments(async () => {
+      const { orders, asked } = service(rows);
+      const plain = await service(rows).orders.list({}, NOW);
+      const due = await orders.list({ invoiceOwed: "due" }, NOW);
+      assert.deepEqual(
+        [due.items.map((item) => item.id), due.total],
+        [OWED, OWED.length],
+      );
+      assert.deepEqual(
+        [due.counters, due.shortageOrders, due.truncated],
+        [plain.counters, plain.shortageOrders, false],
+      );
+      // only the ones not read already
+      assert.deepEqual(asked.at(-1), {
+        limit: 100,
+        offset: 0,
+        orderIds: ["order_2", "order_4", "order_7"],
+      });
+      const one = await orders.list({ invoiceOwed: "due", q: "vevo4@" }, NOW);
+      assert.deepEqual(
+        one.items.map((item) => item.id),
+        ["order_4"],
+      );
+    }));
+
+  it("unknown is not zero: an older shop, or a failed read, leaves the list as it was", async () => {
+    // a shop that has no such address yet is no failure; a read that failed is written down
+    for (const [options, warned] of [
+      [{ older: true }, []],
+      [
+        { handedOver: new MedusaAdminHttpError(502, "bad gateway") },
+        [/^the orders handed over without an invoice are unknown: .+/],
+      ],
+    ] as const) {
+      const { orders } = service(rows, options);
+      const warnings: string[] = [];
+      Object.assign((orders as unknown as { logger: object }).logger, {
+        warn: (line: string) => void warnings.push(line),
+      });
+      const result = await orders.list({}, NOW);
+      assert.equal(warnings.length, warned.length);
+      warned.forEach((line, n) => assert.match(warnings[n]!, line));
+      assert.equal(result.invoiceOwed, null);
+      assert.equal(result.items.length, 4);
+      assert.ok(result.items.every((item) => !item.invoiceOwed));
+    }
+  });
+
+  it("reads them to the last one, and asks for the invoices a thousand at a time", async () => {
+    const handedOver = Array.from({ length: 5001 }, (_, n) => ({
+      id: `order_x${n}`,
+      status: "closed",
+    }));
+    invoicesNow.asked = [];
+    const { orders, askedHandedOver } = service([], { handedOver });
+    assert.equal((await orders.list({}, NOW)).invoiceOwed, 5001);
+    assert.deepEqual(askedHandedOver, [0, 5000]);
+    assert.equal(Math.max(...invoicesNow.asked), 1000);
+    const due = await orders.list({ invoiceOwed: "due" }, NOW);
+    assert.equal(due.truncated, true);
+  });
+});
+
+/*
   AZ ADATLAP OLVASÁSA. MI PIROSÍT: egy nem létező rendelés 500 vagy üres 200
   404 helyett; a vegyes kosár párjának olvasási hibája az egész adatlapot
   elviszi; a párt nem olvassa ki (a link sorszám nélkül marad, holott van);
@@ -260,6 +559,111 @@ describe("the stored stale thresholds", () => {
     } finally {
       thresholdsNow.list = [...WEBSHOP_STALE_THRESHOLD_DEFAULTS];
     }
+  });
+});
+
+/*
+  A VISSZAIGAZOLÓ LEVÉL A LISTÁN (kártya b0720d6d). MI PIROSÍT: a jel nem a rendelés saját naplójából dől el, vagy a napló minden
+  rendelésre lekérdeződik, arra is, amelyiknél nem kérdés.
+*/
+describe("the missing confirmation on the list", () => {
+  it("is read only for the orders that moved on, and marks the one without a letter", async () => {
+    const row = (mail: object) => [
+      {
+        action: "webshop-order.status-changed",
+        metadata: { from: "pending_processing", to: "confirmed", mail },
+      },
+    ];
+    tracesNow.asked = [];
+    tracesNow.map = new Map([
+      ["order_1", row({ sent: false, reason: "failed" })],
+      ["order_2", row({ sent: true })],
+    ]);
+    try {
+      const result = await service([
+        order(1),
+        order(2, "stocking"),
+        order(3, "pending_processing"),
+        order(4, "closed"),
+      ]).orders.list({ view: "all" }, NOW);
+      assert.deepEqual(tracesNow.asked, [["order_1", "order_2"]]);
+      assert.deepEqual(
+        result.items.map((item) => [item.id, item.confirmationMissing]).sort(),
+        [
+          ["order_1", "letter"],
+          ["order_2", undefined],
+          ["order_3", "status"],
+          ["order_4", undefined],
+        ],
+      );
+    } finally {
+      tracesNow.map = new Map();
+    }
+  });
+});
+
+/*
+  AMI A WEBSHOP SORÁBA KERÜLT (barracuda 85608): az OS által készített levélnél minden bukás ez. MI PIROSÍT: a sorban elakadt visszaigazoló
+  kimentnek számít; az elvetett is; a webshopot akkor is kérdezi, ha nincs kérdés; más rendelés vagy más levél elakadása jelez; az elakadtak
+  olvasási hibája a listát is elviszi.
+*/
+describe("a confirmation letter in the shop's queue", () => {
+  const queued = new Map(
+    ["order_1", "order_2", "order_3"].map((id) => [
+      id,
+      [
+        {
+          action: "webshop-order.status-changed",
+          metadata: {
+            from: "pending_processing",
+            to: "confirmed",
+            mail: { sent: false, reason: "queued" },
+          },
+        },
+      ],
+    ]),
+  );
+  const marks = async (stuck?: Parameters<typeof service>[1]) => {
+    const made = service([order(1), order(2), order(3)], stuck);
+    const result = await made.orders.list({ view: "all" }, NOW);
+    return {
+      askedStuck: made.askedStuck,
+      marks: Object.fromEntries(
+        result.items.map((item) => [item.id, item.confirmationMissing]),
+      ),
+    };
+  };
+
+  it("is marked when it is stuck or was thrown away, not when it has gone since", async () => {
+    tracesNow.map = queued;
+    try {
+      const other = Array.from({ length: 100 }, () => ({
+        template: "order-status-closed",
+        resource_id: "order_2",
+      }));
+      // the one that matters is on the second page
+      const { askedStuck, marks: found } = await marks({
+        stuck: [
+          ...other,
+          { template: "order-status-confirmed", resource_id: "order_1" },
+        ],
+      });
+      assert.deepEqual(askedStuck, [0, 100]);
+      assert.deepEqual(found, {
+        order_1: "queue",
+        order_2: undefined,
+        order_3: "letter",
+      });
+      const unread = await marks({ stuck: new Error("HTTP 502") });
+      assert.deepEqual(unread.marks, {
+        order_1: undefined,
+        order_2: undefined,
+        order_3: undefined,
+      });
+    } finally {
+      tracesNow.map = new Map();
+    }
+    assert.deepEqual((await marks()).askedStuck, []);
   });
 });
 
@@ -491,7 +895,23 @@ describe("WebshopOrdersService.detail", () => {
     shipping_total: 0,
     shipping_address: null,
     billing_address: null,
-    items: [],
+    items:
+      id === "order_38"
+        ? [
+            {
+              id: "i1",
+              title: "Reef Salt Pro 20 kg",
+              product_title: "Reef Salt Pro 20 kg",
+              variant_title: "Default variant",
+              variant_sku: "RSP-20",
+              quantity: 2,
+              unit_price: 500,
+              is_tax_inclusive: true,
+              total: 1000,
+              metadata: null,
+            },
+          ]
+        : [],
     shipping_methods: [],
     payment_collections: [],
   });
@@ -503,6 +923,17 @@ describe("WebshopOrdersService.detail", () => {
       guest?: boolean;
       http?: boolean;
       split?: boolean;
+      status?: string;
+      /** Medusa's own order is canceled. */
+      canceled?: boolean;
+      /** Canceled and paid by transfer; what the shop's route answers (`null`: no such route). */
+      transferShop?: unknown;
+      /** With `transferShop`: paid by transfer, but Medusa never canceled it (the parcel had left). */
+      notCanceled?: boolean;
+      /** Put on the order's metadata beside the fixture's own. */
+      metadata?: Record<string, unknown>;
+      /** The customer has other orders: what the shop's order list answers. */
+      overview?: (page: OverviewQuestion) => Promise<unknown>;
     } = {},
   ) {
     const counted: string[] = [];
@@ -518,22 +949,63 @@ describe("WebshopOrdersService.detail", () => {
             acropora_parent_order_id: "order_38",
           });
         }
-        return detailOrder(
+        const found = detailOrder(
           "order_38",
           options.split
             ? {
                 acropora_split_from_order_id: "order_40",
                 acropora_split_order_ids: ["order_41"],
               }
-            : { acropora_pickup_order_id: "order_39" },
+            : { acropora_pickup_order_id: "order_39", ...options.metadata },
           options.guest ? null : "cus_1",
         );
+        if (options.transferShop !== undefined)
+          return {
+            ...found,
+            status: options.notCanceled ? "pending" : "canceled",
+            payment_collections: [
+              {
+                status: options.notCanceled ? "completed" : "canceled",
+                amount: 5000,
+                authorized_amount: 5000,
+                captured_amount: 5000,
+                // only a cancellation books a refund on a transfer
+                refunded_amount: options.notCanceled ? 0 : 5000,
+                payments: [
+                  {
+                    id: "pay_1",
+                    provider_id: "pp_acropora_transfer",
+                    data: null,
+                  },
+                ],
+              },
+            ],
+          };
+        return options.canceled ? { ...found, status: "canceled" } : found;
       },
-      orderBusinessStatus: async () => null,
+      orderBusinessStatus: async () =>
+        options.status
+          ? {
+              order_id: "order_38",
+              status: options.status,
+              label: options.status,
+              changed_at: "2026-10-05T10:00:00.000Z",
+              next_statuses: [],
+              history: [],
+            }
+          : null,
+      transferRefundState: async () => {
+        if (options.transferShop instanceof Error) throw options.transferShop;
+        return options.transferShop;
+      },
       orderPayment: async () => null,
       countCustomerOrders: async (customerId: string) => {
         counted.push(customerId);
-        return 1;
+        return options.overview ? 3 : 1;
+      },
+      orderOverview: async (page: OverviewQuestion) => {
+        if (!options.overview) throw new Error("the overview is not needed");
+        return options.overview(page);
       },
     } as unknown as MedusaAdminClient;
     const credentials = {
@@ -549,6 +1021,291 @@ describe("WebshopOrdersService.detail", () => {
       counted,
     };
   }
+
+  /*
+    THE CUSTOMER'S SIGNALS OF A RETURNING CUSTOMER (card 52fe30b1). RED when: the page reads the shop's whole order list for one row; an
+    older shop, which refuses the question, gets no signals; a shop that fails is asked for its whole list; or the page falls over with it.
+  */
+  describe("the signals of a returning customer", () => {
+    const row = (id: string, unsuccessful: number) => ({
+      id,
+      customer_signals: {
+        is_new_customer: false,
+        unsuccessful_closed_order_count: unsuccessful,
+        has_other_open_order: true,
+        purchased_without_registration: false,
+      },
+    });
+    const pageOf = (rows: ReturnType<typeof row>[]) => ({
+      orders: rows,
+      count: rows.length,
+      offset: 0,
+      limit: 100,
+    });
+    const run = async (
+      overview: (page: OverviewQuestion) => Promise<unknown>,
+    ) => {
+      const asked: OverviewQuestion[] = [];
+      const detail = await detailService({
+        status: "confirmed",
+        overview: async (page) => {
+          asked.push(page);
+          return overview(page);
+        },
+      }).orders.detail("order_38", NOW);
+      return { asked, customer: detail.customer };
+    };
+
+    it("asks for this order's row alone", async () => {
+      const { asked, customer } = await run(async () =>
+        pageOf([row("order_38", 2)]),
+      );
+      assert.deepEqual(asked, [{ limit: 1, offset: 0, orderId: "order_38" }]);
+      assert.equal(customer.unsuccessfulOrderCount, 2);
+      assert.equal(customer.hasOtherOpenOrder, true);
+    });
+
+    it("reads the list where the shop does not know the question yet", async () => {
+      const { asked, customer } = await run(async (page) => {
+        if (page.orderId)
+          throw new MedusaAdminHttpError(400, "Unrecognized key: order_id");
+        return pageOf([row("order_1", 9), row("order_38", 2)]);
+      });
+      assert.deepEqual(asked.slice(1), [
+        { limit: OVERVIEW_PAGE_SIZE, offset: 0 },
+      ]);
+      assert.equal(customer.unsuccessfulOrderCount, 2);
+    });
+
+    it('an order the shop\'s list does not have is not known, which is not "no other order"', async () => {
+      const { customer } = await run(async () => pageOf([]));
+      assert.equal(customer.unsuccessfulOrderCount, null);
+      assert.equal(customer.hasOtherOpenOrder, null);
+    });
+
+    it("stands without them when the shop fails, and does not ask for the whole list", async () => {
+      const { asked, customer } = await run(async () => {
+        throw new MedusaAdminHttpError(502, "bad gateway");
+      });
+      assert.equal(asked.length, 1);
+      // not known, which is not "none"
+      assert.equal(customer.unsuccessfulOrderCount, null);
+      assert.equal(customer.hasOtherOpenOrder, null);
+    });
+  });
+
+  // card 24a40d20: before the invoice, what it will not take; after it, what it did not; off: nothing is asked
+  it("the detail says which goods the invoice does not take from stock, only with WEBSHOP_STOCK_SETTLE on", async () => {
+    const asked: string[] = [];
+    let waiting: "settle" | "restore" | null = null;
+    const patched = (orders: WebshopOrdersService, invoiced: boolean) => {
+      Object.assign((orders as unknown as { repository: object }).repository, {
+        webshopStockWarnings: async (lines: { sku: string | null }[]) => {
+          asked.push(`preview ${lines.map((line) => line.sku).join()}`);
+          return ["előtte"];
+        },
+        unmovedInvoiceGoods: async (id: string) => {
+          asked.push(`issued ${id}`);
+          return ["Reef Salt Pro 20 kg"];
+        },
+        issuedSince: async () => true,
+        pendingInvoiceStock: async () =>
+          waiting ? [{ id: "inv-1", missing: waiting }] : [],
+        invoices: async () =>
+          new Map(
+            invoiced
+              ? [["order_38", { id: "inv-1", status: "ISSUED", number: "E-1" }]]
+              : [],
+          ),
+      });
+      return orders;
+    };
+    const off = await patched(
+      detailService({ status: "confirmed" }).orders,
+      false,
+    ).detail("order_38", NOW);
+    assert.deepEqual([off.stockWarnings, asked], [undefined, []]);
+    process.env["WEBSHOP_STOCK_SETTLE"] = "on";
+    process.env["WEBSHOP_STOCK_SETTLE_SINCE"] = "2026-01-01T00:00:00Z";
+    try {
+      const before = await patched(
+        detailService({ status: "confirmed" }).orders,
+        false,
+      ).detail("order_38", NOW);
+      assert.deepEqual(before.stockWarnings, ["előtte"]);
+      const after = await patched(
+        detailService({ status: "confirmed" }).orders,
+        true,
+      ).detail("order_38", NOW);
+      assert.deepEqual(after.stockWarnings, [
+        "„Reef Salt Pro 20 kg”: ez a tétel a számlával nem került le az OS készletéből.",
+      ]);
+      assert.deepEqual(asked, ["preview RSP-20", "issued inv-1"]);
+      // a settlement or a restore still missing is said instead, so nobody deducts by hand what the sweep will
+      waiting = "settle";
+      const unsettled = await patched(
+        detailService({ status: "confirmed" }).orders,
+        true,
+      ).detail("order_38", NOW);
+      assert.deepEqual(unsettled.stockWarnings, [
+        "A számla kész, a készlet könyvelése vagy a bolti elszámolás elmaradt; a rendszer újra megpróbálja.",
+      ]);
+    } finally {
+      delete process.env["WEBSHOP_STOCK_SETTLE"];
+      delete process.env["WEBSHOP_STOCK_SETTLE_SINCE"];
+    }
+  });
+
+  // RED when: an order closed as unsuccessful, which the shop canceled, gets no button although its transfer came in
+  it("asks for an order closed as unsuccessful too, the shop canceled it", async () => {
+    const detail = await detailService({
+      status: "closed_unsuccessfully",
+      transferShop: { recordable: true, amount: 4000, record: null },
+    }).orders.detail("order_38", NOW);
+    assert.deepEqual(detail.transferRefund, {
+      available: true,
+      amount: 4000,
+      sent: null,
+    });
+  });
+
+  // card 33b57a00. RED when: a returned parcel's order, which Medusa cannot cancel, gets no button, or an order still on its way does
+  it("asks for an order closed as unsuccessful without a cancellation, and for no other open one", async () => {
+    const transferShop = { recordable: true, amount: 4000, record: null };
+    const failed = await detailService({
+      status: "closed_unsuccessfully",
+      notCanceled: true,
+      transferShop,
+    }).orders.detail("order_38", NOW);
+    assert.deepEqual(failed.transferRefund, {
+      available: true,
+      amount: 4000,
+      sent: null,
+    });
+    const onItsWay = await detailService({
+      status: "out_for_delivery",
+      notCanceled: true,
+      transferShop,
+    }).orders.detail("order_38", NOW);
+    assert.equal(onItsWay.transferRefund, undefined);
+  });
+
+  // RED when: the same money is asked back twice, by the transfer block and by the hand refund notice of the close
+  it("leaves the transfer's part out of the hand refund notice of the close", async () => {
+    const mark = (captured_unrefunded: number) => ({
+      unsuccessful_close_credits_given_back: {
+        credit_lines: 1,
+        captured_unrefunded,
+        at: "2026-10-05T10:00:00.000Z",
+      },
+    });
+    const noticeOf = async (marked: number) =>
+      (
+        await detailService({
+          status: "closed_unsuccessfully",
+          notCanceled: true,
+          metadata: mark(marked),
+          transferShop: { recordable: true, amount: 4000, record: null },
+        }).orders.detail("order_38", NOW)
+      ).manualRefund;
+    assert.equal((await noticeOf(4500))?.amount, 500);
+    assert.equal(await noticeOf(4000), null);
+  });
+
+  // card 30372fb9. RED when: the page shows its own amount instead of the shop's, or a shop without the route (or one that
+  // cannot be asked) breaks the page or offers the button
+  it("shows the shop's amount and record, says when the shop has no route, and stands when it cannot be asked", async () => {
+    const record = {
+      amount: 4000,
+      refunded_on: "2026-10-05",
+      by: "Kiss Anna",
+      at: "2026-10-05T11:00:00.000Z",
+    };
+    for (const [transferShop, expected] of [
+      [
+        { recordable: true, amount: 4000, record: null },
+        { available: true, amount: 4000, sent: null },
+      ],
+      [
+        { recordable: false, amount: 4000, record },
+        {
+          available: true,
+          amount: 4000,
+          sent: {
+            refundedOn: "2026-10-05",
+            by: "Kiss Anna",
+            at: "2026-10-05T11:00:00.000Z",
+          },
+        },
+      ],
+      [null, { available: false }],
+      [new Error("down"), undefined],
+    ] as const) {
+      const detail = await detailService({
+        status: "confirmed",
+        transferShop,
+      }).orders.detail("order_38", NOW);
+      assert.deepEqual(detail.transferRefund, expected);
+      // a recorded one is a history row, nothing else is
+      assert.equal(
+        detail.history.filter(
+          (row) => row.text === "Visszautalás rögzítve · Kiss Anna",
+        ).length,
+        expected && "sent" in expected && expected.sent ? 1 : 0,
+      );
+    }
+  });
+
+  // kártya cc4a8ccb. MI PIROSÍT: a lemondott rendelés tételén készlet-figyelmeztetés áll, pedig onnan nem megy ki semmi
+  it("a canceled order's lines carry no stock warning", async () => {
+    const lines = (
+      await detailService({ status: "confirmed" }).orders.detail(
+        "order_38",
+        NOW,
+      )
+    ).lines;
+    stockNow.map = new Map([[lines[0]!.sku!, lines[0]!.quantity - 1]]);
+    const gone = await detailService({
+      status: "confirmed",
+      canceled: true,
+    }).orders.detail("order_38", NOW);
+    assert.equal(gone.lines[0]!.exceedsStock, false);
+    assert.equal(gone.lines[0]!.stockOnHand, null);
+    stockNow.map = new Map();
+  });
+
+  it("flags the detail line whose ordered quantity exceeds the OS stock, computed on read (task os-webshop-rendeles-keszlet-jelzo)", async () => {
+    stockNow.map = new Map();
+    const unknown = await detailService({ status: "confirmed" }).orders.detail(
+      "order_38",
+      NOW,
+    );
+    assert.deepEqual(
+      unknown.lines.map((line) => [line.stockOnHand, line.exceedsStock]),
+      unknown.lines.map(() => [null, false]),
+    );
+    const first = unknown.lines[0]!;
+    stockNow.map = new Map([[first.sku!, first.quantity - 1]]);
+    const short = await detailService({ status: "confirmed" }).orders.detail(
+      "order_38",
+      NOW,
+    );
+    assert.deepEqual(
+      [short.lines[0]!.stockOnHand, short.lines[0]!.exceedsStock],
+      [first.quantity - 1, true],
+    );
+    stockNow.map = new Map([[first.sku!, first.quantity]]);
+    const enough = await detailService({ status: "confirmed" }).orders.detail(
+      "order_38",
+      NOW,
+    );
+    const shipped = await detailService({
+      status: "out_for_delivery",
+    }).orders.detail("order_38", NOW);
+    assert.equal(shipped.lines[0]!.exceedsStock, false);
+    assert.equal(enough.lines[0]!.exceedsStock, false);
+    stockNow.map = new Map();
+  });
 
   it("names the mixed cart's pair by its number, and a failing pair lookup does not take the page", async () => {
     const ok = await detailService().orders.detail("order_38", NOW);
@@ -619,29 +1376,50 @@ describe("WebshopOrdersService.detail", () => {
 describe("WebshopOrdersService.changeStatus", () => {
   function statusService(
     options: {
-      transitionError?: MedusaAdminHttpError;
+      transitionError?: Error;
+      recordError?: boolean;
+      /** Medusa's own order is canceled. */
+      cancelled?: boolean;
       resendError?: MedusaAdminHttpError;
       noStatus?: boolean;
       /** The gate's facts: by default the order has an issued invoice and a confirmed parcel, and ships. */
       invoice?: boolean;
+      carrier?: "mpl";
+      dayClosedAt?: Date;
       parcel?: boolean;
       storePickup?: boolean;
+      /** Waiting in the shop to be collected: the next step is the closing. */
+      collectable?: boolean;
+      /** The row of a pickup closed without its invoice or its money. */
+      pickupClosed?: object;
+      /** The order's payment; by default none is on it. */
+      payment?: object;
+      /** The other order of a mixed cart. */
+      parent?: string;
+      issuing?: boolean;
+      transferReceipt?: object;
       /** The override trace: the `requested` row cannot be written / cannot be marked applied. */
       requestError?: boolean;
       markError?: boolean;
+      /** The order has just come in; what the shop answers to each step (by default the mail went). */
+      fresh?: Partial<Record<string, WebshopStatusMailOutcome | Error>>;
     } = {},
   ) {
     const sent: Record<string, unknown>[] = [];
     const audited: unknown[] = [];
+    let at = "pending_processing";
     const client = {
       order: async () => ({
+        ...(options.cancelled ? { status: "canceled" } : {}),
         id: "order_38",
         display_id: 38,
         created_at: "2026-10-05T10:00:00.000Z",
         email: "x@example.hu",
         currency_code: "huf",
         customer_id: null,
-        metadata: null,
+        metadata: options.parent
+          ? { acropora_parent_order_id: options.parent }
+          : null,
         total: 1000,
         subtotal: 1000,
         discount_total: 0,
@@ -652,25 +1430,51 @@ describe("WebshopOrdersService.changeStatus", () => {
         shipping_methods: options.storePickup
           ? [{ name: STORE_PICKUP_METHOD, shipping_option_id: null }]
           : [{ name: "GLS házhozszállítás", shipping_option_id: null }],
-        payment_collections: [],
+        payment_collections: options.payment ? [options.payment] : [],
       }),
       orderBusinessStatus: async () =>
         options.noStatus
           ? null
-          : {
-              order_id: "order_38",
-              status: "stocking",
-              label: "Készletezés alatt",
-              changed_at: "2026-10-05T10:00:00.000Z",
-              next_statuses: [
-                { status: "out_for_delivery", label: "Kiszállítás" },
-                {
-                  status: "closed_unsuccessfully",
-                  label: "Sikertelenül lezárt rendelés",
+          : options.fresh
+            ? {
+                order_id: "order_38",
+                status: at,
+                label: at,
+                changed_at: "2026-10-05T10:00:00.000Z",
+                next_statuses: [
+                  "confirmed",
+                  "stocking",
+                  "closed_unsuccessfully",
+                ]
+                  .filter((status) => status !== at)
+                  .map((status) => ({ status, label: status })),
+                history: [],
+              }
+            : options.collectable
+              ? {
+                  order_id: "order_38",
+                  status: sent.length ? "closed" : "ready_for_pickup",
+                  label: sent.length ? "Megrendelés lezárva" : "Átvehető",
+                  changed_at: "2026-10-05T10:00:00.000Z",
+                  next_statuses: sent.length
+                    ? []
+                    : [{ status: "closed", label: "Megrendelés lezárva" }],
+                  history: [],
+                }
+              : {
+                  order_id: "order_38",
+                  status: "stocking",
+                  label: "Készletezés alatt",
+                  changed_at: "2026-10-05T10:00:00.000Z",
+                  next_statuses: [
+                    { status: "out_for_delivery", label: "Kiszállítás" },
+                    {
+                      status: "closed_unsuccessfully",
+                      label: "Sikertelenül lezárt rendelés",
+                    },
+                  ],
+                  history: [],
                 },
-              ],
-              history: [],
-            },
       transitionBusinessStatus: async (
         id: string,
         status: string,
@@ -678,6 +1482,12 @@ describe("WebshopOrdersService.changeStatus", () => {
       ) => {
         if (options.transitionError) throw options.transitionError;
         sent.push({ id, status, notify });
+        if (options.fresh) {
+          const answer = options.fresh[status] ?? { sent: true };
+          if (answer instanceof Error) throw answer;
+          at = status;
+          return answer;
+        }
         return notify
           ? { sent: false, reason: "mail_off" }
           : { sent: false, reason: "not_requested" };
@@ -694,18 +1504,28 @@ describe("WebshopOrdersService.changeStatus", () => {
       resolve: async () => ({ apiKey: "k", source: "database", revision: "r" }),
     } as unknown as MedusaCredentialProvider;
     const repository = {
-      recordStatusChange: async (input: unknown) => void audited.push(input),
+      recordStatusChange: async (input: unknown) => {
+        if (options.recordError) throw new Error("audit insert failed");
+        audited.push(input);
+      },
       requestShippingOverride: async (input: unknown) => {
         if (options.requestError) throw new Error("audit write failed");
         audited.push({ requested: input });
         return "audit_row_1";
       },
+      pickupClosed: async () => options.pickupClosed ?? null,
       markShippingOverrideApplied: async (rowId: string, input: unknown) => {
         if (options.markError) throw new Error("audit update failed");
         audited.push({ applied: rowId, trace: input });
       },
       recordStatusMailResent: async (input: unknown) =>
         void audited.push(input),
+      stockOnHandBySku: async () => new Map<string, number>(),
+      mplDayClosedAt: async (parcelNumber: string) => {
+        assert.equal(parcelNumber, "3400000001");
+        return options.dayClosedAt ?? null;
+      },
+      cancelledInvoices: async () => new Map(),
       // the order's invoice, or its issued final invoice (S4): the fake's own invoices here
       settlingInvoices(
         this: { invoices: (ids: string[]) => unknown },
@@ -714,19 +1534,32 @@ describe("WebshopOrdersService.changeStatus", () => {
         return this.invoices(ids);
       },
       invoices: async () =>
-        options.invoice === false
-          ? new Map()
-          : new Map([
-              [
-                "order_38",
-                { id: "inv_1", status: "ISSUED", number: "ACRW-2026/00600" },
-              ],
-            ]),
+        options.issuing
+          ? new Map([
+              ["order_38", { id: "inv_1", status: "ISSUING", number: null }],
+            ])
+          : options.invoice === false
+            ? new Map()
+            : new Map([
+                [
+                  "order_38",
+                  { id: "inv_1", status: "ISSUED", number: "ACRW-2026/00600" },
+                ],
+              ]),
       staleThresholds: async () => thresholdsNow.list,
+      confirmationTraces: async (ids: string[]) => {
+        tracesNow.asked.push([...ids]);
+        return tracesNow.map;
+      },
       osCustomerByKey: async () => null,
       internalNote: async () => null,
       proformas: async () => new Map(),
-      transferReceipts: async () => new Map(),
+      transferReceipts: async () =>
+        new Map(
+          options.transferReceipt
+            ? [["order_38", options.transferReceipt]]
+            : [],
+        ),
       // no balance after an advance in these cases (S3)
       balanceReceipts: async () => new Map(),
       externalInvoices: async () => new Map(),
@@ -741,7 +1574,7 @@ describe("WebshopOrdersService.changeStatus", () => {
               ? {}
               : {
                   order_38: {
-                    carrier: "gls",
+                    carrier: options.carrier ?? "gls",
                     reference: "38",
                     parcelNumber: "3400000001",
                     carrierParcelId: null,
@@ -758,6 +1591,51 @@ describe("WebshopOrdersService.changeStatus", () => {
       audited,
     };
   }
+
+  it("the page marks an order that went on without its confirmation letter", async () => {
+    tracesNow.asked = [];
+    tracesNow.map = new Map([
+      [
+        "order_38",
+        [
+          {
+            action: "webshop-order.status-changed",
+            metadata: { from: "pending_processing", to: "stocking" },
+          },
+        ],
+      ],
+    ]);
+    try {
+      const { orders } = statusService();
+      const day = new Date("2026-10-06T10:00:00.000Z");
+      const marked = await orders.detail("order_38", day);
+      assert.equal(marked.confirmationMissing, "letter");
+      const early = await orders.detail(
+        "order_38",
+        new Date(day.getTime() - 1),
+      );
+      assert.equal(early.confirmationMissing, undefined);
+      assert.deepEqual(tracesNow.asked, [["order_38"]]);
+    } finally {
+      tracesNow.map = new Map();
+    }
+  });
+
+  it("an MPL parcel carries when its day was closed, and only then", async () => {
+    const closed = new Date("2026-12-28T17:31:50.000Z");
+    for (const [options, expected] of [
+      [{ carrier: "mpl", dayClosedAt: closed }, closed.toISOString()],
+      [{ carrier: "mpl" }, undefined],
+      [{ dayClosedAt: closed }, undefined],
+    ] as const) {
+      const detail = await statusService(options).orders.detail(
+        "order_38",
+        NOW,
+      );
+      assert.equal(detail.parcel?.parcelNumber, "3400000001");
+      assert.equal(detail.parcel?.dayClosedAt, expected);
+    }
+  });
 
   it("an allowed step goes to the webshop and the OS records who moved it, from where to where", async () => {
     const { orders, sent, audited } = statusService();
@@ -781,6 +1659,198 @@ describe("WebshopOrdersService.changeStatus", () => {
     ]);
     assert.equal(result.order.id, "order_38");
     assert.deepEqual(result.mail, { sent: false, reason: "mail_off" });
+  });
+
+  /*
+    ELŐBB A VISSZAIGAZOLÁS (kártya b0720d6d): a szerződés a visszaigazoló levéllel jön létre. MI PIROSÍT: az új rendelés a levél nélkül lép
+    előre; a „Vevő értesítése” kivétele a visszaigazoló levelet is elviszi; lezárásnál vagy visszaigazolt rendelésnél is megy; az elbukott
+    levél vagy lépés után a kért lépés mégis elindul, vagy a kezelő nem tudja meg, miért nem.
+  */
+  const step = (
+    service: ReturnType<typeof statusService>,
+    to: WebshopOrderStatus,
+    notify = true,
+  ) => service.orders.changeStatus("order_38", to, "user_1", notify, NOW);
+
+  it("a new order stepped straight on is confirmed first, with its letter, whatever the box says", async () => {
+    const service = statusService({
+      fresh: { stocking: { sent: false, reason: "not_requested" } },
+    });
+    const result = await step(service, "stocking", false);
+    assert.deepEqual(service.sent, [
+      { id: "order_38", status: "confirmed", notify: true },
+      { id: "order_38", status: "stocking", notify: false },
+    ]);
+    assert.deepEqual(
+      service.audited.map((row) => {
+        const { from, to, mail } = row as Record<string, unknown>;
+        return [from, to, mail];
+      }),
+      // the confirmation's row says what became of its letter
+      [
+        ["pending_processing", "confirmed", { sent: true }],
+        ["confirmed", "stocking", undefined],
+      ],
+    );
+    assert.deepEqual(result.confirmation, { sent: true });
+    assert.deepEqual(result.mail, { sent: false, reason: "not_requested" });
+    assert.equal(result.stopped, undefined);
+    assert.equal(result.order.status.code, "stocking");
+  });
+
+  it("a close sends no confirmation, the confirmation itself goes once, and may still be asked for without a letter", async () => {
+    const closed = statusService({ fresh: {} });
+    await step(closed, "closed_unsuccessfully");
+    assert.deepEqual(
+      closed.sent.map((row) => row.status),
+      ["closed_unsuccessfully"],
+    );
+    const quiet = statusService({ fresh: {} });
+    const confirmed = await step(quiet, "confirmed", false);
+    assert.deepEqual(quiet.sent, [
+      { id: "order_38", status: "confirmed", notify: false },
+    ]);
+    assert.equal(confirmed.confirmation, undefined);
+    assert.deepEqual((quiet.audited[0] as { mail?: unknown }).mail, {
+      sent: true,
+    });
+    // the order is confirmed by now: the next step is one step
+    await step(quiet, "stocking");
+    assert.deepEqual(
+      quiet.sent.map((row) => row.status),
+      ["confirmed", "stocking"],
+    );
+  });
+
+  it("a confirmation the shop refuses leaves the order where it was", async () => {
+    const service = statusService({
+      fresh: {
+        confirmed: new MedusaAdminHttpError(
+          400,
+          JSON.stringify({
+            message: "confirmed cannot transition to confirmed",
+          }),
+        ),
+      },
+    });
+    await assert.rejects(step(service, "stocking"), (error: unknown) => {
+      assert.ok(error instanceof UnprocessableEntityException);
+      assert.match(
+        error.message,
+        /^A státusz nem változott\. A webshop válasza: /,
+      );
+      return true;
+    });
+    assert.equal(service.sent.length, 1);
+    assert.deepEqual(service.audited, []);
+  });
+
+  it("a letter that failed stops the asked step, and the sentence says what to do", async () => {
+    const service = statusService({
+      fresh: { confirmed: { sent: false, reason: "failed" } },
+    });
+    const result = await step(service, "stocking");
+    assert.deepEqual(
+      service.sent.map((row) => row.status),
+      ["confirmed"],
+    );
+    assert.equal(result.order.status.code, "confirmed");
+    assert.equal(
+      result.stopped,
+      "A rendelés visszaigazolva lett, de a visszaigazoló levél nem ment ki, ezért a „Készletezés alatt” lépés elmaradt. Küldd újra az értesítőt az előzményeknél, és utána léptesd tovább.",
+    );
+    // what a letter the OS renders answers to every failure, the lasting ones too: it stands in the shop's queue
+    const queued = statusService({
+      fresh: { confirmed: { sent: false, reason: "queued" } },
+    });
+    const waiting = await step(queued, "stocking");
+    assert.deepEqual(
+      queued.sent.map((row) => row.status),
+      ["confirmed"],
+    );
+    assert.equal(
+      waiting.stopped,
+      "A rendelés visszaigazolva lett, de a visszaigazoló levél még nem ment ki, a webshop sorában áll, ezért a „Készletezés alatt” lépés elmaradt. Ha elakadt, a Levélsablonok lapon, az „Elakadt webshop levelek” között látod, onnan tedd újra sorba.",
+    );
+    // told once: the order is confirmed, so the next press goes on
+    await step(queued, "stocking");
+    assert.equal(queued.sent.length, 2);
+    // letters switched off in the shop are the owner's choice, not a failure: the step goes on
+    const off = statusService({
+      fresh: { confirmed: { sent: false, reason: "event_off" } },
+    });
+    const went = await step(off, "stocking");
+    assert.equal(went.stopped, undefined);
+    assert.deepEqual(went.confirmation, { sent: false, reason: "event_off" });
+  });
+
+  it("a second step the shop refuses leaves the order confirmed, and says so with the shop's reason", async () => {
+    const service = statusService({
+      fresh: {
+        stocking: new MedusaAdminHttpError(
+          422,
+          JSON.stringify({ message: "Nincs készlet" }),
+        ),
+      },
+    });
+    const result = await step(service, "stocking");
+    assert.equal(result.order.status.code, "confirmed");
+    assert.deepEqual(result.confirmation, { sent: true });
+    assert.equal(
+      result.stopped,
+      "A rendelés visszaigazolva lett, de a „Készletezés alatt” lépés elmaradt. A webshop válasza: Nincs készlet",
+    );
+    assert.equal(service.audited.length, 1);
+  });
+
+  it("a second step with no usable answer may have happened: it is not said to be left out", async () => {
+    const service = statusService({
+      fresh: { stocking: new MedusaAdminHttpError(502, "bad gateway") },
+    });
+    const result = await step(service, "stocking");
+    assert.match(
+      result.stopped ?? "",
+      /^A rendelés visszaigazolva lett\. A „Készletezés alatt” lépésre a webshop nem adott rendes választ \(HTTP 502\), ezért nem tudjuk/,
+    );
+  });
+
+  it("a confirmation whose audit row cannot be written still goes on: the customer has the letter", async () => {
+    const service = statusService({ fresh: {}, recordError: true });
+    const logged: string[] = [];
+    Object.assign((service.orders as unknown as { logger: object }).logger, {
+      error: (message: string) => void logged.push(message),
+    });
+    const result = await step(service, "stocking");
+    assert.equal(result.order.status.code, "stocking");
+    assert.match(
+      logged[0] ?? "",
+      /moved from pending_processing to confirmed by user user_1/,
+    );
+  });
+
+  it("a left out step is said even when the page cannot be read again", async () => {
+    const service = statusService({
+      fresh: { confirmed: { sent: false, reason: "failed" } },
+    });
+    service.orders.detail = async () => {
+      throw new ServiceUnavailableException("A webshop nem adta ki.");
+    };
+    await assert.rejects(step(service, "stocking"), (error: unknown) => {
+      assert.ok(error instanceof ServiceUnavailableException);
+      assert.match(error.message, /^A rendelés visszaigazolva lett, de a/);
+      return true;
+    });
+  });
+
+  // kártya cc4a8ccb. MI PIROSÍT: a webshopban lemondott rendelés egy régi lapról mégis továbbléptethető
+  it("a canceled order is not stepped on, and nothing is written", async () => {
+    const { orders, sent, audited } = statusService({ cancelled: true });
+    await assert.rejects(
+      orders.changeStatus("order_38", "out_for_delivery", "user_1", true, NOW),
+      { status: 409, message: /le van mondva a webshopban/ },
+    );
+    assert.deepEqual(sent, []);
+    assert.deepEqual(audited, []);
   });
 
   /**
@@ -808,7 +1878,12 @@ describe("WebshopOrdersService.changeStatus", () => {
     const result = await orders.resendStatusMail("order_38", "user_1", NOW);
     assert.deepEqual(sent, [{ id: "order_38", resend: true }]);
     assert.deepEqual(audited, [
-      { userId: "user_1", orderId: "order_38", mail: { sent: true } },
+      {
+        userId: "user_1",
+        orderId: "order_38",
+        mail: { sent: true },
+        status: "stocking",
+      },
     ]);
     assert.deepEqual(result.mail, { sent: true });
 
@@ -823,6 +1898,17 @@ describe("WebshopOrdersService.changeStatus", () => {
       },
     );
     assert.deepEqual(missing.audited, []);
+  });
+
+  // kártya cc4a8ccb. MI PIROSÍT: a lemondott rendelés vevője egy régi állapotról kap levelet
+  it("a canceled order's status mail is not sent again", async () => {
+    const { orders, sent, audited } = statusService({ cancelled: true });
+    await assert.rejects(orders.resendStatusMail("order_38", "user_1", NOW), {
+      status: 409,
+      message: /le van mondva a webshopban/,
+    });
+    assert.deepEqual(sent, []);
+    assert.deepEqual(audited, []);
   });
 
   it("a step the table does not allow is 409 and never reaches the webshop", async () => {
@@ -1179,6 +2265,240 @@ describe("WebshopOrdersService.changeStatus", () => {
     assert.deepEqual(refused.audited, [{ requested: PERSONAL_TRACE }]);
   });
 
+  /*
+    A BOLTI ÁTVÉTEL LEZÁRÁSA SZÁMLA VAGY PÉNZ NÉLKÜL (acrobot 85698, 85963). MI PIROSÍT: ha kérdés nélkül lezár; ha a kérdés után bármi eljut a
+    webshopba vagy a naplóba; ha a választás nyoma a webshop-hívás UTÁN íródik; ha a választás felülbírálásnak látszik; ha a rendelésen nem marad meg.
+  */
+  const paidBy = (provider: string, status: string, captured = 0) => ({
+    status,
+    amount: 1000,
+    captured_amount: captured,
+    refunded_amount: 0,
+    payments: [{ provider_id: provider, data: null }],
+  });
+  const PICKUP = {
+    storePickup: true,
+    collectable: true,
+    invoice: false,
+    parcel: false,
+    payment: paidBy("pp_system_default", "authorized"),
+  };
+  const TRANSFER = {
+    ...PICKUP,
+    payment: paidBy("pp_acropora_transfer", "awaiting"),
+  };
+  const trace = (
+    invoice: "receipt" | "later" | null,
+    reason: string,
+    missing: string[],
+    unpaid: string | null = null,
+    receiptNumber: string | null = null,
+  ) => ({
+    pickup: { invoice, receiptNumber, unpaid },
+    userId: "user_1",
+    orderId: "order_38",
+    from: "ready_for_pickup",
+    to: "closed",
+    reason,
+    missing,
+  });
+  const close = (
+    made: ReturnType<typeof statusService>,
+    choice: {
+      withoutInvoice?: "receipt" | "later";
+      receiptNumber?: string;
+      closeUnpaid?: boolean;
+    } = {},
+  ) =>
+    made.orders.changeStatus("order_38", "closed", "user_1", true, NOW, choice);
+  const refused = async (
+    options: Parameters<typeof statusService>[0],
+    choice: Parameters<typeof close>[1],
+    sentence: RegExp,
+  ) => {
+    const made = statusService(options);
+    await assert.rejects(close(made, choice), (error: unknown) => {
+      assert.equal((error as Error).constructor.name, "ConflictException");
+      assert.match((error as Error).message, sentence);
+      return true;
+    });
+    assert.deepEqual([made.sent, made.audited], [[], []]);
+  };
+
+  it("closing a store pickup without an invoice asks: nothing reaches the shop or the audit", () =>
+    refused(PICKUP, {}, /^Ehhez a rendeléshez nincs kiállított számla/));
+
+  it("with the receipt it closes: requested before the shop's call, applied after, and the order says who and when", async () => {
+    const kept = {
+      at: "2026-12-29T17:00:00.000Z",
+      by: "Luca",
+      invoice: "receipt",
+      receiptNumber: "2876/00003",
+      unpaid: null,
+    };
+    const made = statusService({ ...PICKUP, pickupClosed: kept });
+    const result = await close(made, {
+      withoutInvoice: "receipt",
+      receiptNumber: "2876/00003",
+    });
+    const RECEIPT = trace(
+      "receipt",
+      "A vevő nyugtát kapott a pénztárgépből",
+      ["kiállított számla"],
+      null,
+      "2876/00003",
+    );
+    assert.equal(made.sent.length, 1);
+    assert.deepEqual(made.audited.slice(0, 2), [
+      { requested: RECEIPT },
+      { applied: "audit_row_1", trace: RECEIPT },
+    ]);
+    assert.equal(made.audited.length, 3);
+    assert.deepEqual(
+      [
+        result.shippingGateOverridden,
+        result.personalDelivery,
+        result.order.pickupClosed,
+        result.order.pickupUnpaid,
+      ],
+      [false, false, kept, undefined],
+    );
+  });
+
+  it("the receipt is refused for a prepaid order and beside an invoice on its way; the invoice can come later", async () => {
+    const paid = {
+      ...PICKUP,
+      payment: paidBy("pp_stripe_stripe", "completed", 1000),
+    };
+    for (const options of [paid, { ...PICKUP, issuing: true }]) {
+      await refused(
+        options,
+        { withoutInvoice: "receipt" },
+        /nincs kiállított számla/,
+      );
+      const made = statusService(options);
+      await close(made, { withoutInvoice: "later" });
+      assert.deepEqual(made.audited[0], {
+        requested: trace("later", "A számla később készül", [
+          "kiállított számla",
+        ]),
+      });
+    }
+  });
+
+  it("a transfer that has not come is asked by itself; said, it closes and stays on the order", async () => {
+    await refused(
+      TRANSFER,
+      { withoutInvoice: "later" },
+      /^Ennek a rendelésnek a pénze még nincs nálunk\. Az átutalás nem érkezett meg/,
+    );
+    const made = statusService(TRANSFER);
+    const result = await close(made, {
+      withoutInvoice: "later",
+      closeUnpaid: true,
+    });
+    assert.deepEqual(made.audited[0], {
+      requested: trace(
+        "later",
+        "A számla később készül",
+        ["kiállított számla", "beérkezett pénz"],
+        "transfer",
+      ),
+    });
+    assert.equal(result.order.pickupUnpaid, "transfer");
+    // recorded in the OS it is in, though the shop has not booked it
+    const arrived = statusService({
+      ...TRANSFER,
+      transferReceipt: { advance: false },
+    });
+    await close(arrived, { withoutInvoice: "later" });
+    assert.equal(
+      (await arrived.orders.detail("order_38", NOW)).pickupUnpaid,
+      undefined,
+    );
+  });
+
+  it("the pickup half of a mixed cart paid by card is asked with an invoice too", async () => {
+    const half = {
+      ...PICKUP,
+      invoice: true,
+      parent: "order_37",
+      payment: paidBy("pp_stripe_stripe", "authorized"),
+    };
+    await refused(
+      half,
+      {},
+      /A kártyát a kosár másik rendelésének Kiszállítása/,
+    );
+    const made = statusService(half);
+    await close(made, { closeUnpaid: true });
+    assert.deepEqual(made.audited[0], {
+      requested: trace(
+        null,
+        "A pénz megérkezése előtt lezárva",
+        ["beérkezett pénz"],
+        "shared_card",
+      ),
+    });
+    // the same hold on a plain card order: the closing takes it, no question
+    const plain = statusService({ ...half, parent: undefined });
+    await close(plain);
+    assert.equal(plain.audited.length, 1);
+  });
+
+  it("if the choice cannot be written down, the order is not closed", async () => {
+    const made = statusService({ ...PICKUP, requestError: true });
+    await assert.rejects(
+      close(made, { withoutInvoice: "receipt" }),
+      /audit write failed/,
+    );
+    assert.deepEqual([made.sent, made.audited], [[], []]);
+  });
+
+  it("with an invoice and its money it closes without a question, and a choice sent anyway leaves no trace", async () => {
+    const made = statusService({
+      ...PICKUP,
+      invoice: true,
+      pickupClosed: { at: "x", by: null },
+    });
+    const result = await close(made, {
+      withoutInvoice: "receipt",
+      closeUnpaid: true,
+    });
+    assert.equal(made.audited.length, 1);
+    assert.deepEqual(
+      [
+        result.order.pickupClosed,
+        result.order.pickupInvoiceMissing,
+        result.order.pickupUnpaid,
+      ],
+      [undefined, undefined, undefined],
+    );
+  });
+
+  it("the page says beforehand what is missing, for a store pickup only", async () => {
+    const said = async (options: Parameters<typeof statusService>[0]) => {
+      const page = await statusService(options).orders.detail("order_38", NOW);
+      return [page.pickupInvoiceMissing, page.pickupUnpaid];
+    };
+    const none = [undefined, undefined];
+    assert.deepEqual(await said(PICKUP), [
+      { stockByInvoice: false, receipt: true },
+      undefined,
+    ]);
+    assert.deepEqual(await said({ ...PICKUP, issuing: true }), [
+      { stockByInvoice: false, receipt: false, issuing: true },
+      undefined,
+    ]);
+    assert.deepEqual(await said(TRANSFER), [
+      { stockByInvoice: false, receipt: false },
+      "transfer",
+    ]);
+    assert.deepEqual(await said({ ...TRANSFER, storePickup: false }), none);
+    assert.deepEqual(await said({ ...TRANSFER, cancelled: true }), none);
+    assert.deepEqual(await said({ ...PICKUP, invoice: true }), none);
+  });
+
   it("a store pickup leaves no personal trace: the choice does not apply there", async () => {
     const { orders, audited } = statusService({
       storePickup: true,
@@ -1315,17 +2635,89 @@ describe("WebshopOrdersService.changeStatus", () => {
     assert.deepEqual(audited, []);
   });
 
-  it("a webshop 5xx is 503; an order without status is 404", async () => {
-    const { orders } = statusService({
-      transitionError: new MedusaAdminHttpError(502, "bad gateway"),
-    });
+  /*
+    Card 52fe30b1. RED when: the sentence claims the status did not change, although the shop may have finished (a capture, a refund) after
+    the answer was lost; or a wait that ran out is a bare 500.
+  */
+  it("no usable answer from the webshop is 503, and it does not claim that nothing happened", async () => {
+    for (const [transitionError, sentence] of [
+      [
+        new MedusaAdminHttpError(502, "bad gateway"),
+        /^A webshop nem adott rendes választ \(HTTP 502\), ezért nem tudjuk, hogy a státusz megváltozott-e\. Töltsd újra/,
+      ],
+      [
+        new DOMException("timed out", "TimeoutError"),
+        /^A webshop nem adott rendes választ, ezért nem tudjuk/,
+      ],
+    ] as const) {
+      const { orders, audited } = statusService({ transitionError });
+      await assert.rejects(
+        orders.changeStatus(
+          "order_38",
+          "closed_unsuccessfully",
+          "user_1",
+          true,
+          NOW,
+        ),
+        (error: unknown) => {
+          assert.ok(error instanceof ServiceUnavailableException);
+          assert.match(error.message, sentence);
+          return true;
+        },
+      );
+      assert.deepEqual(audited, []);
+    }
+  });
+
+  // card 52fe30b1. RED when: a done move looks like a failed one, because the page could not be read again after it
+  it("a move that was done says so when the page cannot be read again", async () => {
+    const { orders, sent, audited } = statusService({});
+    orders.detail = async () => {
+      throw new ServiceUnavailableException("A webshop nem adta ki.");
+    };
     await assert.rejects(
-      orders.changeStatus("order_38", "out_for_delivery", "user_1", true, NOW),
+      orders.changeStatus(
+        "order_38",
+        "closed_unsuccessfully",
+        "user_1",
+        true,
+        NOW,
+      ),
       (error: unknown) => {
         assert.ok(error instanceof ServiceUnavailableException);
+        assert.match(
+          error.message,
+          /^A státusz megváltozott, de a rendelés lapját most nem tudtuk újra beolvasni\./,
+        );
         return true;
       },
     );
+    assert.equal(sent.length, 1);
+    assert.equal(audited.length, 1);
+  });
+
+  // card 52fe30b1. RED when: a done move is answered with an error because its audit row failed, or nothing says who made it
+  it("a done move stands when its audit row cannot be written, and the log names who made it", async () => {
+    const { orders, sent } = statusService({ recordError: true });
+    const logged: string[] = [];
+    Object.assign((orders as unknown as { logger: object }).logger, {
+      error: (message: string) => void logged.push(message),
+    });
+    await orders.changeStatus(
+      "order_38",
+      "closed_unsuccessfully",
+      "user_1",
+      true,
+      NOW,
+    );
+    assert.equal(sent.length, 1);
+    assert.match(
+      logged.join(),
+      /order_38 was moved from stocking to closed_unsuccessfully by user user_1/,
+    );
+  });
+
+  it("an order without status is 404", async () => {
     await assert.rejects(
       statusService({ noStatus: true }).orders.changeStatus(
         "order_38",
@@ -1427,5 +2819,52 @@ describe("the active stock shortage on the list (card ac167fc2, third slice)", (
     } finally {
       reset();
     }
+  });
+});
+
+describe("the canceled orders still owing a transfer back, on the list (card 3aa69811)", () => {
+  /*
+    MI PIROSÍT: ha a lemondott, visszautalandó rendelés a „Nyitott” nézetben nem található a szűrővel (ott a lemondottak nincsenek benne);
+    ha a darabszám a nézettől vagy a szűrőtől függ; ha a már visszautalt vagy a sima rendelés is a szűrő eredményében van.
+  */
+  const rows = [
+    {
+      ...order(1),
+      status: "canceled",
+      transfer_refund: "due" as const,
+      transfer_refund_amount: 11199,
+    },
+    { ...order(2), status: "canceled", transfer_refund: "sent" as const },
+    order(3),
+  ];
+
+  it("finds the due ones in the open view too, and counts them whatever the view and filter", async () => {
+    const open = await service(rows).orders.list({ view: "open" }, NOW);
+    assert.deepEqual(
+      open.items.map((item) => item.id),
+      ["order_3"],
+    );
+    assert.equal(open.transferRefundDue, 1);
+    const filtered = await service(rows).orders.list(
+      { view: "open", transferRefund: "due" },
+      NOW,
+    );
+    assert.deepEqual(
+      filtered.items.map((item) => [item.id, item.transferRefund]),
+      [["order_1", "due"]],
+    );
+    assert.equal(filtered.total, 1);
+    assert.equal(filtered.items[0]!.transferRefundAmount, 11199);
+    assert.equal(filtered.transferRefundDue, 1);
+    const all = await service(rows).orders.list({ view: "all" }, NOW);
+    assert.deepEqual(
+      all.items.map((item) => [item.id, item.transferRefund]).sort(),
+      [
+        ["order_1", "due"],
+        ["order_2", "sent"],
+        ["order_3", undefined],
+      ],
+    );
+    assert.equal(all.transferRefundDue, 1);
   });
 });

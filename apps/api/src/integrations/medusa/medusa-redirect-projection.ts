@@ -60,6 +60,10 @@ export interface RedirectRetargeted {
   brand: number;
   gone: number;
   moved: number;
+  /** Hany kategoria-szabaly megy 410-zel, mert a celja ma nincs a kirakaton (csak ha van); a szamot csak akkor adjuk, ha nem nulla. */
+  categoryGone?: number;
+  /** Hany halott kategoria-cimu szabaly maradt 301, mert egyszerre tul sok lett volna 410 (a korlat); csak ha nem nulla. */
+  categoryGoneHeld?: number;
 }
 
 export type RedirectProjectionOutcome =
@@ -105,10 +109,16 @@ export function redirectChainOf(
 export function redirectRetargetedOf(
   aktiv: Awaited<ReturnType<RedirectSource["activeRedirects"]>>,
 ): RedirectRetargeted {
+  const categoryGone = aktiv.filter((r) => r.target === "category-gone").length;
+  const categoryGoneHeld = aktiv.filter(
+    (r) => r.target === "category-gone-held",
+  ).length;
   return {
     brand: aktiv.filter((r) => r.target === "brand").length,
     gone: aktiv.filter((r) => r.target === "gone").length,
     moved: aktiv.filter((r) => r.target === "moved").length,
+    ...(categoryGone ? { categoryGone } : {}),
+    ...(categoryGoneHeld ? { categoryGoneHeld } : {}),
   };
 }
 
@@ -172,4 +182,10 @@ const lapNelkul = (r: RedirectRetargeted) =>
     : "") +
   (r.moved
     ? `; veglegesen megszunt termek: ${r.moved} sor a helyettesitore vagy a kategoriara`
+    : "") +
+  (r.categoryGone
+    ? `; megszunt kategoria: ${r.categoryGone} regi cim 410`
+    : "") +
+  (r.categoryGoneHeld
+    ? `; MEGSZUNT KATEGORIA, DE VISSZATARTVA: ${r.categoryGoneHeld} regi cim marad 301 (tul sok lett volna 410 egyszerre, nezd meg az elo-halmazt)`
     : "");

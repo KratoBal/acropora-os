@@ -18,6 +18,10 @@ import {
 import { pdfTextLines } from "../../purchasing/supplier-invoice-import/pdf-text-lines.js";
 import { SupplierInvoiceImportService } from "../../purchasing/supplier-invoice-import/supplier-invoice-import.service.js";
 import { normalizeName } from "../missing-invoice-matching.js";
+import {
+  CANDIDATE_ORIGINS,
+  CANDIDATE_READ_STATUSES,
+} from "../missing-invoices.repository.js";
 import { corroboratedBy } from "./invoice-corroboration.js";
 import { authenticationVerdict } from "../../service-drafts/ticket-mail/ticket-mail-message.js";
 import {
@@ -48,6 +52,7 @@ import { LetterClassJevService } from "./letter-class-jev.service.js";
 import {
   InvoiceCollectionRepository,
   UNASSIGNED,
+  type ContentCopy,
   type CollectedDocumentInput,
   type InvoiceCollectionCounts,
   type InvoiceCollectionVerdict,
@@ -172,6 +177,41 @@ interface Found {
 /** A futás szívverésének üteme (lásd `STALE_RUN_AFTER_MS`). */
 export const INVOICE_COLLECTION_HEARTBEAT_MS = 60_000;
 
+/**
+ * IS A COLLECTED FILE ALREADY THERE (task os-hianyzo-szamla-tartalom-duplikatum, acrobot 69866-69874)? The same bytes may be stored
+ * more than once, and not every copy is one the pairing can use. The info@ box is read by the Expected arrivals watcher too, into the
+ * same table: when it got there first and kept the PDF as a MAILBOX document it could not read (FAILED) or read without a kind, that
+ * copy is no candidate (MAILBOX is not a candidate origin, and the read branch needs READ and a kind: `queryExclusion`). The check used
+ * to look only at the oldest copy and call ANY copy that was not UNASSIGNED "the same content": the collector dropped its own copy, the
+ * invoice was no candidate anywhere, and no screen showed it (Aquarioom proformas CM9437 and CM9480, December 2026: the 863 250 HUF
+ * debit of 2026-12-09 named CM9480 and stayed unpaired).
+ *
+ * So a copy keeps the file out only when it counts for something: a candidate, a copy a human decides on (any review state but
+ * UNASSIGNED), or one the mailbox marked as a duplicate or superseded. A silent MAILBOX copy (FAILED, or READ without a kind) does not;
+ * the collector then stores its own copy, which the pairing merges with the other by its bytes (`sha:` identity). An UNASSIGNED copy
+ * is still read again and promoted instead of a second one being made.
+ */
+export function sameContentVerdict(copies: readonly ContentCopy[]): {
+  duplicate: boolean;
+  unassigned: ContentCopy | null;
+} {
+  const silent = (copy: ContentCopy) =>
+    copy.reviewState === null &&
+    !(CANDIDATE_ORIGINS as readonly string[]).includes(copy.origin) &&
+    (copy.status === "FAILED" ||
+      ((CANDIDATE_READ_STATUSES as readonly string[]).includes(copy.status) &&
+        copy.kind === null));
+  const duplicate = copies.some(
+    (copy) => copy.reviewState !== UNASSIGNED && !silent(copy),
+  );
+  return {
+    duplicate,
+    unassigned: duplicate
+      ? null
+      : (copies.find((copy) => copy.reviewState === UNASSIGNED) ?? null),
+  };
+}
+
 @Injectable()
 export class InvoiceCollectionService {
   private readonly logger = new Logger(InvoiceCollectionService.name);
@@ -188,16 +228,21 @@ export class InvoiceCollectionService {
     private readonly environment: NodeJS.ProcessEnv = process.env,
     /**
      * A LEVÉL-BESOROLÓ (levél-válogatás terv, 3. szelet, nautilus #1356). A
-     * kapcsolója a sajátja (`JEV_LETTER_CLASS`, alapból KI): kikapcsolva `null`
-     * jön, és a fájl UNMATCHED marad.
+     * kapcsolója a sajátja (`JEV_LETTER_CLASS`, alapból KI): kikapcsolva a
+     * `classify` `null`-t ad, és a fájl UNMATCHED marad.
+     *
+     * Both tokens are named explicitly (task os-gyujto-di-szabalyok): under `strict` the `X | null` type emits an `Object` token, Nest
+     * has no provider for it, and @Optional() made both dependencies a silent null in live until 2026-12-10.
      */
     @Optional()
+    @Inject(LetterClassJevService)
     private readonly classifier: LetterClassJevService | null = null,
     /**
      * AZ ISMERT SZÁLLÍTÓ SZABÁLYAI (`supplier-rule.ts`). A kapcsolója a sajátja (`INVOICE_SUPPLIER_RULES=live`, alapból KI):
      * kikapcsolva a kötetlen PDF emberre vár, mint eddig.
      */
     @Optional()
+    @Inject(SupplierRulesRepository)
     private readonly supplierRules: SupplierRulesRepository | null = null,
   ) {}
 
@@ -226,7 +271,12 @@ export class InvoiceCollectionService {
     this.dry = [];
     try {
       const counts = emptyCounts();
-      const { failed, paused } = await this.collectAll(sources, counts, true);
+      const { failed, paused } = await this.collectAll(
+        sources,
+        counts,
+        true,
+        true,
+      );
       const changes = this.dry;
       if (failed.length || paused.length)
         changes.push(
@@ -283,8 +333,16 @@ export class InvoiceCollectionService {
       const retryUnmatched =
         options.forceRetry ||
         (await this.repository.unmatchedRetryDue(new Date()));
+      // the same-content drops with no document: only when the rules changed (or a forced re-read), not the daily retry (Gmail quota)
+      const retrySameContent =
+        options.forceRetry || (await this.repository.rulesChanged());
       const { failed: failedSources, paused: pausedSources } =
-        await this.collectAll(sources, counts, retryUnmatched);
+        await this.collectAll(
+          sources,
+          counts,
+          retryUnmatched,
+          retrySameContent,
+        );
       const notes = [...failedSources, ...pausedSources];
       await this.repository.finishRun(
         runId,
@@ -309,6 +367,7 @@ export class InvoiceCollectionService {
     sources: InvoiceCollectionSourceConfig[],
     counts: InvoiceCollectionCounts,
     retryUnmatched: boolean,
+    retrySameContent = false,
   ): Promise<{ failed: string[]; paused: string[] }> {
     // a saját bankszámláink: futásonként egyszer, frissen
     this.ownAccountDigits = null;
@@ -317,7 +376,7 @@ export class InvoiceCollectionService {
     const pausedSources: string[] = [];
     for (const source of sources) {
       try {
-        await this.collect(source, counts, retryUnmatched);
+        await this.collect(source, counts, retryUnmatched, retrySameContent);
       } catch (error) {
         // egy forrás hibája (lejárt kulcs) a többit nem állítja meg
         const code =
@@ -418,6 +477,7 @@ export class InvoiceCollectionService {
     config: InvoiceCollectionSourceConfig,
     counts: InvoiceCollectionCounts,
     retryUnmatched: boolean,
+    retrySameContent = false,
   ): Promise<void> {
     const google = this.google({
       credentials: config.credentials,
@@ -429,6 +489,7 @@ export class InvoiceCollectionService {
         config.source,
         files.map((file) => file.id),
         retryUnmatched,
+        retrySameContent,
       );
       for (const file of files.filter((f) => !seen.has(f.id))) {
         let content: Buffer;
@@ -466,7 +527,12 @@ export class InvoiceCollectionService {
       config.user,
       invoiceCollectionMailQuery(invoiceCollectionDays(this.environment)),
     );
-    const seen = await this.repository.seen(config.source, ids, retryUnmatched);
+    const seen = await this.repository.seen(
+      config.source,
+      ids,
+      retryUnmatched,
+      retrySameContent,
+    );
     for (const id of ids.filter((messageId) => !seen.has(messageId))) {
       const message = await google.gmailPdfMessage(config.user, id);
       for (let i = 0; i < message.skippedTooLarge; i++) {
@@ -558,9 +624,11 @@ export class InvoiceCollectionService {
       );
       return verdict;
     };
-    const earlier = await this.repository.documentByContent(sha256);
-    if (earlier && earlier.reviewState !== UNASSIGNED)
-      return skip("DUPLICATE", "SAME_CONTENT");
+    const content = sameContentVerdict(
+      await this.repository.documentsByContent(sha256),
+    );
+    if (content.duplicate) return skip("DUPLICATE", "SAME_CONTENT");
+    const earlier = content.unassigned;
     // a copy that is stored but not yet tied: the file is read again to see
     // whether it ties NOW (a new feed row, a corrected rule); if it does, the
     // stored document is promoted instead of a second one being created

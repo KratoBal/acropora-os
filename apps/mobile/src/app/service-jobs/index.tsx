@@ -139,7 +139,8 @@ export default function ServiceJobListScreen() {
   const [eszkozKereses, setEszkozKereses] = useState("");
   const eszkozok = useQuery({
     queryKey: ["uj-jegy-eszkozok", eszkozKereses],
-    queryFn: () => listAssets(1, 50, eszkozKereses),
+    // IN_PLACE: a broken or idle machine is exactly what gets a ticket, only a retired one is out (as in new.tsx)
+    queryFn: () => listAssets(1, 50, eszkozKereses, "", "IN_PLACE"),
     enabled:
       ujJegyNyitva &&
       status === "authenticated" &&

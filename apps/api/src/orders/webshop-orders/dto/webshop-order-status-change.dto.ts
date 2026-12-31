@@ -1,8 +1,17 @@
 import {
+  PICKUP_RECEIPT_NUMBER_MAX,
   WEBSHOP_ORDER_STATUSES,
+  WEBSHOP_PICKUP_CLOSE_CHOICES,
   type WebshopOrderStatus,
+  type WebshopPickupCloseChoice,
 } from "@acropora/types";
-import { IsBoolean, IsIn, IsOptional, IsString } from "class-validator";
+import {
+  IsBoolean,
+  IsIn,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from "class-validator";
 
 export class WebshopOrderStatusChangeDto {
   @IsIn([...WEBSHOP_ORDER_STATUSES])
@@ -29,4 +38,20 @@ export class WebshopOrderStatusChangeDto {
   @IsOptional()
   @IsBoolean()
   personalDelivery?: boolean;
+
+  /** Bolti átvétel lezárása számla nélkül: a vevő nyugtát kapott, vagy a számla később készül. Csak akkor számít, ha nincs számla. */
+  @IsOptional()
+  @IsIn([...WEBSHOP_PICKUP_CLOSE_CHOICES])
+  withoutInvoice?: WebshopPickupCloseChoice;
+
+  /** Bolti átvétel lezárása úgy, hogy a pénz még nincs meg: külön kimondva (acrobot 85963). */
+  @IsOptional()
+  @IsBoolean()
+  closeUnpaid?: boolean;
+
+  /** A pénztárgép-nyugta száma a `withoutInvoice` mellé, ha a kezelő tudja. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(PICKUP_RECEIPT_NUMBER_MAX)
+  receiptNumber?: string;
 }

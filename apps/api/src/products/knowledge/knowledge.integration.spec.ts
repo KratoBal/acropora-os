@@ -499,4 +499,164 @@ describe("Termékismeret, adatbázison", { skip: gate.mode === "skip" }, () => {
     assert.doesNotMatch(JSON.stringify(hit.knowledgeFacts), /gyarto\.example/);
     await prisma.aiProductSearchDocument.deleteMany({ where: { productId } });
   });
+
+  // card f492ae16: through the real rows, a mode the sources disagree on is not a missing one
+  it("az AI keresés az adagot vitatott adagolási mód mellett nem hozza, emberi döntés után igen", async () => {
+    const service = knowledge();
+    const actor = { id: userId };
+    const word = `Vitatottszó${suffix}`;
+    const { id: productId } = await prisma.product.create({
+      data: { name: `${PREFIX}${word} Amino` },
+    });
+    assert.ok(await writeSearchDocument(prisma, productId));
+    const fields = async () => {
+      const { rows } = await new AiProductSearchRepository().search(word, 10);
+      const hit = rows.find((r) => r.id === productId);
+      assert.ok(hit, "the product is found");
+      return (hit.knowledgeFacts ?? []).map((f) => f.field);
+    };
+    const mode = (value: string, page: string) =>
+      service.addEvidence(
+        productId,
+        {
+          field: "dosingMode",
+          raw: `mode: ${value}`,
+          value,
+          url: `https://gyarto.example.invalid/${page}`,
+          sourceType: "MANUFACTURER_PAGE",
+        },
+        actor,
+      );
+
+    const dose = await service.addEvidence(
+      productId,
+      {
+        field: "dosing",
+        raw: "1 ml per 100 L daily",
+        value: "1 ml/100 L/day",
+        url: "https://gyarto.example.invalid/adag",
+        sourceType: "MANUFACTURER_PAGE",
+      },
+      actor,
+    );
+    await service.accept(productId, dose.fieldResultId, actor);
+    assert.deepEqual(await fields(), ["dosing"], "no mode recorded");
+
+    assert.equal((await mode("FIXED", "egy")).status, "VERIFIED");
+    assert.deepEqual(await fields(), ["dosing"], "the mode agrees");
+
+    const conflict = await mode("TEST_DEPENDENT", "ketto");
+    assert.equal(conflict.status, "CONFLICTING_SOURCES");
+    assert.deepEqual(await fields(), [], "disputed, nobody accepted it");
+
+    await service.accept(productId, conflict.fieldResultId, actor);
+    assert.deepEqual(await fields(), [], "accepted as a conflict");
+
+    await service.resolve(productId, conflict.fieldResultId, "FIXED", actor);
+    assert.deepEqual(await fields(), ["dosing", "dosingMode"], "settled");
+    await prisma.aiProductSearchDocument.deleteMany({ where: { productId } });
+  });
+
+  // task t-20261225-vitatott-adag: the rule's own dose, and a later run
+  it("az AI keresés a szabály elfogadta adagot egy későbbi ütközés után nem hozza, emberi döntés után igen", async () => {
+    const service = knowledge();
+    const actor = { id: userId };
+    const word = `Adagvitaszó${suffix}`;
+    const { id: productId } = await prisma.product.create({
+      data: { name: `${PREFIX}${word} Amino` },
+    });
+    assert.ok(await writeSearchDocument(prisma, productId));
+    const dose = async () => {
+      const { rows } = await new AiProductSearchRepository().search(word, 10);
+      const hit = rows.find((r) => r.id === productId);
+      assert.ok(hit, "the product is found");
+      return (hit.knowledgeFacts ?? []).map((f) => f.value);
+    };
+    const page = "https://gyarto.example.invalid/adag";
+    const say = (value: string, url: string) =>
+      service.addEvidence(
+        productId,
+        {
+          field: "dosing",
+          raw: `dose: ${value}`,
+          value,
+          url,
+          sourceType: "MANUFACTURER_PAGE",
+        },
+        actor,
+      );
+    /** A finished run that took no dose from the page. */
+    const missing = (outcome: "FETCHED" | "UNAVAILABLE") =>
+      prisma.productEnrichmentRun.create({
+        data: {
+          status: "COMPLETED",
+          requestedById: userId,
+          productLimit: 1,
+          requestLimit: 1,
+          products: {
+            create: {
+              productId,
+              checkedAt: new Date(),
+              sourceCount: 1,
+              fieldCount: 0,
+              fetches: {
+                create: {
+                  sourceKind: "MANUFACTURER",
+                  url: page,
+                  outcome,
+                  fetchedAt: new Date(),
+                },
+              },
+              fields: {
+                create: {
+                  field: "dosing",
+                  tier: "C",
+                  status: "MISSING",
+                  evidence: [],
+                },
+              },
+            },
+          },
+        },
+        select: { id: true },
+      });
+
+    const first = await say("1 ml/100 L/day", page);
+    await service.accept(
+      productId,
+      first.fieldResultId,
+      actor,
+      undefined,
+      "AUTO_V1",
+    );
+    assert.deepEqual(await dose(), ["1 ml/100 L/day"], "accepted by the rule");
+
+    await missing("UNAVAILABLE");
+    assert.deepEqual(await dose(), ["1 ml/100 L/day"], "the page was not read");
+
+    const { id: readRun } = await missing("FETCHED");
+    assert.deepEqual(await dose(), [], "the page was read, and has no dose");
+    await prisma.productEnrichmentRun.delete({ where: { id: readRun } });
+
+    await say("1 ml/100 L/day", page);
+    assert.deepEqual(await dose(), ["1 ml/100 L/day"], "said again");
+
+    const conflict = await say("2 ml/100 L/day", `${page}-2`);
+    assert.equal(conflict.status, "CONFLICTING_SOURCES");
+    assert.deepEqual(await dose(), [], "disputed");
+    await missing("UNAVAILABLE");
+    assert.deepEqual(await dose(), [], "still disputed");
+
+    const again = await say("1 ml/100 L/day", page);
+    const settled = await say("2 ml/100 L/day", `${page}-2`);
+    assert.equal(settled.status, "CONFLICTING_SOURCES", again.status);
+    await service.resolve(
+      productId,
+      settled.fieldResultId,
+      "2 ml/100 L/day",
+      actor,
+    );
+    assert.deepEqual(await dose(), ["2 ml/100 L/day"], "a person decided");
+    await prisma.aiProductSearchDocument.deleteMany({ where: { productId } });
+  });
 });

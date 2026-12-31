@@ -58,8 +58,12 @@ const INTERNAL_PREFIXES = [
   // the loyalty card's Wallet switch, link secret and link lifetime (card e295215d, 5th slice); the Google part is under GOOGLE_
   "LOYALTY_WALLET",
   "MEDUSA_",
+  // the MPL tracking address (card 0588e52b); the Packli client's settings are under PACKLI_
+  "MPL_",
   "NAV_",
   "OTP_",
+  // the MPL carrier through Packli (card 0588e52b): its mode, token, service ids and currency id
+  "PACKLI_",
   "SIMPLEPAY_",
   "SUPPLIER_INVOICE_",
   "SUTYERAK_",
@@ -75,6 +79,8 @@ const INTERNAL_NAMES = new Set([
   "REDIS_URL",
   // the bank-transfer paid marks' switch (card aeddb2c3): it turns on writes to Számlázz.hu
   "BANK_TRANSFER_MARK_PAID",
+  // the Stripe card paid marks' switch (E8): it turns on writes to Számlázz.hu
+  "STRIPE_MARK_PAID",
 ]);
 
 /** Why `name` must not be in the ReefClub environment, or null if it may. */

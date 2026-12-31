@@ -8,6 +8,7 @@ import {
   BadRequestException,
   ConflictException,
   ServiceUnavailableException,
+  type HttpException,
 } from "@nestjs/common";
 import { Prisma } from "@acropora/database";
 import type {
@@ -102,11 +103,13 @@ function setup(
     row?: BillingDocumentRow | null;
     env?: NodeJS.ProcessEnv;
     claim?: boolean;
-    previous?: { invoiceId: string } | null;
+    previous?: { invoiceId: string; outcome?: string } | null;
     sendError?: Error;
     sender?: boolean;
     /** The mail's language by the document's order (d5c6befd); left out = no language service, as before. */
     language?: "hu" | "en";
+    /** What the shop says of the document's webshop order (card cc4a8ccb); left out = open. */
+    cancelled?: "canceled" | "unreadable" | null;
   } = {},
 ) {
   const calls = {
@@ -150,11 +153,62 @@ function setup(
     options.language === undefined
       ? null
       : ({ of: async () => options.language } as never),
+    { of: async () => options.cancelled ?? null } as never,
   );
   return { service, calls };
 }
 
+/** The refusal's class and its machine code: the status alone does not say whether the letter went out. */
+const answeredWith =
+  (type: new (...args: never[]) => HttpException, code: string) =>
+  (error: unknown) =>
+    error instanceof type &&
+    (error.getResponse() as { code?: string }).code === code;
+
 describe("BillingDocumentEmailService", () => {
+  /*
+    THE SENDER (acrobot 75812): the mail went with the ticket@ sender's default name, "Acropora Hibajegy kezelő". WHAT TURNS RED: a
+    billing mail without its own From; a webshop order's document (its own source or its proforma's) under the company name, or the
+    reverse; an env override that is ignored; the address leaving the ticket@ account unasked.
+  */
+  it("sends under the company's name, a webshop order's document under the shop's, from the ticket@ account", async () => {
+    const plain = setup();
+    await plain.service.send("doc-1", input(), USER);
+    assert.equal(
+      plain.calls.sent[0]!.from,
+      '"Acropora Kft." <ticket@acropora.hu>',
+    );
+    for (const over of [
+      { sourceType: "WEBSHOP_ORDER", sourceId: "order_1" },
+      {
+        proformaInvoice: {
+          id: "p-1",
+          invoiceNumber: "D-1",
+          sourceType: "WEBSHOP_ORDER",
+          sourceId: "order_1",
+        },
+      },
+    ]) {
+      const shop = setup({ row: row(over) });
+      await shop.service.send("doc-1", input(), USER);
+      assert.equal(
+        shop.calls.sent[0]!.from,
+        '"Acropora tengeri akvarisztika" <ticket@acropora.hu>',
+        JSON.stringify(over),
+      );
+    }
+    const custom = setup({
+      env: {
+        ...OPEN,
+        GMAIL_TICKET_USER: "szamla@acropora.hu",
+        BILLING_DOCUMENT_MAIL_FROM_NAME: "Acropora Számlázás",
+      },
+    });
+    await custom.service.send("doc-1", input(), USER);
+    assert.match(custom.calls.sent[0]!.from!, /<szamla@acropora\.hu>$/);
+    assert.doesNotMatch(custom.calls.sent[0]!.from!, /Acropora Kft\./);
+  });
+
   it("sends once: the rendered text, the three recipient lists and the stored PDF", async () => {
     const { service, calls } = setup();
     const detail = await service.send("doc-1", input(), USER);
@@ -228,9 +282,50 @@ describe("BillingDocumentEmailService", () => {
   });
 
   it("answers a repeated requestId with the document, without sending again", async () => {
-    const { service, calls } = setup({ previous: { invoiceId: "doc-1" } });
+    const { service, calls } = setup({
+      previous: { invoiceId: "doc-1", outcome: "SENT" },
+    });
     await service.send("doc-1", input(), USER);
     assert.deepEqual([calls.claim, calls.sent.length], [0, 0]);
+  });
+
+  /*
+    A FAILED SEND IS KNOWN NOT TO HAVE GONE (card 67fea282): the same request sends again. WHAT TURNS RED: a second press after a failure
+    that answers as if the letter went, or a replay that sends although the letter may have gone since (another send, or one unanswered).
+  */
+  it("sends again when the same request failed, whatever mode the stale page names", async () => {
+    const { service, calls } = setup({
+      previous: { invoiceId: "doc-1", outcome: "FAILED" },
+      row: row({ emailStatus: "FAILED" }),
+    });
+    await service.send("doc-1", input(), USER);
+    assert.equal(calls.sent.length, 1);
+    assert.deepEqual(
+      [calls.finished[0]!.mode, calls.finished[0]!.outcome],
+      ["RETRY", "SENT"],
+    );
+  });
+
+  it("does not send a failed request again once the letter went out, is going, or may have gone", async () => {
+    for (const overrides of [
+      { emailStatus: "SENT" },
+      { emailStatus: "SENDING" },
+      {
+        emailStatus: "FAILED",
+        mailDeliveries: [{ outcome: "INDETERMINATE" }],
+      },
+    ]) {
+      const { service, calls } = setup({
+        previous: { invoiceId: "doc-1", outcome: "FAILED" },
+        row: row(overrides as never),
+      });
+      await service.send("doc-1", input(), USER).catch(() => undefined);
+      assert.deepEqual(
+        [calls.claim, calls.sent.length],
+        [0, 0],
+        JSON.stringify(overrides),
+      );
+    }
   });
 
   it("refuses a requestId that belongs to another document", async () => {
@@ -297,7 +392,7 @@ describe("BillingDocumentEmailService", () => {
       const { service, calls } = setup({ env, sender });
       await assert.rejects(
         service.send("doc-1", input(), USER),
-        ServiceUnavailableException,
+        answeredWith(ServiceUnavailableException, "MAIL_NOT_SENT"),
       );
       assert.deepEqual([calls.claim, calls.sent.length], [0, 0]);
     }
@@ -316,7 +411,7 @@ describe("BillingDocumentEmailService", () => {
     const failed = setup({ sendError: new Error("SMTP 550") });
     await assert.rejects(
       failed.service.send("doc-1", input(), USER),
-      BadGatewayException,
+      answeredWith(BadGatewayException, "MAIL_NOT_SENT"),
     );
     assert.equal(failed.calls.finished[0]!.outcome, "FAILED");
 
@@ -325,8 +420,46 @@ describe("BillingDocumentEmailService", () => {
     });
     await assert.rejects(
       unknown.service.send("doc-1", input(), USER),
-      ServiceUnavailableException,
+      answeredWith(ServiceUnavailableException, "MAIL_OUTCOME_UNKNOWN"),
     );
     assert.equal(unknown.calls.finished[0]!.outcome, "INDETERMINATE");
+  });
+});
+
+// card cc4a8ccb. RED when: the proforma of a canceled webshop order goes out from the billing page, or its invoice does not
+describe("the proforma of an order that is over", () => {
+  const shopRow = (documentType: string) =>
+    row({
+      documentType,
+      sourceType: "WEBSHOP_ORDER",
+      sourceId: "order_1",
+    } as never);
+
+  it("is refused, nothing is claimed or sent", async () => {
+    for (const [cancelled, status, message] of [
+      ["canceled", 409, /le van mondva a webshopban: a díjbekérő nem küldhető/],
+      ["unreadable", 503, /a díjbekérő most nem megy ki/],
+    ] as const) {
+      const s = setup({ row: shopRow("PROFORMA"), cancelled });
+      await assert.rejects(
+        s.service.send("doc-1", input(), USER),
+        (error: HttpException) =>
+          error.getStatus() === status &&
+          message.test(JSON.stringify(error.getResponse())),
+        cancelled,
+      );
+      assert.deepEqual([s.calls.claim, s.calls.sent.length], [0, 0]);
+    }
+  });
+
+  it("an open order's proforma and a canceled order's invoice go out", async () => {
+    for (const [documentType, cancelled] of [
+      ["PROFORMA", null],
+      ["INVOICE", "canceled"],
+    ] as const) {
+      const s = setup({ row: shopRow(documentType), cancelled });
+      await s.service.send("doc-1", input(), USER);
+      assert.equal(s.calls.sent.length, 1, documentType);
+    }
   });
 });

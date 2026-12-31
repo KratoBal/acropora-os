@@ -1,4 +1,5 @@
 import type {
+  BillingEmailMode,
   BillingIssueConfirmation,
   WebshopInvoiceConfirmation,
   WebshopInvoiceIssueResult,
@@ -9,6 +10,7 @@ import type {
   WebshopOrderDetail,
   WebshopOrderListQuery,
   WebshopOrderListResponse,
+  WebshopOrderParcelCancelResult,
   WebshopOrderParcelResult,
   WebshopOrderStatus,
   WebshopOrderStatusChangeResult,
@@ -31,10 +33,14 @@ import type {
   WebshopOrderShortageOpenInput,
   WebshopOrderShortageResolveInput,
   WebshopOrderShortageView,
+  WebshopPickupCloseChoice,
   WebshopPickupPointSearch,
   WebshopTransferReceiptInput,
+  WebshopTransferRefundInput,
   WebshopOrderTaxCheck,
   WebshopOrderTransferSwitchResult,
+  WebshopMplDayCloseListResponse,
+  WebshopMplDayCloseResult,
 } from "@acropora/types";
 import { API_PREFIX } from "./api-prefix";
 import { pdfBlob } from "./billing-documents";
@@ -55,6 +61,8 @@ export const WEBSHOP_ORDER_QUERY_KEYS = [
   "customerType",
   "newCustomer",
   "shortage",
+  "transferRefund",
+  "invoiceOwed",
   "sort",
   "direction",
   "page",
@@ -66,6 +74,13 @@ const advanceBody = (advance: WebshopProformaAdvance) =>
   "percent" in advance
     ? { advancePercent: advance.percent }
     : { advanceAmount: advance.amount };
+
+/** A bolti átvétel lezárásának kimondott választásai: a számla helyett mi van, és hogy a pénz nélkül is zárható. */
+export interface PickupCloseInput {
+  withoutInvoice?: WebshopPickupCloseChoice;
+  receiptNumber?: string;
+  closeUnpaid?: true;
+}
 
 export const webshopOrdersApi = {
   /** A rendelés adószáma a NAV-nál (c977aed2, P2): kérésre, minden hívás egy NAV-kérés. */
@@ -100,6 +115,8 @@ export const webshopOrdersApi = {
     overrideReason?: string,
     /** A személyes kiszállítás választása (Luca, 2026-11-20): csak akkor megy, ha igaz. */
     personalDelivery?: boolean,
+    /** Bolti átvétel lezárása számla vagy beérkezett pénz nélkül. Csak az megy, amit a kezelő jelölt. */
+    pickup?: PickupCloseInput,
   ) {
     return apiRequest<WebshopOrderStatusChangeResult>(
       `/webshop-orders/${encodeURIComponent(id)}/status`,
@@ -111,6 +128,7 @@ export const webshopOrdersApi = {
           notifyCustomer,
           ...(overrideReason ? { overrideReason } : {}),
           ...(personalDelivery ? { personalDelivery: true } : {}),
+          ...pickup,
         }),
       },
     );
@@ -343,6 +361,17 @@ export const webshopOrdersApi = {
       { method: "PUT", body: JSON.stringify({ thresholds }) },
     );
   },
+  recordTransferRefund(
+    token: string,
+    id: string,
+    input: WebshopTransferRefundInput,
+  ) {
+    return apiRequest<WebshopOrderDetail>(
+      `/webshop-orders/${encodeURIComponent(id)}/transfer-refund`,
+      token,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
   /** A legutóbbi státuszlevél újraküldése. */
   resendStatusMail(token: string, id: string) {
     return apiRequest<WebshopOrderStatusChangeResult>(
@@ -375,11 +404,25 @@ export const webshopOrdersApi = {
    * A SZÁMLA MEGERŐSÍTŐ ABLAKÁNAK ADATAI (kártya 7ba97e0d, S2): a rendelés
    * számla-vázlata, ahogy a kiállítás építené (elmentve), és az összesítője.
    */
-  invoiceSummary(token: string, id: string) {
+  /** "Partner frissítése a rendelés adataival" (75969): the invoice's partner takes the order's billing data. */
+  syncInvoiceBuyer(token: string, id: string) {
+    return apiRequest<{ customerId: string }>(
+      `/webshop-orders/${encodeURIComponent(id)}/invoice/buyer-sync`,
+      token,
+      { method: "POST" },
+    );
+  },
+  invoiceSummary(token: string, id: string, paymentMethod?: string | null) {
     return apiRequest<WebshopInvoiceSummary>(
       `/webshop-orders/${encodeURIComponent(id)}/invoice/summary`,
       token,
-      { method: "POST" },
+      paymentMethod
+        ? {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ paymentMethod }),
+          }
+        : { method: "POST" },
     );
   },
   /**
@@ -456,21 +499,22 @@ export const webshopOrdersApi = {
     confirmation?: BillingIssueConfirmation,
     /** What the window was opened with (an advance, card d31a66a3, 2a) and the amount it showed: every first send carries it. */
     shown?: { advance?: WebshopProformaAdvance; grossAmount: string },
+    /** Which send this press is (card 67fea282): a press after a lost answer repeats it, so one letter goes. */
+    press?: { requestId: string; mode: BillingEmailMode },
   ) {
     return apiRequest<WebshopOrderDetail>(
       `/webshop-orders/${encodeURIComponent(id)}/proforma`,
       token,
-      confirmation
-        ? {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              ...confirmation,
-              ...(shown?.advance ? advanceBody(shown.advance) : {}),
-              ...(shown ? { grossAmount: shown.grossAmount } : {}),
-            }),
-          }
-        : { method: "POST" },
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...confirmation,
+          ...(shown?.advance ? advanceBody(shown.advance) : {}),
+          ...(shown ? { grossAmount: shown.grossAmount } : {}),
+          ...press,
+        }),
+      },
     );
   },
   /** The proforma's confirmation window: the draft the first send would issue, and where it goes (the order's e-mail). */
@@ -520,12 +564,50 @@ export const webshopOrdersApi = {
     );
   },
   /** Csomagfeladás a szállítónál; a válasz a friss adatlap és a „Feladtuk” levél sorsa. */
-  createParcel(token: string, id: string, size?: WebshopParcelSize) {
+  /** `weightKg`: MPL only (the Posta asks it), with an MPL size (card 0588e52b). */
+  createParcel(
+    token: string,
+    id: string,
+    size?: WebshopParcelSize,
+    weightKg?: number,
+  ) {
     return apiRequest<WebshopOrderParcelResult>(
       `/webshop-orders/${encodeURIComponent(id)}/parcel`,
       token,
-      { method: "POST", body: JSON.stringify(size ? { size } : {}) },
+      {
+        method: "POST",
+        body: JSON.stringify({
+          ...(size ? { size } : {}),
+          ...(weightKg !== undefined ? { weightKg } : {}),
+        }),
+      },
     );
+  },
+  /** Az MPL napi zárása (card 0588e52b, d2): a Posta lezárja a nap MPL-csomagjait, és a feladójegyzéket adja. */
+  closeMplDay(token: string) {
+    return apiRequest<WebshopMplDayCloseResult>(
+      "/webshop-orders/mpl/day-close",
+      token,
+      { method: "POST", body: "{}" },
+    );
+  },
+  /** A korábbi MPL-zárások, a legújabb elöl (card 0588e52b). */
+  mplDayCloses(token: string, page: number) {
+    return apiRequest<WebshopMplDayCloseListResponse>(
+      `/webshop-orders/mpl/day-closes?page=${page}`,
+      token,
+    );
+  },
+  async mplManifest(
+    token: string,
+    closeId: string,
+    manifestId: string,
+  ): Promise<Blob> {
+    const response = await fetch(
+      `${API_PREFIX}/webshop-orders/mpl/day-closes/${encodeURIComponent(closeId)}/manifests/${encodeURIComponent(manifestId)}`,
+      { credentials: "same-origin", headers: apiAuthHeaders(token) },
+    );
+    return pdfBlob(response, "A feladójegyzék nem tölthető le.");
   },
   /** A meglévő csomag címkéje (újranyomtatás is: új csomagot sosem hoz létre). */
   async parcelLabel(token: string, id: string): Promise<Blob> {
@@ -534,6 +616,14 @@ export const webshopOrdersApi = {
       { credentials: "same-origin", headers: apiAuthHeaders(token) },
     );
     return pdfBlob(response, "A címke nem tölthető le.");
+  },
+  /** A kész MPL-csomag törlése a Postánál, a napi zárásig (card 0588e52b). */
+  cancelParcel(token: string, id: string) {
+    return apiRequest<WebshopOrderParcelCancelResult>(
+      `/webshop-orders/${encodeURIComponent(id)}/parcel/cancel`,
+      token,
+      { method: "POST", body: "{}" },
+    );
   },
   /** A bizonytalan csomag-foglalás feloldása (a szállító felületén ellenőrzés után). */
   releaseParcel(token: string, id: string) {

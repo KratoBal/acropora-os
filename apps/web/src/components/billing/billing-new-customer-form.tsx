@@ -13,6 +13,7 @@ import { useState } from "react";
 
 import { customersApi } from "@/lib/api/customers";
 import { navTaxpayerApi } from "@/lib/api/nav-taxpayer";
+import { navLookupErrorText } from "@/lib/integrations/connection-error-text";
 import { viesVatApi } from "@/lib/api/vies-vat";
 import { ViesMissingDetails } from "@/components/vies/vies-missing-details";
 
@@ -156,11 +157,7 @@ export function BillingNewCustomerForm({
       }
       setNotice("Cégadatok betöltve a NAV nyilvántartásából.");
     } catch (cause) {
-      setError(
-        cause instanceof Error && cause.message
-          ? cause.message
-          : "A cégadatok nem kérdezhetők le.",
-      );
+      setError(navLookupErrorText(cause));
     } finally {
       setBusy(false);
     }

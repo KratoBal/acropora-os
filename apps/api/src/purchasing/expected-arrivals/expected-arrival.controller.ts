@@ -36,6 +36,24 @@ export class ExpectedArrivalController {
     return this.intake.sync("MANUAL");
   }
 
+  /** OLVASATLAN MELLÉKLETEK (card bc73bb39): the unread mailbox PDFs nobody has handled, with their error code. */
+  @Get("documents/unread")
+  @RequirePermissions(PERMISSIONS.PURCHASING_VIEW)
+  unreadDocuments() {
+    return this.intake.unreadDocuments();
+  }
+
+  /** ÚJRAOLVASÁS: one unread document read again from its kept bytes (after an adapter fix), audited. */
+  @Post("documents/:documentId/reread")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.PURCHASING_MANAGE)
+  reread(
+    @Param("documentId") documentId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.intake.reread(documentId, user.id);
+  }
+
   // After "sync": a literal route first, then the parameter.
   @Get(":id")
   @RequirePermissions(PERMISSIONS.PURCHASING_VIEW)

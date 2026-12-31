@@ -42,10 +42,16 @@ import {
 } from "./medusa-variant-barcode.js";
 import type {
   VariantBarcodeSyncReport,
+  DefaultVariantTitleReport,
   VariantOmnibusSyncReport,
 } from "./medusa-product-projection.service.js";
 import type { LowestPriceDatabase } from "../../products/price-history/lowest-price.reader.js";
 import { livestockArrivalMetadata } from "./medusa-livestock-arrival.js";
+import {
+  type ArrivalReceiptSource,
+  latestArrivalReceipts,
+  livestockArrivedMetadata,
+} from "./medusa-livestock-arrived.js";
 import {
   husbandryMetadata,
   projectHusbandryEnabled,
@@ -117,6 +123,14 @@ import {
   describeMissingAccessoryMapping,
   describeMissingSimilarMapping,
 } from "./medusa-relations.policy.js";
+import { rewriteSavedImageSources } from "./medusa-description-images.js";
+import {
+  buildSkuLookup,
+  decidePackageComponents,
+  describeMissingPackageComponents,
+  packageComponentRows,
+  packageComponentsMetadataValue,
+} from "./medusa-package-components.policy.js";
 import {
   parseBatchArguments,
   selectBatchTargets,
@@ -308,13 +322,31 @@ export interface KorlatProjekcio {
   orderQuantityStep: string | null;
 }
 
+/** The OS's own order limits on the product (`Product.ownMinimumOrderQuantity`, `ownOrderQuantityStep`), written only by the OS. */
+export interface SajatKorlatok {
+  ownMinimumOrderQuantity?: { toString(): string } | null;
+  ownOrderQuantityStep?: { toString(): string } | null;
+}
+
+/**
+ * AZ OS SAJAT KORLATA ELOBB, MEZONKENT (acrobot 77810, kartya 53e6be68): a minimum es a lepeskoz, ha az OS kimondta, felulirja a tukret; az
+ * ures sajat ertek a tukret hagyja. A maximumnak nincs sajat mezoje. A T7 utan a tukor befagy, ezert ez a Triton "kimert" termekek egyetlen
+ * javitasi utja.
+ */
 export function projectRendelesiKorlatok(
   snapshot: TukorKorlatok | null | undefined,
+  own?: SajatKorlatok | null,
 ): KorlatProjekcio {
   return {
-    minimumOrderQuantity: snapshot?.minimumOrderQuantity?.toString() ?? null,
+    minimumOrderQuantity:
+      own?.ownMinimumOrderQuantity?.toString() ??
+      snapshot?.minimumOrderQuantity?.toString() ??
+      null,
     maximumOrderQuantity: snapshot?.maximumOrderQuantity?.toString() ?? null,
-    orderQuantityStep: snapshot?.orderQuantityStep?.toString() ?? null,
+    orderQuantityStep:
+      own?.ownOrderQuantityStep?.toString() ??
+      snapshot?.orderQuantityStep?.toString() ??
+      null,
   };
 }
 
@@ -423,6 +455,15 @@ export function describeKepMasolas(
   return `      MESTER: ${reszek.join(", ")}\n`;
 }
 
+/** The default variant's name, only when it was rewritten or could not be. */
+export function describeDefaultVariantTitle(
+  r: DefaultVariantTitleReport,
+): string {
+  return r.written
+    ? "      változatnév: a termék nevéhez igazítva\n"
+    : `      változatnév: HIBA: ${r.error}\n`;
+}
+
 /**
  * A VÁLTOZATOK VONALKÓD-ÍRÁSA (SEO P0 PR 4), csak ha volt mit mondani: írt, nem
  * talált, vagy elbukott. A „mind egyezett” csend: minden futásban ott állna.
@@ -514,6 +555,9 @@ export type ProjectionDatabase = Pick<
   | "productBarcode"
   /** A natív célú definíciók: tömeg és méretek (SEO P0 PR 8). */
   | "attributeDefinition"
+  /** Az élő állat legutóbbi valódi bevételezése (e4352fe7): a mozgássorok és a számla állapota. */
+  | "stockMovementLine"
+  | "purchaseInvoice"
 >;
 
 /** SEO P0 PR 7d: a handle a WEBSHOP-slugból (alapból ki). */
@@ -935,6 +979,14 @@ export async function runProjectionCli(
 
     megnezettTermek += 1;
 
+    /*
+      A FUTÁS ÓRÁJA A BEOLVASÁS ELŐTT INDUL (kártya 25155727, barracuda 77287). Ebből lesz a kötés `lastSyncedAt`-je, és az ütemező
+      egy terméket akkor vesz újra elő, ha valami EZUTÁN változott (az akció határa, egy akció-esemény, a termék sora). Eddig az óra a
+      beolvasás UTÁN indult: ami a kettő között változott (például egy levett akció), azt a kör vetítettnek látta, pedig a régi
+      állapotot vitte ki. A beolvasás előtti idő legfeljebb egy fölösleges újra-vetítést okoz, egy elmaradtat soha.
+    */
+    const futasIdeje = new Date();
+
     const betoltott = await db.product.findUnique({
       where: { id: productId },
       select: {
@@ -945,7 +997,11 @@ export async function runProjectionCli(
         catalogAuthority: true,
         isActive: true,
         webshopSellable: true,
+        webshopHiddenByOs: true,
         webshopExcluded: true,
+        // the OS's own order limits: read before the UNAS mirror's (projectRendelesiKorlatok)
+        ownMinimumOrderQuantity: true,
+        ownOrderQuantityStep: true,
         // a kep-blokkolas mostani allapota: csak valtozaskor irjuk (lent)
         medusaImageBlockReason: true,
         medusaImageBlockDetails: true,
@@ -1049,6 +1105,9 @@ export async function runProjectionCli(
             minimumOrderQuantity: true,
             maximumOrderQuantity: true,
             orderQuantityStep: true,
+            // the package contents (card b89be7de): the components go to the shop as ids
+            isPackageProduct: true,
+            packageComponents: true,
           },
         },
         categories: { select: { categoryId: true } },
@@ -1421,8 +1480,6 @@ export async function runProjectionCli(
     if (vonalkod.kind === "blocked") tiltottVonalkod += 1;
     if (vonalkod.kind === "skipped") kihagyottVonalkod += 1;
 
-    const futasIdeje = new Date();
-
     /**
      * A MESTER ELOSZOR, A FELTOLTES UTANA -- ES A SORREND NEM CSERELHETO FEL.
      *
@@ -1658,6 +1715,44 @@ export async function runProjectionCli(
       );
 
     /**
+     * THE PACKAGE CONTENTS (card b89be7de): the component SKUs of a UNAS package product, resolved to Medusa product ids by the
+     * rule in `medusa-package-components.policy.ts`. A product that is no package asks nothing and gives the empty value, so the key
+     * is left out (and the merge takes a stale one off the shop's side). The line for a component not yet in the shop goes to stdout:
+     * it is not a failure.
+     */
+    const packageRows = product.unasSnapshot?.isPackageProduct
+      ? packageComponentRows(product.unasSnapshot.packageComponents)
+      : [];
+    let packageComponentsValue = "";
+    if (packageRows.length > 0) {
+      const componentVariants = await db.productVariant.findMany({
+        where: {
+          OR: packageRows.map((row) => ({
+            sku: { equals: row.sku.trim(), mode: "insensitive" as const },
+          })),
+        },
+        select: { sku: true, productId: true },
+        orderBy: { id: "asc" },
+      });
+      const productIdBySku = buildSkuLookup(componentVariants);
+      const medusaIdByProductId = componentVariants.length
+        ? await productLinks.findManyByProductIds(
+            componentVariants.map((variant) => variant.productId),
+          )
+        : new Map<string, string>();
+      const decision = decidePackageComponents(
+        packageRows,
+        productIdBySku,
+        medusaIdByProductId,
+      );
+      if (decision.kind === "incomplete")
+        out.stdout(
+          `${describeMissingPackageComponents(product.id, decision.missing.length, packageRows.length)}\n`,
+        );
+      packageComponentsValue = packageComponentsMetadataValue(decision.entries);
+    }
+
+    /**
      * A TERMEKISMERET (#1431): a jovahagyott, nem elavult OS-szoveg a leiras
      * es a SEO helyere, de CSAK a mi torzsadatunkon (ACROPORA). Ha nincs mit
      * mondania, `null`, es a leiras pontosan a mai marad.
@@ -1699,6 +1794,16 @@ export async function runProjectionCli(
     const hosszuLink = linkSzabaly
       ? rewriteOldShopLinks(product.descriptionLong, linkSzabaly)
       : null;
+    /*
+      THE OLD PLATFORM'S DESCRIPTION IMAGES -> THE SAVED COPIES (K4, c49fa456): the same projection-time rewrite as the links, on the text
+      the links just left (so both apply), table in `medusa-description-images.ts`. Nothing changes where no table address occurs.
+    */
+    const rovidKep = rewriteSavedImageSources(
+      rovidLink ? rovidLink.text : product.description,
+    );
+    const hosszuKep = rewriteSavedImageSources(
+      hosszuLink ? hosszuLink.text : product.descriptionLong,
+    );
     const termekLinkAtirt =
       (rovidLink?.rewritten ?? 0) + (hosszuLink?.rewritten ?? 0);
     const termekLinkNemLekepezett = [
@@ -1712,8 +1817,8 @@ export async function runProjectionCli(
         id: product.id,
         name: product.name,
         knowledgeCopy: tudasSzoveg,
-        description: rovidLink ? rovidLink.text : product.description,
-        descriptionLong: hosszuLink ? hosszuLink.text : product.descriptionLong,
+        description: rovidKep.text,
+        descriptionLong: hosszuKep.text,
         primarySku: product.variants[0]?.sku ?? null,
         /**
          * MIND AZ AKTIV VALTOZAT, es nem csak az elso.
@@ -1729,6 +1834,7 @@ export async function runProjectionCli(
         medusaCategoryIds: categories.medusaCategoryIds,
         primaryMedusaCategoryId: primaryCategoryId,
         ...relationFieldsForProjection(similar, accessory),
+        medusaPackageComponents: packageComponentsValue,
         /**
          * A JELZO A MI KATEGORIA-FANKBOL JON, nem a forras jelzoibol es nem a
          * Medusa-oldali besorolasbol. A szabaly a `medusa-wysiwyg.policy.ts`
@@ -1739,6 +1845,22 @@ export async function runProjectionCli(
         // flag reads the UNAS rows on both paths: a store-tree id never
         // matches it, and a pilot product would silently lose the flag
         livestockArrival: livestockArrivalMetadata(product.livestockArrivals),
+        /*
+          A LEGUTOBBI VALODI BEVETELEZES NAPJA (e4352fe7): csak elo allatra, es csak akkor kerdezzuk a mozgasokat, ha az. A
+          Prisma kliens a ket olvasast adja; a szabaly (melyik mozgas szamit) a `latestArrivalReceipts`-ben all.
+        */
+        livestockArrived: await (async () => {
+          const kind = deriveLivestockKind(
+            product.categories.map((row) => row.categoryId),
+            await eloAllatFajtaReszfak(),
+          );
+          if (!kind) return null;
+          const receipts = await latestArrivalReceipts(
+            db as unknown as ArrivalReceiptSource,
+            { productIds: [product.id] },
+          );
+          return livestockArrivedMetadata(receipts.get(product.id), kind);
+        })(),
         // CSAK A KAPCSOLOVAL (`MEDUSA_PROJECT_HUSBANDRY`, alapbol KI): kikapcsolva a kulcs nem megy ki, es egy meglevo kulcsot az
         // osszefesules levesz (V2.2 S3)
         husbandry: projectHusbandryEnabled(env)
@@ -1773,7 +1895,7 @@ export async function runProjectionCli(
          * pontossagot adja vissza, nem egy talalgatast.
          */
         ...projectValtozatMezok(product.variants[0]),
-        ...projectRendelesiKorlatok(product.unasSnapshot),
+        ...projectRendelesiKorlatok(product.unasSnapshot, product),
         ...csatornaBemenet(product.channelListings, env),
         /**
          * A KEPEK BOLTI URL-JEI, vagy `null`.
@@ -1800,6 +1922,7 @@ export async function runProjectionCli(
           catalogAuthority: product.catalogAuthority,
           isActive: product.isActive,
           webshopSellable: product.webshopSellable,
+          hiddenByOs: product.webshopHiddenByOs,
           activeVariantCount: aktivValtozatok.length,
           /*
             A CIKKSZAMOK A NEM-TERMEK KAPUHOZ KELLENEK. A lekerdezes mar
@@ -1893,6 +2016,9 @@ export async function runProjectionCli(
             "\n"
           : "") +
         describeCimValtozas(outcome.cim) +
+        (outcome.action !== "created" && outcome.variantTitle
+          ? describeDefaultVariantTitle(outcome.variantTitle)
+          : "") +
         (outcome.action !== "created" && outcome.barcodes
           ? describeVariantBarcodes(outcome.barcodes)
           : "") +

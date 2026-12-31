@@ -400,6 +400,7 @@ describe("AuthController", () => {
         REEFCLUB_LINKING_ENABLED: "true",
         MEDUSA_WEBSHOP_COUPONS: "true",
         MEDUSA_WEBSHOP_SHIPPING_SETTINGS: "true",
+        MEDUSA_WEBSHOP_MAIL_EVENTS: "true",
         MEDUSA_WEBSHOP_PRICE_RULES: "true",
         MEDUSA_WEBSHOP_CUSTOMER_TEXTS: "true",
         AI_GLOSSARY_EDITOR: "true",
@@ -426,7 +427,11 @@ describe("AuthController", () => {
           const lathato =
             (rule.kind === "roles"
               ? rule.roles.includes(role)
-              : hasPermission({ role: role }, rule.permission)) &&
+              : rule.kind === "permissions"
+                ? rule.permissions.every((value) =>
+                    hasPermission({ role: role }, value),
+                  )
+                : hasPermission({ role: role }, rule.permission)) &&
             (entry.feature === undefined || switchOn);
 
           assert.equal(

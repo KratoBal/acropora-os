@@ -25,7 +25,18 @@ import { SupplierInvoiceImportError } from "./supplier-invoice-import.error.js";
 const SAME_LINE_TOLERANCE = 2;
 export const PAGE_END_MARKER = "=== oldal vege ===";
 
-export async function pdfTextLines(bytes: Uint8Array): Promise<string[]> {
+/** A PDF with more pages than the caller allows (the ICP reader's cap): its own error, never mistaken for an invalid file. */
+export class PdfPageLimitError extends Error {
+  constructor(readonly pages: number) {
+    super(`PDF_TOO_MANY_PAGES: ${pages}`);
+    this.name = "PdfPageLimitError";
+  }
+}
+
+export async function pdfTextLines(
+  bytes: Uint8Array,
+  options: { maxPages?: number } = {},
+): Promise<string[]> {
   const loadingTask = getDocument({
     data: new Uint8Array(bytes),
     useWorkerFetch: false,
@@ -35,6 +46,8 @@ export async function pdfTextLines(bytes: Uint8Array): Promise<string[]> {
   const lines: string[] = [];
   try {
     const document = await loadingTask.promise;
+    if (options.maxPages !== undefined && document.numPages > options.maxPages)
+      throw new PdfPageLimitError(document.numPages);
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
       const page = await document.getPage(pageNumber);
       const content = await page.getTextContent();
@@ -59,7 +72,8 @@ export async function pdfTextLines(bytes: Uint8Array): Promise<string[]> {
         );
       lines.push(PAGE_END_MARKER);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof PdfPageLimitError) throw error;
     throw new SupplierInvoiceImportError("PDF_INVALID");
   } finally {
     await loadingTask.destroy();

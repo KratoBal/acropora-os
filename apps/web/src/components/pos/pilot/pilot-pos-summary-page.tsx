@@ -17,10 +17,13 @@ import {
   formatMoney,
   hasPermission,
   PERMISSIONS,
+  type PosPaymentMethod,
   type PosPaymentSummaryCell,
+  type PosPaymentSummaryDay,
   type PosPaymentSummaryKey,
   type PosPaymentSummaryResponse,
 } from "@acropora/types";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
@@ -32,14 +35,12 @@ import {
   PilotCardHeader,
   PilotThemeRoot,
 } from "@/components/pilot/pilot-ui";
+import { POS_PAYMENT_METHOD_LABEL } from "./pilot-pos-shared";
 
 /** Összesítő: napi bontás fizetési módonként (Kassza külön oszlopon). */
 
 const METHOD_LABEL: Record<PosPaymentSummaryKey, string> = {
-  CASH: "Pénztárgép",
-  CARD: "Kártya",
-  TRANSFER: "Utalás",
-  CASH_DESK: "Kassza",
+  ...POS_PAYMENT_METHOD_LABEL,
   UNKNOWN: "Nincs megadva",
 };
 
@@ -82,6 +83,32 @@ function Cell({ cell }: { cell: PosPaymentSummaryCell | undefined }) {
         {cell.count} db
       </span>
     </span>
+  );
+}
+
+/** The money given back on the day, with how it was given back; it is not taken off the sales next to it. */
+function ReturnedCell({
+  returned,
+}: {
+  returned: PosPaymentSummaryDay["returned"];
+}) {
+  // not the table's columns: those are the ways of the SALES, and money may go back in a way nothing was sold with
+  const used = (
+    Object.keys(POS_PAYMENT_METHOD_LABEL) as PosPaymentMethod[]
+  ).filter((method) => returned.byMethod[method]?.count);
+  return (
+    <>
+      <Cell cell={returned.total} />
+      {used.map((method) => (
+        <span
+          key={method}
+          className="block whitespace-nowrap text-[10px] tabular-nums text-pilot-grey-500"
+        >
+          {POS_PAYMENT_METHOD_LABEL[method]}:{" "}
+          {formatMoney(returned.byMethod[method]!.totalGross, "HUF")}
+        </span>
+      ))}
+    </>
   );
 }
 
@@ -167,8 +194,14 @@ export function PilotPosSummaryPage() {
         </PilotBackLink>
         <PageHeader
           title="Eladások összesítője"
-          description="Napi bontás fizetési módonként. Csak a lezárt eladások számítanak, a bruttó végösszeggel."
+          description="Napi bontás fizetési módonként. Csak a lezárt eladások számítanak, a bruttó végösszeggel. A visszavételek külön oszlopban állnak, az eladásokból nincsenek levonva."
         />
+        <Link
+          href={`/pos/eladasok?tol=${from}&ig=${to}`}
+          className="mt-2 inline-block text-[13px] font-semibold text-pilot-aqua-700 hover:underline"
+        >
+          Eladások listája ebben az időszakban
+        </Link>
       </div>
 
       <div className={`${PAGE_GUTTER_MX} mb-5 flex flex-wrap items-end gap-3`}>
@@ -227,7 +260,7 @@ export function PilotPosSummaryPage() {
                 {SCROLL_HINT}
               </p>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[560px] text-left text-xs">
+                <table className="w-full min-w-[680px] text-left text-xs">
                   <thead>
                     <tr className="border-b border-pilot-grey-100 text-[10px] uppercase tracking-wide text-pilot-grey-500">
                       <th
@@ -245,6 +278,9 @@ export function PilotPosSummaryPage() {
                       ))}
                       <th className="py-3 pl-3 text-right font-semibold">
                         Összesen
+                      </th>
+                      <th className="py-3 pl-6 text-right font-semibold">
+                        Visszavétel
                       </th>
                     </tr>
                   </thead>
@@ -267,6 +303,9 @@ export function PilotPosSummaryPage() {
                         <td className="py-3 pl-3 text-right">
                           <Cell cell={day.total} />
                         </td>
+                        <td className="py-3 pl-6 text-right">
+                          <ReturnedCell returned={day.returned} />
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -285,6 +324,9 @@ export function PilotPosSummaryPage() {
                       ))}
                       <td className="py-3 pl-3 text-right">
                         <Cell cell={data.totals.total} />
+                      </td>
+                      <td className="py-3 pl-6 text-right">
+                        <ReturnedCell returned={data.totals.returned} />
                       </td>
                     </tr>
                   </tfoot>

@@ -123,7 +123,7 @@ export function TicketFieldsEditor({
           rows={6}
           maxLength={4000}
           onChange={(event) => setLeiras(event.target.value)}
-          className="w-full rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+          className="w-full rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
         />
       </PilotFormField>
       <div className="flex justify-end gap-2">

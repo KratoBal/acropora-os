@@ -284,7 +284,7 @@ function CashRegisterReceiptsView({ token }: { token: string }) {
                 setPage(1);
               }
             }}
-            className="mt-1 block rounded-lg border border-pilot-grey-300 bg-white px-3 py-2"
+            className="mt-1 block rounded-lg border border-pilot-grey-500 bg-white px-3 py-2"
           />
         </label>
         <p className="text-xs text-pilot-grey-600">

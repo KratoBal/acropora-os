@@ -173,7 +173,9 @@ export function newEditorState(input: {
     paymentMethod: PAYMENT_METHODS[0],
     currency: "HUF",
     language: "hu",
-    reference: input.sourceId ?? "",
+    // a till sale's id says nothing to a person: its number becomes the reference when it loads (`withPosSale`)
+    reference:
+      input.sourceType === "POS_TRANSACTION" ? "" : (input.sourceId ?? ""),
     note: "",
     sourceType: input.sourceType ?? null,
     sourceId: input.sourceId ?? null,
@@ -510,9 +512,10 @@ export function missingForSave(state: EditorState): string[] {
 export { formatMoney } from "@acropora/types";
 
 /**
- * EGY SOR KITÖLTÉSE BRUTTÓBÓL. A nettó egységár a Számlázz.hu szabályával
- * számolódik vissza (`szamlazzUnitNetFromGross`); amíg a bruttó nem szám
- * (gépelés közben), a nettó egységár nem változik, üres bruttónál kiürül.
+ * EGY SOR KITÖLTÉSE A BRUTTÓ EGYSÉGÁRBÓL (Balázs a stage-en, 2026-09-30: "brutto osszeget is lehessen beirni"; 2026-12-16 10:49 UTC: a
+ * bruttó mezőbe EGY DARAB árát írta, és az OS sor-összesnek vette, 6-tal visszaosztva). A beírt bruttó EGY DARABÉ; a nettó egységár
+ * belőle a Számlázz.hu szabályával, KÉT tizedesen számolódik vissza (`szamlazzUnitNetFromGross`, mennyiség 1), a sor összesen a
+ * mennyiséggel szorozva jön ki. Amíg a bruttó nem szám (gépelés közben), a nettó egységár nem változik, üres bruttónál kiürül.
  */
 export function withGrossInput(
   line: EditorLine,
@@ -520,33 +523,80 @@ export function withGrossInput(
   currency: string,
 ): EditorLine {
   if (!grossInput.trim()) return { ...line, grossInput, unitNet: "" };
-  const result = szamlazzUnitNetFromGross({
-    grossAmount: grossInput.trim(),
-    quantity: line.quantity.trim(),
-    vatRatePercent: line.vatRatePercent.trim() || "0",
-    currency,
-  });
+  const result = unitGross(grossInput, line, currency);
   return result.ok
     ? { ...line, grossInput, unitNet: result.unitNet }
     : { ...line, grossInput };
 }
 
 /**
- * HA A BEÍRT BRUTTÓ NEM JÖN KI PONTOSAN: a bruttó, ami a számlán állni fog
- * (két tizedesen, a tétel szintjén). `null`: nincs beírt bruttó, vagy pontos.
+ * EGY SOR KITÖLTÉSE A SOR ÖSSZESEN BRUTTÓJÁBÓL (a pénztár kosara, `editorLinesFromPosHandoff`): a kosár a sor bruttóját adja, és a
+ * számlának fillérre azt kell kiadnia. A nettó egységár a mennyiséggel osztva, négy tizedesen számolódik vissza, mint 2026-12-16
+ * előtt a szerkesztő bruttó mezője; a bruttó egységár mezője ilyenkor a nettóból számolt darabárat mutatja.
  */
-export function grossInputMismatch(
+export function withLineGross(
   line: EditorLine,
+  lineGross: string,
   currency: string,
-): string | null {
-  if (!line.grossInput?.trim()) return null;
+): EditorLine {
   const result = szamlazzUnitNetFromGross({
-    grossAmount: line.grossInput.trim(),
+    grossAmount: lineGross.trim(),
     quantity: line.quantity.trim(),
     vatRatePercent: line.vatRatePercent.trim() || "0",
     currency,
   });
-  return result.ok && !result.exact ? result.grossAmount : null;
+  return result.ok ? { ...line, unitNet: result.unitNet } : line;
+}
+
+/** A beírt bruttó egységárból a nettó egységár, egy darabra, két tizedesen. */
+function unitGross(grossInput: string, line: EditorLine, currency: string) {
+  return szamlazzUnitNetFromGross({
+    grossAmount: grossInput.trim(),
+    quantity: "1",
+    vatRatePercent: line.vatRatePercent.trim() || "0",
+    currency,
+    unitNetScale: 2,
+  });
+}
+
+/** Az eltérés: forintban a SOR bruttója, más pénznemben EGY DARABÉ, ahogy a számlán állni fog. */
+export interface GrossInputMismatch {
+  scope: "line" | "unit";
+  amount: string;
+}
+
+/**
+ * HA A BEÍRT BRUTTÓ EGYSÉGÁR NEM JÖN KI PONTOSAN. `null`: nincs beírt bruttó, vagy a számlán az áll, amit beírtak.
+ *
+ * FORINTBAN A SORT KELL NÉZNI (mérve a tesztfiókon, 2026-12-16, CR-2026-6; barracuda, #3542): a Számlázz.hu a sor bruttóját kerekíti
+ * egész forintra (`szamlazzDocumentTotals`), nem a darabét. Az 1 db, 10 000, 27% sor egységára 7874,02, a számlán 10 000: nincs mit
+ * jelezni. A 100 db-os ugyanezzel 1 000 000,54, a számlán 1 000 001, a beírt szándék 1 000 000: ezt jelezni kell, a sor összegével.
+ * Más pénznemben a fillér a számlán marad: ott egy darab bruttója a jelzés (27%-on a 10 000-ből 10 000,01).
+ */
+export function grossInputMismatch(
+  line: EditorLine,
+  currency: string,
+): GrossInputMismatch | null {
+  if (!line.grossInput?.trim()) return null;
+  const result = unitGross(line.grossInput, line, currency);
+  if (!result.ok) return null;
+  if (currency.trim().toUpperCase() !== "HUF")
+    return result.exact ? null : { scope: "unit", amount: result.grossAmount };
+  const quantity = line.quantity.trim().replace(",", ".");
+  const amounts = szamlazzLineAmounts({
+    quantity,
+    unitNet: result.unitNet,
+    vatRatePercent: line.vatRatePercent.trim().replace(",", ".") || "0",
+    currency,
+  });
+  if (!amounts.ok) return null;
+  const onInvoice = szamlazzDocumentTotals([amounts], currency).grossAmount;
+  const intended = Math.round(
+    Number(line.grossInput.trim().replace(",", ".")) * Number(quantity),
+  );
+  return Number(onInvoice) === intended
+    ? null
+    : { scope: "line", amount: onInvoice };
 }
 
 /**
@@ -554,9 +604,8 @@ export function grossInputMismatch(
  * `billingProductPrice`-nál). A lekérés aszinkron, ezért ha a sor egységárát
  * közben kézzel kitöltötték, az nyer: a termék ára nem írja felül.
  *
- * A saját bruttó ár EGYSÉGÁR. Egy darabnál a beírt bruttó útján megy (így a
- * pontatlan visszaszámolást a sor jelzi); ha a mennyiséget közben átírták, a
- * nettó egységár ugyanebből az egy darabos számolásból jön, jelzés nélkül.
+ * A saját bruttó ár EGYSÉGÁR, és a beírt bruttó egységár útján megy (így a
+ * pontatlan visszaszámolást a sor jelzi), a mennyiségtől függetlenül.
  */
 export function withProductPrice(
   line: EditorLine,
@@ -572,16 +621,25 @@ export function withProductPrice(
       vatRatePercent: price.vatRatePercent ?? line.vatRatePercent,
       priceNote: undefined,
     };
-  const priced = withGrossInput(
-    { ...line, quantity: "1", vatRatePercent: price.vatRatePercent },
-    price.unitGross,
-    currency,
-  );
-  const next: EditorLine = {
-    ...priced,
-    quantity: line.quantity,
+  // a termék bruttó ára egységár: ugyanaz az út, mint a beírt bruttó egységáré, a mennyiségtől függetlenül
+  return {
+    ...withGrossInput(
+      { ...line, vatRatePercent: price.vatRatePercent },
+      price.unitGross,
+      currency,
+    ),
     priceNote: undefined,
   };
-  if (line.quantity.trim() !== "1") delete next.grossInput;
-  return next;
+}
+
+/** Egy darab bruttója a nettó egységárból (a bruttó egységár mező értéke, ha nincs beírva). `null`: nem számolható. */
+export function unitGrossOf(line: EditorLine, currency: string): string | null {
+  if (!line.unitNet.trim()) return null;
+  const amounts = szamlazzLineAmounts({
+    quantity: "1",
+    unitNet: line.unitNet.trim().replace(",", "."),
+    vatRatePercent: line.vatRatePercent.trim().replace(",", ".") || "0",
+    currency,
+  });
+  return amounts.ok ? amounts.grossAmount : null;
 }

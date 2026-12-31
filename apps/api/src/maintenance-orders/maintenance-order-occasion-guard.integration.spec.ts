@@ -525,5 +525,25 @@ describe(
         [[false, true], 1],
       );
     });
+
+    it("only the archived one among the asked units is answered", async () => {
+      const kept = await setup([1]);
+      const archived = await setup([1]);
+      const other = await setup([1]);
+      for (const { department } of [archived, other])
+        await prisma.worksheetDepartment.update({
+          where: { id: department.id },
+          data: { isActive: false },
+        });
+      assert.deepEqual(
+        [
+          ...(await repository.inactiveDepartments([
+            kept.department.id,
+            archived.department.id,
+          ])),
+        ],
+        [archived.department.id],
+      );
+    });
   },
 );

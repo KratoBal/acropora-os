@@ -1,7 +1,20 @@
 import { Injectable } from "@nestjs/common";
-import { Repository, prisma } from "@acropora/database";
+import { Prisma, Repository, prisma } from "@acropora/database";
 
+import { findMainWarehouse } from "../../common/warehouse.util.js";
+import { CORRECTED_COUNT_LINE } from "../../inventory/counted-variant.js";
+import { productsWithDisputedDose } from "../../products/knowledge/dose-dispute.js";
 import { AI_PRODUCT_SEARCH_MAX_HITS } from "./ai-product-search.config.js";
+import {
+  asksOnlyAboutServices,
+  everyWord,
+  onlyAsks,
+  piecesFirst,
+  questionPieces,
+  sizedDevice,
+  type QuestionPiece,
+} from "./ai-product-search.query.js";
+import type { OwnOfferVariant } from "./ai-product-search.own-offer.js";
 
 /**
  * One product row, exactly as much of it as the projection needs.
@@ -19,13 +32,23 @@ export interface ProductSearchRow {
   /** A forrásválasztás két bemenete - lásd `chooseDescription`. */
   catalogAuthority: string | null;
   description: string | null;
+  descriptionLong: string | null;
   mirrorState: string | null;
   missingSince: Date | null;
   lastSyncedAt: Date | null;
   brand: { name: string } | null;
   categories: Array<{ category: { name: string } }>;
-  variants: Array<{ sku: string; name: string | null }>;
+  /** Without stock tracking the product has no stock to say. */
+  stockTracked: boolean;
+  variants: Array<
+    OwnOfferVariant & {
+      sku: string;
+      name: string | null;
+      manufacturerPartNumber: string | null;
+    }
+  >;
   unasSnapshot: {
+    isPackageProduct: boolean;
     descriptionShort: string | null;
     descriptionLong: string | null;
     parameters: unknown;
@@ -40,7 +63,9 @@ export interface ProductSearchRow {
   } | null;
   /**
    * The accepted facts the projection may show (VERIFIED, product-level, an
-   * `aiVisible` definition); absent in a row built before Product Knowledge.
+   * `aiVisible` definition, and no disputed `dosing`, see
+   * `productsWithDisputedDose`);
+   * absent in a row built before Product Knowledge.
    */
   knowledgeFacts?: Array<{
     field: string;
@@ -103,22 +128,52 @@ export class AiProductSearchRepository extends Repository {
      */
     const where = { id: { in: ranked.rows.map((row) => row.productId) } };
 
+    // read only: with no warehouse yet there is no stock row either, and nothing is created here
+    const warehouse = await findMainWarehouse(this.database);
+
     const select = {
       id: true,
       name: true,
+      stockTracked: true,
       /**
        * A forrásválasztáshoz, nem a válaszhoz: ez a kettő dönti el, hogy a
        * SAJÁT leírásunk vagy a tükrözött megy-e a modell elé.
        */
       catalogAuthority: true,
       description: true,
+      descriptionLong: true,
       mirrorState: true,
       missingSince: true,
       lastSyncedAt: true,
       brand: { select: { name: true } },
       categories: { select: { category: { select: { name: true } } } },
       variants: {
-        select: { sku: true, name: true },
+        select: {
+          sku: true,
+          name: true,
+          manufacturerPartNumber: true,
+          // the own price and stock (`ownPrice`, `ownStock`); named one by one, like everything in this list
+          sellingGrossPrice: true,
+          sellingPriceCurrency: true,
+          sellingSaleGrossPrice: true,
+          sellingSaleStartsAt: true,
+          sellingSaleEndsAt: true,
+          vatRate: true,
+          stockItems: {
+            where: {
+              warehouseId: warehouse?.id ?? "",
+              locationId: null,
+              lotId: null,
+            },
+            select: { onHand: true, reserved: true },
+          },
+          // only whether there is one: a zero is said only for a counted variant
+          inventoryCountLines: {
+            where: CORRECTED_COUNT_LINE,
+            select: { id: true },
+            take: 1,
+          },
+        },
         where: { isActive: true },
         orderBy: { sku: "asc" as const },
       },
@@ -145,6 +200,7 @@ export class AiProductSearchRepository extends Repository {
           currency: true,
           reportedStock: true,
           reportedStockSyncedAt: true,
+          isPackageProduct: true,
           updatedAt: true,
         },
       },
@@ -165,12 +221,34 @@ export class AiProductSearchRepository extends Repository {
       }),
     ]);
     const aiKeys = new Set(visible.map((d) => d.key));
-    const rows = (found as ProductSearchRow[]).map((row) => ({
+    const shown = (found as ProductSearchRow[]).map((row) => ({
       ...row,
       knowledgeFacts: (row.knowledgeFacts ?? []).filter((f) =>
         aiKeys.has(f.field),
       ),
     }));
+    // the select above reads only VERIFIED facts, and shows no dispute
+    const noDose = await productsWithDisputedDose(
+      this.database,
+      shown.flatMap((row) =>
+        row.knowledgeFacts
+          .filter((f) => f.field === "dosing")
+          .map((f) => ({
+            productId: row.id,
+            byRule: f.acceptedByRule !== null,
+          })),
+      ),
+    );
+    const rows = shown.map((row) =>
+      noDose.has(row.id)
+        ? {
+            ...row,
+            knowledgeFacts: row.knowledgeFacts.filter(
+              (f) => f.field !== "dosing",
+            ),
+          }
+        : row,
+    );
 
     /**
      * A MOTOR SORRENDJE DÖNT, NEM AZ ADATBÁZISÉ.
@@ -205,17 +283,15 @@ export class AiProductSearchRepository extends Repository {
     rows: Array<{ productId: string; score: number }>;
     totalMatched: number;
   }> {
-    const terms = query
-      .split(/\s+/)
-      .map((word) => word.replace(/[^\p{L}\p{N}]+/gu, ""))
-      .filter((word) => word.length > 0);
+    const terms = everyWord(query);
 
     /**
      * Üres kérdésre üres válasz, hívás nélkül. A `to_tsquery` egy üres
      * kifejezésre hibát dob, és egy hibaüzenet ugyanolyan üres eredmény,
      * csak drágábban és zajosabban.
      */
-    if (terms.length === 0) return { rows: [], totalMatched: 0 };
+    if (terms.length === 0 || onlyAsks(query) || asksOnlyAboutServices(query))
+      return { rows: [], totalMatched: 0 };
 
     /**
      * MINDEN SZO PREFIXKENT MEGY BE, ES EZ EGY MERT HIANYT POTOL.
@@ -239,17 +315,80 @@ export class AiProductSearchRepository extends Repository {
     const expression = terms.map((word) => `${word}:*`).join(" & ");
     const take = Math.min(limit, AI_PRODUCT_SEARCH_MAX_HITS);
 
+    // "hűtő 300 literhez": the coolers made for so many, when there are any
+    const sized = sizedDevice(query);
+    if (sized.length > 0) {
+      const made = await this.matchPieces(sized, take);
+      if (made.totalMatched > 0) return made;
+    }
+
+    // the words that ask are not the product's, and a size is one word or two: without the first and with both ways of the second, first
+    const first = piecesFirst(query);
+    if (first.length > 0) {
+      const beside = await this.matchPieces(first, take);
+      if (beside.totalMatched > 0) return beside;
+    }
+
+    const found = await this.match(
+      Prisma.sql`to_tsquery('acropora_hu', ${expression})`,
+      take,
+    );
+    if (found.totalMatched > 0) return found;
+
+    // nothing holds every word: its pieces, split the way the index splits them, unless the same ones were just asked for
+    const pieces = questionPieces(query);
+    if (pieces.length === 0 || JSON.stringify(pieces) === JSON.stringify(first))
+      return found;
+    return this.matchPieces(pieces, take);
+  }
+
+  /** The products that hold every piece. */
+  private async matchPieces(
+    pieces: readonly QuestionPiece[],
+    take: number,
+  ): Promise<{
+    rows: Array<{ productId: string; score: number }>;
+    totalMatched: number;
+  }> {
+    return this.match(
+      Prisma.join(
+        pieces.map(
+          (piece) =>
+            Prisma.sql`(${Prisma.join(
+              [
+                ...piece.texts.map(
+                  (text) => Prisma.sql`plainto_tsquery('acropora_hu', ${text})`,
+                ),
+                Prisma.sql`to_tsquery('acropora_hu', ${piece.beginnings})`,
+              ],
+              " || ",
+            )})`,
+        ),
+        " && ",
+      ),
+      take,
+    );
+  }
+
+  /** The ranked rows of one search expression, and how many there are in all. */
+  private async match(
+    expression: Prisma.Sql,
+    take: number,
+  ): Promise<{
+    rows: Array<{ productId: string; score: number }>;
+    totalMatched: number;
+  }> {
     const [rows, counted] = await Promise.all([
       this.database.$queryRaw<Array<{ productId: string; score: number }>>`
         SELECT "productId", ts_rank_cd("searchVector", query) AS score
-        FROM "AiProductSearchDocument", to_tsquery('acropora_hu', ${expression}) AS query
+        FROM "AiProductSearchDocument", (SELECT ${expression} AS query) AS asked
         WHERE "isSearchable" AND "searchVector" @@ query
         ORDER BY score DESC, title ASC, "productId" ASC
         LIMIT ${take}
       `,
       this.database.$queryRaw<Array<{ total: bigint }>>`
         SELECT count(*) AS total
-        FROM "AiProductSearchDocument", to_tsquery('acropora_hu', ${expression}) AS query
+        FROM "AiProductSearchDocument", (SELECT ${expression} AS query) AS asked
         WHERE "isSearchable" AND "searchVector" @@ query
       `,
     ]);

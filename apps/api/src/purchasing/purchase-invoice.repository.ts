@@ -155,6 +155,11 @@ export interface CreatePurchaseInvoiceParams {
   navIncomingInvoiceId?: string;
   /** Ha a számla egy várható beérkezés bevételezése: a mentés RECEIVED-re állítja és összeköti. */
   expectedArrivalId?: string;
+  /**
+   * PISZKOZAT (2026-12-10): a számla és a sorai megvannak, de a készlet, a termék utolsó ára és a UNAS-küldés NEM mozdul, amíg a „Bevételezés lezárása” meg nem történik
+   * (`closeReceiving`). Projektfoglalás piszkozaton nem rögzíthető.
+   */
+  draft?: boolean;
   actorUserId: string;
   lines: CreatePurchaseInvoiceLine[];
 }
@@ -386,6 +391,88 @@ export class PurchaseInvoiceRepository extends Repository {
     return `PURCHASE_INVOICE:${params.supplierId}:${params.supplierInvoiceNumber}`;
   }
 
+  /**
+   * THE RECEIPT OF A RECORDED INVOICE: one summed `PURCHASE_RECEIPT` movement (per product), and the price and supplier on the product. The recording posts it at once; a draft
+   * posts it when its receiving is closed. One place, so the two cannot drift apart.
+   */
+  async postReceipt(
+    transaction: PurchaseInvoiceCreateTransaction,
+    receipt: {
+      invoiceId: string;
+      documentNumber: string;
+      idempotencyKey: string;
+      warehouseId: string;
+      actorUserId: string;
+      occurredAt: Date;
+      currency: string;
+      supplierId: string;
+      lines: Array<{
+        variantId: string;
+        sku: string;
+        actualQuantity: Prisma.Decimal;
+        unit: string;
+        unitNet: Prisma.Decimal;
+        syncToUnas: boolean;
+      }>;
+    },
+  ): Promise<void> {
+    const movementLinesByVariant = new Map<
+      string,
+      {
+        variantId: string;
+        sku: string;
+        quantityDelta: Prisma.Decimal;
+        unit: string;
+        syncToUnas: boolean;
+      }
+    >();
+    for (const line of receipt.lines) {
+      const existing = movementLinesByVariant.get(line.variantId);
+      if (existing) {
+        existing.quantityDelta = existing.quantityDelta.plus(
+          line.actualQuantity,
+        );
+      } else {
+        movementLinesByVariant.set(line.variantId, {
+          variantId: line.variantId,
+          sku: line.sku,
+          quantityDelta: line.actualQuantity,
+          unit: line.unit,
+          syncToUnas: line.syncToUnas,
+        });
+      }
+    }
+    await postInventoryMovement(transaction, {
+      idempotencyKey: receipt.idempotencyKey,
+      movementNumber: `BESZMOZG-${receipt.documentNumber}`,
+      type: "PURCHASE_RECEIPT",
+      warehouseId: receipt.warehouseId,
+      referenceType: "PurchaseInvoice",
+      referenceId: receipt.invoiceId,
+      performedById: receipt.actorUserId,
+      occurredAt: receipt.occurredAt,
+      sourceProcess: "PURCHASE_INVOICE",
+      // Azonos variant több számlasoron is szerepelhet eltérő egységárral; a fizikai készletmozgásban egyetlen összegzett sor kell.
+      lines: [...movementLinesByVariant.values()],
+    });
+    for (const line of receipt.lines) {
+      await transaction.productExtension.upsert({
+        where: { variantId: line.variantId },
+        update: {
+          lastPurchaseNetPrice: line.unitNet,
+          defaultPurchaseCurrency: receipt.currency,
+          preferredSupplierId: receipt.supplierId,
+        },
+        create: {
+          variantId: line.variantId,
+          lastPurchaseNetPrice: line.unitNet,
+          defaultPurchaseCurrency: receipt.currency,
+          preferredSupplierId: receipt.supplierId,
+        },
+      });
+    }
+  }
+
   private async nextLocalProductSku(
     transaction: PurchaseInvoiceCreateTransaction,
   ): Promise<string> {
@@ -577,7 +664,7 @@ export class PurchaseInvoiceRepository extends Repository {
                 documentNumber: params.documentNumber,
                 supplierInvoiceNumber: params.supplierInvoiceNumber,
                 source: params.source,
-                status: "POSTED",
+                status: params.draft ? "DRAFT" : "POSTED",
                 supplierId: params.supplierId,
                 warehouseId: params.warehouseId,
                 currency: params.currency,
@@ -654,66 +741,28 @@ export class PurchaseInvoiceRepository extends Repository {
               } => Boolean(line.variantId),
             );
 
-            if (linkedLines.length > 0) {
-              const movementLinesByVariant = new Map<
-                string,
-                {
-                  variantId: string;
-                  sku: string;
-                  quantityDelta: Prisma.Decimal;
-                  unit: string;
-                  syncToUnas: boolean;
-                }
-              >();
-              for (const line of linkedLines) {
-                const existing = movementLinesByVariant.get(line.variantId);
-                if (existing) {
-                  existing.quantityDelta = existing.quantityDelta.plus(
-                    line.actualQuantity,
-                  );
-                } else {
-                  movementLinesByVariant.set(line.variantId, {
-                    variantId: line.variantId,
-                    sku: line.sku,
-                    quantityDelta: line.actualQuantity,
-                    unit: line.unit,
-                    syncToUnas: line.syncToUnas,
-                  });
-                }
-              }
-              await postInventoryMovement(transaction, {
-                idempotencyKey: this.buildIdempotencyKey(params),
-                movementNumber: `BESZMOZG-${invoice.documentNumber}`,
-                type: "PURCHASE_RECEIPT",
-                warehouseId: params.warehouseId,
-                referenceType: "PurchaseInvoice",
-                referenceId: invoice.id,
-                performedById: params.actorUserId,
-                occurredAt: params.invoiceDate,
-                sourceProcess: "PURCHASE_INVOICE",
-                // Azonos variant több számlasoron is szerepelhet eltérő
-                // egységárral; a fizikai készletmozgásban egyetlen összegzett
-                // sor kell, a számlasorok és projektfoglalások ettől még
-                // külön maradnak.
-                lines: [...movementLinesByVariant.values()],
-              });
+            if (
+              params.draft &&
+              linkedLines.some(
+                (line) => (line.projectAllocations?.length ?? 0) > 0,
+              )
+            )
+              throw new ConflictException(
+                "Piszkozaton nem rögzíthető projektfoglalás: a foglalás a készlet bevételezésekor jön létre.",
+              );
 
-              for (const line of linkedLines) {
-                await transaction.productExtension.upsert({
-                  where: { variantId: line.variantId },
-                  update: {
-                    lastPurchaseNetPrice: line.unitNet,
-                    defaultPurchaseCurrency: params.currency,
-                    preferredSupplierId: params.supplierId,
-                  },
-                  create: {
-                    variantId: line.variantId,
-                    lastPurchaseNetPrice: line.unitNet,
-                    defaultPurchaseCurrency: params.currency,
-                    preferredSupplierId: params.supplierId,
-                  },
-                });
-              }
+            if (linkedLines.length > 0 && !params.draft) {
+              await this.postReceipt(transaction, {
+                invoiceId: invoice.id,
+                documentNumber: invoice.documentNumber,
+                idempotencyKey: this.buildIdempotencyKey(params),
+                warehouseId: params.warehouseId,
+                actorUserId: params.actorUserId,
+                occurredAt: params.invoiceDate,
+                currency: params.currency,
+                supplierId: params.supplierId,
+                lines: linkedLines,
+              });
 
               const reservationLines = linkedLines.filter(
                 (line) => (line.projectAllocations?.length ?? 0) > 0,
@@ -849,7 +898,9 @@ export class PurchaseInvoiceRepository extends Repository {
             await transaction.domainEvent.create({
               data: {
                 id: randomUUID(),
-                eventType: "purchase_invoice.posted",
+                eventType: params.draft
+                  ? "purchase_invoice.drafted"
+                  : "purchase_invoice.posted",
                 aggregateType: "PurchaseInvoice",
                 aggregateId: invoice.id,
                 actorUserId: params.actorUserId,

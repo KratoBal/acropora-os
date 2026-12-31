@@ -182,6 +182,18 @@ export function MedusaPriceStopsPage() {
     return () => controller.abort();
   }, [allowed, token]);
 
+  // the stops on products the shop no longer prices (acrobot 77452): not in the list, but said, so a stored row is never silently gone
+  const outOfShopNote =
+    view && view.outOfShop > 0 ? (
+      <p
+        className="text-sm text-pilot-grey-700"
+        data-testid="price-stops-out-of-shop"
+      >
+        További {view.outOfShop} megállás olyan termékre szól, amely már nincs a
+        webshopban (inaktív, nem eladható vagy kizárt): ezeket a kör nem árazza,
+        és a lista nem mutatja.
+      </p>
+    ) : null;
   return (
     <div className="space-y-6">
       <PageHeader
@@ -196,10 +208,13 @@ export function MedusaPriceStopsPage() {
       ) : view === null ? (
         <Skeleton className="h-48 w-full" />
       ) : view.total === 0 ? (
-        <EmptyState
-          title="Nincs megállt termék"
-          description="Minden árazható termék ára kiment a legutóbbi körben."
-        />
+        <div className="space-y-4">
+          <EmptyState
+            title="Nincs megállt termék"
+            description="Minden árazható termék ára kiment a legutóbbi körben."
+          />
+          {outOfShopNote}
+        </div>
       ) : (
         <div className="space-y-4">
           <p
@@ -209,6 +224,7 @@ export function MedusaPriceStopsPage() {
             {view.total} megállt termék, ebből {view.needingPerson} vár emberi
             döntésre.
           </p>
+          {outOfShopNote}
           {view.truncated ? (
             <Alert
               variant="info"

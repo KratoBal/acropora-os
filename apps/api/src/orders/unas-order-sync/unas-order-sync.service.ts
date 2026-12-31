@@ -9,6 +9,7 @@ import type {
 import { UnasApiClient } from "../../imports/unas/unas-api.client.js";
 import { UnasStockSyncOutboxService } from "../../inventory/unas-stock-sync-outbox.service.js";
 import { UnasOrderSyncRepository } from "./unas-order-sync.repository.js";
+import { assertUnasImportOn } from "../../imports/unas/unas-import-switch.js";
 
 // Mirrors UnasProductSyncService's overlap window: re-checks a small slice
 // before the last successful cursor so an order modified right at the
@@ -29,6 +30,7 @@ export class UnasOrderSyncService {
     windowEnd = new Date(),
     pageSize = DEFAULT_PAGE_SIZE,
   ): Promise<UnasOrderSyncSummary> {
+    assertUnasImportOn();
     const cursor = await this.repository.getCursor();
     const windowStart = cursor ? new Date(cursor.getTime() - OVERLAP_MS) : null;
     const runId = await this.repository.createRun({ windowStart, windowEnd });
@@ -83,6 +85,7 @@ export class UnasOrderSyncService {
     token: string,
     orderId: string,
   ): Promise<UnasOrderRefreshResult> {
+    assertUnasImportOn();
     const key = await this.repository.getUnasKey(orderId);
     if (!key)
       throw new NotFoundException(

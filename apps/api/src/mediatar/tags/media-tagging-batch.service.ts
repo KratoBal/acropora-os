@@ -2,6 +2,7 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   ServiceUnavailableException,
 } from "@nestjs/common";
 
@@ -19,6 +20,16 @@ import { MediaTagService, budapestDay } from "./media-tag.service.js";
  * so beside a video's AI tags. A video is one call from the same daily budget as a picture. Anything else (audio, other) is not sent.
  */
 export const TAGGED_ASSET_TYPES: readonly string[] = ["IMAGE", "VIDEO"];
+
+/**
+ * A PREVIEW THAT IS NOT MADE YET (task os-mediatar-elonezet-oregedes; barracuda 69699, acrobot 69711): a picture skipped as
+ * PREVIEW_NOT_READY gets no run row, so every round asks it again (two library calls, no AI call, no budget). A fresh video's preview
+ * comes in seconds (5 s on the live NAS, acrobot 69676), but one whose thumbnail job fails, or a 2 GB video behind a long queue, would be
+ * asked every round for good. So after NOT_READY_AGE_MS of not-ready it is asked only every NOT_READY_RETRY_MS, and the log names it
+ * once. Kept in this process only: a restart forgets it, which only puts the slowing off by a day.
+ */
+export const NOT_READY_AGE_MS = 24 * 60 * 60_000;
+export const NOT_READY_RETRY_MS = 6 * 60 * 60_000;
 
 /** The size and detail of a scheduled call: measured on the stage (2026-12-07), preview + low costs what thumbnail + low does. */
 export const BATCH_IMAGE_SIZE = "preview" as const;
@@ -41,6 +52,13 @@ export const batchLine = (b: MediaTaggingBatchRow) =>
  */
 @Injectable()
 export class MediaTaggingBatchService {
+  private readonly logger = new Logger("MediaTaggingBatch");
+  /** The pictures skipped as PREVIEW_NOT_READY: since when, when last asked, whether the log has named it (see NOT_READY_AGE_MS). */
+  private readonly notReady = new Map<
+    string,
+    { since: number; askedAt: number; named: boolean }
+  >();
+
   constructor(
     private readonly tags: MediaTagService,
     private readonly repository: MediaTagRepository,
@@ -71,14 +89,14 @@ export class MediaTaggingBatchService {
       MAX_CALLS_PER_ROUND,
       dailyImages - (await this.repository.batchSentOn(day)),
     );
-    const albumId = this.tags.taggingAlbumId();
+    const albumIds = await this.tags.taggingAlbumIds();
     try {
       batch.stopReason =
-        albumId === null
+        albumIds.length === 0
           ? "NO_ALBUM"
           : allowed <= 0
             ? "BUDGET"
-            : await this.walk(batch, allowed, albumId);
+            : await this.walkAlbums(batch, allowed, albumIds, now);
     } catch (error) {
       batch.stopReason = "ERROR";
       batch.finishedAt = new Date();
@@ -90,11 +108,45 @@ export class MediaTaggingBatchService {
     return batch;
   }
 
-  /** Fills the batch's counts; answers why it stopped. */
+  /**
+   * EVERY SWITCHED-ON ALBUM GETS ITS SHARE OF THE ROUND (barracuda 70400, acrobot 70402): an album may send at most the rest of the round's
+   * allowance divided by the albums still to come (rounded up), so a big first album cannot take every day's allowance; what an album
+   * leaves unused goes to the ones after it. The day's ceiling, the AI service's per-minute limit and a switched-off tagging stop the
+   * whole round; anything else an album ends with (its end, nothing new, the scan limit, a library error) moves on to the next album.
+   */
+  private async walkAlbums(
+    batch: MediaTaggingBatchRow,
+    allowed: number,
+    albumIds: readonly string[],
+    now: Date,
+  ): Promise<string> {
+    const reasons: string[] = [];
+    for (let i = 0; i < albumIds.length; i++) {
+      const share = Math.ceil((allowed - batch.sent) / (albumIds.length - i));
+      if (share <= 0) break;
+      const reason = await this.walk(
+        batch,
+        batch.sent + share,
+        albumIds[i]!,
+        now,
+      );
+      if (["RATE_LIMITED", "CEILING", "NOT_CONFIGURED"].includes(reason))
+        return reason;
+      reasons.push(reason);
+    }
+    if (batch.sent >= allowed) return "BUDGET";
+    if (reasons.includes("SCAN_LIMIT")) return "SCAN_LIMIT";
+    const libraryError = reasons.find((r) => r.startsWith("IMMICH_"));
+    if (libraryError && batch.sent === 0) return libraryError;
+    return batch.sent === 0 ? "NOTHING_NEW" : "LIBRARY_END";
+  }
+
+  /** One album: fills the batch's counts up to `allowed` (the batch's running total); answers why it stopped. */
   private async walk(
     batch: MediaTaggingBatchRow,
     allowed: number,
     albumId: string,
+    now: Date,
   ): Promise<string> {
     for (let page = 1; page <= MAX_SCAN_PAGES; page++) {
       let result;
@@ -118,6 +170,11 @@ export class MediaTaggingBatchService {
       batch.alreadyDone += ids.filter((id) => processed.has(id)).length;
       for (const assetId of ids) {
         if (processed.has(assetId)) continue;
+        // a preview not made for a day is asked only every NOT_READY_RETRY_MS (the others go first, each round)
+        if (this.waitingForPreview(assetId, now)) {
+          batch.skipped++;
+          continue;
+        }
         if (batch.sent >= allowed) return "BUDGET";
         let item;
         try {
@@ -145,6 +202,7 @@ export class MediaTaggingBatchService {
           throw error;
         }
         if (!item) continue;
+        this.notePreview(assetId, item, now);
         if (item.status === "SKIPPED") {
           batch.skipped++;
           continue;
@@ -160,5 +218,41 @@ export class MediaTaggingBatchService {
         return batch.sent === 0 ? "NOTHING_NEW" : "LIBRARY_END";
     }
     return "SCAN_LIMIT";
+  }
+
+  /** Not made for a day, and asked less than NOT_READY_RETRY_MS ago: this round leaves it alone. */
+  private waitingForPreview(assetId: string, now: Date): boolean {
+    const entry = this.notReady.get(assetId);
+    return (
+      entry !== undefined &&
+      now.getTime() - entry.since >= NOT_READY_AGE_MS &&
+      now.getTime() - entry.askedAt < NOT_READY_RETRY_MS
+    );
+  }
+
+  /** A PREVIEW_NOT_READY answer is remembered (the first time kept); any other answer forgets the picture. */
+  private notePreview(
+    assetId: string,
+    item: { status: string; errorCode: string | null },
+    now: Date,
+  ): void {
+    if (item.status !== "SKIPPED" || item.errorCode !== "PREVIEW_NOT_READY") {
+      this.notReady.delete(assetId);
+      return;
+    }
+    const at = now.getTime();
+    const entry = this.notReady.get(assetId) ?? {
+      since: at,
+      askedAt: at,
+      named: false,
+    };
+    entry.askedAt = at;
+    if (!entry.named && at - entry.since >= NOT_READY_AGE_MS) {
+      entry.named = true;
+      this.logger.warn(
+        `the preview of ${assetId} has not been made for ${Math.round((at - entry.since) / 3_600_000)} hours: it is asked only every ${NOT_READY_RETRY_MS / 3_600_000} hours from now`,
+      );
+    }
+    this.notReady.set(assetId, entry);
   }
 }

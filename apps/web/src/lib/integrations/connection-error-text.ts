@@ -56,6 +56,9 @@ const TEXT: Record<string, (system: ConnectionSystem) => string> = {
   CONNECTION_FAILED: () => "A kapcsolat ellenőrzése sikertelen.",
   CONNECTION_VERIFICATION_STALE: () =>
     "Az utolsó ellenőrzés régi (több mint egy napja). Tesztelj újra.",
+  // the taxpayer lookup's own refusal (nav-taxpayer.service.ts)
+  TAX_NUMBER_INVALID: () =>
+    "A lekérdezéshez az adószám első nyolc számjegye kell.",
 };
 
 /**
@@ -84,4 +87,17 @@ export function hasConnectionErrorText(
     ? code.slice(system.length + 1)
     : code;
   return rest in TEXT;
+}
+
+/**
+ * A NAV-ADÓSZÁM-LEKÉRDEZÉS HIBÁJA A PARTNER-ŰRLAPOKON (barracuda kapu 7.3, 2026-12-16, kártya 00fee78b). A vevő-, a beszállító- és
+ * a számla új-vevő űrlapja eddig a hiba `message`-ét írta ki, és az API a NAV-hibát kódként adja (`NAV_CONNECTION_CONFIGURATION_MISSING`,
+ * a teszt OS-en ez jön). A kód helyett a beállító lap mondata áll, egy bevezető mondattal, hogy az űrlapon is érthető legyen, mi nem
+ * sikerült. Ami nem NAV-kód (hálózati hiba a böngészőben, egy magyar mondat az API-tól), változatlanul megy tovább.
+ */
+export function navLookupErrorText(cause: unknown): string {
+  const message = cause instanceof Error ? cause.message : "";
+  if (/^NAV_[A-Z0-9_]+$/.test(message))
+    return `A cégadatok nem kérdezhetők le a NAV-tól. ${connectionErrorText(message, "NAV")}`;
+  return message || "A cégadatok nem kérdezhetők le.";
 }

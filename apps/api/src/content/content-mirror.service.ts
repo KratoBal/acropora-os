@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 
 import {
   matchingOwn,
@@ -9,6 +9,8 @@ import {
   type MirrorChannel,
   type MirrorPostInput,
 } from "./content-mirror.js";
+import { isFreshCandidate, planImage } from "./content-mirror-image.js";
+import { MirrorImageCopier } from "./content-mirror-image.copier.js";
 import { ContentMirrorRepository } from "./content-mirror.repository.js";
 
 const DAY_MS = 86_400_000;
@@ -27,9 +29,17 @@ export interface MirrorItemResult {
   outcome: MirrorOutcome;
 }
 
+/** The posts' images (os-friss-a-boltbol): copied into our store, cleared, or failed (the next apply tries a failed one again). */
+export interface MirrorImageCounts {
+  copied: number;
+  cleared: number;
+  failed: number;
+}
+
 export interface MirrorSyncResult {
   results: MirrorItemResult[];
   counts: Record<MirrorOutcome, number>;
+  images: MirrorImageCounts;
 }
 
 /**
@@ -41,7 +51,12 @@ export interface MirrorSyncResult {
  */
 @Injectable()
 export class ContentMirrorService {
-  constructor(private readonly repository: ContentMirrorRepository) {}
+  private readonly logger = new Logger(ContentMirrorService.name);
+
+  constructor(
+    private readonly repository: ContentMirrorRepository,
+    private readonly copier: MirrorImageCopier,
+  ) {}
 
   async sync(input: {
     channel: MirrorChannel;
@@ -64,20 +79,25 @@ export class ContentMirrorService {
           );
     const held = await this.heldPosts(input.channel, toCreate, own);
     const results: MirrorItemResult[] = [];
+    const images: MirrorImageCounts = { copied: 0, cleared: 0, failed: 0 };
+    const now = new Date();
     for (const item of input.items) {
       let outcome: MirrorOutcome;
+      let row: ExistingMirrorRow | null = null;
       try {
-        outcome = await this.one(
+        ({ outcome, row } = await this.one(
           input.channel,
           item,
           existing.get(item.externalPostId) ?? null,
           input.actorUserId,
           held.get(item.externalPostId) ?? null,
-        );
+        ));
       } catch {
         outcome = "failed";
       }
       results.push({ externalPostId: item.externalPostId, outcome });
+      if (row && row.origin === "MIRROR")
+        await this.image(row, item, now, images);
     }
     const counts: Record<MirrorOutcome, number> = {
       created: 0,
@@ -88,7 +108,59 @@ export class ContentMirrorService {
       failed: 0,
     };
     for (const result of results) counts[result.outcome] += 1;
-    return { results, counts };
+    return { results, counts, images };
+  }
+
+  /**
+   * THE POST'S IMAGE (os-friss-a-boltbol, `content-mirror-image.ts`): after the row is written, so a new row has its id. A failure never changes
+   * the item's outcome (the row itself is right), it is counted and logged, and the stored key stays, so the next apply tries again.
+   */
+  private async image(
+    row: ExistingMirrorRow,
+    item: MirrorPostInput,
+    now: Date,
+    images: MirrorImageCounts,
+  ): Promise<void> {
+    const plan = planImage(
+      {
+        mirrorImageId: row.mirrorImageId ?? null,
+        mirrorImageSource: row.mirrorImageSource ?? null,
+      },
+      item.imageUrl,
+      isFreshCandidate(
+        { state: item.state, body: item.body, at: item.at },
+        now,
+      ),
+    );
+    try {
+      if (plan.kind === "clear") {
+        if (
+          await this.repository.setImage({
+            id: row.id,
+            mirrorImageId: null,
+            mirrorImageSource: null,
+          })
+        )
+          images.cleared += 1;
+      } else if (plan.kind === "copy") {
+        const imageId = await this.copier.copy(plan.url, row.id);
+        if (
+          !(await this.repository.setImage({
+            id: row.id,
+            mirrorImageId: imageId,
+            mirrorImageSource: plan.source,
+          }))
+        )
+          throw new Error("the mirrored row is gone");
+        images.copied += 1;
+      }
+    } catch (error) {
+      images.failed += 1;
+      // the post's id only: the image address is signed, and the error text is not ours
+      this.logger.warn(
+        `a tükrözött poszt képe nem került át (${item.externalPostId}): ${error instanceof Error ? error.message.slice(0, 120) : "ismeretlen hiba"}`,
+      );
+    }
   }
 
   /**
@@ -133,7 +205,11 @@ export class ContentMirrorService {
     existing: ExistingMirrorRow | null,
     actorUserId: string,
     heldFor: readonly string[] | null,
-  ): Promise<MirrorOutcome> {
+  ): Promise<{ outcome: MirrorOutcome; row: ExistingMirrorRow | null }> {
+    const outcome = (
+      o: MirrorOutcome,
+      row: ExistingMirrorRow | null = null,
+    ) => ({ outcome: o, row });
     const plan = planMirror(existing, item);
     // iker-szabály: létrehozás ELŐTT, és csak a létrehozásra (egy meglévő tükör frissítése nem iker). A javaslat a döntésre vár (S2b).
     if (plan.kind === "create" && heldFor) {
@@ -147,13 +223,13 @@ export class ContentMirrorService {
           postState: item.state,
           postAt: item.at,
         });
-      return "skipped_possible_own";
+      return outcome("skipped_possible_own");
     }
     switch (plan.kind) {
       case "skip-own":
-        return "skipped_own";
+        return outcome("skipped_own");
       case "unchanged":
-        return "unchanged";
+        return outcome("unchanged", existing);
       case "update":
         return (await this.repository.update({
           id: existing!.id,
@@ -161,8 +237,8 @@ export class ContentMirrorService {
           stateChange: plan.stateChange,
           actorUserId,
         }))
-          ? "updated"
-          : "failed";
+          ? outcome("updated", existing)
+          : outcome("failed");
       case "create": {
         const id = await this.repository.create({
           channel,
@@ -170,24 +246,31 @@ export class ContentMirrorService {
           fields: plan.fields,
           actorUserId,
         });
-        if (id) return "created";
+        if (id)
+          return outcome("created", {
+            id,
+            origin: "MIRROR",
+            ...plan.fields,
+            mirrorImageId: null,
+            mirrorImageSource: null,
+          });
         // two runs at once: the other one created it first; read again and treat it as an update of what is there
         const again = (
           await this.repository.existing(channel, [item.externalPostId])
         ).get(item.externalPostId);
-        if (!again) return "failed";
+        if (!again) return outcome("failed");
         const second = planMirror(again, item);
-        if (second.kind === "skip-own") return "skipped_own";
-        if (second.kind === "unchanged") return "unchanged";
-        if (second.kind === "create") return "failed";
+        if (second.kind === "skip-own") return outcome("skipped_own");
+        if (second.kind === "unchanged") return outcome("unchanged", again);
+        if (second.kind === "create") return outcome("failed");
         return (await this.repository.update({
           id: again.id,
           data: second.data,
           stateChange: second.stateChange,
           actorUserId,
         }))
-          ? "updated"
-          : "failed";
+          ? outcome("updated", again)
+          : outcome("failed");
       }
     }
   }

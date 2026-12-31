@@ -326,6 +326,19 @@ export class DashboardRepository extends Repository {
     };
   }
 
+  async signedOrdersWithoutSheet(): Promise<
+    DashboardManagerTiles["signedOrdersWithoutSheet"]
+  > {
+    const waiting = await this.database.maintenanceOrder.findMany({
+      where: { status: "SIGNED", serviceJobId: null },
+      orderBy: { signedAt: "asc" },
+      select: { contractId: true },
+    });
+    return waiting.length
+      ? { count: waiting.length, contractId: waiting[0]!.contractId }
+      : undefined;
+  }
+
   async deadlines(now: Date): Promise<DashboardDeadlines> {
     const until = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
     const rows = await this.database.worksheet.findMany({

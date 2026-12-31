@@ -8,6 +8,7 @@ import { PERSONAL_DELIVERY_REASON } from "@acropora/types";
 
 import { integrationDatabaseGate } from "../../common/integration-database.js";
 import { nincsMaradek } from "../../common/takaritas-leltar.js";
+import { confirmationLetterOf } from "./webshop-orders.rules.js";
 import { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 
 /**
@@ -89,6 +90,44 @@ describe(
           metadata: { from: "confirmed", to: "stocking" },
         },
       ]);
+      await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
+    });
+
+    // kártya b0720d6d: a visszaigazoló levél sorsa a naplóból olvasható
+    it("a confirmation's row and a resend say what became of the letter", async () => {
+      await repository.recordStatusChange({
+        userId,
+        orderId: ORDER,
+        from: "pending_processing",
+        to: "confirmed",
+        mail: { sent: false, reason: "failed" },
+      });
+      await repository.recordStatusMailResent({
+        userId,
+        orderId: ORDER,
+        mail: { sent: true },
+        status: "confirmed",
+      });
+      const written = await rows();
+      const metadata = (action: string) =>
+        written.find((row) => row.action === action)?.metadata;
+      assert.equal(written.length, 2);
+      assert.deepEqual(metadata("webshop-order.status-changed"), {
+        from: "pending_processing",
+        to: "confirmed",
+        mail: { sent: false, reason: "failed" },
+      });
+      assert.deepEqual(metadata("webshop-order.status-mail-resent"), {
+        sent: true,
+        status: "confirmed",
+      });
+      // the rows as they are written are the rows the 24-hour mark reads
+      const traces = await repository.confirmationTraces([ORDER]);
+      assert.equal(
+        confirmationLetterOf(traces.get(ORDER)!.slice(0, 1)),
+        "missing",
+      );
+      assert.equal(confirmationLetterOf(traces.get(ORDER)!), "gone");
       await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
     });
 
@@ -185,6 +224,195 @@ describe(
           (row) => row.userId === userId && row.entityType === "WebshopOrder",
         ),
       );
+    });
+
+    it("a pickup's closing has its own row by what was chosen, and only a closing that went through is read back", async () => {
+      await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
+      assert.equal(await repository.pickupClosed(ORDER), null);
+      const base = {
+        userId,
+        orderId: ORDER,
+        from: "ready_for_pickup",
+        to: "closed",
+        reason: "x",
+        missing: ["kiállított számla"],
+      };
+      const receipt = {
+        ...base,
+        pickup: {
+          invoice: "receipt" as const,
+          receiptNumber: "2876/00003",
+          unpaid: null,
+        },
+      };
+      // refused by the shop: the row stays `requested`, and must not look like a receipt later (barracuda 85961)
+      const refused = await repository.requestShippingOverride(receipt);
+      assert.equal(await repository.pickupClosed(ORDER), null);
+      await repository.markShippingOverrideApplied(refused, receipt);
+      const by = (
+        await prisma.user.findUniqueOrThrow({
+          where: { id: userId },
+          select: { displayName: true },
+        })
+      ).displayName;
+      const read = async () => {
+        const kept = await repository.pickupClosed(ORDER);
+        assert.ok(!Number.isNaN(Date.parse(kept!.at)));
+        return { ...kept, at: "" };
+      };
+      assert.deepEqual(await read(), { at: "", by, ...receipt.pickup });
+
+      for (const pickup of [
+        { invoice: "later" as const, receiptNumber: null, unpaid: null },
+        {
+          invoice: null,
+          receiptNumber: null,
+          unpaid: "shared_card" as const,
+        },
+      ]) {
+        const rowId = await repository.requestShippingOverride({
+          ...base,
+          pickup,
+        });
+        await repository.markShippingOverrideApplied(rowId, {
+          ...base,
+          pickup,
+        });
+        assert.deepEqual(await read(), { at: "", by, ...pickup });
+      }
+      // another exception of the same order is not a closing
+      const personal = {
+        ...base,
+        kind: "personal" as const,
+        reason: PERSONAL_DELIVERY_REASON,
+      };
+      await repository.markShippingOverrideApplied(
+        await repository.requestShippingOverride(personal),
+        personal,
+      );
+      assert.equal((await read()).unpaid, "shared_card");
+      const kept = await rows();
+      assert.deepEqual(
+        kept.map((row) => row.action),
+        [
+          "webshop-order.closed-on-receipt",
+          "webshop-order.closed-invoice-later",
+          "webshop-order.closed-unpaid",
+          "webshop-order.personal-delivery",
+        ],
+      );
+      assert.deepEqual(kept[0]!.metadata, {
+        status: "applied",
+        from: "ready_for_pickup",
+        to: "closed",
+        reason: "x",
+        missing: ["kiállított számla"],
+        receiptNumber: "2876/00003",
+        unpaid: null,
+      });
+      // the list asks for many at once (card 5f3248f4): only a receipt whose closing went through
+      const other = (n: number) => `${ORDER}-list-${n}`;
+      try {
+        for (const [n, trace, applied] of [
+          [1, receipt, true],
+          [2, receipt, false],
+          [
+            3,
+            {
+              ...base,
+              pickup: {
+                invoice: "later" as const,
+                receiptNumber: null,
+                unpaid: null,
+              },
+            },
+            true,
+          ],
+          [4, personal, true],
+        ] as const) {
+          const input = { ...trace, orderId: other(n) };
+          const rowId = await repository.requestShippingOverride(input);
+          if (applied)
+            await repository.markShippingOverrideApplied(rowId, input);
+        }
+        assert.deepEqual(
+          [...(await repository.closedOnReceipt([1, 2, 3, 4].map(other)))],
+          [other(1)],
+        );
+        assert.equal((await repository.closedOnReceipt([])).size, 0);
+      } finally {
+        await prisma.auditLog.deleteMany({
+          where: { entityId: { in: [1, 2, 3, 4].map(other) } },
+        });
+      }
+    });
+
+    // kártya b0720d6d: a lista a visszaigazoló levél sorsát innen olvassa
+    it("the confirmation's traces come per order, oldest first, without the other rows", async () => {
+      await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
+      const row = (action: string, minute: number, metadata: object) => ({
+        userId,
+        action,
+        entityType: "WebshopOrder",
+        entityId: ORDER,
+        metadata,
+        createdAt: new Date(Date.UTC(2026, 11, 29, 10, minute)),
+      });
+      const changed = "webshop-order.status-changed";
+      const again = "webshop-order.status-mail-resent";
+      await prisma.auditLog.createMany({
+        data: [
+          row(again, 5, { sent: true, status: "confirmed" }),
+          row(changed, 1, { from: "pending_processing", to: "confirmed" }),
+          row("webshop-order.personal-delivery", 3, { status: "applied" }),
+        ],
+      });
+      const traces = await repository.confirmationTraces([ORDER, "order_none"]);
+      assert.deepEqual(
+        [...traces],
+        [
+          [
+            ORDER,
+            [
+              {
+                action: changed,
+                metadata: { from: "pending_processing", to: "confirmed" },
+              },
+              { action: again, metadata: { sent: true, status: "confirmed" } },
+            ],
+          ],
+        ],
+      );
+      await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
+    });
+
+    it("the orders whose letter of one kind was thrown away", async () => {
+      const mails = ["mail_b0720d6d_1", "mail_b0720d6d_2"];
+      const where = { entityType: "WebshopMail", entityId: { in: mails } };
+      await prisma.auditLog.deleteMany({ where });
+      await prisma.auditLog.createMany({
+        data: ["order-status-confirmed", "order-status-closed"].map(
+          (template, index) => ({
+            userId,
+            action: "webshop_mail.discarded",
+            entityType: "WebshopMail",
+            entityId: mails[index]!,
+            metadata: {
+              template,
+              orderNumber: 38,
+              resourceId: `${ORDER}_${index}`,
+            },
+          }),
+        ),
+      });
+      const found = await repository.discardedMailOrders(
+        "order-status-confirmed",
+      );
+      assert.deepEqual(
+        [found.has(`${ORDER}_0`), found.has(`${ORDER}_1`)],
+        [true, false],
+      );
+      await prisma.auditLog.deleteMany({ where });
     });
   },
 );

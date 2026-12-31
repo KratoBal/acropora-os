@@ -1,3 +1,4 @@
+import { Prisma } from "@acropora/database";
 import type { BillingDocumentRow } from "./billing-documents.repository.js";
 
 /**
@@ -20,5 +21,24 @@ export function draftLinesOf(row: BillingDocumentRow) {
       vatRatePercent: line.vatRatePercent.toString(),
       discountPercent: line.discountPercent?.toString() ?? null,
       comment: line.comment,
+    }));
+}
+
+/**
+ * A díjbekérő sorai a végszámla különbözetéhez (`proformaChangeLines`): kulcsonként a sor nettója, a kedvezménnyel. Csak a tételsorok:
+ * a megjegyzés-sor nem összeg.
+ */
+export function proformaRateSources(row: BillingDocumentRow) {
+  return row.lines
+    .filter((line) => line.kind === "ITEM")
+    .map((line) => ({
+      net: line.quantity
+        .times(line.unitNet)
+        .times(
+          new Prisma.Decimal(1).minus(
+            (line.discountPercent ?? new Prisma.Decimal(0)).dividedBy(100),
+          ),
+        ),
+      vatRatePercent: line.vatRatePercent,
     }));
 }

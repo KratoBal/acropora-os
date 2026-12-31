@@ -1,5 +1,5 @@
 import {
-  isShopHref,
+  isSlideHref,
   type HomepageBlock,
   type HomepageBrand,
   type HomepageFooter,
@@ -62,7 +62,7 @@ export interface PreviewRecord {
   (acrobot 36371). The save still refuses it, by name.
 */
 const previewHref = (href: string | null) =>
-  href && isShopHref(href) ? href : null;
+  href && isSlideHref(href) ? href : null;
 
 const slideRecord = (slide: HomepageSlide) => ({
   eyebrow: slide.eyebrow,

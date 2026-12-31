@@ -152,4 +152,31 @@ describe("previewRecord -- a refused button target", () => {
       cta2_href: "/hu/store",
     });
   });
+
+  it("keeps a target on the shop's own YouTube or Facebook channel (the shop accepts it, commerce #1001), refuses a look-alike", () => {
+    const record = previewRecord({
+      texts: {},
+      slides: [
+        {
+          eyebrow: "YouTube",
+          title: "t",
+          text: "",
+          cta: "c",
+          ctaHref: "https://www.youtube.com/@acropora",
+          cta2: "d",
+          cta2Href: "https://youtube.com.evil.example/x",
+          caption: "",
+          caption2: "",
+          imageUrl: null,
+          imageAlt: "",
+        },
+      ],
+      blocks: null,
+      footer: null,
+    });
+    expect(record.slides?.[0]).toMatchObject({
+      cta_href: "https://www.youtube.com/@acropora",
+      cta2_href: null,
+    });
+  });
 });

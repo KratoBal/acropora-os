@@ -66,6 +66,14 @@ describe("orderCreditsOf", () => {
     assert.match(credit!.label, /valami/);
   });
 
+  // card 75f31f5b. MI PIROSÍT: a Medusa belső hivatkozás-neve áll a lapon a jóváírás neveként
+  it("a visszatérítés könyvelt jóváírása magyar nevet kap", () => {
+    const [credit] = orderCreditsOf({
+      credit_lines: [line({ reference: "payment_collection" })],
+    });
+    assert.equal(credit!.label, "Befizetés jóváírása");
+  });
+
   it("a nulla és a negatív összegű sor nem jóváírás; a hiányzó lista üres", () => {
     assert.deepEqual(
       orderCreditsOf({
@@ -128,6 +136,65 @@ describe("loyaltyInvoiceShapeOf", () => {
     assert.equal(
       loyaltyInvoiceShapeOf({ WEBSHOP_LOYALTY_INVOICE_SHAPE: "  PAYMENT " }),
       "payment",
+    );
+  });
+});
+
+/*
+  THE SURPLUS WRITTEN BACK TO THE CARD (card d305e78a): the shop records it as a NEGATIVE gift card line on the order. MI PIROSÍT:
+  the negative line is dropped (the order reads as having taken the whole 12 000 off), it comes off another card, or the netted
+  order is not a fully covered one any more.
+*/
+describe("orderCreditsOf: written back to the card", () => {
+  const card = (id: string, amount: number, reference_id = "gcard_1") =>
+    line({
+      id,
+      amount,
+      reference: "gift_card",
+      reference_id,
+      metadata: null,
+    });
+
+  it("takes what was written back off the card's line, and says how much", () => {
+    const credits = orderCreditsOf({
+      credit_lines: [card("cl_1", 12000), card("cl_2", -500)],
+    });
+    assert.deepEqual(credits, [
+      {
+        id: "cl_1",
+        kind: "gift_card",
+        label: "Ajándékkártya",
+        amount: 11500,
+        points: null,
+        returned: 500,
+      },
+    ]);
+    assert.equal(creditTotalOf(credits), 11500);
+  });
+
+  it("adds up several write-backs, on their own card only", () => {
+    assert.deepEqual(
+      orderCreditsOf({
+        credit_lines: [
+          card("cl_1", 5000, "gcard_1"),
+          card("cl_2", 3000, "gcard_2"),
+          card("cl_3", -500, "gcard_2"),
+          card("cl_4", -250, "gcard_2"),
+        ],
+      }).map((credit) => [credit.id, credit.amount, credit.returned]),
+      [
+        ["cl_1", 5000, undefined],
+        ["cl_2", 2250, 750],
+      ],
+    );
+  });
+
+  it("drops a card whose whole share went back", () => {
+    assert.deepEqual(
+      orderCreditsOf({
+        credit_lines: [card("cl_1", 500), card("cl_2", -500)],
+      }),
+      [],
     );
   });
 });

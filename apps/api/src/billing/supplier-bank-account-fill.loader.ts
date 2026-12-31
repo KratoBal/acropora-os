@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "@acropora/database";
 
+import type { PairedSupplierDebit } from "../missing-invoices/paired-supplier-debits.js";
 import { hungarianTaxBase } from "../purchasing/nav-incoming-invoices/nav-incoming-invoice.types.js";
 import { PAYABLE_KINDS, isTransferMethod } from "./due-invoices.js";
 import {
@@ -53,6 +54,8 @@ export interface FillReaders {
 export async function gatherFillSuppliers(
   database: FillDatabase,
   readers: FillReaders,
+  /** a párosító motor SZABÁLLYAL párosított terhelései (`MissingInvoicesService.pairedSupplierDebits`); üres: csak a kézi pár számít */
+  rulePaired: readonly PairedSupplierDebit[] = [],
 ): Promise<FillSupplierInput[]> {
   const [rows, masters, fills, own] = await Promise.all([
     database.incomingBillingDocument.findMany(),
@@ -141,20 +144,20 @@ export async function gatherFillSuppliers(
         ? outcome.candidates.map((candidate) => ({
             account: candidate.account,
             evidenceId: id,
+            via: "PDF" as const,
           }))
         : [];
     outcomes.set(id, evidence);
     return evidence;
   };
 
-  const debitByBase = await pairedDebitAccounts(
-    database,
-    new Set(
-      [...bySupplier.keys()]
-        .filter((key) => key.startsWith("hu:"))
-        .map((key) => key.slice(3)),
-    ),
+  const wantedBases = new Set(
+    [...bySupplier.keys()]
+      .filter((key) => key.startsWith("hu:"))
+      .map((key) => key.slice(3)),
   );
+  const debitByBase = await pairedDebitAccounts(database, wantedBases);
+  addRulePairs(debitByBase, rulePaired, wantedBases);
 
   const suppliers: FillSupplierInput[] = [];
   for (const [key, supplierRows] of bySupplier) {
@@ -175,6 +178,30 @@ export async function gatherFillSuppliers(
     });
   }
   return suppliers.sort((a, b) => a.name.localeCompare(b.name, "hu"));
+}
+
+/**
+ * A SZABÁLLYAL PÁROSÍTOTT TERHELÉSEK a szállító kulcsához (adószám-törzs): ugyanaz az ellenőrzött számlaszám-alak (`accountFromBankText`), mint a kézi párnál, és egy terhelés egyszer számít
+ * (ha a kézi tábla már adta, nem kerül be újra). A szűrést (egyértelmű pár, nem kártyás, NAV-forrás, a partner neve egyezik) a `paired-supplier-debits.ts` végezte.
+ */
+export function addRulePairs(
+  into: Map<string, FillEvidence[]>,
+  rulePaired: readonly PairedSupplierDebit[],
+  bases: ReadonlySet<string>,
+): void {
+  for (const pair of rulePaired) {
+    const base = hungarianTaxBase(pair.supplierTaxNumber);
+    if (!base || !bases.has(base)) continue;
+    const account = accountFromBankText(pair.counterpartyAccount);
+    if (!account) continue;
+    const known = into.get(base) ?? [];
+    if (known.some((evidence) => evidence.evidenceId === pair.debitId))
+      continue;
+    into.set(base, [
+      ...known,
+      { account, evidenceId: pair.debitId, via: "RULE_PAIR" },
+    ]);
+  }
 }
 
 /**
@@ -225,7 +252,7 @@ async function pairedDebitAccounts(
     if (!account || !base) continue;
     result.set(base, [
       ...(result.get(base) ?? []),
-      { account, evidenceId: match.bankTransactionId },
+      { account, evidenceId: match.bankTransactionId, via: "MANUAL_PAIR" },
     ]);
   }
   return result;
@@ -234,8 +261,9 @@ async function pairedDebitAccounts(
 export async function planSupplierFills(
   database: FillDatabase,
   readers: FillReaders,
+  rulePaired: readonly PairedSupplierDebit[] = [],
 ): Promise<FillPlan> {
-  return planFills(await gatherFillSuppliers(database, readers));
+  return planFills(await gatherFillSuppliers(database, readers, rulePaired));
 }
 
 /** A WRITE ítéletű szállítók kitöltésének írása: szállítónként egy sor, meglévőt nem ír felül. A létrejött sorok azonosítóit adja (a visszavonáshoz). */

@@ -11,6 +11,7 @@ import {
   PilotThemeRoot,
 } from "@acropora/ui";
 import {
+  type CouponShippingOption,
   hasPermission,
   parseWebshopCouponInput,
   PERMISSIONS,
@@ -25,8 +26,10 @@ import { webshopCouponsApi } from "@/lib/api/webshop-coupons";
 
 /**
  * A WEBSHOP KUPONJAI (kártya 393ae5cb; Balázs, 2026-11-18: „kell hozzá rögzítő felület is, ahol fel tudjuk vinni a
- * kuponokat”). Lista, új kupon, be- és kikapcsolás. A kupon a webshop promóciója: a kedvezmény csak a termékárból jön le,
- * a szállításból nem. Törlés nincs: a kikapcsolt kupon felhasználásai megmaradnak. Csak a teszt OS-en látszik.
+ * kuponokat”). Lista, új kupon, be- és kikapcsolás. A kupon a webshop promóciója: a százalékos és a forintos kedvezmény csak a
+ * termékárból jön le; az INGYENES SZÁLLÍTÁS (kártya 2cc0fb18, Balázs 2026-12-12) a szállítást viszi le, kívánt esetben csak
+ * a bejelölt szállítási módokra (például csak Foxpost), jelölés nélkül minden módra. Törlés nincs: a kikapcsolt kupon
+ * felhasználásai megmaradnak. Csak a teszt OS-en látszik.
  */
 
 export const COUPON_STATE_LABELS: Record<WebshopCouponState, string> = {
@@ -49,10 +52,19 @@ export const COUPON_STATE_BADGES: Record<
   USED_UP: "amber",
 };
 
-const discountLabel = (coupon: WebshopCoupon) =>
-  coupon.kind === "PERCENT"
-    ? `${coupon.value}%`
-    : `${coupon.value.toLocaleString("hu-HU")} Ft`;
+const discountLabel = (
+  coupon: WebshopCoupon,
+  optionNames: ReadonlyMap<string, string>,
+) => {
+  if (coupon.kind === "PERCENT") return `${coupon.value}%`;
+  if (coupon.kind === "AMOUNT")
+    return `${coupon.value.toLocaleString("hu-HU")} Ft`;
+  // ingyenes szállítás: a módok neve (ha a lista még nincs meg, az azonosító), jelölés nélkül minden mód
+  const modes = coupon.shippingOptionIds.length
+    ? coupon.shippingOptionIds.map((id) => optionNames.get(id) ?? id).join(", ")
+    : "minden szállítási mód";
+  return `Ingyenes szállítás: ${modes}`;
+};
 
 const validityLabel = (coupon: WebshopCoupon) => {
   if (!coupon.validFrom && !coupon.validUntil) return "korlátlan";
@@ -63,6 +75,7 @@ type Draft = {
   code: string;
   kind: WebshopCouponKind;
   value: string;
+  shippingOptionIds: string[];
   validFrom: string;
   validUntil: string;
   usageLimit: string;
@@ -72,6 +85,7 @@ const EMPTY: Draft = {
   code: "",
   kind: "PERCENT",
   value: "",
+  shippingOptionIds: [],
   validFrom: "",
   validUntil: "",
   usageLimit: "",
@@ -82,6 +96,7 @@ const toRaw = (draft: Draft) => ({
   code: draft.code,
   kind: draft.kind,
   value: draft.value.trim() === "" ? Number.NaN : Number(draft.value),
+  shippingOptionIds: draft.shippingOptionIds,
   validFrom: draft.validFrom || null,
   validUntil: draft.validUntil || null,
   usageLimit: draft.usageLimit.trim() === "" ? null : Number(draft.usageLimit),
@@ -100,6 +115,14 @@ export function WebshopCouponsPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
+  // a szállítási módok az ingyenes szállítású kupon űrlapjához; ha nem töltődnek be, a kupon minden módra felvehető marad
+  const [shippingOptions, setShippingOptions] = useState<
+    CouponShippingOption[] | null
+  >(null);
+  const [shippingOptionsFailed, setShippingOptionsFailed] = useState(false);
+  const optionNames = new Map(
+    (shippingOptions ?? []).map((option) => [option.id, option.name]),
+  );
 
   const load = useCallback(async () => {
     if (!canManage) return;
@@ -118,6 +141,29 @@ export function WebshopCouponsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!canManage) return;
+    let active = true;
+    void webshopCouponsApi
+      .shippingOptions(token)
+      .then((options) => {
+        if (active) setShippingOptions(options);
+      })
+      .catch(() => {
+        if (active) setShippingOptionsFailed(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [canManage, token]);
+
+  const toggleOption = (id: string) =>
+    change({
+      shippingOptionIds: draft.shippingOptionIds.includes(id)
+        ? draft.shippingOptionIds.filter((other) => other !== id)
+        : [...draft.shippingOptionIds, id],
+    });
 
   const change = (patch: Partial<Draft>) => {
     setSaved(null);
@@ -178,7 +224,7 @@ export function WebshopCouponsPage() {
     <PilotThemeRoot className="space-y-6">
       <PilotPageHeader
         title="Kuponok"
-        description="Kuponkódok a webshop pénztárához. A kedvezmény csak a termékárból jön le, a szállításból nem."
+        description="Kuponkódok a webshop pénztárához. A százalékos és a forintos kedvezmény csak a termékárból jön le; az ingyenes szállítás a szállítást viszi le."
       />
       {!canManage ? (
         <p
@@ -224,20 +270,23 @@ export function WebshopCouponsPage() {
               >
                 <option value="PERCENT">százalék a termékárból</option>
                 <option value="AMOUNT">forint a termékárból</option>
+                <option value="FREE_SHIPPING">ingyenes szállítás</option>
               </PilotSelect>
               {fieldError("kind")}
             </label>
-            <label className="flex flex-col gap-1 text-sm text-pilot-grey-700">
-              {draft.kind === "PERCENT" ? "Százalék" : "Forint"}
-              <PilotInput
-                type="number"
-                min={1}
-                aria-label="Kedvezmény értéke"
-                value={draft.value}
-                onChange={(value) => change({ value })}
-              />
-              {fieldError("value")}
-            </label>
+            {draft.kind === "FREE_SHIPPING" ? null : (
+              <label className="flex flex-col gap-1 text-sm text-pilot-grey-700">
+                {draft.kind === "PERCENT" ? "Százalék" : "Forint"}
+                <PilotInput
+                  type="number"
+                  min={1}
+                  aria-label="Kedvezmény értéke"
+                  value={draft.value}
+                  onChange={(value) => change({ value })}
+                />
+                {fieldError("value")}
+              </label>
+            )}
             <label className="flex flex-col gap-1 text-sm text-pilot-grey-700">
               Érvényes ettől (üresen: azonnal)
               <PilotInput
@@ -270,6 +319,30 @@ export function WebshopCouponsPage() {
               {fieldError("usageLimit")}
             </label>
           </div>
+          {draft.kind === "FREE_SHIPPING" ? (
+            <fieldset className="space-y-2 text-sm text-pilot-grey-700">
+              <legend className="font-medium">
+                Melyik szállítási módokra szól (jelölés nélkül: mindegyikre)
+              </legend>
+              {shippingOptionsFailed ? (
+                <p role="status" className="text-pilot-grey-600">
+                  A szállítási módok most nem töltődtek be: a kupon minden módra
+                  felvehető.
+                </p>
+              ) : null}
+              {(shippingOptions ?? []).map((option) => (
+                <label key={option.id} className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={draft.shippingOptionIds.includes(option.id)}
+                    onChange={() => toggleOption(option.id)}
+                  />
+                  {option.name}
+                </label>
+              ))}
+              {fieldError("shippingOptionIds")}
+            </fieldset>
+          ) : null}
           <div className="flex items-center gap-3">
             <PilotButton disabled={busy} onClick={() => void create()}>
               Kupon felvétele
@@ -312,7 +385,9 @@ export function WebshopCouponsPage() {
                       <td className="py-2 pr-3 font-mono text-pilot-grey-900">
                         {coupon.code}
                       </td>
-                      <td className="py-2 pr-3">{discountLabel(coupon)}</td>
+                      <td className="py-2 pr-3">
+                        {discountLabel(coupon, optionNames)}
+                      </td>
                       <td className="py-2 pr-3">{validityLabel(coupon)}</td>
                       <td className="py-2 pr-3">
                         {coupon.used} / {coupon.usageLimit ?? "korlátlan"}

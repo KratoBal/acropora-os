@@ -359,3 +359,40 @@ describe("SupplierRulesService: disable and undo", () => {
     await assert.rejects(service.undo("d1", USER), /Nincs ilyen automatikusan/);
   });
 });
+
+describe("SupplierRulesService: the auto-accepted list", () => {
+  it("says which row the collector accepted by itself and which a person confirmed in a batch (task os-gyujto-di-szabalyok)", async () => {
+    const row = (id: string, automatic: boolean) => ({
+      id,
+      fileName: `${id}.pdf`,
+      sender: null,
+      receivedAt: null,
+      acceptedAt: new Date("2026-12-10T10:00:00Z"),
+      ruleId: "rule-1",
+      textReading: { invoiceNumber: `N-${id}`, gross: "100", currency: "EUR" },
+      automatic,
+    });
+    const rules = {
+      autoAcceptedSince: async () => [
+        row("machine", true),
+        row("person", false),
+      ],
+    } as unknown as SupplierRulesRepository;
+    const service = new SupplierRulesService(
+      rules,
+      {} as InvoiceCollectionSuggestionsRepository,
+      ENV,
+    );
+    assert.deepEqual(
+      (await service.autoAccepted()).map((view) => [
+        view.documentId,
+        view.invoiceNumber,
+        view.automatic,
+      ]),
+      [
+        ["machine", "N-machine", true],
+        ["person", "N-person", false],
+      ],
+    );
+  });
+});

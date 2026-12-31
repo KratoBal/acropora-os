@@ -1,3 +1,5 @@
+import type { BrandFact, BrandGalleryImage } from "./brand-template.js";
+
 export type BrandStatusFilter = "ACTIVE" | "ARCHIVED" | "ALL";
 
 export interface BrandAlias {
@@ -47,6 +49,15 @@ export interface BrandDetail extends BrandSummary {
   intro?: string;
   /** The Merchant feed's brand name, when it differs from `name`. */
   merchantBrandName?: string;
+  /** The brand page template's fields (card 15b5ad54); all optional, an empty one is not drawn. The about text is `intro`. */
+  accentColor?: string;
+  heroImageUrl?: string;
+  heroImageMobileUrl?: string;
+  tagline?: string;
+  facts?: BrandFact[];
+  gallery?: BrandGalleryImage[];
+  categoryImages?: Record<string, string>;
+  showTileSection?: boolean;
   metadata?: Record<string, unknown>;
 }
 
@@ -96,6 +107,15 @@ export interface UpdateBrandInput {
   metaDescription?: string | null;
   intro?: string | null;
   merchantBrandName?: string | null;
+  // the brand page template's fields (card 15b5ad54): absent = unchanged, `null` = cleared; the rules are `brandTemplateErrors`
+  accentColor?: string | null;
+  heroImageUrl?: string | null;
+  heroImageMobileUrl?: string | null;
+  tagline?: string | null;
+  facts?: BrandFact[] | null;
+  gallery?: BrandGalleryImage[] | null;
+  categoryImages?: Record<string, string> | null;
+  showTileSection?: boolean;
   expectedUpdatedAt: string;
 }
 

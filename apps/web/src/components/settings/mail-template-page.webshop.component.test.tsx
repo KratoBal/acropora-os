@@ -1,6 +1,7 @@
-import { mailTemplateEventVariables } from "@acropora/types";
+import { mailTemplateEventVariables, WEBSHOP_MAIL_KEYS } from "@acropora/types";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -29,6 +30,17 @@ vi.mock("@/lib/api/mail-templates", async () => {
     typeof import("@/lib/api/mail-templates")
   >("@/lib/api/mail-templates");
   return { ...valodi, mailTemplatesApi: api };
+});
+
+/*
+  A NEXT-ROUTER A TESZTBEN: a `useSearchParams` az ÚJ cél paramétereit adja (kliens-navigációnál a `window.location` még a régi cím). `null`: nincs
+  router (a jsdom), a komponens a `window.location`-t olvassa tartalékként, ahogy a közvetlen betöltést mérő tesztek elvárják.
+*/
+const route = vi.hoisted(() => ({ params: null as URLSearchParams | null }));
+vi.mock("next/navigation", async () => {
+  const valodi =
+    await vi.importActual<typeof import("next/navigation")>("next/navigation");
+  return { ...valodi, useSearchParams: () => route.params };
 });
 
 const kepApi = vi.hoisted(() => ({
@@ -146,8 +158,29 @@ describe("Levélsablonok: Szerviz és Webshop", () => {
     const lista = screen.getByRole("list", { name: "Sablonok" });
     // az állapotok a tárolt sablonok listájának válaszával jönnek: a "Törzs" mező a Szerviz fülről már ott áll, tehát a `webshopFul` ezt nem várja meg
     await within(lista).findByText("Szerkesztett");
-    /* seventeen Hungarian mails (the sixteenth: the stock alert's arrival; the seventeenth: the password reset, card 7bfca4eb), and the seventeen English twins next to them (card d5c6befd) */
-    expect(within(lista).getAllByRole("button")).toHaveLength(34);
+    /* nineteen Hungarian mails (the seventeenth: the password reset, card 7bfca4eb; the eighteenth and nineteenth: Google sign-in's confirmation and notice, commerce card 28d69de0), and the nineteen English twins next to them (card d5c6befd) */
+    // twenty since the old shop's closing (V1 K6), twenty-two with the payment succeeded and failed mails (card cdb171a9), each with its English twin
+    expect(within(lista).getAllByRole("button")).toHaveLength(
+      Object.keys(WEBSHOP_MAIL_KEYS).length * 2,
+    );
+    // the old shop's closing is listed and still the shipped default until someone edits it
+    expect(
+      within(
+        within(lista).getByRole("button", {
+          name: /Régi webáruház megszűnése(?! \(angol\))/,
+        }),
+      ).getByText("Alapértelmezett"),
+    ).toBeTruthy();
+    // Google sign-in's two mails are listed, each still the shipped default
+    for (const name of [
+      /Google-belépés megerősítése(?! \(angol\))/,
+      /Google-belépés összekötve(?! \(angol\))/,
+    ])
+      expect(
+        within(within(lista).getByRole("button", { name })).getByText(
+          "Alapértelmezett",
+        ),
+      ).toBeTruthy();
     // the password reset (card 7bfca4eb) is listed and still the shipped default until someone edits it
     expect(
       within(
@@ -404,6 +437,104 @@ describe("Levélsablonok: Szerviz és Webshop", () => {
       expect(api.read).not.toHaveBeenCalledWith(
         "token-1",
         "WORKSHEET_SIGNED",
+        expect.anything(),
+      );
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  /*
+    A KATTINTÁSOS ÚT (Balázs, 2026-12-17 21:08 UTC; a teszt OS-en mérve: a Szerkeszt gomb a Szerviz fület nyitotta, a Munkalapot aláírták sablonnal).
+    Az Értesítések lap gombja `next/link`: kliens-navigáció, ahol a komponens első renderelésekor a `window.location` MÉG A RÉGI cím (itt: az
+    Értesítések lapé, paraméter nélkül), a cél paramétereit a Next-router adja. A közvetlen betöltést mérő tesztek (alább) ezt NEM fogták meg, mert ott
+    a cím már a cél. MI PIROSÍT: ha a kezdő fül és sablon a `window.location`-ből jön (a Szerviz fül nyílik).
+  */
+  it("a client-side navigation (the router has the target's parameters, window.location is still the old page) opens the Webshop tab on the named template", async () => {
+    window.history.replaceState(null, "", "/webshop/ertesitesek");
+    route.params = new URLSearchParams(
+      "csoport=webshop&sablon=WEBSHOP_ORDER_CONFIRMED",
+    );
+    try {
+      await megjelenit();
+      expect(
+        screen
+          .getByRole("tab", { name: "Webshop" })
+          .getAttribute("aria-selected"),
+      ).toBe("true");
+      expect(api.read).toHaveBeenCalledWith(
+        "token-1",
+        "WEBSHOP_ORDER_CONFIRMED",
+        expect.anything(),
+      );
+      expect(api.read).not.toHaveBeenCalledWith(
+        "token-1",
+        "WORKSHEET_SIGNED",
+        expect.anything(),
+      );
+    } finally {
+      route.params = null;
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("with the router's parameters empty the Szerviz tab stays the default, whatever the old address says", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/beallitasok/levelsablonok?csoport=webshop",
+    );
+    route.params = new URLSearchParams("");
+    try {
+      await megjelenit();
+      expect(
+        screen
+          .getByRole("tab", { name: "Szerviz" })
+          .getAttribute("aria-selected"),
+      ).toBe("true");
+    } finally {
+      route.params = null;
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  /*
+    THE ÉRTESÍTÉSEK PAGE'S SZERKESZT BUTTON (card cdb171a9): ?csoport=webshop&sablon=<template> opens that template, not the first one.
+    WHAT TURNS THIS RED: the named template is ignored (the first opens), or an unknown name opens nothing.
+  */
+  it("?sablon=<template> opens the named webshop template; an unknown name opens the first one", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/beallitasok/levelsablonok?csoport=webshop&sablon=WEBSHOP_REFUND",
+    );
+    try {
+      await megjelenit();
+      expect(api.read).toHaveBeenCalledWith(
+        "token-1",
+        "WEBSHOP_REFUND",
+        expect.anything(),
+      );
+      expect(api.read).not.toHaveBeenCalledWith(
+        "token-1",
+        "WEBSHOP_ORDER_PLACED",
+        expect.anything(),
+      );
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+    cleanup();
+    api.read.mockClear();
+    window.history.replaceState(
+      null,
+      "",
+      "/beallitasok/levelsablonok?csoport=webshop&sablon=NINCS_ILYEN",
+    );
+    try {
+      await megjelenit();
+      expect(api.read).toHaveBeenCalledWith(
+        "token-1",
+        "WEBSHOP_ORDER_PLACED",
         expect.anything(),
       );
     } finally {

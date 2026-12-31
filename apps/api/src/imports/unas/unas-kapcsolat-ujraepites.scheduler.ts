@@ -11,6 +11,7 @@ import { prisma } from "@acropora/database";
 
 import { decideUjraepitesDue } from "./unas-kapcsolat-ujraepites-esedekes.js";
 import { runKapcsolatUjraepites } from "./unas-kapcsolat-ujraepites.runner.js";
+import { unasImportState } from "./unas-import-switch.js";
 
 /**
  * A KAPCSOLAT-UJRAEPITES NAPI UTEMEZOJE.
@@ -73,7 +74,10 @@ function boundedInteger(
 export function ujraepitesScheduleConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): UjraepitesScheduleConfig {
-  const enabled = environment.UNAS_RELATION_REBUILD_SCHEDULE_ENABLED === "true";
+  // UNAS_IMPORT=off stops it whatever its own flag says (T7)
+  const enabled =
+    environment.UNAS_RELATION_REBUILD_SCHEDULE_ENABLED === "true" &&
+    unasImportState(environment) === "on";
   if (!enabled)
     return {
       enabled: false,

@@ -971,6 +971,8 @@ describe("the live draw page's view and button", () => {
     assert.equal(view.candidates, 2);
     assert.equal(view.tickets, 3);
     assert.equal(view.week, null);
+    // the grand prize of the rules (7.2) under the title, as a week's prize is (task os-jatek-fodij-nev)
+    assert.equal(view.prizeName, "Aquaforest AF Nano Tank akvárium");
     await assert.rejects(
       service.liveDraw({ kind: "WEEKLY" }),
       (e: any) => e.getResponse().code === "INVALID_DRAW",

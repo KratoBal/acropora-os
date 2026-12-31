@@ -288,6 +288,14 @@ export const ANONYMIZATION_REGISTER: Readonly<
     metaDescription: "business",
     intro: "business",
     merchantBrandName: "business",
+    // the brand page template (card 15b5ad54): colours, picture addresses, texts and numbers of a brand's own page, no personal data
+    accentColor: "business",
+    heroImageUrl: "business",
+    heroImageMobileUrl: "business",
+    tagline: "business",
+    facts: "business",
+    gallery: "business",
+    categoryImages: "business",
   },
   BrandSourceDomain: {
     domain: "business",
@@ -309,6 +317,8 @@ export const ANONYMIZATION_REGISTER: Readonly<
     metaDescription: "business",
     intro: "business",
     imageUrl: "business",
+    // a lista alatti szoveg (kategoria-kezelo, kartya adf9ee85): ugyanaz a fajta, mint az intro
+    descriptionBottom: "business",
   },
   SeoLandingPage: {
     slug: "business",
@@ -568,6 +578,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
   },
   SalesOrder: {
     orderNumber: "identifier",
+    posRequestKey: "identifier",
     currency: "business",
     unasExistenceCheckClaimedBy: "business",
     buyerName: "partyName",
@@ -642,6 +653,8 @@ export const ANONYMIZATION_REGISTER: Readonly<
   Invoice: {
     szamlazzInvoiceId: "identifier",
     invoiceNumber: "identifier",
+    // the quote version a final invoice draft's lines came from (2026-12-15): a trace that must keep matching the kept ids
+    linesFromQuoteVersionId: "identifier",
     partnerName: "partyName",
     partnerTaxNumber: "partyTaxNumber",
     currency: "business",
@@ -1018,6 +1031,25 @@ export const ANONYMIZATION_REGISTER: Readonly<
   MaterialRequestComment: {
     body: "freeText",
   },
+  // Beszerzéstámogatás (beszerzes-s1): the written-in customer and every human-written text; species, size and the
+  // supplier's name are trade data
+  SourcingRequest: {
+    contactName: "personName",
+    contactPhone: "phone",
+    contactEmail: "email",
+    note: "freeText",
+  },
+  SourcingRequestItem: {
+    description: "business",
+    species: "business",
+    size: "business",
+    supplierName: "business",
+    lostNote: "freeText",
+  },
+  SourcingRequestLog: {
+    text: "freeText",
+    payload: "json",
+  },
   WorksheetVersionSignature: {
     signerName: "personName",
     note: "freeText",
@@ -1042,6 +1074,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
   },
   IcpReport: {
     reportNumber: "identifier",
+    sampleNumber: "identifier",
     aquariumId: "identifier",
     laboratoryCode: "identifier",
     sourceFileUrl: "storageReference",
@@ -1051,6 +1084,27 @@ export const ANONYMIZATION_REGISTER: Readonly<
     elementCode: "business",
     unit: "business",
     trend: "business",
+  },
+  IcpOrganicResult: {
+    groupCode: "business",
+    name: "business",
+    unit: "business",
+  },
+  IcpScreeningHit: {
+    name: "business",
+    category: "business",
+  },
+  IcpLabLetter: {
+    text: "freeText",
+    aiInput: "freeText",
+    aiDraft: "freeText",
+    aiModel: "business",
+    draftText: "freeText",
+    approvedText: "freeText",
+  },
+  IcpDocumentRead: {
+    aquariumId: "identifier",
+    reasonCode: "business",
   },
   ExternalReference: {
     entityType: "business",
@@ -1087,6 +1141,17 @@ export const ANONYMIZATION_REGISTER: Readonly<
     authenticationTag: "secret",
     keyVersion: "business",
     lastVerificationCode: "business",
+  },
+  // The AquaWiz account (card af1c6852). The user name and the serial number identify the owner's manufacturer account and device, so
+  // they go with the encrypted password: the stage gets its own account or none, and no sync can log in there with a copied one.
+  AquaWizConnectionSetting: {
+    id: "identifier",
+    username: "secret",
+    serialNumber: "secret",
+    encryptedCredentials: "secret",
+    encryptionIv: "secret",
+    authenticationTag: "secret",
+    keyVersion: "business",
   },
   SzamlazzConnectionSetting: {
     id: "identifier",
@@ -1290,6 +1355,11 @@ export const ANONYMIZATION_REGISTER: Readonly<
     winnerEmail: "email",
     createdById: "identifier",
   },
+  GameStudioKey: {
+    name: "business",
+    tokenHash: "secret",
+    createdById: "identifier",
+  },
   LivestockArrival: {
     label: "business",
     note: "freeText",
@@ -1307,6 +1377,11 @@ export const ANONYMIZATION_REGISTER: Readonly<
     location: "business",
     responsibleUserId: "identifier",
     createdById: "identifier",
+  },
+  ProformaAutoAdvance: {
+    advanceId: "identifier",
+    // the system's own sentence (a refusal or an issue error); a Számlázz.hu error text may name the buyer
+    error: "freeText",
   },
   OutgoingPaymentMark: {
     invoiceNumber: "identifier",
@@ -1401,6 +1476,9 @@ export const ANONYMIZATION_REGISTER: Readonly<
     externalUrl: "business",
     discardReason: "freeText",
     calendarEventKey: "identifier",
+    // a tükrözött poszt képe az OS tárában, és a külső kép host+útvonala (os-friss-a-boltbol)
+    mirrorImageId: "identifier",
+    mirrorImageSource: "business",
   },
   // A tükör által visszatartott Facebook-poszt javaslata (S2b): a poszt azonosítója és linkje, szövegének első sora, és aki döntött.
   ContentPairingSuggestion: {
@@ -1458,6 +1536,13 @@ export const ANONYMIZATION_REGISTER: Readonly<
   MediaTaggingBatch: {
     day: "business",
     stopReason: "business",
+  },
+  // Which albums the tagging may take pictures from (os-mediatar-cimkezes-albumok): the album's id and its name, who switched it and why.
+  MediaTaggingAlbum: {
+    albumId: "identifier",
+    albumName: "freeText",
+    changedById: "identifier",
+    reason: "freeText",
   },
   // The paid tagging calls of one day: the day is the row's key.
   MediaTaggingDailyUsage: {
@@ -1640,6 +1725,28 @@ export const ANONYMIZATION_REGISTER: Readonly<
     subject: "freeText",
     body: "freeText",
     bodyHtml: "freeText",
+  },
+  // the order confirmation's legal texts (the company's own documents, no customer data): a version, a block and a text
+  WebshopLegalText: {
+    version: "identifier",
+    blockId: "identifier",
+    text: "ownCompany",
+  },
+  // the legal versions the checkout can record (the company's own, no customer data)
+  WebshopLegalVersion: {
+    id: "identifier",
+    label: "ownCompany",
+  },
+  // a test mail kept instead of sent (task teszt-levelgyujto-os): the addresses, the subject and the bodies may carry customer data
+  TestMailCapture: {
+    fromAddress: "email",
+    to: "email",
+    cc: "email",
+    bcc: "email",
+    subject: "freeText",
+    text: "freeText",
+    html: "freeText",
+    attachments: "freeText",
   },
   MailImage: {
     fileName: "business",
@@ -2067,6 +2174,12 @@ export const ANONYMIZATION_REGISTER: Readonly<
     size: "business",
     createdByUserId: "identifier",
   },
+  MplDayCloseParcel: {
+    trackingNumber: "parcelNumber",
+  },
+  MplDayCloseManifest: {
+    storageKey: "storageReference",
+  },
   MortalityRecord: {
     recordNumber: "identifier",
     productName: "business",
@@ -2078,8 +2191,17 @@ export const ANONYMIZATION_REGISTER: Readonly<
   },
   PosInternalUse: {
     number: "identifier",
+    requestKey: "identifier",
     note: "freeText",
   },
+  // a pénztári visszavétel: a pénztár kulcsa és a szám azonosító, a megjegyzés szabad szöveg
+  PosSaleLineStock: { unit: "business" },
+  PosReturn: {
+    number: "identifier",
+    requestKey: "identifier",
+    note: "freeText",
+  },
+  PosReturnStock: { unit: "business" },
   PosInternalUseLine: {
     sku: "business",
     productName: "business",
@@ -2188,6 +2310,8 @@ export const ANONYMIZATION_REGISTER: Readonly<
     name: "business",
     description: "json",
     unit: "business",
+    // the earlier version's item this one was copied from (no foreign key): it must keep matching the kept row ids
+    copiedFromItemId: "identifier",
   },
   QuoteBomItem: {
     customName: "business",

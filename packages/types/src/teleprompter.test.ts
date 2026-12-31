@@ -43,6 +43,40 @@ const wordAt = (text: string) =>
   script.words.findIndex((w) => w.norm === normalizePrompterWord(text));
 
 describe("parsePrompterScript", () => {
+  it("reads headings as the pattern did, and answers a long line of = at once", () => {
+    const was = /^={2,}\s*(.+?)\s*={2,}$/;
+    for (const line of [
+      "=== NYITÁS ===",
+      "== a = b ==",
+      "==x==",
+      "=x==",
+      "==x=",
+      "====",
+      "=====",
+      "======",
+      "===a==",
+      "== ==x",
+      "===",
+      "a ==",
+      "== Cím",
+      "=== ÉGŐ  fény ===",
+    ]) {
+      const parsed = parsePrompterScript(line).lines[0]!;
+      assert.equal(
+        parsed.kind === "heading" ? parsed.text : null,
+        was.exec(line)?.[1] ?? null,
+        line,
+      );
+    }
+    const started = performance.now();
+    parsePrompterScript(`${"=".repeat(100_000)}x`);
+    parsePrompterScript(`==${" ".repeat(100_000)}x`);
+    assert.ok(
+      performance.now() - started < 1000,
+      `${Math.round(performance.now() - started)} ms`,
+    );
+  });
+
   it("tells the preamble, the headings, the pauses and the notes from the text", () => {
     assert.deepEqual(
       script.lines.map((l) => l.kind),
@@ -201,6 +235,17 @@ describe("line steps (the pedal)", () => {
     );
     assert.equal(prompterPreviousLineStart(script, 3), 0);
     assert.equal(prompterNextLineStart(script, 11), script.words.length);
+  });
+
+  it("goes back over a line that has no word in it, and forward too", () => {
+    const quiet = parsePrompterScript(
+      "=== A ===\nElső mondat.\n…\n?!\nMásodik mondat.\nHarmadik mondat.\n…",
+    );
+    const at = (position: number) => prompterLineOf(quiet, position);
+    const back = (line: number) => at(prompterPreviousLineStart(quiet, line));
+    const forward = (line: number) => at(prompterNextLineStart(quiet, line));
+    assert.deepEqual([back(5), back(4), back(1)], [4, 1, 1]);
+    assert.deepEqual([forward(1), forward(4), forward(5)], [4, 5, 5]);
   });
 });
 

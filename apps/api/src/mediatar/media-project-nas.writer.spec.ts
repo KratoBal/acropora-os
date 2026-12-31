@@ -192,10 +192,26 @@ describe("projectFolder on any NAS", () => {
   });
 });
 
+/**
+ * ssh2 1.17.0 writes a broken ed25519 pair when the public key starts with a zero byte (its keygen strips the byte as
+ * padding), about 1 key in 256: its own parser answers "Malformed OpenSSH public key". Generate until both halves parse;
+ * the limit keeps any other breakage loud.
+ */
+function usableHostKey() {
+  let last: unknown;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const key = ssh2.utils.generateKeyPairSync("ed25519");
+    const parsed = ssh2.utils.parseKey(key.public);
+    const secret = ssh2.utils.parseKey(key.private);
+    if (parsed instanceof Error) last = parsed;
+    else if (secret instanceof Error) last = secret;
+    else return { key, parsed };
+  }
+  throw last;
+}
+
 describe("SftpProjectFolderWriter over a real SFTP server", () => {
-  const key = ssh2.utils.generateKeyPairSync("ed25519");
-  const parsed = ssh2.utils.parseKey(key.public);
-  if (parsed instanceof Error) throw parsed;
+  const { key, parsed } = usableHostKey();
   const fingerprint = hostKeyFingerprint(parsed.getPublicSSH());
   const S_IFDIR = 0o040000;
   const S_IFREG = 0o100000;

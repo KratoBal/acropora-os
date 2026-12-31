@@ -31,6 +31,7 @@ import {
   UpdateAquariumDto,
 } from "./dto/aquarium.dto.js";
 import {
+  AquariumMeasurementListQueryDto,
   CreateAquariumMeasurementDto,
   SetAquariumMaintainersDto,
 } from "./dto/aquarium-measurement.dto.js";
@@ -150,13 +151,34 @@ export class AquariumsController {
     return this.service.removeEquipment(id, equipmentId, user);
   }
 
+  /**
+   * THE LIST, with an OPTIONAL source, range and cursor page (task os-meresnaplo-lapozas). No query is today's full answer (an old mobile
+   * build, the partner portal); `nextBefore` comes back only with a `limit`.
+   */
   @Get(":id/measurements")
   @RequirePermissions(PERMISSIONS.AQUARIUMS_VIEW)
   listMeasurements(
     @Param("id") id: string,
+    @Query() query: AquariumMeasurementListQueryDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.measurements.list(id, user);
+    return this.measurements.list(id, user, {
+      source: query.source,
+      from: query.from ? new Date(query.from) : undefined,
+      to: query.to ? new Date(query.to) : undefined,
+      before: query.before ? new Date(query.before) : undefined,
+      limit: query.limit,
+    });
+  }
+
+  /** Each parameter's most recent value (the calculators'); the same right and guard as the list. A route-spec pins that it lands here. */
+  @Get(":id/measurements/latest")
+  @RequirePermissions(PERMISSIONS.AQUARIUMS_VIEW)
+  latestMeasurements(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.measurements.latest(id, user);
   }
 
   /**

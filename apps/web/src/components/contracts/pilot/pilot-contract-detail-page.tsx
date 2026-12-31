@@ -16,6 +16,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { UnsavedChangesGuard } from "@/components/common/unsaved-changes-guard";
 import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import {
+  contractJobPartlyDone,
   keepsContractJobOperationId,
   newContractJobOperationId,
 } from "@/components/service-jobs/contract-job-operation";
@@ -250,6 +251,8 @@ export function PilotContractDetailPage({
 
   const [orders, setOrders] = useState<MaintenanceOrderSummary[] | null>(null);
   const [orderError, setOrderError] = useState<string | null>(null);
+  /** The signed order whose missing sheet is being made: its button is closed meanwhile. */
+  const [makingSheetFor, setMakingSheetFor] = useState<string | null>(null);
   const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(
     new Set(),
   );
@@ -276,6 +279,8 @@ export function PilotContractDetailPage({
   const [pendingJobItemIds, setPendingJobItemIds] = useState<string[] | null>(
     null,
   );
+  /** That request is partly done, and the server's message says what is ready (`contractJobPartlyDone`). */
+  const [jobPartlyDone, setJobPartlyDone] = useState(false);
   const chosenItemIds = useMemo(
     () => (pendingJobItemIds ? new Set(pendingJobItemIds) : selectedItemIds),
     [pendingJobItemIds, selectedItemIds],
@@ -362,7 +367,8 @@ export function PilotContractDetailPage({
           customerId,
           signal,
         );
-        setDepartments(response.items.filter((item) => item.isActive));
+        // the archived ones too: an item may stand on one, and it is named, not shown as "no site"
+        setDepartments(response.items);
         setDepartmentsLoaded(true);
       } catch (cause) {
         if (!(cause instanceof DOMException && cause.name === "AbortError"))
@@ -595,9 +601,14 @@ export function PilotContractDetailPage({
             ),
           ...(separateJobs ? { separate: true } : {}),
         });
+      // the request is answered: its items are no longer held, and the warning about it goes (the separate sheets stay on this page)
+      setPendingJobItemIds(null);
+      setJobPartlyDone(false);
       if (separateJobs && (serviceJobIds?.length ?? 0) > 1) {
         // több önálló lap: nem visszük el az elsőre, hanem felsoroljuk őket
         setCreatedJobIds(serviceJobIds!);
+        // the sheets stand: the next press must not open them again out of habit (card 61294fa7)
+        setSelectedItemIds(new Set());
         setOrderLines({});
         jobOperationId.current = newContractJobOperationId();
         setCreatingJob(false);
@@ -608,6 +619,7 @@ export function PilotContractDetailPage({
       const keep = keepsContractJobOperationId(cause);
       if (!keep) jobOperationId.current = newContractJobOperationId();
       setPendingJobItemIds(keep ? [...chosenItemIds] : null);
+      setJobPartlyDone(contractJobPartlyDone(cause));
       setOrderError(
         cause instanceof Error
           ? cause.message
@@ -650,6 +662,8 @@ export function PilotContractDetailPage({
           ? cause.message
           : "A megrendelőlap nem vonható vissza.",
       );
+      // the refusal is often someone else's change (already signed): show the list as it stands
+      await loadOrders();
     }
   };
 
@@ -664,6 +678,25 @@ export function PilotContractDetailPage({
           ? cause.message
           : "Az aláírt PDF nem tölthető fel.",
       );
+      await loadOrders();
+    }
+  };
+
+  const createMissingSheet = async (orderId: string) => {
+    setOrderError(null);
+    setMakingSheetFor(orderId);
+    try {
+      await maintenanceOrdersApi.createMissingSheet(token, orderId);
+      await loadOrders();
+    } catch (cause) {
+      setOrderError(
+        cause instanceof Error
+          ? cause.message
+          : "A karbantartási lap nem készült el.",
+      );
+      await loadOrders();
+    } finally {
+      setMakingSheetFor(null);
     }
   };
 
@@ -980,7 +1013,7 @@ export function PilotContractDetailPage({
                 <p className="text-sm text-pilot-grey-400">
                   Helyszínek betöltése…
                 </p>
-              ) : departmentOptions.length === 0 ? (
+              ) : !departmentOptions.some((option) => option.isActive) ? (
                 <p className="text-sm text-pilot-grey-400">
                   Ehhez a partnerhez nincs felvéve helyszín.
                 </p>
@@ -1146,11 +1179,23 @@ export function PilotContractDetailPage({
                             }
                           >
                             <option value="">Nincs megadva</option>
-                            {departmentOptions.map((option) => (
-                              <option key={option.id} value={option.id}>
-                                {option.label}
-                              </option>
-                            ))}
+                            {departmentOptions
+                              .filter(
+                                (option) =>
+                                  option.isActive ||
+                                  option.id === itemDepartmentId[item.id],
+                              )
+                              .map((option) => (
+                                <option
+                                  key={option.id}
+                                  value={option.id}
+                                  disabled={!option.isActive}
+                                >
+                                  {option.isActive
+                                    ? option.label
+                                    : `${option.label} (archivált)`}
+                                </option>
+                              ))}
                           </PilotSelect>
                         </PilotFormField>
                         <div className="flex flex-col gap-1">
@@ -1413,7 +1458,12 @@ export function PilotContractDetailPage({
                         </ul>
                       </div>
                     ) : null}
-                    {pendingJobItemIds ? (
+                    {pendingJobItemIds && jobPartlyDone ? (
+                      <p className="w-full text-xs font-medium text-pilot-grey-800">
+                        A kérés egy része elkészült, a részletek és a teendő a
+                        hibaüzenetben. A tételek kijelölése itt nem módosítható.
+                      </p>
+                    ) : pendingJobItemIds ? (
                       <p className="w-full text-xs font-medium text-red-600">
                         Az előző kérés eredménye ismeretlen, a lap
                         létrejöhetett. Előbb próbáld újra, és ne frissítsd az
@@ -1518,6 +1568,29 @@ export function PilotContractDetailPage({
                             </div>
                           ) : null}
                         </div>
+                        {order.status === "SIGNED" && !order.serviceJobId ? (
+                          <div
+                            role="alert"
+                            className="flex flex-col items-start gap-2 rounded-lg bg-pilot-red-50 px-3 py-2 text-xs text-pilot-red-700"
+                          >
+                            <p>
+                              <span className="font-semibold">
+                                A karbantartási lap nem készült el.
+                              </span>{" "}
+                              {order.missingSheetReason}
+                            </p>
+                            <PilotButton
+                              type="button"
+                              variant="secondary"
+                              disabled={makingSheetFor !== null}
+                              onClick={() => void createMissingSheet(order.id)}
+                            >
+                              {makingSheetFor === order.id
+                                ? "Készül…"
+                                : "Karbantartási lap elkészítése"}
+                            </PilotButton>
+                          </div>
+                        ) : null}
                         <ul className="flex flex-col gap-1">
                           {order.documents.map((documentSummary) => (
                             <li key={documentSummary.id}>

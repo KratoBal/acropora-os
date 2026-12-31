@@ -1,4 +1,8 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import {
@@ -38,6 +42,13 @@ import {
   WATER_BODY_LABEL,
 } from "@/lib/aquariums/aquarium-labels";
 import { aquariumMeasurementParameter } from "@/lib/aquariums/aquarium-measurement-create";
+import { measurementPageQuery } from "@/lib/aquariums/measurement-list-query";
+import {
+  isAquaWizMeasurement,
+  matchesMeasurementSource,
+  MEASUREMENT_SOURCE_FILTERS,
+  type MeasurementSourceFilter,
+} from "@/lib/aquariums/measurement-source";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { getServiceCapabilities } from "@/lib/auth/webshop-authorization";
 import { useIsOnline } from "@/lib/offline/connectivity";
@@ -101,9 +112,20 @@ export default function AquariumDetailScreen() {
     ),
   });
 
-  const measurements = useQuery({
-    queryKey: ["aquarium-measurements", id],
-    queryFn: () => listAquariumMeasurements(id),
+  // the source filter (task os-aquawiz-meresnaplo-szuro): the AquaWiz controller's 24 rows a day would bury the measurements a person made
+  const [sourceFilter, setSourceFilter] =
+    useState<MeasurementSourceFilter>("all");
+  // a page of 20 occasions at a time, the source chip on the server (task os-meresnaplo-lapozas): the AquaWiz import writes one an
+  // hour, and the full list grew by about 8700 a year; the older ones come with "Korábbi mérések betöltése"
+  const measurements = useInfiniteQuery({
+    queryKey: ["aquarium-measurements", id, sourceFilter],
+    queryFn: ({ pageParam }) =>
+      listAquariumMeasurements(
+        id,
+        measurementPageQuery(sourceFilter, pageParam),
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.nextBefore ?? null,
     enabled: Boolean(
       id && capabilities?.aquariumsView && status === "authenticated",
     ),
@@ -117,9 +139,15 @@ export default function AquariumDetailScreen() {
   /** A LEGUTÓBBI ELÖL: a szerver nem ígér sorrendet, a képernyő a
    * `measuredAt` szerint csökkenőbe rendez, hogy a "legutóbbi mérés" fejléc
    * és a lista első sora sose mondhasson mást. */
-  const occasions = [...(measurements.data?.occasions ?? [])].sort((a, b) =>
-    b.measuredAt.localeCompare(a.measuredAt),
+  const loaded = [
+    ...(measurements.data?.pages.flatMap((page) => page.occasions) ?? []),
+  ].sort((a, b) => b.measuredAt.localeCompare(a.measuredAt));
+  // the server already filtered; the same rule here keeps an old page from another filter out while the new one loads
+  const occasions = loaded.filter((o) =>
+    matchesMeasurementSource(o.source, sourceFilter),
   );
+  // the chips stay once a filter is chosen, so an empty filter can be switched back (and the empty text below says which empty)
+  const showChips = sourceFilter !== "all" || loaded.length > 0;
   const latestOccasion = occasions[0] ?? null;
   const olderOccasions = occasions.slice(1);
 
@@ -454,14 +482,48 @@ export default function AquariumDetailScreen() {
         {measurements.isError ? (
           <Text style={styles.error}>A vízértékek nem tölthetők be.</Text>
         ) : null}
+        {showChips ? (
+          <View
+            style={[styles.chipRow, { marginBottom: 12 }]}
+            accessibilityRole="radiogroup"
+            accessibilityLabel="Forrás"
+          >
+            {MEASUREMENT_SOURCE_FILTERS.map((opt) => (
+              <Pressable
+                key={opt.value}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: sourceFilter === opt.value }}
+                onPress={() => setSourceFilter(opt.value)}
+                style={[
+                  styles.chip,
+                  sourceFilter === opt.value && styles.chipSelected,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.chipText,
+                    sourceFilter === opt.value && styles.chipTextSelected,
+                  ]}
+                >
+                  {opt.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
         {!measurements.isPending && !measurements.isError && !latestOccasion ? (
-          <Text style={styles.empty}>Még nincs felvéve vízmérés.</Text>
+          <Text style={styles.empty}>
+            {sourceFilter !== "all"
+              ? "Ebben a szűrésben nincs mérés."
+              : "Még nincs felvéve vízmérés."}
+          </Text>
         ) : null}
 
         {latestOccasion ? (
           <View style={styles.card}>
             <Text style={styles.latestMeasuredAt}>
               Legutóbbi mérés: {latestOccasion.measuredAt}
+              {isAquaWizMeasurement(latestOccasion.source) ? " · AquaWiz" : ""}
             </Text>
             <View style={styles.paramGrid}>
               {latestOccasion.values.map((value) => {
@@ -495,6 +557,7 @@ export default function AquariumDetailScreen() {
                 <View style={styles.equipmentInfo}>
                   <Text style={styles.equipmentLabel}>
                     {occasion.measuredAt}
+                    {isAquaWizMeasurement(occasion.source) ? " · AquaWiz" : ""}
                   </Text>
                   <Text style={styles.equipmentMeta}>
                     {occasion.values
@@ -522,6 +585,20 @@ export default function AquariumDetailScreen() {
               </View>
             ))}
           </>
+        ) : null}
+        {measurements.hasNextPage ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={measurements.isFetchingNextPage}
+            onPress={() => void measurements.fetchNextPage()}
+            style={{ marginTop: 12, paddingVertical: 8 }}
+          >
+            <Text style={styles.linkText}>
+              {measurements.isFetchingNextPage
+                ? "Betöltés…"
+                : "Korábbi mérések betöltése"}
+            </Text>
+          </Pressable>
         ) : null}
       </ScrollView>
     </SafeAreaView>

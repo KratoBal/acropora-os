@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ForbiddenException, UnauthorizedException } from "@nestjs/common";
-import type { AuthenticatedUser } from "@acropora/types";
+import { MACHINE_ROLES, type AuthenticatedUser } from "@acropora/types";
 import {
   AuthService,
   MOBILE_SESSION_TTL_MS,
@@ -361,4 +361,70 @@ describe("AuthService user resolution", () => {
       UnauthorizedException,
     );
   });
+});
+
+/**
+ * A MACHINE ACCOUNT GETS NO SESSION (card 3e89d0b4). What turns this red: the `isMachineRole` check taken out of `issueSession` (the
+ * login answers with a session) or out of `resolveToken` (a session made before the change still opens every route). The OWNER rows
+ * are the positive control: the same fakes give a person a session, so the refusal is the role's, not a broken fake.
+ */
+describe("a gépi szerepű fiók nem kap munkamenetet", () => {
+  const machine = (role: AuthenticatedUser["role"]): AuthenticatedUser => ({
+    ...internalOwner,
+    id: `machine-${role}`,
+    email: `${role.toLowerCase()}@acropora.local`,
+    role,
+  });
+  const resolverFor = (user: AuthenticatedUser) =>
+    ({
+      resolveByEmailAndPassword: async () => user,
+      resolveById: async () => user,
+    }) as unknown as AuthUserResolver;
+
+  it("POZITÍV KONTROLL: a gépi szerepek listája nem üres", () => {
+    assert.deepEqual([...MACHINE_ROLES].sort(), [
+      "ASSET_IMPORT_AGENT",
+      "ASSISTANT",
+      "CONTENT_AGENT",
+    ]);
+  });
+
+  for (const role of MACHINE_ROLES)
+    for (const client of ["web", "mobile"] as const)
+      it(`${role}, ${client}: a jelszavas belépés a rossz jelszó válaszát adja, munkamenet nélkül`, async () => {
+        const sessions = createFakeSessionRepository();
+        const service = new AuthService(resolverFor(machine(role)), sessions);
+        await assert.rejects(
+          () => service.loginWithPassword("x@acropora.local", "jo", client),
+          (error: unknown) => {
+            assert.ok(error instanceof UnauthorizedException);
+            assert.equal(error.message, "Hibás e-mail cím vagy jelszó.");
+            return true;
+          },
+        );
+        assert.equal(sessions.size, 0);
+      });
+
+  it("POZITÍV KONTROLL: ugyanezzel a hamis réteggel egy ember munkamenetet kap", async () => {
+    const sessions = createFakeSessionRepository();
+    const service = new AuthService(resolverFor(internalOwner), sessions);
+    const session = await service.loginWithPassword("o@acropora.local", "jo");
+    assert.equal(sessions.size, 1);
+    assert.equal(
+      (await service.resolveToken(session.token!)).user.role,
+      "OWNER",
+    );
+  });
+
+  for (const role of MACHINE_ROLES)
+    it(`${role}: a korábban kiadott munkamenete sem old fel`, async () => {
+      const sessions = createFakeSessionRepository();
+      const user = machine(role);
+      await sessions.create(user.id, "regi-gepi-token", SESSION_TTL_MS);
+      const service = new AuthService(resolverFor(user), sessions);
+      await assert.rejects(
+        () => service.resolveToken("regi-gepi-token"),
+        UnauthorizedException,
+      );
+    });
 });

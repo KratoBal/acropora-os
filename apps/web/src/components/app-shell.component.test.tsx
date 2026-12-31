@@ -695,6 +695,7 @@ describe("AppShell the nine main menus", () => {
       "/admin/users",
       "/admin/integrations/nav",
       "/admin/integrations/szamlazz/connection",
+      "/admin/integrations/aquawiz",
       "/beallitasok/mertekegysegek",
       "/beallitasok/eszkoz-kategoriak",
       "/beallitasok/uzemeltetesi-naplo-sablonok",

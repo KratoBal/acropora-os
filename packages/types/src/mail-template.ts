@@ -284,11 +284,31 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
   {
     name: "vegyes_kosar_mondat",
     description:
-      "Vegyes kosárnál a mondat arról, hogy az élő állat miatt két rendelés lett. Egyébként üres.",
+      "Vegyes kosárnál a mondat arról, hogy az élő állat miatt két rendelés lett. Ide kerül az is, hogy a bolti átvételes rész még készül, illetve a később küldött levélben, hogy elkészült, ezért ne töröld ki a sablonból. Más rendelésnél üres.",
   },
   {
     name: "osszesen",
     description: "A fizetendő végösszeg, például 39 400 Ft.",
+  },
+  {
+    name: "feldolgozas_mondat",
+    description:
+      "Az első bekezdés vége: „és hamarosan elkezdjük a termékek összekészítését”. Ajándékkártya-rendelésnél üres.",
+  },
+  {
+    name: "varakozas_mondat",
+    description:
+      "A „nincs más dolgod, mint hátradőlni” mondat. Ajándékkártya-rendelésnél az „Addig pedig” nélkül.",
+  },
+  {
+    name: "fizetes_utan_mondat",
+    description:
+      "A sikeres fizetés utáni mondatok: úton a csomag; ajándékkártyánál és bolti átvételnél az, hogy e-mailben értesítünk.",
+  },
+  {
+    name: "visszaigazolas_mondat",
+    description:
+      "A visszaigazolás utáni mondat: „Most összekészítjük.”, ajándékkártya-rendelésnél az, hogy e-mailben küldjük.",
   },
   {
     name: "kovetkezo_lepes",
@@ -319,7 +339,7 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
   {
     name: "szallito",
     description:
-      "A szállító: FOXPOST – Packeta Group, GLS csomagpont vagy GLS házhozszállítás.",
+      "A szállító: Foxpost átvételi pont, GLS csomagpont vagy GLS házhozszállítás.",
   },
   { name: "tracking_szam", description: "A csomag követési száma." },
   {
@@ -385,6 +405,59 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
       "Meddig működik a jelszó-visszaállító link, a kérés pillanatától, például 15 perc.",
   },
   {
+    name: "fizetett_osszeg",
+    description:
+      "A kifizetett összeg forintban, például 39 400 Ft: kártyánál a tényleges terhelés, átutalásnál a beérkezett összeg.",
+  },
+  {
+    name: "fizetes_ujra_link",
+    description:
+      "A sikertelen fizetés újrapróbálásának linkje: a kosár oldalára visz, ahol a vevő újra fizethet. Nem jár le.",
+    kind: "link",
+  },
+  {
+    name: "fizetendo_osszeg",
+    description:
+      "A kosár végösszege forintban, például 39 400 Ft; üres, ha a webshop nem tudta kiolvasni.",
+  },
+  {
+    name: "koszontes",
+    description:
+      "A köszönés a vevő nevével: „Kedves Kiss Márta!”, név nélkül „Kedves vásárlónk!” (angolul „Dear Márta,” / „Dear customer,”).",
+  },
+  {
+    name: "tisztelt_koszontes",
+    description:
+      "A magázó megszólítás a vevő nevével: „Tisztelt Kiss Márta!”, név nélkül „Tisztelt Vásárlónk!” (angolul „Dear Márta,” / „Dear customer,”).",
+  },
+  {
+    name: "ugyfel_adatok",
+    description:
+      "Blokk: a vevő adatai: a kapcsolattartó (név, e-mail, telefon), és ha van, a számlázási és a szállítási cím. A rendszer állítja össze, külön bekezdésbe tedd.",
+    kind: "block",
+  },
+  {
+    name: "regisztracios_pont_mondat",
+    description:
+      "A regisztrációért jóváírt hűségpont mondata. Üres (és nincs bekezdés), ha a bolt nem írt jóvá pontot: a levél nem ígér olyat, ami nincs a fiókon.",
+  },
+  {
+    name: "google_megerosito_link",
+    description:
+      "A Google-belépés összekötésének megerősítő linkje: a webshop megerősítő oldalára visz, ahol a vevő egy gombbal köti össze a Google-fiókját a fiókjával. Csak rövid ideig él (lásd: google_link_ervenyesseg).",
+    kind: "link",
+  },
+  {
+    name: "google_link_ervenyesseg",
+    description:
+      "Meddig működik a Google-összekötés megerősítő linkje, a belépés pillanatától, például 30 perc.",
+  },
+  {
+    name: "google_jelszo_mondat",
+    description:
+      "A mondat arról, hogy a fiók korábbi, meg nem erősített jelszavát töröltük, és hol állítható be új. Üres, ha jelszó nem törlődött.",
+  },
+  {
     name: "ertesites_megerosito_link",
     description:
       "A „Szólj, ha jön hasonló” értesítés-kérés megerősítő linkje. Egyszer használható, a lejáratig.",
@@ -432,6 +505,23 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
     kind: "link",
   },
   {
+    name: "elfelejtett_jelszo_link",
+    description:
+      "A webáruház „Elfelejtett jelszó” oldala: ott kér a vevő jelszó-beállító linket (a régi bolt megszűnése előtti levélben).",
+    kind: "link",
+  },
+  {
+    name: "uj_bolt_link",
+    description:
+      "Az új webáruház címe (a régi webáruház megszűnése előtti levélben).",
+    kind: "link",
+  },
+  {
+    name: "regi_bolt_megszunik",
+    description:
+      "A nap, amikor a régi (UNAS) webáruház megszűnik, például 2027. február 15.",
+  },
+  {
     name: "fizetendo",
     description:
       "A fizetési link összege; vegyes kosárnál a két rendelésé együtt.",
@@ -465,6 +555,12 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
     name: "fizetendo_doboz",
     description:
       "Blokk: a kiemelt fizetendő összeg (utánvétnél, bolti fizetésnél, fizetési linknél). Ha nincs mit fizetni, nem jelenik meg.",
+    kind: "block",
+  },
+  {
+    name: "visszajaro_osszegek",
+    description:
+      "Blokk: mi jár vissza a vevőnek, fizetési módonként az összeggel, és hogy már visszament-e (ajándékkártya, bankkártya, zárolás, átutalás). A webshop méri, ugyanaz áll a rendelés lapján is. Ha a rendelésre nem érkezett pénz, nem jelenik meg, kivéve ha az el nem készült bolti átvételes rész is elmarad: azt pénz nélkül is kimondja.",
     kind: "block",
   },
   {
@@ -749,6 +845,7 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
     variables: [
       "rendeles_szam",
       "ugyfel_neve",
+      "koszontes",
       "rendeles_datum",
       "rendeles_megtekintes_mondat",
       "jogi_linkek_mondat",
@@ -756,6 +853,8 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "vegyes_kosar_mondat",
       "osszesen",
       "kovetkezo_lepes",
+      "feldolgozas_mondat",
+      "varakozas_mondat",
       "akklimatizacio",
       "rendeles_tetelek",
       "ceg_mondat",
@@ -775,6 +874,7 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "osszesen",
       "fizetendo_doboz",
       "rendeles_tetelek",
+      "visszaigazolas_mondat",
     ],
   },
   {
@@ -909,6 +1009,158 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
     ],
   },
   {
+    id: "WEBSHOP_PAYMENT_SUCCEEDED",
+    group: "WEBSHOP",
+    name: "Sikeres fizetés",
+    description:
+      "Amikor a pénz tényleg megérkezett: a kártya terhelésekor (a kártyát az összekészítés után terheljük, nem a rendeléskor) vagy az átutalás beérkezésekor. A rendeléskor a megrendelés-levél megy, nem ez.",
+    variables: [
+      "rendeles_szam",
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "fizetett_osszeg",
+      "fizetes_utan_mondat",
+    ],
+  },
+  {
+    id: "WEBSHOP_PAYMENT_FAILED",
+    group: "WEBSHOP",
+    name: "Sikertelen fizetés",
+    description:
+      "Amikor a kártyás fizetés a pénztárban elbukik: rendelés még nincs, a levél az újrapróbálás linkjét adja.",
+    // rendeles_datum and rendeles_megtekintes_mondat are every webshop mail's; here they are always empty (no order yet)
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "fizetes_ujra_link",
+      "fizetendo_osszeg",
+    ],
+  },
+  {
+    id: "WEBSHOP_CUSTOMER_REGISTERED",
+    group: "WEBSHOP",
+    name: "Regisztráció",
+    description:
+      "Amikor egy vevő regisztrál: az üdvözlés, a fiók adatai, és a regisztrációért ténylegesen jóváírt hűségpont (ha nincs, a mondat elmarad).",
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "koszontes",
+      "ugyfel_adatok",
+      "regisztracios_pont_mondat",
+    ],
+  },
+  {
+    id: "WEBSHOP_CUSTOMER_UPDATED",
+    group: "WEBSHOP",
+    name: "Adatmódosítás",
+    description:
+      "Amikor egy vevő a fiókjában módosítja az adatait (a profilját vagy egy címét): az adatok, ahogy most állnak.",
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "koszontes",
+      "ugyfel_adatok",
+    ],
+  },
+  {
+    id: "WEBSHOP_PASSWORD_CHANGED",
+    group: "WEBSHOP",
+    name: "Új jelszó beállítva",
+    description:
+      "Amikor a fiók jelszava megváltozott (új jelszó beállítása vagy cseréje): értesítő, és az „Elfelejtett jelszó” oldal annak, aki nem ő volt.",
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "elfelejtett_jelszo_link",
+    ],
+  },
+  {
+    id: "WEBSHOP_NEWSLETTER_UNSUBSCRIBED",
+    group: "WEBSHOP",
+    name: "Hírlevél leiratkozás",
+    description:
+      "Amikor egy címről leiratkoztak a hírlevélről: a leiratkozás visszaigazolása. Egy kattintás volt, nincs mit megerősíteni.",
+    variables: ["ugyfel_neve", "rendeles_datum", "rendeles_megtekintes_mondat"],
+  },
+  {
+    id: "WEBSHOP_CUSTOMER_DELETED",
+    group: "WEBSHOP",
+    name: "Fiók törlése",
+    description:
+      "Amikor a vevő a webshopban törli a fiókját: értesítő arra a címre, amely a fiókhoz tartozott. A rendelések és a számlák megmaradnak, a fiók nem állítható vissza.",
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "tisztelt_koszontes",
+    ],
+  },
+  {
+    id: "WEBSHOP_UNAS_CLOSING",
+    group: "WEBSHOP",
+    name: "Régi webáruház megszűnése",
+    description:
+      "A régi (UNAS) webáruház minden regisztrált vevőjének, az átállás előtt (Balázs 2026-12-15): a régi bolt megszűnik, a fiók és a címek átjönnek, az első belépéskor a régi jelszó működik (és elmentődik), különben az „Elfelejtett jelszó” oldalon kérhetnek újat. A Brevo küldi; a szöveget Balázs hagyja jóvá.",
+    // rendeles_datum and rendeles_megtekintes_mondat are every webshop mail's; here they are always empty (no order)
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "uj_bolt_link",
+      "elfelejtett_jelszo_link",
+      "regi_bolt_megszunik",
+    ],
+  },
+  {
+    id: "WEBSHOP_UNAS_PASSWORD_SETUP",
+    group: "WEBSHOP",
+    name: "Jelszó beállítása átvett vevőnek",
+    description:
+      "A régi (UNAS) webáruházból átvett vevőnek, aki az új boltba még nem lépett be, a régi jelszavak átvételének lezárása után: a régi jelszó már nem működik, az „Elfelejtett jelszó” oldalon lehet újat kérni. A Brevo küldi, kézzel indítva; a szöveget Balázs vagy Luca hagyja jóvá.",
+    // rendeles_datum and rendeles_megtekintes_mondat are every webshop mail's; here they are always empty (no order)
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "uj_bolt_link",
+      "elfelejtett_jelszo_link",
+    ],
+  },
+  {
+    id: "WEBSHOP_GOOGLE_LINK_CONFIRM",
+    group: "WEBSHOP",
+    name: "Google-belépés megerősítése",
+    description:
+      "Amikor egy vevő Google-fiókkal lép be, és a Google-címe nem gmail-es, de a címhez már van fiók: a link, amellyel a Google-belépést összekötheti a fiókjával. A cím ezzel igazolja, hogy a postafiók az övé. A link rövid ideig él, ezt a levélnek ki kell mondania.",
+    // rendeles_datum and rendeles_megtekintes_mondat are every webshop mail's; here they are always empty (no order)
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "google_megerosito_link",
+      "google_link_ervenyesseg",
+    ],
+  },
+  {
+    id: "WEBSHOP_GOOGLE_LINKED",
+    group: "WEBSHOP",
+    name: "Google-belépés összekötve",
+    description:
+      "Amikor egy vevő fiókjához Google-belépés kapcsolódott (gmail-es címnél azonnal, másnál a megerősítő link után). Ha a fiók korábbi, meg nem erősített jelszavát ezzel töröltük, a levél megmondja, hol állítható be új.",
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "google_jelszo_mondat",
+    ],
+  },
+  {
     id: "WEBSHOP_STOCK_ALERT_CONFIRM",
     group: "WEBSHOP",
     name: "Értesítés-kérés megerősítése",
@@ -1011,6 +1263,41 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "visszaterites_osszege",
       "kartya_megnevezes",
       "eddigi_visszaterites_mondat",
+    ],
+  },
+  {
+    id: "WEBSHOP_ORDER_STOCKING",
+    group: "WEBSHOP",
+    name: "Rendelés készletezés alatt",
+    description:
+      "Amikor a rendelés Készletezés alatt státuszba kerül (az OS-ben a Vevő értesítése pipával).",
+    variables: [
+      "rendeles_szam",
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "szallitasi_mod",
+      "osszesen",
+      "fizetendo_doboz",
+      "rendeles_tetelek",
+    ],
+  },
+  {
+    id: "WEBSHOP_ORDER_CLOSED_UNSUCCESSFULLY",
+    group: "WEBSHOP",
+    name: "Rendelés sikertelenül lezárva",
+    description:
+      "Amikor a rendelés Sikertelenül lezárt rendelés státuszba kerül (az OS-ben a Vevő értesítése pipával).",
+    variables: [
+      "rendeles_szam",
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "szallitasi_mod",
+      "osszesen",
+      "fizetendo_doboz",
+      "visszajaro_osszegek",
+      "rendeles_tetelek",
     ],
   },
   {

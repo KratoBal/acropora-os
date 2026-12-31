@@ -36,7 +36,7 @@
  * kuldi ki megegyszer, egy kimaradt viszont regi adatot hagy a boltban, es
  * SEMMI nem szol rola.
  *
- * AMIT EZ A JEL NEM LAT -- HAROM DOLOG, ES MINDHAROM MERT:
+ * AMIT EZ A JEL NEM LAT, ES MIND MERT:
  *
  *   1. A KOD VALTOZASAT. Amikor a UNAS kliens kinyerese vagy a vetites
  *      lekepezese bovul, EGYETLEN adatbazis-sor sem valtozik, megis minden
@@ -61,6 +61,8 @@
  *      tablaban all, es egyik sem tag a fenti maximumban. A szeletben a vetitest
  *      kezzel inditjuk a termekre; ha a minta tobb termekre terjed, a ket tabla
  *      `updatedAt` mezoje ide kerul.
+ *   5. HA AZ, AKIRE EGY LISTA MUTAT, KESOBB KERUL A BOLTBA (ffeb7311): ezt nem ez a
+ *      jel, hanem egy kulon forras viszi, `medusa-new-link-due.ts`.
  */
 
 /** A vetites bemeneti tablaibol vett legkesobbi idobelyeg egy termekre. */

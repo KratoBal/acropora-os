@@ -564,6 +564,7 @@ describe("ServiceJobEditorPage", () => {
       // elhagyhatonak veszi, de egy ures tomb KIMONDJA, hogy a felvivo nem
       // delegalt -- egy hianyzo mezo ugyanugy nezne ki, mint egy elveszett.
       assigneeIds: [],
+      clientOperationId: expect.any(String),
     });
   });
 
@@ -681,7 +682,7 @@ describe("ServiceJobEditorPage", () => {
     expect(
       screen.getByText("A helyszínek a partner saját fájából jönnek.")
         .className,
-    ).toBe("text-xs text-pilot-grey-400");
+    ).toBe("text-xs text-pilot-grey-600");
   });
 
   /**
@@ -984,6 +985,58 @@ describe("ServiceJobEditorPage", () => {
    * senki listajan nem jelenne meg -- es errol semmi nem szolna, mert a
    * delegalatlan jegy NEM hibas allapot.
    */
+  /*
+    AZ ELVESZETT VÁLASZ A SIMA FELVITELNÉL (card 82f375ec): the sheet or ticket may exist, so the next press is the SAME request. WHAT
+    TURNS RED: no key or a new key on the retry (a second record), or fields open under a kept key (the change would be dropped silently).
+  */
+  it("elveszett válasz után ugyanaz a kulcs megy újra, a mezők zárva; elutasítás után nyitva", async () => {
+    api.create
+      .mockReset()
+      .mockRejectedValueOnce(new ApiError("A szerver nem érhető el.", 0))
+      .mockResolvedValue({ id: "job-uj", jobNumber: "HJ-2026-009" });
+    await urlapKitoltve([]);
+    const open = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "Hibajegy megnyitása" }),
+      );
+    open();
+    expect(
+      await screen.findByText("Nem tudni, létrejött-e a hibajegy"),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Mi a baj\?/)).toBeDisabled();
+    open();
+    await waitFor(() => expect(navigation.push).toHaveBeenCalled());
+    const keys = api.create.mock.calls.map(
+      (call) => call[1].clientOperationId as string,
+    );
+    expect(keys[0]).toMatch(/^[A-Za-z0-9_.:-]{8,128}$/);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  /* card 3adfd9e2: an edit made while the request runs would never be sent */
+  it("küldés közben a mezők nem módosíthatók", async () => {
+    api.create.mockReset().mockReturnValue(new Promise(() => {}));
+    await urlapKitoltve([]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Hibajegy megnyitása" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Mi a baj\?/)).toBeDisabled(),
+    );
+  });
+
+  it("a szerver elutasítása után a sima felvitel mezői javíthatók", async () => {
+    api.create
+      .mockReset()
+      .mockRejectedValue(new ApiError("A helyszín nem a partneré.", 400));
+    await urlapKitoltve([]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Hibajegy megnyitása" }),
+    );
+    expect(await screen.findByText("Nem sikerült")).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Mi a baj\?/)).not.toBeDisabled();
+  });
+
   it("a kiválasztott kollégákat a felvitellel együtt küldi", async () => {
     sheets.departments.mockResolvedValue({
       items: [
@@ -1149,6 +1202,7 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
     ...overrides,
   });
 
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
     auth.session = sessionAs("OWNER");
     api.create.mockReset();
@@ -1303,10 +1357,25 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
   });
 
   it("WEB-JOB-CONTRACT-UNRESOLVED: válasz nélküli hiba után a partner, a szerződés, a tételek és a cím zárolva, az újrapróba ugyanazzal a kulccsal megy", async () => {
-    orders.createContractJob
-      .mockReset()
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
-      .mockResolvedValueOnce({ serviceJobId: "job-szerz" });
+    orders.createContractJob.mockReset();
+    // through the REAL client: a broken connection is an ApiError with status 0 there, not a TypeError
+    const real = await vi.importActual<
+      typeof import("@/lib/api/maintenance-orders")
+    >("@/lib/api/maintenance-orders");
+    orders.createContractJob.mockImplementation(
+      real.maintenanceOrdersApi.createContractJob,
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ serviceJobId: "job-szerz" }), {
+            status: 201,
+          }),
+        ),
+    );
     await pickContract();
     fireEvent.click(
       screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
@@ -1347,6 +1416,67 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
     );
     expect(second?.clientOperationId).toBe(first?.clientOperationId);
     expect(second?.itemIds).toEqual(first?.itemIds);
+  });
+
+  it("WEB-JOB-CONTRACT-PARTLY-DONE: részben kész válasznál nincs 'ismeretlen' és 'ne frissítsd', a kulcs és a zár marad; kód nélküli 503-nál a figyelmeztetés visszajön", async () => {
+    // through the REAL client: the code has to get here from the response body
+    const real = await vi.importActual<
+      typeof import("@/lib/api/maintenance-orders")
+    >("@/lib/api/maintenance-orders");
+    orders.createContractJob
+      .mockReset()
+      .mockImplementation(real.maintenanceOrdersApi.createContractJob);
+    const message =
+      "Félbemaradt, tétel nélkül áll: KT-2026-001 („Szűrőcsere”).";
+    const answers = [
+      [503, { code: "CONTRACT_JOB_PARTLY_DONE", message }],
+      [503, { message: "A szolgáltatás nem érhető el." }],
+      [201, { serviceJobId: "job-szerz" }],
+    ] as const;
+    const fetchMock = vi.fn();
+    for (const [status, body] of answers)
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify(body), { status }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    await pickContract();
+    const press = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
+      );
+    const locked = () =>
+      screen
+        .getByRole("checkbox", { name: /1\. Szűrőcsere/ })
+        .hasAttribute("disabled");
+    press();
+
+    await screen.findByText(message);
+    expect(
+      screen.getByText(/a részletek és a teendő a hibaüzenetben/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/eredménye ismeretlen/)).toBeNull();
+    expect(screen.queryByText(/ne frissítsd/)).toBeNull();
+    expect(locked()).toBe(true);
+
+    press();
+    await screen.findByText(/eredménye ismeretlen/);
+    expect(screen.getByText(/ne frissítsd az oldalt/)).toBeTruthy();
+    expect(
+      screen.queryByText(/a részletek és a teendő a hibaüzenetben/),
+    ).toBeNull();
+    expect(locked()).toBe(true);
+
+    press();
+    await waitFor(() =>
+      expect(navigation.push).toHaveBeenCalledWith(
+        "/szerviz/karbantartas/job-szerz",
+      ),
+    );
+    const keys = orders.createContractJob.mock.calls.map(
+      (sent) => (sent[1] as { clientOperationId: string }).clientOperationId,
+    );
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(1);
   });
 
   it("WEB-JOB-CONTRACT-REFUSED: 4xx elutasítás után nincs zár, a kijelölés módosítható", async () => {

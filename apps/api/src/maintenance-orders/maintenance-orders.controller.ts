@@ -89,6 +89,15 @@ export class MaintenanceOrdersController {
     return this.service.uploadCustomerForm(dto, file, user);
   }
 
+  /** A signed order whose sheet was not made (archived site): the same right as opening a sheet (card 639f8515). */
+  @Post(":id/maintenance-sheet")
+  createMissingSheet(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.createMissingSheet(id, user);
+  }
+
   @Post(":id/revoke")
   revoke(
     @Param("id") id: string,

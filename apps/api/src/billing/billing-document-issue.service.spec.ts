@@ -19,6 +19,7 @@ import {
   DocumentStoreNotReadyError,
   type DocumentStore,
 } from "../service-assets/document-store/document-store.js";
+import type { PosSaleInvoiceFact, PosSaleRow } from "./billing-pos-sale.js";
 import type { WebshopOrderInvoiceFact } from "./billing-document-issue.js";
 import type { BillingDocumentIssueRepository } from "./billing-document-issue.repository.js";
 import type { BillingDocumentStockRepository } from "./billing-document-stock.repository.js";
@@ -27,6 +28,17 @@ import type {
   BillingDocumentRow,
   BillingDocumentsRepository,
 } from "./billing-documents.repository.js";
+
+/** The advance invoice's own issued line (2026-12-16): the final invoice deducts it rate by rate (`advanceDeductionLines`). */
+const advanceLines = (net: string, rate = "27") => [
+  {
+    kind: "ITEM",
+    quantity: new Prisma.Decimal("1"),
+    unitNet: new Prisma.Decimal(net),
+    netAmount: new Prisma.Decimal(net),
+    vatRatePercent: new Prisma.Decimal(rate),
+  },
+];
 
 /**
  * A KIÁLLÍTÁS SZOLGÁLTATÁSA, HAMIS SZÁMLÁZZ.HU-VAL. A feltételes foglalást és a
@@ -40,7 +52,11 @@ import type {
  * ami nem a kiküldött összegeket és a vevő-snapshotot írja vissza.
  */
 const USER = { id: "user-1" } as AuthenticatedUser;
-const ON = { BILLING_ISSUE_ENABLED: "true" };
+// the final invoice's own switch on too (2026-12-16): the tests below measure the final invoice's checks; its pause has its own test
+const ON = {
+  BILLING_ISSUE_ENABLED: "true",
+  BILLING_FINAL_INVOICE_ISSUE_ENABLED: "true",
+};
 const d = (value: string) => new Prisma.Decimal(value);
 
 function row(status = "DRAFT", invoiceFormat = "ELECTRONIC") {
@@ -127,6 +143,18 @@ function setup(
     paymentDueDays?: number | null;
     partnerHint?: { partnerName: string; taxNumber: string } | null;
     feedCancelled?: boolean;
+    /** These invoice numbers only are stornoed on Számlázz.hu (`feedTwinCancelled`). */
+    feedCancelledNumbers?: string[];
+    /** An issued advance of the same work with no live final invoice (`openAdvanceOf`, L6); absent: none. */
+    openAdvance?: {
+      invoiceNumber: string | null;
+      reference: string | null;
+    } | null;
+    /** The buyer's open advances for any work (`openAdvancesOfCustomer`, the soft warning); absent: none. */
+    customerAdvances?: {
+      invoiceNumber: string | null;
+      reference: string | null;
+    }[];
     /**
      * What the Számlázz.hu feed knows about the proforma's payment (`proformaPaymentFacts`): the paid amount (the draft's gross is 1270),
      * optionally another currency or a cancelled flag; null: no feed row (the default).
@@ -143,6 +171,9 @@ function setup(
       items: Array<{ id: string; quantity: string }>;
       billed: Array<{ contractItemId: string; quantity: string }>;
     };
+    /** The till sale the invoice was made from (159ffef1), and its other invoices before / after the claim. */
+    posSale?: PosSaleRow | null;
+    posSaleInvoices?: (afterClaim: boolean) => PosSaleInvoiceFact[];
     /** The webshop order's other invoices (d31a66a3, S1), before / after the claim. */
     webshopInvoices?: (afterClaim: boolean) => WebshopOrderInvoiceFact[];
     /** The webshop transfer that paid the proforma (d31a66a3, S1); null: none (the default). */
@@ -163,10 +194,12 @@ function setup(
     pdf: [] as unknown[],
     resolve: 0,
     excluded: [] as string[][],
+    openAdvanceFor: [] as unknown[],
     xml: [] as string[],
     paymentDaysFor: [] as string[],
     proformaFactsFor: [] as string[],
     webshopAsked: [] as string[],
+    posSaleAsked: [] as string[],
   };
   let current = {
     ...row(options.status, options.format),
@@ -205,8 +238,14 @@ function setup(
           }
         : null;
     },
-    feedTwinCancelled: async () =>
+    openAdvancesOfCustomer: async () => options.customerAdvances ?? [],
+    openAdvanceOf: async (input: unknown) => {
+      calls.openAdvanceFor.push(input);
+      return options.openAdvance ?? null;
+    },
+    feedTwinCancelled: async (invoiceNumber: string) =>
       (options.feedCancelled ?? false) ||
+      (options.feedCancelledNumbers ?? []).includes(invoiceNumber) ||
       (options.stornoAfterClaim === "FEED" && calls.claim > 0),
     stornoStarted: async () =>
       options.stornoAfterClaim === "OS" && calls.claim > 0,
@@ -215,6 +254,14 @@ function setup(
       return (
         options.contractFacts?.(calls.claim > 0) ?? { items: [], billed: [] }
       );
+    },
+    posSale: async (saleId: string) => {
+      calls.posSaleAsked.push(saleId);
+      return options.posSale ?? null;
+    },
+    posSaleInvoices: async (saleId: string, excludeId: string) => {
+      calls.posSaleAsked.push(`${saleId} without ${excludeId}`);
+      return options.posSaleInvoices?.(calls.claim > 0) ?? [];
     },
     webshopOrderInvoices: async (orderId: string, excludeId: string) => {
       calls.webshopAsked.push(`invoices ${orderId} without ${excludeId}`);
@@ -244,7 +291,7 @@ function setup(
   const repository = {
     claim: async () => {
       calls.claim++;
-      return options.claim ?? true;
+      return options.claim === false ? ("stale" as const) : ("ok" as const);
     },
     markIssued: async (input: unknown) => {
       calls.issued.push(input);
@@ -408,7 +455,11 @@ describe("BillingDocumentIssueService", () => {
         referencedInvoiceId: "adv-1",
         referencedInvoice: {
           id: "adv-1",
+          documentType: "ADVANCE_INVOICE",
           invoiceNumber: "E-ADV-1",
+          grossAmount: d("381"),
+          currency: "HUF",
+          lines: advanceLines("300"),
           correctionInvoices: [],
         },
       },
@@ -416,6 +467,124 @@ describe("BillingDocumentIssueService", () => {
     });
     await issue(service).catch(() => undefined);
     assert.deepEqual(calls.excluded[0], ["doc-1", "adv-1"]);
+  });
+
+  /*
+    ONE TILL SALE, ONE INVOICE (card 159ffef1). WHAT TURNS IT RED: a second invoice of the sale, or one with goods the sale did not
+    have, reaches Számlázz.hu; the check before the claim claims; a race found after the claim still calls; the window opens for a
+    document that would be refused; an invoice from another source asks about a till sale.
+  */
+  const posRow = { sourceType: "POS_TRANSACTION", sourceId: "sale-1" };
+  const posSale = {
+    id: "sale-1",
+    orderNumber: "POS-1",
+    channel: "POS",
+    status: "COMPLETED",
+    loyaltyRedeemedHuf: null,
+    lines: [
+      {
+        variantId: "v-1",
+        description: "Só",
+        quantity: d("1"),
+        variant: { productId: "p-1" },
+        posReturnLines: [],
+      },
+    ],
+  } as unknown as PosSaleRow;
+  const issuedBefore = {
+    id: "doc-0",
+    number: "E-ACR-5",
+    cancelled: false,
+    currency: "HUF",
+    grossAmount: null,
+    lines: [],
+  };
+
+  it("POS-SALE: goes out when the sale has no other live invoice, and another source never asks", async () => {
+    const free = setup({
+      over: posRow,
+      posSale,
+      posSaleInvoices: () => [{ ...issuedBefore, cancelled: true }],
+    });
+    assert.equal((await issue(free.service)).status, "ISSUED");
+    assert.equal(free.calls.generate, 1);
+    assert.ok(free.calls.posSaleAsked.includes("sale-1 without doc-1"));
+    const manual = setup();
+    await issue(manual.service);
+    assert.deepEqual(manual.calls.posSaleAsked, []);
+  });
+
+  it("POS-SALE-TWICE: a second invoice stops before the claim, by the first one's number, and the window says it too", async () => {
+    const { service, calls } = setup({
+      over: posRow,
+      posSale,
+      posSaleInvoices: () => [issuedBefore],
+    });
+    await assert.rejects(issue(service), /POS-1.*E-ACR-5/);
+    await assert.rejects(service.summary("doc-1"), /E-ACR-5/);
+    assert.deepEqual([calls.claim, calls.generate], [0, 0]);
+  });
+
+  it("POS-SALE-RACE: another draft of the sale claimed meanwhile: ISSUE_FAILED, no call", async () => {
+    const { service, calls } = setup({
+      over: posRow,
+      posSale,
+      posSaleInvoices: (afterClaim) =>
+        afterClaim ? [{ ...issuedBefore, number: null }] : [],
+    });
+    await assert.rejects(issue(service), ConflictException);
+    assert.deepEqual([calls.claim, calls.generate], [1, 0]);
+    assert.match(calls.failed[0] ?? "", /kiállítás alatt/);
+  });
+
+  it("POS-SALE-EXTRA: goods the sale did not have, or a sale that is gone, stop before the claim", async () => {
+    const extra = setup({
+      over: {
+        ...posRow,
+        lines: [{ ...row().lines[0]!, productId: "p-2", variantId: "v-2" }],
+      },
+      posSale,
+    });
+    await assert.rejects(issue(extra.service), /több van a számlán/);
+    const gone = setup({ over: posRow, posSale: null });
+    await assert.rejects(issue(gone.service), /nem található/);
+    assert.deepEqual([extra.calls.claim, gone.calls.claim], [0, 0]);
+  });
+
+  // WHAT TURNS IT RED: a line typed by hand has no product to count by, and the invoice asks for the money given back (#3666)
+  it("POS-SALE-RETURNED: a typed line that came back since the draft was saved stops before the claim, and the window says it too", async () => {
+    const typed = {
+      variantId: null,
+      description: "Beüzemelés",
+      quantity: d("1"),
+      variant: null,
+    };
+    const setupWith = (posReturnLines: unknown[]) =>
+      setup({
+        over: {
+          ...posRow,
+          lines: [
+            {
+              ...row().lines[0]!,
+              productId: null,
+              variantId: null,
+              description: "Beüzemelés",
+              quantity: d("1"),
+            },
+          ],
+        },
+        posSale: {
+          ...posSale,
+          totalGross: d("1000000"),
+          lines: [posSale.lines[0]!, { ...typed, posReturnLines }],
+        } as unknown as PosSaleRow,
+      });
+    const back = setupWith([{ quantity: d("1"), gross: d("2000") }]);
+    await assert.rejects(issue(back.service), /„Beüzemelés”.*visszavették/);
+    await assert.rejects(back.service.summary("doc-1"), /visszavették/);
+    assert.deepEqual([back.calls.claim, back.calls.generate], [0, 0]);
+    const kept = setupWith([]);
+    assert.equal((await issue(kept.service)).status, "ISSUED");
   });
 
   /*
@@ -580,6 +749,7 @@ describe("BillingDocumentIssueService", () => {
       documentType: "ADVANCE_INVOICE",
       invoiceNumber: "E-ELO-1",
       grossAmount: d("270"),
+      lines: advanceLines("212.6"),
       currency: "HUF",
       correctionInvoices: [],
     },
@@ -681,6 +851,56 @@ describe("BillingDocumentIssueService", () => {
     });
     await issue(plain.service).catch(() => undefined);
     assert.equal(asked.length, 3);
+  });
+
+  // kártya cc4a8ccb. MI PIROSÍT: a lemondás előtt mentett számla-, előleg- vagy díjbekérő-vázlat a Számlázásból kiállítható; a
+  // sztornó vagy a helyesbítő is a zárba akad (azoknak a lemondott rendelésen is mennie kell)
+  it("WEBSHOP-CANCELLED: no invoice, advance or proforma goes out for a canceled order; a correction is not asked", async () => {
+    for (const [documentType, name] of [
+      ["INVOICE", "számla"],
+      ["ADVANCE_INVOICE", "előlegszámla"],
+      ["PROFORMA", "díjbekérő"],
+      ["DELIVERY_NOTE", "szállítólevél"],
+    ] as const) {
+      const s = setup({
+        over: { ...webshopRow, documentType },
+        cancellation: { of: async () => "canceled" },
+      });
+      await assert.rejects(
+        issue(s.service),
+        {
+          status: 409,
+          message: `A rendelés le van mondva a webshopban: ${name} nem állítható ki. Ha már érkezett rá pénz, azt kézzel kell visszautalni.`,
+        },
+        documentType,
+      );
+      assert.deepEqual([s.calls.claim, s.calls.generate], [0, 0], documentType);
+    }
+    for (const documentType of ["CORRECTION", "STORNO"]) {
+      const asked: string[] = [];
+      const s = setup({
+        over: { ...webshopRow, documentType },
+        cancellation: {
+          of: async (orderId: string) => {
+            asked.push(orderId);
+            return "canceled";
+          },
+        },
+      });
+      await issue(s.service).catch(() => undefined);
+      assert.deepEqual(asked, [], documentType);
+    }
+  });
+
+  it("WEBSHOP-CANCELLED-UNREADABLE: the refusal says „az előlegszámla”", async () => {
+    const s = setup({
+      over: { ...webshopRow, documentType: "ADVANCE_INVOICE" },
+      cancellation: { of: async () => "unreadable" },
+    });
+    await assert.rejects(issue(s.service), {
+      status: 503,
+      message: /a rendelés: az előlegszámla most nem megy ki/,
+    });
   });
 
   it("WEBSHOP-FINAL-RELABELLED (barracuda on #2980): a final invoice written to MANUAL still meets the balance and claims nothing", async () => {
@@ -814,6 +1034,125 @@ describe("BillingDocumentIssueService", () => {
   });
 
   /*
+    A VÉGSZÁMLA SZÜNETEL A VALÓDI SZÁMLÁZZ.HU-N (éles hiba, 2026-12-16: az E-CRPR-2026-37-en a Számlázz.hu nem vonta le az
+    előleget). MI PIROSÍT: valódi kiállításnál a végszámla a saját kapcsolója nélkül eljut a foglalásig vagy a Számlázz.hu-ig,
+    vagy a megerősítő ablak nem mondja meg; egy számla, vagy az álszámlázós végszámla megáll; a kapcsolóval nem megy ki.
+  */
+  it("FINAL-PAUSED: a live final invoice without its own switch is refused in the window and at the issue, before any call", async () => {
+    const final = {
+      documentType: "FINAL_INVOICE",
+      referencedInvoice: {
+        id: "adv-1",
+        documentType: "ADVANCE_INVOICE",
+        invoiceNumber: "E-ELO-1",
+        grossAmount: d("381"),
+        currency: "HUF",
+        lines: advanceLines("300"),
+        correctionInvoices: [] as { id: string }[],
+      },
+    };
+    for (const env of [
+      { BILLING_ISSUE_ENABLED: "true" },
+      {
+        BILLING_ISSUE_ENABLED: "true",
+        BILLING_FINAL_INVOICE_ISSUE_ENABLED: "1",
+      },
+    ]) {
+      const paused = setup({ over: final, env });
+      await assert.rejects(
+        () => paused.service.summary("doc-1", new Date("2026-11-11T09:00:00Z")),
+        /végszámla kiállítása átmenetileg szünetel/,
+      );
+      await assert.rejects(
+        () => issue(paused.service),
+        /végszámla kiállítása átmenetileg szünetel/,
+      );
+      assert.deepEqual(
+        [paused.calls.claim, paused.calls.generate, paused.calls.resolve],
+        [0, 0, 0],
+      );
+    }
+    // a plain invoice on the same switch goes, and the switch lets the final invoice go
+    const invoice = setup({ env: { BILLING_ISSUE_ENABLED: "true" } });
+    assert.equal((await issue(invoice.service)).status, "ISSUED");
+    const on = setup({ over: final });
+    assert.equal((await issue(on.service)).status, "ISSUED");
+    assert.equal(on.calls.generate, 1);
+    // with the switch the final invoice goes WITH its deduction line (#3532): the advance's 381 is taken off
+    assert.match(
+      on.calls.xml[0]!,
+      /<megnevezes>Előleg levonása \(E-ELO-1, 27% ÁFA\)<\/megnevezes>[\s\S]*?<bruttoErtek>-381<\/bruttoErtek>/,
+    );
+  });
+
+  it("FINAL-PAUSED: the stub (test server) issues a final invoice without the switch", async () => {
+    const { service } = setup({
+      over: {
+        documentType: "FINAL_INVOICE",
+        referencedInvoice: {
+          id: "adv-1",
+          documentType: "ADVANCE_INVOICE",
+          invoiceNumber: "E-ELO-1",
+          grossAmount: d("381"),
+          currency: "HUF",
+          lines: advanceLines("300"),
+          correctionInvoices: [] as { id: string }[],
+        },
+      },
+      env: { SZAMLAZZ_AGENT_MODE: "stub" },
+    });
+    assert.equal((await issue(service)).status, "ISSUED");
+  });
+
+  /*
+    AZ ELŐLEGEZETT MUNKA SIMA SZÁMLÁJA (L6, barracuda 75050; acrobot 75051): ugyanarra a munkára már van kiállított előleg élő
+    végszámla nélkül. MI PIROSÍT: a sima számla a teljes összegre mégis eljut a foglalásig vagy a Számlázz.hu-ig, vagy a megerősítő
+    ablak nem mondja meg; a kérdés nem a vevővel, a projekttel és a hivatkozással megy; egy végszámla vagy egy előleg is megáll; a
+    Számlázz.hu felületén sztornózott előleg mellett is megáll.
+  */
+  it("L6: a plain invoice for work with an open advance is refused in the window and at the issue, before any call", async () => {
+    const open = { invoiceNumber: "E-ELO-7", reference: "AJ-2026-0015" };
+    const blocked = setup({
+      openAdvance: open,
+      over: {
+        sourceType: "PROJECT",
+        sourceId: "proj-1",
+        reference: "AJ-2026-0015",
+      },
+    });
+    await assert.rejects(
+      () => blocked.service.summary("doc-1", new Date("2026-11-11T09:00:00Z")),
+      /AJ-2026-0015.*E-ELO-7.*végszámla kell/,
+    );
+    await assert.rejects(() => issue(blocked.service), /E-ELO-7.*kétszer/);
+    assert.deepEqual(
+      [blocked.calls.claim, blocked.calls.generate, blocked.calls.resolve],
+      [0, 0, 0],
+    );
+    assert.deepEqual(blocked.calls.openAdvanceFor[0], {
+      id: "doc-1",
+      customerId: "cust-1",
+      projectId: "proj-1",
+      reference: "AJ-2026-0015",
+    });
+    // no open advance: it goes
+    const free = setup({});
+    assert.equal((await issue(free.service)).status, "ISSUED");
+    // the advance was stornoed on Számlázz.hu (feed): it goes
+    const feed = setup({ openAdvance: open, feedCancelled: true });
+    assert.equal((await issue(feed.service)).status, "ISSUED");
+  });
+
+  it("L6: only a plain invoice asks; an advance invoice does not", async () => {
+    const advance = setup({
+      openAdvance: { invoiceNumber: "E-ELO-7", reference: null },
+      over: { documentType: "ADVANCE_INVOICE" },
+    });
+    assert.equal((await issue(advance.service)).status, "ISSUED");
+    assert.equal(advance.calls.openAdvanceFor.length, 0);
+  });
+
+  /*
     A VÉGSZÁMLA ELŐLEGE KÖZBEN SZTORNÓZHATÓ (barracuda, #1672). MI PIROSÍT: egy
     sztornózott előleget levonó végszámla elmegy a Számlázz.hu-ra.
   */
@@ -823,6 +1162,7 @@ describe("BillingDocumentIssueService", () => {
       documentType: "ADVANCE_INVOICE",
       invoiceNumber: "E-ELO-1",
       grossAmount: d("381"),
+      lines: advanceLines("300"),
       currency: "HUF",
       correctionInvoices: [] as { id: string }[],
     };
@@ -853,6 +1193,7 @@ describe("BillingDocumentIssueService", () => {
       documentType: "ADVANCE_INVOICE",
       invoiceNumber: "E-ELO-1",
       grossAmount: d("381"),
+      lines: advanceLines("300"),
       currency: "HUF",
       correctionInvoices: [] as { id: string }[],
     };
@@ -1139,10 +1480,83 @@ describe("BillingDocumentIssueService", () => {
  * due date before it reaches Számlázz.hu; the confirmed dates do not reach the invoice (XML) or the stored document;
  * a card payment keeps a due date apart from the issue date; an internal caller without a window gets a changed request.
  */
+/*
+  NO NEGATIVE DOCUMENT FOR A WEBSHOP ORDER (card d305e78a). MI PIROSÍT: a saved webshop draft below zero reaches the claim or
+  Számlázz.hu; the guard touches a draft that is not a webshop order's.
+*/
+describe("a webshop order's draft below zero", () => {
+  const below = (over: Record<string, unknown>) => ({
+    ...over,
+    lines: [
+      {
+        ...(row().lines[0] as unknown as Record<string, unknown>),
+        unitNet: d("-500"),
+        netAmount: d("-500"),
+        vatAmount: d("-135"),
+        grossAmount: d("-635"),
+      },
+    ],
+  });
+
+  it("is refused before the claim, Számlázz.hu is not called", async () => {
+    for (const documentType of ["INVOICE", "PROFORMA"]) {
+      const { service, calls } = setup({
+        over: below({ ...webshopRow, documentType }),
+      });
+      await assert.rejects(
+        issue(service),
+        (error: unknown) =>
+          error instanceof ConflictException &&
+          /végösszege negatív/.test(error.message),
+      );
+      assert.deepEqual([calls.claim, calls.generate], [0, 0]);
+    }
+  });
+
+  it("leaves a document of no webshop order alone", async () => {
+    const { service, calls } = setup({ over: below({}) });
+    await issue(service);
+    assert.equal(calls.generate, 1);
+  });
+});
+
 describe("the invoice confirmation (card 7ba97e0d)", () => {
   const NOW = new Date("2026-11-11T09:00:00Z");
   const tag = (xml: string, name: string) =>
     new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml)?.[1] ?? null;
+
+  // card 24a40d20: a webshop document whose lines name no product (the final invoice made in Számlázás) takes no stock
+  it("a webshop invoice with no product on any line says it takes nothing from stock, only with the switch on", async () => {
+    const webshop = { sourceType: "WEBSHOP_ORDER", sourceId: "order_38" };
+    const off = await setup({ over: webshop }).service.summary("doc-1", NOW);
+    assert.equal(off.stockWarnings, undefined);
+    const env = { ...ON, WEBSHOP_STOCK_SETTLE: "on" };
+    const warned = await setup({ over: webshop, env }).service.summary(
+      "doc-1",
+      NOW,
+    );
+    assert.equal(warned.stockWarnings?.length, 1);
+    const manual = await setup({ env }).service.summary("doc-1", NOW);
+    assert.equal(manual.stockWarnings, undefined);
+    const withProduct = await setup({
+      over: {
+        ...webshop,
+        lines: row().lines.map((line) => ({ ...line, productId: "p1" })),
+      },
+      env,
+    }).service.summary("doc-1", NOW);
+    assert.equal(withProduct.stockWarnings, undefined);
+  });
+
+  // the test server's stub issuer (75969): the window says no real document is made; the live one says nothing new
+  it("the stub issuer marks the summary as the test issuer; the live one does not", async () => {
+    const stub = await setup({
+      env: { SZAMLAZZ_AGENT_MODE: "stub" },
+    }).service.summary("doc-1", NOW);
+    assert.equal(stub.testIssuer, true);
+    const live = await setup().service.summary("doc-1", NOW);
+    assert.equal("testIssuer" in live, false);
+  });
 
   it("the summary is the builder's: buyer, address, tax number, today as the issue date, the draft's dates and method; a past due date from today", async () => {
     const { service } = setup();
@@ -1193,6 +1607,102 @@ describe("the invoice confirmation (card 7ba97e0d)", () => {
       () => setup({ over: { customer: null } }).service.summary("doc-1", NOW),
       /A bizonylathoz nincs partner rendelve\./,
     );
+  });
+
+  /*
+    A VEVŐ MÁS NYITOTT ELŐLEGE, LÁGY JELZÉS (barracuda 75116, acrobot 75119): egy sima számla, aminek a hivatkozása és a projektje
+    NEM egyezik a vevő nyitott előlegével (a kolléga a nulláról írja). MI PIROSÍT: az ablak nem nevezi meg az előleget; a "másik
+    munka" jelölés nélkül az ablakos kiállítás eljut a foglalásig; a jelöléssel nem megy ki; a webshop-számla vagy egy ablak nélküli
+    belső hívó is megáll; a Számlázz.hu felületén sztornózott előleg is megjelenik.
+  */
+  it("SOFT: a plain invoice next to the buyer's other open advance names it in the window and goes only with 'másik munka'", async () => {
+    const advances = [{ invoiceNumber: "E-ELO-9", reference: "AJ-MASIK" }];
+    const asked = setup({ customerAdvances: advances });
+    const summary = await asked.service.summary("doc-1", NOW);
+    assert.deepEqual(summary.openAdvances, advances);
+    const confirmation = {
+      issueDate: summary.issueDate,
+      fulfillmentDate: summary.fulfillmentDate,
+      dueDate: summary.dueDate,
+      fingerprint: summary.fingerprint,
+    };
+    await assert.rejects(
+      () =>
+        asked.service.issue(
+          "doc-1",
+          "2026-09-30T10:00:00.000Z",
+          USER,
+          confirmation,
+          NOW,
+        ),
+      /E-ELO-9.*jelöld az ablakban/,
+    );
+    assert.deepEqual([asked.calls.claim, asked.calls.generate], [0, 0]);
+    const marked = setup({ customerAdvances: advances });
+    const issued = await marked.service.issue(
+      "doc-1",
+      "2026-09-30T10:00:00.000Z",
+      USER,
+      { ...confirmation, otherWorkConfirmed: true },
+      NOW,
+    );
+    assert.equal(issued.status, "ISSUED");
+    // no window (an internal caller): it goes, as before
+    assert.equal(
+      (await issue(setup({ customerAdvances: advances }).service)).status,
+      "ISSUED",
+    );
+  });
+
+  it("SOFT: no question for a webshop order's invoice, an advance invoice, or an advance stornoed on Számlázz.hu", async () => {
+    const advances = [{ invoiceNumber: "E-ELO-9", reference: null }];
+    const webshop = setup({
+      customerAdvances: advances,
+      over: { sourceType: "WEBSHOP_ORDER", sourceId: "order_1" },
+    });
+    assert.equal(
+      (await webshop.service.summary("doc-1", NOW)).openAdvances,
+      undefined,
+    );
+    const advance = setup({
+      customerAdvances: advances,
+      over: { documentType: "ADVANCE_INVOICE" },
+    });
+    assert.equal(
+      (await advance.service.summary("doc-1", NOW)).openAdvances,
+      undefined,
+    );
+    const feed = setup({ customerAdvances: advances, feedCancelled: true });
+    assert.equal(
+      (await feed.service.summary("doc-1", NOW)).openAdvances,
+      undefined,
+    );
+  });
+
+  /*
+    SOK NYITOTT ELŐLEG (barracuda kapu 6.2, acrobot 75249): az ablak legfeljebb ötöt nevezett meg, a LEGRÉGEBBIEKET, és nem mondta, hogy
+    van még. MI PIROSÍT: nem az első öt (a tároló a legújabbat adja elöl) áll a listán; a Számlázz.hu-n sztornózott elfoglal egy helyet;
+    a többi száma hiányzik vagy rossz; öt vagy kevesebb előlegnél megjelenik a szám.
+  */
+  it("SOFT: many open advances: the newest five named, a stornoed one skipped, the rest counted", async () => {
+    const advances = Array.from({ length: 8 }, (_, index) => ({
+      invoiceNumber: `E-ELO-${8 - index}`,
+      reference: null,
+    }));
+    const many = setup({
+      customerAdvances: advances,
+      feedCancelledNumbers: ["E-ELO-6"],
+    });
+    const summary = await many.service.summary("doc-1", NOW);
+    assert.deepEqual(
+      summary.openAdvances?.map((advance) => advance.invoiceNumber),
+      ["E-ELO-8", "E-ELO-7", "E-ELO-5", "E-ELO-4", "E-ELO-3"],
+    );
+    assert.equal(summary.openAdvancesMore, 2);
+    const five = setup({ customerAdvances: advances.slice(0, 5) });
+    const fewer = await five.service.summary("doc-1", NOW);
+    assert.equal(fewer.openAdvances?.length, 5);
+    assert.equal(fewer.openAdvancesMore, undefined);
   });
 
   it("the confirmed dates go into the invoice and the stored document; an earlier issue day is stored at its noon", async () => {

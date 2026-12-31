@@ -183,6 +183,23 @@ export class OwnedDocumentsRepository {
     return links.map(toSummary);
   }
 
+  /**
+   * THE DOCUMENTS OF SEVERAL OWNERS OF ONE TYPE IN ONE READ (a sourcing request's items, beszerzes-kep): each summary says whose it is.
+   * A document linked to two of them appears once for each.
+   */
+  async listMany(
+    ownerType: OwnedDocumentOwnerType,
+    ownerIds: readonly string[],
+  ): Promise<(OwnedDocumentSummary & { ownerId: string })[]> {
+    if (!ownerIds.length) return [];
+    const links = await this.database.documentLink.findMany({
+      where: { ownerType, ownerId: { in: [...ownerIds] } },
+      orderBy: [{ createdAt: "asc" }, { documentId: "asc" }],
+      select: { ...SUMMARY_SELECT, ownerId: true },
+    });
+    return links.map((link) => ({ ...toSummary(link), ownerId: link.ownerId }));
+  }
+
   /** The bytes of a document reached through this owner's link, or `null` (no such link: "not found", not "forbidden"). */
   async content(owner: OwnedDocumentOwner, documentId: string) {
     return this.database.document.findFirst({
@@ -275,6 +292,11 @@ export class OwnedDocumentsRepository {
     owner: OwnedDocumentOwner,
     documentId: string,
     seam: UnlinkSeam = {},
+    /**
+     * WORK THAT MUST HAPPEN IN THE SAME TRANSACTION as the unlink (the owner's own rows that hang on this link, e.g. an aquarium's ICP
+     * values read from the document): they go with the link, never later, and a failure here rolls the unlink back.
+     */
+    inTransaction?: (tx: Prisma.TransactionClient) => Promise<void>,
   ): Promise<UnlinkResult> {
     return this.database.$transaction(async (tx) => {
       const document = await lockDocument(tx, documentId);
@@ -287,6 +309,7 @@ export class OwnedDocumentsRepository {
         },
       });
       if (removed.count === 0) return { found: false } as const;
+      await inTransaction?.(tx);
       const remaining = await tx.documentLink.count({ where: { documentId } });
       await seam.afterCount?.();
       const goes =

@@ -1,5 +1,5 @@
 import type { MailSender } from "../notifications/mail/mail.port.js";
-import { mailRedirect } from "../notifications/mail/ticket-mail.rules.js";
+import { mailDestination } from "../notifications/mail/ticket-mail.rules.js";
 import { createReefClubMailSender } from "../reefclub/reefclub-mail.js";
 import {
   REEFCLUB_MAIL_ALLOW,
@@ -50,7 +50,7 @@ export function createReefClubShopMailSender(
   environment: Record<string, string | undefined> = process.env,
 ): MailSender | null {
   if (!reefClubSmtpRequested(environment)) return null;
-  const redirect = mailRedirect(environment.TICKET_MAIL_REDIRECT_TO);
+  const redirect = mailDestination(environment);
   if (redirect.kind !== "off" && reefClubMailAllow(environment).kind !== "on")
     throw new Error(
       `A belső API nem indul: a ReefClub bolti levelei az SMTP-n mennének, de a TICKET_MAIL_REDIRECT_TO nem "off" (${redirect.kind}), ` +

@@ -15,6 +15,7 @@ import type { CarrierCode } from "./carrier.types.js";
 export const TRACKING_URL_ENV: Readonly<Record<CarrierCode, string>> = {
   foxpost: "FOXPOST_TRACKING_URL",
   gls: "GLS_TRACKING_URL",
+  mpl: "MPL_TRACKING_URL",
 };
 
 const PLACEHOLDER = "{parcelNumber}";

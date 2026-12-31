@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PurchaseInvoiceEditForm } from "./purchase-invoice-edit-form";
 
 const api = vi.hoisted(() => ({ update: vi.fn() }));
+const suppliers = vi.hoisted(() => ({ search: vi.fn() }));
 vi.mock("@/lib/api/purchasing", () => ({ purchasingApi: api }));
+vi.mock("@/lib/api/suppliers", () => ({ suppliersApi: suppliers }));
 
 const line = (id: string, name: string) => ({
   id,
@@ -39,6 +41,88 @@ const detail = (currency = "HUF"): PurchaseInvoiceDetail =>
     warehouseId: "w",
     lines: [line("l1", "Első"), line("l2", "Második")],
   }) as PurchaseInvoiceDetail;
+
+describe("A piszkozat fejadatának javítása: a beszállító is cserélhető", () => {
+  const draft = (): PurchaseInvoiceDetail =>
+    ({ ...detail(), status: "DRAFT" }) as PurchaseInvoiceDetail;
+  beforeEach(() => {
+    api.update.mockReset().mockResolvedValue(draft());
+    suppliers.search.mockReset().mockResolvedValue({
+      items: [
+        { id: "s2", name: "Másik magyar kft", country: "HU" },
+        { id: "s3", name: "Német GmbH", country: "DE" },
+      ],
+    });
+  });
+
+  it("a rögzített számlán nincs beszállító-csere, a piszkozaton van", () => {
+    const { unmount } = render(
+      <PurchaseInvoiceEditForm
+        token="t"
+        detail={detail()}
+        onSaved={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Beszállító cseréje" }),
+    ).toBeNull();
+    unmount();
+    render(
+      <PurchaseInvoiceEditForm
+        token="t"
+        detail={draft()}
+        onSaved={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Beszállító cseréje" }),
+    ).toBeTruthy();
+  });
+
+  it("a belföldi piszkozatnál csak magyar beszállító kínálkozik, és a kiválasztott az új számlaszámmal együtt megy", async () => {
+    render(
+      <PurchaseInvoiceEditForm
+        token="t"
+        detail={draft()}
+        onSaved={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Beszállító cseréje" }));
+    fireEvent.change(screen.getByLabelText("Új beszállító keresése"), {
+      target: { value: "ma" },
+    });
+    expect(await screen.findByText("Másik magyar kft")).toBeTruthy();
+    expect(screen.queryByText("Német GmbH")).toBeNull();
+    fireEvent.click(screen.getByText("Másik magyar kft"));
+    fireEvent.change(screen.getByLabelText("Szállítói számlaszám"), {
+      target: { value: "SK-18" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Javítás mentése" }));
+    await waitFor(() => expect(api.update).toHaveBeenCalled());
+    expect(api.update.mock.calls[0]![2]).toMatchObject({
+      supplierId: "s2",
+      supplierInvoiceNumber: "SK-18",
+      expectedUpdatedAt: "2026-10-08T00:00:00.000Z",
+    });
+  });
+
+  it("ha nem cserélt beszállítót, nem küld supplierId-t", async () => {
+    render(
+      <PurchaseInvoiceEditForm
+        token="t"
+        detail={draft()}
+        onSaved={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Javítás mentése" }));
+    await waitFor(() => expect(api.update).toHaveBeenCalled());
+    expect(api.update.mock.calls[0]![2]).not.toHaveProperty("supplierId");
+  });
+});
 
 describe("A rögzített számla javítása (Luca, 2026-10-08)", () => {
   beforeEach(() => {

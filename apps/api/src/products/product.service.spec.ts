@@ -1,3 +1,4 @@
+import "reflect-metadata";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
@@ -9,9 +10,12 @@ import {
 } from "@nestjs/common";
 import { Prisma } from "@acropora/database";
 
+import { createAssetQrSvg } from "../service-assets/qr-svg.js";
 import { productImageDocumentId } from "../integrations/medusa/product-image-storage-key.js";
 import { InMemoryDocumentStore } from "../service-assets/document-store/in-memory-document-store.js";
 import {
+  StockRuleConflict,
+  WebshopRuleConflict,
   VariantSaleConflict,
   type ProductRepository,
   type StoredProductImage,
@@ -19,6 +23,7 @@ import {
   type VariantSale,
 } from "./product.repository.js";
 import { ProductService, uploadedImageUrl } from "./product.service.js";
+import { WebshopSlugService } from "./slug/webshop-slug.service.js";
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 const FILE_ENV = { DOCUMENT_STORE_ROOT: "/var/docs" } as NodeJS.ProcessEnv;
@@ -45,8 +50,9 @@ function repositoryWith(
     catalogAuthority: "UNAS" | "ACROPORA" | null;
     unasMirror?: { source: "UNAS" } | null;
   } | null,
-  options: { rowStillThere?: boolean } = {},
+  options: { rowStillThere?: boolean; refuseStock?: boolean } = {},
 ) {
+  const refuseStock = options.refuseStock === true;
   const calls: string[] = [];
   const inputs: unknown[] = [];
   return {
@@ -86,6 +92,21 @@ function repositoryWith(
         calls.push("setVariantSellingPrice");
         inputs.push(price.toString());
         return variantId === "variant-1" ? { id: "priced" } : null;
+      },
+      setStockTracked: async (_id: string, next: boolean) => {
+        calls.push("setStockTracked");
+        inputs.push(next);
+        if (next === false && refuseStock)
+          throw new StockRuleConflict(
+            "HAS_STOCK",
+            "A terméknek van készlete vagy foglalása.",
+          );
+        return { id: "stock-set" };
+      },
+      setVariantUnit: async (_id: string, variantId: string, unit: string) => {
+        calls.push("setVariantUnit");
+        inputs.push(unit);
+        return variantId === "variant-1" ? { id: "unit-set" } : null;
       },
       setVariantVatRate: async (
         _id: string,
@@ -179,7 +200,29 @@ describe("ProductService", () => {
       catalogAuthority: "ACROPORA",
       // the same list the save cleans with; a malformed entry is dropped
       descriptionImageHosts: ["static.acropora.hu"],
+      // no storefront in this environment: the preview opens no shop path
+      descriptionShopOrigin: null,
+      // the projection of the approved text is off: nobody asked the database
+      shopShowsApprovedCopy: false,
     });
+  });
+
+  it("gives the preview the test storefront, and only where its preview is allowed", async () => {
+    const env = {
+      MEDUSA_PROJECT_HOMEPAGE_CONTENT: "true",
+      HOMEPAGE_PREVIEW_ALLOWED: "true",
+      HOMEPAGE_STOREFRONT_URL: "https://shop-staging.example.hu/hu",
+    };
+    const origin = async (override: Record<string, string>) => {
+      const { repository } = repositoryWith({
+        id: "product-1",
+        catalogAuthority: "ACROPORA",
+      });
+      const service = new ProductService(repository, { ...env, ...override });
+      return (await service.getProduct("product-1")).descriptionShopOrigin;
+    };
+    assert.equal(await origin({}), "https://shop-staging.example.hu");
+    assert.equal(await origin({ HOMEPAGE_PREVIEW_ALLOWED: "false" }), null);
   });
 
   it("throws for a missing product", async () => {
@@ -221,11 +264,18 @@ describe("ProductService", () => {
     });
     await service.updateProduct("product-1", { description: null });
     await service.updateProduct("product-1", { name: "Only the name" });
+    // the long text by the same rules, and one text alone never brings the other along
+    await service.updateProduct("product-1", {
+      descriptionLong: `${clean}<script>alert(1)</script><p onclick="x()">c</p>`,
+    });
+    await service.updateProduct("product-1", { descriptionLong: null });
 
     assert.deepEqual(inputs, [
       { description: `${clean}<p>b</p>` },
       { description: null },
       { name: "Only the name" },
+      { descriptionLong: `${clean}<p>c</p>` },
+      { descriptionLong: null },
     ]);
   });
 
@@ -512,6 +562,57 @@ describe("ProductService", () => {
       ConflictException,
     );
     assert.deepEqual(unas.calls, []);
+  });
+
+  /*
+    A KÉSZLETKEZELÉS ÉS A MÉRTÉKEGYSÉG (acrobot 71040, kártya 94f8e5d0). MI PIROSÍT: ha a szabály nemje (StockRuleConflict) 500-ra futna 409 helyett, vagy az oka elveszne a válaszból; ha a
+    hiányzó termék 404 helyett átmenne; ha a mértékegység szóközzel írva menne a tárolóba; ha a másik termék változata 404 helyett csendben átmenne.
+  */
+  it("answers a refused stock-tracking switch with 409 and the reason, and a missing product or variant with 404", async () => {
+    const refusing = repositoryWith(
+      { id: "product-1", catalogAuthority: "ACROPORA" },
+      { refuseStock: true },
+    );
+    const service = new ProductService(refusing.repository);
+    await assert.rejects(
+      () => service.setStockTracked("product-1", false, "user-1"),
+      (error: unknown) =>
+        error instanceof ConflictException &&
+        (error.getResponse() as { code: string; message: string }).code ===
+          "PRODUCT_STOCK_HAS_STOCK" &&
+        /készlete/.test(
+          (error.getResponse() as { code: string; message: string }).message,
+        ),
+    );
+    // a nem tiltott irány átmegy
+    assert.deepEqual(await service.setStockTracked("product-1", true), {
+      id: "stock-set",
+    });
+    await assert.rejects(
+      () =>
+        new ProductService(repositoryWith(null).repository).setStockTracked(
+          "x",
+          true,
+        ),
+      NotFoundException,
+    );
+  });
+
+  it("trims the unit and answers a variant of another product with 404", async () => {
+    const own = repositoryWith({
+      id: "product-1",
+      catalogAuthority: "ACROPORA",
+    });
+    const service = new ProductService(own.repository);
+    assert.deepEqual(
+      await service.setVariantUnit("product-1", "variant-1", "  l ", "user-1"),
+      { id: "unit-set" },
+    );
+    assert.deepEqual(own.inputs, ["l"]);
+    await assert.rejects(
+      () => service.setVariantUnit("product-1", "variant-of-another", "l"),
+      NotFoundException,
+    );
   });
 
   /** THE IMAGE EDITOR (T4.1-D3, slice 4): OS-owned products only; a blank alt is no alt. */
@@ -865,5 +966,415 @@ describe("ProductService", () => {
     );
     // the service's "now" is the repository's: the guard and the window check read the same moment
     assert.equal(passedNow, now);
+  });
+});
+
+/*
+  THE SLUG AT CREATION (card 94f8e5d0; murena 70960). MI PIROSÍT: ha a létrehozás nem kéri a slugot; ha a slug hibája elbuktatja a
+  létrehozást (a termék már megvan); ha a válasz nem az új slugos adatlap, amikor slug keletkezett; ha slug nélkül fölöslegesen újraolvas;
+  ha a Nest a slug-szolgáltatást nem injektálja (a paraméter típusa nem pontosan az osztály, és @Optional() mellett némán undefined lenne).
+*/
+describe("ProductService.createProduct and the webshop slug", () => {
+  const setup = (slug: () => Promise<string | null>) => {
+    const calls: string[] = [];
+    const repository = {
+      create: async () => {
+        calls.push("create");
+        return { id: "p1", channelListings: [] };
+      },
+      findById: async () => {
+        calls.push("findById");
+        return {
+          id: "p1",
+          channelListings: [{ channel: "WEBSHOP", slug: "tengeri-so" }],
+        };
+      },
+    } as unknown as ProductRepository;
+    const slugs = {
+      slugForNewProduct: async (id: string) => {
+        calls.push(`slug:${id}`);
+        return slug();
+      },
+    } as unknown as WebshopSlugService;
+    return {
+      service: new ProductService(repository, {}, undefined, slugs),
+      calls,
+    };
+  };
+  const input = { name: "Tengeri só", productType: "PHYSICAL" } as never;
+
+  it("asks for the slug after the create, and answers with the page that carries it", async () => {
+    const { service, calls } = setup(async () => "tengeri-so");
+    const product = await service.createProduct(input, "u1");
+    assert.deepEqual(calls, ["create", "slug:p1", "findById"]);
+    assert.deepEqual(product.channelListings, [
+      { channel: "WEBSHOP", slug: "tengeri-so" },
+    ]);
+  });
+
+  it("no slug (a shop-only product): the create's own answer, no extra read", async () => {
+    const { service, calls } = setup(async () => null);
+    const product = await service.createProduct(input, "u1");
+    assert.deepEqual(calls, ["create", "slug:p1"]);
+    assert.deepEqual(product.channelListings, []);
+  });
+
+  it("a failing slug does not fail the create: the product stays, the first projection round makes the slug", async () => {
+    const { service, calls } = setup(async () => {
+      throw new Error("ütközés");
+    });
+    const product = await service.createProduct(input, "u1");
+    assert.equal(product.id, "p1");
+    assert.deepEqual(calls, ["create", "slug:p1"]);
+  });
+
+  it("Nest injects the slug service: the compiled parameter type is the class itself", () => {
+    const types = Reflect.getMetadata(
+      "design:paramtypes",
+      ProductService,
+    ) as unknown[];
+    assert.equal(types[3], WebshopSlugService);
+  });
+});
+
+/*
+  THE WEBSHOP SWITCHES (card 94f8e5d0, S1, acrobot 71091). MI PIROSÍT: ha a szabály nemje (WebshopRuleConflict) 500-ra futna 409 helyett, vagy az oka elveszne; ha a felvétel után nem kérné a slugot,
+  vagy a kizárás kérné (a csak bolti termék nem kaphat WEBSHOP csatorna-sort); ha a slug hibája elbuktatná a felvételt; ha a hiányzó termék 404 helyett átmenne; ha a PATCH vásárolhatóvá tétele a
+  szabály nemjét 500-ként adná.
+*/
+describe("ProductService webshop switches", () => {
+  const setup = (
+    options: {
+      slug?: () => Promise<string | null>;
+      refuse?: "NOT_READY" | "SELLABLE";
+      missing?: boolean;
+    } = {},
+  ) => {
+    const calls: string[] = [];
+    const repository = {
+      findById: async (id: string) => {
+        calls.push(`findById:${id}`);
+        return options.missing
+          ? null
+          : {
+              id,
+              catalogAuthority: "ACROPORA",
+              channelListings: [{ channel: "WEBSHOP", slug: "uj-slug" }],
+            };
+      },
+      setWebshopExcluded: async (_id: string, next: boolean) => {
+        calls.push(`set:${next}`);
+        if (options.refuse === "SELLABLE")
+          throw new WebshopRuleConflict(
+            "SELLABLE",
+            "A termék vásárolható jelölésű: előbb vedd le.",
+          );
+        return { id: "p1", channelListings: [] };
+      },
+      update: async () => {
+        calls.push("update");
+        if (options.refuse === "NOT_READY")
+          throw new WebshopRuleConflict(
+            "NOT_READY",
+            "A termék még nem tehető vásárolhatóvá: nincs egyetlen képe sem.",
+          );
+        return { id: "p1" };
+      },
+    } as unknown as ProductRepository;
+    const slugs = {
+      slugForNewProduct: async (id: string) => {
+        calls.push(`slug:${id}`);
+        return (options.slug ?? (async () => "uj-slug"))();
+      },
+    } as unknown as WebshopSlugService;
+    return {
+      service: new ProductService(repository, {}, undefined, slugs),
+      calls,
+    };
+  };
+
+  it("takes a product onto the webshop, asks for the slug after the write, and answers with the page that carries it", async () => {
+    const { service, calls } = setup();
+    const product = await service.setWebshopExcluded("p1", false, "u1");
+    assert.deepEqual(calls, [
+      "findById:p1",
+      "set:false",
+      "slug:p1",
+      "findById:p1",
+    ]);
+    assert.deepEqual(product.channelListings, [
+      { channel: "WEBSHOP", slug: "uj-slug" },
+    ]);
+  });
+
+  it("an exclusion asks for no slug and answers with the write's own page", async () => {
+    const { service, calls } = setup();
+    const product = await service.setWebshopExcluded("p1", true, "u1");
+    assert.deepEqual(calls, ["findById:p1", "set:true"]);
+    assert.deepEqual(product.channelListings, []);
+  });
+
+  it("a failing slug does not fail the take-on: the first projection round makes it", async () => {
+    const { service, calls } = setup({
+      slug: async () => {
+        throw new Error("ütközés");
+      },
+    });
+    const product = await service.setWebshopExcluded("p1", false, "u1");
+    assert.equal(product.id, "p1");
+    assert.deepEqual(calls, ["findById:p1", "set:false", "slug:p1"]);
+  });
+
+  it("answers a refused exclusion with 409 and the reason, and a missing product with 404", async () => {
+    await assert.rejects(
+      () =>
+        setup({ refuse: "SELLABLE" }).service.setWebshopExcluded(
+          "p1",
+          true,
+          "u1",
+        ),
+      (error: unknown) =>
+        error instanceof ConflictException &&
+        (error.getResponse() as { code: string }).code ===
+          "PRODUCT_WEBSHOP_SELLABLE" &&
+        /vásárolható/.test(
+          (error.getResponse() as { message: string }).message,
+        ),
+    );
+    await assert.rejects(
+      () => setup({ missing: true }).service.setWebshopExcluded("x", true),
+      NotFoundException,
+    );
+  });
+
+  // A MÁRKA (S2): MI PIROSÍT: ha az ismeretlen márka az idegenkulcs-hiba 500-ával menne; ha a `null` (törlés) vagy az ismert márka nem menne át; ha az ellenőrzés a márka nélküli mentést is megállítaná.
+  it("answers an unknown brand with 400, and lets a known brand, a cleared brand and no brand through", async () => {
+    const written: unknown[] = [];
+    const repository = {
+      findById: async (id: string) => ({ id, catalogAuthority: "ACROPORA" }),
+      listBrandOptions: async () => [{ id: "brand-1", label: "Red Sea" }],
+      update: async (_id: string, input: unknown) => {
+        written.push(input);
+        return { id: "p1" };
+      },
+    } as unknown as ProductRepository;
+    const service = new ProductService(repository);
+    await assert.rejects(
+      () => service.updateProduct("p1", { brandId: "nincs-ilyen" }),
+      (error: unknown) =>
+        error instanceof BadRequestException &&
+        (error.getResponse() as { code: string }).code ===
+          "PRODUCT_BRAND_NOT_FOUND",
+    );
+    assert.deepEqual(written, []);
+    await service.updateProduct("p1", { brandId: "brand-1" });
+    await service.updateProduct("p1", { brandId: null });
+    await service.updateProduct("p1", { name: "Csak név" });
+    assert.equal(written.length, 3);
+  });
+
+  it("answers a purchasable switch the rule refuses with 409 and the reason, not 500", async () => {
+    await assert.rejects(
+      () =>
+        setup({ refuse: "NOT_READY" }).service.updateProduct("p1", {
+          webshopSellable: true,
+        }),
+      (error: unknown) =>
+        error instanceof ConflictException &&
+        (error.getResponse() as { code: string }).code ===
+          "PRODUCT_WEBSHOP_NOT_READY" &&
+        /képe/.test((error.getResponse() as { message: string }).message),
+    );
+  });
+});
+
+/*
+  A BOLTI TERMÉKEK QR-LAPJA (Balázs 2026-12-12 19:21 UTC). MI PIROSÍT: ha a készletkezelt vagy a UNAS-termékre is készülne kód (a pénztáron nem találna); ha a kihagyott termék ok nélkül tűnne el; ha a sorrend
+  nem a kérésé; ha a kód nem a cikkszám; ha az ár nem egész forint szöveg; ha a kérés üres vagy 40 fölötti lenne elfogadva.
+*/
+describe("ProductService.posQrSheet", () => {
+  const row = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    name: `Termék ${id}`,
+    origin: "LOCAL",
+    catalogAuthority: "ACROPORA",
+    stockTracked: false,
+    variants: [
+      {
+        sku: `ACR-L-00${id.slice(-1)}123`,
+        sellingGrossPrice: new Prisma.Decimal("2500.0000"),
+      },
+    ],
+    ...extra,
+  });
+  const serviceWith = (rows: unknown[]) =>
+    new ProductService({
+      posQrSheetRows: async () => rows,
+    } as unknown as ProductRepository);
+
+  it("makes a code for a shop-only product, in the order asked, with the sku as the code and a whole-forint price", async () => {
+    const result = await serviceWith([row("p2"), row("p1")]).posQrSheet([
+      "p1",
+      "p2",
+    ]);
+    assert.deepEqual(
+      result.items.map((item) => [item.productId, item.sku, item.grossPrice]),
+      [
+        ["p1", "ACR-L-001123", "2500"],
+        ["p2", "ACR-L-002123", "2500"],
+      ],
+    );
+    // a kód MAGA a cikkszám: ugyanaz az SVG, amit a cikkszámból a generátor ad (nem a termék azonosítója, nem más szöveg)
+    assert.ok(
+      result.items.every((item) => item.qrSvg === createAssetQrSvg(item.sku)),
+    );
+    assert.notEqual(result.items[0]!.qrSvg, result.items[1]!.qrSvg);
+    assert.deepEqual(result.skipped, []);
+  });
+
+  it("names why a product got no code: missing, stock-tracked or UNAS-owned or taken over, no active variant", async () => {
+    const result = await serviceWith([
+      row("p1", { stockTracked: true }),
+      row("p2", { catalogAuthority: "UNAS", origin: "UNAS" }),
+      row("p3", { origin: "UNAS" }),
+      row("p4", { variants: [] }),
+    ]).posQrSheet(["p1", "p2", "p3", "p4", "p5"]);
+    assert.deepEqual(result.items, []);
+    assert.deepEqual(
+      result.skipped.map((entry) => [entry.productId, entry.reason]),
+      [
+        ["p1", "NOT_SHOP_ONLY"],
+        ["p2", "NOT_SHOP_ONLY"],
+        ["p3", "NOT_SHOP_ONLY"],
+        ["p4", "NO_VARIANT"],
+        ["p5", "NOT_FOUND"],
+      ],
+    );
+  });
+
+  it("refuses an empty request and one above the forty-product limit, and counts a repeated id once", async () => {
+    const service = serviceWith([row("p1")]);
+    await assert.rejects(() => service.posQrSheet([]), BadRequestException);
+    await assert.rejects(
+      () => service.posQrSheet(["", "  "]),
+      BadRequestException,
+    );
+    await assert.rejects(
+      () => service.posQrSheet(Array.from({ length: 41 }, (_, i) => `p${i}`)),
+      BadRequestException,
+    );
+    const twice = await service.posQrSheet(["p1", "p1"]);
+    assert.equal(twice.items.length, 1);
+  });
+});
+
+/*
+  AZ OS ELREJTÉSE A SZOLGÁLTATÁSON (task os-webshop-kategoria-felulir). MI PIROSÍTJA: a UNAS-gazdájú terméken is megy (nincs `assertLocallyManaged`); a hiányzó termék 404.
+*/
+/*
+  AZ OS SAJAT RENDELESI KORLATA A SZOLGALTATASON (acrobot 77810). MI PIROSITJA: a UNAS-gazdaju terméken nem megy (nem kell `assertLocallyManaged`);
+  a hianyzo termek nem 404.
+*/
+describe("ProductService.setOrderLimits", () => {
+  const setup = (
+    options: { found?: boolean; maximum?: string | null } = {},
+  ) => {
+    const calls: unknown[] = [];
+    const repository = {
+      findById: async () =>
+        options.found === false
+          ? null
+          : {
+              id: "p1",
+              catalogAuthority: "UNAS",
+              unasMirror: { maximumOrderQuantity: options.maximum ?? null },
+            },
+      setOrderLimits: async (_id: string, limits: unknown) => {
+        calls.push(limits);
+        return { id: "p1", ownOrderLimits: limits };
+      },
+    } as unknown as ProductRepository;
+    return { service: new ProductService(repository, {}), calls };
+  };
+
+  it("writes the limits on a UNAS-owned product", async () => {
+    const { service, calls } = setup();
+    await service.setOrderLimits(
+      "p1",
+      { minimumOrderQuantity: 1, orderQuantityStep: 1 },
+      "u1",
+    );
+    assert.deepEqual(calls, [
+      { minimumOrderQuantity: 1, orderQuantityStep: 1 },
+    ]);
+  });
+
+  it("refuses a minimum above the maximum the shop applies (the mirror's), naming it, and writes nothing", async () => {
+    const { service, calls } = setup({ maximum: "400.000000" });
+    await assert.rejects(
+      service.setOrderLimits(
+        "p1",
+        { minimumOrderQuantity: 500, orderQuantityStep: 1 },
+        "u1",
+      ),
+      (error: { response?: { code?: string; maximum?: number } }) =>
+        error.response?.code === "ORDER_LIMIT_ABOVE_MAXIMUM" &&
+        error.response.maximum === 400,
+    );
+    assert.deepEqual(calls, []);
+    await service.setOrderLimits(
+      "p1",
+      { minimumOrderQuantity: 400, orderQuantityStep: 1 },
+      "u1",
+    );
+    await service.setOrderLimits(
+      "p1",
+      { minimumOrderQuantity: null, orderQuantityStep: 5 },
+      "u1",
+    );
+    assert.equal(calls.length, 2);
+  });
+
+  it("is 404 for a missing product", async () => {
+    await assert.rejects(
+      setup({ found: false }).service.setOrderLimits(
+        "p1",
+        { minimumOrderQuantity: 1, orderQuantityStep: 1 },
+        "u1",
+      ),
+      /nem található/,
+    );
+  });
+});
+
+describe("ProductService.setWebshopHidden", () => {
+  const setup = (options: { found?: boolean } = {}) => {
+    const calls: string[] = [];
+    const repository = {
+      findById: async () =>
+        options.found === false ? null : { id: "p1", catalogAuthority: "UNAS" },
+      setWebshopHidden: async (_id: string, next: boolean) => {
+        calls.push(`hide:${next}`);
+        return { id: "p1", webshopHiddenByOs: next };
+      },
+    } as unknown as ProductRepository;
+    return { service: new ProductService(repository, {}), calls };
+  };
+
+  it("writes the override on a UNAS-owned product", async () => {
+    const { service, calls } = setup();
+    const product = await service.setWebshopHidden("p1", true, "u1");
+    assert.deepEqual(calls, ["hide:true"]);
+    assert.equal(
+      (product as { webshopHiddenByOs: boolean }).webshopHiddenByOs,
+      true,
+    );
+  });
+
+  it("is 404 for a missing product", async () => {
+    await assert.rejects(
+      setup({ found: false }).service.setWebshopHidden("p1", true, "u1"),
+      /nem található/,
+    );
   });
 });

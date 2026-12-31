@@ -98,10 +98,11 @@ function fakeRepository(overrides: Partial<Record<string, unknown>> = {}) {
     detail: async () => null,
     departmentPaths: async (ids: readonly string[]) =>
       new Map(ids.map((id) => [id, [id]])),
+    inactiveDepartments: async () => new Set<string>(),
     // alapból minden helyszín külön gyökér: nincs közös felső helyszín
     departmentTree: async (ids: readonly string[]) =>
       ids.map((id) => ({ id, name: id, parentId: null })),
-    saveSignedDocumentAndMarkSigned: async () => undefined,
+    saveSignedDocumentAndMarkSigned: async () => true,
     // alapból egyik tételnek sincs szerződéses eszköze
     itemAssetsBySite: async () =>
       new Map<string, { onSite: string[]; outside: string[] }>(),
@@ -414,32 +415,32 @@ describe("MaintenanceOrdersService.issue", () => {
   });
 });
 
-describe("MaintenanceOrdersService: állapot-átmenetek", () => {
-  function orderRow(
-    status: "ISSUED" | "SIGNED" | "REVOKED",
-    departmentIds: readonly (string | null)[] = ["department-1"],
-  ) {
-    return {
-      id: "order-1",
-      number: "MR-2026-001",
-      status,
-      // A TELJESEN KÉSZ SIGNED-nek MINDIG van serviceJobId-je -- a
-      // "megszakadt próbálkozás" (SIGNED, serviceJobId NÉLKÜL) esetét a
-      // sajátos tesztje maga állítja be, felülírással.
-      serviceJobId: status === "SIGNED" ? "job-1" : null,
-      contract: {
-        id: "contract-1",
-        title: "Vízgépészet karbantartása",
-        customerId: "customer-1",
-      },
-      items: departmentIds.map((departmentId, index) => ({
-        description: `Tétel ${index + 1}`,
-        quantity: new Prisma.Decimal("1"),
-        contractItem: { id: `item-${index + 1}`, departmentId },
-      })),
-    };
-  }
+function orderRow(
+  status: "ISSUED" | "SIGNED" | "REVOKED",
+  departmentIds: readonly (string | null)[] = ["department-1"],
+) {
+  return {
+    id: "order-1",
+    number: "MR-2026-001",
+    status,
+    // A TELJESEN KÉSZ SIGNED-nek MINDIG van serviceJobId-je -- a
+    // "megszakadt próbálkozás" (SIGNED, serviceJobId NÉLKÜL) esetét a
+    // sajátos tesztje maga állítja be, felülírással.
+    serviceJobId: status === "SIGNED" ? "job-1" : null,
+    contract: {
+      id: "contract-1",
+      title: "Vízgépészet karbantartása",
+      customerId: "customer-1",
+    },
+    items: departmentIds.map((departmentId, index) => ({
+      description: `Tétel ${index + 1}`,
+      quantity: new Prisma.Decimal("1"),
+      contractItem: { id: `item-${index + 1}`, departmentId },
+    })),
+  };
+}
 
+describe("MaintenanceOrdersService: állapot-átmenetek", () => {
   /*
     A KÖZÖS FELSŐ HELYSZÍN (Balázs, 2026-10-02 07:36 UTC; kártya 1806e061; az
     éles eset: a Cápasuli és három medencéje). MI PIROSÍT: ha a közös felső
@@ -729,6 +730,7 @@ describe("MaintenanceOrdersService: állapot-átmenetek", () => {
       detail: async () => orderRow("ISSUED", ["department-1", "department-2"]),
       saveSignedDocumentAndMarkSigned: async () => {
         saveCalls += 1;
+        return true;
       },
     });
     const wired = new MaintenanceOrdersService(
@@ -764,6 +766,7 @@ describe("MaintenanceOrdersService: állapot-átmenetek", () => {
       detail: async () => ({ ...orderRow("SIGNED"), serviceJobId: null }),
       saveSignedDocumentAndMarkSigned: async () => {
         saveCalls += 1;
+        return true;
       },
     });
     let capturedClientOperationId: string | undefined;
@@ -922,6 +925,8 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
       jobContractId?: string | null;
       // a kulcs alatt MÁR létező lap (újrahívás); alapból nincs ilyen
       existing?: { status?: string; contractId?: string; itemCount: number };
+      // the archived units; none by default
+      archived?: string[];
     } = {},
   ) {
     const calls: string[] = [];
@@ -934,6 +939,10 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
     const queue = [...(opts.reservations ?? [{ ok: true }, { ok: true }])];
     const repository = fakeRepository({
       contractForIssuance: async () => opts.contract ?? contractRow(),
+      inactiveDepartments: async (ids: readonly string[]) =>
+        new Set(ids.filter((id) => opts.archived?.includes(id))),
+      departmentPaths: async (ids: readonly string[]) =>
+        new Map(ids.map((id) => [id, ["Állatkert", id]])),
       reserveOccasions: async (
         input: { year: number },
         write: (tx: unknown) => Promise<unknown>,
@@ -1064,6 +1073,50 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
       ],
     });
 
+  // RED IF an archived unit is found only by the worksheet, when the sheet already stands (card d3bc6df5)
+  it("refuses an archived unit before the first sheet, and names every item on one", async () => {
+    // everything but the reads of what stands under the key
+    const written = (h: { calls: string[] }) =>
+      h.calls.filter((call) => call !== "lookup");
+    const one = harness({ archived: ["department-1"] });
+    assert.equal(
+      await one.run(),
+      "409: Archivált helyszínre nem nyitható munkalap: „Cápasuli RO karbantartás” (Állatkert / department-1). Állítsd vissza a helyszínt a partner adatlapján, vagy válassz a tételhez másikat a szerződésben.",
+    );
+    assert.deepEqual(written(one), []);
+
+    // the second item's unit is the archived one: the first item's own sheet must not be opened either
+    const both = { itemIds: ["item-1", "item-2"], separate: true };
+    const second = harness({
+      contract: twoItems(),
+      archived: ["department-2"],
+    });
+    const refusal = String(await second.run(both));
+    assert.match(refusal, /^409: .*munkalap: „UV-lámpa csere” \(/);
+    assert.deepEqual(written(second), []);
+
+    const all = harness({
+      contract: twoItems(),
+      archived: ["department-1", "department-2"],
+    });
+    assert.match(
+      String(await all.run(both)),
+      /„Cápasuli RO karbantartás” \([^)]+\), „UV-lámpa csere” \(/,
+    );
+  });
+
+  it("does not stop a sheet that already stands under the key", async () => {
+    const h = harness({
+      archived: ["department-1"],
+      existing: { itemCount: 1 },
+      itemCount: 1,
+    });
+    assert.deepEqual(await h.run(), {
+      serviceJobId: "job-1",
+      serviceJobIds: ["job-1"],
+    });
+  });
+
   it("a kért darab- és alkalomszám a tételsorba és a foglalásba megy, a munkalapokra alkalmanként egy lap (kártya c873bf3a)", async () => {
     const h = harness();
     await h.run({
@@ -1156,7 +1209,8 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
     });
     assert.match(String(result), /^409: .*UV-lámpa csere.*helyszín/);
     // a helyszín-szabály MINDEN tételre fut, mielőtt bármi létrejönne vagy foglalódna
-    assert.deepEqual(h.calls, []);
+    // (a "lookup" az elutasítás előtti olvasás: áll-e már lap a kulcs alatt)
+    assert.deepEqual(h.calls, ["lookup", "lookup"]);
     assert.equal(h.jobInputs.length, 0);
     assert.equal(h.reserveInputs.length, 0);
     assert.equal(h.inserted.length, 0);
@@ -1306,7 +1360,7 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
       [String(result).replace(/\d{4}-ban/, "ÉV-ban"), h.calls],
       [
         "409: A következő tételeknél ÉV-ban elfogyott az évi alkalomkeret: Cápasuli RO karbantartás.",
-        ["lookup", "reserve"],
+        ["lookup", "reserve", "lookup"],
       ],
     );
   });
@@ -1324,7 +1378,16 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
       [String(result).slice(0, 4), h.calls, jobId, h.inserted],
       [
         "409:",
-        ["lookup", "reserve", "job", "worksheet", "state", "reserve", "cancel"],
+        [
+          "lookup",
+          "reserve",
+          "job",
+          "worksheet",
+          "state",
+          "reserve",
+          "cancel",
+          "lookup",
+        ],
         "job-1",
         [],
       ],
@@ -1360,18 +1423,18 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
       ],
       [
         "409: Ez a karbantartási lap le van mondva. Új lapot kezdj.",
-        ["lookup"],
+        ["lookup", "lookup"],
         "409: Ez a kérés-azonosító egy másik szerződés karbantartási lapjához tartozik. Új lapot kezdj.",
-        ["lookup"],
+        ["lookup", "lookup"],
       ],
     );
   });
 
-  it("torlódás: a lejárt zár-várakozás 'próbáld újra' 409, nem keret-túllépés", async () => {
+  it("torlódás: a lejárt zár-várakozás 'próbáld újra' 503, nem keret-túllépés: a web megtartja a kulcsot (kártya 7a4abe3a)", async () => {
     const h = harness({ reservations: [{ ok: false, busy: true }] });
     assert.equal(
       await h.run(),
-      "409: A szerződés alkalomkeretét most egy másik művelet foglalja. Próbáld újra.",
+      "503: A szerződés alkalomkeretét most egy másik művelet foglalja. Próbáld újra.",
     );
   });
 });
@@ -1489,5 +1552,233 @@ describe("MaintenanceOrdersService.issue: darab- és alkalomszám", () => {
     assert.match(message, /nem fér bele a kért alkalom az évi keretbe/);
     assert.match(message, /kért: 3, hátralévő: 1/);
     assert.doesNotMatch(message, /elfogyott/);
+  });
+});
+
+describe("MaintenanceOrdersService: an archived site (card 639f8515)", () => {
+  const archived = {
+    inactiveDepartments: async () => new Set(["department-1"]),
+  };
+  const pdf = {
+    mimetype: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4 ..."),
+    originalname: "alairt.pdf",
+    size: 10,
+  } as Express.Multer.File;
+  const signed = (serviceJobId: string | null = null) => ({
+    ...orderRow("SIGNED"),
+    serviceJobId,
+  });
+  /** every write the order, the sheet and the worksheet can get */
+  function counting(overrides: Partial<Record<string, unknown>> = {}) {
+    const writes: string[] = [];
+    const note = (name: string) => async () => {
+      writes.push(name);
+      return { id: name };
+    };
+    const repository = fakeRepository({
+      issue: note("order"),
+      createCustomerForm: note("order"),
+      saveSignedDocumentAndMarkSigned: note("signed-document"),
+      attachServiceJob: note("attach"),
+      ...overrides,
+    });
+    const wired = new MaintenanceOrdersService(
+      repository as never,
+      { create: note("job") } as never,
+      { create: note("worksheet") } as never,
+    );
+    return { wired, writes };
+  }
+
+  it("issuing is refused with the item and the site named, and nothing is written", async () => {
+    const { wired, writes } = counting(archived);
+    await assert.rejects(
+      () =>
+        wired.issue({ contractId: "contract-1", itemIds: ["item-1"] }, ACTOR),
+      /Archivált helyszínre nem állítható ki megrendelőlap: „Cápasuli RO karbantartás”/,
+    );
+    assert.deepEqual(writes, []);
+  });
+
+  it("the customer's own sheet is refused the same way", async () => {
+    const { wired, writes } = counting(archived);
+    await assert.rejects(
+      () =>
+        wired.uploadCustomerForm(
+          { contractId: "contract-1", itemIds: ["item-1"] },
+          pdf,
+          ACTOR,
+        ),
+      /Archivált helyszínre nem állítható ki megrendelőlap/,
+    );
+    assert.deepEqual(writes, []);
+  });
+
+  it("a signed copy is stored, no half sheet is made, and the answer says why", async () => {
+    let saved = false;
+    const { wired, writes } = counting({
+      ...archived,
+      detail: async () => (saved ? signed() : orderRow("ISSUED")),
+      saveSignedDocumentAndMarkSigned: async () => {
+        saved = true;
+        return true;
+      },
+    });
+    const result = await wired.uploadSignedDocument("order-1", pdf, ACTOR);
+    assert.equal(saved, true);
+    assert.deepEqual(writes, []);
+    assert.match(
+      (result as { missingSheetReason?: string }).missingSheetReason ?? "",
+      /Archivált helyszínre nem nyitható munkalap: „/,
+    );
+  });
+
+  it("the list and the page carry the reason only for a signed order without a sheet", async () => {
+    const reasonOf = async (row: object, repo: object = {}) => {
+      const { wired } = counting({ ...repo, list: async () => [row] });
+      const [order] = await wired.list("contract-1");
+      return (order as { missingSheetReason: string | null })
+        .missingSheetReason;
+    };
+    assert.match((await reasonOf(signed(), archived)) ?? "", /Archivált/);
+    assert.equal(
+      await reasonOf(signed()),
+      "Az aláírt példány megvan; a partner portálról feltöltött példánynál (vagy megszakadt lépés után) a lapot a gombbal kell elkészíteni.",
+    );
+    assert.equal(await reasonOf(signed("job-1"), archived), null);
+    assert.equal(await reasonOf(orderRow("ISSUED"), archived), null);
+  });
+
+  it("the continue step makes the sheet of a signed order, once", async () => {
+    const { wired, writes } = counting({ detail: async () => signed() });
+    await wired.createMissingSheet("order-1", ACTOR);
+    assert.deepEqual(writes, ["job", "worksheet", "attach"]);
+
+    const again = counting({ detail: async () => signed("job-1") });
+    await again.wired.createMissingSheet("order-1", ACTOR);
+    assert.deepEqual(again.writes, []);
+  });
+
+  it("the continue step refuses an archived site and an unsigned order, writing nothing", async () => {
+    const blocked = counting({ ...archived, detail: async () => signed() });
+    await assert.rejects(
+      () => blocked.wired.createMissingSheet("order-1", ACTOR),
+      /Archivált helyszínre nem nyitható munkalap/,
+    );
+    assert.deepEqual(blocked.writes, []);
+
+    const unsigned = counting({ detail: async () => orderRow("ISSUED") });
+    await assert.rejects(
+      () => unsigned.wired.createMissingSheet("order-1", ACTOR),
+      /Csak aláírt megrendelőlaphoz/,
+    );
+    assert.deepEqual(unsigned.writes, []);
+  });
+});
+
+/**
+ * WHAT TURNS THIS RED (card b1d688b2): a writer who came second treated as if it had written. The order was ISSUED when it was
+ * read and is not any more: a 409, and no sheet is opened.
+ */
+describe("MaintenanceOrdersService: the order changed under the writer", () => {
+  const file = {
+    mimetype: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4 ..."),
+    originalname: "alairt.pdf",
+    size: 10,
+  } as Express.Multer.File;
+
+  for (const [now, said] of [
+    ["REVOKED", /közben visszavonták/],
+    ["SIGNED", /közben már aláírták/],
+  ] as const)
+    it(`a signed copy arriving after the order became ${now} is a 409 and opens no sheet`, async () => {
+      let reads = 0;
+      const opened: string[] = [];
+      const repository = fakeRepository({
+        detail: async () => orderRow(reads++ === 0 ? "ISSUED" : now),
+        saveSignedDocumentAndMarkSigned: async () => false,
+      });
+      const wired = new MaintenanceOrdersService(
+        repository as never,
+        {
+          create: async () => {
+            opened.push("job");
+            return { id: "job-1" };
+          },
+        } as never,
+        { create: async () => ({ id: "worksheet-1" }) } as never,
+      );
+      await assert.rejects(
+        () => wired.uploadSignedDocument("order-1", file, ACTOR),
+        (error: unknown) =>
+          error instanceof ConflictException && said.test(error.message),
+      );
+      assert.deepEqual(opened, []);
+    });
+
+  it("a revocation of an order changed meanwhile is a 409", async () => {
+    const { service } = makeService({
+      detail: async () => orderRow("ISSUED"),
+      markRevoked: async () => null,
+    });
+    await assert.rejects(
+      () => service.revoke("order-1", {}, ACTOR),
+      ConflictException,
+    );
+  });
+});
+
+describe("MaintenanceOrdersService: a partner uploads the signed copy (card a6ae8266)", () => {
+  const PARTNER: AuthenticatedUser = { ...ACTOR, customerId: "customer-1" };
+  const pdf = {
+    mimetype: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4 ..."),
+    originalname: "alairt.pdf",
+    size: 10,
+  } as Express.Multer.File;
+  /** the job and worksheet services refuse a partner, as the real ones do */
+  function portal(status: "ISSUED" | "SIGNED") {
+    const saved: string[] = [];
+    const refused = async () => {
+      throw new BadRequestException(
+        "Karbantartási lapot csak a szerviz nyithat",
+      );
+    };
+    let current: "ISSUED" | "SIGNED" = status;
+    const repository = fakeRepository({
+      detail: async () => ({ ...orderRow(current), serviceJobId: null }),
+      saveSignedDocumentAndMarkSigned: async () => {
+        saved.push("signed-document");
+        current = "SIGNED";
+        return true;
+      },
+    });
+    const wired = new MaintenanceOrdersService(
+      repository as never,
+      { create: refused } as never,
+      { create: refused } as never,
+    );
+    return { wired, saved };
+  }
+
+  it("succeeds once the paper is stored, opens no sheet, and says the sheet waits for the button", async () => {
+    const { wired, saved } = portal("ISSUED");
+    const result = await wired.uploadSignedDocument("order-1", pdf, PARTNER);
+    assert.deepEqual(saved, ["signed-document"]);
+    assert.match(
+      (result as { missingSheetReason?: string }).missingSheetReason ?? "",
+      /a partner portálról feltöltött példánynál/,
+    );
+  });
+
+  it("a second file on an already signed order is refused, not dropped in silence", async () => {
+    const { wired, saved } = portal("SIGNED");
+    await assert.rejects(
+      () => wired.uploadSignedDocument("order-1", pdf, PARTNER),
+      /már alá van írva/,
+    );
+    assert.deepEqual(saved, []);
   });
 });

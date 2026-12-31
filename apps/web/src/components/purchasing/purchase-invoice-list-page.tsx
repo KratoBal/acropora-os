@@ -181,8 +181,12 @@ export function PurchaseInvoiceListPage() {
       header: "Bizonylatszám",
       width: "150px",
       cell: (item) => (
-        <span className="text-[13px] text-pilot-grey-600">
+        <span className="flex flex-wrap items-center gap-1.5 text-[13px] text-pilot-grey-600">
           {item.documentNumber}
+          {/* a draft has moved no stock yet: it must not read as a recorded invoice (barracuda, #3406 follow-up) */}
+          {item.status === "DRAFT" ? (
+            <PilotBadge variant="amber">Piszkozat</PilotBadge>
+          ) : null}
         </span>
       ),
     },

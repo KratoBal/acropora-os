@@ -33,6 +33,8 @@ export type MaintenanceOrderSummary = {
   source: "GENERATED" | "CUSTOMER_FORM";
   /** The maintenance job made on signing; `null` until then. */
   serviceJobId: string | null;
+  /** Why a signed order has no sheet yet; `null` or absent otherwise. */
+  missingSheetReason?: string | null;
   occasionYear: number;
   issuedAt: string;
   issuedByName: string | null;
@@ -137,6 +139,14 @@ export const maintenanceOrdersApi = {
       `${base}/${encodeURIComponent(id)}/signed-document`,
       token,
       { method: "POST", body: form },
+    );
+  },
+  /** A signed order whose sheet was not made: makes it, once. */
+  createMissingSheet(token: string, id: string) {
+    return apiRequest<MaintenanceOrderSummary>(
+      `${base}/${encodeURIComponent(id)}/maintenance-sheet`,
+      token,
+      { method: "POST" },
     );
   },
   async downloadDocument(

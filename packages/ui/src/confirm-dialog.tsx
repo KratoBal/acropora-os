@@ -25,6 +25,10 @@ export interface ConfirmDialogProps {
   confirmLabel: string;
   /** Amíg fut a művelet, mindkét gomb tiltva. */
   busy?: boolean;
+  /** Csak a megerősítés tiltva (például egy kipipálatlan jóváhagyás miatt); a „Mégsem" él. */
+  confirmDisabled?: boolean;
+  /** A gombok FÖLÖTT: amit a megerősítés előtt el kell olvasni vagy be kell pipálni. A `children` a gombok alá kerül. */
+  beforeActions?: React.ReactNode;
   /**
    * A MEGERŐSÍTÉS JELLEGE (Balázs 2026-11-30, acrobot 63809): `danger` (az alapérték) a visszafordíthatatlan vagy romboló műveleté: piros
    * gomb, rózsaszín keret. `accent` az olyan megerősítésé, ami NEM romboló (egy lépés, amelyre rá lehet kérdezni, de nem veszít el semmit:
@@ -70,6 +74,8 @@ export function ConfirmDialog({
   recovery,
   confirmLabel,
   busy = false,
+  confirmDisabled = false,
+  beforeActions,
   tone = "danger",
   onConfirm,
   onCancel,
@@ -100,7 +106,8 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          "w-full max-w-md space-y-3 rounded-xl border bg-white p-5 shadow-lg",
+          // taller than a phone (the stock count's close lists ten lines): it scrolls, else its top and bottom are out of reach
+          "max-h-full w-full max-w-md space-y-3 overflow-y-auto rounded-xl border bg-white p-5 shadow-lg",
           tone === "danger" ? "border-rose-200" : "border-dusk-200",
         )}
         onClick={(event) => event.stopPropagation()}
@@ -108,12 +115,13 @@ export function ConfirmDialog({
         <p className="text-sm font-semibold text-dusk-900">{title}</p>
         <p className="text-sm text-dusk-700">{consequence}</p>
         <p className="text-sm text-dusk-500">{recovery}</p>
+        {beforeActions}
         <div className="flex gap-2">
           <Button
             autoFocus
             variant={tone === "danger" ? "danger" : "primary"}
             onClick={onConfirm}
-            disabled={busy}
+            disabled={busy || confirmDisabled}
           >
             {confirmLabel}
           </Button>

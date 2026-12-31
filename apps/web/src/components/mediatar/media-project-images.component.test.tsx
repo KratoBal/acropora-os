@@ -202,6 +202,30 @@ describe("the project page: the library pictures by folder", () => {
     ).toBeNull();
   });
 
+  it("the file count says 'legalább' while the library does not know the total, and the exact count on the last page (task os-mediatar-projekt-fajlszam)", async () => {
+    api.projectAssets.mockImplementation(
+      async (_t: string, _id: string, query: URLSearchParams) => {
+        const folder = query.get("folder") as MediaProjectAssetPage["folder"];
+        if (folder !== "03_kepek") return page(folder, []);
+        return query.get("page") === "2"
+          ? page(folder, [asset(25)], { page: 2, total: 25 })
+          : page(folder, [asset(24)], {
+              nextPage: 2,
+              total: 24,
+              totalIsExact: false,
+            });
+      },
+    );
+    render(<MediaProjectPage projectId="p1" />);
+    const images = await screen.findByRole("region", { name: "Képek" });
+    expect(await within(images).findByText("legalább 24 fájl")).toBeTruthy();
+    fireEvent.click(
+      within(images).getByRole("button", { name: "Több betöltése" }),
+    );
+    expect(await within(images).findByText("25 fájl")).toBeTruthy();
+    expect(within(images).queryByText(/legalább/)).toBeNull();
+  });
+
   it("the next page is appended by the load-more button, with the skipped count added up and the button gone on the last page", async () => {
     api.projectAssets.mockImplementation(
       async (_t: string, _id: string, query: URLSearchParams) => {

@@ -234,7 +234,7 @@ describe("applyPaidMarks", () => {
       });
     assert.deepEqual(
       (await run("27503")).map((l) => l.outcome),
-      [{ kind: "OVER_OPEN", open: "27500.00" }],
+      [{ kind: "OVER_OPEN", open: "27500.00", currency: "HUF" }],
       "more than the open amount (beyond the 2 Ft tolerance)",
     );
     assert.deepEqual(events, [], "no log, no call for an over-open mark");
@@ -277,7 +277,7 @@ describe("applyPaidMarks", () => {
       (await manual({ writtenSince: "27450", uncertain: 0 })).map(
         (l) => l.outcome,
       ),
-      [{ kind: "OVER_OPEN", open: "0.00" }],
+      [{ kind: "OVER_OPEN", open: "0.00", currency: "HUF" }],
     );
     assert.deepEqual(
       (await manual({ writtenSince: "0", uncertain: 1 })).map((l) => l.outcome),

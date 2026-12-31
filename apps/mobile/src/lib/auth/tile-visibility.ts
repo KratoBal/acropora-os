@@ -58,6 +58,11 @@ export const TILE_ENTRY = {
    * a forrasban `billing.view`, tehat a szerelo nem kapja meg.
    */
   SZ: "billing",
+  /**
+   * A `sourcing-requests` tetel 2026-12-15-IG CSAK web feluletu volt; a telefonos Vevoi megkeresesek (lista, adatlap,
+   * gyors felvetel, task beszerzes-s3) adta hozza a `mobile` feluletet -- ugyanaz a minta, mint az `AI` kodnal fent.
+   */
+  VM: "sourcing-requests",
 } as const;
 
 export type TileCode = keyof typeof TILE_ENTRY;

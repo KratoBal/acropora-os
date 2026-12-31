@@ -97,6 +97,7 @@ function world(status: string = "NEW") {
             itemCount: 0,
           },
     itemAssetsBySite: async () => new Map(),
+    inactiveDepartments: async () => new Set(),
     // az előellenőrzés átmegy, a foglalás a lap létrehozása UTÁN elbukik (egy párhuzamos foglalás elvitte az alkalmat)
     reserveOccasions: async () => {
       reservations += 1;

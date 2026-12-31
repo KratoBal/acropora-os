@@ -126,6 +126,59 @@ describe(
       );
     });
 
+    // T7a (card 4ab450d7). WHAT TURNS IT RED: a taken-over pick showing the frozen mirror's price; a shop-mastered one showing ours; an inactive variant's price.
+    it("HOMEPAGE-INT-PRICE: a product we own shows our price, a UNAS-mastered one the mirror's", async () => {
+      const [taken, theirs] = await prisma.homepageFeaturedProduct.findMany({
+        where: { product: { name: { startsWith: prefix } } },
+        select: { productId: true },
+        take: 2,
+      });
+      assert.ok(taken && theirs);
+      const pair = [
+        { productId: taken.productId, authority: "ACROPORA" },
+        { productId: theirs.productId, authority: "UNAS" },
+      ] as const;
+      const productIds = pair.map((row) => row.productId);
+      try {
+        for (const { productId, authority } of pair)
+          await prisma.product.update({
+            where: { id: productId },
+            data: {
+              catalogAuthority: authority,
+              unasSnapshot: { create: { grossPrice: "8.5", rawPayload: {} } },
+              variants: {
+                create: [
+                  {
+                    sku: `${productId}-old`,
+                    isActive: false,
+                    sellingGrossPrice: "999",
+                    sellingPriceCurrency: "HUF",
+                    createdAt: new Date("2020-01-01T00:00:00.000Z"),
+                  },
+                  {
+                    sku: `${productId}-live`,
+                    sellingGrossPrice: "850",
+                    sellingPriceCurrency: "HUF",
+                  },
+                ],
+              },
+            },
+          });
+        const list = await repo.featuredList();
+        const shown = (id: string) =>
+          list.find((row) => row.productId === id)?.grossPrice;
+        assert.equal(shown(taken.productId), "850");
+        assert.equal(shown(theirs.productId), "8.5");
+      } finally {
+        await prisma.productVariant.deleteMany({
+          where: { productId: { in: productIds } },
+        });
+        await prisma.unasProductSnapshot.deleteMany({
+          where: { productId: { in: productIds } },
+        });
+      }
+    });
+
     it("HOMEPAGE-INT-REORDER: the band takes the new order, and a list that is not the marked set changes nothing", async () => {
       const before = (await repo.featuredList()).map((row) => row.productId);
       assert.ok(before.length >= 2);

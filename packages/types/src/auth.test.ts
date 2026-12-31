@@ -440,6 +440,9 @@ describe("a MANAGER jogkör-készlete rögzítve van", () => {
         "rentals.view",
         "service.manage",
         "service.view",
+        // Beszerzéstámogatás (beszerzes-s1): Luca MANAGER fiókja mindkettőt a sablonból kapja (acrobot 72356)
+        "sourcing.manage",
+        "sourcing.view",
         "tasks.view",
       ],
       "a MANAGER jogkör-készlete elmozdult -- ha új jogkör került be, döntsd el, " +

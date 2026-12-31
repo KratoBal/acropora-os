@@ -3,9 +3,11 @@ import { prisma, Prisma } from "@acropora/database";
 import type {
   BillingDocumentListQuery,
   BillingDocumentListResponse,
+  BillingNumberPrefixFacet,
 } from "@acropora/types";
 
 import {
+  externalPaymentFields,
   externalListOrderBy,
   ownListOrderBy,
   externalWhere,
@@ -26,7 +28,9 @@ import {
   totalsOfRows,
   totalsScope,
 } from "./billing-list-totals.js";
+import { numberPrefixFacets } from "./billing-number-prefix.js";
 import { OWN_ROWS } from "./billing-documents.repository.js";
+import { OWN_STORNO_ROWS } from "./billing-own-rows.js";
 import { UNAS_SHOP_ORDER_PREFIX } from "../integrations/simplepay/simplepay-settlement.repository.js";
 
 export const LIST_SELECT = {
@@ -45,6 +49,12 @@ export const LIST_SELECT = {
   currency: true,
   status: true,
   emailStatus: true,
+  // a "Kiküldve" jelzés ideje (kártya ac1ac9b8): a legutóbbi sikeres kiküldés
+  // every attempt of the row (a handful): the latest says whether it was answered, the latest SENT when it went
+  mailDeliveries: {
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { createdAt: true, outcome: true },
+  },
   createdAt: true,
   // a PDF megléte a listán (Balázs, 2026-10-21), ugyanaz a mező, amit a havi csomag olvas
   pdfStorageKey: true,
@@ -52,6 +62,8 @@ export const LIST_SELECT = {
   customer: { select: { companyName: true, displayName: true } },
   // a forrás nélküli TIG-piszkozat sorának célja: a szerviz munka vagy a megrendelés (`maintenanceDraftOf`)
   sourceType: true,
+  // a saját sztornó sorának célja: az eredeti számla (`stornoOf`)
+  referencedInvoiceId: true,
   completionCertificate: {
     select: {
       number: true,
@@ -123,15 +135,54 @@ export const EXTERNAL_LIST_SELECT = {
 export class BillingDocumentListRepository {
   private readonly database = prisma;
 
+  /**
+   * EGY SAJÁT, KIÁLLÍTOTT BIZONYLAT FIZETETTSÉGE A LAPJÁRA (acrobot 75381, Balázs kérése 2026-12-16: az előleg lapja is mutassa, hogy
+   * fizetve van): ugyanaz a kiolvasás, mint a lista saját során (a Számlázz.hu feed-ikre, a saját jelölések és a SimplePay), tehát a
+   * lap és a lista nem mondhat mást. `null`: nincs ikre (a feed még nem hozta), vagy az ikre sztornózott.
+   */
+  async twinPayment(
+    invoiceNumber: string,
+  ): Promise<ReturnType<typeof externalPaymentFields> | null> {
+    const twin = await this.database.externalBillingDocument.findFirst({
+      where: { documentNumber: invoiceNumber },
+      orderBy: { feedReceivedAt: "desc" },
+      select: EXTERNAL_LIST_SELECT,
+    });
+    if (!twin || twin.cancelled) return null;
+    const orderKey = simplePayOrderKey(
+      twin.orderNumber,
+      UNAS_SHOP_ORDER_PREFIX,
+    );
+    const simplePay = await simplePayLinesByOrder(this.database, [
+      twin.orderNumber,
+    ]);
+    const marks = await ownPaymentMarksByInvoice(this.database, [
+      twin.documentNumber,
+    ]);
+    const payment = externalPaymentFields(
+      twin,
+      (orderKey && simplePay.get(orderKey)) || [],
+      marks.get(twin.documentNumber) ?? [],
+    );
+    return payment.paymentState === null ? null : payment;
+  }
+
   async list(
     query: Required<Pick<BillingDocumentListQuery, "page" | "pageSize">> &
       BillingDocumentListQuery,
   ): Promise<BillingDocumentListResponse> {
-    const own = ownWhere(query);
+    // a számlaszám-előtagok választéka: a szűrő a hosszabb, ismert előtagot kizárja (`numberPrefixWhere`), és a válaszba is kerül
+    const numberPrefixes = await this.numberPrefixFacets();
+    const knownPrefixes = numberPrefixes.map((facet) => facet.prefix);
+    const own = ownWhere(query, knownPrefixes);
     // a saját kiállított számlák száma: ezek külső ikre nem kerül külön sorba
     const ownNumbers = (
       await this.database.invoice.findMany({
-        where: { ...OWN_ROWS, invoiceNumber: { not: null } },
+        // a saját sztornó is (`OWN_STORNO_ROWS`): a feed-ikre nem állhat mellette KÜLSŐ sorként
+        where: {
+          OR: [OWN_ROWS, OWN_STORNO_ROWS],
+          invoiceNumber: { not: null },
+        },
         select: { invoiceNumber: true },
       })
     ).flatMap((row) => (row.invoiceNumber ? [row.invoiceNumber] : []));
@@ -139,6 +190,7 @@ export class BillingDocumentListRepository {
       externalWhere(
         query,
         await orderNumbersByBuyerName(this.database, query.q),
+        knownPrefixes,
       ),
       ownNumbers,
     );
@@ -326,9 +378,38 @@ export class BillingDocumentListRepository {
         totalItems,
         totalPages: Math.ceil(totalItems / query.pageSize),
       },
-      facets: { paymentMethods: await this.paymentMethodFacets() },
+      facets: {
+        paymentMethods: await this.paymentMethodFacets(),
+        numberPrefixes,
+      },
       totals,
     };
+  }
+
+  /**
+   * A SZÁMLASZÁM-ELŐTAGOK VÁLASZTÉKA (Luca, 2026-12-16): a mieink és a külsők számaiból gyűjtve, szűrőtől függetlenül (a választék ne
+   * szűküljön a már választott előtag mellé). Élesen néhány száz saját és 128 külső sor, ezért a számokat egyben olvassa, nem külön oszlopra
+   * számolt tábla.
+   */
+  private async numberPrefixFacets(): Promise<BillingNumberPrefixFacet[]> {
+    // UGYANAZ A HALMAZ, AMIT A LISTA MUTATHAT (`ownWhere`, `externalWhere` szűrő nélkül), nem az `OWN_ROWS` egymaga: a stage-en hat
+    // `TESZT-SZTORNO-` számú sor látszott a listán, de az `OWN_ROWS` nem fogta, így a `TESZT-SZTORNO` előtag hiányzott a választékból, és a
+    // `TESZT` szűrő beengedte őket (97 találat a választék 91-e helyett). A választék a lista saját feltételéből épül, hogy ne csússzanak szét.
+    const ownAll = ownWhere({}) as Prisma.InvoiceWhereInput;
+    const [own, external] = await Promise.all([
+      this.database.invoice.findMany({
+        where: { AND: [ownAll, { invoiceNumber: { not: null } }] },
+        select: { invoiceNumber: true },
+      }),
+      this.database.externalBillingDocument.findMany({
+        where: externalWhere({}) ?? {},
+        select: { documentNumber: true },
+      }),
+    ]);
+    return numberPrefixFacets(
+      own.map((row) => row.invoiceNumber),
+      external.map((row) => row.documentNumber),
+    );
   }
 
   /**

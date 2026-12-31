@@ -35,6 +35,7 @@ async function makeProduct(
     data: {
       name: `${PREFIX} eredeti név`,
       description: "eredeti leírás",
+      descriptionLong: "eredeti hosszú leírás",
       type: "PHYSICAL",
       origin: "UNAS",
       catalogAuthority: authority,
@@ -66,6 +67,7 @@ async function cleanup() {
     await prisma.product.deleteMany({ where: { id: { in: ids } } });
   }
   await prisma.category.deleteMany({ where: { name: { startsWith: PREFIX } } });
+  await prisma.user.deleteMany({ where: { email: { startsWith: PREFIX } } });
 }
 
 describe(
@@ -108,6 +110,12 @@ describe(
        */
       nincsMaradek([
         {
+          nev: "a suite felhasznaloja bent maradt a takaritas utan",
+          darab: await prisma.user.count({
+            where: { email: { startsWith: PREFIX } },
+          }),
+        },
+        {
           nev: "a suite termekei bent maradtak a takaritas utan",
           darab: await prisma.product.count({
             where: { name: { startsWith: PREFIX } },
@@ -123,18 +131,88 @@ describe(
       await prisma.$disconnect();
     });
 
+    /*
+      WHAT THE SHOP SHOWS IN PLACE OF OUR TWO TEXTS, from real rows. What turns
+      this red: the form staying silent while an approved text stands on the
+      shop's page, or speaking when that text is a draft, only a meta
+      description, switched off, or the product is still the old shop's or kept
+      off the shop.
+    */
+    it("says when an approved text replaces ours on the shop", async () => {
+      const product = await makeProduct("ACROPORA", firstCategoryId);
+      const user = await prisma.user.create({
+        data: {
+          email: `${PREFIX}@example.invalid`,
+          displayName: "Teszt",
+          role: "VIEWER",
+        },
+      });
+      const says = async (projection = "true") =>
+        (
+          await new ProductService(new ProductRepository(), {
+            MEDUSA_PROJECT_KNOWLEDGE: projection,
+          }).getProduct(product.id)
+        ).shopShowsApprovedCopy;
+      const copy = (block: "lead" | "metaDescription") =>
+        prisma.productCopy.create({
+          data: {
+            productId: product.id,
+            block,
+            body: "Jóváhagyott szöveg.",
+            status: "APPROVED",
+            revision: 1,
+            basedOn: {},
+            editedById: user.id,
+          },
+        });
+      assert.equal(await says(), false);
+      await copy("metaDescription");
+      assert.equal(await says(), false);
+      const lead = await copy("lead");
+      assert.equal(await says(), true);
+      assert.equal(await says("false"), false);
+
+      // not on the shop at all: no text of it stands there
+      await prisma.product.update({
+        where: { id: product.id },
+        data: { webshopExcluded: true },
+      });
+      assert.equal(await says(), false);
+      await prisma.product.update({
+        where: { id: product.id },
+        data: { webshopExcluded: false },
+      });
+      assert.equal(await says(), true);
+
+      await prisma.product.update({
+        where: { id: product.id },
+        data: { catalogAuthority: "UNAS" },
+      });
+      assert.equal(await says(), false);
+      await prisma.product.update({
+        where: { id: product.id },
+        data: { catalogAuthority: "ACROPORA" },
+      });
+      await prisma.productCopy.update({
+        where: { id: lead.id },
+        data: { status: "DRAFT" },
+      });
+      assert.equal(await says(), false);
+    });
+
     /**
      * Az első állítás: a tiltás a szerveren áll. A hiba önmagában kevés lenne -
      * egy olyan szolgáltatás, ami hibát dob ÉS közben ír, ugyanezt a hibát
-     * adná -, ezért az adatbázisból is visszaolvassuk mind a három mezőt.
+     * adná -, ezért az adatbázisból is visszaolvassuk mindegyik mezőt.
      */
-    it("refuses all three fields on a webshop-owned product, and writes nothing", async () => {
+    it("refuses every field on a webshop-owned product, and writes nothing", async () => {
       const product = await makeProduct("UNAS", firstCategoryId);
 
       await assert.rejects(
         service.updateProduct(product.id, {
           name: `${PREFIX} tiltott név`,
           description: "tiltott leírás",
+          descriptionLong: "tiltott hosszú leírás",
           primaryCategoryId: secondCategoryId,
         }),
         (error: unknown) =>
@@ -144,10 +222,16 @@ describe(
 
       const after = await prisma.product.findUniqueOrThrow({
         where: { id: product.id },
-        select: { name: true, description: true, categoryId: true },
+        select: {
+          name: true,
+          description: true,
+          descriptionLong: true,
+          categoryId: true,
+        },
       });
       assert.equal(after.name, `${PREFIX} eredeti név`);
       assert.equal(after.description, "eredeti leírás");
+      assert.equal(after.descriptionLong, "eredeti hosszú leírás");
       assert.equal(after.categoryId, firstCategoryId);
 
       const links = await prisma.productCategory.findMany({
@@ -163,21 +247,28 @@ describe(
      * A másik fele, és e nélkül a teszt egy olyan szolgáltatással is átmenne,
      * ami MINDENKINEK mindent tilt.
      */
-    it("writes all three fields on a product we own", async () => {
+    it("writes every field on a product we own", async () => {
       const product = await makeProduct("ACROPORA", firstCategoryId);
 
       await service.updateProduct(product.id, {
         name: `${PREFIX} új név`,
         description: "új leírás",
+        descriptionLong: "új hosszú leírás",
         primaryCategoryId: secondCategoryId,
       });
 
       const after = await prisma.product.findUniqueOrThrow({
         where: { id: product.id },
-        select: { name: true, description: true, categoryId: true },
+        select: {
+          name: true,
+          description: true,
+          descriptionLong: true,
+          categoryId: true,
+        },
       });
       assert.equal(after.name, `${PREFIX} új név`);
       assert.equal(after.description, "új leírás");
+      assert.equal(after.descriptionLong, "új hosszú leírás");
       assert.equal(after.categoryId, secondCategoryId);
     });
 

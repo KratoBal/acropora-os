@@ -1,10 +1,19 @@
+import "reflect-metadata";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { plainToInstance } from "class-transformer";
+import { validate } from "class-validator";
+
 import type { MedusaOrderOverviewRow } from "../../integrations/medusa/medusa-admin.client.js";
+import { WebshopOrderListQueryDto } from "./dto/webshop-order-list-query.dto.js";
 import {
   NO_FACTS,
   applyFilters,
+  confirmationLetterOf,
+  confirmationMissingOf,
+  needsConfirmationLetter,
+  queuedLetterOf,
   shortageCountsOf,
   countersOf,
   inView,
@@ -20,6 +29,7 @@ import {
   sortItems,
   stageOf,
   toListItem,
+  type ConfirmationLetter,
 } from "./webshop-orders.rules.js";
 
 /*
@@ -70,6 +80,142 @@ const row = (
 });
 const item = (over: Partial<MedusaOrderOverviewRow> & { id: string }) =>
   toListItem(row(over), NO_FACTS, NOW);
+
+/*
+  NINCS VISSZAIGAZOLVA (kártya b0720d6d): a szerződés a visszaigazoló levéllel jön létre. MI PIROSÍT: a jel 24 óra előtt is áll, vagy utána
+  sem; a levél nélkül visszaigazolt vagy a lépést átugró rendelésen nem áll; az újraküldött levél után is áll; olyanon is áll, amiről nem
+  tudjuk, mi lett a levéllel.
+*/
+describe("the missing confirmation (b0720d6d)", () => {
+  const moved = (
+    to: string,
+    mail?: object,
+    from = to === "confirmed" ? "pending_processing" : "confirmed",
+  ) => ({
+    action: "webshop-order.status-changed",
+    metadata: { from, to, ...(mail && { mail }) },
+  });
+  const resent = (status: string, sent = true) => ({
+    action: "webshop-order.status-mail-resent",
+    metadata: { sent, status },
+  });
+  const failed = { sent: false, reason: "failed" };
+
+  it("reads from the audit what became of the letter", () => {
+    for (const [name, traces, expected] of [
+      ["nothing recorded", [], null],
+      ["went", [moved("confirmed", { sent: true })], "gone"],
+      [
+        "waits in the shop's queue",
+        [moved("confirmed", { sent: false, reason: "queued" })],
+        "queued",
+      ],
+      ["failed", [moved("confirmed", failed)], "missing"],
+      [
+        "not asked for, then the next step",
+        [
+          moved("confirmed", { sent: false, reason: "not_requested" }),
+          moved("stocking"),
+        ],
+        "missing",
+      ],
+      [
+        "failed, then sent again",
+        [moved("confirmed", failed), resent("confirmed")],
+        "gone",
+      ],
+      [
+        "sent again without success",
+        [moved("confirmed", failed), resent("confirmed", false)],
+        "missing",
+      ],
+      [
+        "another status' letter sent again",
+        [moved("confirmed", failed), moved("stocking"), resent("stocking")],
+        "missing",
+      ],
+      [
+        "the step was skipped",
+        [moved("stocking", undefined, "pending_processing")],
+        "missing",
+      ],
+      // the shop confirmed it, the OS has no row of that (barracuda 85619)
+      ["confirmed, but not known here", [moved("stocking")], null],
+      [
+        "confirmed, not known here, its letter sent again",
+        [resent("confirmed"), moved("stocking")],
+        "gone",
+      ],
+      [
+        "closed, then reopened, never confirmed",
+        [
+          moved("closed_unsuccessfully", undefined, "pending_processing"),
+          moved("stocking", undefined, "closed_unsuccessfully"),
+        ],
+        "missing",
+      ],
+      ["confirmed before the letter was recorded", [moved("confirmed")], null],
+    ] as const)
+      assert.equal(confirmationLetterOf(traces), expected, name);
+  });
+
+  it("a queued letter is stuck, thrown away, or gone since", () => {
+    const of = (id: string) =>
+      queuedLetterOf(id, new Set(["a", "both"]), new Set(["b", "both"]));
+    assert.deepEqual(["a", "b", "both", "c"].map(of), [
+      "stuck",
+      "missing",
+      "stuck",
+      "gone",
+    ]);
+  });
+
+  it("marks from the 24th hour, until the order leaves the shop", () => {
+    const mark = (
+      code: string | null,
+      hours: number,
+      gone: ConfirmationLetter = "missing",
+      cancelled = false,
+    ) =>
+      confirmationMissingOf(
+        { code, createdAt: hoursAgo(hours), cancelled },
+        gone,
+        NOW,
+      );
+    assert.deepEqual(
+      [mark("pending_processing", 23.9), mark("pending_processing", 24)],
+      [null, "status"],
+    );
+    assert.deepEqual(
+      ["confirmed", "stocking"].map((code) => [
+        mark(code, 23.9),
+        mark(code, 24),
+        mark(code, 24, "gone"),
+        mark(code, 24, null),
+        mark(code, 24, "queued"),
+        mark(code, 24, "stuck"),
+      ]),
+      [
+        [null, "letter", null, null, null, "queue"],
+        [null, "letter", null, null, null, "queue"],
+      ],
+    );
+    for (const code of [
+      "out_for_delivery",
+      "ready_for_pickup",
+      "closed",
+      "closed_unsuccessfully",
+      null,
+    ])
+      assert.equal(mark(code, 100), null, String(code));
+    assert.equal(mark("pending_processing", 100, "missing", true), null);
+    assert.equal(needsConfirmationLetter("confirmed", hoursAgo(24), NOW), true);
+    assert.equal(
+      needsConfirmationLetter("pending_processing", hoursAgo(24), NOW),
+      false,
+    );
+  });
+});
 
 describe("the order's payment provider (bb3a6bd5)", () => {
   /*
@@ -707,5 +853,205 @@ describe("the counts of the active stock shortages by order (card ac167fc2)", ()
       { orderId: "c", status: "OPEN", _count: { _all: 1 } },
     ]);
     assert.deepEqual([...counts.keys()], ["c"]);
+  });
+});
+
+describe("a row paid in full by credits (card 50df4bfe)", () => {
+  const paidBy = (over: Partial<MedusaOrderOverviewRow>) =>
+    item({ id: "g", total: 0, payment: null, ...over }).payment;
+
+  it("shows the gift card as paid, only when nothing is left to pay", () => {
+    assert.deepEqual(
+      [
+        paidBy({ gift_card_total: 10700 }).method,
+        paidBy({ gift_card_total: 10700 }).state,
+      ],
+      ["Ajándékkártya", "CAPTURED"],
+    );
+    assert.equal(paidBy({ loyalty_total: 500 }).method, "Hűségpont");
+    // an older webshop sends neither field, and a partly covered order is not paid by it
+    assert.equal(paidBy({}).state, null);
+    assert.equal(paidBy({ total: 500, gift_card_total: 10700 }).state, null);
+    assert.equal(
+      paidBy({
+        gift_card_total: 10700,
+        business_status: {
+          code: "closed_unsuccessfully",
+          label: "Sikertelen",
+          changed_at: hoursAgo(1),
+        },
+      }).state,
+      null,
+    );
+  });
+});
+
+describe("a covered row that keeps its old reading (card 50df4bfe)", () => {
+  const covered = { id: "g", total: 0, gift_card_total: 10700 };
+
+  it("keeps the card hold and its warning", () => {
+    const { payment } = item({
+      ...covered,
+      payment: {
+        provider_id: "pp_stripe_stripe",
+        status: "authorized",
+        amount: 100,
+        captured_amount: 0,
+        refunded_amount: 0,
+        hold_expires_at: hoursAgo(-1),
+      },
+    });
+    assert.equal(payment.state, "AUTHORIZED");
+    assert.equal(payment.holdWarning, "soon");
+  });
+
+  it("an order cancelled in the shop is not paid by gift card", () => {
+    const { payment } = item({
+      ...covered,
+      payment: null,
+      status: "canceled",
+    });
+    assert.equal(payment.method, null);
+  });
+});
+
+// card ec19e178. RED when: a called-off transfer row says the money was refunded (the shop's own booking on cancel), or a
+// card row or an open row loses its state
+describe("the payment state of a called off transfer row", () => {
+  const refunded = (provider_id: string) => ({
+    provider_id,
+    status: "completed",
+    amount: 16500,
+    captured_amount: 16500,
+    refunded_amount: 16500,
+  });
+  const stateOf = (over: Partial<MedusaOrderOverviewRow>) =>
+    item({ id: "t", ...over }).payment.state;
+  const unsuccessful = {
+    code: "closed_unsuccessfully",
+    label: "Sikertelen",
+    changed_at: hoursAgo(1),
+  };
+
+  it("names the method alone on a canceled or unsuccessfully closed one", () => {
+    const payment = refunded("pp_acropora_transfer");
+    assert.equal(stateOf({ payment, status: "canceled" }), null);
+    assert.equal(stateOf({ payment, business_status: unsuccessful }), null);
+    assert.equal(
+      stateOf({
+        payment: { ...payment, refunded_amount: 500 },
+        status: "canceled",
+      }),
+      null,
+    );
+    assert.equal(
+      item({ id: "t", payment, status: "canceled" }).payment.method,
+      "Előre utalás",
+    );
+  });
+
+  it("keeps the state of a card row and of an open transfer row", () => {
+    assert.equal(
+      stateOf({
+        payment: refunded("pp_stripe_stripe"),
+        status: "canceled",
+      }),
+      "REFUNDED",
+    );
+    assert.equal(
+      stateOf({ payment: refunded("pp_acropora_transfer") }),
+      "REFUNDED",
+    );
+  });
+});
+
+/*
+  A WEBSHOPBAN LEMONDOTT RENDELÉS A LISTÁN (kártya cc4a8ccb). MI PIROSÍT: a sor a régi üzleti státuszt írja; nyitottnak vagy
+  számlálóban teendőnek számít; a régi státuszára szűrve előjön; díjbekérő-hiányt jelez. A tárolt kód nem íródik át.
+*/
+describe("an order canceled in the shop, on the list", () => {
+  // pending_processing has a stale threshold (4 hours), so the control below can be stale and wait in a stage
+  const stale = {
+    code: "pending_processing",
+    label: "Feldolgozásra vár",
+    changed_at: hoursAgo(24 * 30),
+  };
+  const gone = toListItem(
+    row({ id: "gone", status: "canceled", business_status: stale }),
+    { ...NO_FACTS, proformaMissing: true },
+    NOW,
+  );
+  const open = item({ id: "open", business_status: stale });
+  const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
+
+  it("reads Lemondva, waits for nothing and keeps its stored code", () => {
+    assert.equal(gone.cancelled, true);
+    assert.deepEqual(gone.status, {
+      code: "pending_processing",
+      label: "Lemondva",
+      changedAt: null,
+      stale: false,
+    });
+    assert.equal(gone.stage, null);
+    assert.equal(gone.proformaMissing, false);
+    // the open order beside it, the same in all else, is stale and waits
+    assert.equal(open.cancelled, undefined);
+    assert.equal(open.status.stale, true);
+    assert.equal(open.stage, "processing");
+  });
+
+  it("is not open: out of the open view and of every counter", () => {
+    assert.deepEqual(ids(inView([gone, open], "open")), ["open"]);
+    assert.deepEqual(ids(inView([gone, open], "all")), ["gone", "open"]);
+    assert.deepEqual(countersOf([gone]), {
+      processing: 0,
+      invoice: 0,
+      dispatch: 0,
+      pickup: 0,
+      stale: 0,
+    });
+  });
+
+  it("is not found under the status it was left in", () => {
+    assert.deepEqual(
+      ids(applyFilters([gone, open], { status: "pending_processing" })),
+      ["open"],
+    );
+  });
+
+  it("is found under the Lemondva filter, and only it", () => {
+    assert.deepEqual(ids(applyFilters([gone, open], { status: "cancelled" })), [
+      "gone",
+    ]);
+  });
+
+  it("the list query accepts the Lemondva filter", async () => {
+    const problems = async (status: string) =>
+      (
+        await validate(plainToInstance(WebshopOrderListQueryDto, { status }))
+      ).map((error) => error.property);
+    assert.deepEqual(await problems("cancelled"), []);
+    assert.deepEqual(await problems("gone"), ["status"]);
+  });
+
+  it("sorts by status with the unsuccessful ones, not where it was left", () => {
+    const delivering = item({
+      id: "out",
+      business_status: { ...stale, code: "out_for_delivery" },
+    });
+    assert.deepEqual(ids(sortItems([gone, delivering], "status", "asc")), [
+      "out",
+      "gone",
+    ]);
+  });
+
+  it("an unsuccessful close keeps its own words, canceled by that close", () => {
+    const closed = item({
+      id: "c",
+      status: "canceled",
+      business_status: { ...stale, code: "closed_unsuccessfully" },
+    });
+    assert.equal(closed.cancelled, undefined);
+    assert.equal(closed.status.label, "Sikertelenül lezárt rendelés");
   });
 });

@@ -123,6 +123,32 @@ describe("ProductAuthorityCard", () => {
    * screen must not present it as a missing permission, because the fix is
    * different.
    */
+  /*
+    AZ OS-BEN FELVETT TERMÉK (kártya 94f8e5d0, acrobot 71030). MI PIROSÍT: ha a helyi termék kártyája az átvételkori UNAS-érték szavait mondaná (befagyott UNAS-érték, amit sosem kapott);
+    ha a helyi terméknél eltűnne a szerkeszthető lista; ha az ÁTVETT termék (origin UNAS) elveszítené a befagyott lista szövegét.
+  */
+  it("says an OS-created product has no UNAS value to freeze, and keeps the taken-over wording for a taken-over one", () => {
+    const local = { ...product("ACROPORA"), origin: "LOCAL" } as ProductDetail;
+    const { unmount } = render(
+      <ProductAuthorityCard
+        token="token-1"
+        product={local}
+        canTransfer={false}
+        onTransferred={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/az OS-ben vették fel/)).toBeTruthy();
+    expect(screen.queryByText(/Az átvételkori UNAS-értéken áll/)).toBeNull();
+    for (const frozen of TAKEOVER_FROZEN)
+      expect(screen.queryByText(frozen)).toBeNull();
+    for (const editable of TAKEOVER_EDITABLE)
+      expect(screen.getByText(editable)).toBeTruthy();
+    unmount();
+    renderCard("ACROPORA", false);
+    expect(screen.getByText(/Az átvételkori UNAS-értéken áll/)).toBeTruthy();
+    expect(screen.queryByText(/az OS-ben vették fel/)).toBeNull();
+  });
+
   it("separates an unknown owner from a missing permission", () => {
     renderCard(null);
 

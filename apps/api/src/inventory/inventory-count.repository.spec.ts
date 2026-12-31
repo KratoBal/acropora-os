@@ -26,9 +26,17 @@ interface FakeLine {
   /// fixture could carry a sync status the code has no branch for.
   syncStatus: InventoryCountLineSyncStatus;
   syncError: string | null;
+  /// the line's counter (stock-take review point 7); the real include always returns both
+  countedAt: Date | null;
+  countedBy: { displayName: string } | null;
+  /// a line added during the count (stock-take review point 18); the real include always returns both
+  addedAt: Date | null;
+  addedBy: { displayName: string } | null;
   variant: {
     sku: string;
     unit: string;
+    /// the detail reads them (os-leltar-s4); the real include always returns the list
+    barcodes: { code: string }[];
     product: {
       name: string;
       catalogAuthority: "UNAS" | "ACROPORA" | null;
@@ -78,6 +86,8 @@ class FakeDb {
     createdAt: new Date("2026-07-20T10:00:00.000Z"),
     uploadedAt: new Date("2026-07-20T10:05:00.000Z"),
     correctedAt: null as Date | null,
+    // the discard (acrobot 75691); the real include always returns both
+    discardedAt: null as Date | null,
   };
 
   inventoryCount = {
@@ -85,6 +95,7 @@ class FakeDb {
       ...this.count,
       warehouse: { name: "Fő raktár" },
       startedBy: null,
+      discardedBy: null,
       lines: this.lines,
     }),
     update: async (args: any) => {
@@ -93,12 +104,17 @@ class FakeDb {
         ...this.count,
         warehouse: { name: "Fő raktár" },
         startedBy: null,
+        discardedBy: null,
         lines: this.lines,
       };
     },
-    create: async () => {
-      throw new Error("not used in these tests");
-    },
+    create: async () => ({
+      ...this.count,
+      warehouse: { name: "Fő raktár" },
+      startedBy: null,
+      discardedBy: null,
+      lines: [],
+    }),
     findMany: async () => [],
     count: async () => 0,
   };
@@ -183,7 +199,13 @@ class FakeDb {
     create: async () => ({ id: this.warehouseId, name: "Fő raktár" }),
   };
 
-  productVariant = { findMany: async () => [] };
+  variantFindManyArgs: any;
+  productVariant = {
+    findMany: async (args: unknown) => {
+      this.variantFindManyArgs = args;
+      return [];
+    },
+  };
 
   /// Typed, not `any`: `this` is what reaches the movement writer, so the
   /// compiler has to check it against the same contract the repository
@@ -209,9 +231,14 @@ describe("InventoryCountRepository.applyCorrection", () => {
       countedQty: new Prisma.Decimal("8"),
       syncStatus: "PENDING",
       syncError: null,
+      countedAt: null,
+      countedBy: null,
+      addedAt: null,
+      addedBy: null,
       variant: {
         sku: "sku-1",
         unit: "db",
+        barcodes: [],
         product: {
           name: "Reef Pump",
           catalogAuthority: "UNAS",
@@ -255,9 +282,14 @@ describe("InventoryCountRepository.applyCorrection", () => {
       countedQty: new Prisma.Decimal("0"),
       syncStatus: "PENDING",
       syncError: null,
+      countedAt: null,
+      countedBy: null,
+      addedAt: null,
+      addedBy: null,
       variant: {
         sku: "BUNDLE-1",
         unit: "db",
+        barcodes: [],
         product: {
           name: "Csomagtermék",
           catalogAuthority: "UNAS",
@@ -273,6 +305,47 @@ describe("InventoryCountRepository.applyCorrection", () => {
     assert.equal(db.outbox.length, 0);
   });
 
+  // ffe35453: the window's number follows the close: a package product is not zeroed, a line with no stock row is measured by its
+  // expected quantity, and the stock row wins over the expected quantity
+  it("counts the lines a close would turn to zero by the close's own rules", async () => {
+    const db = new FakeDb();
+    const add = (id: string, expected: string, isPackageProduct: boolean) =>
+      db.lines.push({
+        id: `line-${id}`,
+        variantId: id,
+        expectedQty: new Prisma.Decimal(expected),
+        countedQty: new Prisma.Decimal("0"),
+        syncStatus: "PENDING",
+        syncError: null,
+        countedAt: null,
+        countedBy: null,
+        addedAt: null,
+        addedBy: null,
+        variant: {
+          sku: id,
+          unit: "db",
+          barcodes: [],
+          product: {
+            name: id,
+            catalogAuthority: "UNAS",
+            unasSnapshot: { isPackageProduct },
+          },
+        },
+      });
+    add("package", "5", true);
+    add("no-stock-row", "5", false);
+    add("sold-out-since", "5", false);
+    add("negative", "0", false);
+    db.stockItems.push(
+      { id: "s-1", variantId: "sold-out-since", onHand: new Prisma.Decimal(0) },
+      { id: "s-2", variantId: "negative", onHand: new Prisma.Decimal(-2) },
+    );
+    assert.equal(
+      await repositoryWith(db).zeroedLineCount("count-1", "wh-1"),
+      1,
+    );
+  });
+
   it("corrects a local product's stock without creating an UNAS outbox row", async () => {
     const db = new FakeDb();
     db.lines.push({
@@ -282,9 +355,14 @@ describe("InventoryCountRepository.applyCorrection", () => {
       countedQty: new Prisma.Decimal("4"),
       syncStatus: "PENDING",
       syncError: null,
+      countedAt: null,
+      countedBy: null,
+      addedAt: null,
+      addedBy: null,
       variant: {
         sku: "LOCAL-1",
         unit: "db",
+        barcodes: [],
         product: {
           name: "Helyi termék",
           catalogAuthority: "ACROPORA",
@@ -310,9 +388,14 @@ describe("InventoryCountRepository.applyCorrection", () => {
       countedQty: new Prisma.Decimal("8"),
       syncStatus: "PENDING",
       syncError: null,
+      countedAt: null,
+      countedBy: null,
+      addedAt: null,
+      addedBy: null,
       variant: {
         sku: "sku-1",
         unit: "db",
+        barcodes: [],
         product: {
           name: "Reef Pump",
           catalogAuthority: "UNAS",
@@ -352,9 +435,14 @@ describe("InventoryCountRepository.applyCorrection", () => {
       countedQty: new Prisma.Decimal("4"),
       syncStatus: "PENDING",
       syncError: null,
+      countedAt: null,
+      countedBy: null,
+      addedAt: null,
+      addedBy: null,
       variant: {
         sku: "AI-PFAN",
         unit: "db",
+        barcodes: [],
         product: {
           name: "Aqua Illumination Prime hűtőventillátor",
           catalogAuthority: "UNAS",
@@ -394,9 +482,14 @@ describe("InventoryCountRepository.applyCorrection", () => {
       countedQty: new Prisma.Decimal("4"),
       syncStatus: "PENDING",
       syncError: null,
+      countedAt: null,
+      countedBy: null,
+      addedAt: null,
+      addedBy: null,
       variant: {
         sku: "AI-PFAN",
         unit: "db",
+        barcodes: [],
         product: {
           name: "Aqua Illumination Prime hűtőventillátor",
           catalogAuthority: "UNAS",
@@ -428,9 +521,14 @@ describe("InventoryCountRepository.applyCorrection", () => {
       countedQty: new Prisma.Decimal("4"),
       syncStatus: "PENDING",
       syncError: null,
+      countedAt: null,
+      countedBy: null,
+      addedAt: null,
+      addedBy: null,
       variant: {
         sku: "sku-1",
         unit: "db",
+        barcodes: [],
         product: {
           name: "Reef Pump",
           catalogAuthority: "UNAS",
@@ -459,9 +557,14 @@ describe("InventoryCountRepository.applyCorrection", () => {
         countedQty: new Prisma.Decimal("8"),
         syncStatus: "PENDING",
         syncError: null,
+        countedAt: null,
+        countedBy: null,
+        addedAt: null,
+        addedBy: null,
         variant: {
           sku: "sku-1",
           unit: "db",
+          barcodes: [],
           product: {
             name: "A",
             catalogAuthority: "UNAS",
@@ -477,9 +580,14 @@ describe("InventoryCountRepository.applyCorrection", () => {
         countedQty: new Prisma.Decimal("5"),
         syncStatus: "PENDING",
         syncError: null,
+        countedAt: null,
+        countedBy: null,
+        addedAt: null,
+        addedBy: null,
         variant: {
           sku: "sku-2",
           unit: "db",
+          barcodes: [],
           product: {
             name: "B",
             catalogAuthority: "UNAS",
@@ -513,9 +621,14 @@ describe("InventoryCountRepository.applyCorrection", () => {
       countedQty: new Prisma.Decimal("8"),
       syncStatus: "PENDING",
       syncError: null,
+      countedAt: null,
+      countedBy: null,
+      addedAt: null,
+      addedBy: null,
       variant: {
         sku: "sku-1",
         unit: "db",
+        barcodes: [],
         product: {
           name: "Reef Pump",
           catalogAuthority: "UNAS",
@@ -542,5 +655,69 @@ describe("InventoryCountRepository.applyCorrection", () => {
       "the leltár must not be marked CORRECTED when the movement failed to post",
     );
     void originalCreate;
+  });
+});
+
+/*
+  A NEM KÉSZLETKEZELT TERMÉK NINCS A LELTÁRBAN (acrobot 70958). MI PIROSÍT: ha a leltár-indítás a készlet nélküli terméket (vízmérés, ozmózisvíz) is felvenné; ha a szűrő a többi feltételt (aktív
+  változat, aktív termék, helyi vagy nem csomag UNAS termék) elvenné.
+*/
+describe("InventoryCountRepository.create", () => {
+  it("counts only stock-tracked products, with the other conditions unchanged", async () => {
+    const db = new FakeDb();
+    // a leltár-indítás a raktár teljes készletét olvassa (a javító ág más szűrőt használ), itt nincs készlet-sor
+    db.stockItem.findMany = async () => [];
+    await repositoryWith(db).create("user-1");
+    assert.deepEqual(db.variantFindManyArgs.where, {
+      isActive: true,
+      product: {
+        isActive: true,
+        stockTracked: true,
+        // a csomag a gazdától függetlenül kimarad (kártya 1010c2ee): átvétel után is
+        OR: [
+          { catalogAuthority: "ACROPORA", unasSnapshot: { is: null } },
+          { unasSnapshot: { isPackageProduct: false } },
+        ],
+      },
+    });
+  });
+
+  // MI PIROSÍT: ha egy átvett termék készletsor nélkül a befagyott UNAS-számot kapná várt mennyiségnek; ha a UNAS-gazdájú
+  // termék elveszítené a jelentett készletet.
+  it("expects 0 for a taken-over product without a stock row, and the reported stock for a UNAS one", async () => {
+    const db = new FakeDb();
+    db.stockItem.findMany = async () => [];
+    const row = (id: string, catalogAuthority: "UNAS" | "ACROPORA") => ({
+      id,
+      unasReportedStock: new Prisma.Decimal("7"),
+      product: {
+        catalogAuthority,
+        unasSnapshot: { reportedStock: new Prisma.Decimal("7") },
+      },
+    });
+    db.productVariant.findMany = async () =>
+      [row("own", "ACROPORA"), row("unas", "UNAS")] as never[];
+    let data: any;
+    db.inventoryCount.create = (async (args: any) => {
+      data = args.data;
+      return {
+        ...db.count,
+        warehouse: { name: "Fő raktár" },
+        startedBy: null,
+        discardedBy: null,
+        lines: [],
+      };
+    }) as never;
+    await repositoryWith(db).create("user-1");
+    assert.deepEqual(
+      data.lines.create.map((line: any) => [
+        line.variantId,
+        line.expectedQty.toString(),
+      ]),
+      [
+        ["own", "0"],
+        ["unas", "7"],
+      ],
+    );
   });
 });

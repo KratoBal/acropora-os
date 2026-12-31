@@ -8,13 +8,26 @@
  * eles fiokja valodi kuldemenyt hoz letre (store/.foxpost-credentials
  * fejlece), teszt-kulcsunk nincs.
  */
-export type CarrierCode = "foxpost" | "gls";
+/** `mpl`: the Magyar Posta through Packli (card 0588e52b; `PackliApiClient`). */
+export type CarrierCode = "foxpost" | "gls" | "mpl";
 
 /** FOXPOST csomagmeret (OpenAPI: CreateParcelRequest.size, "xs, s, m, l, xl"). */
 export type ParcelSize = "xs" | "s" | "m" | "l" | "xl";
 
 export type ParcelDestination =
-  | { kind: "point"; pointId: string }
+  | {
+      kind: "point";
+      pointId: string;
+      /** MPL only: a Postapont or a parcel locker picks the Packli service (default Postapont). */
+      pointKind?: "postapont" | "locker";
+      /**
+       * MPL through the Posta only: the point's type at the Posta (PM post office, PP Postapont, CS parcel locker), its delivery mode;
+       * stored on the order by the shop (commerce #978).
+       */
+      postaPointType?: "PM" | "PP" | "CS";
+      /** MPL through the Posta only: the point's own address (the Posta's delivery address with the pickup site). */
+      pointAddress?: { zip: string; city: string; address: string };
+    }
   | { kind: "home"; zip: string; city: string; address: string };
 
 export interface CreateParcelInput {
@@ -25,8 +38,10 @@ export interface CreateParcelInput {
   reference: string;
   recipient: { name: string; phone: string; email: string };
   destination: ParcelDestination;
-  /** Csak FOXPOST; ha nincs megadva, a szolgaltato alaperteke. */
+  /** FOXPOST: ha nincs megadva, a szolgaltato alaperteke. MPL (Packli): kotelezo. */
   size?: ParcelSize;
+  /** MPL (Packli) only, and required there: the parcel's weight in kg (0.1 to 40, ParcelCreateRequest.weight). */
+  weightKg?: number;
   /** Utanvet osszege egesz forintban; ha nincs, nincs utanvet. */
   codHuf?: number;
   /**
@@ -114,7 +129,7 @@ export const CARRIER_ERROR_MESSAGE: Record<CarrierErrorCode, string> = {
   REJECTED:
     "A szállító elutasította a csomagot. Ellenőrizd a rendelés adatait, és próbáld újra.",
   UNEXPECTED_RESPONSE:
-    "A szállító válasza nem értelmezhető. A csomag létrejöhetett: mielőtt újra próbálod, nézd meg a szállító felületén.",
+    "A szállító válasza nem értelmezhető, de a csomag nála már létrejöhetett. Ne add fel újra, mert kettő lehet belőle: előbb nézd meg a szállító felületén.",
   READ_ONLY:
     "A szállító kapcsolata csak olvasó módban fut (követés): csomagot innen most nem lehet feladni vagy lemondani. A csomagot a szállító felületén add fel.",
 };

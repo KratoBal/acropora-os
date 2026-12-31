@@ -67,6 +67,7 @@ describe("toPosSaleListItem", () => {
       createdAt: new Date("2026-07-21T10:00:00.000Z"),
       customer: { displayName: "Kiss Anna" },
       soldBy: null,
+      posReturns: [],
       _count: { lines: 3 },
     };
 
@@ -76,5 +77,26 @@ describe("toPosSaleListItem", () => {
     assert.equal(item.soldByName, null);
     assert.equal(item.lineCount, 3);
     assert.equal(item.paymentMethod, "CARD");
+    assert.equal(item.returnedGross, null);
+  });
+
+  it("carries what was given back over all returns; a returned free line is 0, not nothing", () => {
+    const row = {
+      totalGross: new Prisma.Decimal("254"),
+      createdAt: new Date("2026-07-21T10:00:00.000Z"),
+      customer: null,
+      soldBy: null,
+      _count: { lines: 1 },
+    } as unknown as SalesOrderListWithRelations;
+    const back = (...amounts: string[]) =>
+      toPosSaleListItem({
+        ...row,
+        posReturns: amounts.map((amount) => ({
+          totalGross: new Prisma.Decimal(amount),
+        })),
+      });
+    assert.equal(back("100", "27").returnedGross, "127");
+    assert.equal(back("0").returnedGross, "0");
+    assert.equal(back("100").totalGross, "254");
   });
 });

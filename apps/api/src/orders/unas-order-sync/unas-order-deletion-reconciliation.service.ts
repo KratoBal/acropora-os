@@ -11,6 +11,7 @@ import {
   type ClaimedDeletionCandidate,
 } from "./unas-order-deletion-reconciliation.repository.js";
 import { UnasOrderSyncRepository } from "./unas-order-sync.repository.js";
+import { unasImportState } from "../../imports/unas/unas-import-switch.js";
 
 export interface UnasOrderDeletionReconciliationConfig {
   enabled: boolean;
@@ -56,8 +57,10 @@ function boundedInteger(
 export function unasOrderDeletionReconciliationConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): UnasOrderDeletionReconciliationConfig {
+  // UNAS_IMPORT=off stops it whatever its own flag says (T7)
   const enabled =
-    environment.UNAS_ORDER_DELETION_RECONCILIATION_ENABLED === "true";
+    environment.UNAS_ORDER_DELETION_RECONCILIATION_ENABLED === "true" &&
+    unasImportState(environment) === "on";
   if (!enabled) {
     return {
       enabled: false,

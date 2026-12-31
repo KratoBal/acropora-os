@@ -168,7 +168,7 @@ export function arrivalKeys(document: {
 }
 
 /**
- * A listára kerülő beszerzési számlák: POSTED, még nincs jóváhagyott sora,
+ * A listára kerülő beszerzési számlák: POSTED vagy DRAFT (a piszkozat valós, beérkezett számla, csak a készlete vár), még nincs jóváhagyott sora,
  * és más forrás nem ismeri. `only` megadásával egyetlen számlát néz (az
  * ellenőrző lap ugyanezen a feltételen megy, mint a lista).
  */
@@ -178,7 +178,7 @@ export async function loadPurchaseSubjects(
 ): Promise<PurchaseSubject[]> {
   const invoices = await database.purchaseInvoice.findMany({
     where: {
-      status: "POSTED",
+      status: { in: ["POSTED", "DRAFT"] },
       navIncomingInvoice: { is: null },
       ...(only ? { id: only } : {}),
     },
@@ -582,7 +582,7 @@ const NUMBER_KEY_SQL = (
  * A KÉSŐBB ÉRKEZŐ PÉLDÁNY A BESZERZÉSHEZ KÖTŐDIK (kártya 83f31a95, PR 2). Ha
  * egy postafiókból, Drive-ról, a Hiányzó számlák feltöltésén vagy a Várható
  * beérkezéseken át érkező számla kulcsa (szám és adószám-törzs, ahogy az
- * `incomingKey`) egy POSTED beszerzési számláé, a dokumentum annak a
+ * `incomingKey`) egy POSTED vagy DRAFT beszerzési számláé, a dokumentum annak a
  * beszerzésnek a dokumentuma lesz (`purchaseInvoiceId`): a listán a
  * beszerzés sora marad egyetlen sorként, a PDF-jei között ez is, és a
  * jelöltek összevonása is erre a kötésre épít. Csak a számla (`INVOICE`)
@@ -626,7 +626,7 @@ export async function postedPurchaseForArrival(
   const numberKey = invoiceNumberKey(number);
   const ids = await database.$queryRaw<{ id: string }[]>`
     SELECT id FROM "PurchaseInvoice"
-    WHERE status = 'POSTED'
+    WHERE status IN ('POSTED', 'DRAFT')
       AND ${NUMBER_KEY_SQL("supplierInvoiceNumber")} = ${numberKey}`;
   const candidates = await database.purchaseInvoice.findMany({
     where: { id: { in: ids.map((row) => row.id) } },

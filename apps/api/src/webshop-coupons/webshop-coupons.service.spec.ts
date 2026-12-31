@@ -50,6 +50,10 @@ function fakeClient(over: Partial<MedusaPromotionClient> = {}) {
       calls.push(`status:${status}`);
       return { ...promo, status };
     },
+    listShippingOptions: async () => {
+      calls.push("shipping-options");
+      return [{ id: "so_1", name: "Foxpost csomagpont" }];
+    },
     ...over,
   };
   return { client, calls };
@@ -157,6 +161,79 @@ describe("writing a coupon", () => {
   });
 });
 
+/*
+  AZ INGYENES SZÁLLÍTÁS A SZOLGÁLTATÁSON (kártya 2cc0fb18). MI PIROSÍT: ha a szállítási módok listáját a kapcsoló nélkül is kiadná; ha az ingyenes szállítású kupon a rendelés tételeire menne a webshopba; ha a hibás mód-lista elmenne a webshopig.
+*/
+describe("free shipping and the shipping options", () => {
+  it("lists the shop's shipping options by name, only where the coupon switch is on", async () => {
+    const { client, calls } = fakeClient();
+    assert.deepEqual(await service(client).svc.shippingOptions(), [
+      { id: "so_1", name: "Foxpost csomagpont" },
+    ]);
+    const off = fakeClient();
+    await assert.rejects(
+      service(off.client, {}).svc.shippingOptions(),
+      NotFoundException,
+    );
+    assert.deepEqual(off.calls, []);
+    assert.deepEqual(calls, ["shipping-options"]);
+  });
+
+  it("sends a free-shipping coupon to the shop aimed at the shipping, and stops a bad option list before the shop", async () => {
+    const sent: unknown[] = [];
+    const shipRow = {
+      id: "promo_ship",
+      code: "YOUTUBE-FOXPOST",
+      status: "active",
+      is_automatic: false,
+      limit: null,
+      used: 0,
+      campaign: null,
+      application_method: {
+        type: "percentage",
+        target_type: "shipping_methods",
+        value: 100,
+        target_rules: [
+          {
+            attribute: "shipping_option_id",
+            operator: "in",
+            values: [{ value: "so_1" }],
+          },
+        ],
+      },
+    };
+    const { client, calls } = fakeClient({
+      createPromotion: async (body) => {
+        sent.push(body);
+        return shipRow;
+      },
+    });
+    const { svc } = service(client);
+    const created = await svc.create({
+      code: "youtube-foxpost",
+      kind: "FREE_SHIPPING",
+      shippingOptionIds: ["so_1"],
+    });
+    assert.equal(created.kind, "FREE_SHIPPING");
+    assert.deepEqual(created.shippingOptionIds, ["so_1"]);
+    assert.equal(
+      (sent[0] as { application_method: { target_type: string } })
+        .application_method.target_type,
+      "shipping_methods",
+    );
+    assert.equal(calls.includes("create"), false);
+    await assert.rejects(
+      svc.create({
+        code: "ROSSZ",
+        kind: "FREE_SHIPPING",
+        shippingOptionIds: "so_1",
+      }),
+      BadRequestException,
+    );
+    assert.equal(sent.length, 1);
+  });
+});
+
 describe("switching only what the list calls a coupon", () => {
   it("an automatic or a line-targeted promotion is refused before its status is touched", async () => {
     for (const other of [
@@ -186,6 +263,36 @@ describe("switching only what the list calls a coupon", () => {
 });
 
 describe("the promotion client's request", () => {
+  // A SZÁLLÍTÁSI MÓDOK LEKÉRÉSE (kártya 2cc0fb18). MI PIROSÍT: ha a visszaküldési mód is bekerülne az ingyenes szállítás választékába; ha a név nélküli mód eltűnne az azonosítója helyett; ha a kérés nem a szállítási módok végpontjára menne a mezőkkel.
+  it("reads the shipping options by name, leaves out the return ones and falls back to the id for a nameless one", async () => {
+    const seen: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      seen.push(url);
+      return new Response(
+        JSON.stringify({
+          shipping_options: [
+            { id: "so_fox", name: "Foxpost csomagpont", is_return: false },
+            { id: "so_ret", name: "Visszaküldés", is_return: true },
+            { id: "so_bare", name: null },
+          ],
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+    const client = new HttpMedusaPromotionClient(
+      { baseUrl: "https://shop.test", apiKey: "sk_test" },
+      fetchImpl,
+    );
+    assert.deepEqual(await client.listShippingOptions(), [
+      { id: "so_fox", name: "Foxpost csomagpont" },
+      { id: "so_bare", name: "so_bare" },
+    ]);
+    assert.match(
+      seen[0]!,
+      /^https:\/\/shop\.test\/admin\/shipping-options\?fields=id%2Cname%2Cis_return&limit=100$/,
+    );
+  });
+
   it("POSTs the body as JSON to /admin/promotions with the key as the Basic user name", async () => {
     const seen: { url: string; init: RequestInit }[] = [];
     const fetchImpl = (async (url: string, init: RequestInit) => {

@@ -1100,7 +1100,10 @@ export class MissingInvoicesRepository {
       // (origin UPLOAD): any other document linked to a not-posted invoice
       // falls back to standing on its own reading, so a mailbox PDF's debit
       // keeps its candidate (acrobot 28151).
-      const posted = document.purchaseInvoice?.status === "POSTED";
+      // a DRAFT is a recorded invoice too (only its stock waits): its scan pairs like a posted one
+      const posted =
+        document.purchaseInvoice?.status === "POSTED" ||
+        document.purchaseInvoice?.status === "DRAFT";
       const linked = posted ? document.purchaseInvoice : null;
       // a terheléshez feltöltött fájl; a számlához csatolt kép nem ilyen
       const upload = document.origin === "UPLOAD" && !linked;

@@ -8,6 +8,7 @@ import {
   PilotDataRow,
   PilotFormField,
   PilotInput,
+  PilotSelect,
 } from "@acropora/ui";
 import {
   checkBillingIssueDates,
@@ -42,6 +43,10 @@ export function BillingIssueConfirmDialog({
   send,
   onSendChange,
   busy = false,
+  paymentMethodChoices,
+  onPaymentMethodChange,
+  loadErrorAction,
+  testIssuer,
   onConfirm,
   onCancel,
 }: {
@@ -60,12 +65,28 @@ export function BillingIssueConfirmDialog({
    * and the draft behind it stay. Absent: no link.
    */
   customerHref?: string;
+  /**
+   * A FIX NEXT TO THE SERVER'S REASON (Balázs 2026-12-17, acrobot 75969): "Partner frissítése a rendelés adataival", so the person
+   * does not have to leave the window. The caller decides when it applies (the reason it can fix) and asks for a new summary after.
+   */
+  loadErrorAction?: { label: string; onClick: () => void; busy?: boolean };
+  /**
+   * The server issues through the stub (`useBillingTestIssuer`): the TESZT notice shows in every state of the window, also while the
+   * summary loads or after it was refused (barracuda 76010). The summary's own flag still counts.
+   */
+  testIssuer?: boolean;
   /** The address(es) the invoice goes to, as the letter will carry them. */
   recipients: readonly string[];
   delivery: BillingIssueDelivery;
   send: boolean;
   onSendChange: (send: boolean) => void;
   busy?: boolean;
+  /**
+   * THE PAYMENT METHOD IS A CHOICE when the server offers one (a pay-at-store webshop order: Készpénz or Bankkártya, Balázs
+   * 2026-12-17 08:12:52 UTC). Picking asks the caller for a new summary with it (the digest covers the method); absent: shown only.
+   */
+  paymentMethodChoices?: readonly string[] | null;
+  onPaymentMethodChange?: (method: string) => void;
   onConfirm: (confirmation: BillingIssueConfirmation, send: boolean) => void;
   onCancel: () => void;
 }) {
@@ -98,6 +119,10 @@ export function BillingIssueConfirmDialog({
           dueDate: summary?.dueDate ?? "",
         };
   const { issueDate, fulfillmentDate, dueDate } = current;
+  // A VEVŐ MÁS NYITOTT ELŐLEGE (barracuda 75116): a "másik munka" jelölés az adott összesítőé, egy új összesítő újra kérdez
+  const [otherWorkFor, setOtherWorkFor] = useState<string | null>(null);
+  const openAdvances = summary?.openAdvances ?? [];
+  const otherWork = otherWorkFor === key;
   const setIssueDate = (value: string) =>
     setEdited({ ...current, issueDate: value });
   const setFulfillmentDate = (value: string) =>
@@ -137,7 +162,9 @@ export function BillingIssueConfirmDialog({
         : null
       : sending && recipients.length === 0
         ? "Nincs e-mail cím, ahová a számla kimehetne: add meg a kiküldési e-mailben, vagy ne küldd ki."
-        : null;
+        : openAdvances.length > 0 && !otherWork
+          ? "Jelöld, hogy ez a számla másik munkáról szól, vagy készíts végszámlát az előlegszámláról."
+          : null;
 
   return (
     <div
@@ -153,13 +180,32 @@ export function BillingIssueConfirmDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <p className="text-sm font-semibold text-pilot-grey-900">{title}</p>
-        {consequence ? (
+        {testIssuer || summary?.testIssuer ? (
+          <p
+            role="note"
+            data-testid="billing-issue-test-issuer"
+            className="rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-900"
+          >
+            TESZT-SZERVER: a kiállítás nem hívja a Számlázz.hu-t, valódi
+            bizonylat nem készül. Az álszámlázó TESZT- kezdetű sorszámot ad, a
+            PDF-en is az áll, hogy nem valódi.
+          </p>
+        ) : consequence ? (
           <p className="text-sm text-pilot-grey-700">{consequence}</p>
         ) : null}
 
         {loadError ? (
           <div role="alert" className="space-y-1 text-sm text-rose-700">
             <p>{loadError}</p>
+            {loadErrorAction ? (
+              <PilotButton
+                variant="secondary"
+                onClick={loadErrorAction.onClick}
+                disabled={loadErrorAction.busy}
+              >
+                {loadErrorAction.busy ? "Frissítés…" : loadErrorAction.label}
+              </PilotButton>
+            ) : null}
             {customerHref ? (
               <p>
                 Ha a hiba a vevő adatairól szól (például a címről), az
@@ -202,7 +248,25 @@ export function BillingIssueConfirmDialog({
                 }
                 labelWidth="140px"
               />
-              {summary.showsPaymentFields ? (
+              {summary.showsPaymentFields &&
+              paymentMethodChoices?.length &&
+              onPaymentMethodChange ? (
+                <PilotFormField label="Fizetési mód">
+                  <PilotSelect
+                    aria-label="Fizetési mód"
+                    value={summary.paymentMethod ?? paymentMethodChoices[0]!}
+                    onChange={(next) => onPaymentMethodChange(next)}
+                    disabled={busy}
+                    chevron
+                  >
+                    {paymentMethodChoices.map((method) => (
+                      <option key={method} value={method}>
+                        {method}
+                      </option>
+                    ))}
+                  </PilotSelect>
+                </PilotFormField>
+              ) : summary.showsPaymentFields ? (
                 <PilotDataRow
                   label="Fizetési mód"
                   value={summary.paymentMethod ?? undefined}
@@ -281,6 +345,51 @@ export function BillingIssueConfirmDialog({
               </label>
             ) : null}
 
+            {summary.stockWarnings?.length ? (
+              <ul
+                className="space-y-1 rounded-lg border border-pilot-accent-warm bg-pilot-accent-warm-soft px-3 py-2 text-sm text-pilot-grey-900"
+                data-testid="billing-issue-stock-warnings"
+              >
+                {summary.stockWarnings.map((warning, index) => (
+                  <li key={index}>{warning}</li>
+                ))}
+              </ul>
+            ) : null}
+
+            {openAdvances.length > 0 ? (
+              <div
+                className="rounded-lg border border-pilot-accent-warm bg-pilot-accent-warm-soft px-3 py-2 text-sm text-pilot-grey-900"
+                data-testid="billing-issue-open-advances"
+              >
+                <p>
+                  A vevőnek nyitott előlegszámlája van, végszámla nélkül:{" "}
+                  {openAdvances
+                    .map(
+                      (advance) =>
+                        `${advance.invoiceNumber ?? "szám nélkül"}${advance.reference ? ` (${advance.reference})` : ""}`,
+                    )
+                    .join(", ")}
+                  {summary?.openAdvancesMore
+                    ? ` és még ${summary.openAdvancesMore}`
+                    : ""}
+                  . Ha ez a számla ugyanarról a munkáról szól, ne sima számlát
+                  állíts ki, hanem végszámlát az előlegszámláról, különben a
+                  vevő az előleget kétszer fizeti.
+                </p>
+                <label className="mt-2 flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={otherWork}
+                    disabled={busy}
+                    onChange={(event) =>
+                      setOtherWorkFor(event.target.checked ? key : null)
+                    }
+                  />
+                  Ez a számla másik munkáról szól
+                </label>
+              </div>
+            ) : null}
+
             {blocked ? (
               <p role="alert" className="text-sm text-rose-700">
                 {blocked}
@@ -308,6 +417,9 @@ export function BillingIssueConfirmDialog({
                   fulfillmentDate: dates.value.fulfillmentDate,
                   dueDate: dates.value.dueDate,
                   fingerprint: summary.fingerprint,
+                  ...(openAdvances.length > 0
+                    ? { otherWorkConfirmed: otherWork }
+                    : {}),
                 },
                 sending,
               );

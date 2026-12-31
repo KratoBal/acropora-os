@@ -1,0 +1,42 @@
+import { Body, Controller, Get, Param, Post, Query } from "@nestjs/common";
+import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
+
+import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
+import { RequirePermissions } from "../auth/decorators/require-permissions.decorator.js";
+import { CreatePosReturnDto } from "./dto/create-pos-return.dto.js";
+import { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
+import { PosReturnService } from "./pos-return.service.js";
+
+/**
+ * THE TILL RETURN (card 0beddccf). Who may sell may take back, and the name stays on the record. The sale's invoice, its loyalty
+ * points and the cash register's own document are separate steps.
+ */
+@Controller("pos")
+export class PosReturnController {
+  constructor(private readonly returns: PosReturnService) {}
+
+  /** What came back from one sale, and what still can. */
+  @Get("sales/:id/returns")
+  @RequirePermissions(PERMISSIONS.ORDERS_VIEW)
+  forSale(@Param("id") id: string) {
+    return this.returns.forSale(id);
+  }
+
+  /** The same key again gives the same return back. */
+  @Post("sales/:id/returns")
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  create(
+    @Param("id") id: string,
+    @Body() dto: CreatePosReturnDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.returns.create(id, dto, user.id);
+  }
+
+  /** Every return by its own day, newest first (`createdFrom`, `createdTo`); the morning cash register check reads it. */
+  @Get("returns")
+  @RequirePermissions(PERMISSIONS.ORDERS_VIEW)
+  list(@Query() query: PosSaleListQueryDto) {
+    return this.returns.list(query);
+  }
+}

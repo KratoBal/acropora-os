@@ -310,7 +310,14 @@ describe("egy kézi futás, árnyékban", () => {
           body: productPage({ gtin13: "5901234123457" }),
         },
       },
-      { facts: { "p-1": facts({ unasManufacturerUrl: `${MAKER}/p/1` }) } },
+      {
+        facts: {
+          "p-1": facts({
+            brandWebsiteUrl: MAKER,
+            unasManufacturerUrl: `${MAKER}/p/1`,
+          }),
+        },
+      },
     );
     assert.deepEqual(
       checks[0]!.fetches.map((f) => [f.sourceKind, f.outcome]),
@@ -342,7 +349,12 @@ describe("egy kézi futás, árnyékban", () => {
         [`${BRS}/p/1`]: { status: 200, body: productPage({}) },
       },
       {
-        facts: { "p-1": facts({ unasManufacturerUrl: `${MAKER}/p/1` }) },
+        facts: {
+          "p-1": facts({
+            brandWebsiteUrl: MAKER,
+            unasManufacturerUrl: `${MAKER}/p/1`,
+          }),
+        },
         dosingExtractor: {
           extract: async (input) => {
             asked.push(input);
@@ -435,7 +447,12 @@ describe("egy kézi futás, árnyékban", () => {
         [`${BRS}/p/2`]: { status: 200, body: productPage({}) },
       },
       {
-        facts: { "p-1": facts({ unasManufacturerUrl: `${MAKER}/p/2` }) },
+        facts: {
+          "p-1": facts({
+            brandWebsiteUrl: MAKER,
+            unasManufacturerUrl: `${MAKER}/p/2`,
+          }),
+        },
         productFieldExtractor: fieldsFake(asked),
         dosingExtractor: {
           extract: async (input) => {
@@ -476,7 +493,12 @@ describe("egy kézi futás, árnyékban", () => {
       [{ productId: "p-1", sources: [] }],
       { [`${MAKER}/p/2`]: { status: 200, body: productPageHtml } },
       {
-        facts: { "p-1": facts({ unasManufacturerUrl: `${MAKER}/p/2` }) },
+        facts: {
+          "p-1": facts({
+            brandWebsiteUrl: MAKER,
+            unasManufacturerUrl: `${MAKER}/p/2`,
+          }),
+        },
         productFieldExtractor: fieldsFake(asked),
       },
     );
@@ -658,7 +680,12 @@ describe("egy kézi futás, árnyékban", () => {
         },
       },
       {
-        facts: { "p-1": facts({ unasManufacturerUrl: `${MAKER}/p/1` }) },
+        facts: {
+          "p-1": facts({
+            brandWebsiteUrl: MAKER,
+            unasManufacturerUrl: `${MAKER}/p/1`,
+          }),
+        },
         dosingExtractor: {
           extract: async () => ({
             kind: "ANSWER",
@@ -703,7 +730,12 @@ describe("egy kézi futás, árnyékban", () => {
         },
       },
       {
-        facts: { "p-1": facts({ unasManufacturerUrl: `${MAKER}/regi/1` }) },
+        facts: {
+          "p-1": facts({
+            brandWebsiteUrl: MAKER,
+            unasManufacturerUrl: `${MAKER}/regi/1`,
+          }),
+        },
         dosingExtractor: {
           extract: async (input) => {
             asked.push(input);
@@ -761,7 +793,12 @@ describe("egy kézi futás, árnyékban", () => {
       { [`${MAKER}/P/1/?utm_source=bolt`]: page, [`${MAKER}/p/1`]: page },
       {
         // the maker's site is known through its UNAS link (the same page)
-        facts: { "p-1": facts({ unasManufacturerUrl: `${MAKER}/p/1` }) },
+        facts: {
+          "p-1": facts({
+            brandWebsiteUrl: MAKER,
+            unasManufacturerUrl: `${MAKER}/p/1`,
+          }),
+        },
         suppliers: { "s-1": MAKER },
         dosingExtractor: {
           extract: async (input) => {
@@ -800,7 +837,12 @@ describe("egy kézi futás, árnyékban", () => {
         },
       },
       {
-        facts: { "p-1": facts({ unasManufacturerUrl: `${MAKER}/p/1` }) },
+        facts: {
+          "p-1": facts({
+            brandWebsiteUrl: MAKER,
+            unasManufacturerUrl: `${MAKER}/p/1`,
+          }),
+        },
         dosingExtractor: {
           extract: async () => ({
             kind: "ANSWER",
@@ -859,7 +901,12 @@ describe("egy kézi futás, árnyékban", () => {
         ],
         { [`${MAKER}/info`]: page("Infó"), [`${MAKER}/bolt`]: shop },
         {
-          facts: { "p-1": facts({ unasManufacturerUrl: `${MAKER}/info` }) },
+          facts: {
+            "p-1": facts({
+              brandWebsiteUrl: MAKER,
+              unasManufacturerUrl: `${MAKER}/info`,
+            }),
+          },
           dosingExtractor: {
             extract: async ({ pageText }) =>
               answers[pageText.startsWith("Infó") ? "Infó" : shopSays]!,

@@ -11,13 +11,21 @@ export interface WarehouseLookupDatabase {
 export async function ensureMainWarehouse(
   database: WarehouseLookupDatabase,
 ): Promise<{ id: string; name: string }> {
-  const existing = await database.warehouse.findFirst({
-    orderBy: { createdAt: "asc" },
-    select: { id: true, name: true },
-  });
+  const existing = await findMainWarehouse(database);
   if (existing) return existing;
   return database.warehouse.create({
     data: { code: "FO", name: "Fő raktár" },
+    select: { id: true, name: true },
+  });
+}
+
+/// The same warehouse for a caller that only READS: null when there is none
+/// yet, and nothing is created.
+export function findMainWarehouse(database: {
+  warehouse: Pick<WarehouseLookupDatabase["warehouse"], "findFirst">;
+}): Promise<{ id: string; name: string } | null> {
+  return database.warehouse.findFirst({
+    orderBy: { createdAt: "asc" },
     select: { id: true, name: true },
   });
 }
