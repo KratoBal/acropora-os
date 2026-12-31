@@ -1076,6 +1076,25 @@ export interface MedusaStripePayout {
   automatic: boolean;
 }
 
+/** What the shop's `GET /admin/stripe-settlement/unmatched-payments` answers (commerce #1214): card money no order carries. */
+export interface MedusaUnmatchedPayments {
+  hours: number;
+  grace_minutes: number;
+  intents: number;
+  without_order: number;
+  unmatched: {
+    payment_intent: string;
+    status: string;
+    session_created_at: string;
+    currency: string;
+    amount_minor: number;
+    amount: number;
+  }[];
+  /** intents Stripe did not answer for: an empty `unmatched` means "none" only when this is 0 and `truncated` is false */
+  unread: number;
+  truncated: boolean;
+}
+
 export interface MedusaStripePayoutPage {
   payouts: MedusaStripePayout[];
   has_more: boolean;
@@ -1312,6 +1331,16 @@ export interface MedusaAdminClient {
   orderBusinessStatus(id: string): Promise<MedusaOrderBusinessStatus | null>;
   /** Hány rendelése van a vásárlónak (az „új vásárló” jelhez). */
   countCustomerOrders(customerId: string): Promise<number>;
+  /** Card money no order carries, as the shop measures it (commerce #1214). */
+  unmatchedPayments(input: {
+    hours: number;
+    graceMinutes: number;
+  }): Promise<MedusaUnmatchedPayments>;
+  /** The ids of the orders created from `since` on, one page, the oldest first, with the count of them all. */
+  orderIdsSince(
+    since: Date,
+    page: { limit: number; offset: number },
+  ): Promise<{ ids: string[]; count: number }>;
   /**
    * AZ ÜZLETI STÁTUSZ VÁLTÁSA A WEBSHOPBAN (`POST /admin/order-business-status/:id`).
    * A szabályt és a Kiszállításkori levonást a webshop workflow-ja viszi; a
@@ -1437,7 +1466,9 @@ export interface MedusaAdminClient {
    * A webshop vevői ezekkel az e-mail-címekkel (a vendég és a regisztrált is). A Medusa `email` szűrője pontos egyezés, ezért a
    * hívó adja meg a cím alakjait (például az eredetit és a kisbetűset).
    */
-  findCustomersByEmail(emails: readonly string[]): Promise<MedusaCustomerRef[]>;
+  findCustomersByEmail(
+    emails: readonly string[],
+  ): Promise<MedusaCustomerDetail[]>;
   /** Egy vevő az azonosítója szerint, metaadattal; a webshop 404-e `null` (nincs ilyen vevő), minden más hiba kivétel. */
   retrieveCustomer(id: string): Promise<MedusaCustomerDetail | null>;
   /**
@@ -2945,13 +2976,13 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
 
   async findCustomersByEmail(
     emails: readonly string[],
-  ): Promise<MedusaCustomerRef[]> {
+  ): Promise<MedusaCustomerDetail[]> {
     const params = new URLSearchParams({
-      fields: "id,email,has_account",
+      fields: "id,email,has_account,metadata",
       limit: "20",
     });
     for (const email of emails) params.append("email", email);
-    const body = await this.request<{ customers?: MedusaCustomerRef[] }>(
+    const body = await this.request<{ customers?: MedusaCustomerDetail[] }>(
       `/admin/customers?${params.toString()}`,
     );
     return body.customers ?? [];
@@ -3157,6 +3188,40 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
         body: JSON.stringify({ discarded_by: discardedBy }),
       },
     );
+  }
+
+  async unmatchedPayments(input: {
+    hours: number;
+    graceMinutes: number;
+  }): Promise<MedusaUnmatchedPayments> {
+    const params = new URLSearchParams({
+      hours: String(input.hours),
+      grace_minutes: String(input.graceMinutes),
+    });
+    return this.request<MedusaUnmatchedPayments>(
+      `/admin/stripe-settlement/unmatched-payments?${params.toString()}`,
+    );
+  }
+
+  /** The ids of the shop's own order list, not of its order overview: what the overview leaves out shows here. */
+  async orderIdsSince(
+    since: Date,
+    page: { limit: number; offset: number },
+  ): Promise<{ ids: string[]; count: number }> {
+    const params = new URLSearchParams({
+      "created_at[$gte]": since.toISOString(),
+      fields: "id",
+      order: "created_at",
+      limit: String(page.limit),
+      offset: String(page.offset),
+    });
+    const body = await this.request<{
+      orders?: { id: string }[];
+      count?: number;
+    }>(`/admin/orders?${params.toString()}`);
+    if (!Array.isArray(body.orders) || !Number.isInteger(body.count))
+      throw new Error("A webshop rendeléslistájának alakja ismeretlen.");
+    return { ids: body.orders.map((order) => order.id), count: body.count! };
   }
 
   async countCustomerOrders(customerId: string): Promise<number> {

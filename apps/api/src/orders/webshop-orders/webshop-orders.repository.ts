@@ -160,6 +160,35 @@ const pickupCloseOf = (pickup: PickupCloseTrace) =>
 export const pickupCloseReason = (pickup: PickupCloseTrace): string =>
   pickupCloseOf(pickup).reason;
 
+type PickupClosed = NonNullable<WebshopOrderDetail["pickupClosed"]>;
+export type PickupClosedRow = PickupClosed & { orderId: string };
+const PICKUP_CLOSE_ROW = {
+  action: true,
+  createdAt: true,
+  metadata: true,
+  user: { select: { displayName: true } },
+} as const;
+const pickupClosedOf = (row: {
+  action: string;
+  createdAt: Date;
+  metadata: unknown;
+  user: { displayName: string } | null;
+}): PickupClosed => {
+  const kept = row.metadata as Partial<PickupCloseTrace> | null;
+  return {
+    at: row.createdAt.toISOString(),
+    by: row.user?.displayName ?? null,
+    invoice:
+      row.action === CLOSED_ON_RECEIPT_ACTION
+        ? "receipt"
+        : row.action === CLOSED_INVOICE_LATER_ACTION
+          ? "later"
+          : null,
+    receiptNumber: kept?.receiptNumber ?? null,
+    unpaid: kept?.unpaid ?? null,
+  };
+};
+
 export type ShippingOverrideTrace = {
   /** Melyik kivétel: a felülbírálás (alapértelmezés) vagy a személyes kiszállítás; ez dönti el a napló `action`-jét. */
   kind?: "override" | "personal";
@@ -275,27 +304,29 @@ export class WebshopOrdersRepository {
         metadata: { path: ["status"], equals: "applied" },
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      select: {
-        action: true,
-        createdAt: true,
-        metadata: true,
-        user: { select: { displayName: true } },
-      },
+      select: PICKUP_CLOSE_ROW,
     });
-    if (!row) return null;
-    const kept = row.metadata as Partial<PickupCloseTrace> | null;
-    return {
-      at: row.createdAt.toISOString(),
-      by: row.user?.displayName ?? null,
-      invoice:
-        row.action === CLOSED_ON_RECEIPT_ACTION
-          ? "receipt"
-          : row.action === CLOSED_INVOICE_LATER_ACTION
-            ? "later"
-            : null,
-      receiptNumber: kept?.receiptNumber ?? null,
-      unpaid: kept?.unpaid ?? null,
-    };
+    return row && pickupClosedOf(row);
+  }
+
+  /** The store pickups closed without their money or to be invoiced later (`pickupClosed`), newest first; whether it is still so, the caller asks. */
+  async pickupsClosedUnsettled(): Promise<PickupClosedRow[]> {
+    const rows = await prisma.auditLog.findMany({
+      where: {
+        entityType: "WebshopOrder",
+        entityId: { not: null },
+        action: {
+          in: Object.values(PICKUP_CLOSES).map((close) => close.action),
+        },
+        metadata: { path: ["status"], equals: "applied" },
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      distinct: ["entityId"],
+      select: { ...PICKUP_CLOSE_ROW, entityId: true },
+    });
+    return rows
+      .map((row) => ({ orderId: row.entityId!, ...pickupClosedOf(row) }))
+      .filter((row) => row.unpaid || row.invoice === "later");
   }
 
   /** Of these orders the ones closed as a store pickup against a cash register receipt (`pickupClosed`, for the list). */

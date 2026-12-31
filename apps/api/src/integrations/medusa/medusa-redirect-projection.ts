@@ -16,6 +16,15 @@ import {
  * ujjlenyomatot számolja, tehát egy kör egy `GET`, és `PUT` csak eltérésnél.
  */
 
+/**
+ * AZ ÁTIRÁNYÍTÁS-LISTA A KÖRBEN (SEO P0 PR 7b), kapcsolóval, alapból KI: a
+ * commerce `url_redirect` modulja (PR 7a) előbb kerül ki, és amíg nincs ott, a
+ * kör egy nem létező végpontot kérdezne. Bekapcsolva egy kör egy `GET`, és
+ * `PUT` csak eltérésnél.
+ */
+export const projectRedirectsInRound = (env: NodeJS.ProcessEnv): boolean =>
+  env.MEDUSA_PROJECT_REDIRECTS === "true";
+
 const kis = (r: MedusaUrlRedirect) => r.source_path.toLowerCase();
 
 /**

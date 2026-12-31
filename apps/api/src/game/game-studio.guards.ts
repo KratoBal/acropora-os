@@ -7,7 +7,7 @@ import {
 } from "@nestjs/common";
 
 import { IpRateLimiter } from "../common/ip-rate-limit.js";
-import { lastHopAddress } from "./game-public.controller.js";
+import { lastHopAddress } from "../common/ip-rate-limit.js";
 import {
   GameStudioService,
   type StudioKeyHolder,

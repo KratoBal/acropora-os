@@ -488,7 +488,7 @@ describe("a partner eszköz-adatlapja és szűrői", () => {
   it("az adatlap magyar státusz- és esemény-cimkét mutat, nem a nyers enumot", () => {
     const s = kod(ESZKOZ_RESZLET);
     assert.match(s, /assetStatusLabel\[asset\.status\]/);
-    assert.match(s, /assetEventLabel\[esemeny\.type\]/);
+    assert.match(s, /assetEventText\(esemeny\)/);
     assert.doesNotMatch(s, /\{asset\.status\}/);
     assert.doesNotMatch(s, /\{esemeny\.type\}/);
   });

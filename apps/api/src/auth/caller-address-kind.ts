@@ -1,6 +1,8 @@
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 
+import { plainAddress } from "../common/visitor-address.js";
+
 /**
  * WHAT KIND OF ADDRESS A FAILED LOGIN CAME FROM, FOR THE LOG (card 80d19ef1).
  *
@@ -14,7 +16,8 @@ import { BlockList, isIP } from "node:net";
  *  - `own-server`  the address the web's public name (`WEB_URL`) resolves to:
  *                  the call went out of the house and came back
  *  - `private`     a container network, the VPN or this machine
- *  - `public`      somebody's own connection: the healthy case for the web
+ *  - `public`      somebody's own connection: the healthy case for the web,
+ *                  since the web vouches for its visitor (`common/visitor-address.ts`)
  *  - `public?`     public, but the web's name did not resolve, so it may be the
  *                  server's own
  *  - `unknown`     not an address
@@ -41,20 +44,15 @@ PRIVATE.addAddress("::1", "ipv6");
 PRIVATE.addSubnet("fc00::", 7, "ipv6");
 PRIVATE.addSubnet("fe80::", 10, "ipv6");
 
-/** `::ffff:10.0.0.1` is how a dual-stack socket writes an IPv4 caller. */
-function plain(address: string): string {
-  return address.trim().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, "");
-}
-
 /** `own` is null when the server's own addresses could not be read. */
 export function callerAddressKind(
   address: string,
   own: readonly string[] | null,
 ): CallerAddressKind {
-  const caller = plain(address);
+  const caller = plainAddress(address);
   const version = isIP(caller);
   if (version === 0) return "unknown";
-  if (own?.some((mine) => plain(mine) === caller)) return "own-server";
+  if (own?.some((mine) => plainAddress(mine) === caller)) return "own-server";
   if (PRIVATE.check(caller, version === 4 ? "ipv4" : "ipv6")) return "private";
   return own === null ? "public?" : "public";
 }

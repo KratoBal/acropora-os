@@ -1471,7 +1471,9 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
         });
       if (cim.includes("/admin/shipping-attributes/"))
         return valasz({ shipping_attribute: SZALLITAS_ALAP });
-      /** Minden mas cim a KEP lehivasa: nyers bajtok, nem JSON. */
+      /** A KEP lehivasa: nyers bajtok, nem JSON. */
+      if (cim.startsWith("https://shop.acropora.hu/"))
+        return new Response(new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]));
       return valasz({}, kepBajtok ?? new Uint8Array([1, 2, 3]));
     }) as unknown as typeof fetch;
   }
@@ -1963,6 +1965,11 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
           args.where?.entityType === "ProductCollection"
             ? [{ entityId: "brand-1", externalId: "pcol_1" }]
             : [],
+        upsert: async () => undefined,
+      },
+      // the record goes out as the brand stands when it is written, not as it was read with the product
+      brand: {
+        findMany: async () => [{ ...marka, updatedAt: new Date(0) }],
       },
     });
     const keresek: { url: string; method: string; body: unknown }[] = [];
@@ -1995,12 +2002,14 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
       markaKeresek.map((k) => [k.method, k.url.split("/admin/")[1]]),
       [
         ["GET", "brands/brand-1"],
+        // it differs: compared once more when its turn to write comes (`carryBrandPage`)
+        ["GET", "brands/brand-1"],
         ["PUT", "brands/brand-1"],
         ["GET", "product-brands/prod_medusa_1"],
         ["PUT", "product-brands/prod_medusa_1"],
       ],
     );
-    assert.deepEqual(markaKeresek[1]!.body, {
+    assert.deepEqual(markaKeresek[2]!.body, {
       name: "Aquaforest",
       handle: "aquaforest",
       description: "Lengyel gyártó.",
@@ -2019,7 +2028,7 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
       category_images: {},
       show_tile_section: true,
     });
-    assert.deepEqual(markaKeresek[3]!.body, { os_brand_id: "brand-1" });
+    assert.deepEqual(markaKeresek[4]!.body, { os_brand_id: "brand-1" });
     assert.match(stdout.join(""), /márka-kapcsolat: most állítottuk be/);
   });
 
@@ -3139,7 +3148,7 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
         images: [
           {
             id: "img-1",
-            url: "https://kep.test/1.jpg",
+            url: "https://shop.acropora.hu/img/1.jpg",
             storageKey: null,
             fileName: "1.jpg",
           },
@@ -3185,7 +3194,7 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
 
     /** A kep bajtjai a LEHIVASBOL jonnek, nem a semmibol. */
     assert.equal(
-      keresek.some((k) => k.url === "https://kep.test/1.jpg"),
+      keresek.some((k) => k.url === "https://shop.acropora.hu/img/1.jpg"),
       true,
     );
     /** A zaro sor megnevezi, hogy a mester atkerult. */

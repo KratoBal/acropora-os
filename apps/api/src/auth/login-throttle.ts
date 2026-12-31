@@ -30,11 +30,12 @@ import { HttpException, HttpStatus } from "@nestjs/common";
  *   - It lives in this process: a restart forgets every count, and a second
  *     replica would count separately. `docs/DEPLOYMENT.md` already requires a
  *     single `api` replica, so today this is one table.
- *   - The address comes from `callerAddress` (the first `X-Forwarded-For`
- *     hop). A forged header spreads one attacker over many address keys, so the
- *     ADDRESS limit stops only the careless; the ACCOUNT limit is what holds
- *     against guessing one account's password. Spraying one password across
- *     many accounts from a forged-address source is not stopped by either.
+ *   - The address comes from `callerAddress`: the visitor our web server
+ *     vouches for, else the hop our own proxy wrote. A forged header does not
+ *     move it, but an attacker with many real addresses has as many keys: the
+ *     ACCOUNT limit is what holds against guessing one account's password.
+ *     Spraying one password across many accounts from many addresses is not
+ *     stopped by either.
  *   - A guesser can lock a real colleague's account on purpose (the price of
  *     any account lock). The lock is temporary and grows only with the streak,
  *     and the owner can still reach the account after the wait.

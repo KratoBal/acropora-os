@@ -1,3 +1,4 @@
+import { decidedDocuments } from "../billing/incoming-closed-copy.js";
 import { loadCollectedPdfIndex } from "../billing/incoming-collected-pdf.js";
 import { attachedPdfIds } from "../billing/incoming-pdf-attach.js";
 import { pdfIdsToRead } from "../billing/supplier-bank-account-extract.js";
@@ -256,6 +257,20 @@ export function alignVatGroupKeys(
   return aligned;
 }
 
+export interface NotBookableMarks {
+  sourceDocumentIds: ReadonlySet<string>;
+  keys: ReadonlySet<string>;
+  /**
+   * AN INVOICE RECORDED TWICE, ONE COPY MARKED (card 448a20e7, Figma GQKL3PZT-0002): the row left standing is the invoice. Its document stays a
+   * candidate, and its key takes nothing away; only the marked row's own document goes. Without this the mark on the copy also hid the good one,
+   * and its bank debit came back as missing an invoice.
+   */
+  standing?: {
+    sourceDocumentIds: ReadonlySet<string>;
+    keys: ReadonlySet<string>;
+  };
+}
+
 /**
  * A „NEM KÖNYVELENDŐ” SZÁMLA KIESIK A JELÖLTEK KÖZÜL (Balázs, 2026-10-26). A számla a
  * számítás szempontjából megszűnik: nem párosul terheléshez, nem kerül a
@@ -269,10 +284,7 @@ export function alignVatGroupKeys(
 export function withoutNotBookable(
   documents: readonly CandidateDocument[],
   given: ReadonlyMap<string, string>,
-  marked: {
-    sourceDocumentIds: ReadonlySet<string>;
-    keys: ReadonlySet<string>;
-  },
+  marked: NotBookableMarks,
 ): CandidateDocument[] {
   return splitNotBookable(documents, given, marked).kept;
 }
@@ -304,10 +316,7 @@ export function notBookableKeyOf(row: {
 export function splitNotBookable(
   documents: readonly CandidateDocument[],
   given: ReadonlyMap<string, string>,
-  marked: {
-    sourceDocumentIds: ReadonlySet<string>;
-    keys: ReadonlySet<string>;
-  },
+  marked: NotBookableMarks,
 ): {
   kept: CandidateDocument[];
   removed: {
@@ -319,7 +328,9 @@ export function splitNotBookable(
     return { kept: [...documents], removed: [] };
   const keys = alignVatGroupKeys(documents, given);
   const usable = (key: string | undefined): key is string =>
-    !!key && !key.startsWith("|");
+    !!key && !key.startsWith("|") && !marked.standing?.keys.has(key);
+  const stands = (document: CandidateDocument) =>
+    !!marked.standing?.sourceDocumentIds.has(document.id);
   const hit = (document: CandidateDocument) =>
     marked.sourceDocumentIds.has(document.id) ||
     [given.get(document.id), keys.get(document.id)].some(
@@ -339,6 +350,7 @@ export function splitNotBookable(
   for (const document of documents) {
     if (marked.sourceDocumentIds.has(document.id))
       removed.push({ document, via: "sourceDocumentId" });
+    else if (stands(document)) kept.push(document);
     else if (hit(document)) removed.push({ document, via: "key" });
     else if (
       usable(keys.get(document.id)) &&
@@ -582,6 +594,13 @@ export class MissingInvoicesRepository {
         row.documentId,
       ]);
     return matches;
+  }
+
+  /** A kért dokumentumok közül a már eldöntöttek, és ami helyettük áll (`livePairs`). */
+  decidedDocuments(
+    ids: readonly string[],
+  ): Promise<Map<string, string | null>> {
+    return decidedDocuments(this.database, ids);
   }
 
   /**
@@ -1212,6 +1231,7 @@ export class MissingInvoicesRepository {
             ? [reading.bankReference]
             : [],
         date,
+        ...(linked || result?.invoiceDate ? {} : { dateIsArrival: true }),
         // a Számlázz.hu továbbítás a bruttót is hozza; a postafiók csak nettót
         // olvas ki, ami EU-s (fordítottan adózó) szállítónál a bruttó is; a
         // kártyás vásárlás visszaigazolása a saját összegét hozza
@@ -1339,11 +1359,32 @@ export class MissingInvoicesRepository {
         supplierName: true,
       },
     });
+    // the other rows of the marked invoices, when one was recorded twice
+    const standing = await this.database.incomingBillingDocument.findMany({
+      where: {
+        notBookable: false,
+        cancelled: false,
+        documentNumber: { in: notBookable.map((row) => row.documentNumber) },
+      },
+      select: {
+        sourceDocumentId: true,
+        documentNumber: true,
+        supplierTaxNumber: true,
+        supplierEuTaxNumber: true,
+        supplierName: true,
+      },
+    });
     const { kept, removed } = splitNotBookable(documents, keys, {
       sourceDocumentIds: new Set(
         notBookable.flatMap((row) => row.sourceDocumentId ?? []),
       ),
       keys: new Set(notBookable.map(notBookableKeyOf)),
+      standing: {
+        sourceDocumentIds: new Set(
+          standing.flatMap((row) => row.sourceDocumentId ?? []),
+        ),
+        keys: new Set(standing.map(notBookableKeyOf)),
+      },
     });
     for (const { document, via } of removed)
       excluded.set(document.id, { code: "NOT_BOOKABLE_MARK", detail: via });

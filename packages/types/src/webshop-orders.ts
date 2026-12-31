@@ -100,6 +100,20 @@ export const WEBSHOP_ORDER_STALE_DEFAULTS = staleHoursOf(
 export type WebshopConfirmationMissing = "status" | "letter" | "queue";
 export const WEBSHOP_CONFIRMATION_MISSING_AFTER_HOURS = 24;
 
+/**
+ * A LEADÁSKOR MENŐ LEVÉL NEM MENT KI (kártya fbc6ccc7, barracuda 86048). Ez az első levél, nem a visszaigazolás: ebben kapja meg a vevő az
+ * ÁSZF-et és az elállási tájékoztatót. Ha elakad, a rendelés attól még továbbléptethető, és a lapja eddig nem szólt róla.
+ *
+ * - `queue`: a webshop sorában áll, onnan tehető újra sorba (az újraküldés egy második levelet küldene);
+ * - `letter`: a sorban sincs (el sem készült, ki volt kapcsolva a levélküldés, vagy elvetették);
+ * - `unknown`: nem ment ki, de a sor most nem olvasható, tehát előbb ott kell megnézni.
+ *
+ * A HETVEN PERC: a webshop az egy órája álló levelet teszi az elakadtak közé, a levél SAJÁT idejétől számolva. Tíz perccel később kérdezve a
+ * sorban álló levél már biztosan ott van, és nem mondjuk róla, hogy nincs a sorban.
+ */
+export type WebshopPlacementLetterMissing = "queue" | "letter" | "unknown";
+export const WEBSHOP_PLACEMENT_LETTER_AFTER_MINUTES = 70;
+
 /** A listafej számlálói: mindegyik egy szűrő is. */
 export const WEBSHOP_ORDER_STAGES = [
   "processing",
@@ -575,6 +589,8 @@ export interface WebshopOrderDetail {
   cancelled?: true;
   /** Ugyanaz a jel, mint a listán. */
   confirmationMissing?: WebshopConfirmationMissing;
+  /** `WebshopPlacementLetterMissing`. Hiányzik: a levél kiment, vagy nincs mit mondani. */
+  placementLetterMissing?: WebshopPlacementLetterMissing;
   /** A webshop átmenet-táblájából: ide léptetheti a kezelő most. */
   nextStatuses: { status: WebshopOrderStatus; label: string }[];
   /**
@@ -1259,14 +1275,15 @@ export interface WebshopOrderNotesInput {
  * tudja (`WEBSHOP_PROFORMA_DUE_DAYS`, `webshopProformaExpired`), a webshop a
  * díjbekérő kiküldésének napját nem ismeri.
  */
-/** `pickup_missing` comes from the webshop; the stock ones from the OS itself (card 24a40d20). */
+/** `pickup_missing` comes from the webshop; the stock ones (card 24a40d20) and `pickup_closed_unsettled` (17b5e4ae) from the OS itself. */
 export type WebshopOrderAttentionKind =
   | "pickup_missing"
   | "closed_pickup_live"
   | "card_refund_sent_back"
   | "invoice_stock_missing"
   | "storno_stock_missing"
-  | "invoice_stock_unplaced";
+  | "invoice_stock_unplaced"
+  | "pickup_closed_unsettled";
 
 export interface WebshopOrderAttentionItem {
   kind: WebshopOrderAttentionKind;
@@ -1298,6 +1315,15 @@ export interface WebshopOrderAttentionItem {
    * fizetése, a Stripe-ban indított visszatérítésből a webshop nem tudja, melyik rendelésé a pénz.
    */
   cardRefund?: { amount: number; stripeRefundId: string; shared: boolean };
+  /**
+   * `pickup_closed_unsettled`: BOLTI ÁTVÉTEL, AMELYET PÉNZ VAGY SZÁMLA NÉLKÜL ZÁRTAK LE, ÉS AZÓTA SEM RENDEZŐDÖTT (kártya 17b5e4ae). `unpaid`: a
+   * pénz hiányzik, és miért; `invoiceMissing`: a számla. A kettő együtt is állhat. `by`: aki lezárta.
+   */
+  closedPickup?: {
+    unpaid?: WebshopPickupUnpaid;
+    invoiceMissing?: true;
+    by: string | null;
+  };
 }
 
 export interface WebshopOrderAttentionResponse {

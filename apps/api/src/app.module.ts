@@ -25,6 +25,7 @@ import { CatalogActionsModule } from "./catalog-actions/catalog-actions.module.j
 import { BrandsModule } from "./brands/brands.module.js";
 import { HomepageContentModule } from "./homepage-content/homepage-content.module.js";
 import { WebshopCouponsModule } from "./webshop-coupons/webshop-coupons.module.js";
+import { WebshopAccountDeletionModule } from "./webshop-account-deletion/webshop-account-deletion.module.js";
 import { WebshopCustomerDiscountsModule } from "./webshop-customer-discounts/webshop-customer-discounts.module.js";
 import { WebshopMailEventsModule } from "./webshop-mail-events/webshop-mail-events.module.js";
 import { WebshopShippingSettingsModule } from "./webshop-shipping-settings/webshop-shipping-settings.module.js";
@@ -140,6 +141,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
     SeoLandingModule,
     HomepageContentModule,
     WebshopCouponsModule,
+    WebshopAccountDeletionModule,
     WebshopCustomerDiscountsModule,
     WebshopShippingSettingsModule,
     WebshopMailEventsModule,

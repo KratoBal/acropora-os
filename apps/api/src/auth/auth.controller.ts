@@ -35,6 +35,7 @@ import {
 import { CurrentUser } from "./decorators/current-user.decorator.js";
 import { Public } from "./decorators/public.decorator.js";
 import { callerAddress } from "../common/ip-rate-limit.js";
+import { sayIfSecretMissing } from "../common/visitor-address.js";
 import {
   callerAddressKind,
   ownServerAddresses,
@@ -75,6 +76,10 @@ export class AuthController {
     @Inject(SignInAuditRepository)
     private readonly signIns?: SignInAuditRepository,
   ) {}
+
+  onModuleInit(): void {
+    sayIfSecretMissing(this.environment, (text) => this.logger.warn(text));
+  }
 
   /**
    * THE CREDENTIAL CHECK BEHIND BOTH LOGINS, BEHIND THE BRAKE. Asked first, so
