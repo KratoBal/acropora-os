@@ -218,29 +218,26 @@ export class VideoUploadStorage {
       .sort((a, b) => a - b);
   }
 
-  /** Puts the chunks 0..count-1 together, in order, into one file; returns its path and its size. */
+  /**
+   * Puts the chunks 0..count-1 together, in order, into one file; returns its path and its size. ONE pipeline for the whole file: an error of either side
+   * (a chunk that cannot be read, a disk that fills up) rejects here at whatever moment it comes, with the streams closed. A stream left without an error
+   * listener between two chunks would take the whole API process down instead.
+   */
   async assemble(
     id: string,
     count: number,
   ): Promise<{ path: string; bytes: number }> {
     const path = this.assembledPath(id);
     await unlink(path).catch(() => undefined);
-    const out = createWriteStream(path, { flags: "wx" });
+    const chunk = (n: number) => this.chunkPath(id, n);
     try {
-      for (let n = 0; n < count; n += 1) {
-        await new Promise<void>((resolve, reject) => {
-          const input = createReadStream(this.chunkPath(id, n));
-          input.on("error", reject);
-          input.on("end", resolve);
-          input.pipe(out, { end: false });
-        });
-      }
-      await new Promise<void>((resolve, reject) => {
-        out.on("error", reject);
-        out.end(resolve);
-      });
+      await pipeline(
+        async function* () {
+          for (let n = 0; n < count; n += 1) yield* createReadStream(chunk(n));
+        },
+        createWriteStream(path, { flags: "wx" }),
+      );
     } catch (error) {
-      out.destroy();
       await unlink(path).catch(() => undefined);
       throw error;
     }
