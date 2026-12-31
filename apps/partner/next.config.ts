@@ -39,6 +39,11 @@ const nextConfig: NextConfig = {
     return nextSecurityHeaders();
   },
   transpilePackages: ["@acropora/types"],
+  /*
+    Next's default passes on 10 MiB of a body and cuts the rest without a word (measured 2026-12-30), and the API takes a file of exactly that
+    size, which with its envelope is over it. A larger file the portal refuses itself (`refuseTooLarge`, src/lib/api.ts).
+  */
+  experimental: { proxyClientMaxBodySize: 12 * 1024 * 1024 },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${apiUrl}/:path*` }];
   },
