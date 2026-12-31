@@ -18,12 +18,12 @@
  * bejegyzes epp arra a kerdesre nem valaszol, amiert az auditnaplot kinyitjak:
  * MELYIK vevorol MELYIKRE, es kulonosen azt, hogy a kotes MEGSZUNT-e.
  *
- * AZ ASZIMMETRIA SZANDEKOS, ES KIMONDOM: a `role` mezonek ma UGYANEZ a
- * gyengesege, es ez a valtozas NEM javitja meg. Minden mezo elotti-utani
- * ertekenek naplozasa kulon dontes, sajat indokkal. Ami viszont NEM
- * elfogadhato: egy JOGOT ADO mezot a vekonyabb alakkal felvenni, es
- * kovetkezetesnek nevezni.
+ * A `role` UGYANEZ A FAJTA, es 2026-12-31 ota ugyanigy all a nyomban, ha
+ * tenyleg megvaltozott: abbol derul ki, hogy tobb jogot ad-e, mint az elozo
+ * (`account-changes/account-change-notice.ts`).
  */
+
+import type { UserRole } from "@acropora/types";
 
 /**
  * `type`, ES NEM `interface` -- ES EZ NEM STILUS.
@@ -40,7 +40,16 @@
 export type UserAuditMetadata = {
   changedFields: string[];
   customerId?: { from: string | null; to: string | null };
+  /** only when it really changed: the admins are told about a role that gives more */
+  role?: { from: UserRole; to: UserRole };
+  email?: { from: string; to: string };
+  /** an owner's or an admin's role or address changed: where the person is written to about it, the address before */
+  adminEmail?: string;
 };
+
+/** Who is told about the changes of accounts (`account-changes/`). */
+export const isAdminRole = (role: UserRole): boolean =>
+  role === "OWNER" || role === "ADMIN";
 
 /**
  * A NAPLO-BEJEGYZES EGY MODOSITASHOZ.
@@ -56,15 +65,26 @@ export type UserAuditMetadata = {
  */
 export function userAuditMetadata(input: {
   fields: Record<string, unknown>;
-  before: { customerId: string | null };
-  after: { customerId: string | null };
+  before: { customerId: string | null; role: UserRole; email: string };
+  after: { customerId: string | null; role: UserRole; email: string };
 }): UserAuditMetadata {
   const changedFields = Object.keys(input.fields).filter(
     (key) => key !== "expectedUpdatedAt",
   );
-  if (input.fields.customerId === undefined) return { changedFields };
+  const roleChanged = input.before.role !== input.after.role;
+  const emailChanged = input.before.email !== input.after.email;
   return {
     changedFields,
-    customerId: { from: input.before.customerId, to: input.after.customerId },
+    ...(input.fields.customerId !== undefined && {
+      customerId: { from: input.before.customerId, to: input.after.customerId },
+    }),
+    ...(roleChanged && {
+      role: { from: input.before.role, to: input.after.role },
+    }),
+    ...(emailChanged && {
+      email: { from: input.before.email, to: input.after.email },
+    }),
+    ...((roleChanged || emailChanged) &&
+      isAdminRole(input.before.role) && { adminEmail: input.before.email }),
   };
 }

@@ -55,7 +55,10 @@ describe("LoginThrottle: the account", () => {
     const t = throttleWith(c);
     failTimes(t, "1.1.1.1", a, 4);
     assert.equal(t.check("1.1.1.1", a).allowed, true);
-    assert.equal(t.recordFailure("1.1.1.1", a), true);
+    assert.deepEqual(t.recordFailure("1.1.1.1", a), {
+      account: true,
+      address: false,
+    });
     const decision = t.check("1.1.1.1", a);
     assert.equal(decision.allowed, false);
     assert.equal(decision.retryAfterSeconds, WINDOW / 1000);
@@ -262,7 +265,8 @@ describe("LoginThrottle: the memory is bounded", () => {
     for (const r of recent) failTimes(t, "1.1.1.1", r, 4);
     // a fourth key: the expired one has to be the one that goes
     failTimes(t, "1.1.1.1", accountKey("c@acropora.hu"), 4);
-    for (const r of recent) assert.equal(t.recordFailure("1.1.1.1", r), true);
+    for (const r of recent)
+      assert.equal(t.recordFailure("1.1.1.1", r).account, true);
   });
 });
 

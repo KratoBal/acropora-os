@@ -76,6 +76,7 @@ import { AssetFunctionsModule } from "./asset-functions/asset-functions.module.j
 import { RentalEquipmentModule } from "./rental-equipment/rental-equipment.module.js";
 import { RentalsModule } from "./rentals/rentals.module.js";
 import { AttendanceModule } from "./attendance/attendance.module.js";
+import { AccountChangesModule } from "./account-changes/account-changes.module.js";
 import { SourcingRequestsModule } from "./sourcing-requests/sourcing-requests.module.js";
 import { UnitsModule } from "./units/units.module.js";
 import { UnasOrderSyncModule } from "./orders/unas-order-sync/unas-order-sync.module.js";
@@ -114,6 +115,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
 @Module({
   imports: [
     DocumentRetentionSummaryModule,
+    AccountChangesModule,
     QuotesModule,
     GameModule,
     PartnerDuplicateReportModule,

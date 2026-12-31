@@ -58,6 +58,15 @@ export interface AquariumMeasurementNotificationOutcome {
 }
 
 /**
+ * What an access notice is about: a row of the audit log, told to the admins; the same row, told to the person whose account it is; an account
+ * or a key of the webshop.
+ */
+export interface AccessSubject {
+  type: "AuditLog" | "AuditLogConcerned" | "WebshopAccess";
+  id: string;
+}
+
+/**
  * Writes down who was reached and who was not.
  *
  * A log line is enough while somebody is watching the process; this is for
@@ -325,6 +334,71 @@ export class NotificationLogRepository extends Repository {
       told.add(`${row.aggregateId}|${kind}|${payload.cycle}`);
     }
     return told;
+  }
+
+  /** WHO HAS WHAT ACCESS (`account-changes/`): one row per subject, also when one notice carried several. A mail is written down like a push. */
+  async recordAccessNotice(outcome: {
+    subjects: readonly AccessSubject[];
+    channel: "push" | "mail";
+    attempts: NotificationAttempt[];
+  }): Promise<void> {
+    for (const { type, id } of outcome.subjects)
+      await this.record({
+        eventType: "access.changed.notified",
+        aggregateType: type,
+        aggregateId: id,
+        attempts: outcome.attempts,
+        extra: { channel: outcome.channel },
+      });
+  }
+
+  /** When the watch of the accesses first ran here: written once, the earliest row counts. What is older is history to it. */
+  async accessWatchStartedAt(now: Date): Promise<Date> {
+    const eventType = "access.watch.started";
+    const first = await this.database.domainEvent.findFirst({
+      where: { eventType },
+      orderBy: { occurredAt: "asc" },
+      select: { occurredAt: true },
+    });
+    if (first) return first.occurredAt;
+    await this.database.domainEvent.create({
+      data: {
+        id: randomUUID(),
+        eventType,
+        aggregateType: "AccessWatch",
+        aggregateId: "accounts",
+        payload: {},
+        occurredAt: now,
+      },
+    });
+    return now;
+  }
+
+  /** Which of these somebody has been told about: a row that holds only failures does not count, as at the game's notice. */
+  async accessNoticesTold(
+    type: AccessSubject["type"],
+    ids: readonly string[],
+  ): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const rows = await this.database.domainEvent.findMany({
+      where: {
+        eventType: "access.changed.notified",
+        aggregateType: type,
+        aggregateId: { in: [...ids] },
+      },
+      select: { aggregateId: true, payload: true },
+    });
+    return new Set(
+      rows
+        .filter((row) => {
+          const payload = row.payload as { deliveredTo?: unknown } | null;
+          return (
+            Array.isArray(payload?.deliveredTo) &&
+            payload.deliveredTo.length > 0
+          );
+        })
+        .map((row) => row.aggregateId),
+    );
   }
 
   private async record(input: {
