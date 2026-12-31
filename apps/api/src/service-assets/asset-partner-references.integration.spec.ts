@@ -495,6 +495,51 @@ describe(
       assert.equal((await row(second.id)).aquariumId, heldTank);
     });
 
+    it("counts the tank's unit with everything under it, and not what is above it", async () => {
+      const under = async (code: string) =>
+        (
+          await prisma.worksheetDepartment.create({
+            data: {
+              customerId: own.customerId,
+              parentId: heldA,
+              code,
+              name: `${PREFIX} ${code}`,
+            },
+            select: { id: true },
+          })
+        ).id;
+      const [left, right] = [await under("BAL"), await under("JOBB")];
+      const move = async (
+        tankId: string,
+        from: string,
+        to: string,
+      ): Promise<{ tank: string | null; events: number }> => {
+        const asset = await file({ departmentId: from });
+        await assign(asset.id, tankId, internal);
+        const before = await moves(asset.id);
+        await change(asset.id, { departmentId: to }, internal);
+        return {
+          tank: (await row(asset.id)).aquariumId,
+          events: (await moves(asset.id)) - before,
+        };
+      };
+      // down from the tank's own unit, and between two units under it
+      assert.deepEqual(await move(heldTank, heldA, left), {
+        tank: heldTank,
+        events: 0,
+      });
+      assert.deepEqual(await move(heldTank, left, right), {
+        tank: heldTank,
+        events: 0,
+      });
+      // the other way round: the tank stands lower than where the asset goes
+      const lower = await tank("T5", own.customerId, left);
+      assert.deepEqual(await move(lower, left, heldA), {
+        tank: null,
+        events: 1,
+      });
+    });
+
     it("drops the aquarium when the asset really changes owner", async () => {
       const asset = await file();
       await assign(asset.id, heldTank, customerAccount);
