@@ -434,7 +434,7 @@ export class ServiceAssetsController {
     @Body() input: CreateAssetDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.service.create(input, user.id, partnerScopeOf(user));
+    return this.service.create(input, user.id, user);
   }
 
   @Patch(":id")
