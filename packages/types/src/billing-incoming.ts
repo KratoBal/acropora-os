@@ -312,6 +312,11 @@ export interface IncomingDocumentListItem {
   supplierName: string;
   supplierTaxNumber: string | null;
   issueDate: string;
+  /**
+   * Az `issueDate` a levél beérkezésének (a fájl feltöltésének) napja, mert a számla keltét még nem ismerjük (kártya de3192b3). A rendezés és a
+   * dátum-szűrő ezzel a nappal számol, a felület „Érkezett” felirattal írja ki. Hiányzik, ha a nap a kelt.
+   */
+  issueDateIsArrival?: true;
   fulfillmentDate: string | null;
   dueDate: string | null;
   paymentMethod: string | null;
