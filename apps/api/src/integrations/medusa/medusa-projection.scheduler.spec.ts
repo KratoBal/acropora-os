@@ -69,8 +69,13 @@ function adatbazis(
   }[] = [],
   /** A tények változásának sorai (`ProductKnowledgeFact`, SEO P0 PR 8). */
   tenySorok: { productId: string; updatedAt: Date }[] = [],
-  /** A márkák változásának sorai (`Brand`, t11). Alapból üres. */
-  markaSorok: { id: string; updatedAt: Date }[] = [],
+  /** A márkák eseményei (`DomainEvent`, t11, 5f75af52). Alapból üres. */
+  markaEsemenyek: {
+    aggregateId: string;
+    eventType: string;
+    payload: unknown;
+    occurredAt: Date;
+  }[] = [],
   /** A natív célú tény-kulcsok (tömeg, méret): a termékismeret kikapcsolt ágán ezek számítanak. */
   nativKulcsok: string[] = [],
   /** A saját akció határának sorai (`ProductVariant.sellingSale*`, T4.1-D3). Alapból üres. */
@@ -107,7 +112,10 @@ function adatbazis(
     domainEvent: {
       findMany: async (args: unknown) => {
         hivasok.push({ metodus: "domainEvent.findMany", args });
-        return akcioEsemenyek;
+        return (args as { where: { aggregateType: string } }).where
+          .aggregateType === "Brand"
+          ? markaEsemenyek
+          : akcioEsemenyek;
       },
     },
     externalReference: {
@@ -157,7 +165,7 @@ function adatbazis(
     brand: {
       findMany: async (args: unknown) => {
         hivasok.push({ metodus: "brand.findMany", args });
-        return markaSorok;
+        return [];
       },
     },
     // a kezdolap kapcsoloja: itt nincs sor, tehat ki van kapcsolva
@@ -1843,6 +1851,7 @@ describe("a lista-lépések számai a kör állapotában (acrobot 45814)", () =>
         switchPresent: false,
         switchLooksTrue: false,
       },
+      brandPages: { failed: false, waiting: 0, written: 0, notTaken: 0 },
       arrivals: { failed: false, status: "unchanged", count: 7, leftOut: 3 },
     });
   });
@@ -1857,6 +1866,7 @@ describe("a lista-lépések számai a kör állapotában (acrobot 45814)", () =>
         switchPresent: false,
         switchLooksTrue: false,
       },
+      brandPages: { failed: false, waiting: 0, written: 0, notTaken: 0 },
       arrivals: null,
     });
     const dobo = indit(
@@ -1882,6 +1892,7 @@ describe("a lista-lépések számai a kör állapotában (acrobot 45814)", () =>
         switchPresent: false,
         switchLooksTrue: false,
       },
+      brandPages: { failed: false, waiting: 0, written: 0, notTaken: 0 },
       arrivals: { failed: false, status: "sent", count: 2, leftOut: 0 },
     });
   });
@@ -2066,44 +2077,164 @@ describe("a termékismeret kapcsolója az ütemezőben", () => {
   });
 });
 
-describe("a márka változása is esedékessé teszi a termékeit (t11)", () => {
-  /**
-   * MI PIROSÍT (barracuda #1684): egy, a kötés utolsó vetítése UTÁN átnevezett
-   * márka termékei nem kerülnek sorra (a 301 egy 404-re vinne, amíg más okból
-   * nem vetítik); egy korábbi márka-változás mégis esedékessé teszi őket
-   * (minden körben újra vetítene).
-   */
-  it("a vetítés utáni márka-változás esedékessé teszi a termékét, a korábbi nem", async () => {
-    for (const [markaIdo, vart] of [
-      [MOST, [["prod-1"]]],
-      [REGEN, []],
+/**
+ * A MÁRKA VÁLTOZÁSA ÉS A TERMÉKEI (t11, 5f75af52). MI PIROSÍT: egy átnevezett, archivált vagy visszakapcsolt márka termékei nem mennek újra; egy
+ * szöveg-mentés mind elküldi őket (12-31-ig ez történt: 28 márka, 1107 termék); a vetítés ELŐTTI esemény minden körben újra elküldi őket; a márka
+ * termékei a sima változások (köztük az árak) elé kerülnek; egy tele általános sor mögött egyáltalán nem jutnak sorra; a várakozó márkaoldalakat
+ * a kör nem viszi, vagy a hibájuk megállítja a termékeket.
+ */
+describe("a márka változása és a termékei (t11, 5f75af52)", () => {
+  const ELOTTE = new Date(MOST.getTime() - 60_000);
+  const esemeny = (
+    eventType: string,
+    payload: object = {},
+    occurredAt: Date = MOST,
+  ) => ({ aggregateId: "b1", eventType, payload, occurredAt });
+  const nevek = (name: string, slug = "oase") => ({
+    previousName: "Oase",
+    name,
+    previousSlug: "oase",
+    slug,
+  });
+  const vilag = (
+    termekek: ReturnType<typeof termek>[],
+    esemenyek: ReturnType<typeof esemeny>[],
+  ) =>
+    adatbazis(
+      termekek,
+      termekek.map((t) => ({ entityId: t.id, lastSyncedAt: ELOTTE })),
+      undefined,
+      [],
+      [],
+      [],
+      esemenyek,
+    );
+  const kor = async (
+    db: ProjectionSchedulerDatabase,
+    environment: NodeJS.ProcessEnv = BEKAPCSOLVA,
+    tovabbi: object = {},
+  ) => {
+    const { run, kapott } = futtato(0);
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: run,
+      runPricing: arFuttato().run,
+      environment,
+      logger: naplo().logger,
+      now: () => new Date(MOST.getTime() + 1_000),
+      ...tovabbi,
+    });
+    await scheduler.runOnce();
+    return { kapott, allapot: scheduler.allapot().lastRound! };
+  };
+
+  it("név, cím, archiválás, visszakapcsolás és gyűjtemény-pár küldi újra a termékét, a szöveg és a korábbi esemény nem", async () => {
+    for (const [mi, vart] of [
+      [esemeny("brand.updated", nevek("Oase GmbH")), [["prod-1"]]],
+      [esemeny("brand.updated", nevek("Oase", "oase-gmbh")), [["prod-1"]]],
+      [esemeny("brand.archived"), [["prod-1"]]],
+      [esemeny("brand.restored"), [["prod-1"]]],
+      [esemeny("brand.collection-paired"), [["prod-1"]]],
+      [esemeny("brand.updated", nevek("Oase")), []],
+      [esemeny("brand.archived", {}, REGEN), []],
     ] as const) {
-      const { run, kapott } = futtato(0);
-      const { db } = adatbazis(
-        [termek({ updatedAt: REGEN, brandId: "b1" })],
-        [
-          {
-            entityId: "prod-1",
-            lastSyncedAt: new Date(MOST.getTime() - 60_000),
-          },
-        ],
-        undefined,
-        [],
-        [],
-        [],
-        [{ id: "b1", updatedAt: markaIdo }],
-      );
-      const scheduler = new MedusaProjectionScheduler({
-        db,
-        runProjection: run,
-        runPricing: arFuttato().run,
-        environment: BEKAPCSOLVA,
-        logger: naplo().logger,
-        now: () => new Date(MOST.getTime() + 1_000),
-      });
-      await scheduler.runOnce();
-      assert.deepEqual(kapott, vart);
+      const { db } = vilag([termek({ updatedAt: REGEN, brandId: "b1" })], [mi]);
+      assert.deepEqual((await kor(db)).kapott, vart, JSON.stringify(mi));
     }
+  });
+
+  it("egy átnevezés utáni szöveg-mentés nem takarja el az átnevezést", async () => {
+    const { db } = vilag(
+      [termek({ updatedAt: REGEN, brandId: "b1" })],
+      [
+        esemeny("brand.updated", nevek("Oase GmbH")),
+        esemeny("brand.updated", nevek("Oase")),
+      ],
+    );
+    assert.deepEqual((await kor(db)).kapott, [["prod-1"]]);
+  });
+
+  it("a márka utolsó eseménye számít, akármilyen sorrendben adja őket az adatbázis", async () => {
+    const regi = esemeny("brand.archived", {}, REGEN);
+    const uj = esemeny("brand.restored");
+    for (const sorrend of [
+      [regi, uj],
+      [uj, regi],
+    ]) {
+      const { db } = vilag(
+        [termek({ updatedAt: REGEN, brandId: "b1" })],
+        sorrend,
+      );
+      assert.deepEqual((await kor(db)).kapott, [["prod-1"]]);
+    }
+  });
+
+  it("a sima változás előbb megy, a márkáé a keret ötödét kapja, a többi a maradék helyet", async () => {
+    // tíz termék a márkáé (régen módosítva), tizenkét másik most változott; a keret tíz, tehát a sima változás egymaga kitöltené
+    const markae = Array.from({ length: 10 }, (_, i) =>
+      termek({ id: `m-${i}`, updatedAt: REGEN, brandId: "b1" }),
+    );
+    const valtozott = Array.from({ length: 12 }, (_, i) =>
+      termek({ id: `v-${i}`, updatedAt: MOST }),
+    );
+    const { db } = vilag(
+      [...valtozott, ...markae],
+      [esemeny("brand.archived")],
+    );
+    (db.product as unknown as { findMany: unknown }).findMany = async (args: {
+      where: { brandId?: unknown };
+    }) => (args.where.brandId ? markae : [...valtozott, ...markae]);
+    const { kapott, allapot } = await kor(db, {
+      ...BEKAPCSOLVA,
+      MEDUSA_PROJECTION_SCHEDULE_BATCH_SIZE: "10",
+    });
+    assert.deepEqual(
+      [...kapott[0]!].sort(),
+      ["m-0", "m-1", ...valtozott.slice(0, 8).map((t) => t.id)].sort(),
+    );
+    assert.deepEqual(
+      [allapot.taken?.general, allapot.taken?.brand, allapot.candidates?.brand],
+      [8, 2, 10],
+    );
+  });
+
+  it("a várakozó márkaoldalak a termékek előtt mennek, és a számuk az állapotban áll", async () => {
+    const sorrend: string[] = [];
+    const { db } = vilag([termek({ updatedAt: MOST })], []);
+    const { allapot } = await kor(db, BEKAPCSOLVA, {
+      runBrandPages: async () => {
+        sorrend.push("lapok");
+        return {
+          waiting: 3,
+          written: 2,
+          unchanged: 0,
+          failed: 1,
+          reason: "HTTP 400",
+        };
+      },
+      runProjection: async () => {
+        sorrend.push("termekek");
+        return 0;
+      },
+    });
+    assert.deepEqual(sorrend, ["lapok", "termekek"]);
+    assert.deepEqual(allapot.steps.brandPages, {
+      failed: false,
+      waiting: 3,
+      written: 2,
+      notTaken: 1,
+    });
+  });
+
+  it("a lépés hibája nem állítja meg a termékeket", async () => {
+    const { db } = vilag([termek({ updatedAt: MOST })], []);
+    const { kapott, allapot } = await kor(db, BEKAPCSOLVA, {
+      runBrandPages: async () => {
+        throw new Error("nincs");
+      },
+    });
+    assert.deepEqual(kapott, [["prod-1"]]);
+    assert.deepEqual(allapot.steps.brandPages, { failed: true });
   });
 });
 

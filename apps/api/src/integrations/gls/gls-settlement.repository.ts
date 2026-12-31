@@ -18,6 +18,11 @@ import type {
 import { listOrderBy, type SortDirection } from "../../common/list-sort.js";
 import { COD_REPORT_SORT } from "./gls-cod-report-sort.js";
 import { cancelledOutside } from "../../billing/cancelled-outside.js";
+import {
+  isLiveInvoice,
+  LIVE_INVOICE_WHERE,
+  STANDING_STORNO,
+} from "../../billing/live-invoice.js";
 import type { GlsLineResolution } from "./gls-cod-resolution.js";
 import type { GlsCompensation } from "./gls-compensation.parser.js";
 import type {
@@ -68,13 +73,6 @@ export function codReportContentKey(report: GlsCodReport): string {
       .sort(),
   ].join("|");
 }
-
-/** A kifizetettnek jelölhető kimenő bizonylatok: a számla fajtái; a sztornó, a helyesbítő és a díjbekérő nem. */
-const LIVE_DOCUMENT_TYPES = [
-  "INVOICE",
-  "FINAL_INVOICE",
-  "ADVANCE_INVOICE",
-] as const;
 
 @Injectable()
 export class GlsSettlementRepository {
@@ -259,14 +257,7 @@ export class GlsSettlementRepository {
       where: {
         direction: "OUTBOUND",
         invoiceNumber: { in: [...new Set(numbers)] },
-        status: "ISSUED",
-        documentType: { in: [...LIVE_DOCUMENT_TYPES] },
-        correctionInvoices: {
-          none: {
-            documentType: "STORNO",
-            status: { in: ["ISSUED", "ISSUING"] },
-          },
-        },
+        ...LIVE_INVOICE_WHERE,
       },
       select: { invoiceNumber: true },
     });
@@ -443,12 +434,9 @@ export class GlsSettlementRepository {
         currency: true,
         documentType: true,
         status: true,
-        // a sztornó, ami erre a számlára mutat: kiállított vagy kiállítás alatt álló sztornó kiveszi a számlát (mint a webshop élő számlái)
+        // a sztornó, ami erre a számlára mutat
         correctionInvoices: {
-          where: {
-            documentType: "STORNO",
-            status: { in: ["ISSUED", "ISSUING"] },
-          },
+          where: STANDING_STORNO,
           select: { id: true },
           take: 1,
         },
@@ -461,13 +449,7 @@ export class GlsSettlementRepository {
         invoiceNumber: invoice.invoiceNumber!,
         grossAmount: invoice.grossAmount,
         currency: invoice.currency,
-        live:
-          invoice.status === "ISSUED" &&
-          (LIVE_DOCUMENT_TYPES as readonly string[]).includes(
-            invoice.documentType,
-          ) &&
-          invoice.correctionInvoices.length === 0 &&
-          !cancelled.has(invoice.invoiceNumber!),
+        live: isLiveInvoice(invoice) && !cancelled.has(invoice.invoiceNumber!),
       })),
     };
   }

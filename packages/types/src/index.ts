@@ -690,6 +690,7 @@ export type {
   BrandAlias,
   BrandAliasInput,
   BrandDetail,
+  BrandShopPage,
   BrandExternalMapping,
   BrandListResponse,
   BrandListSortField,
@@ -1029,6 +1030,7 @@ export type {
   BrandAliasAdded,
   BrandAliasRemoved,
   BrandArchived,
+  BrandCollectionPaired,
   BrandCreated,
   BrandRestored,
   BrandUpdated,
@@ -1541,7 +1543,10 @@ export type {
   FoxpostSyncStatus,
   FoxpostSyncSummary,
 } from "./integrations/foxpost-settlement.js";
-export { FOXPOST_SETTLEMENT_SORT_FIELDS } from "./integrations/foxpost-settlement.js";
+export {
+  FOXPOST_INVOICE_NOT_PAYABLE,
+  FOXPOST_SETTLEMENT_SORT_FIELDS,
+} from "./integrations/foxpost-settlement.js";
 export type {
   GlsCodLineError,
   GlsCodLineStatus,

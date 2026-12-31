@@ -10,6 +10,7 @@ import type {
   FoxpostSyncStatus,
   FoxpostSyncSummary,
 } from "@acropora/types";
+import { FOXPOST_INVOICE_NOT_PAYABLE } from "@acropora/types";
 
 import { UnasApiClient } from "../../imports/unas/unas-api.client.js";
 import { UnasAuthService } from "../../imports/unas/unas-auth.service.js";
@@ -259,6 +260,14 @@ export class FoxpostSettlementService {
       throw new BadRequestException(
         `A(z) ${invoiceNumber} számla érvénytelenítve van, ezért nem jelölhető kifizetettnek.`,
       );
+    // our own storno is not in Számlázz.hu's cancelled rows: the same rule as the GLS approval
+    if (
+      (await this.repository.deadOutboundInvoiceNumbers([invoiceNumber])).size >
+      0
+    )
+      throw new BadRequestException(
+        `A(z) ${invoiceNumber} számla sztornózott vagy nem kiállított számla, ezért nem jelölhető kifizetettnek.`,
+      );
     const period = await this.repository.approveLine({
       settlementId,
       lineId,
@@ -406,10 +415,14 @@ export class FoxpostSettlementService {
       }
     }
 
-    // the shop still calls a cancelled invoice billed: it must not come back by this way
-    const cancelled = await this.repository.cancelledInvoiceNumbers(
-      [...remoteByReference.values()].flatMap((row) => row.invoiceNumber ?? []),
-    );
+    // the shop still calls a cancelled or stornoed invoice billed: it must not come back by this way. A reference that is
+    // itself such a number is asked too, so its line can say why it stays open
+    const unpayable = await this.repository.unpayableInvoiceNumbers([
+      ...uniqueReferences.filter((reference) => INVOICE_NUMBER.test(reference)),
+      ...[...remoteByReference.values()].flatMap(
+        (row) => row.invoiceNumber ?? [],
+      ),
+    ]);
 
     return sourceLines.map((line) => {
       const local = localByReference.get(line.referenceCode);
@@ -429,8 +442,13 @@ export class FoxpostSettlementService {
       const webshop = byWebshopReference.get(line.referenceCode);
       if (webshop) return this.webshopLine(line, webshop);
       const remote = remoteByReference.get(line.referenceCode);
-      if (remote?.invoiceNumber && !cancelled.has(remote.invoiceNumber))
+      if (remote?.invoiceNumber && !unpayable.has(remote.invoiceNumber))
         return this.resolvedLine(line, local, remote.invoiceNumber, "UNAS");
+      // an invoice was found and left out: the line waits for a person, with that reason
+      const refused =
+        Boolean(local?.unpayable) ||
+        unpayable.has(line.referenceCode) ||
+        unpayable.has(remote?.invoiceNumber ?? "");
       const orderKnown = Boolean(local) || Boolean(remote?.found);
       return {
         ...line,
@@ -438,12 +456,14 @@ export class FoxpostSettlementService {
         invoiceId: local?.invoiceId ?? null,
         invoiceNumber: null,
         resolutionSource: null,
-        status: orderKnown ? "INVOICE_NOT_FOUND" : "ORDER_NOT_FOUND",
+        status: refused || orderKnown ? "INVOICE_NOT_FOUND" : "ORDER_NOT_FOUND",
         errorCode:
           remote?.lookupError ??
-          (orderKnown
-            ? "FOXPOST_UNAS_INVOICE_NOT_FOUND"
-            : "FOXPOST_UNAS_ORDER_NOT_FOUND"),
+          (refused
+            ? FOXPOST_INVOICE_NOT_PAYABLE
+            : orderKnown
+              ? "FOXPOST_UNAS_INVOICE_NOT_FOUND"
+              : "FOXPOST_UNAS_ORDER_NOT_FOUND"),
       };
     });
   }
@@ -496,7 +516,9 @@ export class FoxpostSettlementService {
       status: "INVOICE_NOT_FOUND",
       errorCode: invoice
         ? "FOXPOST_WEBSHOP_INVOICE_AMBIGUOUS"
-        : "FOXPOST_WEBSHOP_INVOICE_NOT_FOUND",
+        : webshop.unpayable
+          ? FOXPOST_INVOICE_NOT_PAYABLE
+          : "FOXPOST_WEBSHOP_INVOICE_NOT_FOUND",
     };
   }
 
