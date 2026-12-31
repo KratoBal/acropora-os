@@ -260,7 +260,7 @@ describe("WebshopOrderAttention", () => {
     },
   );
 
-  // card a8daad20. RED when: a shop that knows the settling still sends to the internal note, or says that the row goes after 30 days; a covered one says that the money is here
+  // card a8daad20. RED when: a shop that knows the settling still sends to the internal note, or says that the row goes after 30 days; a covered one says that the money is here; the row asks to send money that may have been sent once
   it("settled on the order's page: the row says so, and what is not known", async () => {
     const row = (stripeRefundId: string, covered: boolean) => ({
       ...RESPONSE.items[0]!,
@@ -276,10 +276,10 @@ describe("WebshopOrderAttention", () => {
     const rows = await screen.findAllByTestId("figyelem-sor");
     const text = rows.map((item) => item.textContent!.replace(/\s+/g, " "));
     expect(text[0]).toBe(
-      "#57: a kártyás visszatérítést a bank visszaküldte, a pénz nálunk van, 1 órája. Összeg: 3000 Ft, a Stripe-ban: re_1. Küldd vissza átutalással, vagy a Stripe irányítópultján. A Stripe ugyanarra a kártyára küldi, amelyik az elsőt visszadobta, ezért az átutalás a biztosabb. A webshop adminjából ne térítsd vissza újra: ott ez a pénz már visszatérítettként áll. Ha kész, a rendelés lapján jelöld rendezettnek.",
+      "#57: a kártyás visszatérítést a bank visszaküldte, a pénz nálunk van, 1 órája. Összeg: 3000 Ft, a Stripe-ban: re_1. Mielőtt bármit küldenél, nyisd meg a rendelést: ott áll a teendő, és az is, ha egyszer már elküldték. Ha kész, ott jelöld rendezettnek.",
     );
     expect(text[1]).toContain("nem látszik, megvan-e a vevőnek, 1 órája");
-    expect(text[1]).toContain("Nézd meg a Stripe-ban. Ha nincs meg");
+    expect(text[1]).toContain("Mielőtt bármit küldenél, nyisd meg");
     expect(text[1]).not.toContain("a pénz nálunk van");
   });
 

@@ -18,7 +18,7 @@ import type { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 import type { WebshopOrdersService } from "./webshop-orders.service.js";
 
 /*
-  A CARD REFUND THE BANK SENT BACK, SETTLED BY A PERSON (card a8daad20). RED when: half a note is shown, or a whole one is not; a note of an
+  A CARD REFUND THE BANK SENT BACK, SETTLED BY A PERSON (card a8daad20). RED when: half a note is shown, or a whole one is not; an earlier settling is lost; a note of an
   older shop release looks settleable; the journal gets a row about a settling the shop refused; the shop is asked about a note the page no
   longer shows as it stands; the WHO comes from the request; an answer nobody gave is taken for one.
 */
@@ -58,10 +58,28 @@ describe("the shop's notes on the order", () => {
       // an older shop release: no state, so no button either
       shown,
     ]);
-    const { amount: _amount, ...settled } = SETTLED;
     assert.deepEqual(of({ ...NOTE, settled: SETTLED }), [
-      { ...shown, covered: false, settled },
+      { ...shown, covered: false, settled: SETTLED },
     ]);
+  });
+
+  it("an earlier settling stays with the note that speaks again, and money that went back twice is told", () => {
+    const back = { ...SETTLED, how: "at_stripe" };
+    for (const covered of [true, false]) {
+      const [one] = of({
+        ...NOTE,
+        covered,
+        settled_before: [SETTLED, null, { ...SETTLED, how: "else" }, back],
+        // about a settling that no longer stands
+        even_at_stripe: "2026-12-30T11:00:00.000Z",
+      });
+      assert.equal(one!.settled, undefined);
+      assert.deepEqual(one!.settledBefore, [SETTLED, back]);
+      assert.equal(one!.evenAtStripe, undefined);
+    }
+    const [twice] = of({ ...NOTE, settled: SETTLED, even_at_stripe: "x" });
+    assert.equal(twice!.evenAtStripe, true);
+    assert.equal("settledBefore" in twice!, false);
   });
 
   it("nothing to read is nothing to show, and half a note is left out", () => {

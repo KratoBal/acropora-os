@@ -9,7 +9,6 @@ import {
 import { useEffect, useState } from "react";
 
 import { webshopOrdersApi } from "@/lib/api/webshop-orders";
-import { sentBackTodo } from "./webshop-order-sent-back";
 
 /**
  * A FIGYELMET KÉRŐ RENDELÉSEK PANELJE (commerce-audit-p1, P1/6; acrobot
@@ -187,15 +186,16 @@ export function WebshopOrderAttention({ token }: { token: string }) {
               </span>
             ) : null}
             {/*
-              The same to-do as the order page says. Settled on the order's page it leaves the list (a8daad20); a shop release that does not know
-              the settling yet sends no `covered`, and there the row stands after a bank transfer too: look first (barracuda 85577).
+              What to do is on the order's page only: there it shows if somebody has sent the money once already (barracuda 87480). Settled
+              there it leaves the list (a8daad20); a shop release that does not know the settling yet sends no `covered`, and there the row stands
+              after a bank transfer too: look first (barracuda 85577).
             */}
             {item.cardRefund?.covered !== undefined ? (
               <span data-testid="figyelem-visszakuldott">
                 . Összeg: {formatMoney(item.cardRefund.amount, "HUF")}, a
-                Stripe-ban: {item.cardRefund.stripeRefundId}.{" "}
-                {sentBackTodo(item.cardRefund)} Ha kész, a rendelés lapján
-                jelöld rendezettnek.
+                Stripe-ban: {item.cardRefund.stripeRefundId}. Mielőtt bármit
+                küldenél, nyisd meg a rendelést: ott áll a teendő, és az is, ha
+                egyszer már elküldték. Ha kész, ott jelöld rendezettnek.
               </span>
             ) : null}
             {item.cardRefund && item.cardRefund.covered === undefined ? (

@@ -1623,6 +1623,64 @@ describe("WebshopOrderDetailPage", () => {
       ]);
     });
 
+    // RED when: the page asks for money somebody has sent already, or says that the customer has not got it; who sent it, when and why is not there
+    it.each([true, false])(
+      "sent once already, and it speaks again (covered: %s): says so first, and offers that the customer has it",
+      async (covered) => {
+        const earlier = (how: "transferred" | "in_shop" | "at_stripe") => ({
+          how,
+          amount: 8900,
+          by: "Kiss Anna",
+          at: "2026-12-30T10:00:00.000Z",
+          reason: "OTP, 12-30",
+        });
+        const box = await show({
+          covered,
+          settledBefore: [earlier("transferred")],
+        });
+        expect(text(box)).toContain(
+          "Korábban rendezve, átutalva: 8900 Ft, Kiss Anna, 2026. 12. 30. 11:00: OTP, 12-30",
+        );
+        expect(text(box)).toMatch(
+          /Ne küldd el újra, amíg meg nem nézted a bankszámlán, hogy a korábbi átutalás visszajött-e\./,
+        );
+        expect(text(box)).not.toContain("a vevő nem kapta meg");
+        expect(text(box)).not.toMatch(/Küldd vissza|nincs meg a vevőnek/);
+        expect(openForm(box)[0]).toEqual(["Megnéztem: m", false]);
+
+        const again = await show({
+          covered,
+          settledBefore: [earlier("in_shop")],
+        });
+        expect(text(again)).toContain(
+          "Ne küldd el újra, amíg meg nem nézted a Stripe-ban",
+        );
+
+        // sent at Stripe, and that came back too: the money is to be sent, and the page says why it asks again
+        const refuted = await show({
+          covered,
+          settledBefore: [earlier("at_stripe")],
+        });
+        expect(text(refuted)).toContain("a Stripe-ban visszaküldve a kártyára");
+        expect(text(refuted)).toMatch(/[Kk]üldd vissza átutalással, vagy/);
+        expect(openForm(refuted).length).toBe(covered ? 4 : 3);
+      },
+    );
+
+    it("settled, and Stripe shows the money gone back too: the customer may have it twice", async () => {
+      const settled = {
+        how: "transferred" as const,
+        amount: 8900,
+        by: "Kiss Anna",
+        at: "2026-12-30T10:00:00.000Z",
+        reason: "OTP",
+      };
+      expect(text(await show({ settled, evenAtStripe: true }))).toContain(
+        "a vevőnél kétszer lehet",
+      );
+      expect(text(await show({ settled }))).not.toContain("kétszer");
+    });
+
     it("a mixed cart's money goes back by bank transfer only", async () => {
       const mixed = await show({ shared: true });
       expect(text(mixed)).toMatch(

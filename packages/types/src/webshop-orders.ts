@@ -548,7 +548,8 @@ export type WebshopSignalSettleInput = WebshopSignalRef & { reason: string };
  * - `at_stripe`: a Stripe-ban küldte vissza, ugyanarra a kártyára; a webshop látja a Stripe egyenlegén, tehát nem vonja le, és ha az is visszajön,
  *   a jelzés újra megszólal. Közös fizetésnél nem választható: onnan a webshop nem tudná, melyik rendelésé a pénz;
  * - `in_shop`: a webshop adminjából térítette vissza újra; a webshop már beszámolta;
- * - `customer_has_it`: nem küldött semmit, a pénz megvan a vevőnek; csak elfedettnél (`covered`).
+ * - `customer_has_it`: most nem küldött semmit, a pénz megvan a vevőnek; csak elfedettnél (`covered`), vagy ha egyszer már elküldték
+ *   (`WEBSHOP_SENT_BACK_SENT`).
  */
 export const WEBSHOP_SENT_BACK_HOW = [
   "transferred",
@@ -557,6 +558,18 @@ export const WEBSHOP_SENT_BACK_HOW = [
   "customer_has_it",
 ] as const;
 export type WebshopSentBackHow = (typeof WEBSHOP_SENT_BACK_HOW)[number];
+/** Ezután a vevőnek meglehet a pénz akkor is, ha a jelzés újra megszólal; a Stripe-ban küldött visszatérítés viszont maga is visszajött. */
+export const WEBSHOP_SENT_BACK_SENT: readonly WebshopSentBackHow[] = [
+  "transferred",
+  "in_shop",
+];
+export interface WebshopSentBackSettlement {
+  how: WebshopSentBackHow;
+  amount: number;
+  by: string;
+  at: string;
+  reason: string;
+}
 /** Melyik megjegyzésről van szó, ahogy a lap mutatta. */
 export interface WebshopSentBackRef {
   /** A bukott visszatérítés a webshopban. */
@@ -575,12 +588,11 @@ export interface WebshopSentBackRefund extends Omit<
   shared: boolean;
   /** Hiányzik: a webshop régebbi kiadása írta, a rendezést még nem ismeri. */
   covered?: boolean;
-  settled?: {
-    how: WebshopSentBackHow;
-    by: string;
-    at: string;
-    reason: string;
-  };
+  settled?: WebshopSentBackSettlement;
+  /** Korábbi rendezések, a legrégebbi elöl: azóta más derült ki a pénzről, ezért a jelzés újra megszólalt. Hiányzik, ha nem volt. */
+  settledBefore?: WebshopSentBackSettlement[];
+  /** Átutalták, és a Stripe szerint a pénz oda is visszament: a vevőnél kétszer lehet. */
+  evenAtStripe?: true;
 }
 export interface WebshopSentBackSettleInput extends WebshopSentBackRef {
   how: WebshopSentBackHow;

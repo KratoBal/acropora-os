@@ -3,6 +3,7 @@ import {
   type WebshopSentBackHow,
   type WebshopSentBackRef,
   type WebshopSentBackRefund,
+  type WebshopSentBackSettlement,
 } from "@acropora/types";
 
 /** The shop's note of a card refund the bank sent back (commerce `failed-refunds.ts`, cards 909d3764 and a8daad20). */
@@ -10,6 +11,23 @@ export const SENT_BACK_NOTES_KEY = "card_refunds_sent_back";
 
 const text = (value: unknown): value is string =>
   typeof value === "string" && value !== "";
+
+function settlementOf(raw: unknown): WebshopSentBackSettlement | null {
+  const one = raw as Record<string, unknown> | null | undefined;
+  if (
+    !one ||
+    !text(one.at) ||
+    !WEBSHOP_SENT_BACK_HOW.includes(one.how as WebshopSentBackHow)
+  )
+    return null;
+  return {
+    how: one.how as WebshopSentBackHow,
+    amount: Number(one.amount) || 0,
+    by: text(one.by) ? one.by : "",
+    at: one.at,
+    reason: text(one.reason) ? one.reason : "",
+  };
+}
 
 /** The notes on the order, the settled ones too. One that is not whole is left out: half a note could ask for the wrong sum. */
 export function sentBackRefundsOf(
@@ -26,7 +44,10 @@ export function sentBackRefundsOf(
       !(amount > 0)
     )
       return [];
-    const settled = note.settled as Record<string, unknown> | undefined;
+    const settled = settlementOf(note.settled);
+    const before = Array.isArray(note.settled_before)
+      ? note.settled_before.flatMap((one) => settlementOf(one) ?? [])
+      : [];
     return [
       {
         refundId: note.refund_id,
@@ -34,16 +55,9 @@ export function sentBackRefundsOf(
         amount,
         shared: note.shared === true,
         ...(typeof note.covered === "boolean" && { covered: note.covered }),
-        ...(settled &&
-          text(settled.at) &&
-          WEBSHOP_SENT_BACK_HOW.includes(settled.how as WebshopSentBackHow) && {
-            settled: {
-              how: settled.how as WebshopSentBackHow,
-              by: text(settled.by) ? settled.by : "",
-              at: settled.at,
-              reason: text(settled.reason) ? settled.reason : "",
-            },
-          }),
+        ...(settled && { settled }),
+        ...(before.length && { settledBefore: before }),
+        ...(settled && text(note.even_at_stripe) && { evenAtStripe: true }),
       },
     ];
   });
