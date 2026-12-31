@@ -148,6 +148,8 @@ const PLACEMENT_MAIL_TEMPLATE = "order-placed";
 const STUCK_MAIL_READ = 100;
 /** How many closed pickups are read from the shop at once. */
 const CLOSED_PICKUP_READS = 5;
+/** The attention list waits this long at most for all of them; what has not come by then stands as it was closed. */
+const CLOSED_PICKUP_LIMIT_MS = 5_000;
 
 /**
  * A WEBSHOP RENDELÉSLISTÁJA AZ OS-BEN. A rendelés a webshopé: minden kérés
@@ -182,13 +184,21 @@ export class WebshopOrdersService {
    * naplósor — ez NEM azt jelenti, hogy nincs teendő.
    */
   async attention(): Promise<WebshopOrderAttentionResponse> {
-    // the OS's own entries: they stand with or without the shop's list
-    const own = (
-      await Promise.all([this.stockAttention(), this.closedPickupAttention()])
-    ).flat();
+    // the OS's own entries: they stand with or without the shop's list, and are read beside it
+    const [stock, closed, shop] = await Promise.all([
+      this.stockAttention(),
+      this.closedPickupAttention(),
+      this.client()
+        .then((client) => client.orderAttention())
+        .then(
+          (body) => ({ body }),
+          (error: unknown) => ({ error }),
+        ),
+    ]);
+    const own = [...stock, ...closed];
     try {
-      const client = await this.client();
-      const body = await client.orderAttention();
+      if ("error" in shop) throw shop.error;
+      const { body } = shop;
       const items: WebshopOrderAttentionItem[] = (body.items ?? []).map(
         (item) => ({
           kind: item.kind,
@@ -297,11 +307,12 @@ export class WebshopOrdersService {
    * THE STORE PICKUPS CLOSED WITHOUT THEIR MONEY OR THEIR INVOICE, AND STILL SO (card 17b5e4ae). Until now only the order's own page said it,
    * and a closed order leaves the open list. Whether it is still so, is decided as the page decides it: the invoice and a transfer are in the
    * OS's own tables, a card is only in the shop. So the shop is asked for the ones the OS cannot settle, order by order; one that cannot be
-   * read stands as it was closed.
+   * read, is not found, or does not come in time stands as it was closed: only a cancellation takes it off.
    */
   private async closedPickupAttention(
     now = new Date(),
   ): Promise<WebshopOrderAttentionItem[]> {
+    let timer: NodeJS.Timeout | undefined;
     try {
       const closed = await this.repository.pickupsClosedUnsettled();
       if (!closed.length) return [];
@@ -332,14 +343,28 @@ export class WebshopOrdersService {
           : [];
       });
       const items: WebshopOrderAttentionItem[] = [];
+      let over = false;
+      const late = new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => {
+          over = true;
+          this.logger.warn(
+            "the shop is late with the pickups closed without money or invoice: the rest stand as they were closed",
+          );
+          resolve(undefined);
+        }, CLOSED_PICKUP_LIMIT_MS);
+      });
       for (const rows of chunksOf(open, CLOSED_PICKUP_READS)) {
         const orders = await Promise.all(
-          rows.map((row) => this.orderInShop(row.orderId)),
+          rows.map((row) =>
+            over
+              ? undefined
+              : Promise.race([this.orderInShop(row.orderId), late]),
+          ),
         );
         rows.forEach((row, index) => {
           const order = orders[index];
-          // gone from the shop, or canceled there: nothing is waited for
-          if (order === null || order?.status === "canceled") return;
+          // canceled in the shop: nothing is waited for
+          if (order?.status === "canceled") return;
           const unpaid = order
             ? pickupUnpaidOf(pickupMoneyOf(order, row.transfer))
             : row.unpaid;
@@ -365,6 +390,8 @@ export class WebshopOrdersService {
         `the pickups closed without money or invoice are unreadable: ${error instanceof Error ? error.message : String(error)}`,
       );
       return [];
+    } finally {
+      clearTimeout(timer);
     }
   }
 

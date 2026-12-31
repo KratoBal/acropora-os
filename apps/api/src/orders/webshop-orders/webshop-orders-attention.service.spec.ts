@@ -1,7 +1,7 @@
 import "reflect-metadata";
 
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 
 import {
   MedusaAdminHttpError,
@@ -76,10 +76,12 @@ function service(options: {
       await new Promise((resolve) => setImmediate(resolve));
       atOnce--;
       const order = closed?.orders?.[id];
+      if (order === "never") return new Promise(() => {});
       if (order instanceof Error) throw order;
       return order ?? null;
     },
     orderAttention: async () => {
+      asked.push("the shop's list");
       if (options.fail === "http404")
         throw new MedusaAdminHttpError(404, "not found");
       if (options.fail === "http502")
@@ -269,8 +271,8 @@ describe("WebshopOrdersService.attention", () => {
 
 /*
   THE PICKUPS CLOSED WITHOUT THEIR MONEY OR THEIR INVOICE (card 17b5e4ae). RED when: one of them is not on the list, or the two are told as one;
-  one that has been settled since stays on it (the transfer or the invoice in the OS, the card in the shop); one gone or canceled in the shop
-  stays; an order that cannot be read takes the others with it, or drops out as if it were settled; the shop is asked about an order the OS
+  one that has been settled since stays on it (the transfer or the invoice in the OS, the card in the shop); one canceled in the shop
+  stays; an order that cannot be read, is not found or comes late takes the others with it, or drops out as if it were settled; the shop is asked about an order the OS
   can settle by itself.
 */
 describe("the pickups closed without money or invoice, on the attention list", () => {
@@ -321,7 +323,7 @@ describe("the pickups closed without money or invoice, on the attention list", (
     assert.equal(result.count, result.items.length);
     return {
       result,
-      asked: orders.asked,
+      asked: orders.asked.filter((id) => id !== "the shop's list"),
       said: result.items.map((item) => [item.displayId, item.closedPickup]),
     };
   };
@@ -392,6 +394,9 @@ describe("the pickups closed without money or invoice, on the attention list", (
     assert.deepEqual(said, [
       [5, { invoiceMissing: true, by }],
       [6, { unpaid: "balance", by }],
+      // the shop does not find them: that is not a cancellation, so they stay
+      [null, { unpaid: "card", by }],
+      [null, { unpaid: "card", by }],
     ]);
     assert.deepEqual(asked, [
       "draft",
@@ -419,6 +424,43 @@ describe("the pickups closed without money or invoice, on the attention list", (
     );
     assert.equal(alone.result.available, false);
     assert.deepEqual(alone.said, [[null, { unpaid: "card", by }]]);
+  });
+
+  it("waits five seconds for the shop at most: what has not come stands as it was closed, and no more is asked", async () => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const ids = ["1", "2", "3", "4", "5", "6"].map((n) => `order_${n}`);
+      const orders = service({
+        body: NONE,
+        closed: {
+          rows: ids.map((id) => row(id, "card")),
+          orders: {
+            order_1: order(1, CARD, { status: "canceled" }),
+            order_2: "never",
+          },
+        },
+      });
+      let done = false;
+      const result = orders.attention().finally(() => (done = true));
+      const settle = async () => {
+        for (let i = 0; i < 20; i += 1)
+          await new Promise((resolve) => setImmediate(resolve));
+      };
+      await settle();
+      // the shop's own list does not wait for the closed pickups
+      assert.ok(orders.asked.includes("the shop's list"));
+      mock.timers.tick(4_999);
+      await settle();
+      assert.equal(done, false);
+      mock.timers.tick(1);
+      assert.deepEqual(
+        (await result).items.map((item) => item.orderId),
+        ids.slice(1),
+      );
+      assert.ok(!orders.asked.includes("order_6"));
+    } finally {
+      mock.timers.reset();
+    }
   });
 
   it("an unreadable journal leaves the shop's list alone", async () => {
