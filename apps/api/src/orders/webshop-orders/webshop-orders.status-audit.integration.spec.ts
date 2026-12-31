@@ -226,6 +226,48 @@ describe(
       );
     });
 
+    // card 95d0169f. RED when: a settling is not read back whole, newest first, or another order's or another row is read as one
+    it("a signal settled by hand is kept with what it was about, why, who and when", async () => {
+      await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
+      const settle = (orderId: string, basis: string, reason: string | null) =>
+        repository.recordSignalSettled({
+          orderId,
+          userId,
+          signal: "pickup_unpaid",
+          basis,
+          reason,
+        });
+      await settle(ORDER, "transfer", "A pénztárnál fizetett");
+      await settle(ORDER, "balance", "A hátralékot elengedtük");
+      await settle(ORDER, "balance", null);
+      await settle(`${ORDER}_other`, "transfer", "Egy másik rendelés");
+      await repository.recordStatusChange({
+        userId,
+        orderId: ORDER,
+        from: "ready_for_pickup",
+        to: "closed",
+      });
+      const { displayName: by } = await prisma.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: { displayName: true },
+      });
+      const kept = await repository.signalSettlements([ORDER]);
+      assert.ok(kept.every((row) => !Number.isNaN(Date.parse(row.at))));
+      const row = { orderId: ORDER, signal: "pickup_unpaid", by, at: "" };
+      assert.deepEqual(
+        kept.map((one) => ({ ...one, at: "" })),
+        [
+          { ...row, basis: "balance", reason: "", reopened: true },
+          { ...row, basis: "balance", reason: "A hátralékot elengedtük" },
+          { ...row, basis: "transfer", reason: "A pénztárnál fizetett" },
+        ],
+      );
+      assert.deepEqual(await repository.signalSettlements([]), []);
+      await prisma.auditLog.deleteMany({
+        where: { entityId: { in: [ORDER, `${ORDER}_other`] } },
+      });
+    });
+
     it("a pickup's closing has its own row by what was chosen, and only a closing that went through is read back", async () => {
       await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
       assert.equal(await repository.pickupClosed(ORDER), null);

@@ -7,6 +7,8 @@ import {
   type WebshopOrderStatus,
   type WebshopStaleThreshold,
   type WebshopStatusMailOutcome,
+  type WebshopSignalRef,
+  type WebshopSignalSettleInput,
 } from "@acropora/types";
 import { describe, it } from "node:test";
 
@@ -27,6 +29,7 @@ import type {
   SoldGiftCards,
   WebshopGiftCardSaleService,
 } from "../../billing/webshop-gift-card-sale.service.js";
+import type { SignalSettlementRow } from "./webshop-order-signals.rules.js";
 import type { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 import {
   STORE_PICKUP_METHOD,
@@ -69,6 +72,12 @@ const invoicesNow: {
 } = { map: new Map(), receipts: new Set(), asked: [] };
 /** Az OS készlete cikkszámonként a hamis repositoryban (a rendelés-adatlap tételjelzőjéhez, task os-webshop-rendeles-keszlet-jelzo). */
 const stockNow: { map: Map<string, number> } = { map: new Map() };
+/** What was settled by hand on the order. */
+const signalsNow: {
+  rows: SignalSettlementRow[];
+  /** The last cancelled invoice of an order. */
+  cancelled: Map<string, string>;
+} = { rows: [], cancelled: new Map() };
 const NO_AUDIT = {
   recordStatusChange: async () => undefined,
   // the order's invoice, or its issued final invoice (S4): the fake's own invoices here
@@ -84,7 +93,12 @@ const NO_AUDIT = {
   },
   closedOnReceipt: async (ids: string[]) =>
     new Set(ids.filter((id) => invoicesNow.receipts.has(id))),
-  cancelledInvoices: async () => new Map(),
+  cancelledInvoices: async (ids: string[]) =>
+    new Map(
+      [...signalsNow.cancelled]
+        .filter(([order]) => ids.includes(order))
+        .map(([order, id]) => [order, { id, number: "E-1", feedOnly: false }]),
+    ),
   unplacedInvoiceStock: async () => [],
   staleThresholds: async () => thresholdsNow.list,
   osCustomerByKey: async () => null,
@@ -94,6 +108,7 @@ const NO_AUDIT = {
   // no balance after an advance in these cases (S3)
   balanceReceipts: async () => new Map(),
   externalInvoices: async () => externalsNow.map,
+  signalSettlements: async () => signalsNow.rows,
   confirmationTraces: async (ids: string[]) => {
     tracesNow.asked.push([...ids]);
     return tracesNow.map;
@@ -466,6 +481,62 @@ describe("the orders handed over without an invoice", () => {
         // the closed ones' rows are not read for a number
         assert.equal(asked.length, 1);
       }
+    }));
+
+  it("a closed one settled by hand leaves the counter and the rows; taken back, or with another invoice cancelled since, it is there again", () =>
+    withDocuments(async () => {
+      const row = (
+        orderId: string,
+        over: Partial<SignalSettlementRow> = {},
+      ): SignalSettlementRow => ({
+        orderId,
+        signal: "invoice",
+        basis: "none",
+        reason: "Visszahozták az árut",
+        by: "Kis Anna",
+        at: "2026-12-30T10:00:00.000Z",
+        ...over,
+      });
+      const owed = async (
+        rowsNow: SignalSettlementRow[],
+        cancelled: [string, string][] = [],
+      ) => {
+        signalsNow.rows = rowsNow;
+        signalsNow.cancelled = new Map(cancelled);
+        try {
+          const result = await service(rows).orders.list({ view: "all" }, NOW);
+          const marked = result.items
+            .filter((item) => item.invoiceOwed)
+            .map((item) => item.id);
+          assert.equal(result.invoiceOwed, marked.length);
+          return marked;
+        } finally {
+          signalsNow.rows = [];
+          signalsNow.cancelled = new Map();
+        }
+      };
+      const without = (id: string) => OWED.filter((one) => one !== id);
+      assert.deepEqual(await owed([row("order_4")]), without("order_4"));
+      // the settling was about the cancelled invoice it stood on
+      const second = row("order_4", { basis: "inv_1" });
+      assert.deepEqual(
+        await owed([second], [["order_4", "inv_1"]]),
+        without("order_4"),
+      );
+      assert.deepEqual(await owed([second], [["order_4", "inv_2"]]), OWED);
+      // taken back, another signal of the same order, an order still on its way
+      assert.deepEqual(
+        await owed([
+          row("order_4", { reopened: true, reason: "" }),
+          row("order_4"),
+        ]),
+        OWED,
+      );
+      assert.deepEqual(
+        await owed([row("order_4", { signal: "pickup_unpaid" })]),
+        OWED,
+      );
+      assert.deepEqual(await owed([row("order_8")]), OWED);
     }));
 
   it("the filter finds the closed ones in the open view too; the counters stay the view's, the other filters work beside it", () =>
@@ -1159,6 +1230,29 @@ describe("WebshopOrdersService.detail", () => {
       "unknown",
       1,
     ]);
+    // sent by hand and marked so (card 95d0169f): the fact stays, the signal is settled
+    const settled = { by: "Kis Anna", at: "x", reason: "Kézzel elküldve" };
+    signalsNow.rows = [
+      {
+        ...settled,
+        orderId: "order_38",
+        signal: "placement_letter",
+        basis: "unsent",
+      },
+    ];
+    try {
+      const { orders } = detailService({ status: "stocking", placed: null });
+      const { signals, placementLetterMissing } = await orders.detail(
+        "order_38",
+        new Date("2026-10-07T10:00:00.000Z"),
+      );
+      assert.equal(placementLetterMissing, "letter");
+      assert.deepEqual(signals, [
+        { signal: "placement_letter", basis: "unsent", settled },
+      ]);
+    } finally {
+      signalsNow.rows = [];
+    }
     assert.deepEqual(await of({ placed: "sent" }), [undefined, 0]);
     // the pickup half of a mixed cart and a split-off order: the other order's letter speaks of them
     const half = { acropora_parent_order_id: "order_39" };
@@ -1542,6 +1636,8 @@ describe("WebshopOrdersService.changeStatus", () => {
       storePickup?: boolean;
       /** Waiting in the shop to be collected: the next step is the closing. */
       collectable?: boolean;
+      /** The id of the order's last cancelled invoice. */
+      lastCancelled?: string;
       /** The row of a pickup closed without its invoice or its money. */
       pickupClosed?: object;
       /** The order's payment; by default none is on it. */
@@ -1559,6 +1655,7 @@ describe("WebshopOrdersService.changeStatus", () => {
   ) {
     const sent: Record<string, unknown>[] = [];
     const audited: unknown[] = [];
+    const settledNow: SignalSettlementRow[] = [];
     let at = "pending_processing";
     const client = {
       order: async () => ({
@@ -1666,6 +1763,23 @@ describe("WebshopOrdersService.changeStatus", () => {
         return "audit_row_1";
       },
       pickupClosed: async () => options.pickupClosed ?? null,
+      recordSignalSettled: async (
+        input: WebshopSignalRef & {
+          orderId: string;
+          userId: string;
+          reason: string | null;
+        },
+      ) => {
+        audited.push(input);
+        settledNow.unshift({
+          ...input,
+          reason: input.reason ?? "",
+          ...(input.reason === null && { reopened: true as const }),
+          by: input.userId,
+          at: "2026-12-30T10:00:00.000Z",
+        });
+      },
+      signalSettlements: async () => settledNow,
       markShippingOverrideApplied: async (rowId: string, input: unknown) => {
         if (options.markError) throw new Error("audit update failed");
         audited.push({ applied: rowId, trace: input });
@@ -1677,7 +1791,12 @@ describe("WebshopOrdersService.changeStatus", () => {
         assert.equal(parcelNumber, "3400000001");
         return options.dayClosedAt ?? null;
       },
-      cancelledInvoices: async () => new Map(),
+      cancelledInvoices: async () =>
+        new Map(
+          options.lastCancelled
+            ? [["order_38", { id: options.lastCancelled, number: "E-1" }]]
+            : [],
+        ),
       // the order's invoice, or its issued final invoice (S4): the fake's own invoices here
       settlingInvoices(
         this: { invoices: (ids: string[]) => unknown },
@@ -2515,6 +2634,151 @@ describe("WebshopOrdersService.changeStatus", () => {
         result.order.pickupUnpaid,
       ],
       [false, false, kept, undefined],
+    );
+  });
+
+  /*
+    „RENDEZVE” (card 95d0169f). RED when: a closed pickup's missing money or invoice cannot be settled, or an open one's can; settling one
+    settles the other; a signal that is not there, or stands on something else by now, is settled unseen; a second press writes a second row;
+    a new invoice cancelled later stays silent.
+  */
+  it("a closed pickup's signals are settled one by one, as the page showed them", async () => {
+    const options: Parameters<typeof statusService>[0] = {
+      ...TRANSFER,
+      pickupClosed: {
+        at: "2026-12-29T17:00:00.000Z",
+        by: "Luca",
+        invoice: "later",
+        receiptNumber: null,
+        unpaid: "transfer",
+      },
+    };
+    const made = statusService(options);
+    const settle = (
+      signal: WebshopSignalSettleInput["signal"],
+      basis: string,
+    ) =>
+      made.orders.settleSignal(
+        "order_38",
+        { signal, basis, reason: "A pénztárnál fizetett" },
+        "user_1",
+        NOW,
+      );
+    const refusal = (attempt: Promise<unknown>) =>
+      assert.rejects(attempt, (error: unknown) => {
+        assert.equal((error as Error).constructor.name, "ConflictException");
+        assert.match((error as Error).message, /megváltozott vagy megszűnt/);
+        return true;
+      });
+    // still waiting to be collected: nothing to settle yet
+    await refusal(settle("pickup_unpaid", "transfer"));
+    await close(made, { withoutInvoice: "later", closeUnpaid: true });
+    const shown = await made.orders.detail("order_38", NOW);
+    assert.deepEqual(shown.signals, [
+      { signal: "pickup_unpaid", basis: "transfer" },
+      { signal: "invoice", basis: "none" },
+    ]);
+
+    made.audited.length = 0;
+    await refusal(settle("pickup_unpaid", "balance"));
+    await refusal(settle("placement_letter", "unsent"));
+    assert.deepEqual(made.audited, []);
+
+    const row = {
+      orderId: "order_38",
+      userId: "user_1",
+      signal: "pickup_unpaid",
+      basis: "transfer",
+      reason: "A pénztárnál fizetett",
+    };
+    const settled = {
+      by: "user_1",
+      at: "2026-12-30T10:00:00.000Z",
+      reason: row.reason,
+    };
+    for (const result of [
+      await settle("pickup_unpaid", "transfer"),
+      await settle("pickup_unpaid", "transfer"),
+    ])
+      assert.deepEqual(result.signals, [
+        { signal: "pickup_unpaid", basis: "transfer", settled },
+        { signal: "invoice", basis: "none" },
+      ]);
+    assert.deepEqual(made.audited, [row]);
+
+    // pressed by mistake: taken back once, however many times it is pressed, and it can be settled again
+    const reopen = (basis: string) =>
+      made.orders.reopenSignal(
+        "order_38",
+        { signal: "pickup_unpaid", basis },
+        "user_2",
+        NOW,
+      );
+    await refusal(reopen("balance"));
+    for (const result of [await reopen("transfer"), await reopen("transfer")])
+      assert.deepEqual(result.signals?.[0], {
+        signal: "pickup_unpaid",
+        basis: "transfer",
+      });
+    assert.deepEqual(made.audited.slice(1), [
+      { ...row, userId: "user_2", reason: null },
+    ]);
+    const again = await settle("pickup_unpaid", "transfer");
+    assert.deepEqual(again.signals?.[0]?.settled, settled);
+
+    await settle("invoice", "none");
+    options.lastCancelled = "inv_9";
+    const later = await made.orders.detail("order_38", NOW);
+    assert.deepEqual(later.signals?.[1], {
+      signal: "invoice",
+      basis: "inv_9",
+    });
+  });
+
+  it("every closed order without an invoice has the signal, on the last cancelled one; a receipt, an invoice or a calling-off takes it away", async () => {
+    const signals = async (
+      options: Parameters<typeof statusService>[0],
+      choice: Parameters<typeof close>[1] = {},
+    ) => {
+      const made = statusService(options);
+      const open = await made.orders.detail("order_38", NOW);
+      assert.equal(open.signals, undefined);
+      await close(made, choice);
+      return (await made.orders.detail("order_38", NOW)).signals;
+    };
+    // a courier's order: nobody was asked at its closing
+    const sentOut = { ...PICKUP, storePickup: false };
+    assert.deepEqual(await signals(sentOut), [
+      { signal: "invoice", basis: "none" },
+    ]);
+    assert.deepEqual(await signals({ ...sentOut, lastCancelled: "inv_1" }), [
+      { signal: "invoice", basis: "inv_1" },
+    ]);
+    assert.equal(await signals({ ...sentOut, invoice: true }), undefined);
+    // called off in the shop after its closing
+    const calledOff = { ...sentOut, cancelled: false };
+    const made = statusService(calledOff);
+    await close(made);
+    calledOff.cancelled = true;
+    assert.equal(
+      (await made.orders.detail("order_38", NOW)).signals,
+      undefined,
+    );
+    assert.equal(
+      await signals(
+        {
+          ...PICKUP,
+          pickupClosed: {
+            at: "2026-12-29T17:00:00.000Z",
+            by: "Luca",
+            invoice: "receipt",
+            receiptNumber: "2876/00003",
+            unpaid: null,
+          },
+        },
+        { withoutInvoice: "receipt" },
+      ),
+      undefined,
     );
   });
 

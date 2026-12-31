@@ -48,6 +48,8 @@ import {
   type WebshopParcelTracking,
   type WebshopTransferReceiptInput,
   type WebshopTransferRefundInput,
+  type WebshopSignalRef,
+  type WebshopSignalSettleInput,
   type BillingIssueConfirmation,
   type WebshopInvoiceConfirmation,
   type WebshopInvoiceIssueResult,
@@ -98,6 +100,7 @@ import {
   TransferReceivedDialog,
   TransferRefundDialog,
 } from "./webshop-order-edits";
+import { SignalsSection, settledSignal } from "./webshop-order-signals";
 import {
   WebshopOrderLoyalty,
   type LoyaltyCardApi,
@@ -915,6 +918,14 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     setOrder(result);
     setNow(Date.now());
   };
+  const settleSignal = async (input: WebshopSignalSettleInput) => {
+    setOrder(await webshopOrdersApi.settleSignal(token, id, input));
+    setNow(Date.now());
+  };
+  const reopenSignal = async (input: WebshopSignalRef) => {
+    setOrder(await webshopOrdersApi.reopenSignal(token, id, input));
+    setNow(Date.now());
+  };
   const recordTransferRefund = async (input: WebshopTransferRefundInput) => {
     setOrder(await webshopOrdersApi.recordTransferRefund(token, id, input));
     setNow(Date.now());
@@ -1065,6 +1076,8 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           onSearchVariants={searchVariants}
           onReleaseHold={releaseHold}
           onSettleManualRefund={settleManualRefund}
+          onSettleSignal={settleSignal}
+          onReopenSignal={reopenSignal}
           onRecordTransferRefund={recordTransferRefund}
           onSendPaymentLink={sendPaymentLink}
           onUpdateAddress={updateAddress}
@@ -1094,8 +1107,14 @@ const NOT_INVOICEABLE: readonly (WebshopOrderStatus | null)[] = [
 function PickupClosedNote({ order }: { order: WebshopOrderDetail }) {
   const closed = order.status.code === "closed";
   const said = order.pickupClosed;
-  const unpaid = closed && order.pickupUnpaid;
-  const invoice = closed && order.pickupInvoiceMissing && said?.invoice;
+  // what was settled by hand is said in the signals' own section
+  const unpaid =
+    closed && !settledSignal(order, "pickup_unpaid") && order.pickupUnpaid;
+  const invoice =
+    closed &&
+    !settledSignal(order, "invoice") &&
+    order.pickupInvoiceMissing &&
+    said?.invoice;
   if (!unpaid && !invoice) return null;
   return (
     <p
@@ -3543,6 +3562,8 @@ function OrderBody({
   onSearchVariants,
   onReleaseHold,
   onSettleManualRefund,
+  onSettleSignal,
+  onReopenSignal,
   onRecordTransferRefund,
   onSendPaymentLink,
   onUpdateAddress,
@@ -3619,6 +3640,8 @@ function OrderBody({
   onReleaseHold: (notifyCustomer: boolean) => Promise<string>;
   /** „Visszatérítve” (kártya abf3f8f4): a kézi kártya-visszatérítés rendezése; a „ki” a szerveren a bejelentkezett felhasználó. */
   onSettleManualRefund: (note: string) => Promise<void>;
+  onSettleSignal: (input: WebshopSignalSettleInput) => Promise<void>;
+  onReopenSignal: (input: WebshopSignalRef) => Promise<void>;
   onRecordTransferRefund: (input: WebshopTransferRefundInput) => Promise<void>;
   onSendPaymentLink: (notifyCustomer: boolean) => Promise<string>;
   onUpdateAddress: (input: WebshopOrderAddressInput) => Promise<void>;
@@ -3719,7 +3742,8 @@ function OrderBody({
                   {confirmationMissingText(order)}
                 </span>
               ) : null}
-              {order.placementLetterMissing ? (
+              {order.placementLetterMissing &&
+              !settledSignal(order, "placement_letter") ? (
                 <span
                   className="block font-medium text-pilot-red-700"
                   data-testid="leadaskori-level"
@@ -3760,6 +3784,15 @@ function OrderBody({
           }}
           onClose={() => setStatusOpen(false)}
           onSubmit={onChangeStatus}
+        />
+      ) : null}
+
+      {order.signals ? (
+        <SignalsSection
+          signals={order.signals}
+          canManage={canManage}
+          onSettle={onSettleSignal}
+          onReopen={onReopenSignal}
         />
       ) : null}
 
