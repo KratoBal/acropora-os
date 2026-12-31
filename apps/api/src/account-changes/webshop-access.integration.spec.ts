@@ -181,7 +181,7 @@ describe("Webshop access watch", { skip: gate.mode === "skip" }, () => {
     assert.equal((await scheduler.runOnce()).outcome, "NEW");
     assert.equal(told.length, 2);
     // 02:00: unreadable for hours, said at eight; readable again at ten at night, said the next morning
-    shop.status = 401;
+    shop.status = 502;
     await scheduler.runOnce();
     later(5 * HOUR);
     await scheduler.runOnce();
@@ -196,6 +196,38 @@ describe("Webshop access watch", { skip: gate.mode === "skip" }, () => {
     later(10 * HOUR);
     await scheduler.runOnce();
     assert.match(told[3]!.title, /újra ellenőrizhetők/);
+  });
+
+  it("our key refused for an hour is said at night too, another failure in between starts the hour again", async () => {
+    const { shop, scheduler, told, later } = await setup();
+    await scheduler.runOnce();
+    // 23:00 in Budapest
+    later(12 * 60 * 60_000);
+    const fail = async (status: number, ms: number) => {
+      shop.status = status;
+      later(ms);
+      await scheduler.runOnce();
+      return told.length;
+    };
+    assert.equal(await fail(401, 0), 1);
+    assert.equal(await fail(502, WEBSHOP_ACCESS_BLIND_MS - 1), 1);
+    assert.equal(await fail(401, 1), 1);
+    assert.equal(await fail(401, WEBSHOP_ACCESS_BLIND_MS - 1), 1);
+    assert.equal(await fail(401, 1), 2);
+    assert.match(told[1]!.body, /^A webshop legalább egy órája elutasítja/);
+    assert.equal(await fail(401, WEBSHOP_ACCESS_BLIND_MS), 2);
+  });
+
+  it("a shop that could be read in between has not refused our key for an hour", async () => {
+    const { shop, scheduler, told, later } = await setup();
+    await scheduler.runOnce();
+    later(12 * 60 * 60_000);
+    for (const status of [401, 200, 401, 401]) {
+      shop.status = status;
+      await scheduler.runOnce();
+      later(WEBSHOP_ACCESS_BLIND_MS / 3);
+    }
+    assert.equal(told.length, 1);
   });
 
   it("reads a key's date as the shop does", async () => {

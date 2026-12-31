@@ -307,7 +307,8 @@ amelyeknek nem kell értesítés.
 
 Este tíz és reggel nyolc között (Budapest) csak a valódi riasztás megy ki:
 tulajdonos vagy admin fiókjának változása, neki szóló gépi token, a webshop új
-adminja vagy titkos kulcsa. A többi reggel nyolckor, egy értesítésben, a
+adminja vagy titkos kulcsa, és ha a webshop egy órája elutasítja az OS
+kulcsát. A többi reggel nyolckor, egy értesítésben, a
 belépési zárolások az egész éjszakáról. A
 figyelés indulásának idejét a `DomainEvent` őrzi (`access.watch.started`):
 ami előtte történt, éjjel nem szól, és onnan csak az emberek fiókjai
