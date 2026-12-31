@@ -74,6 +74,34 @@ export function concernedEmail(row: AuditRow): string | null {
   return typeof adminEmail === "string" ? adminEmail : null;
 }
 
+/** An account as the notice needs it. */
+export interface AccountPerson {
+  name: string;
+  email: string;
+  /** an owner or an admin today */
+  isAdmin: boolean;
+}
+
+/** Whose account a machine token works for, `null` when it stands for itself. */
+export function boundUserId(row: AuditRow): string | null {
+  const id = object(row.metadata).boundUserId;
+  return row.action === "service_token.created" && typeof id === "string"
+    ? id
+    : null;
+}
+
+/**
+ * A REAL ALARM, told at night too: whatever is told about an account that is an owner's or an admin's, or was until this change, and a token
+ * that works for one.
+ */
+export function isAlarm(
+  row: AuditRow,
+  people: ReadonlyMap<string, AccountPerson>,
+): boolean {
+  const whose = boundUserId(row) ?? row.entityId ?? "";
+  return concernedEmail(row) !== null || people.get(whose)?.isAdmin === true;
+}
+
 /** The change in a few words, or `null` when nobody has to be told. `name`: whose account it is. */
 export function accountChangeText(row: AuditRow, name: string): string | null {
   const data = object(row.metadata);
@@ -133,11 +161,13 @@ export interface AccountChange {
   /** `null`: a command on the server, no signed-in person */
   actor: string | null;
   at: Date;
+  /** see `isAlarm` */
+  alarm: boolean;
 }
 
 /** All the changes, and `short` when a push cannot hold them. */
 export function accountChangeNotice(
-  changes: readonly AccountChange[],
+  changes: readonly Omit<AccountChange, "alarm">[],
 ): AccessNotice {
   const lines = changes.map(
     ({ text, actor, at }) =>

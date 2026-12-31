@@ -164,6 +164,40 @@ describe("Webshop access watch", { skip: gate.mode === "skip" }, () => {
     assert.equal(told.length, 3);
   });
 
+  it("at night a new one is told at once, the first list and an unreadable shop wait for eight", async () => {
+    const { shop, scheduler, told, later } = await setup();
+    const HOUR = 60 * 60_000;
+    // 22:00 in Budapest
+    later(11 * HOUR);
+    assert.deepEqual(await scheduler.runOnce(), {
+      outcome: "WAITING",
+      fresh: 2,
+      reached: 0,
+    });
+    later(10 * HOUR);
+    assert.equal((await scheduler.runOnce()).outcome, "BASELINE");
+    later(18 * HOUR);
+    shop.users.push({ id: id("u3"), email: "ejjel@web.example" });
+    assert.equal((await scheduler.runOnce()).outcome, "NEW");
+    assert.equal(told.length, 2);
+    // 02:00: unreadable for hours, said at eight; readable again at ten at night, said the next morning
+    shop.status = 401;
+    await scheduler.runOnce();
+    later(5 * HOUR);
+    await scheduler.runOnce();
+    assert.equal(told.length, 2);
+    later(HOUR);
+    await scheduler.runOnce();
+    assert.match(told[2]!.title, /nem ellenőrizhetők/);
+    shop.status = 200;
+    later(14 * HOUR);
+    await scheduler.runOnce();
+    assert.equal(told.length, 3);
+    later(10 * HOUR);
+    await scheduler.runOnce();
+    assert.match(told[3]!.title, /újra ellenőrizhetők/);
+  });
+
   it("reads a key's date as the shop does", async () => {
     const { shop, scheduler, told } = await setup();
     const key = (name: string, revoked_at: string) => ({

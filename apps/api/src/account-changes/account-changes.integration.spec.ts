@@ -16,6 +16,7 @@ import type { NotificationsService } from "../notifications/notifications.servic
 import { main } from "../tasks/service-token.cli.js";
 import { ServiceTokenRepository } from "../tasks/service-token.repository.js";
 import { UsersRepository } from "../users/users.repository.js";
+import { startOfBudapestDay } from "../dashboard/budapest-day.js";
 import { AccountChangeRepository } from "./account-change.repository.js";
 import {
   ACCOUNT_CHANGE_RETRY_MS,
@@ -31,6 +32,9 @@ import { AdminNoticeService } from "./admin-notice.service.js";
  */
 const gate = integrationDatabaseGate(process.env);
 const PREFIX = `acct-chg-${Date.now() % 1_000_000}`;
+/** Today by the Budapest clock, whenever the tests run. */
+const today = (hour: number) =>
+  new Date(startOfBudapestDay(new Date()).getTime() + hour * 60 * 60_000);
 
 describe(
   "Account changes on PostgreSQL",
@@ -66,7 +70,12 @@ describe(
     /** the database may hold other people's changes and admins: only ours are looked at */
     const run = async (
       push: "reaches" | "misses" | "breaks",
-      { mailWorks = true, skip = "" } = {},
+      {
+        mailWorks = true,
+        skip = "",
+        at = today(12),
+        started = new Date(0),
+      } = {},
     ) => {
       const pushes: { userIds: readonly string[]; body: string }[] = [];
       const mails: { to: readonly string[]; text: string }[] = [];
@@ -110,7 +119,14 @@ describe(
         log,
         { ACCESS_NOTICE_SKIP_EMAILS: skip },
       );
-      const scheduler = new AccountChangeScheduler(repository, notices, log);
+      const scheduler = new AccountChangeScheduler(
+        repository,
+        notices,
+        Object.assign(new NotificationLogRepository(), {
+          accessWatchStartedAt: async () => started,
+        }),
+      );
+      scheduler.now = () => at;
       const result = await scheduler.runOnce();
       return { result, pushes, mails, scheduler, subjects };
     };
@@ -179,7 +195,7 @@ describe(
       // the same process waits before it tries again
       assert.equal((await failed.scheduler.runOnce()).outcome, "WAITING");
       failed.scheduler.now = () =>
-        new Date(Date.now() + ACCOUNT_CHANGE_RETRY_MS);
+        new Date(today(12).getTime() + ACCOUNT_CHANGE_RETRY_MS);
       assert.equal((await failed.scheduler.runOnce()).outcome, "RAN");
       // nobody was reached: told again. The new one is an admin by now, and has no phone either
       const { result, pushes, mails } = await run("reaches");
@@ -308,7 +324,7 @@ describe(
       assert.equal((await first.scheduler.runOnce()).outcome, "IDLE");
       assert.equal(await tries(), 1);
       first.scheduler.now = () =>
-        new Date(Date.now() + ACCOUNT_CHANGE_RETRY_MS);
+        new Date(today(12).getTime() + ACCOUNT_CHANGE_RETRY_MS);
       await first.scheduler.runOnce();
       assert.equal(await tries(), 2);
       const second = await run("reaches");
@@ -380,6 +396,114 @@ describe(
         await prisma.auditLog.count({ where: { entityType: "ServiceToken" } }),
         before,
       );
+    });
+
+    /** two ordinary changes and three about an admin; `made`: what is told of each */
+    const mixed = async () => {
+      const row = (
+        action: string,
+        entityId: string,
+        metadata: Record<string, string> = {},
+      ) =>
+        prisma.auditLog.create({
+          data: {
+            action,
+            entityType: action.startsWith("user.") ? "User" : "ServiceToken",
+            entityId,
+            userId: admin,
+            metadata,
+          },
+        });
+      const machine = `${PREFIX}-gep`;
+      ids.push(machine);
+      const plain = await person(`Szerelo${ids.length}`, "SERVICE");
+      await row("user.created", plain, { role: "SERVICE" });
+      await row("service_token.created", machine, { name: "magában" });
+      await row("service_token.created", machine, {
+        name: "adminé",
+        // in no other row: it has to be looked up for this one
+        boundUserId: await person(`Gazda${ids.length}`, "ADMIN"),
+      });
+      await row("user.password-changed", withPhone);
+      // no admin any more, was one until this
+      await row("user.deactivated", plain, { adminEmail: email("Volt") });
+    };
+
+    it("at night only what is about an admin goes out, the rest in one notice in the morning", async () => {
+      await mixed();
+      for (const at of [today(5), today(23)]) {
+        const night = await run("reaches", { at });
+        const lines = night.pushes[0]?.body.split("\n") ?? [];
+        if (at.getTime() === today(5).getTime()) {
+          assert.equal(night.result.due, 3);
+          assert.equal(lines.length, 3);
+          assert.match(lines[0]!, /^Új gépi token: adminé/);
+          assert.match(lines[1]!, /^Más állított új jelszót/);
+          assert.match(lines[2]!, /^Kikapcsolt admin fiók/);
+        } else {
+          assert.deepEqual(night.result, {
+            outcome: "WAITING",
+            due: 2,
+            reached: 0,
+          });
+          assert.deepEqual(night.pushes, []);
+        }
+      }
+      const { pushes, result } = await run("reaches");
+      assert.deepEqual([pushes.length, result.due], [1, 2]);
+      assert.match(
+        pushes[0]!.body,
+        /^Új felhasználó: .*\nÚj gépi token: magában/,
+      );
+    });
+
+    it("what is older than the watch waits for the morning, and only the people's accounts are told of it", async () => {
+      await mixed();
+      await activated(admin);
+      const history = {
+        started: new Date(Date.now() + 60_000),
+        skip: email("Admin"),
+      };
+      const night = await run("reaches", { ...history, at: today(5) });
+      assert.deepEqual(night.result, {
+        outcome: "WAITING",
+        due: 3,
+        reached: 0,
+      });
+      assert.deepEqual(night.pushes, []);
+      const { pushes } = await run("reaches", history);
+      assert.equal(pushes[0]!.body.split("\n").length, 3);
+      assert.doesNotMatch(pushes[0]!.body, /token|Kitalált Admin:/);
+      assert.equal((await run("reaches", history)).result.outcome, "IDLE");
+      // the same rows are no history to a watch that was there already
+      assert.equal(
+        (await run("reaches", { skip: history.skip })).result.due,
+        3,
+      );
+    });
+
+    it("the watch's start is written once, before the first reading", async () => {
+      const first = await log.accessWatchStartedAt(today(12));
+      try {
+        assert.deepEqual(await log.accessWatchStartedAt(today(13)), first);
+      } finally {
+        await prisma.domainEvent.deleteMany({
+          where: { aggregateType: "AccessWatch", occurredAt: today(12) },
+        });
+      }
+      const steps: string[] = [];
+      const scheduler = new AccountChangeScheduler(
+        {
+          changesSince: async () => (steps.push("read"), []),
+        } as unknown as AccountChangeRepository,
+        {} as AdminNoticeService,
+        {
+          accessWatchStartedAt: async (now: Date) => (steps.push("start"), now),
+        } as unknown as NotificationLogRepository,
+      );
+      await scheduler.runOnce();
+      await scheduler.runOnce();
+      assert.deepEqual(steps, ["start", "read", "read"]);
     });
 
     it("a sign-in and a lock leave a row without an address, an unknown account none", async () => {

@@ -94,13 +94,17 @@ export class AdminNoticeService implements OnModuleInit {
     };
   }
 
+  /** An account on the list of those that get no notice: a machine's. */
+  isLeftOut(email: string): boolean {
+    return accessNoticeSkips(this.environment).has(email.toLowerCase());
+  }
+
   /** The person whose account it is, by e-mail. A left-out address counts as told: there is nobody behind it. */
   async tellConcerned(
     { subjects, title, body }: AccessNotice,
     { userId, email }: { userId: string; email: string },
   ): Promise<boolean> {
-    if (accessNoticeSkips(this.environment).has(email.toLowerCase()))
-      return true;
+    if (this.isLeftOut(email)) return true;
     const attempt = await this.post(email, { title, body }, FOOTER_CONCERNED);
     await this.log.recordAccessNotice({
       subjects,

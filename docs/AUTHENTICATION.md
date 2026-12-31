@@ -304,6 +304,13 @@ is kap levelet. Ugyanez az út szól a webshop admin fiókjairól és titkos
 kulcsairól. Az `ACCESS_NOTICE_SKIP_EMAILS` listáján a gépi fiókok állnak,
 amelyeknek nem kell értesítés.
 
+Este tíz és reggel nyolc között (Budapest) csak a valódi riasztás megy ki:
+tulajdonos vagy admin fiókjának változása, neki szóló gépi token, a webshop új
+adminja vagy titkos kulcsa. A többi reggel nyolckor, egy értesítésben. A
+figyelés indulásának idejét a `DomainEvent` őrzi (`access.watch.started`):
+ami előtte történt, éjjel nem szól, és onnan csak az emberek fiókjai
+számítanak, a kulcsok, a gépi tokenek és a gépi fiókok nem.
+
 ### Jelszó beállítása egy felhasználónak
 
 A `passwordHash` mezőt a felhasználó-kezelés (`users/users.repository.ts`)

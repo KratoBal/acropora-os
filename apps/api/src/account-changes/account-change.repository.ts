@@ -1,7 +1,12 @@
 import { Injectable } from "@nestjs/common";
 import { Repository } from "@acropora/database";
 
-import { type AuditRow, WATCHED } from "./account-change-notice.js";
+import { isAdminRole } from "../users/user-audit.js";
+import {
+  type AccountPerson,
+  type AuditRow,
+  WATCHED,
+} from "./account-change-notice.js";
 
 /** What the notice reads: the audit log, the names in it, and who is told. Writes nothing. */
 @Injectable()
@@ -29,12 +34,17 @@ export class AccountChangeRepository extends Repository {
     });
   }
 
-  async names(ids: readonly string[]): Promise<Map<string, string>> {
+  async people(ids: readonly string[]): Promise<Map<string, AccountPerson>> {
     const users = await this.database.user.findMany({
       where: { id: { in: [...new Set(ids)] } },
-      select: { id: true, displayName: true },
+      select: { id: true, displayName: true, email: true, role: true },
     });
-    return new Map(users.map((user) => [user.id, user.displayName]));
+    return new Map(
+      users.map(({ id, displayName, email, role }) => [
+        id,
+        { name: displayName, email, isAdmin: isAdminRole(role) },
+      ]),
+    );
   }
 
   admins(): Promise<{ id: string; email: string }[]> {

@@ -352,6 +352,28 @@ export class NotificationLogRepository extends Repository {
       });
   }
 
+  /** When the watch of the accesses first ran here: written once, the earliest row counts. What is older is history to it. */
+  async accessWatchStartedAt(now: Date): Promise<Date> {
+    const eventType = "access.watch.started";
+    const first = await this.database.domainEvent.findFirst({
+      where: { eventType },
+      orderBy: { occurredAt: "asc" },
+      select: { occurredAt: true },
+    });
+    if (first) return first.occurredAt;
+    await this.database.domainEvent.create({
+      data: {
+        id: randomUUID(),
+        eventType,
+        aggregateType: "AccessWatch",
+        aggregateId: "accounts",
+        payload: {},
+        occurredAt: now,
+      },
+    });
+    return now;
+  }
+
   /** Which of these somebody has been told about: a row that holds only failures does not count, as at the game's notice. */
   async accessNoticesTold(
     type: AccessSubject["type"],

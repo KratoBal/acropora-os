@@ -14,6 +14,7 @@ import {
 import { MedusaCredentialProvider } from "../integrations/medusa/medusa-credential.provider.js";
 import { NotificationLogRepository } from "../notifications/notification-log.repository.js";
 import { AdminNoticeService } from "./admin-notice.service.js";
+import { isNight } from "./night.js";
 
 /** Every quarter of an hour, the first one two minutes after start. */
 export const WEBSHOP_ACCESS_INTERVAL_MS = 15 * 60_000;
@@ -22,7 +23,7 @@ export const WEBSHOP_ACCESS_STARTUP_DELAY_MS = 2 * 60_000;
 export const WEBSHOP_ACCESS_BLIND_MS = 60 * 60_000;
 
 export interface WebshopAccessRun {
-  outcome: "IDLE" | "BASELINE" | "NEW" | "UNREADABLE" | "FAILED";
+  outcome: "IDLE" | "BASELINE" | "NEW" | "WAITING" | "UNREADABLE" | "FAILED";
   /** accounts and keys nobody has been told about yet */
   fresh: number;
   reached: number;
@@ -38,6 +39,8 @@ const line = ({ kind, id, name }: MedusaAdminAccess) =>
  *
  * THE BASELINE IS WHAT WAS TOLD: the notification log keeps every account and key somebody has been told about. When it knows none of today's,
  * this is the first look, and the notice lists all of them: a stranger who is there already must be seen too.
+ *
+ * AT NIGHT (`night.ts`) a new account or key is told at once; the first list, and that the shop cannot be read or can be again, wait for eight.
  *
  * OUR OWN KEY REPLACEMENT is told like any other new key, on purpose.
  */
@@ -92,6 +95,8 @@ export class WebshopAccessScheduler implements OnModuleInit, OnModuleDestroy {
       if (fresh.length === 0) return { outcome: "IDLE", fresh: 0, reached: 0 };
 
       const first = told.size === 0;
+      if (first && isNight(this.now()))
+        return { outcome: "WAITING", fresh: fresh.length, reached: 0 };
       const accounts = access.filter(({ kind }) => kind === "account").length;
       const { reached } = await this.admins.tell({
         subjects: fresh.map(({ id }) => ({ type: "WebshopAccess", id })),
@@ -136,7 +141,11 @@ export class WebshopAccessScheduler implements OnModuleInit, OnModuleDestroy {
       `Webshop access not readable: ${error instanceof Error ? error.name : "UNKNOWN"}${status}`,
     );
     let reached = 0;
-    if (!this.blindTold && now - this.blindSince >= WEBSHOP_ACCESS_BLIND_MS) {
+    if (
+      !this.blindTold &&
+      now - this.blindSince >= WEBSHOP_ACCESS_BLIND_MS &&
+      !isNight(this.now())
+    ) {
       ({ reached } = await this.admins.tell({
         subjects: [],
         title: "A webshop hozzáférései nem ellenőrizhetők",
@@ -149,7 +158,7 @@ export class WebshopAccessScheduler implements OnModuleInit, OnModuleDestroy {
 
   private async readable(): Promise<void> {
     this.blindSince = null;
-    if (!this.blindTold) return;
+    if (!this.blindTold || isNight(this.now())) return;
     this.blindTold = false;
     await this.admins.tell({
       subjects: [],

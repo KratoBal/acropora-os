@@ -6,9 +6,11 @@ import {
   accountChangeText,
   type AuditRow,
   concernedEmail,
+  isAlarm,
   roleGivesMore,
   WATCHED,
 } from "./account-change-notice.js";
+import { isNight } from "./night.js";
 
 /**
  * WHAT THE ADMINS ARE TOLD. RED when: a change they have to hear about says nothing, an ordinary edit sends a push, or the words do not say
@@ -123,6 +125,37 @@ describe("the notice of an account change", () => {
     assert.equal(roleGivesMore("ADMIN", "SERVICE"), false);
     assert.equal(roleGivesMore("ADMIN", "ADMIN"), false);
     assert.equal(roleGivesMore("SERVICE", "NEW_ROLE"), true);
+  });
+
+  it("an alarm is a change of an admin's account, or of one that was an admin's until now", () => {
+    const account = (isAdmin: boolean) =>
+      new Map([["target", { name: "A", email: "a@web.example", isAdmin }]]);
+    const changed = row("user.password-changed");
+    assert.equal(isAlarm(changed, account(true)), true);
+    assert.equal(isAlarm(changed, account(false)), false);
+    assert.equal(isAlarm(changed, new Map()), false);
+    const lowered = row("user.updated", { adminEmail: "a@web.example" });
+    assert.equal(isAlarm(lowered, account(false)), true);
+    const token = (boundUserId: string | null) =>
+      row("service_token.created", { boundUserId });
+    assert.equal(isAlarm(token("target"), account(true)), true);
+    assert.equal(isAlarm(token("target"), account(false)), false);
+  });
+
+  it("the night is from ten to eight in Budapest, in winter and in summer", () => {
+    const night = (iso: string) => isNight(new Date(iso));
+    assert.deepEqual(
+      ["06:59", "07:00", "20:59", "21:00", "23:30"].map((time) =>
+        night(`2026-12-31T${time}:00Z`),
+      ),
+      [true, false, false, true, true],
+    );
+    assert.deepEqual(
+      ["05:59", "06:00", "19:59", "20:00", "22:30"].map((time) =>
+        night(`2026-07-01T${time}:00Z`),
+      ),
+      [true, false, false, true, true],
+    );
   });
 
   it("puts who and when into the push, by the Budapest clock", () => {

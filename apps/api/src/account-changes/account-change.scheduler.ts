@@ -10,11 +10,15 @@ import {
   type AccountChange,
   accountChangeNotice,
   accountChangeText,
+  type AccountPerson,
   type AuditRow,
+  boundUserId,
   concernedEmail,
+  isAlarm,
 } from "./account-change-notice.js";
 import { AccountChangeRepository } from "./account-change.repository.js";
 import { AdminNoticeService } from "./admin-notice.service.js";
+import { isNight } from "./night.js";
 
 /** Every minute, the first one a minute after start. */
 export const ACCOUNT_CHANGE_INTERVAL_MS = 60_000;
@@ -43,6 +47,11 @@ export interface AccountChangeRun {
  *
  * TOLD ONCE: a change counts as told when the notification log holds a row of it with somebody reached, as at the sourcing reminder. A run
  * that reaches nobody tries again a quarter of an hour later, until the window ends. At least once, not exactly once.
+ *
+ * AT NIGHT only a real alarm goes out (`night.ts`, `isAlarm`), the rest in one notice at eight.
+ *
+ * WHAT IS OLDER THAN THE WATCH ITSELF is history: never an alarm at night, and only people's accounts are told of it, not the connections' keys,
+ * the machine tokens and the left-out accounts: setting up the watch comes with those.
  */
 @Injectable()
 export class AccountChangeScheduler implements OnModuleInit, OnModuleDestroy {
@@ -51,6 +60,7 @@ export class AccountChangeScheduler implements OnModuleInit, OnModuleDestroy {
   private stopped = false;
   private waitUntil = 0;
   private concernedWaitUntil = 0;
+  private started: Date | null = null;
   now: () => Date = () => new Date();
 
   constructor(
@@ -72,17 +82,19 @@ export class AccountChangeScheduler implements OnModuleInit, OnModuleDestroy {
   /** One run. Counts only in the log: no name. */
   async runOnce(): Promise<AccountChangeRun> {
     try {
+      // before anything is read: a change made after this is no history
+      this.started ??= await this.log.accessWatchStartedAt(this.now());
       const rows = await this.repository.changesSince(
         new Date(this.now().getTime() - ACCOUNT_CHANGE_WINDOW_MS),
       );
       if (rows.length === 0) return { outcome: "IDLE", due: 0, reached: 0 };
-      const names = await this.repository.names(
+      const people = await this.repository.people(
         rows
-          .flatMap((row) => [row.entityId, row.userId])
+          .flatMap((row) => [row.entityId, row.userId, boundUserId(row)])
           .filter((id) => id !== null),
       );
-      await this.tellConcerned(rows, names);
-      return await this.tellAdmins(rows, names);
+      await this.tellConcerned(rows, people);
+      return await this.tellAdmins(rows, people);
     } catch (error) {
       // tried again, but not every minute: the notice may have gone out and only its log row failed
       this.waitUntil = this.now().getTime() + ACCOUNT_CHANGE_RETRY_MS;
@@ -93,7 +105,7 @@ export class AccountChangeScheduler implements OnModuleInit, OnModuleDestroy {
 
   private async tellAdmins(
     rows: readonly AuditRow[],
-    names: ReadonlyMap<string, string>,
+    people: ReadonlyMap<string, AccountPerson>,
   ): Promise<AccountChangeRun> {
     if (this.now().getTime() < this.waitUntil)
       return { outcome: "WAITING", due: 0, reached: 0 };
@@ -101,10 +113,15 @@ export class AccountChangeScheduler implements OnModuleInit, OnModuleDestroy {
       "AuditLog",
       rows.map((row) => row.id),
     );
-    const due = rows
+    const waiting = rows
       .filter((row) => !told.has(row.id))
-      .flatMap((row) => this.change(row, names));
-    if (due.length === 0) return { outcome: "IDLE", due: 0, reached: 0 };
+      .flatMap((row) => this.change(row, people));
+    if (waiting.length === 0) return { outcome: "IDLE", due: 0, reached: 0 };
+    const due = isNight(this.now())
+      ? waiting.filter(({ alarm }) => alarm)
+      : waiting;
+    if (due.length === 0)
+      return { outcome: "WAITING", due: waiting.length, reached: 0 };
 
     const { reached } = await this.admins.tell(accountChangeNotice(due));
     if (reached === 0)
@@ -118,7 +135,7 @@ export class AccountChangeScheduler implements OnModuleInit, OnModuleDestroy {
   /** What breaks here does not take the admins' notice with it. */
   private async tellConcerned(
     rows: readonly AuditRow[],
-    names: ReadonlyMap<string, string>,
+    people: ReadonlyMap<string, AccountPerson>,
   ): Promise<void> {
     if (this.now().getTime() < this.concernedWaitUntil) return;
     let failed = false;
@@ -133,7 +150,7 @@ export class AccountChangeScheduler implements OnModuleInit, OnModuleDestroy {
         if (told.has(row.id) || !email || !row.entityId) continue;
         const delivered = await this.admins.tellConcerned(
           {
-            ...accountChangeNotice(this.change(row, names)),
+            ...accountChangeNotice(this.change(row, people)),
             subjects: [{ type: "AuditLogConcerned", id: row.id }],
           },
           { userId: row.entityId, email },
@@ -150,14 +167,27 @@ export class AccountChangeScheduler implements OnModuleInit, OnModuleDestroy {
 
   private change(
     row: AuditRow,
-    names: ReadonlyMap<string, string>,
+    people: ReadonlyMap<string, AccountPerson>,
   ): AccountChange[] {
-    const text = accountChangeText(
-      row,
-      names.get(row.entityId ?? "") ?? "törölt fiók",
-    );
-    const actor = row.userId ? (names.get(row.userId) ?? null) : null;
-    return text ? [{ id: row.id, text, actor, at: row.createdAt }] : [];
+    const person = people.get(row.entityId ?? "");
+    const history = !this.started || row.createdAt < this.started;
+    if (
+      history &&
+      (!row.action.startsWith("user.") ||
+        (person && this.admins.isLeftOut(person.email)))
+    )
+      return [];
+    const text = accountChangeText(row, person?.name ?? "törölt fiók");
+    if (!text) return [];
+    return [
+      {
+        id: row.id,
+        text,
+        actor: people.get(row.userId ?? "")?.name ?? null,
+        at: row.createdAt,
+        alarm: !history && isAlarm(row, people),
+      },
+    ];
   }
 
   /** Only the kind and the code: a database error can quote a value. */
