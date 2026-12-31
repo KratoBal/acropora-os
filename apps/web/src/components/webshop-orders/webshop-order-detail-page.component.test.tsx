@@ -549,9 +549,9 @@ describe("WebshopOrderDetailPage", () => {
       ),
     ).toEqual([
       expect.stringMatching(
-        /^Hűségpont \(8000 pont, 8500\sFt visszaírva a vevőnek\)$/,
+        /^Hűségpont \(8000 pont, 8500\sFt pontként visszaírva\)$/,
       ),
-      expect.stringMatching(/^Hűségpont \(8500\sFt visszaírva a vevőnek\)$/),
+      expect.stringMatching(/^Hűségpont \(8500\sFt pontként visszaírva\)$/),
     ]);
   });
 
