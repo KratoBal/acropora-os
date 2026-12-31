@@ -1,3 +1,4 @@
+import { SAME_INVOICE } from "../../billing/incoming-closed-copy.js";
 import {
   classifySuggestion,
   groupCopies,
@@ -15,6 +16,17 @@ import {
  * ALAPBÓL SZÁRAZ (`own-invoice-mark` mintájára): a jelentés megmondja, mi hova menne, az `--apply` ír, az `--undo` visszaáll. Az írás FELTÉTELES (csak a még `UNASSIGNED` sorra
  * hat), tehát egy közben meghozott döntést nem ír felül.
  */
+/**
+ * Amit az `--undo` visszaállít: ami ezzel (vagy a Javasolt számlák lapján) került félre. A bejövő számla átnézésénél lezárt másolat (`SAME_INVOICE`,
+ * kártya 92b141d0) NEM: az a számla adatlapjáról vonható vissza, és nem erre a listára való.
+ */
+export const undoWhere = (ids: readonly string[]) => ({
+  reviewState: { in: ["NOT_INVOICE", "RECEIPT", "COPY"] },
+  // a NULL ok külön ág: az SQL „nem egyenlő” a NULL sort kihagyná
+  OR: [{ reviewReason: null }, { reviewReason: { not: SAME_INVOICE } }],
+  ...(ids.length > 0 ? { id: { in: [...ids] } } : {}),
+});
+
 export interface SortRow extends ClassifiableDocument {
   id: string;
   receivedAt: Date | null;

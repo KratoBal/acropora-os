@@ -2,6 +2,7 @@ import { mailAuthorDisplayName } from "./mail-author.js";
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { richHtmlToText } from "@acropora/rich-text";
 import { capasuliConfig } from "./capasuli-gmail.config.js";
+import { contentTypeFromBytes } from "../service-assets/uploaded-file-type.js";
 type CapasuliGmailCredentials = ReturnType<
   typeof capasuliConfig
 >["credentials"];
@@ -130,7 +131,7 @@ export class CapasuliGmailClient {
         throw new CapasuliGmailError("CAPASULI_GMAIL_ATTACHMENT_TOO_LARGE");
       attachments.push({
         fileName: p.filename!,
-        contentType: p.mimeType || "application/octet-stream",
+        contentType: contentTypeFromBytes(buffer),
         buffer,
       });
     }
