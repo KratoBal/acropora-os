@@ -13,6 +13,9 @@ import { WebshopOrderAttention, waitingText } from "./webshop-order-attention";
 */
 const api = vi.hoisted(() => ({ attention: vi.fn() }));
 vi.mock("@/lib/api/webshop-orders", () => ({ webshopOrdersApi: api }));
+vi.mock("next/font/local", () => ({
+  default: () => ({ className: "font-pilot" }),
+}));
 
 const RESPONSE: WebshopOrderAttentionResponse = {
   available: true,
@@ -77,6 +80,34 @@ describe("WebshopOrderAttention", () => {
     expect(panel.textContent).toContain(
       "A webshop listája most nem olvasható.",
     );
+  });
+
+  // card 17b5e4ae. RED when: the missing money and the missing invoice read alike, or one hides the other; who closed it is not said
+  it("says of a closed pickup what was missing, the money or the invoice, and who closed it", async () => {
+    const closed = (
+      closedPickup: WebshopOrderAttentionResponse["items"][number]["closedPickup"],
+    ) => ({
+      ...RESPONSE.items[0]!,
+      kind: "pickup_closed_unsettled" as const,
+      orderId: `order_${closedPickup!.unpaid}_${closedPickup!.invoiceMissing}`,
+      closedPickup,
+    });
+    api.attention.mockResolvedValue({
+      available: true,
+      count: 3,
+      items: [
+        closed({ unpaid: "transfer", by: "Kis Anna" }),
+        closed({ invoiceMissing: true, by: null }),
+        closed({ unpaid: "card", invoiceMissing: true, by: "Kis Anna" }),
+      ],
+    });
+    render(<WebshopOrderAttention token="t" />);
+    const rows = await screen.findAllByTestId("figyelem-sor");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "#57: a bolti átvételt pénz nélkül (az átutalás nem érkezett meg) zárták le, 1 órája (Kis Anna)",
+      "#57: a bolti átvételt számla nélkül (a lezáráskor azt jelölték, hogy később készül) zárták le, 1 órája",
+      "#57: a bolti átvételt pénz nélkül (a kártyáról nem jött pénz) és számla nélkül (a lezáráskor azt jelölték, hogy később készül) zárták le, 1 órája (Kis Anna)",
+    ]);
   });
 
   it("shows nothing when nothing needs attention", async () => {
@@ -228,6 +259,29 @@ describe("WebshopOrderAttention", () => {
       expect(within(row).queryByTestId("figyelem-lezarva")).toBeNull();
     },
   );
+
+  // card a8daad20. RED when: a shop that knows the settling still sends to the internal note, or says that the row goes after 30 days; a covered one says that the money is here; the row asks to send money that may have been sent once
+  it("settled on the order's page: the row says so, and what is not known", async () => {
+    const row = (stripeRefundId: string, covered: boolean) => ({
+      ...RESPONSE.items[0]!,
+      kind: "card_refund_sent_back" as const,
+      cardRefund: { amount: 3000, stripeRefundId, shared: false, covered },
+    });
+    api.attention.mockResolvedValue({
+      available: true,
+      count: 2,
+      items: [row("re_1", false), row("re_2", true)],
+    });
+    render(<WebshopOrderAttention token="t" />);
+    const rows = await screen.findAllByTestId("figyelem-sor");
+    const text = rows.map((item) => item.textContent!.replace(/\s+/g, " "));
+    expect(text[0]).toBe(
+      "#57: a kártyás visszatérítést a bank visszaküldte, a pénz nálunk van, 1 órája. Összeg: 3000 Ft, a Stripe-ban: re_1. Mielőtt bármit küldenél, nyisd meg a rendelést: ott áll a teendő, és az is, ha egyszer már elküldték. Ha kész, ott jelöld rendezettnek.",
+    );
+    expect(text[1]).toContain("nem látszik, megvan-e a vevőnek, 1 órája");
+    expect(text[1]).toContain("Mielőtt bármit küldenél, nyisd meg");
+    expect(text[1]).not.toContain("a pénz nálunk van");
+  });
 
   // card 909d3764. RED when: the amount, Stripe's id or the way back is missing; the row, which stands after a transfer too, does not say to look first; a mixed cart is sent to Stripe; two refunds of one order are one row
   it("a live order's card refund the bank sent back: how much, which one, and what to do", async () => {

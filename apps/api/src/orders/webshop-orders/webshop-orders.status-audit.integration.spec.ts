@@ -226,6 +226,48 @@ describe(
       );
     });
 
+    // card 95d0169f. RED when: a settling is not read back whole, newest first, or another order's or another row is read as one
+    it("a signal settled by hand is kept with what it was about, why, who and when", async () => {
+      await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
+      const settle = (orderId: string, basis: string, reason: string | null) =>
+        repository.recordSignalSettled({
+          orderId,
+          userId,
+          signal: "pickup_unpaid",
+          basis,
+          reason,
+        });
+      await settle(ORDER, "transfer", "A pénztárnál fizetett");
+      await settle(ORDER, "balance", "A hátralékot elengedtük");
+      await settle(ORDER, "balance", null);
+      await settle(`${ORDER}_other`, "transfer", "Egy másik rendelés");
+      await repository.recordStatusChange({
+        userId,
+        orderId: ORDER,
+        from: "ready_for_pickup",
+        to: "closed",
+      });
+      const { displayName: by } = await prisma.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: { displayName: true },
+      });
+      const kept = await repository.signalSettlements([ORDER]);
+      assert.ok(kept.every((row) => !Number.isNaN(Date.parse(row.at))));
+      const row = { orderId: ORDER, signal: "pickup_unpaid", by, at: "" };
+      assert.deepEqual(
+        kept.map((one) => ({ ...one, at: "" })),
+        [
+          { ...row, basis: "balance", reason: "", reopened: true },
+          { ...row, basis: "balance", reason: "A hátralékot elengedtük" },
+          { ...row, basis: "transfer", reason: "A pénztárnál fizetett" },
+        ],
+      );
+      assert.deepEqual(await repository.signalSettlements([]), []);
+      await prisma.auditLog.deleteMany({
+        where: { entityId: { in: [ORDER, `${ORDER}_other`] } },
+      });
+    });
+
     it("a pickup's closing has its own row by what was chosen, and only a closing that went through is read back", async () => {
       await prisma.auditLog.deleteMany({ where: { entityId: ORDER } });
       assert.equal(await repository.pickupClosed(ORDER), null);
@@ -291,6 +333,29 @@ describe(
         personal,
       );
       assert.equal((await read()).unpaid, "shared_card");
+
+      // the list (card 17b5e4ae): the order once, by its last closing; not the ones closed on a receipt or refused by the shop
+      const listed = async () =>
+        (await repository.pickupsClosedUnsettled()).filter((row) =>
+          row.orderId.startsWith(ORDER),
+        );
+      const last = await repository.pickupClosed(ORDER);
+      assert.deepEqual(await listed(), [{ orderId: ORDER, ...last }]);
+      await repository.requestShippingOverride({
+        ...base,
+        orderId: `${ORDER}_refused`,
+        pickup: { invoice: "later", receiptNumber: null, unpaid: null },
+      });
+      const paid = { ...receipt, orderId: `${ORDER}_receipt` };
+      await repository.markShippingOverrideApplied(
+        await repository.requestShippingOverride(paid),
+        paid,
+      );
+      assert.equal((await listed()).length, 1);
+      await prisma.auditLog.deleteMany({
+        where: { entityId: { in: [`${ORDER}_refused`, `${ORDER}_receipt`] } },
+      });
+
       const kept = await rows();
       assert.deepEqual(
         kept.map((row) => row.action),

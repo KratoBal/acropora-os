@@ -265,7 +265,11 @@ export async function enqueueStockSyncOutboxEntry(
       variantId: params.variantId,
       warehouseId: params.warehouseId,
       status: { in: [...OUTBOX_SUPERSEDABLE_STATUSES] },
-      resolutionNote: { not: OUTBOX_BASELINE_UNKNOWN_NOTE },
+      // most open rows have no note, and `not` alone never matches a NULL in the database
+      OR: [
+        { resolutionNote: null },
+        { resolutionNote: { not: OUTBOX_BASELINE_UNKNOWN_NOTE } },
+      ],
     },
     data: {
       status: "SUCCEEDED",

@@ -44,6 +44,8 @@ export interface ForeignReadingInput {
     supplierName: string;
     /** YYYY-MM-DD */
     date: string;
+    /** `date` is the day the mail arrived: it says nothing of the issue date. */
+    dateIsArrival?: boolean;
     gross: string | null;
     currency: string;
     debits: readonly { amount: string; currency: string }[];
@@ -161,9 +163,9 @@ export function parseForeignDate(text: string): string | null {
     if (month)
       return validDate(Number(monthFirst[3]), month, Number(monthFirst[2]));
   }
-  // „3 October 2026”, „3. Oktober 2026”, „3 okt. 2026”
+  // „3 October 2026”, „3. Oktober 2026”, „3 okt. 2026”, „3-Oct-2026”
   const dayFirst = new RegExp(
-    String.raw`(?<!\d)(\d{1,2})\.?\s+${word}\s+(\d{4})`,
+    String.raw`(?<!\d)(\d{1,2})(?:\.?\s+|-)${word}(?:\s+|-)(\d{4})`,
     "u",
   ).exec(text);
   if (dayFirst) {
@@ -201,7 +203,7 @@ const DUE_LABEL =
 const SUPPLY_LABEL =
   /(date\s+of\s+supply|supply\s+date|delivery\s+date|leistungsdatum|lieferdatum|leveringsdatum|date\s+de\s+livraison|teljes[íi]t[ée]s(\s+d[áa]tuma)?)/iu;
 const NET_LABEL =
-  /(subtotal|sub-total|net\s+amount|total\s+excl(\.|uding|usive)?|amount\s+excl(\.|uding)?|nettobetrag|summe\s+netto|zwischensumme|netto|subtotaal|totaal\s+excl|montant\s+ht|total\s+ht|sous-total|nett[óo](\s+[öo]sszesen)?)/iu;
+  /(subtotal|sub-total|net\s+amount|total\s+excl(\.|uding|usive)?|amount\s+excl(\.|uding)?|nettobetrag|summe\s+netto|zwischensumme|netto|subtotaal|totaal\s+excl|montant\s+ht|total\s+ht|sous-total|r[ée]sz[öo]sszeg|nett[óo](\s+[öo]sszesen)?)/iu;
 const VAT_LABEL =
   /(\bvat\b|\btax\b|\bmwst\b|\bust\b|umsatzsteuer|mehrwertsteuer|\bbtw\b|\btva\b|[áa]fa\b)/iu;
 /**
@@ -236,7 +238,11 @@ function subtotalExcludesCharges(
 ): boolean {
   return lines.some((raw, index) => {
     const line = raw.normalize("NFC");
-    if (!/^\s*(?:sub-?total|zwischensumme)(?![\p{L}])/iu.test(line))
+    if (
+      !/^\s*(?:sub-?total|zwischensumme|r[ée]sz[öo]sszeg)(?![\p{L}])/iu.test(
+        line,
+      )
+    )
       return false;
     if (!amountsIn(line).includes(net)) return false;
     return lines
@@ -986,7 +992,15 @@ export function readForeignInvoice(input: ForeignReadingInput): ForeignReading {
   // 3. amit a banki párosítás tud
   set("supplierName", pairing.supplierName, "PAIRING");
   set("documentNumber", pairing.number, "PAIRING");
-  set("issueDate", pairing.date, "PAIRING");
+  /*
+    THE DAY OF ARRIVAL IS NOT THE ISSUE DATE (card 448a20e7: a Tesla invoice of 12-23 was approved as of 12-30, unseen, and it can fall into
+    another VAT month). The field stays empty: NAV fills it where it knows the invoice, otherwise a person does, and nothing is approved without it.
+  */
+  if (!pairing.dateIsArrival) set("issueDate", pairing.date, "PAIRING");
+  else if (values.issueDate === null)
+    warnings.push(
+      `A számla kelte nem olvasható a PDF-ből (a levél ${pairing.date} napján érkezett, ez nem a kelt): írd be a számláról.`,
+    );
   set("currency", pairing.currency?.toUpperCase(), "PAIRING");
   // a név a szövegből csak a HIÁNYT tölti: az illesztő és a párosítás neve elsőbbséget élvez
   if (values.supplierName === null && hasText)

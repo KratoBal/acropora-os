@@ -4,6 +4,7 @@ import {
   formatMoney,
   type WebshopOrderAttentionItem,
   type WebshopOrderAttentionResponse,
+  type WebshopPickupUnpaid,
 } from "@acropora/types";
 import { useEffect, useState } from "react";
 
@@ -34,7 +35,32 @@ const KIND_TEXT: Record<WebshopOrderAttentionItem["kind"], string> = {
   storno_stock_missing: "a sztornó kész, a készlet visszaállítása elmaradt",
   invoice_stock_unplaced:
     "a számla egyes tételei nincsenek meg a rendelésen, a webshop foglalása megmaradt",
+  pickup_closed_unsettled: "a lezárt bolti átvétel még nincs rendezve",
 };
+
+/** Money sent back by hand hides it: that the money is here would not be known (card a8daad20). */
+const COVERED_REFUND_TEXT =
+  "a bank visszaküldött egy kártyás visszatérítést, és nem látszik, megvan-e a vevőnek";
+
+const CLOSED_UNPAID_TEXT: Record<WebshopPickupUnpaid, string> = {
+  transfer: "az átutalás nem érkezett meg",
+  balance: "csak az előleg érkezett meg",
+  shared_card: "a kártyát a kosár másik rendelése terheli meg",
+  card: "a kártyáról nem jött pénz",
+  unknown: "az OS nem látott beérkezett fizetést",
+};
+
+/** What was missing when the pickup was closed (card 17b5e4ae): money, invoice, or both, each in its own words. */
+export function closedPickupText({
+  unpaid,
+  invoiceMissing,
+}: NonNullable<WebshopOrderAttentionItem["closedPickup"]>): string {
+  const money = unpaid && `pénz nélkül (${CLOSED_UNPAID_TEXT[unpaid]})`;
+  const invoice =
+    invoiceMissing &&
+    "számla nélkül (a lezáráskor azt jelölték, hogy később készül)";
+  return `a bolti átvételt ${[money, invoice].filter(Boolean).join(" és ")} zárták le`;
+}
 
 /** A kind a newer webshop sends and this OS does not know yet: the row still says what to do. */
 const UNKNOWN_KIND_TEXT =
@@ -135,7 +161,14 @@ export function WebshopOrderAttention({ token }: { token: string }) {
                 {item.displayId !== null ? `#${item.displayId}` : "Rendelés"}
               </span>
             )}
-            : {KIND_TEXT[item.kind] ?? UNKNOWN_KIND_TEXT}, {waitingText(item)}
+            :{" "}
+            {item.closedPickup
+              ? closedPickupText(item.closedPickup)
+              : item.cardRefund?.covered
+                ? COVERED_REFUND_TEXT
+                : (KIND_TEXT[item.kind] ?? UNKNOWN_KIND_TEXT)}
+            , {waitingText(item)}
+            {item.closedPickup?.by ? ` (${item.closedPickup.by})` : null}
             {item.pickupOrder ? (
               <span data-testid="figyelem-bolti-parja">
                 . A bolti rendelés:{" "}
@@ -153,10 +186,19 @@ export function WebshopOrderAttention({ token }: { token: string }) {
               </span>
             ) : null}
             {/*
-              The same to-do as the order page says on a called-off order (de520d71). A bank transfer is not seen by the shop, and a live order
-              has no "Visszatérítve" button yet (a8daad20), so the row stands after it too: whoever reads it next has to look first (barracuda 85577).
+              What to do is on the order's page only: there it shows if somebody has sent the money once already (barracuda 87480). Settled
+              there it leaves the list (a8daad20); a shop release that does not know the settling yet sends no `covered`, and there the row stands
+              after a bank transfer too: look first (barracuda 85577).
             */}
-            {item.cardRefund ? (
+            {item.cardRefund?.covered !== undefined ? (
+              <span data-testid="figyelem-visszakuldott">
+                . Összeg: {formatMoney(item.cardRefund.amount, "HUF")}, a
+                Stripe-ban: {item.cardRefund.stripeRefundId}. Mielőtt bármit
+                küldenél, nyisd meg a rendelést: ott áll a teendő, és az is, ha
+                egyszer már elküldték. Ha kész, ott jelöld rendezettnek.
+              </span>
+            ) : null}
+            {item.cardRefund && item.cardRefund.covered === undefined ? (
               <span data-testid="figyelem-visszakuldott">
                 . Összeg: {formatMoney(item.cardRefund.amount, "HUF")}, a
                 Stripe-ban: {item.cardRefund.stripeRefundId}. Előbb nézd meg a

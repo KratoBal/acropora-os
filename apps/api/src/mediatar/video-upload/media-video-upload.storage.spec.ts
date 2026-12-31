@@ -111,6 +111,32 @@ describe("VideoUploadStorage", () => {
     assert.ok(!(await readdir(join(root, id))).includes("assembled"));
   });
 
+  it("a failure of the writing side rejects the put-together step, instead of an error nobody listens to", async () => {
+    await storage.writeChunk(id, 0, Readable.from([Buffer.from("AAAA")]), 4);
+    // the target cannot be opened for writing: it is a folder
+    await mkdir(join(root, id, "assembled"));
+    await assert.rejects(storage.assemble(id, 1), (e: unknown) =>
+      ["EISDIR", "EEXIST"].includes((e as NodeJS.ErrnoException).code ?? ""),
+    );
+  });
+
+  it("a chunk missing after a large one rejects and leaves no half file, with the large write still under way", async () => {
+    const size = 8 * 1024 * 1024;
+    await storage.writeChunk(
+      id,
+      0,
+      Readable.from([Buffer.alloc(size, 7)]),
+      size,
+    );
+    for (let i = 0; i < 5; i += 1) {
+      await assert.rejects(
+        storage.assemble(id, 2),
+        (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT",
+      );
+      assert.deepEqual(await readdir(join(root, id)), ["0"]);
+    }
+  });
+
   it("builds a path only from a UUID and an integer: anything else throws", async () => {
     await assert.rejects(
       storage.writeChunk("../escape", 0, Readable.from([Buffer.from("x")]), 1),

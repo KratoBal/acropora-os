@@ -157,7 +157,11 @@ class FakeDb implements PosSaleDatabase {
     },
   };
 
-  unasStockSyncOutbox = createOutboxDouble(this.outbox, nextId);
+  // the detail read's list of a sale's rows is not exercised here (pos-line-sync.integration.spec.ts)
+  unasStockSyncOutbox = {
+    ...createOutboxDouble(this.outbox, nextId),
+    findMany: async () => [],
+  };
 
   async $executeRaw() {
     return 1;

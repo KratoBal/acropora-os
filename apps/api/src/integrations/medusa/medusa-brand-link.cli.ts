@@ -10,6 +10,10 @@ import {
   type OsBrandForShop,
 } from "./medusa-brand-module.policy.js";
 import {
+  carryBrandPage,
+  type BrandPagesDatabase,
+} from "./medusa-brand-pages.js";
+import {
   describeBrandLink,
   MedusaBrandModuleService,
 } from "./medusa-brand-module.service.js";
@@ -66,6 +70,8 @@ export interface BrandLinkCliDatabase extends Pick<
       args: unknown,
     ): Promise<{ id: string; brand: OsBrandForShop | null }[]>;
   };
+  brand: BrandPagesDatabase["brand"];
+  externalReference: Pick<BrandPagesDatabase["externalReference"], "upsert">;
 }
 
 export interface BrandLinkSummary {
@@ -153,7 +159,9 @@ export async function runBrandLinkCli(
     `${termekek.length} márkás termék; kötés-sor ${kotesek.size}, SKU-párosítás: ${parositas.osToShop.size} egyértelmű, ${parositas.ketertelmu} kétértelmű, ${parositas.nincs} pár nélkül (a bolt ${parositas.boltiTermek} termékéből)\n`,
   );
 
-  const service = new MedusaBrandModuleService(bolt);
+  const service = new MedusaBrandModuleService(bolt, (brandId) =>
+    carryBrandPage(database, shopClient, brandId),
+  );
   const s: BrandLinkSummary = {
     products: termekek.length,
     noShopProduct: 0,

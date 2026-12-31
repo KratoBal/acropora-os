@@ -56,6 +56,17 @@ const attachment = (row: {
   receivedAt: row.receivedAt?.toISOString() ?? null,
 });
 
+const debitPairOf = (
+  debit: InvoiceCollectionSuggestionDebitPair,
+): InvoiceCollectionSuggestionDebitPair => ({
+  itemId: debit.itemId,
+  month: debit.month,
+  bookingDate: debit.bookingDate,
+  partner: debit.partner,
+  amount: debit.amount,
+  currency: debit.currency,
+});
+
 /** Egy javasolt dokumentum a lista sorává: az olvasó mezői, ha voltak; a mellékletek, a terhelés-pár és a pár hiányának oka (a `list` számolja). */
 export function toSuggestion(
   row: SuggestionRow,
@@ -64,6 +75,7 @@ export function toSuggestion(
     copies?: InvoiceCollectionSuggestionAttachment[];
     receipts?: InvoiceCollectionSuggestionAttachment[];
     debitPair?: InvoiceCollectionSuggestionDebitPair | null;
+    amountPair?: InvoiceCollectionSuggestionDebitPair | null;
     pairNote?: InvoiceCollectionSuggestionPairNote | null;
   } = {},
 ): InvoiceCollectionSuggestion {
@@ -107,6 +119,7 @@ export function toSuggestion(
     copies: extra.copies ?? [],
     receipts: extra.receipts ?? [],
     debitPair: extra.debitPair ?? null,
+    amountPair: extra.amountPair ?? null,
     pairNote: extra.pairNote ?? null,
   };
 }
@@ -199,6 +212,7 @@ export class InvoiceCollectionSuggestionsService {
         textReading: row.textReading,
       };
       let debitPair: InvoiceCollectionSuggestionDebitPair | null = null;
+      let amountPair: InvoiceCollectionSuggestionDebitPair | null = null;
       let pairNote: InvoiceCollectionSuggestionPairNote | null = null;
       if (debits) {
         const signals = debits.map((debit) => ({
@@ -206,22 +220,19 @@ export class InvoiceCollectionSuggestionsService {
           ...pairSignals(debit, document),
         }));
         const paired = signals.find(
-          (s) => s.inWindow && s.byAmount && s.bySender,
+          (s) => s.inWindow && s.byAmount && s.bySupplier,
         );
-        if (paired)
-          debitPair = {
-            itemId: paired.debit.itemId,
-            month: paired.debit.month,
-            bookingDate: paired.debit.bookingDate,
-            partner: paired.debit.partner,
-            amount: paired.debit.amount,
-            currency: paired.debit.currency,
-          };
+        // the supplier is not recognised (a mail forwarded from a private address): the amount alone is a hint, and only when it names ONE debit
+        const byAmount = signals.filter((s) => s.inWindow && s.byAmount);
+        if (paired) debitPair = debitPairOf(paired.debit);
+        else if (byAmount.length === 1)
+          amountPair = debitPairOf(byAmount[0]!.debit);
+        else if (byAmount.length > 1) pairNote = "SEVERAL_AMOUNTS";
         else
           pairNote =
             readingOf(row.textReading).gross === null
               ? "NO_AMOUNT"
-              : signals.some((s) => s.inWindow && s.bySender)
+              : signals.some((s) => s.inWindow && s.bySupplier)
                 ? "AMOUNT_DIFFERS"
                 : "NO_OPEN_DEBIT";
       }
@@ -232,6 +243,7 @@ export class InvoiceCollectionSuggestionsService {
         }),
         receipts: (receiptsOf.get(row.id) ?? []).map(attachment),
         debitPair,
+        amountPair,
         pairNote,
       });
     });

@@ -35,6 +35,7 @@ import {
 import { CurrentUser } from "./decorators/current-user.decorator.js";
 import { Public } from "./decorators/public.decorator.js";
 import { callerAddress } from "../common/ip-rate-limit.js";
+import { sayIfSecretMissing } from "../common/visitor-address.js";
 import {
   callerAddressKind,
   ownServerAddresses,
@@ -45,6 +46,11 @@ import {
   loginTooManyRequests,
   sharedLoginThrottle,
 } from "./login-throttle.js";
+
+import {
+  SignInAuditRepository,
+  type SignInClient,
+} from "./sign-in-audit.repository.js";
 
 type LoginRequest = Parameters<typeof callerAddress>[0];
 type HeaderResponse = { setHeader?: (name: string, value: string) => void };
@@ -66,7 +72,14 @@ export class AuthController {
      */
     @Optional()
     private readonly loginThrottle: LoginThrottle = sharedLoginThrottle,
+    @Optional()
+    @Inject(SignInAuditRepository)
+    private readonly signIns?: SignInAuditRepository,
   ) {}
+
+  onModuleInit(): void {
+    sayIfSecretMissing(this.environment, (text) => this.logger.warn(text));
+  }
 
   /**
    * THE CREDENTIAL CHECK BEHIND BOTH LOGINS, BEHIND THE BRAKE. Asked first, so
@@ -98,11 +111,15 @@ export class AuthController {
         client,
       );
       this.loginThrottle.recordSuccess(account);
+      void this.signIns?.signedIn(session.user.id, client ?? "web");
       return session;
     } catch (error) {
       if (error instanceof UnauthorizedException) {
-        this.loginThrottle.recordFailure(address, account);
-        // not awaited: the answer does not wait for a name lookup
+        const locked = this.loginThrottle.recordFailure(address, account);
+        const from: SignInClient = client ?? "web";
+        // none of these is awaited: the answer does not wait, and its time does not tell whether the account exists
+        if (locked.account) void this.signIns?.accountLocked(body.email, from);
+        if (locked.address) void this.signIns?.addressLocked(from);
         void this.logFailedLogin(address, client);
       }
       throw error;

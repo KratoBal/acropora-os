@@ -25,6 +25,7 @@ import { CatalogActionsModule } from "./catalog-actions/catalog-actions.module.j
 import { BrandsModule } from "./brands/brands.module.js";
 import { HomepageContentModule } from "./homepage-content/homepage-content.module.js";
 import { WebshopCouponsModule } from "./webshop-coupons/webshop-coupons.module.js";
+import { WebshopAccountDeletionModule } from "./webshop-account-deletion/webshop-account-deletion.module.js";
 import { WebshopCustomerDiscountsModule } from "./webshop-customer-discounts/webshop-customer-discounts.module.js";
 import { WebshopMailEventsModule } from "./webshop-mail-events/webshop-mail-events.module.js";
 import { WebshopShippingSettingsModule } from "./webshop-shipping-settings/webshop-shipping-settings.module.js";
@@ -75,6 +76,7 @@ import { AssetFunctionsModule } from "./asset-functions/asset-functions.module.j
 import { RentalEquipmentModule } from "./rental-equipment/rental-equipment.module.js";
 import { RentalsModule } from "./rentals/rentals.module.js";
 import { AttendanceModule } from "./attendance/attendance.module.js";
+import { AccountChangesModule } from "./account-changes/account-changes.module.js";
 import { SourcingRequestsModule } from "./sourcing-requests/sourcing-requests.module.js";
 import { UnitsModule } from "./units/units.module.js";
 import { UnasOrderSyncModule } from "./orders/unas-order-sync/unas-order-sync.module.js";
@@ -113,6 +115,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
 @Module({
   imports: [
     DocumentRetentionSummaryModule,
+    AccountChangesModule,
     QuotesModule,
     GameModule,
     PartnerDuplicateReportModule,
@@ -138,6 +141,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
     SeoLandingModule,
     HomepageContentModule,
     WebshopCouponsModule,
+    WebshopAccountDeletionModule,
     WebshopCustomerDiscountsModule,
     WebshopShippingSettingsModule,
     WebshopMailEventsModule,

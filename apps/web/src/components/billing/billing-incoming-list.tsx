@@ -146,7 +146,10 @@ export const INCOMING_COLUMNS: readonly PilotTableColumn<IncomingDocumentListIte
       sortable: true,
       cell: (item) => (
         <span className="flex flex-col gap-0.5 text-xs text-pilot-grey-600">
-          <span>Kelt: {formatDay(item.issueDate)}</span>
+          <span>
+            {item.issueDateIsArrival ? "Érkezett" : "Kelt"}:{" "}
+            {formatDay(item.issueDate)}
+          </span>
           <span>Telj.: {formatDay(item.fulfillmentDate)}</span>
           <span className="text-pilot-grey-500">
             Hat.: {formatDay(item.dueDate)}

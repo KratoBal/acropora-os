@@ -66,9 +66,13 @@ function setup(
     ],
     statementCoverage: async () => new Set(["acc:2026-08"]),
     manualMatches: async () => new Map(),
+    decidedDocuments: async () => new Map(),
     manualMatchRows: async () => [],
     pendingSuggestionDocuments: async () => [],
-    candidates: async () => [],
+    candidatesWithExclusions: async () => ({
+      documents: [],
+      excluded: new Map(),
+    }),
     uncheckedMailboxContent: async () => [],
     setPayee: async () => undefined,
     navNumbers: async (base: string) =>

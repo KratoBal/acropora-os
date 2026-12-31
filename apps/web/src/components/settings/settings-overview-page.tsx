@@ -456,6 +456,19 @@ export const WEBSHOP_SETTINGS_AREAS: SettingsArea[] = [
     ],
   },
   {
+    title: "Vevők",
+    icon: "cart",
+    links: [
+      {
+        label: "Webshop-fiók törlése",
+        description:
+          "Egy vevő webshopos fiókjának végleges törlése, ha a vevő kéri. A rendelései és a számlái megmaradnak.",
+        href: "/webshop/fiok-torlese",
+        entryId: "webshop-account-deletion",
+      },
+    ],
+  },
+  {
     title: "Szállítás és fizetés",
     icon: "cart",
     links: [

@@ -640,6 +640,7 @@ export {
   partnerMembership,
   PERMISSIONS,
   ROLE_PERMISSIONS,
+  ROLE_LABELS,
   USER_ROLES,
   ASSIGNABLE_ROLES,
   THEME_PREFERENCES,
@@ -690,6 +691,7 @@ export type {
   BrandAlias,
   BrandAliasInput,
   BrandDetail,
+  BrandShopPage,
   BrandExternalMapping,
   BrandListResponse,
   BrandListSortField,
@@ -785,6 +787,7 @@ export {
   assetUnitApplies,
   withAssetUnit,
   assetEventLabel,
+  assetEventText,
 } from "./asset-management.js";
 export {
   ASSET_EXPORT_HEADERS,
@@ -1028,6 +1031,7 @@ export type {
   BrandAliasAdded,
   BrandAliasRemoved,
   BrandArchived,
+  BrandCollectionPaired,
   BrandCreated,
   BrandRestored,
   BrandUpdated,
@@ -1143,6 +1147,7 @@ export type {
   PosSaleResult,
   PosSaleStockWarning,
   SalesOrderLineSyncStatus,
+  PosSaleLineSyncStatus,
 } from "./pos.js";
 export type {
   CreatePosReturnInput,
@@ -1540,7 +1545,10 @@ export type {
   FoxpostSyncStatus,
   FoxpostSyncSummary,
 } from "./integrations/foxpost-settlement.js";
-export { FOXPOST_SETTLEMENT_SORT_FIELDS } from "./integrations/foxpost-settlement.js";
+export {
+  FOXPOST_INVOICE_NOT_PAYABLE,
+  FOXPOST_SETTLEMENT_SORT_FIELDS,
+} from "./integrations/foxpost-settlement.js";
 export type {
   GlsCodLineError,
   GlsCodLineStatus,
@@ -2016,12 +2024,16 @@ export {
   INCOMING_READING_SOURCE_LABELS,
   INCOMING_REVIEW_LABELS,
   INCOMING_REVIEW_STATES,
+  POSSIBLE_DUPLICATE_CODE,
+  SAME_INVOICE_CODE,
 } from "./billing-incoming.js";
 export type {
   IncomingBankMatch,
   IncomingBankMatchState,
   IncomingDateBasis,
   IncomingNotToPairReason,
+  IncomingClosedAsCopy,
+  IncomingClosedCopy,
   IncomingDocumentDetail,
   IncomingRelatedDocument,
   IncomingDocumentLine,
@@ -2030,6 +2042,7 @@ export type {
   IncomingReadingField,
   IncomingReadingSource,
   IncomingReadingValues,
+  IncomingApprovalInput,
   IncomingReviewInput,
   IncomingReviewState,
   IncomingDocumentOrigin,
@@ -2215,6 +2228,7 @@ export {
   WEBSHOP_PROFORMA_DUE_DAYS,
   WEBSHOP_PROFORMA_MISSING_AFTER_DAYS,
   WEBSHOP_CONFIRMATION_MISSING_AFTER_HOURS,
+  WEBSHOP_PLACEMENT_LETTER_AFTER_MINUTES,
   webshopConfirmsFirst,
   webshopProformaExpired,
   WEBSHOP_ORDER_STAGES,
@@ -2228,6 +2242,11 @@ export {
   WEBSHOP_PICKUP_CLOSE_CHOICES,
   SHIPPING_GATE_SENTENCE_PREFIX,
   SHIPPING_OVERRIDE_REASON_MIN,
+  WEBSHOP_ORDER_SIGNALS,
+  WEBSHOP_SENT_BACK_HOW,
+  WEBSHOP_SENT_BACK_SENT,
+  WEBSHOP_SIGNAL_REASON_MIN,
+  WEBSHOP_SIGNAL_REASON_MAX,
   SHIPPING_OVERRIDE_REASON_MAX,
   PERSONAL_DELIVERY_REASON,
   WEBSHOP_ORDER_STATUS_LABELS,
@@ -2266,6 +2285,17 @@ export type {
   WebshopOrderLine,
   WebshopOrderStep,
   WebshopConfirmationMissing,
+  WebshopPlacementLetterMissing,
+  WebshopOrderSignal,
+  WebshopOrderSignalKind,
+  WebshopSentBackHow,
+  WebshopSentBackRef,
+  WebshopSentBackRefund,
+  WebshopSentBackSettleInput,
+  WebshopSentBackSettlement,
+  WebshopSignalRef,
+  WebshopSignalSettlement,
+  WebshopSignalSettleInput,
   WebshopOrderListItem,
   WebshopOrderListQuery,
   WebshopOrderListResponse,
@@ -3022,6 +3052,18 @@ export type {
   CouponShippingOption,
 } from "./webshop-coupons.js";
 export {
+  isWebshopCustomerId,
+  parseWebshopAccountDeletionInput,
+  WEBSHOP_DELETION_MAILS,
+} from "./webshop-account-deletion.js";
+export type {
+  WebshopAccountDeletion,
+  WebshopAccountDeletionInput,
+  WebshopAccountDeletionParse,
+  WebshopAccountToDelete,
+  WebshopDeletionMail,
+} from "./webshop-account-deletion.js";
+export {
   parseWebshopCustomerDiscountInput,
   WEBSHOP_CUSTOMER_DISCOUNT_LIMITS,
 } from "./webshop-customer-discounts.js";
@@ -3308,3 +3350,10 @@ export type {
   SourcingTurn,
   SourcingTurnCounts,
 } from "./sourcing-requests.js";
+export {
+  VISITOR_ADDRESS_HEADER,
+  vouchForVisitor,
+  WEB_PROXY_SECRET_HEADER,
+  WEB_PROXY_SECRET_MIN,
+  webProxySecretOf,
+} from "./visitor-address.js";

@@ -19,6 +19,7 @@ import {
   PERMISSIONS,
   type PosPaymentMethod,
   type PosSaleDetail,
+  type PosSaleLineSyncStatus,
 } from "@acropora/types";
 import { useEffect, useState } from "react";
 
@@ -31,6 +32,14 @@ const PAYMENT_METHOD_LABEL: Record<PosPaymentMethod, string> = {
   CARD: "Kártya",
   TRANSFER: "Utalás",
   CASH_DESK: "Kassza",
+};
+
+const SYNC_LABEL: Record<PosSaleLineSyncStatus, string> = {
+  OK: "OK",
+  FAILED: "Hiba",
+  PENDING: "Függőben",
+  NOT_APPLICABLE: "Nincs küldendő",
+  UNKNOWN: "Nem ismert",
 };
 
 export function PosSaleDetailPage({ saleId }: { saleId: string }) {
@@ -224,11 +233,7 @@ export function PosSaleDetailPage({ saleId }: { saleId: string }) {
                                 : "neutral"
                           }
                         >
-                          {line.syncStatus === "OK"
-                            ? "OK"
-                            : line.syncStatus === "FAILED"
-                              ? "Hiba"
-                              : "Függőben"}
+                          {SYNC_LABEL[line.syncStatus]}
                         </Badge>
                         {line.syncError ? (
                           <p className="mt-1 text-xs text-rose-600">

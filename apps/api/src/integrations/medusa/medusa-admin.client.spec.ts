@@ -969,3 +969,43 @@ describe("HttpMedusaAdminClient, a kérés saját időkorlátja (kártya 9019525
     }
   });
 });
+
+// card a8daad20. RED when: the shop's strict address or body gets another shape (it refuses an extra key, `action` too)
+describe("the note of a card refund the bank sent back", () => {
+  it("is settled and reopened on its own address, with the shop's own keys", async () => {
+    const calls: unknown[] = [];
+    const client = new HttpMedusaAdminClient(
+      { baseUrl: "https://shop.example", apiKey: "sk_teszt" },
+      (async (url: string, init?: RequestInit) => {
+        calls.push([
+          String(url),
+          init?.method,
+          JSON.parse(String(init?.body)) as unknown,
+        ]);
+        return new Response(JSON.stringify({ notes: [], already: true }), {
+          headers: { "content-type": "application/json" },
+        });
+      }) as unknown as typeof fetch,
+    );
+    const note = { refund_id: "ref_1", stripe_id: "re_1", covered: true };
+    const answer = {
+      how: "transferred",
+      by: "Kiss Anna",
+      reason: "Átutaltam",
+    } as const;
+    assert.deepEqual(
+      await client.changeSentBackRefund("order/1", {
+        ...note,
+        ...answer,
+        action: "settle",
+      }),
+      { already: true },
+    );
+    await client.changeSentBackRefund("order_1", { ...note, action: "reopen" });
+    const base = "https://shop.example/admin/order-failed-refund-note";
+    assert.deepEqual(calls, [
+      [`${base}/order%2F1/settle`, "POST", { ...note, ...answer }],
+      [`${base}/order_1/reopen`, "POST", note],
+    ]);
+  });
+});

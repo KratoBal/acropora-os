@@ -75,8 +75,7 @@ export class ArticleImagePublicController {
   ): Promise<StreamableFile | undefined> {
     /*
       ONLY A REQUEST THAT REACHES THE DATABASE IS COUNTED (barracuda, #1897):
-      the caller's address is the first X-Forwarded-For hop, which a caller can
-      forge, so a forged series can spend the shared ceiling. Counting only the
+      a caller with many addresses can spend the shared ceiling. Counting only the
       database reads keeps that from turning every image into a 429: an image
       the memory holds is served without the limiter, and costs no Postgres.
     */

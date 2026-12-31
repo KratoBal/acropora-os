@@ -400,6 +400,7 @@ const mainNavigationGroups: AppNavigationGroup[] = [
           "/webshop/arszabalyok",
           "/webshop/vevoi-szovegek",
           "/webshop/ajandekkartyak",
+          "/webshop/fiok-torlese",
         ],
       },
     ],

@@ -6,6 +6,7 @@ import { AuthController } from "./auth.controller.js";
 import { AuthService } from "./auth.service.js";
 import { AuthUserResolver } from "./auth-user-resolver.js";
 import { SessionRepository } from "./session.repository.js";
+import { SignInAuditRepository } from "./sign-in-audit.repository.js";
 
 @Module({
   controllers: [AuthController],
@@ -13,6 +14,7 @@ import { SessionRepository } from "./session.repository.js";
     AuthService,
     AuthUserResolver,
     SessionRepository,
+    SignInAuditRepository,
     AssistantAuditRepository,
     AssistantAuditMiddleware,
   ],

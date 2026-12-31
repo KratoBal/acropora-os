@@ -1244,6 +1244,50 @@ describe("mailboxOnlyPaidItems", () => {
     assert.equal(item!.paidAmount, "179520");
   });
 
+  // MI PIROSÍT (kártya de3192b3): ha a beérkezés napja keltként menne ki; ha a kiolvasott kelt mellett is beérkezésnek látszana.
+  it("a day that is the letter's arrival is said to be that, until the invoice's own is read", () => {
+    const item = (dateIsArrival: boolean, issueDate: string | null) => {
+      const [one] = mailboxOnlyPaidItems(
+        [],
+        new Map([
+          [
+            "mail-1",
+            pairing({
+              document: {
+                ...hetzner,
+                id: "mail-1",
+                date: "2026-09-08",
+                ...(dateIsArrival && { dateIsArrival }),
+              },
+            }),
+          ],
+        ]),
+        new Map([
+          [
+            "mail-1",
+            {
+              supplierName: null,
+              supplierTaxNumber: null,
+              supplierEuTaxNumber: null,
+              documentNumber: null,
+              issueDate,
+              fulfillmentDate: null,
+              dueDate: null,
+              currency: null,
+              netAmount: null,
+              vatAmount: null,
+              grossAmount: null,
+            },
+          ],
+        ]),
+      );
+      return [one!.issueDate, one!.issueDateIsArrival];
+    };
+    assert.deepEqual(item(true, null), ["2026-09-08", true]);
+    assert.deepEqual(item(true, "2026-09-05"), ["2026-09-05", undefined]);
+    assert.deepEqual(item(false, null), ["2026-09-08", undefined]);
+  });
+
   it("only what the feed rows would mark: a company invoice, paid in full, by a debit, from an original", () => {
     const skipped: DocumentPairing[] = [
       pairing({ document: hetzner, kind: "PROFORMA" }),

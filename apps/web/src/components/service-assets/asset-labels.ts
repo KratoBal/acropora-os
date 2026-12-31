@@ -10,6 +10,7 @@ export {
   assetStatusTone,
   assetCriticalityLabel,
   assetEventLabel,
+  assetEventText,
 } from "@acropora/types";
 
 import { assetStatusTone, type AssetStatus } from "@acropora/types";

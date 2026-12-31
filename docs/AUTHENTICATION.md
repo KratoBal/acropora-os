@@ -242,7 +242,11 @@ jelszó ellenőrzése ELŐTT egy közös fékre kérdez (`auth/login-throttle.ts
 
 - Csak a SIKERTELEN próbálkozás számít. Fiókonként (a beírt e-mail cím,
   levágva és kisbetűsítve, akkor is, ha ilyen fiók nincs) 15 percen belül 5
-  hiba zárol; címenként (az `X-Forwarded-For` első eleme) 30 hiba zárol.
+  hiba zárol; címenként 30 hiba zárol. A cím a látogatóé: a web és a partner
+  portál szervere egy közös titokkal (`OS_WEB_PROXY_SECRET`) igazolja az API felé, nélküle a
+  saját proxynk által írt utolsó `X-Forwarded-For` elem számít. Ha a titok az
+  egyik oldalon hiányzik, annak az appnak minden látogatója EGY címnek számít; az API ezt
+  induláskor és az első ilyen kérésnél kiírja (kártya 80d19ef1, b859d35a).
 - A fék a PÁRHUZAMOS kéréseket is fogja: a jelszó ellenőrzése (scrypt) előtt
   minden kérés FOGLAL egy helyet a fiókon és a címen, és a már számolt hibák
   plusz a folyamatban lévő próbák együtt nem érhetik el a határt. Egy hullámban
@@ -258,9 +262,9 @@ jelszó ellenőrzése ELŐTT egy közös fékre kérdez (`auth/login-throttle.ts
   törli, a címét nem.
 - Az állapot a folyamat memóriájában él: újraindításkor elfelejtődik, és
   csak egy `api` replikán jó (ezt a `DEPLOYMENT.md` amúgy is előírja). A
-  hamisított `X-Forwarded-For` a címenkénti korlátot kijátssza; a fiókonkénti
-  az, ami egy fiók jelszavának találgatása ellen áll. Egy jelszó szétszórása
-  sok fiókon, hamisított címekről, egyikükön sem akad fenn.
+  hamisított fejléc a címenkénti korlátot nem kerüli meg, sok valódi cím viszont
+  igen; a fiókonkénti az, ami egy fiók jelszavának találgatása ellen áll. Egy
+  jelszó szétszórása sok fiókon, sok címről, egyikükön sem akad fenn.
 - Szándékos kárt okozni lehet: valaki a másik fiókját ideiglenesen zárolhatja.
   Ez minden fiókzárolás ára; a zárolás időleges.
 
@@ -285,6 +289,30 @@ mint az admin általi beállításnál), a kérést küldő munkamenet megmarad.
 auditsor megadja a lezárt munkamenetek számát és hogy a küldő munkamenete
 megmaradt-e (`keptCurrentSession`). A `signing-code` cseréje munkamenetet nem
 zár le.
+
+### Belépések nyoma, és értesítés a hozzáférések változásáról
+
+Az auditnaplóba egy sor kerül a sikeres jelszavas belépésről
+(`auth.signed-in`: ki, melyik kliens) és a zárolásról (`auth.account-locked`,
+`auth.address-locked`), a hívó címe nélkül.
+
+A tulajdonosok és az adminok pushban és e-mailben értesülnek a fiókok, a
+szerepek, a gépi tokenek és a kapcsolat-kulcsok változásáról
+(`apps/api/src/account-changes`), az auditnapló soraiból, tehát a parancssori
+változásról is. Tulajdonos vagy admin fiókjának változásáról maga az érintett
+is kap levelet. Ugyanez az út szól a webshop admin fiókjairól és titkos
+kulcsairól, és a belépési zárolásokról is, óránként legfeljebb egyszer
+összesítve. Az `ACCESS_NOTICE_SKIP_EMAILS` listáján a gépi fiókok állnak,
+amelyeknek nem kell értesítés.
+
+Este tíz és reggel nyolc között (Budapest) csak a valódi riasztás megy ki:
+tulajdonos vagy admin fiókjának változása, neki szóló gépi token, a webshop új
+adminja vagy titkos kulcsa, és ha a webshop egy órája elutasítja az OS
+kulcsát. A többi reggel nyolckor, egy értesítésben, a
+belépési zárolások az egész éjszakáról. A
+figyelés indulásának idejét a `DomainEvent` őrzi (`access.watch.started`):
+ami előtte történt, éjjel nem szól, és onnan csak az emberek fiókjai
+számítanak, a kulcsok, a gépi tokenek és a gépi fiókok nem.
 
 ### Jelszó beállítása egy felhasználónak
 

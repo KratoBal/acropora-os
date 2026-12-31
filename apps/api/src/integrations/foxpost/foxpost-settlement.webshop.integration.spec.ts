@@ -18,6 +18,9 @@ const PREFIX = "FXWIT-";
 const ORDER = "order_fxwit_";
 
 async function removeLeftovers() {
+  await prisma.externalBillingDocument.deleteMany({
+    where: { externalId: { startsWith: PREFIX } },
+  });
   await prisma.invoice.deleteMany({
     where: { invoiceNumber: { startsWith: PREFIX } },
   });
@@ -117,6 +120,27 @@ describe(
       // H: an incoming document never counts as our invoice
       await parcel("H", "FXWIT-H");
       await invoice("H", "H", { direction: "INBOUND" });
+      // I: issued here, cancelled at Számlázz.hu
+      await parcel("I", "FXWIT-I");
+      await invoice("I", "I");
+      await prisma.externalBillingDocument.create({
+        data: {
+          externalId: `${PREFIX}I`,
+          feedMessageId: `${PREFIX}I`,
+          feedReceivedAt: new Date("2026-08-15T10:00:00Z"),
+          kindCode: "SZ",
+          cancelled: true,
+          documentNumber: `${PREFIX}I`,
+          electronic: true,
+          issueDate: new Date("2026-08-15T00:00:00Z"),
+          currency: "HUF",
+          customerName: "Kitalalt Vevo",
+          netAmount: "100",
+          vatAmount: "27",
+          grossAmount: "127",
+          lines: [],
+        },
+      });
     });
 
     after(async () => {
@@ -140,7 +164,9 @@ describe(
 
     it("finds the order and only its live outgoing invoice, per reference", async () => {
       const found = await repository.resolveWebshop(
-        ["A", "B", "C", "D", "E", "F", "G", "H", "X"].map((k) => `FXWIT-${k}`),
+        ["A", "B", "C", "D", "E", "F", "G", "H", "I", "X"].map(
+          (k) => `FXWIT-${k}`,
+        ),
       );
       const by = new Map(found.map((row) => [row.referenceCode, row]));
       const numbers = (key: string) =>
@@ -166,6 +192,12 @@ describe(
       // a draft storno has cancelled nothing
       assert.deepEqual(numbers("G"), [`${PREFIX}G`]);
       assert.deepEqual(numbers("H"), []);
+      // cancelled at Számlázz.hu: left out, and the answer says an invoice was left out (as for our own storno, C)
+      assert.deepEqual(numbers("I"), []);
+      assert.deepEqual(
+        ["A", "C", "I"].map((k) => by.get(`FXWIT-${k}`)?.unpayable),
+        [undefined, true, true],
+      );
       // a reference with no parcel is simply absent
       assert.equal(by.has("FXWIT-X"), false);
     });

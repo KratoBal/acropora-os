@@ -425,6 +425,35 @@ describe("FoxpostSettlementsPage", () => {
     expect(api.downloadReport).toHaveBeenCalled();
   });
 
+  it("says why a line stayed open when the invoice found for it cannot be marked as paid", async () => {
+    api.detail.mockResolvedValue({
+      ...settlements.items[0],
+      gmailMessageId: "gmail-message-1",
+      xlsxFileName: "foxpost.xlsx",
+      pdfFileName: "FX01015386.pdf",
+      status: "NEEDS_REVIEW" as const,
+      matchedLineCount: 0,
+      unresolvedLineCount: 1,
+      lines: [
+        {
+          id: "line-1",
+          sourceRowNumber: 14,
+          referenceCode: "700-1",
+          transactionDate: "2026-07-09T00:00:00.000Z",
+          collectedAmount: "4000",
+          status: "INVOICE_NOT_FOUND" as const,
+          errorCode: "FOXPOST_INVOICE_NOT_PAYABLE",
+          updatedAt: "2026-08-15T08:00:00.000Z",
+        },
+      ],
+    });
+    render(createElement(FoxpostSettlementsPage));
+    fireEvent.click(await screen.findByText("26H31"));
+    expect(await screen.findByText("Érvénytelen számla")).toBeTruthy();
+    expect(screen.getByText(/nem fizethető számlára mutat/)).toBeTruthy();
+    expect(screen.queryByText("Számla még nincs")).toBeNull();
+  });
+
   it("accepts an invoice number from the Foxpost reference and approves the row", async () => {
     const unresolvedDetail = {
       ...settlements.items[0],

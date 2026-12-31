@@ -659,6 +659,21 @@ export interface MedusaOrderOverviewRow {
   };
 }
 
+/** The body of the shop's settle and reopen, and which of the two. */
+export type MedusaSentBackChange = {
+  refund_id: string;
+  stripe_id: string;
+  covered: boolean;
+} & (
+  | {
+      action: "settle";
+      how: "transferred" | "at_stripe" | "in_shop" | "customer_has_it";
+      by: string;
+      reason: string;
+    }
+  | { action: "reopen" }
+);
+
 /** Egy figyelmet kérő rendelés (`GET /admin/order-attention`, commerce-audit-p1). */
 export interface MedusaOrderAttentionItem {
   kind: "pickup_missing" | "closed_pickup_live" | "card_refund_sent_back";
@@ -678,7 +693,12 @@ export interface MedusaOrderAttentionItem {
   /** `closed_pickup_live`: a bolti rendelés közös kártyás, és róla nem vontak le semmit. */
   card_unpaid?: boolean;
   /** `card_refund_sent_back`: a bank által visszaküldött visszatérítés (commerce #1331); régi webshop: ilyen tétel nincs. */
-  card_refund?: { amount: number; stripe_refund_id: string; shared: boolean };
+  card_refund?: {
+    amount: number;
+    stripe_refund_id: string;
+    shared: boolean;
+    covered?: boolean;
+  };
 }
 
 export interface MedusaStockSettlementRequest {
@@ -1076,6 +1096,25 @@ export interface MedusaStripePayout {
   automatic: boolean;
 }
 
+/** What the shop's `GET /admin/stripe-settlement/unmatched-payments` answers (commerce #1214): card money no order carries. */
+export interface MedusaUnmatchedPayments {
+  hours: number;
+  grace_minutes: number;
+  intents: number;
+  without_order: number;
+  unmatched: {
+    payment_intent: string;
+    status: string;
+    session_created_at: string;
+    currency: string;
+    amount_minor: number;
+    amount: number;
+  }[];
+  /** intents Stripe did not answer for: an empty `unmatched` means "none" only when this is 0 and `truncated` is false */
+  unread: number;
+  truncated: boolean;
+}
+
 export interface MedusaStripePayoutPage {
   payouts: MedusaStripePayout[];
   has_more: boolean;
@@ -1294,6 +1333,8 @@ export interface MedusaAdminClient {
   ): Promise<MedusaProblemReport[]>;
   /** A bejelentés lehúzva (`POST .../:id/pulled`); idempotens. */
   markProblemReportPulled(id: string): Promise<void>;
+  /** The shop's admin accounts and living secret keys (`account-changes/`). */
+  listAdminAccess(): Promise<MedusaAdminAccess[]>;
   /**
    * A VEVŐK ELÁLLÁSI NYILATKOZATAI (V0.3; `GET /admin/order-withdrawals`): a boltban tárolt, az OS által még le nem
    * húzott nyilatkozatok, a legrégebbivel kezdve.
@@ -1310,6 +1351,16 @@ export interface MedusaAdminClient {
   orderBusinessStatus(id: string): Promise<MedusaOrderBusinessStatus | null>;
   /** Hány rendelése van a vásárlónak (az „új vásárló” jelhez). */
   countCustomerOrders(customerId: string): Promise<number>;
+  /** Card money no order carries, as the shop measures it (commerce #1214). */
+  unmatchedPayments(input: {
+    hours: number;
+    graceMinutes: number;
+  }): Promise<MedusaUnmatchedPayments>;
+  /** The ids of the orders created from `since` on, one page, the oldest first, with the count of them all. */
+  orderIdsSince(
+    since: Date,
+    page: { limit: number; offset: number },
+  ): Promise<{ ids: string[]; count: number }>;
   /**
    * AZ ÜZLETI STÁTUSZ VÁLTÁSA A WEBSHOPBAN (`POST /admin/order-business-status/:id`).
    * A szabályt és a Kiszállításkori levonást a webshop workflow-ja viszi; a
@@ -1435,7 +1486,9 @@ export interface MedusaAdminClient {
    * A webshop vevői ezekkel az e-mail-címekkel (a vendég és a regisztrált is). A Medusa `email` szűrője pontos egyezés, ezért a
    * hívó adja meg a cím alakjait (például az eredetit és a kisbetűset).
    */
-  findCustomersByEmail(emails: readonly string[]): Promise<MedusaCustomerRef[]>;
+  findCustomersByEmail(
+    emails: readonly string[],
+  ): Promise<MedusaCustomerDetail[]>;
   /** Egy vevő az azonosítója szerint, metaadattal; a webshop 404-e `null` (nincs ilyen vevő), minden más hiba kivétel. */
   retrieveCustomer(id: string): Promise<MedusaCustomerDetail | null>;
   /**
@@ -1467,6 +1520,11 @@ export interface MedusaAdminClient {
     orderId: string,
     input: { settled_by: string; note?: string | null },
   ): Promise<MedusaManualRefundSettled>;
+  /** Settles the shop's note of a card refund the bank sent back, or takes that back (commerce, card a8daad20); moves no money. */
+  changeSentBackRefund(
+    orderId: string,
+    change: MedusaSentBackChange,
+  ): Promise<{ already: boolean }>;
   transferRefundState(
     orderId: string,
   ): Promise<MedusaTransferRefundState | null>;
@@ -2111,6 +2169,15 @@ export interface MedusaAdminConfig {
   apiKey: string;
 }
 
+export const ADMIN_ACCESS_LIMIT = 200;
+
+export interface MedusaAdminAccess {
+  kind: "account" | "key";
+  id: string;
+  /** an e-mail address, or the key's title and shown ends */
+  name: string;
+}
+
 export class MedusaConfigurationError extends Error {}
 
 /**
@@ -2579,6 +2646,50 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     return this.request<MedusaOrderAttention>("/admin/order-attention");
   }
 
+  /** Who may enter the shop's admin side: its accounts, and its living secret keys (only their shown ends, never a key). */
+  async listAdminAccess(): Promise<MedusaAdminAccess[]> {
+    const page = async <T>(path: string, name: string, fields: string) => {
+      const body = await this.request<Record<string, unknown>>(
+        `${path}fields=${fields}&limit=${ADMIN_ACCESS_LIMIT}`,
+      );
+      const rows = body[name];
+      // a cut or a foreign answer must not pass for "nobody new"
+      if (!Array.isArray(rows) || !(Number(body.count) <= rows.length))
+        throw new Error("MEDUSA_ADMIN_ACCESS_LIST_INCOMPLETE");
+      return rows as T[];
+    };
+    const users = await page<{ id: string; email: string }>(
+      "/admin/users?",
+      "users",
+      "id,email",
+    );
+    const keys = await page<{
+      id: string;
+      title: string;
+      redacted: string;
+      revoked_at: string | null;
+    }>(
+      "/admin/api-keys?type=secret&",
+      "api_keys",
+      "id,title,redacted,revoked_at",
+    );
+    return [
+      ...users.map(({ id, email }) => ({
+        kind: "account" as const,
+        id,
+        name: email,
+      })),
+      ...keys
+        // the shop's own rule: a key works until its date has passed; no date, or one that is no date, is a working key
+        .filter((key) => !(Date.parse(key.revoked_at ?? "") <= Date.now()))
+        .map(({ id, title, redacted }) => ({
+          kind: "key" as const,
+          id,
+          name: `${title} (${redacted})`,
+        })),
+    ];
+  }
+
   async listProblemReports(
     status: "new" | "pulled",
     limit: number,
@@ -2890,13 +3001,13 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
 
   async findCustomersByEmail(
     emails: readonly string[],
-  ): Promise<MedusaCustomerRef[]> {
+  ): Promise<MedusaCustomerDetail[]> {
     const params = new URLSearchParams({
-      fields: "id,email,has_account",
+      fields: "id,email,has_account,metadata",
       limit: "20",
     });
     for (const email of emails) params.append("email", email);
-    const body = await this.request<{ customers?: MedusaCustomerRef[] }>(
+    const body = await this.request<{ customers?: MedusaCustomerDetail[] }>(
       `/admin/customers?${params.toString()}`,
     );
     return body.customers ?? [];
@@ -2977,6 +3088,17 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
   ): Promise<{ already: boolean }> {
     const body = await this.request<{ already?: boolean }>(
       `/admin/order-manual-refund/${encodeURIComponent(orderId)}/transfer`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+    return { already: body.already === true };
+  }
+
+  async changeSentBackRefund(
+    orderId: string,
+    { action, ...input }: MedusaSentBackChange,
+  ): Promise<{ already: boolean }> {
+    const body = await this.request<{ already?: boolean }>(
+      `/admin/order-failed-refund-note/${encodeURIComponent(orderId)}/${action}`,
       { method: "POST", body: JSON.stringify(input) },
     );
     return { already: body.already === true };
@@ -3102,6 +3224,40 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
         body: JSON.stringify({ discarded_by: discardedBy }),
       },
     );
+  }
+
+  async unmatchedPayments(input: {
+    hours: number;
+    graceMinutes: number;
+  }): Promise<MedusaUnmatchedPayments> {
+    const params = new URLSearchParams({
+      hours: String(input.hours),
+      grace_minutes: String(input.graceMinutes),
+    });
+    return this.request<MedusaUnmatchedPayments>(
+      `/admin/stripe-settlement/unmatched-payments?${params.toString()}`,
+    );
+  }
+
+  /** The ids of the shop's own order list, not of its order overview: what the overview leaves out shows here. */
+  async orderIdsSince(
+    since: Date,
+    page: { limit: number; offset: number },
+  ): Promise<{ ids: string[]; count: number }> {
+    const params = new URLSearchParams({
+      "created_at[$gte]": since.toISOString(),
+      fields: "id",
+      order: "created_at",
+      limit: String(page.limit),
+      offset: String(page.offset),
+    });
+    const body = await this.request<{
+      orders?: { id: string }[];
+      count?: number;
+    }>(`/admin/orders?${params.toString()}`);
+    if (!Array.isArray(body.orders) || !Number.isInteger(body.count))
+      throw new Error("A webshop rendeléslistájának alakja ismeretlen.");
+    return { ids: body.orders.map((order) => order.id), count: body.count! };
   }
 
   async countCustomerOrders(customerId: string): Promise<number> {

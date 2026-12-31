@@ -31,6 +31,7 @@ import { useReturnTo } from "@/components/navigation-history";
 import { ApiError } from "@/lib/api/client";
 import { brandsApi } from "@/lib/api/brands";
 import { homepageContentApi } from "@/lib/api/homepage-content";
+import { BrandShopPageStatus } from "./brand-shop-page-status";
 import {
   BrandTemplateCard,
   brandTemplateFormOf,
@@ -388,8 +389,11 @@ export function BrandEditorPage({ brandId }: { brandId?: string }) {
           <PilotCard className="p-6">
             <h2 className="font-semibold">Márkaoldal a webshopban</h2>
             <p className="mt-1 text-sm text-dusk-500">
-              Üresen hagyva a webshop a márka nevét és leírását használja.
+              Üresen hagyva a webshop a márka nevét és leírását használja. A
+              bevezető szöveg és a logó akkor jelenik meg az oldalon, ha lent, a
+              Márkaoldal sablonban legalább egy mező ki van töltve.
             </p>
+            <BrandShopPageStatus brand={brand} token={token} />
             <div className="mt-4 grid gap-4">
               <PilotFormField label="Oldalcím (SEO)">
                 <PilotInput

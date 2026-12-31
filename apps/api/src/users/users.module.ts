@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 
+import { SignInAuditRepository } from "../auth/sign-in-audit.repository.js";
 import { UsersController } from "./users.controller.js";
 import { AccountSettingsController } from "./account-settings.controller.js";
 import { AccountSettingsService } from "./account-settings.service.js";
@@ -14,6 +15,7 @@ import { UserPermissionsService } from "./user-permissions.service.js";
     UsersRepository,
     UsersService,
     AccountSettingsService,
+    SignInAuditRepository,
     UserPermissionsRepository,
     UserPermissionsService,
   ],

@@ -51,6 +51,21 @@ export interface SalesOrderWithRelations {
   }>;
 }
 
+type AuthorityOfLine = {
+  product: { catalogAuthority: "UNAS" | "ACROPORA" | null };
+} | null;
+
+/** The sale as the detail reads it: with what ties each line to its outbox rows. */
+export type PosSaleSyncRecord = Omit<SalesOrderWithRelations, "lines"> & {
+  lines: Array<
+    SalesOrderWithRelations["lines"][number] & {
+      variant?: AuthorityOfLine;
+      posStock?: Array<{ variantId: string; variant?: AuthorityOfLine }>;
+    }
+  >;
+  posReturns?: { id: string }[];
+};
+
 export interface SalesOrderListWithRelations {
   id: string;
   orderNumber: string;

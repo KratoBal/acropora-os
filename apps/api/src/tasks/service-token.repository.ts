@@ -58,6 +58,9 @@ export class ServiceTokenRepository extends Repository {
    * és a kötést csendben kihagyni, egy olyan hitelesítőt hagyna a rendszerben,
    * amiről a kiadó azt hiszi, hogy fiókhoz tartozik. A tartalom-őrző
    * elutasítaná, a kiadó pedig a hibát máshol keresné.
+   *
+   * One transaction with its audit row, as on the admin page (`service-token-admin.repository.ts`). Only the server's command calls this, so
+   * the row has no user.
    */
   async create(input: {
     name: string;
@@ -67,16 +70,31 @@ export class ServiceTokenRepository extends Repository {
     userEmail?: string | null;
   }): Promise<ServiceTokenSummary> {
     const email = input.userEmail?.trim().toLowerCase();
-    const token = await this.database.serviceToken.create({
-      data: {
-        name: input.name,
-        slug: input.slug,
-        tokenHash: hashSessionToken(input.rawToken),
-        dailyLimit: input.dailyLimit,
-        ...(email ? { user: { connect: { email } } } : {}),
-      },
+    return this.database.$transaction(async (transaction) => {
+      const token = await transaction.serviceToken.create({
+        data: {
+          name: input.name,
+          slug: input.slug,
+          tokenHash: hashSessionToken(input.rawToken),
+          dailyLimit: input.dailyLimit,
+          ...(email ? { user: { connect: { email } } } : {}),
+        },
+      });
+      await transaction.auditLog.create({
+        data: {
+          action: "service_token.created",
+          entityType: "ServiceToken",
+          entityId: token.id,
+          metadata: {
+            slug: token.slug,
+            name: token.name,
+            boundUserId: token.userId,
+            dailyLimit: token.dailyLimit,
+          },
+        },
+      });
+      return toSummary(token);
     });
-    return toSummary(token);
   }
 
   async revoke(slug: string): Promise<ServiceTokenSummary | null> {

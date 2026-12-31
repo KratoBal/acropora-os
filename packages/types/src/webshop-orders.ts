@@ -100,6 +100,20 @@ export const WEBSHOP_ORDER_STALE_DEFAULTS = staleHoursOf(
 export type WebshopConfirmationMissing = "status" | "letter" | "queue";
 export const WEBSHOP_CONFIRMATION_MISSING_AFTER_HOURS = 24;
 
+/**
+ * A LEADÁSKOR MENŐ LEVÉL NEM MENT KI (kártya fbc6ccc7, barracuda 86048). Ez az első levél, nem a visszaigazolás: ebben kapja meg a vevő az
+ * ÁSZF-et és az elállási tájékoztatót. Ha elakad, a rendelés attól még továbbléptethető, és a lapja eddig nem szólt róla.
+ *
+ * - `queue`: a webshop sorában áll, onnan tehető újra sorba (az újraküldés egy második levelet küldene);
+ * - `letter`: a sorban sincs (el sem készült, ki volt kapcsolva a levélküldés, vagy elvetették);
+ * - `unknown`: nem ment ki, de a sor most nem olvasható, tehát előbb ott kell megnézni.
+ *
+ * A HETVEN PERC: a webshop az egy órája álló levelet teszi az elakadtak közé, a levél SAJÁT idejétől számolva. Tíz perccel később kérdezve a
+ * sorban álló levél már biztosan ott van, és nem mondjuk róla, hogy nincs a sorban.
+ */
+export type WebshopPlacementLetterMissing = "queue" | "letter" | "unknown";
+export const WEBSHOP_PLACEMENT_LETTER_AFTER_MINUTES = 70;
+
 /** A listafej számlálói: mindegyik egy szűrő is. */
 export const WEBSHOP_ORDER_STAGES = [
   "processing",
@@ -492,6 +506,99 @@ export type WebshopPickupCloseChoice =
  */
 export type WebshopPickupUnpaid =
   "transfer" | "balance" | "shared_card" | "card" | "unknown";
+
+/**
+ * JELEK, AMELYEKET KÉZZEL IS LEHET RENDEZNI (kártya 95d0169f). Amit a rendszeren kívül intéztek el, azt a jel magától nem veszi észre, és egy
+ * jel, amelyet senki nem tud levenni, arra tanít, hogy ne nézzük a listát.
+ *
+ * - `placement_letter`: a leadáskor menő levelet kézzel küldték el;
+ * - `pickup_unpaid`: a pénz nélkül lezárt átvételt kifizették a pénztárnál;
+ * - `invoice`: a lezárt rendeléshez nem készül számla (visszahozott áru, sztornózott számla); a „Számla hiányzik” csempéről is leveszi.
+ */
+export const WEBSHOP_ORDER_SIGNALS = [
+  "placement_letter",
+  "pickup_unpaid",
+  "invoice",
+] as const;
+export type WebshopOrderSignalKind = (typeof WEBSHOP_ORDER_SIGNALS)[number];
+export const WEBSHOP_SIGNAL_REASON_MIN = 10;
+export const WEBSHOP_SIGNAL_REASON_MAX = 500;
+
+export interface WebshopOrderSignal {
+  signal: WebshopOrderSignalKind;
+  /** Az a tény, amelyre a rendezés szól. Ha megváltozik, a jel újra él: a rendezés egy látott állapotról szólt, nem a rendelésről örökre. */
+  basis: string;
+  settled?: WebshopSignalSettlement;
+}
+export interface WebshopSignalSettlement {
+  by: string | null;
+  at: string;
+  reason: string;
+}
+/** Melyik jelről van szó, ahogy a lap mutatta; ennyi kell egy rendezés visszavonásához. */
+export type WebshopSignalRef = Pick<WebshopOrderSignal, "signal" | "basis">;
+export type WebshopSignalSettleInput = WebshopSignalRef & { reason: string };
+
+/**
+ * A BANK ÁLTAL VISSZAKÜLDÖTT KÁRTYÁS VISSZATÉRÍTÉS A RENDELÉSEN, ÉS A RENDEZÉSE (kártya a8daad20). A webshop megjegyzése (`card_refunds_sent_back`);
+ * a rendezés is ott áll, mert a webshopnak tudnia kell róla: egy későbbi lemondás különben még egyszer visszaküldené a pénzt.
+ *
+ * Hogyan rendezték (lemondáskor mást jelentenek, ezért a kezelő mondja meg, alapértelmezés nincs):
+ * - `transferred`: átutalta; a webshop nem látja, tehát levonja;
+ * - `at_stripe`: a Stripe-ban küldte vissza, ugyanarra a kártyára; a webshop látja a Stripe egyenlegén, tehát nem vonja le, és ha az is visszajön,
+ *   a jelzés újra megszólal. Közös fizetésnél nem választható: onnan a webshop nem tudná, melyik rendelésé a pénz;
+ * - `in_shop`: a webshop adminjából térítette vissza újra; a webshop már beszámolta;
+ * - `customer_has_it`: most nem küldött semmit, a pénz megvan a vevőnek; csak elfedettnél (`covered`), vagy ha egyszer már elküldték
+ *   (`WEBSHOP_SENT_BACK_SENT`).
+ */
+export const WEBSHOP_SENT_BACK_HOW = [
+  "transferred",
+  "at_stripe",
+  "in_shop",
+  "customer_has_it",
+] as const;
+export type WebshopSentBackHow = (typeof WEBSHOP_SENT_BACK_HOW)[number];
+/** Ezután a vevőnek meglehet a pénz akkor is, ha a jelzés újra megszólal; a Stripe-ban küldött visszatérítés viszont maga is visszajött. */
+export const WEBSHOP_SENT_BACK_SENT: readonly WebshopSentBackHow[] = [
+  "transferred",
+  "in_shop",
+];
+export interface WebshopSentBackSettlement {
+  how: WebshopSentBackHow;
+  amount: number;
+  by: string;
+  at: string;
+  reason: string;
+}
+/** Melyik megjegyzésről van szó, ahogy a lap mutatta. */
+export interface WebshopSentBackRef {
+  /** A bukott visszatérítés a webshopban. */
+  refundId: string;
+  /** Ugyanaz a Stripe-ban. */
+  stripeId: string;
+  /** A webshop nem tudja, megvan-e a vevőnek: a fizetésen van olyan pénz is, amelyről nem látszik, mire ment. */
+  covered: boolean;
+}
+export interface WebshopSentBackRefund extends Omit<
+  WebshopSentBackRef,
+  "covered"
+> {
+  amount: number;
+  /** Vegyes kosár közös fizetése. */
+  shared: boolean;
+  /** Hiányzik: a webshop régebbi kiadása írta, a rendezést még nem ismeri. */
+  covered?: boolean;
+  settled?: WebshopSentBackSettlement;
+  /** Korábbi rendezések, a legrégebbi elöl: azóta más derült ki a pénzről, ezért a jelzés újra megszólalt. Hiányzik, ha nem volt. */
+  settledBefore?: WebshopSentBackSettlement[];
+  /** Átutalták, és a Stripe szerint a pénz oda is visszament: a vevőnél kétszer lehet. */
+  evenAtStripe?: true;
+}
+export interface WebshopSentBackSettleInput extends WebshopSentBackRef {
+  how: WebshopSentBackHow;
+  reason: string;
+}
+
 /** Az elutasítás és az ablak közös mondatának eleje. */
 export const PICKUP_UNPAID_SENTENCE_PREFIX =
   "Ennek a rendelésnek a pénze még nincs nálunk.";
@@ -575,6 +682,12 @@ export interface WebshopOrderDetail {
   cancelled?: true;
   /** Ugyanaz a jel, mint a listán. */
   confirmationMissing?: WebshopConfirmationMissing;
+  /** A kézzel is rendezhető jelek, a rendezettek is; hiányzik, ha egy sincs. A jelek saját mezői a rendezés után is a mai tényt mondják. */
+  signals?: WebshopOrderSignal[];
+  /** A bank által visszaküldött visszatérítések, a rendezettek is; hiányzik, ha egy sincs. */
+  sentBackRefunds?: WebshopSentBackRefund[];
+  /** `WebshopPlacementLetterMissing`. Hiányzik: a levél kiment, vagy nincs mit mondani. */
+  placementLetterMissing?: WebshopPlacementLetterMissing;
   /** A webshop átmenet-táblájából: ide léptetheti a kezelő most. */
   nextStatuses: { status: WebshopOrderStatus; label: string }[];
   /**
@@ -825,6 +938,15 @@ export interface WebshopOrderDetail {
      */
     settled?: { by: string; at: string; note: string | null } | null;
   } | null;
+  /**
+   * LEMONDOTT VAGY SIKERTELENÜL LEZÁRT RENDELÉS ELADOTT AJÁNDÉKKÁRTYÁI, amelyekkel teendő van (kártya b9a62a5c): `spent` a velük kifizetett
+   * összeg (a rendelés pénze közben visszament), `live` az egyenleg, amivel a kártya még mindig fizet. `unknown`: a boltból nem derül ki
+   * minden, `unreadable` most, `unlisted` a lista hossza miatt később sem. Hiányzik: nincs teendő. A kártya kódjából csak az utolsó négy jel jön.
+   */
+  soldGiftCards?: {
+    cards: { last4: string; spent: number; live: number }[];
+    unknown?: "unreadable" | "unlisted";
+  };
   /** A rendelés aktív csomagja az OS-ben (Rendelések, 5. PR), ha van. */
   parcel: WebshopOrderParcel | null;
   /**
@@ -1259,14 +1381,15 @@ export interface WebshopOrderNotesInput {
  * tudja (`WEBSHOP_PROFORMA_DUE_DAYS`, `webshopProformaExpired`), a webshop a
  * díjbekérő kiküldésének napját nem ismeri.
  */
-/** `pickup_missing` comes from the webshop; the stock ones from the OS itself (card 24a40d20). */
+/** `pickup_missing` comes from the webshop; the stock ones (card 24a40d20) and `pickup_closed_unsettled` (17b5e4ae) from the OS itself. */
 export type WebshopOrderAttentionKind =
   | "pickup_missing"
   | "closed_pickup_live"
   | "card_refund_sent_back"
   | "invoice_stock_missing"
   | "storno_stock_missing"
-  | "invoice_stock_unplaced";
+  | "invoice_stock_unplaced"
+  | "pickup_closed_unsettled";
 
 export interface WebshopOrderAttentionItem {
   kind: WebshopOrderAttentionKind;
@@ -1297,7 +1420,22 @@ export interface WebshopOrderAttentionItem {
    * `card_refund_sent_back`: ÉLŐ rendelés kártyás visszatérítése, amit a bank visszaküldött (kártya 909d3764). `shared`: vegyes kosár közös
    * fizetése, a Stripe-ban indított visszatérítésből a webshop nem tudja, melyik rendelésé a pénz.
    */
-  cardRefund?: { amount: number; stripeRefundId: string; shared: boolean };
+  cardRefund?: {
+    amount: number;
+    stripeRefundId: string;
+    shared: boolean;
+    /** Mint `WebshopSentBackRefund.covered`; hiányzik: a rendezést a webshop még nem ismeri. */
+    covered?: boolean;
+  };
+  /**
+   * `pickup_closed_unsettled`: BOLTI ÁTVÉTEL, AMELYET PÉNZ VAGY SZÁMLA NÉLKÜL ZÁRTAK LE, ÉS AZÓTA SEM RENDEZŐDÖTT (kártya 17b5e4ae). `unpaid`: a
+   * pénz hiányzik, és miért; `invoiceMissing`: a számla. A kettő együtt is állhat. `by`: aki lezárta.
+   */
+  closedPickup?: {
+    unpaid?: WebshopPickupUnpaid;
+    invoiceMissing?: true;
+    by: string | null;
+  };
 }
 
 export interface WebshopOrderAttentionResponse {

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { NextRequest } from "next/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { API_PREFIX } from "./lib/api/api-prefix";
 import { PROXY_BODY_LIMIT_BYTES } from "./lib/proxy-body-limit";
@@ -59,5 +59,50 @@ describe("the /api proxy's body check", () => {
 
   it("runs only under the API prefix", () => {
     expect(config.matcher).toBe(`${API_PREFIX}/:path*`);
+  });
+});
+
+/**
+ * THE VISITOR'S ADDRESS ON ITS WAY TO THE API (card 80d19ef1; the rules: `visitor-address.ts` of @acropora/types). RED when: a call goes on without
+ * it, a body without a declared length included, or the secret is read when the image is built and not when the call comes.
+ */
+describe("the /api proxy vouches for its visitor", () => {
+  const handed = (answer: Response, name: string) =>
+    answer.headers.get(`x-middleware-request-${name}`);
+  const headers = {
+    "x-forwarded-for": "198.51.100.1, 203.0.113.7",
+    "x-os-visitor-address": "198.51.100.66",
+  };
+
+  it("on every way on, with the secret of the moment", async () => {
+    const secret = "s".repeat(32);
+    vi.stubEnv("OS_WEB_PROXY_SECRET", secret);
+    try {
+      for (const request of [
+        new NextRequest(url, { headers }),
+        new NextRequest(url, {
+          method: "POST",
+          headers: { ...headers, "content-length": "12" },
+        }),
+        new NextRequest(url, { method: "POST", headers, body: "{}" }),
+      ]) {
+        const answer = await proxy(request);
+        expect(passes(answer)).toBe(true);
+        expect(handed(answer, "x-os-visitor-address")).toBe("203.0.113.7");
+        expect(handed(answer, "x-os-web-proxy-secret")).toBe(secret);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const without = await proxy(new NextRequest(url, { headers }));
+    expect(handed(without, "x-os-visitor-address")).toBe("203.0.113.7");
+    expect(handed(without, "x-os-web-proxy-secret")).toBeNull();
+  });
+
+  it("a refused body's answer carries neither", async () => {
+    vi.stubEnv("OS_WEB_PROXY_SECRET", "s".repeat(32));
+    const answer = await proxy(declared(PROXY_BODY_LIMIT_BYTES + 1));
+    vi.unstubAllEnvs();
+    expect([...answer.headers.keys()].join()).not.toMatch(/x-os-|middleware/);
   });
 });

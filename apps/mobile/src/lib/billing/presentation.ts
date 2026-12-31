@@ -144,7 +144,7 @@ export function incomingRow(item: IncomingDocumentListItem): ListRow {
     id: item.id,
     title: item.documentNumber,
     partner: item.supplierName || "név nélkül",
-    meta: `${item.kindLabel} · ${formatDay(item.issueDate)}`,
+    meta: `${item.kindLabel} · ${item.issueDateIsArrival ? "érkezett " : ""}${formatDay(item.issueDate)}`,
     amount: formatAmount(item.grossAmount, item.currency),
     badge: item.cancelled
       ? { label: "Sztornózva", tone: "neutral" }

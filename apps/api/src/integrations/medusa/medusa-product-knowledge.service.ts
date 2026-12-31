@@ -7,6 +7,10 @@ import {
   type CopyRow,
   type FactRow,
 } from "../../products/knowledge/knowledge.policy.js";
+import {
+  productsWithDisputedDose,
+  type DoseDisputeDatabase,
+} from "../../products/knowledge/dose-dispute.js";
 import type { MedusaAdminClient } from "./medusa-admin.client.js";
 import { MedusaProductLinkRepository } from "./medusa-product-link.repository.js";
 import {
@@ -158,8 +162,15 @@ export interface KnowledgeRowsDatabase extends PublicDefinitionsTable {
 /**
  * A PRODUCT'S KNOWLEDGE ROWS, AS THE PROJECTION NEEDS THEM: every accepted
  * fact with its source read through the JEV pointer and its definition's
- * `public` flag (SEO P0 PR 2), and every copy block. Three queries per
- * product; nothing is written.
+ * `public` flag (SEO P0 PR 2), and every copy block. Nothing is written.
+ *
+ * A DISPUTED DOSE IS NOT PUBLIC (card c0625ab7): a person accepted the dose,
+ * but the sources disagree on how it is given, so it does not go to the buyer,
+ * and neither does a text built on it (`reachesBuyer`). The rule is the AI
+ * product search's and the run-out reminder's (`productsWithDisputedDose`).
+ * The row itself stays, or the text would look stale instead of held back.
+ * A dispute that comes up later writes no fact, so it starts no round of its
+ * own: it counts at the product's next projection.
  */
 export async function knowledgeRowsFor(
   db: unknown,
@@ -202,6 +213,17 @@ export async function knowledgeRowsFor(
     publicFieldKeys(tables),
     nativeFieldKeys(tables),
   ]);
+  const dose = facts.some(
+    (fact) => fact.field === "dosing" && fact.variantId === null,
+  );
+  const doseDisputed =
+    dose &&
+    // only facts a person accepted are read here
+    (
+      await productsWithDisputedDose(db as DoseDisputeDatabase, [
+        { productId, byRule: false },
+      ])
+    ).has(productId);
   return {
     // a natív célú tény a Medusa változat-mezőibe megy (SEO P0 PR 8), nem ide
     facts: facts
@@ -213,7 +235,9 @@ export async function knowledgeRowsFor(
         unit: fact.unit,
         status: fact.status,
         revision: fact.revision,
-        public: kiadhato.has(fact.field),
+        public:
+          kiadhato.has(fact.field) &&
+          !(doseDisputed && fact.field === "dosing" && fact.variantId === null),
         // A resolved fact names the chosen group's source, not the conflict's null.
         sourceType: factSource(fact, {
           ...fact.fieldResult,

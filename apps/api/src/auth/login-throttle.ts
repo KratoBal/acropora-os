@@ -30,11 +30,12 @@ import { HttpException, HttpStatus } from "@nestjs/common";
  *   - It lives in this process: a restart forgets every count, and a second
  *     replica would count separately. `docs/DEPLOYMENT.md` already requires a
  *     single `api` replica, so today this is one table.
- *   - The address comes from `callerAddress` (the first `X-Forwarded-For`
- *     hop). A forged header spreads one attacker over many address keys, so the
- *     ADDRESS limit stops only the careless; the ACCOUNT limit is what holds
- *     against guessing one account's password. Spraying one password across
- *     many accounts from a forged-address source is not stopped by either.
+ *   - The address comes from `callerAddress`: the visitor our web server
+ *     vouches for, else the hop our own proxy wrote. A forged header does not
+ *     move it, but an attacker with many real addresses has as many keys: the
+ *     ACCOUNT limit is what holds against guessing one account's password.
+ *     Spraying one password across many accounts from many addresses is not
+ *     stopped by either.
  *   - A guesser can lock a real colleague's account on purpose (the price of
  *     any account lock). The lock is temporary and grows only with the streak,
  *     and the owner can still reach the account after the wait.
@@ -74,6 +75,12 @@ interface Entry {
 
 /** the hint when only the reservation, not a lock, is full */
 const RESERVED_RETRY_SECONDS = 5;
+
+/** what one failure has just locked */
+export interface LoginLocks {
+  readonly account: boolean;
+  readonly address: boolean;
+}
 
 export interface ThrottleDecision {
   readonly allowed: boolean;
@@ -184,11 +191,14 @@ export class LoginThrottle {
       : 0;
   }
 
-  /** A wrong password or unknown account. Returns true if this failure locked the ACCOUNT. */
-  recordFailure(address: string, account: string): boolean {
+  /** A wrong password or unknown account. Says what THIS failure locked. */
+  recordFailure(address: string, account: string): LoginLocks {
     const now = this.now();
-    this.bump(this.addresses, address, this.options.addressFailures, now);
-    return this.bump(this.accounts, account, this.options.accountFailures, now);
+    const { addressFailures, accountFailures } = this.options;
+    return {
+      address: this.bump(this.addresses, address, addressFailures, now),
+      account: this.bump(this.accounts, account, accountFailures, now),
+    };
   }
 
   /** A correct login: the account's record goes, the address's stays. */

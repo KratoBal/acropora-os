@@ -47,6 +47,8 @@ const check = (
     truncated?: boolean;
     orderCreated?: string | null;
     down?: "list" | "get" | "order";
+    /** Every card the order sold, not only whether one was paid with. */
+    sold?: true;
   } = {},
 ) => {
   const reads: string[] = [];
@@ -78,7 +80,9 @@ const check = (
         ),
     })) as never,
   );
-  return service.of("order_1").then((result) => ({ result, reads }));
+  return options.sold
+    ? service.sold("order_1").then((result) => ({ result, reads }))
+    : service.of("order_1").then((result) => ({ result, reads }));
 };
 
 describe("the gift card an order sold, before its invoice is cancelled", () => {
@@ -179,6 +183,43 @@ describe("the gift card an order sold, before its invoice is cancelled", () => {
       (await check([paid("aaaa", 1)], { truncated: true })).result.state,
       "spent",
     );
+  });
+
+  // card b9a62a5c. RED when: a card that can still pay reads as harmless, a switched off, empty or expired one as live; a cut list drops what it does show
+  it("every card the order sold, with what is on it and whether it can still pay", async () => {
+    const { result } = await check(
+      [
+        card("aaaa"),
+        paid("bbbb", 2100, { expires_at: "2999-01-01T00:00:00Z" }),
+        paid("cccc", 5000),
+        paid("dddd", 300, { status: "disabled" }),
+        card("eeee", { expires_at: "2026-01-01T00:00:00Z" }),
+        card("ffff", { order_id: "order_2" }),
+      ],
+      { sold: true },
+    );
+    assert.deepEqual(result, {
+      state: "listed",
+      cards: [
+        { last4: "AAAA", spent: 0, balance: 5000, live: true },
+        { last4: "BBBB", spent: 2100, balance: 2900, live: true },
+        { last4: "CCCC", spent: 5000, balance: 0, live: false },
+        { last4: "DDDD", spent: 300, balance: 4700, live: false },
+        { last4: "EEEE", spent: 0, balance: 5000, live: false },
+      ],
+    });
+    const cut = {
+      truncated: true,
+      orderCreated: "2026-12-01T00:00:00Z",
+    };
+    const known = { last4: "AAAA", spent: 0, balance: 5000, live: true };
+    assert.deepEqual(
+      (await check([card("aaaa")], { ...cut, sold: true })).result,
+      { state: "unlisted", cards: [known] },
+    );
+    assert.deepEqual((await check([card("aaaa")], cut)).result, {
+      state: "unlisted",
+    });
   });
 
   it("a shop that does not answer, has no such order, or does not name the cards' orders is unreadable", async () => {

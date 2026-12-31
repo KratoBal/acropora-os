@@ -169,7 +169,8 @@ export class MedusaConnectionService {
    */
   async replaceCredential(
     apiKey: string,
-    actorUserId: string,
+    /** `null`: the command of `medusa-key.cli.ts`, not a person at the settings page. */
+    actorUserId: string | null,
     now: Date,
   ): Promise<MedusaConnectionView> {
     const claimed = await this.repository.claimCooldown("credential");

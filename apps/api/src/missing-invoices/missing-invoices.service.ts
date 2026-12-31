@@ -54,8 +54,10 @@ import {
   constantSupplierFees,
   exact,
   inWindow,
+  livePairs,
   matchMonth,
   mergeManualUploads,
+  pairedButAbsent,
   paymentsCoverDocument,
   samePartner,
   shownNumber,
@@ -1757,7 +1759,7 @@ export class MissingInvoicesService {
   }
 
   private async computeWith(checkPayeesToo: boolean): Promise<Computed> {
-    const [accountRows, debits, credits, coverage, manual, ownRows] =
+    const [accountRows, debits, credits, coverage, paired, ownRows] =
       await Promise.all([
         this.repository.accounts(),
         this.repository.debits(),
@@ -1803,7 +1805,14 @@ export class MissingInvoicesService {
     // betöltés kizárta. Decembertől minden dokumentumon mérve a bővítés
     // pontosan ezt az egy párt adja hozzá, hamisat egyet sem.
     const window = candidateWindow(first, last);
-    const loaded = await this.repository.candidates(window.from, window.to);
+    const { documents: loaded, excluded } =
+      await this.repository.candidatesWithExclusions(window.from, window.to);
+    // a kézi pár, amelynek a dokumentuma nem jelölt: döntöttek róla, vagy csak nincs az ablakban (`livePairs`)
+    const absent = pairedButAbsent(paired, loaded);
+    const gone = await this.repository.decidedDocuments(absent);
+    for (const id of absent)
+      if (excluded.get(id)?.code === "NOT_BOOKABLE_MARK") gone.set(id, null);
+    const manual = livePairs(paired, gone, loaded);
     // minden forrás, aminek a vevője még nincs kiszámolva (payeeCheck NULL):
     // a postafiók lustán, és a cégnév-szabály előtti NOT_COMPANY sorok is,
     // amiket a 20261001000800 migráció visszaállított (acrobot 25640)

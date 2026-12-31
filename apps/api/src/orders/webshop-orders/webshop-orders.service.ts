@@ -20,6 +20,7 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from "@nestjs/common";
+import { WebshopGiftCardSaleService } from "../../billing/webshop-gift-card-sale.service.js";
 import { parcelInputOf } from "./webshop-order-parcel.rules.js";
 import {
   manualRefundBesideTransfer,
@@ -37,6 +38,7 @@ import {
   type WebshopOrderStatus,
   type WebshopStaleThreshold,
   type WebshopPickupCloseChoice,
+  type WebshopPlacementLetterMissing,
 } from "@acropora/types";
 import type {
   WebshopOrderAttentionItem,
@@ -44,7 +46,10 @@ import type {
   WebshopOrderDetail,
   WebshopOrderListQuery,
   WebshopOrderListResponse,
+  WebshopOrderSignal,
   WebshopOrderStatusChangeResult,
+  WebshopSignalRef,
+  WebshopSignalSettleInput,
   WebshopStatusMailOutcome,
 } from "@acropora/types";
 
@@ -72,6 +77,7 @@ import {
   factsOf,
   inView,
   needsConfirmationLetter,
+  placementLetterUnsent,
   proformaMissingOf,
   queuedLetterOf,
   sortItems,
@@ -83,6 +89,7 @@ import {
 import { toDetail } from "./webshop-order-detail.rules.js";
 import {
   customerKeyOf,
+  giftCardSaleOf,
   proformaExpiredOf,
   proformaOf,
 } from "./webshop-order-invoice.rules.js";
@@ -92,8 +99,14 @@ import {
   pickupMoneyOf,
   pickupUnpaidOf,
   receiptPossible,
+  transferArrived,
   type PickupMoney,
 } from "./webshop-order-pickup-close.rules.js";
+import {
+  invoiceSignal,
+  settlementOf,
+  signalsOf,
+} from "./webshop-order-signals.rules.js";
 import {
   shippingGateDecision,
   type ShippingGateFacts,
@@ -139,9 +152,16 @@ const chunksOf = <T>(items: readonly T[], size: number): T[][] =>
     items.slice(index * size, (index + 1) * size),
   );
 
-/** The shop's own name of the letter that confirms an order, and the most stuck mails it gives at once. */
+/** The shop's own names of the letter that confirms an order and of the one sent at placing, and the most stuck mails it gives at once. */
 const CONFIRMATION_MAIL_TEMPLATE = "order-status-confirmed";
+const PLACEMENT_MAIL_TEMPLATE = "order-placed";
 const STUCK_MAIL_READ = 100;
+/** The order page waits this long at most for the gift cards a called-off order sold. */
+const SOLD_GIFT_CARD_LIMIT_MS = 5_000;
+/** How many closed pickups are read from the shop at once. */
+const CLOSED_PICKUP_READS = 5;
+/** The attention list waits this long at most for all of them; what has not come by then stands as it was closed. */
+const CLOSED_PICKUP_LIMIT_MS = 5_000;
 
 /**
  * A WEBSHOP RENDELÉSLISTÁJA AZ OS-BEN. A rendelés a webshopé: minden kérés
@@ -161,6 +181,7 @@ export class WebshopOrdersService {
     private readonly credentials: MedusaCredentialProvider,
     private readonly repository: WebshopOrdersRepository,
     private readonly parcels: WebshopParcelService,
+    private readonly giftCardSale: WebshopGiftCardSaleService,
     @Optional()
     private readonly clientFactory: (
       apiKey: string,
@@ -176,10 +197,21 @@ export class WebshopOrdersService {
    * naplósor — ez NEM azt jelenti, hogy nincs teendő.
    */
   async attention(): Promise<WebshopOrderAttentionResponse> {
-    const stock = await this.stockAttention();
+    // the OS's own entries: they stand with or without the shop's list, and are read beside it
+    const [stock, closed, shop] = await Promise.all([
+      this.stockAttention(),
+      this.closedPickupAttention(),
+      this.client()
+        .then((client) => client.orderAttention())
+        .then(
+          (body) => ({ body }),
+          (error: unknown) => ({ error }),
+        ),
+    ]);
+    const own = [...stock, ...closed];
     try {
-      const client = await this.client();
-      const body = await client.orderAttention();
+      if ("error" in shop) throw shop.error;
+      const { body } = shop;
       const items: WebshopOrderAttentionItem[] = (body.items ?? []).map(
         (item) => ({
           kind: item.kind,
@@ -204,6 +236,9 @@ export class WebshopOrdersService {
                   amount: item.card_refund.amount,
                   stripeRefundId: item.card_refund.stripe_refund_id,
                   shared: item.card_refund.shared,
+                  ...(item.card_refund.covered !== undefined && {
+                    covered: item.card_refund.covered,
+                  }),
                 },
               }
             : {}),
@@ -211,8 +246,8 @@ export class WebshopOrdersService {
       );
       return {
         available: true,
-        count: items.length + stock.length,
-        items: [...stock, ...items],
+        count: items.length + own.length,
+        items: [...own, ...items],
       };
     } catch (error) {
       this.logger.warn(
@@ -227,8 +262,8 @@ export class WebshopOrdersService {
           error instanceof MedusaAdminHttpError && error.status === 404
             ? "not_found"
             : "error",
-        count: stock.length,
-        items: stock,
+        count: own.length,
+        items: own,
       };
     }
   }
@@ -281,6 +316,142 @@ export class WebshopOrdersService {
         `stock attention unreadable: ${error instanceof Error ? error.message : String(error)}`,
       );
       return [];
+    }
+  }
+
+  /**
+   * THE STORE PICKUPS CLOSED WITHOUT THEIR MONEY OR THEIR INVOICE, AND STILL SO (card 17b5e4ae). Until now only the order's own page said it,
+   * and a closed order leaves the open list. Whether it is still so, is decided as the page decides it: the invoice and a transfer are in the
+   * OS's own tables, a card is only in the shop. So the shop is asked for the ones the OS cannot settle, order by order; one that cannot be
+   * read, is not found, or does not come in time stands as it was closed: only a cancellation or a settling by hand takes it off.
+   */
+  private async closedPickupAttention(
+    now = new Date(),
+  ): Promise<WebshopOrderAttentionItem[]> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const closed = await this.repository.pickupsClosedUnsettled();
+      if (!closed.length) return [];
+      const ids = closed.map((row) => row.orderId);
+      const [invoices, externals, receipts, balances] = await Promise.all([
+        this.repository.settlingInvoices(ids),
+        this.repository.externalInvoices(ids),
+        this.repository.transferReceipts(ids),
+        this.repository.balanceReceipts(ids),
+      ]);
+      const open = closed.flatMap((row) => {
+        const external = externals.get(row.orderId);
+        const transfer = {
+          receipt: receipts.get(row.orderId),
+          balance: balances.get(row.orderId),
+          external,
+        };
+        const invoiceMissing =
+          row.invoice === "later" &&
+          !factsOf(invoices.get(row.orderId)).invoiceNumber &&
+          !externalSettlingNumber(external);
+        const byTransfer =
+          row.unpaid === "transfer" || row.unpaid === "balance";
+        const unpaid =
+          byTransfer && transferArrived(transfer) ? null : row.unpaid;
+        return unpaid || invoiceMissing
+          ? [{ ...row, transfer, invoiceMissing, unpaid }]
+          : [];
+      });
+      const openIds = open.map((row) => row.orderId);
+      const [settlements, cancelled] = await Promise.all([
+        this.repository.signalSettlements(openIds),
+        this.repository.cancelledInvoices(openIds),
+      ]);
+      const items: WebshopOrderAttentionItem[] = [];
+      let over = false;
+      const late = new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => {
+          over = true;
+          this.logger.warn(
+            "the shop is late with the pickups closed without money or invoice: the rest stand as they were closed",
+          );
+          resolve(undefined);
+        }, CLOSED_PICKUP_LIMIT_MS);
+      });
+      for (const rows of chunksOf(open, CLOSED_PICKUP_READS)) {
+        const orders = await Promise.all(
+          rows.map((row) =>
+            over
+              ? undefined
+              : Promise.race([this.orderInShop(row.orderId), late]),
+          ),
+        );
+        rows.forEach((row, index) => {
+          const order = orders[index];
+          // canceled in the shop: nothing is waited for
+          if (order?.status === "canceled") return;
+          const known = order
+            ? pickupUnpaidOf(pickupMoneyOf(order, row.transfer))
+            : row.unpaid;
+          // settled by hand is not listed; an order that was not read shows no change that would bring the signal back
+          const settled = settlements.filter(
+            (one) => one.orderId === row.orderId,
+          );
+          const left = signalsOf({
+            placementLetterMissing: null,
+            unpaid: known,
+            invoiceMissing: row.invoiceMissing,
+            lastCancelledInvoiceId: cancelled.get(row.orderId)?.id ?? null,
+          }).filter(
+            ({ signal, basis }) =>
+              !settlementOf(
+                {
+                  signal,
+                  basis: order || signal !== "pickup_unpaid" ? basis : null,
+                },
+                settled,
+              ),
+          );
+          const unpaid = left.some(({ signal }) => signal === "pickup_unpaid")
+            ? known
+            : null;
+          const invoiceMissing = left.some(
+            ({ signal }) => signal === "invoice",
+          );
+          if (!left.length) return;
+          items.push({
+            kind: "pickup_closed_unsettled",
+            orderId: row.orderId,
+            displayId: order?.display_id ?? null,
+            since: row.at,
+            waiting: Math.floor((now.getTime() - Date.parse(row.at)) / 60_000),
+            retryStopped: null,
+            closedPickup: {
+              ...(unpaid && { unpaid }),
+              ...(invoiceMissing && { invoiceMissing: true as const }),
+              by: row.by,
+            },
+          });
+        });
+      }
+      return items;
+    } catch (error) {
+      this.logger.warn(
+        `the pickups closed without money or invoice are unreadable: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** `null`: the shop has no such order; `undefined`: it cannot be read now. */
+  private async orderInShop(
+    id: string,
+  ): Promise<MedusaOrderDetailRow | null | undefined> {
+    try {
+      return await (await this.client()).order(id);
+    } catch (error) {
+      this.logger.warn(
+        `order ${id} is unreadable: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return undefined;
     }
   }
 
@@ -414,9 +585,27 @@ export class WebshopOrdersService {
           ),
           this.repository.externalInvoices(uninvoiced.map((order) => order.id)),
         ]);
-        for (const { id } of uninvoiced)
-          if (!receipts.has(id) && !externalSettlingNumber(externals.get(id)))
-            owed.push(id);
+        const missing = uninvoiced.filter(
+          ({ id }) =>
+            !receipts.has(id) && !externalSettlingNumber(externals.get(id)),
+        );
+        // a closed one settled by hand gets no invoice any more (card 95d0169f)
+        const closed = missing.flatMap((order) =>
+          order.status === "closed" ? order.id : [],
+        );
+        const [settlements, cancelled] = await Promise.all([
+          this.repository.signalSettlements(closed),
+          this.repository.cancelledInvoices(closed),
+        ]);
+        const settled = new Set(
+          closed.filter((id) =>
+            settlementOf(
+              invoiceSignal(cancelled.get(id)?.id),
+              settlements.filter((row) => row.orderId === id),
+            ),
+          ),
+        );
+        owed.push(...missing.flatMap(({ id }) => (settled.has(id) ? [] : id)));
       }
       return owed;
     } catch (error) {
@@ -488,7 +677,7 @@ export class WebshopOrdersService {
     if (!queued.length) return letters;
     try {
       const [stuck, discarded] = await Promise.all([
-        this.stuckConfirmations(),
+        this.stuckLetters(CONFIRMATION_MAIL_TEMPLATE),
         this.repository.discardedMailOrders(CONFIRMATION_MAIL_TEMPLATE),
       ]);
       for (const id of queued)
@@ -501,17 +690,92 @@ export class WebshopOrdersService {
     return letters;
   }
 
-  /** The orders whose confirmation letter stands stuck in the shop's queue. */
-  private async stuckConfirmations(): Promise<Set<string>> {
+  /** The orders whose letter of this kind stands stuck in the shop's queue. */
+  private async stuckLetters(template: string): Promise<Set<string>> {
     const client = await this.client();
     const orders = new Set<string>();
     for (let offset = 0; ; offset += STUCK_MAIL_READ) {
       const page = await client.stuckMails({ limit: STUCK_MAIL_READ, offset });
       for (const mail of page.items)
-        if (mail.template === CONFIRMATION_MAIL_TEMPLATE)
-          orders.add(mail.resource_id);
+        if (mail.template === template) orders.add(mail.resource_id);
       if (!page.items.length || offset + page.items.length >= page.count)
         return orders;
+    }
+  }
+
+  private async withSettlements(
+    id: string,
+    signals: WebshopSignalRef[],
+  ): Promise<WebshopOrderSignal[]> {
+    if (!signals.length) return [];
+    const rows = await this.repository.signalSettlements([id]);
+    return signals.map((signal) => {
+      const settled = settlementOf(signal, rows);
+      return { ...signal, ...(settled && { settled }) };
+    });
+  }
+
+  /**
+   * „RENDEZVE” (card 95d0169f). Only for a signal that stands now as the page showed it: one that has gone or changed since is another
+   * question, and a settling written for it would silence what nobody has seen. Settled in the meantime: nothing is written twice.
+   */
+  async settleSignal(
+    id: string,
+    input: WebshopSignalSettleInput,
+    userId: string,
+    now = new Date(),
+  ): Promise<WebshopOrderDetail> {
+    return this.markSignal(id, input, input.reason, userId, now);
+  }
+
+  /** A settling pressed by mistake is taken back: the signal stands again, and the journal keeps both. */
+  async reopenSignal(
+    id: string,
+    input: WebshopSignalRef,
+    userId: string,
+    now = new Date(),
+  ): Promise<WebshopOrderDetail> {
+    return this.markSignal(id, input, null, userId, now);
+  }
+
+  private async markSignal(
+    id: string,
+    { signal, basis }: WebshopSignalRef,
+    reason: string | null,
+    userId: string,
+    now: Date,
+  ): Promise<WebshopOrderDetail> {
+    const order = await this.detail(id, now);
+    const standing = order.signals?.find(
+      (one) => one.signal === signal && one.basis === basis,
+    );
+    if (!standing)
+      throw new ConflictException(
+        "Ez a jelzés közben megváltozott vagy megszűnt. Töltsd újra a lapot, és nézd meg, kell-e még rendezni.",
+      );
+    if (!!standing.settled === (reason !== null)) return order;
+    await this.repository.recordSignalSettled({
+      orderId: id,
+      userId,
+      signal,
+      basis,
+      reason,
+    });
+    return this.detail(id, now);
+  }
+
+  /** Where the letter of the placing is, when it has not gone out (card fbc6ccc7). */
+  private async placementLetterMissing(
+    id: string,
+  ): Promise<WebshopPlacementLetterMissing> {
+    try {
+      const stuck = await this.stuckLetters(PLACEMENT_MAIL_TEMPLATE);
+      return stuck.has(id) ? "queue" : "letter";
+    } catch (error) {
+      this.logger.warn(
+        `the webshop's stuck mails are unreadable, the placement letter of ${id} is not out: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return "unknown";
     }
   }
 
@@ -718,12 +982,11 @@ export class WebshopOrdersService {
       shipping.storePickup &&
       !detail.cancelled &&
       detail.status.code !== "closed_unsuccessfully";
-    const pickupWithoutInvoice =
-      livePickup &&
-      !(
-        detail.invoice?.status === "ISSUED" ||
-        externalSettlingNumber(externalInvoice)
-      );
+    const withoutInvoice = !(
+      detail.invoice?.status === "ISSUED" ||
+      externalSettlingNumber(externalInvoice)
+    );
+    const pickupWithoutInvoice = livePickup && withoutInvoice;
     const pickupMoney = pickupMoneyOf(order, {
       receipt: transferReceipt,
       balance: balances.get(id),
@@ -737,8 +1000,39 @@ export class WebshopOrdersService {
       (pickupWithoutInvoice || pickupUnpaid) && detail.status.code === "closed"
         ? await this.repository.pickupClosed(id)
         : null;
+    const soldGiftCards = await this.soldGiftCardsOf(order, detail.status.code);
+    const placementLetterMissing = placementLetterUnsent(
+      {
+        code: detail.status.code,
+        createdAt: order.created_at,
+        cancelled: !!detail.cancelled,
+        withoutOwnLetter:
+          detail.relatedOrder?.role === "parent" || !!splitIds.from,
+        history: status?.history ?? [],
+      },
+      now,
+    )
+      ? await this.placementLetterMissing(id)
+      : null;
+    const isClosed = detail.status.code === "closed";
+    const orderSignals = await this.withSettlements(
+      id,
+      signalsOf({
+        placementLetterMissing,
+        unpaid: isClosed ? pickupUnpaid : null,
+        invoiceMissing:
+          isClosed &&
+          !detail.cancelled &&
+          withoutInvoice &&
+          pickupClosed?.invoice !== "receipt",
+        lastCancelledInvoiceId: cancelled?.id ?? null,
+      }),
+    );
     return {
       ...detail,
+      ...(soldGiftCards && { soldGiftCards }),
+      ...(placementLetterMissing && { placementLetterMissing }),
+      ...(orderSignals.length && { signals: orderSignals }),
       ...(pickupWithoutInvoice && {
         pickupInvoiceMissing: {
           stockByInvoice: webshopStockSettleEnabled(),
@@ -773,6 +1067,34 @@ export class WebshopOrdersService {
       ),
       ...(stockWarnings.length ? { stockWarnings } : {}),
     };
+  }
+
+  /**
+   * THE GIFT CARDS A CALLED-OFF ORDER SOLD (card b9a62a5c), the ones that leave something to do. The shop takes them back at the cancel, and
+   * again after it; a card paid with in between, one it could not switch off, or a lost event stood only in the shop's log.
+   */
+  private async soldGiftCardsOf(
+    order: MedusaOrderDetailRow,
+    statusCode: string | null,
+  ): Promise<WebshopOrderDetail["soldGiftCards"]> {
+    if (order.status !== "canceled" && statusCode !== "closed_unsuccessfully")
+      return undefined;
+    if (giftCardSaleOf(order) === "none") return undefined;
+    const sold = await this.giftCardSale.sold(
+      order.id,
+      SOLD_GIFT_CARD_LIMIT_MS,
+    );
+    if (sold.state === "unreadable")
+      return { cards: [], unknown: "unreadable" };
+    const cards = sold.cards
+      .filter((card) => card.live || card.spent > 0)
+      .map(({ last4, spent, live, balance }) => ({
+        last4,
+        spent,
+        live: live ? balance : 0,
+      }));
+    if (sold.state === "unlisted") return { cards, unknown: "unlisted" };
+    return cards.length ? { cards } : undefined;
   }
 
   /** What the invoice will not take from stock, or did not take; only with `WEBSHOP_STOCK_SETTLE` on. */
