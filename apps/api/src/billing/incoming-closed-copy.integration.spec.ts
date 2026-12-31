@@ -32,7 +32,8 @@ import { mailboxOnlyPairings } from "./incoming-billing-documents.js";
  *
  * MI PIROSÍT: ha a lezárt sor az átnézésben maradna; ha a terhelés nem menne vissza a bent lévő számlához; ha a lezárásból számla-sor
  * keletkezne, vagy a bent lévő sor változna; ha a visszavonás nem tenné vissza a sort; ha más számla lapjáról is visszavonható volna; ha egy
- * egyszerre érkező jóváhagyás és lezárás mindkettő átmenne; ha a számla egyetlen PDF-je a lezárással eltűnne a könyvelői csomagból.
+ * egyszerre érkező jóváhagyás és lezárás mindkettő átmenne; ha a számla egyetlen PDF-je a lezárással eltűnne a könyvelői csomagból; ha a
+ * másolathoz KÉZZEL párosított terhelés a lezárás után számla nélkül „Megvan” maradna.
  */
 const gate = integrationDatabaseGate(process.env);
 const PREFIX = "closed-copy-it-";
@@ -297,6 +298,141 @@ describe(
         reviews.closeAsCopy(`mailbox:${COPY}`, user.id),
         /Nincs ilyen ellenőrizendő számla/,
       );
+    });
+
+    describe("the debit was paired to the copy by hand", () => {
+      const pair = (bankTransactionId: string, documentId: string) =>
+        prisma.bankTransactionMatch.create({
+          data: {
+            bankTransactionId,
+            documentId,
+            documentSource: "MAILBOX",
+            pairedByUserId: user.id,
+          },
+        });
+      const change = (
+        data: Prisma.IncomingBillingDocumentUncheckedUpdateInput,
+      ) =>
+        prisma.incomingBillingDocument.update({ where: { id: good.id }, data });
+      /** this account's debits: the day, the state, the document and the double payment's other side */
+      const debits = async () => {
+        const { items } = await missing.month("2026-09", { tab: "ALL" });
+        return Promise.all(
+          items
+            .filter((item) => item.account.name.startsWith(ACCOUNT))
+            .sort((a, b) => a.bookingDate.localeCompare(b.bookingDate))
+            .map(async ({ id }) => {
+              const item = await missing.item(id);
+              return [
+                item.bookingDate,
+                item.state,
+                item.document?.id ?? null,
+                item.doublePaidWith.map((other) => other.bookingDate).join(),
+              ];
+            }),
+        );
+      };
+      let first: string;
+
+      before(async () => {
+        await controller.reopenClosedCopy(good.id, COPY, user);
+        first = (
+          await prisma.bankTransaction.findFirstOrThrow({
+            where: { bankAccount: { accountNumber: ACCOUNT } },
+          })
+        ).id;
+        await pair(first, COPY);
+        assert.deepEqual(await debits(), [["2026-09-22", "FOUND", COPY, ""]]);
+        await controller.closeReviewAsCopy(`mailbox:${COPY}`, user);
+      });
+      after(async () => {
+        await prisma.bankTransactionMatch.deleteMany({
+          where: { pairedByUserId: user.id },
+        });
+        await prisma.bankTransaction.deleteMany({
+          where: {
+            bankAccount: { accountNumber: ACCOUNT },
+            id: { not: first },
+          },
+        });
+      });
+
+      it("closed, it is at the invoice that is in; taken back, at the copy again; nothing is written on the pair", async () => {
+        assert.deepEqual(await debits(), [["2026-09-22", "FOUND", GOOD, ""]]);
+        const listed = (
+          await controller.list({ page: 1, pageSize: 100 })
+        ).items.find((item) => item.id === good.id);
+        assert.equal(listed?.bankMatch.debits.length, 1);
+        await controller.reopenClosedCopy(good.id, COPY, user);
+        assert.deepEqual(await debits(), [["2026-09-22", "FOUND", COPY, ""]]);
+        await controller.closeReviewAsCopy(`mailbox:${COPY}`, user);
+        assert.deepEqual(
+          (
+            await prisma.bankTransactionMatch.findMany({
+              where: { bankTransactionId: first },
+            })
+          ).map((match) => match.documentId),
+          [COPY],
+        );
+      });
+
+      it("the invoice that is in stops being a candidate: the debit is not found any more", async () => {
+        await change({ notBookable: true });
+        const marked = await debits();
+        await change({ notBookable: false });
+        assert.deepEqual(marked, [["2026-09-22", "NO_INVOICE", null, ""]]);
+        // no document to follow to: the rules look for one, and here they find the invoice's own
+        await change({ sourceDocumentId: null });
+        const without = await debits();
+        await change({ sourceDocumentId: GOOD });
+        assert.deepEqual(without, [["2026-09-22", "FOUND", GOOD, ""]]);
+        // the invoice's own document is closed too, as a copy of a third one
+        const closed = (reviewState: string | null) =>
+          prisma.incomingSupplierDocument.update({
+            where: { id: GOOD },
+            data: { reviewState },
+          });
+        await closed("COPY");
+        assert.deepEqual(
+          (await debits()).map(([, state, document]) => [state, document]),
+          [["NO_INVOICE", null]],
+        );
+        await closed(null);
+        assert.deepEqual(await debits(), [["2026-09-22", "FOUND", GOOD, ""]]);
+      });
+
+      it("the invoice that is in has its own payment: both debits say it is paid twice", async () => {
+        await new BankStatementImportService(
+          new BankStatementImportRepository(),
+        ).import(
+          {
+            originalname: "masodik.csv",
+            buffer: Buffer.from(
+              `"${ACCOUNT}";T;-15900;HUF;20260912;20260912;;;"${SUPPLIER}";"${NUMBER}";;;ÁTUTALÁS;;`,
+            ),
+          },
+          user,
+        );
+        const second = (
+          await prisma.bankTransaction.findFirstOrThrow({
+            where: {
+              bankAccount: { accountNumber: ACCOUNT },
+              id: { not: first },
+            },
+          })
+        ).id;
+        // its own pair comes from the rule: neither debit may stand quietly beside the other
+        const byRule = await debits();
+        assert.ok(
+          byRule.some(([, state]) => state !== "FOUND"),
+          JSON.stringify(byRule),
+        );
+        await pair(second, GOOD);
+        assert.deepEqual(await debits(), [
+          ["2026-09-12", "DOUBLE_PAID", GOOD, "2026-09-22"],
+          ["2026-09-22", "DOUBLE_PAID", GOOD, "2026-09-12"],
+        ]);
+      });
     });
 
     it("only this invoice's page takes it back, and only what was closed here", async () => {

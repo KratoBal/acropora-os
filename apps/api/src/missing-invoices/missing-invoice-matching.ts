@@ -862,6 +862,37 @@ export function mergeManualUploads(
   });
 }
 
+/**
+ * A LEZÁRT MÁSOLATHOZ KÉZZEL KÖTÖTT TERHELÉS A BENT LÉVŐ SZÁMLÁÉ (kártya 92b141d0; a teszt OS-en mérve 2026-12-31). Az átnézéskor másolatként lezárt
+ * dokumentum nem jelölt többé, a kézi pár viszont az ő azonosítójára szól: a terhelés dokumentum és teendő nélkül „Megvan” maradt, a bent lévő
+ * számla pedig fizetetlen. Itt, olvasáskor vezetjük át, tehát nem ír semmit, és a lezárás visszavonásával magától visszaáll.
+ *
+ * Ha a bent lévő számlának nincs jelöltje (nincs forrás-dokumentuma, vagy az közben kiesett: „Nem könyvelendő”, maga is másolat), a pár nem
+ * köt semmit, és a terhelés a szabályokhoz megy, mint amihez nem nyúltak. Ha a bent lévőnek már van kézi párja, két terhelés áll rajta:
+ * azt a `markDoublePaid` jelzi mindkettőn.
+ */
+export function followClosedCopies(
+  manual: ReadonlyMap<string, readonly string[]>,
+  /** a lezárt másolat -> a bent lévő számla forrás-dokumentuma */
+  sources: ReadonlyMap<string, string | null>,
+  documents: readonly CandidateDocument[],
+): ReadonlyMap<string, readonly string[]> {
+  if (sources.size === 0) return manual;
+  const known = new Set(
+    documents.flatMap((d) => [d.id, ...(d.aliasIds ?? [])]),
+  );
+  const followed = new Map<string, readonly string[]>();
+  for (const [debitId, ids] of manual) {
+    const kept = ids.flatMap((id) => {
+      const source = sources.get(id);
+      if (source === undefined) return [id];
+      return source !== null && known.has(source) ? [source] : [];
+    });
+    if (kept.length) followed.set(debitId, [...new Set(kept)]);
+  }
+  return followed;
+}
+
 export interface MatchMonthInput {
   debits: readonly MatchableDebit[];
   documents: readonly CandidateDocument[];

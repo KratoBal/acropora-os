@@ -214,10 +214,13 @@ describe("partneri munkalap-aláírás", () => {
         signInput = input;
         return { ok: true } as const;
       },
+      // the sheet's ticket stands at a unit this account does not hold
+      ticketsSeenBy: async (items: Record<string, unknown>[]) =>
+        items.map((item) => ({ ...item, serviceJob: null })),
     } as unknown as WorksheetsRepository;
     const service = new WorksheetsService(repository);
 
-    await service.sign(
+    const answer = await service.sign(
       SAJAT_LAP_ID,
       {
         decision: "ACCEPTED",
@@ -235,6 +238,8 @@ describe("partneri munkalap-aláírás", () => {
     const bemenet = signInput as unknown as Record<string, unknown>;
     assert.equal(bemenet.worksheetId, SAJAT_LAP_ID);
     assert.equal(bemenet.signerName, "Partner Petra");
+    // the signature went through, and the answer names no ticket they cannot open
+    assert.equal(answer.serviceJob, null);
 
     // AZ ELSO LEKERDEZES A KERO HATOKOREVEL MEGY, nem belsovel.
     assert.deepEqual(hatokorok[0], {

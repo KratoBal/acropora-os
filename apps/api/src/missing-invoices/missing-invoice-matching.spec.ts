@@ -5,6 +5,7 @@ import { Prisma } from "@acropora/database";
 
 import { candidateDocument } from "../testing/billing-documents.fixture.js";
 import {
+  followClosedCopies,
   inWindow,
   matchMonth,
   namedMonth,
@@ -2979,6 +2980,54 @@ describe("a card-bound proforma yields to the real invoice of the same partner a
   eltér, nem mutat eltérést (a 2026-10-08-i 1 979 Ft-os fizetés a 27 329 Ft-os számlához); vagy egy egyező kézi pár (több számla egy
   fizetésben) eltérést kap; vagy a devizás terhelés nem az eredeti összeggel vetődik össze; vagy a bruttó nélküli dokumentum eltérést ad.
 */
+/**
+ * WHAT TURNS IT RED: a pair left on a document nobody can see (the debit would stand as found, with nothing behind it), a pair sent to an
+ * invoice that is no candidate, or a pair that has nothing to do with a closed copy being touched.
+ */
+describe("a manual pair of a closed copy follows to the invoice that is in", () => {
+  const documents = [
+    doc({ id: "good", aliasIds: ["good-nav"] }),
+    doc({ id: "other" }),
+  ];
+  const follow = (
+    manual: Record<string, string[]>,
+    sources: Record<string, string | null>,
+  ) =>
+    Object.fromEntries(
+      followClosedCopies(
+        new Map(Object.entries(manual)),
+        new Map(Object.entries(sources)),
+        documents,
+      ),
+    );
+
+  it("goes to that invoice's document, under any of its ids, once", () => {
+    assert.deepEqual(follow({ d1: ["copy"] }, { copy: "good" }), {
+      d1: ["good"],
+    });
+    assert.deepEqual(follow({ d1: ["copy"] }, { copy: "good-nav" }), {
+      d1: ["good-nav"],
+    });
+    assert.deepEqual(follow({ d1: ["copy", "good"] }, { copy: "good" }), {
+      d1: ["good"],
+    });
+  });
+
+  it("binds nothing where that invoice has no document, or it is no candidate any more", () => {
+    assert.deepEqual(follow({ d1: ["copy"] }, { copy: null }), {});
+    assert.deepEqual(follow({ d1: ["copy"] }, { copy: "gone" }), {});
+    assert.deepEqual(follow({ d1: ["copy", "other"] }, { copy: "gone" }), {
+      d1: ["other"],
+    });
+  });
+
+  it("leaves every other pair as it is, an unknown document too", () => {
+    const manual = { d1: ["other"], d2: ["not-loaded"] };
+    assert.deepEqual(follow(manual, { copy: "good" }), manual);
+    assert.deepEqual(follow(manual, {}), manual);
+  });
+});
+
 describe("a manual pair says when the amount does not fit", () => {
   it("1 979 HUF paid against a 27 329 HUF invoice: the difference is on the row, the pair stays", () => {
     const d = debit({ amount: D(1979), counterpartyName: "SIMPLEP*dijnet" });

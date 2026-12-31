@@ -17,6 +17,7 @@ import { hiddenRowsWhere } from "../common/hidden-rows.js";
 import { serviceJobVisibilityWhere } from "./service-job-visibility.js";
 import { ertesitendoDelegaltak } from "./ertesitendo-delegaltak.js";
 import { mayWriteServiceJob } from "./service-job-write-scope.js";
+import { requireInternalWriter } from "../worksheets/worksheet-internal-write.js";
 import {
   descriptionEditBlockerMessage,
   descriptionEditBlocker,
@@ -157,6 +158,9 @@ export class ServiceJobsService {
     }
 
     const assigneeIds = normalizeAssigneeIds(input.assigneeIds ?? []);
+    // who does the work is ours to decide; an empty list is what the web editor always sends
+    if (typeof actor !== "string" && assigneeIds.length > 0)
+      requireInternalWriter(actor, "Felelős megadása");
     await this.requireAssignableUsers(assigneeIds);
 
     const year = now.getFullYear();
