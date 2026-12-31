@@ -156,7 +156,10 @@ import {
   rewriteOldShopLinks,
   type OldShopLinkRules,
 } from "./medusa-description-links.js";
-import { copyProductImages } from "./product-image-copier.js";
+import {
+  copyProductImages,
+  type ImageCopyOutcome,
+} from "./product-image-copier.js";
 import { publishProductImages } from "./product-image-publisher.js";
 import {
   describeCredentialFailure,
@@ -446,9 +449,7 @@ export function describeCimValtozas(
  * sikerrel egy szamban allna, egy csendben fogyo keszlet ugy nezne ki, mint egy
  * kesz munka.
  */
-export function describeKepMasolas(
-  outcome: { copied: number; alreadyStored: number; failed: unknown[] } | null,
-): string {
+export function describeKepMasolas(outcome: ImageCopyOutcome | null): string {
   if (!outcome) return "";
   if (!outcome.copied && !outcome.failed.length) return "";
   const reszek = [`${outcome.copied} kép áthozva`];
@@ -456,7 +457,11 @@ export function describeKepMasolas(
     reszek.push(`${outcome.alreadyStored} már megvolt`);
   if (outcome.failed.length)
     reszek.push(`${outcome.failed.length} NEM sikerült (a sor változatlan)`);
-  return `      MESTER: ${reszek.join(", ")}\n`;
+  // the address and the reason: the product's own row only says that the picture is not here yet
+  const okok = outcome.failed.map(
+    ({ url, reason }) => `        ${url}: ${reason}\n`,
+  );
+  return `      MESTER: ${reszek.join(", ")}\n${okok.join("")}`;
 }
 
 /** The default variant's name, only when it was rewritten or could not be. */

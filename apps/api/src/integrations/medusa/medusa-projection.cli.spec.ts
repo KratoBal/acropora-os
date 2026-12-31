@@ -1015,6 +1015,23 @@ describe("a mester athozasa a kimeneten", () => {
     assert.ok(sor.includes("1 NEM sikerült"), sor);
   });
 
+  it("minden bukott kepnel ott all a cime es az oka", () => {
+    const sor = describeKepMasolas({
+      copied: 0,
+      alreadyStored: 0,
+      failed: [
+        { imageId: "kep-1", url: "https://regi.test/a.jpg", reason: "404" },
+        { imageId: "kep-2", url: "https://regi.test/b.jpg", reason: "nem kép" },
+      ],
+    });
+    assert.equal(
+      sor,
+      "      MESTER: 0 kép áthozva, 2 NEM sikerült (a sor változatlan)\n" +
+        "        https://regi.test/a.jpg: 404\n" +
+        "        https://regi.test/b.jpg: nem kép\n",
+    );
+  });
+
   it("URES sor, ha nem tortent semmi", () => {
     /*
       Ugyanaz a szabaly, mint a tobbi zaro sornal: egy allando "0 kep athozva"
