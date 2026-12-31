@@ -1,3 +1,4 @@
+import { sentBackRefundsOf } from "./webshop-order-sent-back.rules.js";
 import {
   WEBSHOP_ORDER_STATUSES,
   WEBSHOP_ORDER_STATUS_LABELS,
@@ -820,6 +821,7 @@ export function toDetail(input: {
     input.letter,
     now,
   );
+  const sentBack = sentBackRefundsOf(order.metadata);
   return {
     id: order.id,
     displayId: order.display_id,
@@ -914,6 +916,7 @@ export function toDetail(input: {
       ),
       order.status,
     ),
+    ...(sentBack.length && { sentBackRefunds: sentBack }),
     osCustomer: input.osCustomer ?? null,
     internalNote: input.internalNote ?? null,
     notes: notesOf(order.metadata),

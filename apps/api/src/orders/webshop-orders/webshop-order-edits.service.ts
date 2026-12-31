@@ -14,6 +14,8 @@ import {
   type WebshopTransferRefundInput,
   type WebshopOrderNotesInput,
   type WebshopPickupPointSearch,
+  WebshopSentBackRef,
+  WebshopSentBackSettleInput,
 } from "@acropora/types";
 
 import {
@@ -21,6 +23,7 @@ import {
   type MedusaPickupPointRow,
 } from "../../integrations/medusa/medusa-admin.client.js";
 import { addressPayloadOf } from "./webshop-order-address.rules.js";
+import { sentBackRefundAt } from "./webshop-order-sent-back.rules.js";
 import { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 import {
   WebshopOrdersService,
@@ -247,6 +250,74 @@ export class WebshopOrderEditsService {
       action: "manual-refund-settled",
       before: refund,
     });
+    return this.orders.detail(id, now);
+  }
+
+  /**
+   * A CARD REFUND THE BANK SENT BACK, PUT RIGHT BY A PERSON (card a8daad20). The shop first, the OS journal after: the shop's note is what a
+   * later call-off goes by, and a journal row about a settling the shop refused would say what is not so.
+   */
+  settleSentBackRefund(
+    id: string,
+    { how, reason, ...ref }: WebshopSentBackSettleInput,
+    user: AuthenticatedUser,
+    now = new Date(),
+  ): Promise<WebshopOrderDetail> {
+    return this.changeSentBackRefund(id, ref, { how, reason }, user, now);
+  }
+
+  /** The settling was pressed by mistake: the note speaks again. */
+  reopenSentBackRefund(
+    id: string,
+    ref: WebshopSentBackRef,
+    user: AuthenticatedUser,
+    now = new Date(),
+  ): Promise<WebshopOrderDetail> {
+    return this.changeSentBackRefund(id, ref, null, user, now);
+  }
+
+  private async changeSentBackRefund(
+    id: string,
+    ref: WebshopSentBackRef,
+    settle: Pick<WebshopSentBackSettleInput, "how" | "reason"> | null,
+    user: AuthenticatedUser,
+    now: Date,
+  ): Promise<WebshopOrderDetail> {
+    const detail = await this.orders.detail(id, now);
+    const refund = sentBackRefundAt(detail.sentBackRefunds, ref);
+    if (!refund)
+      throw new ConflictException(
+        "Ez a jelzés közben megváltozott vagy megszűnt. Töltsd újra a lapot, és nézd meg, kell-e még rendezni.",
+      );
+    if (!!refund.settled === !!settle) return detail;
+    const client = await this.orders.adminClient();
+    const note = {
+      refund_id: ref.refundId,
+      stripe_id: ref.stripeId,
+      covered: ref.covered,
+    };
+    let already: boolean;
+    try {
+      ({ already } = await client.changeSentBackRefund(
+        id,
+        settle
+          ? { ...note, action: "settle", ...settle, by: user.displayName }
+          : { ...note, action: "reopen" },
+      ));
+    } catch (error) {
+      throw refusalOf(error, "A rendezés rögzítése nem sikerült");
+    }
+    // somebody else was first between the reading and the call: the row is theirs
+    if (!already)
+      await this.repository.recordOrderEdit({
+        userId: user.id,
+        orderId: id,
+        action: settle
+          ? "sent-back-refund-settled"
+          : "sent-back-refund-reopened",
+        before: refund,
+        ...(settle && { extra: { ...settle } }),
+      });
     return this.orders.detail(id, now);
   }
 

@@ -244,6 +244,24 @@ describe("WebshopOrdersService.attention", () => {
       stripeRefundId: "re_1",
       shared: true,
     });
+    assert.equal("covered" in result.items[0]!.cardRefund!, false);
+    const known = await service({
+      body: {
+        ...ATTENTION,
+        items: [
+          {
+            ...ATTENTION.items[0]!,
+            card_refund: {
+              amount: 3000,
+              stripe_refund_id: "re_1",
+              shared: true,
+              covered: false,
+            },
+          },
+        ],
+      },
+    }).attention();
+    assert.equal(known.items[0]!.cardRefund!.covered, false);
     const older = await service({}).attention();
     assert.equal("cardRefund" in older.items[0]!, false);
   });
