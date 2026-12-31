@@ -6,8 +6,10 @@ import {
   type MedusaAdminClient,
 } from "./medusa-admin.client.js";
 import { brandRecord } from "./medusa-brand-module.policy.js";
+import { MedusaBrandModuleService } from "./medusa-brand-module.service.js";
 import {
   brandShopPage,
+  carryBrandPage,
   carryBrandPages,
   type BrandPageReference,
   type BrandPagesClient,
@@ -57,12 +59,21 @@ function world(
   const asked: string[] = [];
   const sent: string[] = [];
   let connected = 0;
+  const clock = { now: NOW };
   const answers = {
     fetch: async (id: string): Promise<Record_> => held[id] ?? null,
     set: async (_id: string): Promise<void> => undefined,
   };
   const database: BrandPagesDatabase = {
-    brand: { findMany: async () => brands },
+    // like the database: a copy, so what was read does not change with the row
+    brand: {
+      findMany: async (args) => {
+        const { id } = (args as { where: { id?: string } }).where;
+        return brands
+          .filter((row) => (id ? row.id === id && row.isActive : true))
+          .map((row) => ({ ...row }));
+      },
+    },
     externalReference: {
       findMany: async () => [...rows.values()],
       upsert: async (args) => {
@@ -101,15 +112,20 @@ function world(
         connected += 1;
         return client;
       },
-      () => NOW,
+      () => clock.now,
     );
+  const one = (id: string) =>
+    carryBrandPage(database, client, id, () => clock.now);
   return {
     rows,
     asked,
     sent,
     answers,
     run,
+    one,
     held,
+    client,
+    clock,
     connections: () => connected,
   };
 }
@@ -270,6 +286,140 @@ describe("carryBrandPages", () => {
     const [first, second] = await Promise.all(both);
     assert.equal(most, 1);
     assert.deepEqual([first!.written, second!.waiting], [1, 0]);
+  });
+});
+
+/*
+  A SAVE THAT LANDS WHILE THE ROUND IS INSIDE A PRODUCT OF THE SAME BRAND (barracuda, #3826). The runner reads the product with its brand first and looks at the
+  brand record at the product's end. What turns this red: the product's old copy written over the saved text; the mark saying the new version while the shop
+  holds the old one; a page changed in the shop by anything else never looked at again.
+*/
+describe("one writer of the brand's record", () => {
+  type World = ReturnType<typeof world>;
+  const productOf = (w: World) =>
+    new MedusaBrandModuleService(
+      {
+        ...w.client,
+        fetchProductBrand: async () => "a",
+        setProductBrand: async () => undefined,
+      } as unknown as MedusaAdminClient,
+      w.one,
+    );
+
+  for (const [name, order] of [
+    [
+      "the page goes out before the product's end",
+      async (w: World, end: () => Promise<unknown>) => {
+        await w.run();
+        await end();
+      },
+    ],
+    [
+      "the product's end comes first",
+      async (w: World, end: () => Promise<unknown>) => {
+        await end();
+        await w.run();
+      },
+    ],
+    [
+      "both at once",
+      async (w: World, end: () => Promise<unknown>) => {
+        await Promise.all([end(), w.run()]);
+      },
+    ],
+    [
+      "both at once, the page first",
+      async (w: World, end: () => Promise<unknown>) => {
+        await Promise.all([w.run(), end()]);
+      },
+    ],
+  ] as const)
+    it(`a product read before the save does not put the old text back: ${name}`, async () => {
+      const a = brand("a", T1);
+      const w = world([a]);
+      await w.run();
+      const read = { ...a };
+      a.intro = "saved meanwhile";
+      a.updatedAt = T2;
+      await order(w, () => productOf(w).project("prod_1", read));
+      assert.equal(w.held.a?.intro, "saved meanwhile");
+      assert.deepEqual(w.rows.get("a")?.metadata, {
+        carriedVersion: T2.toISOString(),
+      });
+      assert.equal((await w.run()).waiting, 0);
+    });
+
+  it("a save between the reading of the brand and its write goes out after it", async () => {
+    const a = brand("a", T1);
+    const w = world([a]);
+    w.answers.set = async () => {
+      if (a.updatedAt !== T1) return;
+      a.intro = "saved during the write";
+      a.updatedAt = T2;
+    };
+    await w.one("a");
+    assert.deepEqual(w.rows.get("a")?.metadata, {
+      carriedVersion: T1.toISOString(),
+    });
+    await w.run();
+    assert.equal(w.held.a?.intro, "saved during the write");
+  });
+
+  it("a slow write of the old text is over before the new one starts", async () => {
+    const a = brand("a", T1);
+    const w = world([a]);
+    let slow = true;
+    w.answers.set = async () => {
+      if (!slow) return;
+      slow = false;
+      for (let i = 0; i < 20; i += 1)
+        await new Promise((resolve) => setImmediate(resolve));
+    };
+    const product = w.one("a");
+    // the product has read the brand and is writing it; now comes the save
+    await new Promise((resolve) => setImmediate(resolve));
+    a.intro = "saved during the write";
+    a.updatedAt = T2;
+    await Promise.all([product, w.run()]);
+    assert.equal(w.held.a?.intro, "saved during the write");
+    assert.deepEqual(w.rows.get("a")?.metadata, {
+      carriedVersion: T2.toISOString(),
+    });
+  });
+
+  it("a brand archived since the product was read is left alone", async () => {
+    const w = world([brand("a", T1, { isActive: false })]);
+    assert.equal(await w.one("a"), "unchanged");
+    assert.deepEqual([w.asked, w.sent], [[], []]);
+  });
+
+  it("a page nobody compared for a day is looked at again, and put right if the shop holds something else", async () => {
+    const w = world([brand("a", T1)]);
+    await w.run();
+    w.held.a = { ...w.held.a!, intro: "written by somebody else" };
+    w.clock.now = new Date(NOW.getTime() + 23 * 3_600_000);
+    assert.equal((await w.run()).waiting, 0);
+    w.clock.now = new Date(NOW.getTime() + 25 * 3_600_000);
+    assert.equal((await w.run()).written, 1);
+    assert.equal(w.held.a?.intro, "about a");
+    assert.equal((await w.run()).waiting, 0);
+  });
+
+  it("the daily look takes three in a run, the longest ago first, and never holds back a save", async () => {
+    const all = ["a", "b", "c", "d", "e"].map((id) => brand(id, T1));
+    const w = world(all);
+    await w.run();
+    w.rows.get("d")!.lastSyncedAt = new Date(NOW.getTime() - 1_000);
+    w.clock.now = new Date(NOW.getTime() + 25 * 3_600_000);
+    all[4]!.updatedAt = T2;
+    w.asked.length = 0;
+    const looked = async () => {
+      await w.run();
+      return w.asked.splice(0);
+    };
+    assert.deepEqual(await looked(), ["e", "d", "a", "b"]);
+    assert.deepEqual(await looked(), ["c"]);
+    assert.deepEqual(await looked(), []);
   });
 });
 

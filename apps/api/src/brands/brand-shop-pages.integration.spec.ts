@@ -7,6 +7,7 @@ import { integrationDatabaseGate } from "../common/integration-database.js";
 import { nincsMaradek } from "../common/takaritas-leltar.js";
 import {
   BRAND_PAGE_REFERENCE,
+  carryBrandPage,
   carryBrandPages,
   type BrandPagesDatabase,
 } from "../integrations/medusa/medusa-brand-pages.js";
@@ -172,6 +173,29 @@ describe(
       assert.equal(await state("shown"), "carried");
     });
 
+    it("a product on its way out carries the brand as it stands, and an archived one not at all", async () => {
+      await save("shown", { intro: "A termék végén" });
+      const written: (string | null)[] = [];
+      const client = {
+        fetchBrand: async () => null,
+        setBrand: async (_id: string, record: { intro: string | null }) => {
+          written.push(record.intro);
+          return record as never;
+        },
+      };
+      const database = prisma as unknown as BrandPagesDatabase;
+      assert.equal(
+        await carryBrandPage(database, client, ids.shown!),
+        "applied",
+      );
+      assert.equal(await state("shown"), "carried");
+      assert.equal(
+        await carryBrandPage(database, client, ids.archived!),
+        "unchanged",
+      );
+      assert.deepEqual(written, ["A termék végén"]);
+    });
+
     it("the save's event says whether the name and the address moved", async () => {
       await save("shown", { name: `${TAG} renamed` });
       const events = await prisma.domainEvent.findMany({
@@ -183,6 +207,13 @@ describe(
       assert.deepEqual(
         events.map((event) => event.payload),
         [
+          // the two text saves above
+          {
+            previousName: `${TAG} shown`,
+            name: `${TAG} shown`,
+            previousSlug: `${slug}-shown`,
+            slug: `${slug}-shown`,
+          },
           {
             previousName: `${TAG} shown`,
             name: `${TAG} shown`,
