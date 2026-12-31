@@ -16,8 +16,10 @@ export interface PosProductSearchResult {
   unit: string;
   /** VAT rate percentage, e.g. "27". Null when unknown (blocks checkout). */
   vatRate: string | null;
-  /** Gross sell price (UNAS mirror, or the OS's own for an Acropora product); prefills the cart line, editable. */
+  /** Gross sell price today, a running sale included (UNAS mirror, or the OS's own for an Acropora product); prefills the cart line, editable. */
   grossPrice: string | null;
+  /** Present while a sale runs: the regular gross price, which the till shows crossed out next to „Akciós”. */
+  regularGrossPrice?: string;
   /** Best known current quantity (StockItem, falling back to the UNAS snapshot). */
   currentStock: string;
   /** Same UNAS snapshot flag used by POS sale stock-component resolution. */

@@ -24,6 +24,7 @@ describe("POS search package flag", () => {
       sellingSaleGrossPrice: null,
       sellingSaleStartsAt: null,
       sellingSaleEndsAt: null,
+      unasVariantExtraGrossPrice: null,
       unasReportedStock: index === 1 ? decimal("4") : null,
       product: {
         name: `Termék ${index}`,
@@ -34,6 +35,10 @@ describe("POS search package flag", () => {
             ? null
             : {
                 grossPrice: decimal("1000"),
+                currency: null,
+                saleGrossPrice: null,
+                saleStartsAt: null,
+                saleEndsAt: null,
                 vatRate: decimal("5"),
                 reportedStock: decimal("8"),
                 // A flagged package still counts as a package even if its components
@@ -237,6 +242,7 @@ describe("POS search, an Acropora-mastered product", () => {
     sellingSaleStartsAt: null,
     sellingSaleEndsAt: null,
     unasReportedStock: decimal("12"),
+    unasVariantExtraGrossPrice: null,
     product: {
       name: "Átvett só",
       catalogAuthority: authority,
@@ -312,11 +318,65 @@ describe("POS search, an Acropora-mastered product", () => {
     );
   });
 
-  it("leaves a UNAS-mastered product as it was: the mirror's list price, its reported stock, no reason", async () => {
+  it("crosses out the regular price only while a lower own sale runs", async () => {
+    const sale = (price: string, to: number) => ({
+      sellingSaleGrossPrice: decimal(price),
+      sellingSaleStartsAt: new Date(Date.now() - 3 * day),
+      sellingSaleEndsAt: new Date(Date.now() + to * day),
+    });
+    const regular = async (over: Record<string, unknown>) =>
+      (await search([row(over)]))[0]!.regularGrossPrice;
+    assert.equal(await regular(sale("4500", 1)), "5000");
+    assert.equal(await regular(sale("4500", -1)), undefined);
+    assert.equal(await regular(sale("5000", 1)), undefined);
+    assert.equal(await regular({}), undefined);
+  });
+
+  // Balázs, 2026-12-31: "Igen ott is akcios de jelezzuk a penztarban"
+  it("sells a UNAS-mastered product at the old shop's running sale price, and says the regular one", async () => {
     const [hit] = await search([row({}, "UNAS")]);
-    assert.equal(hit!.grossPrice, "4000");
+    assert.equal(hit!.grossPrice, "3000");
+    assert.equal(hit!.regularGrossPrice, "4000");
     assert.equal(hit!.currentStock, "12");
     assert.equal(hit!.unsellableReason, undefined);
+  });
+
+  it("goes back to the regular price outside the sale's days, and for a sale price of zero", async () => {
+    const mirror = async (over: Record<string, unknown>) => {
+      const value = row({}, "UNAS");
+      Object.assign(value.product.unasSnapshot, over);
+      const [hit] = await search([value]);
+      return [hit!.grossPrice, hit!.regularGrossPrice];
+    };
+    const regular = ["4000", undefined];
+    assert.deepEqual(
+      await mirror({ saleEndsAt: new Date(Date.now() - day) }),
+      regular,
+    );
+    assert.deepEqual(
+      await mirror({ saleStartsAt: new Date(Date.now() + day) }),
+      regular,
+    );
+    assert.deepEqual(await mirror({ saleGrossPrice: decimal("0") }), regular);
+    assert.deepEqual(await mirror({ saleGrossPrice: null }), regular);
+    assert.deepEqual(await mirror({ grossPrice: null, saleGrossPrice: null }), [
+      null,
+      undefined,
+    ]);
+  });
+
+  it("adds the variant's surcharge to the old shop's price, the sale and the regular one alike", async () => {
+    const extra = { unasVariantExtraGrossPrice: decimal("150") };
+    const [sale] = await search([row(extra, "UNAS")]);
+    assert.equal(sale!.grossPrice, "3150");
+    assert.equal(sale!.regularGrossPrice, "4150");
+    const plain = row(extra, "UNAS");
+    plain.product.unasSnapshot.saleGrossPrice = null as never;
+    const [hit] = await search([plain]);
+    assert.equal(hit!.grossPrice, "4150");
+    // an own price already holds it
+    const [own] = await search([row(extra)]);
+    assert.equal(own!.grossPrice, "5000");
   });
 });
 

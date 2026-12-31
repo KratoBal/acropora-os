@@ -1,12 +1,17 @@
 import type { Prisma } from "@acropora/database";
 
-import { resolvePriceSource } from "../integrations/medusa/medusa-price-source.js";
+import {
+  resolvePriceSource,
+  type MirrorPriceRow,
+  type PriceSourceDecision,
+} from "../integrations/medusa/medusa-price-source.js";
 import { SUPPORTED_CURRENCY } from "../integrations/medusa/medusa-pricing.policy.js";
 
 /**
  * WHAT THE TILL FINDS AND SELLS, IN ONE PLACE (card ddadadf0; acrobot 79228 and 79232, 2026-12-23).
  *
- * A UNAS-mastered product is exactly what it was. An Acropora-mastered one (taken over, or entered in the OS, stock-tracked or not) is
+ * A UNAS-mastered product is found and sold as ever, at the old shop's price: its running sale and the variant's surcharge included
+ * (Balázs, 2026-12-31: the sale price holds in the shop too, and the till says so). An Acropora-mastered one (taken over, or entered in the OS, stock-tracked or not) is
  * found and, when it has its OWN gross price and a VAT rate, sold: after the catalogue takeover (T7a) every product is Acropora-mastered,
  * and after the stock count every shop sale goes through this till. One without a price or a VAT rate is still SHOWN, with what it
  * lacks, and the sale refuses it with the same words, so a client cannot sell it at a price of its own.
@@ -43,27 +48,73 @@ export const TILL_OWN_PRICE_SELECT = {
   sellingSaleEndsAt: true,
 } as const satisfies Prisma.ProductVariantSelect;
 
+/** What the till charges for one piece, and the regular price it crosses out while a sale runs (`null`: no sale, or not a lower one). */
+export interface TillPrice {
+  grossPrice: Prisma.Decimal | null;
+  regularGrossPrice: Prisma.Decimal | null;
+}
+
+/** A price without a stored currency is the shop's forint; one in another currency is no price at the till. */
+function tillPriceOf(
+  decision: PriceSourceDecision,
+): TillPrice & { forint: boolean } {
+  const price = decision.ok ? decision.price : null;
+  const forint =
+    (price?.sellingPriceCurrency ?? SUPPORTED_CURRENCY) === SUPPORTED_CURRENCY;
+  const grossPrice = forint ? (price?.sellingGrossPrice ?? null) : null;
+  return {
+    forint,
+    grossPrice,
+    regularGrossPrice:
+      grossPrice && decision.ok
+        ? (decision.sale?.regular.sellingGrossPrice ?? null)
+        : null,
+  };
+}
+
+/**
+ * A UNAS-mastered variant's price at the till: the old shop's, by the rule the quote uses. A sale price of zero is no sale: the till would
+ * sell the goods for nothing.
+ */
+export function tillMirrorPrice(
+  mirror: MirrorPriceRow | null,
+  variantSurcharge: Prisma.Decimal | null,
+  now: Date,
+): TillPrice {
+  const { grossPrice, regularGrossPrice } = tillPriceOf(
+    resolvePriceSource({
+      authority: "UNAS",
+      mirror: mirror?.saleGrossPrice?.greaterThan(0)
+        ? mirror
+        : mirror && { ...mirror, saleGrossPrice: null },
+      own: { sellingGrossPrice: null, sellingPriceCurrency: null },
+      ownSale: null,
+      variantSurcharge,
+      now,
+    }),
+  );
+  return { grossPrice, regularGrossPrice };
+}
+
 /**
  * An Acropora-mastered variant's price at the till (its own, the running own sale included, by the rule the shop's projection and the
- * quote use), and what keeps it from being sold, or `null`. A price without a stored currency is the shop's forint.
+ * quote use), and what keeps it from being sold, or `null`.
  */
 export function tillOwnPrice(
   variant: TillOwnPriceFacts,
   vatRate: Prisma.Decimal | null,
   now: Date,
-): { grossPrice: Prisma.Decimal | null; unsellableReason: string | null } {
-  const decision = resolvePriceSource({
-    authority: "ACROPORA",
-    mirror: null,
-    own: variant,
-    ownSale: variant,
-    variantSurcharge: null,
-    now,
-  });
-  const own = decision.ok ? decision.price : null;
-  const forint =
-    (own?.sellingPriceCurrency ?? SUPPORTED_CURRENCY) === SUPPORTED_CURRENCY;
-  const grossPrice = forint ? (own?.sellingGrossPrice ?? null) : null;
+): TillPrice & { unsellableReason: string | null } {
+  const { forint, grossPrice, regularGrossPrice } = tillPriceOf(
+    resolvePriceSource({
+      authority: "ACROPORA",
+      mirror: null,
+      own: variant,
+      ownSale: variant,
+      variantSurcharge: null,
+      now,
+    }),
+  );
   const missing = [
     ...(grossPrice
       ? []
@@ -72,6 +123,7 @@ export function tillOwnPrice(
   ];
   return {
     grossPrice,
+    regularGrossPrice,
     unsellableReason: missing.length ? missing.join(" és ") : null,
   };
 }

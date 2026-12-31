@@ -8,10 +8,12 @@ import {
   type WarehouseLookupDatabase,
 } from "../common/warehouse.util.js";
 import { availableToSell } from "../inventory/available-to-sell.js";
+import type { MirrorPriceRow } from "../integrations/medusa/medusa-price-source.js";
 import { huLayoutScanCandidate } from "./pos-loyalty.rules.js";
 import {
   TILL_OWN_PRICE_SELECT,
   TILL_SEARCH_PRODUCTS,
+  tillMirrorPrice,
   tillOwnPrice,
   type TillOwnPriceFacts,
 } from "./pos-sellable.js";
@@ -46,16 +48,18 @@ export interface PosProductSearchDatabase extends WarehouseLookupDatabase {
           unit: string;
           vatRate: Prisma.Decimal | null;
           unasReportedStock: Prisma.Decimal | null;
+          unasVariantExtraGrossPrice: Prisma.Decimal | null;
           product: {
             name: string;
             catalogAuthority: "UNAS" | "ACROPORA" | null;
             stockTracked: boolean;
-            unasSnapshot: {
-              grossPrice: Prisma.Decimal | null;
-              vatRate: Prisma.Decimal | null;
-              reportedStock: Prisma.Decimal | null;
-              isPackageProduct: boolean;
-            } | null;
+            unasSnapshot:
+              | (MirrorPriceRow & {
+                  vatRate: Prisma.Decimal | null;
+                  reportedStock: Prisma.Decimal | null;
+                  isPackageProduct: boolean;
+                })
+              | null;
           };
         }
       >
@@ -130,6 +134,7 @@ export class PosProductSearchRepository extends Repository {
         vatRate: true,
         ...TILL_OWN_PRICE_SELECT,
         unasReportedStock: true,
+        unasVariantExtraGrossPrice: true,
         product: {
           select: {
             name: true,
@@ -138,6 +143,10 @@ export class PosProductSearchRepository extends Repository {
             unasSnapshot: {
               select: {
                 grossPrice: true,
+                currency: true,
+                saleGrossPrice: true,
+                saleStartsAt: true,
+                saleEndsAt: true,
                 vatRate: true,
                 reportedStock: true,
                 isPackageProduct: true,
@@ -179,11 +188,18 @@ export class PosProductSearchRepository extends Repository {
       const untracked =
         variant.product.catalogAuthority === "ACROPORA" &&
         !variant.product.stockTracked;
-      // Acropora-gazdájú: a SAJÁT ár (átvett terméknél a tükör befagyott). UNAS-gazdájú: a tükör bruttója, mint eddig.
+      // Acropora-gazdájú: a SAJÁT ár (átvett terméknél a tükör befagyott). UNAS-gazdájú: a régi bolt mai ára, a futó akcióval és a felárral.
       const own =
         variant.product.catalogAuthority === "ACROPORA"
           ? tillOwnPrice(variant, vatRate, now)
           : null;
+      const price =
+        own ??
+        tillMirrorPrice(
+          variant.product.unasSnapshot,
+          variant.unasVariantExtraGrossPrice,
+          now,
+        );
       return {
         variantId: variant.id,
         productId: variant.productId,
@@ -191,9 +207,10 @@ export class PosProductSearchRepository extends Repository {
         productName: variant.name ?? variant.product.name,
         unit: variant.unit,
         vatRate: vatRate ? vatRate.toString() : null,
-        grossPrice: own
-          ? (own.grossPrice?.toString() ?? null)
-          : (variant.product.unasSnapshot?.grossPrice?.toString() ?? null),
+        grossPrice: price.grossPrice?.toString() ?? null,
+        ...(price.regularGrossPrice
+          ? { regularGrossPrice: price.regularGrossPrice.toString() }
+          : {}),
         currentStock: currentStock.toString(),
         // Exactly the flag used by PosSaleRepository.currentStock when
         // resolving stockComponents; do not infer packages from SKU/name.
