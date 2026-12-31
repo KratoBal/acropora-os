@@ -323,7 +323,7 @@ export class WebshopOrdersService {
    * THE STORE PICKUPS CLOSED WITHOUT THEIR MONEY OR THEIR INVOICE, AND STILL SO (card 17b5e4ae). Until now only the order's own page said it,
    * and a closed order leaves the open list. Whether it is still so, is decided as the page decides it: the invoice and a transfer are in the
    * OS's own tables, a card is only in the shop. So the shop is asked for the ones the OS cannot settle, order by order; one that cannot be
-   * read, is not found, or does not come in time stands as it was closed: only a cancellation takes it off.
+   * read, is not found, or does not come in time stands as it was closed: only a cancellation or a settling by hand takes it off.
    */
   private async closedPickupAttention(
     now = new Date(),
