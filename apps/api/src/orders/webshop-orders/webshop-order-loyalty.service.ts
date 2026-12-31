@@ -14,7 +14,12 @@ import {
 
 import type { MedusaLoyalty } from "../../integrations/medusa/medusa-admin.client.js";
 import { refusalOf } from "./webshop-order-edits.service.js";
-import { takeBackOf, takeBackPrefix } from "./webshop-order-loyalty.rules.js";
+import {
+  takeBackOf,
+  takeBackPrefix,
+  withSentBack,
+} from "./webshop-order-loyalty.rules.js";
+import { sentBackRefundsOf } from "./webshop-order-sent-back.rules.js";
 import { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 import { WebshopOrdersService } from "./webshop-orders.service.js";
 
@@ -81,6 +86,13 @@ export class WebshopOrderLoyaltyService {
     const collections = order.payment_collections ?? [];
     const sum = (key: "captured_amount" | "refunded_amount") =>
       collections.reduce((total, row) => total + Number(row[key] ?? 0), 0);
+    const { refunds, repeated } = withSentBack(
+      collections.flatMap((row) =>
+        (row.payments ?? []).flatMap((payment) => payment.refunds ?? []),
+      ),
+      sentBackRefundsOf(order.metadata),
+    );
+    const refunded = sum("refunded_amount") - repeated;
     const facts = {
       orderId: id,
       entries: ledger.entries,
@@ -88,14 +100,12 @@ export class WebshopOrderLoyaltyService {
       cancelled: order.status === "canceled",
       total: Number(order.total),
       captured: sum("captured_amount"),
-      refunded: sum("refunded_amount"),
-      refunds: collections.flatMap((row) =>
-        (row.payments ?? []).flatMap((payment) => payment.refunds ?? []),
-      ),
+      refunded,
+      refunds,
       items: order.items ?? [],
       // the history is read only where a refund has to be placed before or after the closing
       changes:
-        sum("refunded_amount") > 0 && order.status !== "canceled"
+        refunded > 0 && order.status !== "canceled"
           ? await client.orderChanges(id).catch(() => null)
           : [],
     };

@@ -37,6 +37,8 @@ export interface WebshopLoyaltyTakeBack {
   cancelled: boolean;
   /** money given back to the customer that the points do not reflect yet, in the order's currency */
   refunded: number;
+  /** of `refunded`, what the bank sent back and nobody has put right yet: the customer does not have it */
+  sentBack?: number;
   /** given back before the order was closed: the points were computed without it */
   refundedBeforeClosing: number;
   withdrawal: boolean;

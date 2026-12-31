@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import type { MedusaLoyaltyEntry } from "../../integrations/medusa/medusa-admin.client.js";
-import { takeBackOf } from "./webshop-order-loyalty.rules.js";
+import { takeBackOf, withSentBack } from "./webshop-order-loyalty.rules.js";
 
 const row = (reference: string | null, points: number) =>
   ({
@@ -235,5 +235,53 @@ describe("what is still to be taken back of an order's earned points", () => {
   it("never more than the balance holds, and still says so when it holds nothing", () => {
     assert.equal(of({ cancelled: true, balance: 40 })?.due, 40);
     assert.equal(of({ cancelled: true, balance: 0 })?.due, 0);
+  });
+
+  it("says how much of the refunds it counts the bank sent back", () => {
+    const bounced = { ...after(2_500), sentBack: true };
+    const one = of({ ...laterRefund(2_500), refunds: [bounced] });
+    assert.equal(one?.refunded, 2_500);
+    assert.equal(one?.sentBack, 2_500);
+    assert.equal(one?.due, 25);
+    assert.equal(
+      of({ cancelled: true, refunded: 2_500, refunds: [bounced] })?.sentBack,
+      2_500,
+    );
+    // one from before the closing is not among the refunds the figure counts
+    const earlier = of({
+      ...laterRefund(2_500),
+      refunded: 3_500,
+      refunds: [{ ...before(1_000), sentBack: true }, after(2_500)],
+    });
+    assert.equal(earlier?.refunded, 2_500);
+    assert.equal(earlier?.sentBack, undefined);
+  });
+
+  it("a bounced refund is marked until it is put right, and dropped where the shop refunded it again", () => {
+    const refunds = [
+      { id: "ref_1", ...after(2_500) },
+      { id: "ref_2", ...after(1_000) },
+    ];
+    const marked = withSentBack(refunds, [{ refundId: "ref_1" }]);
+    assert.deepEqual(
+      marked.refunds.map((one) => !!one.sentBack),
+      [true, false],
+    );
+    assert.equal(marked.repeated, 0);
+    const again = withSentBack(refunds, [
+      { refundId: "ref_1", settled: { how: "in_shop" } },
+    ]);
+    assert.deepEqual(
+      again.refunds.map((one) => one.id),
+      ["ref_2"],
+    );
+    assert.equal(again.repeated, 2_500);
+    // put right another way, the row stands for money the customer did get
+    for (const how of ["transferred", "at_stripe", "customer_has_it"]) {
+      const settled = withSentBack(refunds, [
+        { refundId: "ref_1", settled: { how } },
+      ]);
+      assert.deepEqual(settled, { refunds, repeated: 0 });
+    }
   });
 });

@@ -241,11 +241,26 @@ describe("taking back what an order earned", () => {
       },
     ],
   };
-  function refunded(withdrawal = false, refundedAmount = 2500) {
+  function refunded(
+    withdrawal = false,
+    refundedAmount = 2500,
+    bounced?: { how?: string },
+  ) {
     const sent: { points: number; reference: string }[] = [];
     const later = refundedAmount
-      ? [{ amount: refundedAmount, created_at: "2026-12-11T12:00:00.000Z" }]
+      ? [
+          {
+            id: "ref_1",
+            amount: refundedAmount,
+            created_at: "2026-12-11T12:00:00.000Z",
+          },
+        ]
       : [];
+    // refunded again in the shop: the same money in a second row, which the shop counts too
+    const rows =
+      bounced?.how === "in_shop"
+        ? [...later, { ...later[0]!, id: "ref_2" }]
+        : later;
     const ledgerNow = () => ({
       ...earned,
       entries: [
@@ -267,11 +282,23 @@ describe("taking back what an order earned", () => {
           status: "completed",
           total: 10000 - refundedAmount,
           items: [],
+          metadata: bounced && {
+            card_refunds_sent_back: [
+              {
+                refund_id: "ref_1",
+                stripe_id: "re_1",
+                amount: refundedAmount,
+                ...(bounced.how && {
+                  settled: { how: bounced.how, at: "2026-12-12T12:00:00.000Z" },
+                }),
+              },
+            ],
+          },
           payment_collections: [
             {
               captured_amount: 10000,
-              refunded_amount: refundedAmount,
-              payments: [{ refunds: later }],
+              refunded_amount: (rows.length || 0) * refundedAmount,
+              payments: [{ refunds: rows }],
             },
           ],
         },
@@ -338,6 +365,21 @@ describe("taking back what an order earned", () => {
         },
       },
     ]);
+  });
+
+  it("a refund the bank sent back is said as such, and one repeated in the shop is counted once", async () => {
+    const takeBack = async (how?: string) => {
+      const view = await refunded(false, 2500, { how }).service.read("order_1");
+      return view.available ? view.takeBack : undefined;
+    };
+    assert.equal((await takeBack())?.sentBack, 2500);
+    const transferred = await takeBack("transferred");
+    assert.equal(transferred?.sentBack, undefined);
+    assert.equal(transferred?.refunded, 2500);
+    const again = await takeBack("in_shop");
+    assert.equal(again?.refunded, 2500);
+    assert.equal(again?.due, 25);
+    assert.equal(again?.sentBack, undefined);
   });
 
   it("a figure the server does not compute itself is refused, and so is a take without a cause", async () => {
