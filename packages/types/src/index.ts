@@ -1541,7 +1541,10 @@ export type {
   FoxpostSyncStatus,
   FoxpostSyncSummary,
 } from "./integrations/foxpost-settlement.js";
-export { FOXPOST_SETTLEMENT_SORT_FIELDS } from "./integrations/foxpost-settlement.js";
+export {
+  FOXPOST_INVOICE_NOT_PAYABLE,
+  FOXPOST_SETTLEMENT_SORT_FIELDS,
+} from "./integrations/foxpost-settlement.js";
 export type {
   GlsCodLineError,
   GlsCodLineStatus,
