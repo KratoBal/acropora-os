@@ -159,6 +159,13 @@ export interface KnowledgeRowsDatabase extends PublicDefinitionsTable {
   };
 }
 
+/** The public fields that say how much to give: `dosing` is read by the runs, the two texts are only filled by hand. */
+const DOSE_FIELDS: ReadonlySet<string> = new Set([
+  "dosing",
+  "dosingText",
+  "dosingAmount",
+]);
+
 /**
  * A PRODUCT'S KNOWLEDGE ROWS, AS THE PROJECTION NEEDS THEM: every accepted
  * fact with its source read through the JEV pointer and its definition's
@@ -166,7 +173,8 @@ export interface KnowledgeRowsDatabase extends PublicDefinitionsTable {
  *
  * A DISPUTED DOSE IS NOT PUBLIC (card c0625ab7): a person accepted the dose,
  * but the sources disagree on how it is given, so it does not go to the buyer,
- * and neither does a text built on it (`reachesBuyer`). The rule is the AI
+ * and neither does a text built on it (`reachesBuyer`). A dose in words is held
+ * back the same way (`DOSE_FIELDS`). The rule is the AI
  * product search's and the run-out reminder's (`productsWithDisputedDose`).
  * The row itself stays, or the text would look stale instead of held back.
  * A dispute that comes up later writes no fact, so it starts no round of its
@@ -214,7 +222,7 @@ export async function knowledgeRowsFor(
     nativeFieldKeys(tables),
   ]);
   const dose = facts.some(
-    (fact) => fact.field === "dosing" && fact.variantId === null,
+    (fact) => DOSE_FIELDS.has(fact.field) && fact.variantId === null,
   );
   const doseDisputed =
     dose &&
@@ -237,7 +245,11 @@ export async function knowledgeRowsFor(
         revision: fact.revision,
         public:
           kiadhato.has(fact.field) &&
-          !(doseDisputed && fact.field === "dosing" && fact.variantId === null),
+          !(
+            doseDisputed &&
+            DOSE_FIELDS.has(fact.field) &&
+            fact.variantId === null
+          ),
         // A resolved fact names the chosen group's source, not the conflict's null.
         sourceType: factSource(fact, {
           ...fact.fieldResult,

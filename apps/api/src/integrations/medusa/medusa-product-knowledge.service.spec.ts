@@ -488,7 +488,12 @@ describe("a disputed dose is held back", () => {
           },
         },
         productCopy: { findMany: async () => copy },
-        attributeDefinition: definiciok(["packSize", "dosing"]),
+        attributeDefinition: definiciok([
+          "packSize",
+          "dosing",
+          "dosingText",
+          "dosingAmount",
+        ]),
       },
       "p-kz",
     );
@@ -537,6 +542,27 @@ describe("a disputed dose is held back", () => {
       "dosing",
       "packSize",
     ]);
+  });
+
+  it("a dose in words is held back the same way, with or without the value beside it", async () => {
+    const conflict = [{ status: "CONFLICTING_SOURCES", value: null }];
+    const texts = [
+      block("lead", ["packSize"]),
+      block("usage", ["dosingText"]),
+      block("body", ["dosingAmount"]),
+    ];
+    const words = [fact("dosingText"), fact("dosingAmount"), fact("packSize")];
+    for (const accepted of [words, [fact("dosing"), ...words]]) {
+      const held = await read(accepted, conflict, texts);
+      assert.deepEqual(held.facts, ["packSize"]);
+      assert.deepEqual(held.copy, ["lead"]);
+      const goes = await read(accepted, [], texts);
+      assert.deepEqual(goes.facts, accepted.map((f) => f.field).sort());
+      assert.deepEqual(goes.copy, ["lead", "body", "usage"]);
+    }
+    // each of the two alone is enough to ask
+    for (const field of ["dosingText", "dosingAmount"])
+      assert.deepEqual((await read([fact(field)], conflict)).facts, []);
   });
 
   it("a product without an accepted dose asks nothing more", async () => {
