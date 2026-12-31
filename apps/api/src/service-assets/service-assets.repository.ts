@@ -846,7 +846,8 @@ export class ServiceAssetsRepository extends Repository {
    * `name` mezőn, és ez SZÁNDÉKOSAN marad így -- ez figyelmeztetés, nem
    * megkötés, tehát az azonos név a mentés után is átmegy.
    *
-   * SZÁNDÉKOSAN NEM SZŰKÍTETT VEVŐNKÉNT: a `assetSummaryInclude` és a
+   * A BELSŐ HÍVÓNAK SZÁNDÉKOSAN NEM SZŰKÍTETT VEVŐNKÉNT, minden más hívó a
+   * saját listájának láthatóságát kapja. A `assetSummaryInclude` és a
    * `unitPaths`/`toListItem` pár ugyanazt az alakot adja vissza, mint a
    * lista végpont, hogy a hívó lássa, KI és HOL a másik.
    */
@@ -2095,6 +2096,41 @@ export class ServiceAssetsRepository extends Repository {
           (input.ownerType === "CUSTOMER"
             ? existing.customerId !== input.ownerId
             : existing.supplierId !== input.ownerId);
+        // an asset moved out of the tank's unit does not stay in the tank. The
+        // unit means its whole subtree, as in the list the portal assigns from; a
+        // move ABOVE the tank's unit takes it off, that list would not offer it
+        // there either. A tank of unknown place, or another one the caller names, stays
+        const newUnit = input.departmentId;
+        const tankUnit =
+          newUnit &&
+          newUnit !== existing.departmentId &&
+          // the stored tank sent back unchanged is not one the caller names
+          (input.aquariumId === undefined ||
+            input.aquariumId === existing.aquariumId) &&
+          existing.aquariumId
+            ? (
+                await tx.aquarium.findUnique({
+                  where: { id: existing.aquariumId },
+                  select: { departmentId: true },
+                })
+              )?.departmentId
+            : null;
+        let leavesTank = false;
+        if (newUnit && tankUnit && tankUnit !== newUnit) {
+          const { customerId } = await tx.worksheetDepartment.findUniqueOrThrow(
+            {
+              where: { id: tankUnit },
+              select: { customerId: true },
+            },
+          );
+          const units = await tx.worksheetDepartment.findMany({
+            where: { customerId },
+            select: { id: true, name: true, parentId: true },
+          });
+          leavesTank = !collectUnitSubtreeIds(units, tankUnit).includes(
+            newUnit,
+          );
+        }
         const data: Prisma.AssetUncheckedUpdateManyInput = {
           customerId:
             input.ownerType === undefined
@@ -2113,7 +2149,7 @@ export class ServiceAssetsRepository extends Repository {
               ? null
               : input.customerAddressId,
           aquariumId:
-            input.ownerType === "SUPPLIER" && ownerMoves
+            (input.ownerType === "SUPPLIER" && ownerMoves) || leavesTank
               ? null
               : input.aquariumId,
           /**

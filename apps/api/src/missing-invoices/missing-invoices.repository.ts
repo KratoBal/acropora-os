@@ -1,3 +1,4 @@
+import { closedCopySources } from "../billing/incoming-closed-copy.js";
 import { loadCollectedPdfIndex } from "../billing/incoming-collected-pdf.js";
 import { attachedPdfIds } from "../billing/incoming-pdf-attach.js";
 import { pdfIdsToRead } from "../billing/supplier-bank-account-extract.js";
@@ -582,6 +583,11 @@ export class MissingInvoicesRepository {
         row.documentId,
       ]);
     return matches;
+  }
+
+  /** Az átnézéskor lezárt másolatok, és a bent lévő számlájuk forrás-dokumentuma (`followClosedCopies`). */
+  closedCopySources(): Promise<Map<string, string | null>> {
+    return closedCopySources(this.database);
   }
 
   /**

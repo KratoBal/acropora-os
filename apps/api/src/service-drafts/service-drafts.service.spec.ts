@@ -194,4 +194,25 @@ describe("ServiceDraftsService.attachment, expired", () => {
     }).attachment("a1", admin);
     assert.deepEqual([...live.content], [1, 2]);
   });
+
+  it("serves a stored row with the type its bytes show", async () => {
+    const served = async (contentType: string, content: Buffer) =>
+      (
+        await service({
+          id: "a1",
+          fileName: "f",
+          contentType,
+          content,
+          expiredAt: null,
+        }).attachment("a1", admin)
+      ).contentType;
+    assert.equal(
+      await served("text/html", Buffer.from("<p>x</p>")),
+      "application/octet-stream",
+    );
+    assert.equal(
+      await served("image/jpg", Buffer.from([0xff, 0xd8, 0xff, 0xe0])),
+      "image/jpeg",
+    );
+  });
 });

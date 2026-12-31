@@ -120,6 +120,30 @@ export async function closeAsCopy(
   return true;
 }
 
+/** Minden itt lezárt másolat, és a bent lévő számlája forrás-dokumentuma (`null`, ha nincs): a kézi banki pár ezen megy tovább. */
+export async function closedCopySources(
+  database: Pick<
+    PrismaClient,
+    "incomingSupplierDocument" | "incomingBillingDocument"
+  >,
+): Promise<Map<string, string | null>> {
+  const copies = await database.incomingSupplierDocument.findMany({
+    where: { reviewState: COPY, reviewReason: SAME_INVOICE },
+    select: { id: true, mainDocumentId: true },
+  });
+  if (!copies.length) return new Map();
+  const invoices = await database.incomingBillingDocument.findMany({
+    where: { id: { in: copies.flatMap((copy) => copy.mainDocumentId ?? []) } },
+    select: { id: true, sourceDocumentId: true },
+  });
+  const sourceOf = new Map(
+    invoices.map((invoice) => [invoice.id, invoice.sourceDocumentId]),
+  );
+  return new Map(
+    copies.map((copy) => [copy.id, sourceOf.get(copy.mainDocumentId!) ?? null]),
+  );
+}
+
 /** A számla itt lezárt másolatai, az adatlapjára. */
 export async function loadClosedCopies(
   database: Pick<PrismaClient, "incomingSupplierDocument" | "user">,

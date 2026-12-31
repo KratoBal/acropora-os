@@ -476,7 +476,7 @@ export function WorksheetDetail({ id }: { id: string }) {
                       {worksheet.serviceJob.jobNumber}
                     </Link>
                   ) : (
-                    "Nincs mögötte hibajegy"
+                    "Nincs megnyitható hibajegy"
                   )
                 }
               />

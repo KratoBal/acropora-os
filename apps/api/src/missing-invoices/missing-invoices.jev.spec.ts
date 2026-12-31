@@ -65,6 +65,7 @@ function setup(enabled = true) {
     ownOutgoingDocuments: async () => [],
     statementCoverage: async () => new Set([`${ACCOUNT.id}:2026-05`]),
     manualMatches: async () => new Map(matches),
+    closedCopySources: async () => new Map(),
     manualMatchRows: async () => [],
     pendingSuggestionDocuments: async () => [],
     candidates: async () => documents,

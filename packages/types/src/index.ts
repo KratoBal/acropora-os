@@ -785,6 +785,7 @@ export {
   assetUnitApplies,
   withAssetUnit,
   assetEventLabel,
+  assetEventText,
 } from "./asset-management.js";
 export {
   ASSET_EXPORT_HEADERS,
