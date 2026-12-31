@@ -1,7 +1,9 @@
 import { assignedUnitIdsFor } from "../service-jobs/assigned-units.query.js";
+import { serviceJobVisibilityWhere } from "../service-jobs/service-job-visibility.js";
 import { advanceAssetMaintenance } from "../service-assets/asset-maintenance-advance.js";
 import {
   worksheetUnitAllowed,
+  worksheetOwnerWhere,
   worksheetUnitWhere,
 } from "./worksheet-unit-scope.js";
 import { advanceTicketOnFirstLine } from "./first-line-ticket-step.js";
@@ -13,7 +15,6 @@ import {
 import {
   rowBelongsToScope,
   scopeOwnWhereForAndBranch,
-  scopeWhereForAndBranch,
   type PartnerScope,
 } from "../auth/partner-scope.util.js";
 import { randomUUID } from "node:crypto";
@@ -383,7 +384,7 @@ export function worksheetListWheres(
   return {
     list: {
       AND: [
-        scopeWhereForAndBranch(scope),
+        worksheetOwnerWhere(scope),
         egysegTengely,
         hidden,
         { ...userWhereWithoutStatus, ...statusWhere },
@@ -391,7 +392,7 @@ export function worksheetListWheres(
     },
     counts: {
       AND: [
-        scopeWhereForAndBranch(scope),
+        worksheetOwnerWhere(scope),
         egysegTengely,
         hidden,
         userWhereWithoutStatus,
@@ -720,6 +721,38 @@ export class WorksheetsRepository extends Repository {
    * there before this write.
    */
   /**
+   * The ticket of a sheet is named to a partner account only if that account can
+   * open the ticket itself (card 0f13b8b4); the sheet stays as it is.
+   */
+  async ticketsSeenBy<T extends { serviceJob?: { id: string } | null }>(
+    items: T[],
+    scope: PartnerScope,
+  ): Promise<T[]> {
+    const ids = items.flatMap((item) => item.serviceJob?.id ?? []);
+    if (scope.kind === "internal" || ids.length === 0) return items;
+    const userId = scope.kind === "customer" ? (scope.userId ?? "") : "";
+    const seen = await this.database.serviceJob.findMany({
+      where: {
+        AND: [
+          { id: { in: ids } },
+          serviceJobVisibilityWhere({
+            scope,
+            userId,
+            unitIds: userId ? await this.assignedUnitIds(userId) : [],
+          }),
+        ],
+      },
+      select: { id: true },
+    });
+    const open = new Set(seen.map((job) => job.id));
+    return items.map((item) =>
+      item.serviceJob && !open.has(item.serviceJob.id)
+        ? { ...item, serviceJob: null }
+        : item,
+    );
+  }
+
+  /**
    * A HIBAJEGY ALA CSATOLHATO MUNKALAPOK.
    *
    * A SZUKITES EGYETLEN FELTETELRE EPUL: nincs mogotte hibajegy. SEMMI MAS.
@@ -735,6 +768,11 @@ export class WorksheetsRepository extends Repository {
    * csatolhato: a lezaras a dokumentumrol szol, a csatolas a besorolasrol.
    */
   async attachableWorksheets(customerId: string, scope: PartnerScope) {
+    // the units of the caller, as on the list and the detail; without a user nothing is assigned
+    const unitIds =
+      scope.kind === "customer" && scope.userId
+        ? await this.assignedUnitIds(scope.userId)
+        : [];
     const rows = await this.database.worksheet.findMany({
       // A JOGOSULTSAGI SZURO `AND` AGKENT, ahogy a lista is teszi: a
       // felhasznaloi feltetel es a hatokor nem keveredhet egy szintre. A ket
@@ -742,7 +780,7 @@ export class WorksheetsRepository extends Repository {
       // celzott rontas igy nev szerint mondja meg, melyik szunt meg.
       where: {
         AND: [
-          scopeWhereForAndBranch(scope),
+          worksheetOwnerWhere(scope),
           /**
            * REJTETT LAP NEM CSATOLHATO JEGY ALA, es itt NINCS kapcsolo. Ez nem
            * lista, hanem VALASZTO: aki innen valaszt, egy uj kapcsolatot hoz
@@ -753,6 +791,7 @@ export class WorksheetsRepository extends Repository {
            * hogy a szabaly EGY helyen alljon.
            */
           hiddenRowsWhere(scope, false, false),
+          worksheetUnitWhere(scope, unitIds),
           ...attachableWorksheetFilters(customerId),
         ],
       },
@@ -1039,7 +1078,10 @@ export class WorksheetsRepository extends Repository {
     );
 
     return {
-      items: rows.map((row) => toWorksheetListItem(row, departmentPaths)),
+      items: await this.ticketsSeenBy(
+        rows.map((row) => toWorksheetListItem(row, departmentPaths)),
+        scope,
+      ),
       pagination: {
         page: query.page,
         pageSize: query.pageSize,

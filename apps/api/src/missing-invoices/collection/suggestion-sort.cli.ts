@@ -7,6 +7,7 @@ import { prisma } from "@acropora/database";
 import {
   sortReport,
   sortSuggestions,
+  undoWhere,
   type SortRow,
 } from "./suggestion-sort.js";
 
@@ -58,10 +59,7 @@ async function main(argv: readonly string[]): Promise<number> {
       return 2;
     }
     const { count } = await prisma.incomingSupplierDocument.updateMany({
-      where: {
-        reviewState: { in: ["NOT_INVOICE", "RECEIPT", "COPY"] },
-        ...(ids.length > 0 ? { id: { in: ids } } : {}),
-      },
+      where: undoWhere(ids),
       data: {
         reviewState: "UNASSIGNED",
         reviewReason: null,

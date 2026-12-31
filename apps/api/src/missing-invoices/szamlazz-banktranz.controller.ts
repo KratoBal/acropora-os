@@ -1,6 +1,7 @@
 import { Controller, Headers, Post, Req, Res } from "@nestjs/common";
 
 import { Public } from "../auth/decorators/public.decorator.js";
+import { callerAddress, IpRateLimiter } from "../common/ip-rate-limit.js";
 import { BANKTRANZ_MAX_BYTES } from "./szamlazz-banktranz.js";
 import { SzamlazzBanktranzService } from "./szamlazz-banktranz.service.js";
 
@@ -19,6 +20,10 @@ import { SzamlazzBanktranzService } from "./szamlazz-banktranz.service.js";
 /** Amit a kérésből használunk: a nyers törzs-folyam (a globális olvasó nem nyúlt hozzá). */
 export interface RawRequest extends AsyncIterable<Buffer | string> {
   body?: unknown;
+  headers?: Record<string, string | string[] | undefined>;
+  ip?: string;
+  /** drops what is left of the body without keeping it */
+  resume?(): unknown;
 }
 
 /** Amit a válaszból használunk (az Express válasza ezt teljesíti). */
@@ -32,6 +37,8 @@ export interface XmlResponse {
 @Controller("integrations/szamlazz")
 @Public()
 export class SzamlazzBanktranzController {
+  private readonly refusals = refusalLimiter();
+
   constructor(private readonly service: SzamlazzBanktranzService) {}
 
   @Post("banktranz")
@@ -40,6 +47,9 @@ export class SzamlazzBanktranzController {
     @Res() response: XmlResponse,
     @Headers("x-szamlazzhu-key") key: string | undefined,
   ): Promise<void> {
+    // nothing of the body is kept before the switch and the key have answered
+    const refused = this.service.refusal(key);
+    if (refused) return refuse(request, response, refused, this.refusals);
     const body = await readBody(request);
     if (body === null) {
       response.status(413).end();
@@ -51,6 +61,34 @@ export class SzamlazzBanktranzController {
       response.type("application/xml; charset=utf-8").send(result.body);
     else response.end();
   }
+}
+
+/** Answers that need no body are counted per caller; the real sender, with its key, is never counted. */
+export function refusalLimiter(): IpRateLimiter {
+  return new IpRateLimiter(10, 60);
+}
+
+export function refuse(
+  request: RawRequest,
+  response: XmlResponse,
+  refused: { status: number; body: string },
+  limiter: IpRateLimiter,
+): void {
+  request.resume?.();
+  // a route that is off stays a plain 404, however often it is asked
+  if (
+    refused.status !== 404 &&
+    !limiter.hit(
+      callerAddress({ headers: request.headers ?? {}, ip: request.ip }),
+    )
+  ) {
+    response.status(429).end();
+    return;
+  }
+  response.status(refused.status);
+  if (refused.body)
+    response.type("application/xml; charset=utf-8").send(refused.body);
+  else response.end();
 }
 
 /** A nyers törzs UTF-8-ként; `null`, ha a korlátnál nagyobb. */

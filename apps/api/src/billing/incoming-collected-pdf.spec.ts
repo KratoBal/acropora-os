@@ -76,6 +76,37 @@ describe("collectedPdfIds", () => {
     ]);
   });
 
+  /*
+    A LEZÁRT MÁSOLAT (kártya 92b141d0) azé a soré, amit ember nevezett meg. MI PIROSÍT: ha a rosszul olvasott száma szerint egy másik számla
+    PDF-je lenne; ha a sor saját PDF-je elé állna; ha magyar adószám nélküli számlánál nem találnánk.
+  */
+  it("a closed copy stands last at the row a person named, and nowhere else", () => {
+    const index = collectedPdfIndex([
+      doc({
+        id: "copy-1",
+        createdAt: new Date("2026-10-01T08:00:00Z"),
+        reviewState: "COPY",
+        reviewReason: "SAME_INVOICE",
+        mainDocumentId: "row-1",
+      }),
+      doc(),
+    ]);
+    assert.deepEqual(collectedPdfIds({ ...bill, id: "row-1" }, index), [
+      "col-1",
+      "copy-1",
+    ]);
+    assert.deepEqual(collectedPdfIds({ ...bill, id: "row-2" }, index), [
+      "col-1",
+    ]);
+    assert.deepEqual(
+      collectedPdfIds(
+        { ...bill, id: "row-1", documentNumber: "X", supplierTaxNumber: null },
+        index,
+      ),
+      ["copy-1"],
+    );
+  });
+
   it("párosít számlaszám és adószám-törzs szerint", () => {
     assert.deepEqual(collectedPdfIds(bill, collectedPdfIndex([doc()])), [
       "col-1",
@@ -193,11 +224,13 @@ function controller(input: {
         const content = input.contents[where.id];
         return content ? { content: new Uint8Array(content) } : null;
       },
-      // the attached-PDF lookup asks by key prefix; every other query is the collected index
+      // the attached-PDF lookup asks by key prefix, the closed copies by their reason (none here); every other query is the collected index
       findMany: async (args?: { where?: unknown }) =>
-        JSON.stringify(args?.where ?? {}).includes(ATTACH_PREFIX)
-          ? (input.attached ?? [])
-          : input.collected,
+        JSON.stringify(args?.where ?? {}).includes("SAME_INVOICE")
+          ? []
+          : JSON.stringify(args?.where ?? {}).includes(ATTACH_PREFIX)
+            ? (input.attached ?? [])
+            : input.collected,
     },
     // the list also asks for the recorded purchase invoices (card 83f31a95)
     purchaseInvoice: { findMany: async () => [] },
