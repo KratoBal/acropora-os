@@ -1506,6 +1506,58 @@ describe("InvoiceCollectionService keeps what nothing ties (UNASSIGNED)", () => 
   });
 
   /*
+    A PDF TITLED PROFORMA WITH NO SEPARATE "INVOICE" (acrobot 64304, card fbaca589). What turns this red: the proforma dropped as NOT_INVOICE (the paid debit would stand on
+    the missing invoices list without a trace instead of "Csak díjbekérő"); stored as an invoice; a text with "pro forma" deep inside (terms, a contract) kept; the
+    letter's subject counted: a Dutch offerte or a scan stays out, whatever the subject says.
+  */
+  it("keeps a PDF titled PROFORMA as a proforma; a pro forma deep in a text, or only in the subject, is still no invoice", async () => {
+    const { collection, stored, reasons } = setup({
+      environment: env(["GMAIL_BALAZS"]),
+      messages: {
+        "m-1": [
+          {
+            fileName: "PF-2026-118.pdf",
+            buffer: await pdf([
+              "PROFORMA",
+              "No. PF-2026-118",
+              "Total 480.00 EUR",
+              "Bill to: Acropora Kft. Budapest",
+            ]),
+          },
+        ],
+        "m-2": [
+          {
+            fileName: "terms.pdf",
+            buffer: await pdf([
+              "General terms",
+              ...Array.from({ length: 9 }, (_, i) => `${i + 2}. Clause`),
+              "11. Prices are quoted pro forma until the order is confirmed.",
+            ]),
+          },
+        ],
+        "m-3": [
+          {
+            fileName: "77.pdf",
+            buffer: await pdf(["Offerte", "Nummer: 77", "Totaal 480,00 EUR"]),
+          },
+        ],
+        "m-4": [{ fileName: "78.pdf", buffer: await pdf([" "]) }],
+      },
+      subjects: { "m-3": "Proforma 77", "m-4": "Proforma 78" },
+    });
+    await collection.run("MANUAL");
+    assert.deepEqual(
+      stored.map((d) => [d.fileName, d.kind]),
+      [["PF-2026-118.pdf", "PROFORMA"]],
+    );
+    assert.deepEqual(reasons.sort(), [
+      "m-2/terms.pdf:NOT_INVOICE:NO_INVOICE_WORDS",
+      "m-3/77.pdf:NOT_INVOICE:NO_INVOICE_WORDS",
+      "m-4/78.pdf:NOT_INVOICE:NO_INVOICE_WORDS",
+    ]);
+  });
+
+  /*
     HOLLAND SZÁLLÍTÓ (acrobot 64329). MI PIROSÍT: ha a „Factuur” PDF NOT_INVOICE (a végszámla elveszne); ha az ajánlat,
     ami a későbbi factuurt említi, számla-jelölt lesz, vagy nem a saját okát kapja; ha a holland hírlevél számla lesz.
   */

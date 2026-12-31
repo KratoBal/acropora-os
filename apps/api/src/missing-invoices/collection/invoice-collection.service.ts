@@ -59,6 +59,7 @@ import {
   type RuleRefusalRecord,
 } from "./invoice-collection.repository.js";
 import {
+  hasInvoiceWord,
   hasNoTextLayer,
   looksLikeInvoice,
   looksLikeProforma,
@@ -875,7 +876,7 @@ export class InvoiceCollectionService {
       const named = `${found.fileName} ${found.subject ?? ""}`;
       if (
         hasNoTextLayer(lines) &&
-        looksLikeInvoice(named) &&
+        hasInvoiceWord(named) &&
         !reminderFileName(named) &&
         !otherDocumentFileName(named)
       )
