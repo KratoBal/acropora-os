@@ -543,5 +543,59 @@ describe(
         );
       },
     );
+
+    it("tells a missed order from a known one without writing, also by an old Key reference and by a Key given out again", async () => {
+      const stamp = Date.now();
+      const sku = (
+        await prisma.productVariant.findUniqueOrThrow({
+          where: { id: variantIds[0]! },
+        })
+      ).sku;
+      const [byId, byKey, reused, missed] = [
+        "ID",
+        "KEY",
+        "REUSED",
+        "MISSED",
+      ].map((name) => orderWithQty(`CATCH-UP-${name}-${stamp}`, sku, 1));
+      await repository.apply(
+        await createRunningRun(),
+        [byId!, byKey!, reused!],
+        null,
+        new Date(),
+      );
+      const referenceOf = (externalId: string) =>
+        prisma.externalReference.findUnique({
+          where: {
+            system_entityType_externalId: {
+              system: "UNAS",
+              entityType: "SalesOrder",
+              externalId,
+            },
+          },
+        });
+      // two orders from before the Id was stored; the second was deleted in the old shop, which then gave its Key to a new order
+      for (const row of [byKey!, reused!])
+        await prisma.externalReference.update({
+          where: { id: (await referenceOf(row.id!))!.id },
+          data: { externalId: row.key },
+        });
+      await prisma.salesOrder.update({
+        where: { id: (await referenceOf(reused!.key))!.entityId },
+        data: { unasDeletedAt: new Date() },
+      });
+
+      const unknown = await repository.unknownOrders([
+        byId!,
+        byKey!,
+        reused!,
+        missed!,
+      ]);
+
+      assert.deepEqual(
+        unknown.map((row) => row.key),
+        [reused!.key, missed!.key],
+      );
+      assert.ok(await referenceOf(byKey!.key), "looking writes nothing");
+    });
   },
 );

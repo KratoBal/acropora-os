@@ -10,6 +10,9 @@ import { UnasAuthService } from "../../imports/unas/unas-auth.service.js";
 import { UnasOrderSyncService } from "./unas-order-sync.service.js";
 import { unasImportState } from "../../imports/unas/unas-import-switch.js";
 
+// How often a run also looks for orders the changed-since list never showed (`UnasOrderSyncService.missedOrders`).
+const CATCH_UP_EVERY_MS = 60 * 60_000;
+
 export interface UnasOrderSyncScheduleConfig {
   enabled: boolean;
   intervalMs: number;
@@ -69,6 +72,7 @@ export class UnasOrderSyncScheduler implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(UnasOrderSyncScheduler.name);
   private timer: NodeJS.Timeout | null = null;
   private stopped = false;
+  private lastCatchUpAt: number | null = null;
 
   constructor(
     private readonly auth: UnasAuthService,
@@ -90,16 +94,21 @@ export class UnasOrderSyncScheduler implements OnModuleInit, OnModuleDestroy {
     this.timer = null;
   }
 
-  async runOnce(): Promise<"APPLIED" | "SKIPPED" | "FAILED"> {
+  async runOnce(now = Date.now()): Promise<"APPLIED" | "SKIPPED" | "FAILED"> {
+    const previous = this.lastCatchUpAt;
+    const catchUp = previous === null || now - previous >= CATCH_UP_EVERY_MS;
+    // set before the run: an order that cannot be taken in may fail one run an hour, never every one
+    if (catchUp) this.lastCatchUpAt = now;
     try {
       const token = await this.auth.getToken();
-      await this.sync.runIncremental(token);
+      await this.sync.runIncremental(token, undefined, undefined, catchUp);
       return "APPLIED";
     } catch (error) {
       if (
         error instanceof ConflictException &&
         error.message === "UNAS_ORDER_SYNC_ALREADY_RUNNING"
       ) {
+        this.lastCatchUpAt = previous; // this run did not take place
         this.logger.log("UNAS order sync skipped: another run is active");
         return "SKIPPED";
       }

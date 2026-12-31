@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import type {
   StockReconciliationReport,
   UnasApiOrder,
@@ -6,7 +6,10 @@ import type {
   UnasOrderSyncSummary,
 } from "@acropora/types";
 
-import { UnasApiClient } from "../../imports/unas/unas-api.client.js";
+import {
+  UnasApiClient,
+  type UnasGetOrderRequest,
+} from "../../imports/unas/unas-api.client.js";
 import { UnasStockSyncOutboxService } from "../../inventory/unas-stock-sync-outbox.service.js";
 import { UnasOrderSyncRepository } from "./unas-order-sync.repository.js";
 import { assertUnasImportOn } from "../../imports/unas/unas-import-switch.js";
@@ -16,9 +19,25 @@ import { assertUnasImportOn } from "../../imports/unas/unas-import-switch.js";
 // boundary of the previous run's windowEnd can't slip through unseen.
 const OVERLAP_MS = 120_000;
 const DEFAULT_PAGE_SIZE = 500;
+// How far back the catch-up looks, in days of placing (see `missedOrders`).
+const CATCH_UP_DAYS = 7;
+
+/** A day of the old shop's own calendar as its API wants it, `YYYY.MM.DD`. */
+function shopDay(at: Date): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: process.env.UNAS_SHOP_TIME_ZONE ?? "Europe/Budapest",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  })
+    .format(at)
+    .replaceAll("-", ".");
+}
 
 @Injectable()
 export class UnasOrderSyncService {
+  private readonly logger = new Logger(UnasOrderSyncService.name);
+
   constructor(
     private readonly api: UnasApiClient,
     private readonly repository: UnasOrderSyncRepository,
@@ -29,6 +48,7 @@ export class UnasOrderSyncService {
     token: string,
     windowEnd = new Date(),
     pageSize = DEFAULT_PAGE_SIZE,
+    catchUp = false,
   ): Promise<UnasOrderSyncSummary> {
     assertUnasImportOn();
     const cursor = await this.repository.getCursor();
@@ -41,6 +61,11 @@ export class UnasOrderSyncService {
         windowEnd,
         pageSize,
       );
+      // a first run (no cursor) has asked for every order anyway
+      if (catchUp && windowStart)
+        orders.push(
+          ...(await this.missedOrders(token, orders, windowEnd, pageSize)),
+        );
       const summary = await this.repository.apply(
         runId,
         orders,
@@ -125,19 +150,69 @@ export class UnasOrderSyncService {
     return { ...detail, stockPublish };
   }
 
-  private async downloadOrders(
+  /**
+   * THE ORDERS THE CHANGED-SINCE LIST NEVER SHOWED (card 0177b19d). A few new orders appear in it only once somebody touches them in the
+   * old shop; until then neither their stock was taken off nor did anybody here see them. So the last days are also asked by the day of
+   * PLACING, and what we do not have joins the run like any new order. An order we already have is left out: its changes come by the
+   * changed-since list as before. A failed download only costs this round, never the ordinary run.
+   */
+  private async missedOrders(
+    token: string,
+    seen: readonly UnasApiOrder[],
+    windowEnd: Date,
+    pageSize: number,
+  ): Promise<UnasApiOrder[]> {
+    try {
+      const seenKeys = new Set(seen.map((order) => order.key));
+      const placed = await this.downloadPages(token, pageSize, {
+        dateStart: shopDay(
+          new Date(windowEnd.getTime() - CATCH_UP_DAYS * 86_400_000),
+        ),
+      });
+      const missed = await this.repository.unknownOrders(
+        placed.filter((order) => !seenKeys.has(order.key)),
+      );
+      if (missed.length)
+        this.logger.warn(
+          `UNAS order catch-up: ${missed.length} placed order(s) the changed-since list did not show: ${missed
+            .map((order) => order.key)
+            .join(", ")}`,
+        );
+      return missed;
+    } catch (error) {
+      this.logger.error(
+        `UNAS order catch-up failed: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}`,
+      );
+      return [];
+    }
+  }
+
+  private downloadOrders(
     token: string,
     windowStart: Date | null,
     windowEnd: Date,
     pageSize: number,
   ): Promise<UnasApiOrder[]> {
+    return this.downloadPages(token, pageSize, {
+      timeModStart: windowStart
+        ? Math.floor(windowStart.getTime() / 1000)
+        : undefined,
+      timeModEnd: Math.floor(windowEnd.getTime() / 1000),
+    });
+  }
+
+  private async downloadPages(
+    token: string,
+    pageSize: number,
+    filter: Pick<
+      UnasGetOrderRequest,
+      "timeModStart" | "timeModEnd" | "dateStart"
+    >,
+  ): Promise<UnasApiOrder[]> {
     const byKey = new Map<string, UnasApiOrder>();
     for (let limitStart = 0; ; limitStart += pageSize) {
       const page = await this.api.getOrderPage(token, {
-        timeModStart: windowStart
-          ? Math.floor(windowStart.getTime() / 1000)
-          : undefined,
-        timeModEnd: Math.floor(windowEnd.getTime() / 1000),
+        ...filter,
         limitStart,
         limitNum: pageSize,
       });
