@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { PurchaseInvoiceDetail } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/lib/api/client";
 import { PurchaseInvoiceDraftBanner } from "./purchase-invoice-draft-banner";
 
 const api = vi.hoisted(() => ({ closeReceiving: vi.fn() }));
@@ -53,6 +54,48 @@ describe("A piszkozat számla sávja és a Bevételezés lezárása", () => {
     await waitFor(() => expect(onClosed).toHaveBeenCalledWith(closed));
     expect(api.closeReceiving).toHaveBeenCalledWith("t", "pi-1", {
       expectedUpdatedAt: "2026-12-10T10:00:00.000Z",
+    });
+  });
+
+  it("a leltár utáni kérdésre csak a „leltár után” válasz vételez be", async () => {
+    const question = "Ez az áru a leltár előtt vagy után érkezett?";
+    const closed = { ...detail(), status: "POSTED" } as PurchaseInvoiceDetail;
+    api.closeReceiving
+      .mockRejectedValueOnce(
+        new ApiError(question, 409, "ARRIVAL_AFTER_COUNT_REQUIRED"),
+      )
+      .mockRejectedValueOnce(
+        new ApiError(question, 409, "ARRIVAL_AFTER_COUNT_REQUIRED"),
+      )
+      .mockResolvedValue(closed);
+    const onClosed = vi.fn();
+    render(
+      <PurchaseInvoiceDraftBanner
+        token="t"
+        detail={detail()}
+        canManage
+        onClosed={onClosed}
+      />,
+    );
+    const start = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "Bevételezés lezárása" }),
+      );
+    start();
+    expect(await screen.findByText(question)).toBeTruthy();
+    expect(screen.queryByText("Hiba történt")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "A leltár előtt" }));
+    expect(screen.queryByText(question)).toBeNull();
+    expect(api.closeReceiving).toHaveBeenCalledTimes(1);
+    expect(onClosed).not.toHaveBeenCalled();
+
+    start();
+    await screen.findByText(question);
+    fireEvent.click(screen.getByRole("button", { name: "A leltár után" }));
+    await waitFor(() => expect(onClosed).toHaveBeenCalledWith(closed));
+    expect(api.closeReceiving).toHaveBeenLastCalledWith("t", "pi-1", {
+      expectedUpdatedAt: "2026-12-10T10:00:00.000Z",
+      arrivedAfterCount: true,
     });
   });
 

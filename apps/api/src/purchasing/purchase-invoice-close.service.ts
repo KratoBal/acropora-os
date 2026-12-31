@@ -35,6 +35,7 @@ export class PurchaseInvoiceCloseService {
     id: string,
     expectedUpdatedAt: string,
     actorUserId: string,
+    arrivedAfterCount?: boolean,
   ): Promise<PurchaseInvoiceDetail> {
     const expected = expectedUpdatedAtOf(expectedUpdatedAt);
     const closed = await this.database.$transaction(
@@ -81,6 +82,8 @@ export class PurchaseInvoiceCloseService {
               warehouseId: invoice.warehouseId,
               actorUserId,
               occurredAt: invoice.invoiceDate,
+              recordedAt: invoice.createdAt,
+              arrivedAfterCount,
               currency: invoice.currency,
               supplierId: invoice.supplierId,
               lines: linked.map(({ line, variantId, variant }) => ({
@@ -121,6 +124,7 @@ export class PurchaseInvoiceCloseService {
               supplierId: invoice.supplierId,
               lineCount: invoice.lines.length,
               closedFromDraft: true,
+              ...(arrivedAfterCount ? { arrivedAfterCount: true } : {}),
             },
             occurredAt: new Date(),
             schemaVersion: 1,

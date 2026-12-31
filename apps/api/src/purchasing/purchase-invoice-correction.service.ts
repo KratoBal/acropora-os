@@ -14,6 +14,7 @@ import {
   assertFresh,
   expectedUpdatedAtOf,
 } from "../common/optimistic-write.js";
+import { assertArrivedAfterCount } from "./arrival-after-count.js";
 import {
   planLineCorrections,
   stockDeltasOf,
@@ -51,7 +52,9 @@ export class PurchaseInvoiceCorrectionService {
         where: { id },
         select: {
           status: true,
+          createdAt: true,
           updatedAt: true,
+          invoiceDate: true,
           documentNumber: true,
           warehouseId: true,
           supplierId: true,
@@ -137,6 +140,13 @@ export class PurchaseInvoiceCorrectionService {
       const deltas = stockDeltasOf(planned);
 
       // the stock: receipts for the products that gain, take-outs for the ones that lose; both movements are the invoice's, both can be taken back by its cancel
+      if (deltas.length > 0)
+        await assertArrivedAfterCount(tx, {
+          warehouseId: invoice.warehouseId,
+          recordedAt: invoice.createdAt,
+          invoiceDate: invoice.invoiceDate,
+          arrivedAfterCount: input.arrivedAfterCount,
+        });
       const now = new Date();
       const stamp = `${invoice.documentNumber}-${now.getTime().toString(36)}`;
       const movementIds: string[] = [];

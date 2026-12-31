@@ -28,6 +28,10 @@ import {
   type WarehouseLookupDatabase,
 } from "../common/warehouse.util.js";
 import { listOrderBy } from "../common/list-sort.js";
+import {
+  assertArrivedAfterCount,
+  type ArrivalCountDatabase,
+} from "./arrival-after-count.js";
 import type { PurchaseInvoiceListQueryDto } from "./dto/purchase-invoice-list-query.dto.js";
 import {
   purchaseInvoiceDetailInclude,
@@ -155,6 +159,8 @@ export interface CreatePurchaseInvoiceParams {
   navIncomingInvoiceId?: string;
   /** Ha a számla egy várható beérkezés bevételezése: a mentés RECEIVED-re állítja és összeköti. */
   expectedArrivalId?: string;
+  /** az áru a legutóbbi leltár után érkezett (`arrival-after-count.ts`) */
+  arrivedAfterCount?: boolean;
   /**
    * PISZKOZAT (2026-12-10): a számla és a sorai megvannak, de a készlet, a termék utolsó ára és a UNAS-küldés NEM mozdul, amíg a „Bevételezés lezárása” meg nem történik
    * (`closeReceiving`). Projektfoglalás piszkozaton nem rögzíthető.
@@ -169,7 +175,8 @@ export interface CreatePurchaseInvoiceParams {
 /// writer, so what a double must satisfy is THIS type. Taken as `any`, a
 /// double compiles while missing a method the writer calls, or returning less
 /// than it promises, and fails only at run time.
-export interface PurchaseInvoiceCreateTransaction extends InventoryMovementDatabase {
+export interface PurchaseInvoiceCreateTransaction
+  extends InventoryMovementDatabase, ArrivalCountDatabase {
   $queryRaw<T = unknown>(query: Prisma.Sql): Promise<T>;
   product: {
     create(args: unknown): Promise<{
@@ -404,6 +411,9 @@ export class PurchaseInvoiceRepository extends Repository {
       warehouseId: string;
       actorUserId: string;
       occurredAt: Date;
+      /** when the invoice was recorded, and the person's answer about the goods (`arrival-after-count.ts`) */
+      recordedAt: Date;
+      arrivedAfterCount: boolean | undefined;
       currency: string;
       supplierId: string;
       lines: Array<{
@@ -416,6 +426,12 @@ export class PurchaseInvoiceRepository extends Repository {
       }>;
     },
   ): Promise<void> {
+    await assertArrivedAfterCount(transaction, {
+      warehouseId: receipt.warehouseId,
+      recordedAt: receipt.recordedAt,
+      invoiceDate: receipt.occurredAt,
+      arrivedAfterCount: receipt.arrivedAfterCount,
+    });
     const movementLinesByVariant = new Map<
       string,
       {
@@ -759,6 +775,8 @@ export class PurchaseInvoiceRepository extends Repository {
                 warehouseId: params.warehouseId,
                 actorUserId: params.actorUserId,
                 occurredAt: params.invoiceDate,
+                recordedAt: now,
+                arrivedAfterCount: params.arrivedAfterCount,
                 currency: params.currency,
                 supplierId: params.supplierId,
                 lines: linkedLines,
@@ -910,6 +928,9 @@ export class PurchaseInvoiceRepository extends Repository {
                   supplierId: invoice.supplierId,
                   lineCount: resolvedLines.length,
                   localProductCreatedCount: localProducts.length,
+                  ...(params.arrivedAfterCount
+                    ? { arrivedAfterCount: true }
+                    : {}),
                 },
                 occurredAt: now,
                 schemaVersion: 1,

@@ -11,6 +11,11 @@ import { useEffect, useState } from "react";
 import { purchasingApi } from "@/lib/api/purchasing";
 import { createDebouncer } from "@/lib/products/list-state";
 
+import {
+  ArrivalAfterCountDialog,
+  arrivalQuestionOf,
+} from "./arrival-after-count-dialog";
+
 const FIELD =
   "mt-1 h-9 w-full rounded-md bg-white px-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-blue-500";
 
@@ -61,6 +66,7 @@ export function PurchaseInvoiceLineCorrectionForm({
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [question, setQuestion] = useState<string | null>(null);
 
   useEffect(() => {
     if (!searching || query.trim().length < 2) {
@@ -90,7 +96,8 @@ export function PurchaseInvoiceLineCorrectionForm({
   // a draft has moved no stock: its lines are edited freely, a linked line's product may be swapped, and the close takes the final lines
   const draft = detail.status === "DRAFT";
 
-  const save = async () => {
+  const save = async (arrivedAfterCount?: true) => {
+    setQuestion(null);
     setBusy(true);
     setError(null);
     try {
@@ -100,15 +107,18 @@ export function PurchaseInvoiceLineCorrectionForm({
           expectedUpdatedAt: detail.updatedAt,
           lines: corrections,
           ...(note.trim() ? { note: note.trim() } : {}),
+          ...(arrivedAfterCount ? { arrivedAfterCount } : {}),
         }),
       );
     } catch (cause) {
+      const asked = arrivalQuestionOf(cause);
+      setBusy(false);
+      if (asked) return setQuestion(asked);
       setError(
         cause instanceof Error && cause.message
           ? cause.message
           : "A tételek javítása nem sikerült.",
       );
-      setBusy(false);
     }
   };
 
@@ -260,6 +270,13 @@ export function PurchaseInvoiceLineCorrectionForm({
           </PilotButton>
         </div>
       </div>
+      <ArrivalAfterCountDialog
+        question={question}
+        beforeHint="Ha előtte érkezett, a javítás nem mentődik: a készlet a leltár óta jó. Az eltérést a termék lapján, a Készlet javításánál lehet rendezni."
+        onBefore={() => setQuestion(null)}
+        onAfter={() => void save(true)}
+        onClose={() => setQuestion(null)}
+      />
     </PilotCard>
   );
 }

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { PurchaseInvoiceDetail } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/lib/api/client";
 import {
   PurchaseInvoiceLineCorrectionForm,
   lineCorrectionOf,
@@ -288,5 +289,38 @@ describe("A rögzített számla tételeinek utólagos javítása", () => {
       await screen.findByText("A számla közben megváltozott."),
     ).toBeTruthy();
     expect(onSaved).not.toHaveBeenCalled();
+  });
+});
+
+describe("A leltár utáni kérdés a tételek javításánál", () => {
+  it("a javítás csak a „leltár után” válasszal mentődik", async () => {
+    api.correctLines.mockReset();
+    const question = "Ez az áru a leltár előtt vagy után érkezett?";
+    api.correctLines
+      .mockRejectedValueOnce(
+        new ApiError(question, 409, "ARRIVAL_AFTER_COUNT_REQUIRED"),
+      )
+      .mockResolvedValue(detail());
+    const onSaved = vi.fn();
+    render(
+      <PurchaseInvoiceLineCorrectionForm
+        token="t"
+        detail={detail()}
+        onSaved={onSaved}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("1. tétel beérkezett mennyisége"), {
+      target: { value: "12" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Javítás mentése/ }));
+    expect(await screen.findByText(question)).toBeTruthy();
+    expect(onSaved).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "A leltár után" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(api.correctLines.mock.calls.at(-1)![2]).toMatchObject({
+      arrivedAfterCount: true,
+      lines: [{ actualQuantity: 12 }],
+    });
   });
 });

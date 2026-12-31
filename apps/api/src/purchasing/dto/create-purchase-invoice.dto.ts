@@ -91,6 +91,8 @@ export class CreatePurchaseInvoiceDto {
   @IsString() @IsOptional() expectedArrivalId?: string;
   /** Piszkozat: a számla megvan, a készlet a „Bevételezés lezárása” gombig nem mozdul. */
   @IsBoolean() @IsOptional() draft?: boolean;
+  /** The answer to the count's question (`arrival-after-count.ts`). */
+  @IsOptional() @IsBoolean() arrivedAfterCount?: boolean;
   @IsArray()
   @ArrayMinSize(1)
   @ValidateNested({ each: true })
