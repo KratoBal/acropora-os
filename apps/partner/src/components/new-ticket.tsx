@@ -25,7 +25,11 @@ import {
 import { eszkozAzonosito } from "@/lib/eszkoz-azonosito";
 import { helyszinFa } from "@/lib/helyszin-fa";
 import { ApiError, partnerApi } from "@/lib/api";
-import { departmentNote, fieldsLocked } from "@/lib/new-ticket-state";
+import {
+  departmentNote,
+  fieldsLocked,
+  uploadAll,
+} from "@/lib/new-ticket-state";
 import { useAuth } from "./auth";
 import { FilePick } from "./file-pick";
 import { Message } from "./ticket-list";
@@ -171,19 +175,11 @@ export function NewTicket() {
           hogy a bejelento azt hiszi, a kep ott van. A kettobol ez a rosszabb:
           a duplikalt jegy LATSZIK, a hianyzo kep nem.
         */
-        try {
-          for (const file of files)
-            await partnerApi.uploadTicketDocument(created.id, file, "");
-        } catch (uploadCause) {
-          // A JEGY MAR MEGVAN: a hibauzenet ezt MONDJA KI, es a link ott all
-          // hozza. Enelkul a bejelento ujra bekuldene, es ket jegy lenne.
-          setError(
-            `A hibajegy megnyílt, de a fájl feltöltése nem sikerült: ${
-              uploadCause instanceof Error
-                ? uploadCause.message
-                : "ismeretlen hiba"
-            } A képet az adatlapon pótolhatja.`,
-          );
+        const missing = await uploadAll(files, (file) =>
+          partnerApi.uploadTicketDocument(created.id, file, ""),
+        );
+        if (missing) {
+          setError(missing);
           setCreatedId(created.id);
           return;
         }
