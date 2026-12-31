@@ -2114,16 +2114,19 @@ export class ServiceAssetsRepository extends Repository {
             : null;
         let leavesTank = false;
         if (newUnit && tankUnit && tankUnit !== newUnit) {
-          const { customerId } =
-            await tx.worksheetDepartment.findUniqueOrThrow({
+          const { customerId } = await tx.worksheetDepartment.findUniqueOrThrow(
+            {
               where: { id: tankUnit },
               select: { customerId: true },
-            });
+            },
+          );
           const units = await tx.worksheetDepartment.findMany({
             where: { customerId },
             select: { id: true, name: true, parentId: true },
           });
-          leavesTank = !collectUnitSubtreeIds(units, tankUnit).includes(newUnit);
+          leavesTank = !collectUnitSubtreeIds(units, tankUnit).includes(
+            newUnit,
+          );
         }
         const data: Prisma.AssetUncheckedUpdateManyInput = {
           customerId:
