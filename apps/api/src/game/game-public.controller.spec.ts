@@ -1,6 +1,7 @@
 import "reflect-metadata";
 
 import assert from "node:assert/strict";
+import { lastHopAddress } from "../common/ip-rate-limit.js";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
@@ -13,11 +14,7 @@ import { AuthGuard } from "../auth/guards/auth.guard.js";
 import { PermissionGuard } from "../auth/guards/permission.guard.js";
 import { GAME_GRAND_PRIZE_PICTURE_PATH } from "./game-grand-prize-picture.js";
 import { GameService } from "./game.service.js";
-import {
-  clientKey,
-  GamePublicController,
-  lastHopAddress,
-} from "./game-public.controller.js";
+import { clientKey, GamePublicController } from "./game-public.controller.js";
 
 /*
   THE PUBLIC ENDPOINTS' LIMITS (barracuda on #2254; acrobot 43965). What turns this red: the limit keyed on a hop the

@@ -26,11 +26,12 @@ describe("IpRateLimiter (#1582 P4b)", () => {
     );
   });
 
-  it("reads the first forwarded hop, else the socket", () => {
+  // the last hop is the one our own proxy wrote; RED when a hop the caller wrote itself is believed
+  it("reads the last forwarded hop, else the socket", () => {
     assert.deepEqual(
       [
         callerAddress({
-          headers: { "x-forwarded-for": " 203.0.113.7, 10.0.0.1" },
+          headers: { "x-forwarded-for": "10.0.0.1, 203.0.113.7 " },
           ip: "10.0.0.2",
         }),
         callerAddress({ headers: {}, ip: "10.0.0.2" }),

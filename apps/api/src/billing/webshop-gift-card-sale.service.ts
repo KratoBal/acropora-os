@@ -14,6 +14,19 @@ import {
 /** What was paid with one sold card, and its last four characters. */
 export type SpentGiftCard = { last4: string; spent: number };
 
+/** One card an order sold, as it stands now. `live`: it can still pay, with its `balance`. */
+export type SoldGiftCard = SpentGiftCard & { balance: number; live: boolean };
+
+export type SoldGiftCards =
+  /** The ones issued so far; empty when none has been yet. */
+  | { state: "listed"; cards: SoldGiftCard[] }
+  /**
+   * The order is older than the shop's list: the cards seen here may not be all. A cut list alone does not lead here: when a card seen has been paid
+   * with, the state is "listed", because the answer is already known (`GiftCardSaleState`).
+   */
+  | { state: "unlisted"; cards: SoldGiftCard[] }
+  | { state: "unreadable" };
+
 export type GiftCardSaleState =
   /** Nothing was paid with a card the order sold; also when no card has been issued for it yet. */
   | { state: "unspent" }
@@ -78,11 +91,25 @@ export class WebshopGiftCardSaleService {
   ) {}
 
   async of(orderId: string): Promise<GiftCardSaleState> {
+    const sold = await this.sold(orderId);
+    if (sold.state === "unreadable") return sold;
+    const cards = sold.cards
+      .filter((card) => card.spent > 0)
+      .map(({ last4, spent }) => ({ last4, spent }));
+    if (cards.length) return { state: "spent", cards };
+    return { state: sold.state === "unlisted" ? "unlisted" : "unspent" };
+  }
+
+  /** Every card the order sold (card b9a62a5c: a cancelled order's page says which of them was paid with, or can still pay). */
+  async sold(
+    orderId: string,
+    limitMs = GIFT_CARD_READ_LIMIT_MS,
+  ): Promise<SoldGiftCards> {
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(
         () => reject(new DOMException("the shop is late", "TimeoutError")),
-        GIFT_CARD_READ_LIMIT_MS,
+        limitMs,
       );
     });
     try {
@@ -97,7 +124,7 @@ export class WebshopGiftCardSaleService {
     }
   }
 
-  private async read(orderId: string): Promise<GiftCardSaleState> {
+  private async read(orderId: string): Promise<SoldGiftCards> {
     const { apiKey } = await this.credentials.resolve();
     const client = this.giftCardClient(apiKey);
     const { gift_cards: listed, truncated } = await client.list();
@@ -105,15 +132,27 @@ export class WebshopGiftCardSaleService {
     if (listed.some((card) => card.order_id === undefined))
       return { state: "unreadable" };
 
-    const cards: SpentGiftCard[] = [];
+    const cards: SoldGiftCard[] = [];
     for (const card of listed) {
-      if (card.order_id !== orderId || card.balance === card.initial_amount)
-        continue;
-      const spent = spentOfLedger((await client.get(card.id)).transactions);
-      if (spent > 0) cards.push({ last4: card.code_last4, spent });
+      if (card.order_id !== orderId) continue;
+      const balance = Number(card.balance);
+      cards.push({
+        last4: card.code_last4,
+        // an untouched balance needs no ledger
+        spent:
+          card.balance === card.initial_amount
+            ? 0
+            : spentOfLedger((await client.get(card.id)).transactions),
+        balance,
+        live:
+          card.status === "active" &&
+          balance > 0 &&
+          !(card.expires_at && Date.parse(card.expires_at) <= Date.now()),
+      });
     }
-    if (cards.length) return { state: "spent", cards };
-    if (!truncated) return { state: "unspent" };
+    // a card paid with is an answer by itself, however far the list reaches
+    if (!truncated || cards.some((card) => card.spent > 0))
+      return { state: "listed", cards };
 
     const order = await this.orderClient(apiKey).order(orderId);
     if (!order) return { state: "unreadable" };
@@ -122,7 +161,7 @@ export class WebshopGiftCardSaleService {
     );
     // NaN on either side compares false: an unknown time is not a list that reaches back
     return oldest <= Date.parse(order.created_at)
-      ? { state: "unspent" }
-      : { state: "unlisted" };
+      ? { state: "listed", cards }
+      : { state: "unlisted", cards };
   }
 }

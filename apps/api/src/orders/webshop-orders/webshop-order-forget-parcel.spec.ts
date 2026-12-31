@@ -41,6 +41,7 @@ function shop(
     } as unknown as MedusaCredentialProvider,
     {} as WebshopOrdersRepository,
     {} as WebshopParcelService,
+    {} as never,
     () =>
       new HttpMedusaAdminClient(
         { baseUrl: "http://medusa.teszt", apiKey: "k" },

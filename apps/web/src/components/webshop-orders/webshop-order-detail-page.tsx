@@ -48,6 +48,8 @@ import {
   type WebshopParcelTracking,
   type WebshopTransferReceiptInput,
   type WebshopTransferRefundInput,
+  type WebshopSignalRef,
+  type WebshopSignalSettleInput,
   type BillingIssueConfirmation,
   type WebshopInvoiceConfirmation,
   type WebshopInvoiceIssueResult,
@@ -98,6 +100,7 @@ import {
   TransferReceivedDialog,
   TransferRefundDialog,
 } from "./webshop-order-edits";
+import { SignalsSection, settledSignal } from "./webshop-order-signals";
 import {
   WebshopOrderLoyalty,
   type LoyaltyCardApi,
@@ -917,6 +920,14 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     setOrder(result);
     setNow(Date.now());
   };
+  const settleSignal = async (input: WebshopSignalSettleInput) => {
+    setOrder(await webshopOrdersApi.settleSignal(token, id, input));
+    setNow(Date.now());
+  };
+  const reopenSignal = async (input: WebshopSignalRef) => {
+    setOrder(await webshopOrdersApi.reopenSignal(token, id, input));
+    setNow(Date.now());
+  };
   const recordTransferRefund = async (input: WebshopTransferRefundInput) => {
     setOrder(await webshopOrdersApi.recordTransferRefund(token, id, input));
     setNow(Date.now());
@@ -1067,6 +1078,8 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           onSearchVariants={searchVariants}
           onReleaseHold={releaseHold}
           onSettleManualRefund={settleManualRefund}
+          onSettleSignal={settleSignal}
+          onReopenSignal={reopenSignal}
           onRecordTransferRefund={recordTransferRefund}
           onSendPaymentLink={sendPaymentLink}
           onUpdateAddress={updateAddress}
@@ -1096,8 +1109,14 @@ const NOT_INVOICEABLE: readonly (WebshopOrderStatus | null)[] = [
 function PickupClosedNote({ order }: { order: WebshopOrderDetail }) {
   const closed = order.status.code === "closed";
   const said = order.pickupClosed;
-  const unpaid = closed && order.pickupUnpaid;
-  const invoice = closed && order.pickupInvoiceMissing && said?.invoice;
+  // what was settled by hand is said in the signals' own section
+  const unpaid =
+    closed && !settledSignal(order, "pickup_unpaid") && order.pickupUnpaid;
+  const invoice =
+    closed &&
+    !settledSignal(order, "invoice") &&
+    order.pickupInvoiceMissing &&
+    said?.invoice;
   if (!unpaid && !invoice) return null;
   return (
     <p
@@ -2614,6 +2633,71 @@ function TransferRefundNotice({
   );
 }
 
+/** A called-off order's sold gift cards that leave something to do (card b9a62a5c). Showing only: the card is switched off on its own page. */
+function SoldGiftCardNotice({
+  sold,
+  money,
+}: {
+  sold: NonNullable<WebshopOrderDetail["soldGiftCards"]>;
+  money: (value: number) => string;
+}) {
+  const spent = sold.cards.some((card) => card.spent > 0);
+  const live = sold.cards.some((card) => card.live > 0);
+  return (
+    <div
+      role="alert"
+      data-testid="eladott-ajandekkartya"
+      className="mb-3 space-y-1 rounded-lg bg-pilot-red-50 p-3 text-sm text-pilot-red-700"
+    >
+      {sold.cards.map((card) => (
+        <p key={card.last4}>
+          {`A rendelésen eladott ajándékkártyával (…${card.last4}) `}
+          {[
+            card.spent > 0
+              ? `már fizettek ${money(card.spent)} összeget`
+              : null,
+            card.live > 0
+              ? `még lehet fizetni, ${money(card.live)} van rajta`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(", és ")}
+          .
+        </p>
+      ))}
+      {spent ? (
+        <p>
+          A rendelés nem él, ezért az elköltött összeget kézzel kell rendezni a
+          vevővel. Ha megtörtént, írd be a belső megjegyzésbe: ez a jel itt
+          marad.
+        </p>
+      ) : null}
+      {live ? (
+        <p>
+          Az élő kártyát ki kell kapcsolni az{" "}
+          <Link href="/webshop/ajandekkartyak" className="underline">
+            Ajándékkártyák
+          </Link>{" "}
+          lapon. Ha neked nem nyílik meg, szólj annak, aki a beállításokat
+          kezeli.
+        </p>
+      ) : null}
+      {sold.unknown === "unreadable" ? (
+        <p>
+          Ez a rendelés ajándékkártyát adott el, és a webshopból most nem
+          olvasható, hogy él-e még, vagy fizettek-e vele. Nyisd meg később újra.
+        </p>
+      ) : null}
+      {sold.unknown === "unlisted" ? (
+        <p>
+          Ez a rendelés ajándékkártyát adott el, de a webshop már csak az újabb
+          kártyákat listázza, ezért itt nem látszik mindegyik állapota.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * A KÉZI VISSZATÉRÍTÉS TEENDŐJE (kártya de520d71). Ha a rendelés NINCS lemondva a webshopban (`shopCancelled === false`: a feladott
  * csomag miatt nem lehetett), a webshop adminja visszatérít. Ha LE VAN mondva, a webshop elutasítja a visszatérítést, ezért oda nem
@@ -3480,6 +3564,8 @@ function OrderBody({
   onSearchVariants,
   onReleaseHold,
   onSettleManualRefund,
+  onSettleSignal,
+  onReopenSignal,
   onRecordTransferRefund,
   onSendPaymentLink,
   onUpdateAddress,
@@ -3556,6 +3642,8 @@ function OrderBody({
   onReleaseHold: (notifyCustomer: boolean) => Promise<string>;
   /** „Visszatérítve” (kártya abf3f8f4): a kézi kártya-visszatérítés rendezése; a „ki” a szerveren a bejelentkezett felhasználó. */
   onSettleManualRefund: (note: string) => Promise<void>;
+  onSettleSignal: (input: WebshopSignalSettleInput) => Promise<void>;
+  onReopenSignal: (input: WebshopSignalRef) => Promise<void>;
   onRecordTransferRefund: (input: WebshopTransferRefundInput) => Promise<void>;
   onSendPaymentLink: (notifyCustomer: boolean) => Promise<string>;
   onUpdateAddress: (input: WebshopOrderAddressInput) => Promise<void>;
@@ -3656,7 +3744,8 @@ function OrderBody({
                   {confirmationMissingText(order)}
                 </span>
               ) : null}
-              {order.placementLetterMissing ? (
+              {order.placementLetterMissing &&
+              !settledSignal(order, "placement_letter") ? (
                 <span
                   className="block font-medium text-pilot-red-700"
                   data-testid="leadaskori-level"
@@ -3697,6 +3786,15 @@ function OrderBody({
           }}
           onClose={() => setStatusOpen(false)}
           onSubmit={onChangeStatus}
+        />
+      ) : null}
+
+      {order.signals ? (
+        <SignalsSection
+          signals={order.signals}
+          canManage={canManage}
+          onSettle={onSettleSignal}
+          onReopen={onReopenSignal}
         />
       ) : null}
 
@@ -4124,6 +4222,9 @@ function OrderBody({
 
         <div className="min-w-0 space-y-6">
           <Card title="Fizetés">
+            {order.soldGiftCards ? (
+              <SoldGiftCardNotice sold={order.soldGiftCards} money={money} />
+            ) : null}
             {payment ? (
               <div className="space-y-4">
                 <Field label="Mód">{payment.method ?? "—"}</Field>

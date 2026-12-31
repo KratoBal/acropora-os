@@ -25,6 +25,8 @@ import type {
   WebshopOrderMethodInput,
   WebshopOrderMethodResult,
   WebshopOrderNotesInput,
+  WebshopSignalRef,
+  WebshopSignalSettleInput,
   WebshopShippingOptions,
   WebshopParcelTracking,
   WebshopOrderSplitInput,
@@ -175,6 +177,22 @@ export const webshopOrdersApi = {
       `/webshop-orders/${encodeURIComponent(id)}/manual-refund-settled`,
       token,
       { method: "POST", body: JSON.stringify(note.trim() ? { note } : {}) },
+    );
+  },
+  /** „Rendezve” (card 95d0169f): a signal settled by hand; the server says who and when. */
+  settleSignal(token: string, id: string, input: WebshopSignalSettleInput) {
+    return apiRequest<WebshopOrderDetail>(
+      `/webshop-orders/${encodeURIComponent(id)}/signals/settle`,
+      token,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+  /** Takes a settling back: the signal stands again. */
+  reopenSignal(token: string, id: string, input: WebshopSignalRef) {
+    return apiRequest<WebshopOrderDetail>(
+      `/webshop-orders/${encodeURIComponent(id)}/signals/reopen`,
+      token,
+      { method: "POST", body: JSON.stringify(input) },
     );
   },
   /** „Fizetési link küldése” a rendelés mostani végösszegére. */

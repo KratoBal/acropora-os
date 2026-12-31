@@ -263,7 +263,7 @@ describe("a kettevagott valtozo", () => {
 });
 
 describe("a link-fajta valtozok", () => {
-  it("pontosan a tizenot webcim-valtozo link fajtaju (a tizenharmadik es tizennegyedik: a regi bolt megszunese elotti level ket linkje, a tizenotodik: a sikertelen fizetes ujraprobalasa)", () => {
+  it("pontosan a tizenhat webcim-valtozo link fajtaju (a tizenharmadik es tizennegyedik: a regi bolt megszunese elotti level ket linkje, a tizenotodik: a sikertelen fizetes ujraprobalasa, a tizenhatodik: a cim megerositese)", () => {
     assert.deepEqual(
       MAIL_TEMPLATE_VARIABLES.filter((v) => v.kind === "link").map(
         (v) => v.name,
@@ -278,6 +278,7 @@ describe("a link-fajta valtozok", () => {
         "jelszo_visszaallito_link",
         "fizetes_ujra_link",
         "google_megerosito_link",
+        "cim_megerosito_link",
         "ertesites_megerosito_link",
         "ertesites_leiratkozo_link",
         "ertesites_termek_link",

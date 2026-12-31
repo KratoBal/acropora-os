@@ -181,3 +181,36 @@ describe("the MPL day's close rights", () => {
     assert.deepEqual(required("cancelParcel"), [PERMISSIONS.ORDERS_MANAGE]);
   });
 });
+
+// card 95d0169f. RED when: settling a signal asks for no right, or for one the people who close the pickups do not hold; who did it is not passed on
+describe("settling a signal by hand", () => {
+  it("asks for the order right, and carries who", async () => {
+    for (const handler of ["settleSignal", "reopenSignal"] as const)
+      assert.deepEqual(required(handler), [PERMISSIONS.ORDERS_MANAGE], handler);
+    const seen: unknown[][] = [];
+    const controller = new (
+      WebshopOrdersController as unknown as new (
+        orders: unknown,
+      ) => WebshopOrdersController
+    )({
+      settleSignal: async (...args: unknown[]) => void seen.push(args),
+      reopenSignal: async (...args: unknown[]) =>
+        void seen.push(["reopen", ...args]),
+    });
+    const body = {
+      signal: "pickup_unpaid",
+      basis: "transfer",
+      reason: "A pénztárnál fizetett",
+    } as const;
+    await controller.settleSignal("order_1", body, {
+      id: "user_1",
+    } as AuthenticatedUser);
+    await controller.reopenSignal("order_1", body, {
+      id: "user_1",
+    } as AuthenticatedUser);
+    assert.deepEqual(seen, [
+      ["order_1", body, "user_1"],
+      ["reopen", "order_1", body, "user_1"],
+    ]);
+  });
+});

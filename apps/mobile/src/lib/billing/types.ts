@@ -121,6 +121,8 @@ export interface IncomingDocumentListItem {
   cancelled: boolean;
   supplierName: string;
   issueDate: string;
+  /** The day is when the letter came: the invoice's own is not known yet. */
+  issueDateIsArrival?: true;
   dueDate: string | null;
   currency: string;
   grossAmount: string | null;

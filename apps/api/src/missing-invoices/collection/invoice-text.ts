@@ -1105,7 +1105,9 @@ const NOT_SELLER = /acropora|capital|court|register|gericht|bank/iu;
 export function sellerName(lines: readonly string[]): string | null {
   const names = new Map<string, string>();
   for (const line of lines)
-    for (const cell of line.normalize("NFC").split("|"))
+    for (const cell of line.normalize("NFC").split("|")) {
+      // whose address it is, not who sells (Tesla Hrvatska d.o.o., c/o a law firm)
+      if (/^\s*c\/o(?![\p{L}])/iu.test(cell)) continue;
       for (const rx of [SELLER_AFTER, SELLER_BEFORE])
         for (const m of cell.matchAll(rx)) {
           const name = m[1]!
@@ -1117,6 +1119,7 @@ export function sellerName(lines: readonly string[]): string | null {
           const key = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
           if (key && !names.has(key)) names.set(key, name);
         }
+    }
   return names.size === 1 ? [...names.values()][0]! : null;
 }
 

@@ -41,7 +41,10 @@ describe("the customer search by address", () => {
       "A+x@B.test",
       "a+x@b.test",
     ]);
-    assert.equal(url.searchParams.get("fields"), "id,email,has_account");
+    assert.equal(
+      url.searchParams.get("fields"),
+      "id,email,has_account,metadata",
+    );
     assert.equal(url.searchParams.get("limit"), "20");
     assert.deepEqual(got, rows);
   });

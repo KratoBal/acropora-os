@@ -137,6 +137,8 @@ import { ProformaAutoAdvanceService } from "./auto-advance/proforma-auto-advance
     BillingDocumentEmailDraftService,
     // a globális keresés számla-csoportja (T2.2)
     InvoiceSearchService,
+    // a lemondott rendelés lapja az eladott ajándékkártyáról (b9a62a5c)
+    WebshopGiftCardSaleService,
   ],
 })
 export class BillingModule {}

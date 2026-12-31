@@ -11,7 +11,7 @@ import {
 } from "@nestjs/common";
 import { Public } from "../auth/decorators/public.decorator.js";
 import { GameDrawDto } from "./game-admin.dto.js";
-import { lastHopAddress } from "./game-public.controller.js";
+import { lastHopAddress } from "../common/ip-rate-limit.js";
 import {
   GameStudioEnabledGuard,
   GameStudioKeyGuard,

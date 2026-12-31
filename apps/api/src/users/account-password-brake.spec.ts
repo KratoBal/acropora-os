@@ -285,7 +285,7 @@ describe("AccountSettingsController: what it hands the service, and Retry-After"
       { currentPassword: CURRENT, newPassword: NEXT },
       user,
       {
-        headers: { "x-forwarded-for": "7.7.7.7, 10.0.0.1" },
+        headers: { "x-forwarded-for": "10.0.0.1, 7.7.7.7" },
         authToken: "tok-123",
       } as never,
     );

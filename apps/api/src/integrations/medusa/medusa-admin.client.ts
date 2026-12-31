@@ -1484,7 +1484,9 @@ export interface MedusaAdminClient {
    * A webshop vevői ezekkel az e-mail-címekkel (a vendég és a regisztrált is). A Medusa `email` szűrője pontos egyezés, ezért a
    * hívó adja meg a cím alakjait (például az eredetit és a kisbetűset).
    */
-  findCustomersByEmail(emails: readonly string[]): Promise<MedusaCustomerRef[]>;
+  findCustomersByEmail(
+    emails: readonly string[],
+  ): Promise<MedusaCustomerDetail[]>;
   /** Egy vevő az azonosítója szerint, metaadattal; a webshop 404-e `null` (nincs ilyen vevő), minden más hiba kivétel. */
   retrieveCustomer(id: string): Promise<MedusaCustomerDetail | null>;
   /**
@@ -2941,13 +2943,13 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
 
   async findCustomersByEmail(
     emails: readonly string[],
-  ): Promise<MedusaCustomerRef[]> {
+  ): Promise<MedusaCustomerDetail[]> {
     const params = new URLSearchParams({
-      fields: "id,email,has_account",
+      fields: "id,email,has_account,metadata",
       limit: "20",
     });
     for (const email of emails) params.append("email", email);
-    const body = await this.request<{ customers?: MedusaCustomerRef[] }>(
+    const body = await this.request<{ customers?: MedusaCustomerDetail[] }>(
       `/admin/customers?${params.toString()}`,
     );
     return body.customers ?? [];

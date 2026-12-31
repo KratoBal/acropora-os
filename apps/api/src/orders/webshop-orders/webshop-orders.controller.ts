@@ -18,6 +18,10 @@ import {
 
 import { CurrentUser } from "../../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../../auth/decorators/require-permissions.decorator.js";
+import {
+  WebshopOrderSignalRefDto,
+  WebshopOrderSignalSettleDto,
+} from "./dto/webshop-order-signal-settle.dto.js";
 import { WebshopOrderStatusChangeDto } from "./dto/webshop-order-status-change.dto.js";
 import { WebshopOrderListQueryDto } from "./dto/webshop-order-list-query.dto.js";
 import {
@@ -208,6 +212,30 @@ export class WebshopOrdersController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.edits.settleManualRefund(id, body, user);
+  }
+
+  /** „Rendezve” (card 95d0169f): a signal settled by hand, with the reason; nothing else changes on the order. */
+  @Post(":id/signals/settle")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  settleSignal(
+    @Param("id") id: string,
+    @Body() body: WebshopOrderSignalSettleDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.orders.settleSignal(id, body, user.id);
+  }
+
+  /** A settling taken back: the signal stands again, both rows stay in the journal. */
+  @Post(":id/signals/reopen")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  reopenSignal(
+    @Param("id") id: string,
+    @Body() body: WebshopOrderSignalRefDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.orders.reopenSignal(id, body, user.id);
   }
 
   /** "Visszautaltuk" (card 30372fb9): records that a canceled order's bank transfer was sent back; moves no money. */

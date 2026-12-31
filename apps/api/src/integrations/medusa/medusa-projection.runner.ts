@@ -91,6 +91,10 @@ import {
 import type { ShippingAttributesCliDatabase } from "./medusa-shipping-attributes.cli.js";
 import { MedusaShippingAttributesService } from "./medusa-shipping-attributes.service.js";
 import {
+  carryBrandPage,
+  type BrandPagesDatabase,
+} from "./medusa-brand-pages.js";
+import {
   describeBrandLink,
   MedusaBrandModuleService,
 } from "./medusa-brand-module.service.js";
@@ -823,7 +827,14 @@ export async function runProjectionCli(
         ),
       );
       knowledge = new MedusaProductKnowledgeService(productLinks, imageClient);
-      brandModule = new MedusaBrandModuleService(imageClient);
+      const shopClient = imageClient;
+      brandModule = new MedusaBrandModuleService(shopClient, (brandId) =>
+        carryBrandPage(
+          db as unknown as BrandPagesDatabase,
+          shopClient,
+          brandId,
+        ),
+      );
     } catch (error) {
       /**
        * A KÉT HIÁNY KÜLÖN SORT KAP, mert a teendő is más: a kulcs a
@@ -1505,14 +1516,10 @@ export async function runProjectionCli(
           })),
           {
             /**
-             * UGYANAZ A PARAMETER, MINT A MEDUSA KLIENSNEL. A masolo `fetch`-e
-             * eddig a GLOBALIS peldany volt, tehat a hatodik parameter idaig
-             * nem ert el -- es a masolo ag halozat nelkul merhetetlen maradt.
-             *
-             * A MAI VISELKEDES VALTOZATLAN: `fetchImpl` hianyaban ugyanaz a
-             * globalis `fetch` all itt, ami eddig.
+             * UGYANAZ A PARAMETER, MINT A MEDUSA KLIENSNEL: a masolo ag igy halozat nelkul merheto. Nelkule a vedett lehivas
+             * megy (`product-image-source.ts`), nem a globalis `fetch`.
              */
-            fetchImpl: fetchImpl ?? fetch,
+            ...(fetchImpl && { fetchImage: fetchImpl }),
             store: createDocumentStore(env),
             recordStorageKey: async (imageId, storageKey) => {
               await db.productImage.update({
