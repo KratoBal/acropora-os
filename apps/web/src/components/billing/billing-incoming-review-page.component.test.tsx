@@ -6,6 +6,8 @@ import type {
 } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/lib/api/client";
+
 import {
   BillingIncomingReviewPage,
   incomingReviewHref,
@@ -183,6 +185,68 @@ describe("the review page", () => {
     render(<BillingIncomingReviewPage itemId="mailbox:mail-1" />);
     fireEvent.click(await screen.findByRole("button", { name: "Jóváhagyás" }));
     expect(await screen.findByText("Hiányzó mező: ÁFA.")).toBeInTheDocument();
+  });
+
+  /*
+    MÁR BENT LEHET (kártya e0424f64). MI PIROSÍT: ha a kérdés hibaüzenetként jelenne meg, válasz nélkül; ha a megerősítés nem a jelzést
+    küldené, vagy a sima jóváhagyás is küldené; ha egy átírt mező után a régi kérdésre adott válasz menne el.
+  */
+  it("asks when the invoice may be in already, and the answer sends the confirmation", async () => {
+    api.approveIncomingReview
+      .mockRejectedValueOnce(
+        new ApiError("Már van bent egy ilyen.", 409, "possible_duplicate"),
+      )
+      .mockResolvedValue(review({ state: "VERIFIED" }));
+    render(<BillingIncomingReviewPage itemId="mailbox:mail-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Jóváhagyás" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /Bent van már ez a számla\?.*Már van bent egy ilyen\./,
+    );
+    expect(api.approveIncomingReview.mock.calls[0]![2]).not.toHaveProperty(
+      "confirmedNotDuplicate",
+    );
+    expect(screen.queryByRole("button", { name: "Jóváhagyás" })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Két külön számla, jóváhagyom" }),
+    );
+    expect(await screen.findByText(/Jóváhagyva/)).toBeInTheDocument();
+    expect(api.approveIncomingReview.mock.calls[1]![2]).toMatchObject({
+      documentNumber: "KIT-2026-0042",
+      confirmedNotDuplicate: true,
+    });
+  });
+
+  it("an edited field takes the question back: the next approval asks again", async () => {
+    api.approveIncomingReview.mockRejectedValue(
+      new ApiError("Már van bent egy ilyen.", 409, "possible_duplicate"),
+    );
+    render(<BillingIncomingReviewPage itemId="mailbox:mail-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Jóváhagyás" }));
+    await screen.findByText("Bent van már ez a számla?");
+    fireEvent.change(screen.getByLabelText("Bruttó"), {
+      target: { value: "82" },
+    });
+    expect(screen.queryByText("Bent van már ez a számla?")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Jóváhagyás" }));
+    await waitFor(() =>
+      expect(api.approveIncomingReview).toHaveBeenCalledTimes(2),
+    );
+    expect(api.approveIncomingReview.mock.calls[1]![2]).not.toHaveProperty(
+      "confirmedNotDuplicate",
+    );
+  });
+
+  it("another 409 stays an error, without an answer to give", async () => {
+    api.approveIncomingReview.mockRejectedValue(
+      new ApiError("Már jóvá van hagyva.", 409),
+    );
+    render(<BillingIncomingReviewPage itemId="mailbox:mail-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Jóváhagyás" }));
+    expect(await screen.findByText("Már jóvá van hagyva.")).toBeInTheDocument();
+    expect(screen.queryByText("Bent van már ez a számla?")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Jóváhagyás" }),
+    ).toBeInTheDocument();
   });
 
   it("saves without approving", async () => {
