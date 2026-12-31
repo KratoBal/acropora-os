@@ -140,6 +140,8 @@ function repository(overrides: Record<string, unknown> = {}) {
      */
     userLegalName: async () => "Szerelő Sándor",
     sign: async () => ({ ok: true }) as const,
+    // a partner's answer is read back through their own view of the ticket
+    ticketsSeenBy: async (items: unknown[]) => items,
     ...overrides,
   } as unknown as WorksheetsRepository;
 }

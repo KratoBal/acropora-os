@@ -110,6 +110,7 @@ function service(input: {
     ownOutgoingDocuments: async () => input.ownDocuments ?? [],
     statementCoverage: async () => new Set(input.coverage),
     manualMatches: async () => input.manual ?? new Map(),
+    closedCopySources: async () => new Map(),
     manualMatchRows: async () => [],
     pendingSuggestionDocuments: async () => input.pending ?? [],
     candidates: async (from: string, to: string) => {

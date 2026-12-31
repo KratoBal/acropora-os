@@ -419,7 +419,7 @@ export function BillingIncomingReviewPage({ itemId }: { itemId: string }) {
                             : "Ha ugyanaz, zárd le másolatként:"}{" "}
                           a bent lévő számla marad, ez a listáról lekerül.
                           {item.bankMatch.debits.length
-                            ? " A hozzá párosított banki terhelés újra számlát keres magának."
+                            ? " A hozzá párosított banki terhelés a bent lévő számlához kerül; ha nem köthető hozzá, a Hiányzó számlák között lesz."
                             : ""}
                         </p>
                         <PilotButton

@@ -55,6 +55,7 @@ import {
   exact,
   inWindow,
   matchMonth,
+  followClosedCopies,
   mergeManualUploads,
   paymentsCoverDocument,
   samePartner,
@@ -1757,7 +1758,7 @@ export class MissingInvoicesService {
   }
 
   private async computeWith(checkPayeesToo: boolean): Promise<Computed> {
-    const [accountRows, debits, credits, coverage, manual, ownRows] =
+    const [accountRows, debits, credits, coverage, paired, ownRows, copies] =
       await Promise.all([
         this.repository.accounts(),
         this.repository.debits(),
@@ -1765,6 +1766,7 @@ export class MissingInvoicesService {
         this.repository.statementCoverage(),
         this.repository.manualMatches(),
         this.repository.ownOutgoingDocuments(),
+        this.repository.closedCopySources(),
       ]);
     const ownDocuments = ownRows.map((row) => ({
       number: row.documentNumber,
@@ -1804,6 +1806,7 @@ export class MissingInvoicesService {
     // pontosan ezt az egy párt adja hozzá, hamisat egyet sem.
     const window = candidateWindow(first, last);
     const loaded = await this.repository.candidates(window.from, window.to);
+    const manual = followClosedCopies(paired, copies, loaded);
     // minden forrás, aminek a vevője még nincs kiszámolva (payeeCheck NULL):
     // a postafiók lustán, és a cégnév-szabály előtti NOT_COMPANY sorok is,
     // amiket a 20261001000800 migráció visszaállított (acrobot 25640)
