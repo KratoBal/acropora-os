@@ -441,11 +441,7 @@ export class ServiceAssetsController {
     @CurrentUser() user: AuthenticatedUser,
     @Headers("user-agent") userAgent?: string,
   ) {
-    const created = await this.service.create(
-      input,
-      user.id,
-      partnerScopeOf(user),
-    );
+    const created = await this.service.create(input, user.id, user);
     if (carriesLegacyPowerConsumption(input))
       await recordDroppedLegacyPowerConsumption(
         "create",
