@@ -281,6 +281,28 @@ describe("the take-back signal", () => {
       ...over,
     });
 
+  it("does not say the money reached the customer when the bank sent it back", async () => {
+    show(
+      ready({
+        load: vi.fn().mockResolvedValue({
+          available: true,
+          balance: 500,
+          entries: [ENTRY],
+          takeBack: {
+            ...takeBack,
+            sentBack: 2500,
+            refundedBeforeClosing: 1000,
+          },
+        }),
+      }),
+    );
+    const notice = await screen.findByRole("status", {
+      name: "Visszavonandó pont",
+    });
+    expect(notice.textContent).toContain("Ft-ot a bank visszaküldött");
+    expect(notice.textContent).not.toContain("visszament");
+  });
+
   it("says why, takes the shown points with one click, and goes away", async () => {
     const api = signalled({
       takeBack: vi.fn().mockResolvedValue({

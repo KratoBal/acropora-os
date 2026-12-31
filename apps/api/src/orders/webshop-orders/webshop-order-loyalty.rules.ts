@@ -13,8 +13,33 @@ export const takeBackPrefix = (orderId: string) =>
 
 /** One refund at the payment: Medusa writes it once, so its date is the day the money went back. */
 export interface DatedAmount {
+  id?: string;
   amount?: number | string | null;
   created_at?: string | null;
+  /** the bank sent it back and it has not been put right: the customer does not have it */
+  sentBack?: boolean;
+}
+
+/**
+ * A REFUND THE BANK SENT BACK (card a8daad20) stays a refund row in the shop. Refunded again in the shop, the same money
+ * stands in two rows, so the bounced one is left out (`repeated` is its sum). Not put right yet, the row is marked.
+ */
+export function withSentBack(
+  refunds: DatedAmount[],
+  notes: readonly { refundId: string; settled?: { how: string } }[],
+): { refunds: DatedAmount[]; repeated: number } {
+  const of = (row: DatedAmount) =>
+    notes.find((note) => note.refundId === row.id);
+  const twice = refunds.filter((row) => of(row)?.settled?.how === "in_shop");
+  return {
+    refunds: refunds
+      .filter((row) => !twice.includes(row))
+      .map((row) => {
+        const note = of(row);
+        return note && !note.settled ? { ...row, sentBack: true } : row;
+      }),
+    repeated: twice.reduce((total, row) => total + Number(row.amount), 0),
+  };
 }
 
 interface Money {
@@ -156,12 +181,24 @@ export function takeBackOf(
   const share = !since || input.cancelled || !since.amount ? 1 : since.share;
   const outstanding = Math.round(earned * share) - taken;
   if (outstanding < 1) return null;
+  const refunded = since ? since.amount : input.refunded;
+  // of the refunds the figure above counts: all of them, or only those after the closing
+  const sentBack = input.refunds
+    .filter(
+      (refund) =>
+        refund.sentBack &&
+        (input.cancelled ||
+          !since ||
+          Date.parse(refund.created_at ?? "") > Date.parse(row.created_at)),
+    )
+    .reduce((sum, refund) => sum + Number(refund.amount), 0);
   return {
     earned,
     taken,
     due: since ? Math.max(0, Math.min(outstanding, input.balance)) : 0,
     cancelled: input.cancelled,
-    refunded: since ? since.amount : input.refunded,
+    refunded,
+    ...(sentBack > 0 && { sentBack: Math.min(sentBack, refunded) }),
     refundedBeforeClosing: since?.before ?? 0,
     withdrawal: input.withdrawal,
     adjustable: !!since && !input.cancelled && !since.amount,

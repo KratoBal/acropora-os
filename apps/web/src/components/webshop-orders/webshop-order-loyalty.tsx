@@ -158,7 +158,9 @@ function TakeBackNotice({
   const causes = [
     takeBack.cancelled ? "a rendelést lemondták" : null,
     takeBack.refunded > 0
-      ? `${number(takeBack.refunded)} Ft visszament a vevőnek`
+      ? takeBack.sentBack
+        ? `a ${number(takeBack.refunded)} Ft visszatérítésből ${number(takeBack.sentBack)} Ft-ot a bank visszaküldött (még nincs rendezve)`
+        : `${number(takeBack.refunded)} Ft visszament a vevőnek`
       : null,
     takeBack.withdrawal ? "elállási nyilatkozat érkezett" : null,
   ].filter(Boolean);
@@ -177,8 +179,9 @@ function TakeBackNotice({
       </p>
       {takeBack.refundedBeforeClosing > 0 ? (
         <p>
-          {number(takeBack.refundedBeforeClosing)} Ft már a lezárás előtt
-          visszament, a pont ezzel kevesebb.
+          {takeBack.sentBack
+            ? `A lezárás előtti ${number(takeBack.refundedBeforeClosing)} Ft visszatérítéssel a pont már kevesebb.`
+            : `${number(takeBack.refundedBeforeClosing)} Ft már a lezárás előtt visszament, a pont ezzel kevesebb.`}
         </p>
       ) : null}
       {takeBack.undated ? (

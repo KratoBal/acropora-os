@@ -1010,7 +1010,12 @@ export interface MedusaOrderDetailRow {
       captured_at?: string | null;
       /** What went back from this payment, one row per refund. */
       refunds?:
-        { amount: number | string | null; created_at: string | null }[] | null;
+        | {
+            id?: string;
+            amount: number | string | null;
+            created_at: string | null;
+          }[]
+        | null;
     }[];
     /**
      * A FÜGGŐ FIZETÉS (utánvét, előre utalás) a leadáskor csak munkamenet: a
@@ -2380,6 +2385,7 @@ export const ORDER_DETAIL_FIELDS = [
   "payment_collections.payments.provider_id",
   "payment_collections.payments.data",
   "payment_collections.payments.captured_at",
+  "payment_collections.payments.refunds.id",
   "payment_collections.payments.refunds.amount",
   "payment_collections.payments.refunds.created_at",
   // a függő fizetésnek (utánvét, előre utalás) nincs rekordja, csak munkamenete
