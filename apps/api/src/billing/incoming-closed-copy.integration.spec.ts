@@ -401,6 +401,44 @@ describe(
         assert.deepEqual(await debits(), [["2026-09-22", "FOUND", GOOD, ""]]);
       });
 
+      it("paired to the invoice itself, and that is decided about later: the debit is not found with nothing behind it", async () => {
+        const pairedTo = (documentId: string) =>
+          prisma.bankTransactionMatch.updateMany({
+            where: { bankTransactionId: first },
+            data: { documentId },
+          });
+        const decided = (
+          reviewState: string | null,
+          mainDocumentId: string | null = null,
+        ) =>
+          prisma.incomingSupplierDocument.update({
+            where: { id: GOOD },
+            data: { reviewState, mainDocumentId },
+          });
+        const none = [["2026-09-22", "NO_INVOICE", null, ""]];
+        await pairedTo(GOOD);
+        assert.deepEqual(await debits(), [["2026-09-22", "FOUND", GOOD, ""]]);
+        await change({ notBookable: true });
+        assert.deepEqual(await debits(), none);
+        await change({ notBookable: false });
+        await decided("NOT_INVOICE");
+        assert.deepEqual(await debits(), none);
+        // a receipt or a copy sorted under its invoice: the pair is at that invoice
+        await controller.reopenClosedCopy(good.id, COPY, user);
+        await decided("RECEIPT", COPY);
+        assert.deepEqual(await debits(), [["2026-09-22", "FOUND", COPY, ""]]);
+        // the pair itself: the rules would find the same one
+        assert.equal((await missing.item(first)).matchedBy, "MANUAL");
+        await decided(null);
+        await pairedTo(COPY);
+        await controller.closeReviewAsCopy(`mailbox:${COPY}`, user);
+        // only not loaded (an invoice older than the window): nobody decided about it, the pair stands
+        await pairedTo("closed-copy-it-old");
+        assert.deepEqual(await debits(), [["2026-09-22", "FOUND", null, ""]]);
+        await pairedTo(COPY);
+        assert.deepEqual(await debits(), [["2026-09-22", "FOUND", GOOD, ""]]);
+      });
+
       it("the invoice that is in has its own payment: both debits say it is paid twice", async () => {
         await new BankStatementImportService(
           new BankStatementImportRepository(),

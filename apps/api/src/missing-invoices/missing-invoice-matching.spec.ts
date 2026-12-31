@@ -5,7 +5,8 @@ import { Prisma } from "@acropora/database";
 
 import { candidateDocument } from "../testing/billing-documents.fixture.js";
 import {
-  followClosedCopies,
+  livePairs,
+  pairedButAbsent,
   inWindow,
   matchMonth,
   namedMonth,
@@ -2984,7 +2985,7 @@ describe("a card-bound proforma yields to the real invoice of the same partner a
  * WHAT TURNS IT RED: a pair left on a document nobody can see (the debit would stand as found, with nothing behind it), a pair sent to an
  * invoice that is no candidate, or a pair that has nothing to do with a closed copy being touched.
  */
-describe("a manual pair of a closed copy follows to the invoice that is in", () => {
+describe("a manual pair whose document was decided about goes to the one standing for it", () => {
   const documents = [
     doc({ id: "good", aliasIds: ["good-nav"] }),
     doc({ id: "other" }),
@@ -2994,7 +2995,7 @@ describe("a manual pair of a closed copy follows to the invoice that is in", () 
     sources: Record<string, string | null>,
   ) =>
     Object.fromEntries(
-      followClosedCopies(
+      livePairs(
         new Map(Object.entries(manual)),
         new Map(Object.entries(sources)),
         documents,
@@ -3019,6 +3020,14 @@ describe("a manual pair of a closed copy follows to the invoice that is in", () 
     assert.deepEqual(follow({ d1: ["copy", "other"] }, { copy: "gone" }), {
       d1: ["other"],
     });
+  });
+
+  it("the absent ones are asked for once, and not those under another id", () => {
+    const manual = new Map([
+      ["d1", ["good-nav", "copy"]],
+      ["d2", ["copy", "other", "old"]],
+    ]);
+    assert.deepEqual(pairedButAbsent(manual, documents), ["copy", "old"]);
   });
 
   it("leaves every other pair as it is, an unknown document too", () => {
