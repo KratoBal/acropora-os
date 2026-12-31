@@ -31,3 +31,22 @@ export function worksheetUnitAllowed(
 ): boolean {
   return scope.kind !== "customer" || assignedUnitIds.includes(departmentId);
 }
+
+/**
+ * WHOSE SHEETS A LIST MAY HOLD. A sheet has a customer and no supplier, so a supplier-scoped account owns none: the
+ * single-sheet routes already answer it 404 (`rowBelongsToScope`), and the list, the picker and the menu counter
+ * answer the same way, with nothing. Asking the shared owner helper instead filtered on a `supplierId` column the
+ * table does not have, and every one of those three ended in a 500.
+ */
+export function worksheetOwnerWhere(
+  scope: PartnerScope,
+): Prisma.WorksheetWhereInput {
+  switch (scope.kind) {
+    case "internal":
+      return {};
+    case "customer":
+      return { customerId: scope.customerId };
+    case "supplier":
+      return { id: { in: [] } };
+  }
+}

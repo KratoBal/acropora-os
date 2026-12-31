@@ -846,7 +846,8 @@ export class ServiceAssetsRepository extends Repository {
    * `name` mezőn, és ez SZÁNDÉKOSAN marad így -- ez figyelmeztetés, nem
    * megkötés, tehát az azonos név a mentés után is átmegy.
    *
-   * SZÁNDÉKOSAN NEM SZŰKÍTETT VEVŐNKÉNT: a `assetSummaryInclude` és a
+   * A BELSŐ HÍVÓNAK SZÁNDÉKOSAN NEM SZŰKÍTETT VEVŐNKÉNT, minden más hívó a
+   * saját listájának láthatóságát kapja. A `assetSummaryInclude` és a
    * `unitPaths`/`toListItem` pár ugyanazt az alakot adja vissza, mint a
    * lista végpont, hogy a hívó lássa, KI és HOL a másik.
    */
@@ -2098,12 +2099,14 @@ export class ServiceAssetsRepository extends Repository {
         // an asset moved out of the tank's unit does not stay in the tank. The
         // unit means its whole subtree, as in the list the portal assigns from; a
         // move ABOVE the tank's unit takes it off, that list would not offer it
-        // there either. A tank of unknown place, or one the caller names, stays
+        // there either. A tank of unknown place, or another one the caller names, stays
         const newUnit = input.departmentId;
         const tankUnit =
           newUnit &&
           newUnit !== existing.departmentId &&
-          input.aquariumId === undefined &&
+          // the stored tank sent back unchanged is not one the caller names
+          (input.aquariumId === undefined ||
+            input.aquariumId === existing.aquariumId) &&
           existing.aquariumId
             ? (
                 await tx.aquarium.findUnique({
@@ -2793,25 +2796,10 @@ export class ServiceAssetsRepository extends Repository {
           HA EZ VALAHA MEGNYILIK, az kulon dontes, es ide kell irni, kitol es
           mikor.
 
-        KET FELTETEL: az eszkoz a keroe, ES a fajta lathato neki. Aki nem latja,
-        ne is torolhesse -- egy torles kulonben a LETEZEST is elarulna arrol,
-        amit meg sem lat.
-
-        === ES EZ A SOR 2026-09-21 OTA SZUKEBB, MINT AZ OLVASAS. SZANDEKOSAN. ===
-
-        Korabban itt is ugyanaz a szabaly allt, mint az olvaso agakon. Azok
-        aznap atalltak a LISTA lathatosagara (a reszlegen at is beenged), mert
-        Balazs igy mondta ki a szabalyt az eszkozok LATASARA.
-
-        A TORLESRE NEM MONDTA KI. A "latja, tehat torolhesse" nem kovetkezik a
-        "latja" mondatbol, es a ketto ara nem egyforma: egy elmaradt torles
-        panaszt szul, egy kereetlen torles visszafordithatatlan.
-
-        Ezert marad `rowBelongsToScope` -- a szukebb alak --, amig valaki, akinek
-        joga van kimondani, nem donti el. A kulonbseg KOVETKEZMENYE ma nulla: a
-        partner-fiokok egyike sem tulajdonosa egyetlen eszkoznek sem, tehat ezen
-        az agon ma egyetlen torles sem mehet at. Ha a szabaly egyszer kinyilik,
-        EZ a sor az, amit at kell irni.
+        2026-12-30 (acrobot, a biztonsagi atvizsgalasbol): A PARTNER SEMMIT NEM
+        TAVOLIT EL. A szolgaltatas meg e metodus elott megtagadja (annak, aki
+        a csatolmanyt latja, 403; aki nem, annak 404). Ez a ket ellenorzes
+        masodik kapukent marad: az eszkoz a keroe, ES a fajta lathato neki.
       */
       if (!rowBelongsToScope(document.asset, scope)) return false;
       if (!scopeMaySeeDocumentType(document.type, scope)) return false;

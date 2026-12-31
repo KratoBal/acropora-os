@@ -659,14 +659,12 @@ export class ServiceAssetsService {
     if (!existing) throw new NotFoundException("Az eszköz nem található.");
     const caller = await this.latasiHatokor(user);
     const { scope } = caller;
+    // only a value that differs from the stored one is a write: an editor
+    // that sends the whole form back changes nothing with the fields it echoes
+    const changed = (next: string | null | undefined, stored: string | null) =>
+      next !== undefined && next !== stored;
     // who owns it and where it stands is ours to say; a partner moves it only between the units it holds
     if (scope.kind !== "internal") {
-      // only a value that differs from the stored one is a write: an editor
-      // that sends the whole form back changes nothing with the fields it echoes
-      const changed = (
-        next: string | null | undefined,
-        stored: string | null,
-      ) => next !== undefined && next !== stored;
       if (
         changed(
           input.ownerType,
@@ -734,16 +732,22 @@ export class ServiceAssetsService {
       this.validateReferences({
         ownerType,
         ownerId,
+        // a supplier's asset takes no address or aquarium from this save: a new
+        // one goes to the check, which refuses it (the aquarium route has its own)
         customerAddressId:
           ownerType === "SUPPLIER"
-            ? null
+            ? changed(input.customerAddressId, existing.customerAddressId)
+              ? input.customerAddressId
+              : null
             : input.customerAddressId === undefined
               ? existing.customerAddressId
               : input.customerAddressId,
         departmentId: input.departmentId,
         aquariumId:
           ownerType === "SUPPLIER"
-            ? null
+            ? !aquariumHeld && changed(input.aquariumId, existing.aquariumId)
+              ? input.aquariumId
+              : null
             : input.aquariumId === undefined
               ? existing.aquariumId
               : input.aquariumId,
@@ -1297,6 +1301,12 @@ export class ServiceAssetsService {
     reason?: string,
   ) {
     const { scope } = await this.latasiHatokor(user);
+    if (scope.kind !== "internal") {
+      // 404 for what the caller cannot read (the asset or the document type),
+      // the refusal only for what they can: nothing new is given away
+      await this.document(id, documentId, user);
+      requireInternalWriter(user, "Csatolmány törlése");
+    }
     const removed = await this.repository.deleteDocument(
       id,
       documentId,
