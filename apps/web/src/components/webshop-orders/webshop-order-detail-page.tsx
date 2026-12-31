@@ -2612,6 +2612,71 @@ function TransferRefundNotice({
   );
 }
 
+/** A called-off order's sold gift cards that leave something to do (card b9a62a5c). Showing only: the card is switched off on its own page. */
+function SoldGiftCardNotice({
+  sold,
+  money,
+}: {
+  sold: NonNullable<WebshopOrderDetail["soldGiftCards"]>;
+  money: (value: number) => string;
+}) {
+  const spent = sold.cards.some((card) => card.spent > 0);
+  const live = sold.cards.some((card) => card.live > 0);
+  return (
+    <div
+      role="alert"
+      data-testid="eladott-ajandekkartya"
+      className="mb-3 space-y-1 rounded-lg bg-pilot-red-50 p-3 text-sm text-pilot-red-700"
+    >
+      {sold.cards.map((card) => (
+        <p key={card.last4}>
+          {`A rendelésen eladott ajándékkártyával (…${card.last4}) `}
+          {[
+            card.spent > 0
+              ? `már fizettek ${money(card.spent)} összeget`
+              : null,
+            card.live > 0
+              ? `még lehet fizetni, ${money(card.live)} van rajta`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(", és ")}
+          .
+        </p>
+      ))}
+      {spent ? (
+        <p>
+          A rendelés nem él, ezért az elköltött összeget kézzel kell rendezni a
+          vevővel. Ha megtörtént, írd be a belső megjegyzésbe: ez a jel itt
+          marad.
+        </p>
+      ) : null}
+      {live ? (
+        <p>
+          Az élő kártyát ki kell kapcsolni az{" "}
+          <Link href="/webshop/ajandekkartyak" className="underline">
+            Ajándékkártyák
+          </Link>{" "}
+          lapon. Ha neked nem nyílik meg, szólj annak, aki a beállításokat
+          kezeli.
+        </p>
+      ) : null}
+      {sold.unknown === "unreadable" ? (
+        <p>
+          Ez a rendelés ajándékkártyát adott el, és a webshopból most nem
+          olvasható, hogy él-e még, vagy fizettek-e vele. Nyisd meg később újra.
+        </p>
+      ) : null}
+      {sold.unknown === "unlisted" ? (
+        <p>
+          Ez a rendelés ajándékkártyát adott el, de a webshop már csak az újabb
+          kártyákat listázza, ezért itt nem látszik mindegyik állapota.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * A KÉZI VISSZATÉRÍTÉS TEENDŐJE (kártya de520d71). Ha a rendelés NINCS lemondva a webshopban (`shopCancelled === false`: a feladott
  * csomag miatt nem lehetett), a webshop adminja visszatérít. Ha LE VAN mondva, a webshop elutasítja a visszatérítést, ezért oda nem
@@ -4122,6 +4187,9 @@ function OrderBody({
 
         <div className="min-w-0 space-y-6">
           <Card title="Fizetés">
+            {order.soldGiftCards ? (
+              <SoldGiftCardNotice sold={order.soldGiftCards} money={money} />
+            ) : null}
             {payment ? (
               <div className="space-y-4">
                 <Field label="Mód">{payment.method ?? "—"}</Field>

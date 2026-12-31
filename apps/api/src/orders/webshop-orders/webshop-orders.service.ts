@@ -20,6 +20,7 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from "@nestjs/common";
+import { WebshopGiftCardSaleService } from "../../billing/webshop-gift-card-sale.service.js";
 import { parcelInputOf } from "./webshop-order-parcel.rules.js";
 import {
   manualRefundBesideTransfer,
@@ -85,6 +86,7 @@ import {
 import { toDetail } from "./webshop-order-detail.rules.js";
 import {
   customerKeyOf,
+  giftCardSaleOf,
   proformaExpiredOf,
   proformaOf,
 } from "./webshop-order-invoice.rules.js";
@@ -146,6 +148,8 @@ const chunksOf = <T>(items: readonly T[], size: number): T[][] =>
 const CONFIRMATION_MAIL_TEMPLATE = "order-status-confirmed";
 const PLACEMENT_MAIL_TEMPLATE = "order-placed";
 const STUCK_MAIL_READ = 100;
+/** The order page waits this long at most for the gift cards a called-off order sold. */
+const SOLD_GIFT_CARD_LIMIT_MS = 5_000;
 /** How many closed pickups are read from the shop at once. */
 const CLOSED_PICKUP_READS = 5;
 /** The attention list waits this long at most for all of them; what has not come by then stands as it was closed. */
@@ -169,6 +173,7 @@ export class WebshopOrdersService {
     private readonly credentials: MedusaCredentialProvider,
     private readonly repository: WebshopOrdersRepository,
     private readonly parcels: WebshopParcelService,
+    private readonly giftCardSale: WebshopGiftCardSaleService,
     @Optional()
     private readonly clientFactory: (
       apiKey: string,
@@ -876,6 +881,7 @@ export class WebshopOrdersService {
       (pickupWithoutInvoice || pickupUnpaid) && detail.status.code === "closed"
         ? await this.repository.pickupClosed(id)
         : null;
+    const soldGiftCards = await this.soldGiftCardsOf(order, detail.status.code);
     const placementLetterMissing = placementLetterUnsent(
       {
         code: detail.status.code,
@@ -891,6 +897,7 @@ export class WebshopOrdersService {
       : null;
     return {
       ...detail,
+      ...(soldGiftCards && { soldGiftCards }),
       ...(placementLetterMissing && { placementLetterMissing }),
       ...(pickupWithoutInvoice && {
         pickupInvoiceMissing: {
@@ -926,6 +933,34 @@ export class WebshopOrdersService {
       ),
       ...(stockWarnings.length ? { stockWarnings } : {}),
     };
+  }
+
+  /**
+   * THE GIFT CARDS A CALLED-OFF ORDER SOLD (card b9a62a5c), the ones that leave something to do. The shop takes them back at the cancel, and
+   * again after it; a card paid with in between, one it could not switch off, or a lost event stood only in the shop's log.
+   */
+  private async soldGiftCardsOf(
+    order: MedusaOrderDetailRow,
+    statusCode: string | null,
+  ): Promise<WebshopOrderDetail["soldGiftCards"]> {
+    if (order.status !== "canceled" && statusCode !== "closed_unsuccessfully")
+      return undefined;
+    if (giftCardSaleOf(order) === "none") return undefined;
+    const sold = await this.giftCardSale.sold(
+      order.id,
+      SOLD_GIFT_CARD_LIMIT_MS,
+    );
+    if (sold.state === "unreadable")
+      return { cards: [], unknown: "unreadable" };
+    const cards = sold.cards
+      .filter((card) => card.live || card.spent > 0)
+      .map(({ last4, spent, live, balance }) => ({
+        last4,
+        spent,
+        live: live ? balance : 0,
+      }));
+    if (sold.state === "unlisted") return { cards, unknown: "unlisted" };
+    return cards.length ? { cards } : undefined;
   }
 
   /** What the invoice will not take from stock, or did not take; only with `WEBSHOP_STOCK_SETTLE` on. */

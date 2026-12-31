@@ -23,6 +23,10 @@ import {
 import { MedusaConnectionError } from "../../integrations/medusa/medusa-connection.types.js";
 import type { MedusaCredentialProvider } from "../../integrations/medusa/medusa-credential.provider.js";
 import type { WebshopParcelService } from "../../integrations/carriers/webshop-parcel.service.js";
+import type {
+  SoldGiftCards,
+  WebshopGiftCardSaleService,
+} from "../../billing/webshop-gift-card-sale.service.js";
 import type { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 import {
   STORE_PICKUP_METHOD,
@@ -102,6 +106,10 @@ const NO_AUDIT = {
   },
   stockOnHandBySku: async () => stockNow.map,
 } as unknown as WebshopOrdersRepository;
+/** No called-off order here sold a gift card, so nobody may ask. */
+const NO_GIFT_CARDS = {
+  sold: async () => assert.fail("the gift cards are not needed"),
+} as unknown as WebshopGiftCardSaleService;
 type OverviewQuestion = { limit: number; offset: number; orderId?: string };
 const NO_PARCELS = {
   activeParcelsFor: async () => ({}),
@@ -225,6 +233,7 @@ function service(
       credentials,
       NO_AUDIT,
       NO_PARCELS,
+      NO_GIFT_CARDS,
       () => client,
     ),
     asked,
@@ -930,6 +939,10 @@ describe("WebshopOrdersService.detail", () => {
       transferShop?: unknown;
       /** With `transferShop`: paid by transfer, but Medusa never canceled it (the parcel had left). */
       notCanceled?: boolean;
+      /** Every line of the order is a sold gift card. */
+      giftCardSale?: boolean;
+      /** The reader of the cards it sold. */
+      giftCards?: WebshopGiftCardSaleService;
       /** Put on the order's metadata beside the fixture's own. */
       metadata?: Record<string, unknown>;
       /** The fate of the letter sent at placing; `null`: the shop knows of none. */
@@ -964,6 +977,9 @@ describe("WebshopOrdersService.detail", () => {
             : { acropora_pickup_order_id: "order_39", ...options.metadata },
           options.guest ? null : "cus_1",
         );
+        if (options.giftCardSale)
+          for (const item of found.items as { metadata: unknown }[])
+            item.metadata = { acropora_line_item_kind: "gift_card" };
         if (options.transferShop !== undefined)
           return {
             ...found,
@@ -1045,12 +1061,78 @@ describe("WebshopOrdersService.detail", () => {
         credentials,
         NO_AUDIT,
         NO_PARCELS,
+        options.giftCards ?? NO_GIFT_CARDS,
         () => client,
       ),
       counted,
       askedStuck,
     };
   }
+
+  /*
+    THE GIFT CARDS A CALLED-OFF ORDER SOLD (card b9a62a5c). RED when: one paid with or still live is not on the page; one taken back untouched
+    is; an unreadable or cut list reads as nothing to do; a living order's cards, or a goods order's, are asked for; the reading has no limit.
+  */
+  it("a called-off order carries the gift cards it sold that leave something to do", async () => {
+    const asked: unknown[][] = [];
+    const of = async (
+      sold: SoldGiftCards,
+      options: Parameters<typeof detailService>[0] = { canceled: true },
+    ) => {
+      const giftCards = {
+        sold: async (...args: unknown[]) => {
+          asked.push(args);
+          return sold;
+        },
+      } as unknown as WebshopGiftCardSaleService;
+      const { orders } = detailService({
+        giftCardSale: true,
+        giftCards,
+        ...options,
+      });
+      return (await orders.detail("order_38", NOW)).soldGiftCards;
+    };
+    const card = (last4: string, spent: number, live: boolean) => ({
+      last4,
+      spent,
+      balance: 5000 - spent,
+      live,
+    });
+    const taken = card("AAAA", 0, false);
+    const cards = [taken, card("BBBB", 2100, false), card("CCCC", 100, true)];
+    const left = [
+      { last4: "BBBB", spent: 2100, live: 0 },
+      { last4: "CCCC", spent: 100, live: 4900 },
+    ];
+    assert.deepEqual(await of({ state: "listed", cards }), { cards: left });
+    assert.deepEqual(asked, [["order_38", 5000]]);
+    const closed = { status: "closed_unsuccessfully" };
+    assert.deepEqual(await of({ state: "listed", cards }, closed), {
+      cards: left,
+    });
+    assert.equal(await of({ state: "listed", cards: [taken] }), undefined);
+    assert.deepEqual(await of({ state: "unlisted", cards: [taken] }), {
+      cards: [],
+      unknown: "unlisted",
+    });
+    assert.deepEqual(await of({ state: "unreadable" }), {
+      cards: [],
+      unknown: "unreadable",
+    });
+    asked.length = 0;
+    assert.equal(
+      await of({ state: "listed", cards }, { status: "confirmed" }),
+      undefined,
+    );
+    assert.equal(
+      await of(
+        { state: "listed", cards },
+        { canceled: true, giftCardSale: false },
+      ),
+      undefined,
+    );
+    assert.deepEqual(asked, []);
+  });
 
   /*
     THE LETTER SENT AT PLACING, WITH THE TERMS (card fbc6ccc7). RED when: a stuck one is not said, or is said to be nowhere, so it is sent a
@@ -1655,6 +1737,7 @@ describe("WebshopOrdersService.changeStatus", () => {
                   },
                 },
         } as unknown as WebshopParcelService,
+        NO_GIFT_CARDS,
         () => client,
       ),
       sent,

@@ -1279,6 +1279,50 @@ describe("WebshopOrderDetailPage", () => {
     );
   });
 
+  // card b9a62a5c. RED when: a card paid with, or one that can still pay, is not said; the two read alike; what cannot be known reads as fine
+  it("says of a called-off order's sold gift card that it was paid with, or that it can still pay", async () => {
+    const said = async (
+      soldGiftCards?: WebshopOrderDetail["soldGiftCards"],
+    ) => {
+      // without a payment row too
+      api.detail.mockResolvedValue({ ...detail, payment: null, soldGiftCards });
+      const { unmount } = render(
+        createElement(WebshopOrderDetailPage, { id: "order_38" }),
+      );
+      await screen.findByText("Fizetés");
+      const notice = screen.queryByTestId("eladott-ajandekkartya");
+      const text = notice?.textContent?.replace(/\s+/g, " ") ?? null;
+      const link = notice?.querySelector("a")?.getAttribute("href") ?? null;
+      unmount();
+      return { text, link };
+    };
+    expect(await said()).toEqual({ text: null, link: null });
+    const spent = await said({
+      cards: [{ last4: "PTFP", spent: 2100, live: 0 }],
+    });
+    expect(spent.text).toMatch(
+      /^A rendelésen eladott ajándékkártyával \(…PTFP\) már fizettek 2100 Ft összeget\.A rendelés nem él, .* belső megjegyzésbe: ez a jel itt marad\.$/,
+    );
+    expect(spent.link).toBeNull();
+    const live = await said({
+      cards: [{ last4: "PTFP", spent: 0, live: 5000 }],
+    });
+    expect(live.text).toBe(
+      "A rendelésen eladott ajándékkártyával (…PTFP) még lehet fizetni, 5000 Ft van rajta.Az élő kártyát ki kell kapcsolni az Ajándékkártyák lapon. Ha neked nem nyílik meg, szólj annak, aki a beállításokat kezeli.",
+    );
+    expect(live.link).toBe("/webshop/ajandekkartyak");
+    const both = await said({
+      cards: [{ last4: "PTFP", spent: 2100, live: 2900 }],
+      unknown: "unlisted",
+    });
+    expect(both.text).toMatch(
+      /már fizettek 2100 Ft összeget, és még lehet fizetni, 2900 Ft van rajta\..*nem látszik mindegyik állapota\.$/,
+    );
+    expect((await said({ cards: [], unknown: "unreadable" })).text).toMatch(
+      /most nem olvasható, hogy él-e még, vagy fizettek-e vele/,
+    );
+  });
+
   // card fbc6ccc7. RED when: a letter that did not go is not said, a queued one is asked to be sent again, or a step is named that the status no longer has
   it("says that the placement letter with the terms did not go, and what to do from here", async () => {
     const said = async (

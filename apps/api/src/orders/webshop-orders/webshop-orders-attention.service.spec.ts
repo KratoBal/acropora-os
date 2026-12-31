@@ -114,6 +114,7 @@ function service(options: {
     credentials,
     repository as unknown as WebshopOrdersRepository,
     {} as unknown as WebshopParcelService,
+    {} as never,
     () => client,
   );
   return Object.assign(orders, { asked });
