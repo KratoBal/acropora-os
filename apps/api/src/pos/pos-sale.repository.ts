@@ -9,6 +9,7 @@ import type {
   PosPaymentMethod,
   PosPaymentSummaryResponse,
   PosSaleDetail,
+  PosSaleLineSyncStatus,
   PosSaleListResponse,
   PosSaleStockWarning,
 } from "@acropora/types";
@@ -39,6 +40,7 @@ import {
   toPosSaleDetail,
   toPosSaleListItem,
   type SalesOrderListWithRelations,
+  type PosSaleSyncRecord,
   type SalesOrderWithRelations,
 } from "./pos-sale.types.js";
 import {
@@ -47,11 +49,44 @@ import {
   tillOwnPrice,
   type TillOwnPriceFacts,
 } from "./pos-sellable.js";
+import {
+  isSuperseded,
+  outboxRowState,
+  posLineSyncStates,
+  SUPERSEDED_NOTE_PREFIX,
+  worstSyncState,
+  type PosOutboxRow,
+} from "./pos-line-sync.rules.js";
 
 const detailInclude = {
   customer: { select: { displayName: true } },
   soldBy: { select: { displayName: true } },
   lines: true,
+} as const;
+
+const AUTHORITY_SELECT = {
+  select: { product: { select: { catalogAuthority: true } } },
+} as const;
+
+/** The detail read also needs what ties a line to its outbox rows (a package line's rows are its components'). */
+const saleDetailInclude = {
+  ...detailInclude,
+  lines: {
+    include: {
+      variant: AUTHORITY_SELECT,
+      posStock: { select: { variantId: true, variant: AUTHORITY_SELECT } },
+    },
+  },
+  posReturns: { select: { id: true } },
+} as const;
+
+const OUTBOX_STATE_SELECT = {
+  id: true,
+  variantId: true,
+  warehouseId: true,
+  sequence: true,
+  status: true,
+  resolutionNote: true,
 } as const;
 
 const listInclude = {
@@ -198,6 +233,9 @@ export interface PosReturnRowsQuery {
 }
 
 export interface PosSaleDatabase extends WarehouseLookupDatabase {
+  unasStockSyncOutbox: {
+    findMany(args: unknown): Promise<PosOutboxRow[]>;
+  };
   productVariant: {
     findMany(args: unknown): Promise<
       Array<
@@ -231,7 +269,7 @@ export interface PosSaleDatabase extends WarehouseLookupDatabase {
   salesOrder: {
     findMany(args: PosPaymentRowsQuery): Promise<PosPaymentRow[]>;
     findMany(args: unknown): Promise<SalesOrderListWithRelations[]>;
-    findUnique(args: unknown): Promise<SalesOrderWithRelations | null>;
+    findUnique(args: unknown): Promise<PosSaleSyncRecord | null>;
     count(args: unknown): Promise<number>;
   };
   posReturn: {
@@ -668,8 +706,93 @@ export class PosSaleRepository extends Repository {
   async findById(id: string): Promise<PosSaleDetail | null> {
     const order = await this.saleDatabase.salesOrder.findUnique({
       where: { id },
-      include: detailInclude,
+      include: saleDetailInclude,
     });
-    return order ? toPosSaleDetail(order) : null;
+    if (!order) return null;
+    const detail = toPosSaleDetail(order);
+    const states = await this.lineSyncStates(order);
+    return {
+      ...detail,
+      lines: detail.lines.map((line) => ({
+        ...line,
+        syncStatus: states.get(line.id) ?? line.syncStatus,
+      })),
+    };
+  }
+
+  /** What each line's old-shop sync stands at (`pos-line-sync.rules.ts`): from the outbox rows of the sale and of its returns. */
+  private async lineSyncStates(order: PosSaleSyncRecord) {
+    const rows = await this.saleDatabase.unasStockSyncOutbox.findMany({
+      where: {
+        OR: [
+          { sourceProcess: "POS_SALE", sourceRecordId: order.id },
+          {
+            sourceProcess: "POS_RETURN",
+            sourceRecordId: {
+              in: (order.posReturns ?? []).map((row) => row.id),
+            },
+          },
+        ],
+      },
+      select: OUTBOX_STATE_SELECT,
+    });
+    const states = new Map<string, PosSaleLineSyncStatus[]>();
+    for (const row of rows) {
+      let settled: PosOutboxRow | undefined = row;
+      if (isSuperseded(row))
+        // the number goes out with a later row: the first one that was not itself superseded tells how it went
+        [settled] = await this.saleDatabase.unasStockSyncOutbox.findMany({
+          where: {
+            variantId: row.variantId,
+            warehouseId: row.warehouseId,
+            sequence: { gt: row.sequence },
+            // the OR keeps the rows without a note: a bare NOT would drop them
+            OR: [
+              { resolutionNote: null },
+              {
+                NOT: {
+                  resolutionNote: { startsWith: SUPERSEDED_NOTE_PREFIX },
+                },
+              },
+            ],
+          },
+          orderBy: { sequence: "asc" },
+          take: 1,
+          select: OUTBOX_STATE_SELECT,
+        });
+      states.set(row.variantId, [
+        ...(states.get(row.variantId) ?? []),
+        settled ? outboxRowState(settled) : "PENDING",
+      ]);
+    }
+    // a row is written in the sale's own transaction, so a sale without one of its own and with none before it is older than the outbox
+    const olderThanOutbox =
+      rows.length === 0 &&
+      (
+        await this.saleDatabase.unasStockSyncOutbox.findMany({
+          where: { createdAt: { lte: order.createdAt } },
+          take: 1,
+          select: OUTBOX_STATE_SELECT,
+        })
+      ).length === 0;
+    return posLineSyncStates(
+      order.lines.map((line) => ({
+        id: line.id,
+        variantId: line.variantId,
+        syncStatus: line.syncStatus,
+        unasMastered: isUnasMasteredVariant(line.variant),
+        stock: (line.posStock ?? []).map((part) => ({
+          variantId: part.variantId,
+          unasMastered: isUnasMasteredVariant(part.variant),
+        })),
+      })),
+      new Map(
+        [...states].map(([variantId, list]) => [
+          variantId,
+          worstSyncState(list),
+        ]),
+      ),
+      { olderThanOutbox },
+    );
   }
 }
