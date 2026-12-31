@@ -768,6 +768,94 @@ describe("renderWebshopMail", () => {
     assert.match(en.html, />Forgot password<\/a>/);
   });
 
+  it("the address confirmation: the link, its lifetime, when the points come, what to do if it was not you, in both languages", () => {
+    const facts: WebshopMailFacts = {
+      template: "address-confirm",
+      customer_name: null,
+      order_created_at: null,
+      order_view_url: null,
+      confirm_url: "https://shop.example/hu/email-megerosites?token=abc.def",
+      valid_days: 7,
+    };
+    const hu = renderWebshopMail(template("WEBSHOP_ADDRESS_CONFIRM"), facts);
+    assert.equal(hu.ok, true);
+    if (!hu.ok) return;
+    assert.equal(hu.subject, "Erősítsd meg az e-mail-címedet");
+    assert.match(
+      hu.html,
+      /<a href="https:\/\/shop\.example\/hu\/email-megerosites\?token=abc\.def"[^>]*>E-mail-cím megerősítése<\/a>/,
+    );
+    assert.match(hu.text, /A link 7 nap múlva lejár/);
+    assert.match(hu.text, /a megerősítés után írjuk jóvá/);
+    assert.match(hu.text, /Ha nem te nyitottad a fiókot, ne kattints a linkre/);
+    assert.match(hu.text, /Írj nekünk: webshop@acropora\.hu/);
+    assert.doesNotMatch(hu.html, /ACROPORABLOCK|\{\{/);
+    const en = renderWebshopMail(template("WEBSHOP_ADDRESS_CONFIRM_EN"), {
+      ...facts,
+      valid_days: 1,
+      locale: "en",
+    });
+    assert.equal(en.ok, true);
+    if (!en.ok) return;
+    assert.equal(en.subject, "Confirm your e-mail address");
+    assert.match(en.html, />Confirm your e-mail address<\/a>/);
+    assert.match(en.text, /expires after 1 day and works/);
+    assert.match(en.text, /once it is confirmed/);
+    assert.match(en.text, /Write to us: webshop@acropora\.hu/);
+    assert.doesNotMatch(en.html, /ACROPORABLOCK|\{\{/);
+  });
+
+  it("the address confirmation never carries a name that was typed in, not even when an edited template asks for it", () => {
+    const parsed = parseWebshopMailFacts("address-confirm", {
+      customer_name: "Valaki Szövege",
+      order_created_at: null,
+      order_view_url: null,
+      locale: "hu",
+      confirm_url: "https://shop.example/hu/email-megerosites?token=abc",
+      valid_days: 7,
+    });
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    assert.equal(parsed.facts.customer_name, null);
+    const shipped = template("WEBSHOP_ADDRESS_CONFIRM");
+    const mail = renderWebshopMail(
+      {
+        ...shipped,
+        bodyHtml: `<p>Kedves {{ugyfel_neve}}!</p>${shipped.bodyHtml}`,
+      },
+      parsed.facts,
+    );
+    assert.equal(mail.ok, true);
+    if (mail.ok) assert.doesNotMatch(mail.html + mail.text, /Valaki/);
+  });
+
+  it("the address confirmation is refused without a clean https link or a lifetime of 1 to 30 whole days", () => {
+    const base = {
+      customer_name: null,
+      order_created_at: null,
+      order_view_url: null,
+      locale: "hu",
+      confirm_url: "https://shop.example/hu/email-megerosites?token=abc",
+      valid_days: 7,
+    };
+    const ok = (over: Record<string, unknown>) =>
+      parseWebshopMailFacts("address-confirm", { ...base, ...over }).ok;
+    assert.equal(ok({}), true);
+    // a signed token is long: beyond the general link limit
+    assert.equal(ok({ confirm_url: base.confirm_url + "x".repeat(600) }), true);
+    assert.equal(ok({ valid_days: 30 }), true);
+    for (const bad of [
+      { confirm_url: "http://shop.example/hu" },
+      { confirm_url: undefined },
+      { confirm_url: base.confirm_url + "x".repeat(1000) },
+      { valid_days: 0 },
+      { valid_days: 31 },
+      { valid_days: 1.5 },
+      { valid_days: undefined },
+    ])
+      assert.equal(ok(bad), false, JSON.stringify(bad));
+  });
+
   it("the password setup: says the old password no longer works, leads to the forgot-password page and the new shop, no token, in both languages", () => {
     const facts: WebshopMailFacts = {
       template: "unas-password-setup",

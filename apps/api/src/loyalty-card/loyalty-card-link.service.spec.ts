@@ -12,7 +12,6 @@ import {
 import type {
   MedusaAdminClient,
   MedusaCustomerDetail,
-  MedusaCustomerRef,
 } from "../integrations/medusa/medusa-admin.client.js";
 import { MedusaConnectionError } from "../integrations/medusa/medusa-connection.types.js";
 import type { MedusaCredentialProvider } from "../integrations/medusa/medusa-credential.provider.js";
@@ -107,7 +106,7 @@ function fakeRepository(
 }
 
 function fakeClient(
-  found: MedusaCustomerRef[],
+  found: MedusaCustomerDetail[],
   details: Record<string, MedusaCustomerDetail> = {},
   retrieveError?: Error,
 ) {
@@ -172,15 +171,23 @@ function service(
   );
 }
 
-const guest = (id: string, email = "anna@example.test"): MedusaCustomerRef => ({
+const guest = (
+  id: string,
+  email = "anna@example.test",
+): MedusaCustomerDetail => ({
   id,
   email,
   has_account: false,
+  metadata: null,
 });
 const registered = (
   id: string,
   email = "anna@example.test",
-): MedusaCustomerRef => ({ id, email, has_account: true });
+  // the shop's mark: the current address, lower-case
+  metadata: Record<string, unknown> | null = {
+    acropora_verified_email: email.toLowerCase(),
+  },
+): MedusaCustomerDetail => ({ id, email, has_account: true, metadata });
 
 describe("LoyaltyCardLinkService.medusaCustomerFor", () => {
   it("returns the stored link without asking the webshop", async () => {
@@ -219,6 +226,64 @@ describe("LoyaltyCardLinkService.medusaCustomerFor", () => {
     });
     assert.deepEqual(calls.create, []);
     assert.equal(links.get("cus_reg"), "c1");
+  });
+
+  it("an account whose address nobody confirmed is as if it were not there: the guest, or a new one", async () => {
+    for (const metadata of [
+      null,
+      {},
+      { storefront_locale: "en" },
+      // the mark names an address the account no longer has
+      { acropora_verified_email: "regi@example.test" },
+      { acropora_verified_email: "" },
+      { acropora_verified_email: true },
+      { unas_identity: "something" },
+    ]) {
+      const account = registered("cus_reg", undefined, metadata);
+      const { repository, links } = fakeRepository();
+      const withGuest = fakeClient([account, guest("cus_a")]);
+      assert.deepEqual(
+        await service(repository, withGuest.client).medusaCustomerFor("c1"),
+        { medusaCustomerId: "cus_a", source: "guest" },
+        JSON.stringify(metadata),
+      );
+      assert.deepEqual([...links], [["cus_a", "c1"]]);
+      const alone = fakeClient([account]);
+      assert.deepEqual(
+        await service(
+          fakeRepository().repository,
+          alone.client,
+        ).medusaCustomerFor("c1"),
+        { medusaCustomerId: "cus_new", source: "created" },
+      );
+    }
+  });
+
+  it("a customer brought over from the old shop needs no mark", async () => {
+    for (const unas_identity of ["imported", "verified"]) {
+      const { client } = fakeClient([
+        registered("cus_reg", undefined, { unas_identity }),
+      ]);
+      assert.deepEqual(
+        await service(fakeRepository().repository, client).medusaCustomerFor(
+          "c1",
+        ),
+        { medusaCustomerId: "cus_reg", source: "registered" },
+      );
+    }
+  });
+
+  it("two accounts with the address: only the confirmed one counts", async () => {
+    const { client } = fakeClient([
+      registered("cus_x", undefined, null),
+      registered("cus_reg"),
+    ]);
+    assert.deepEqual(
+      await service(fakeRepository().repository, client).medusaCustomerFor(
+        "c1",
+      ),
+      { medusaCustomerId: "cus_reg", source: "registered" },
+    );
   });
 
   it("links the guest with the smallest id when nobody registered with the address", async () => {
@@ -572,7 +637,7 @@ describe("LoyaltyCardLinkService: following the guest's merged_into", () => {
     id: "cus_reg",
     email: "anna@example.test",
     has_account: true,
-    metadata: null,
+    metadata: { acropora_verified_email: "anna@example.test" },
     ...over,
   });
   const details = (guest = guestDetail(), reg = regDetail()) => ({
@@ -628,9 +693,10 @@ describe("LoyaltyCardLinkService: following the guest's merged_into", () => {
     assert.equal(links.get("cus_reg"), "c2");
   });
 
-  it("an invalid signal changes nothing: no account on the target, another address, a missing target, a self reference", async () => {
+  it("an invalid signal changes nothing: no account on the target, an address nobody confirmed, another address, a missing target, a self reference", async () => {
     for (const bad of [
       details(guestDetail(), regDetail({ has_account: false })),
+      details(guestDetail(), regDetail({ metadata: null })),
       details(guestDetail(), regDetail({ email: "masvalaki@example.test" })),
       { cus_guest: guestDetail() },
       details(guestDetail({ metadata: { merged_into: "cus_guest" } })),
