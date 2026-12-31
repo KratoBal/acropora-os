@@ -8,7 +8,10 @@ import { Prisma, prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import { IncomingDocumentListQueryDto } from "./dto/incoming-document-list-query.dto.js";
-import { IncomingReviewService } from "./foreign-invoice/incoming-review.service.js";
+import {
+  IncomingReviewService,
+  PossibleDuplicateError,
+} from "./foreign-invoice/incoming-review.service.js";
 import { IncomingBillingDocumentsController } from "./incoming-billing-documents.controller.js";
 import {
   loadManualPurchasePayments,
@@ -229,6 +232,58 @@ describe(
         ],
         ["VERIFIED", "2540", true, null, "VERIFIED", "PURCHASE"],
         "PURCHASE-APPROVED",
+      );
+    });
+
+    it("the same number and amount already in under another supplier key: it asks, and the confirmed one gets its row", async () => {
+      // card e0424f64: the feed's row carries another tax number, so the exact key does not see it
+      const invoice = await purchase("Q");
+      const already = await prisma.incomingBillingDocument.create({
+        data: {
+          source: "SZAMLAZZ",
+          externalId: `pi-in-${suffix}-Q`,
+          feedMessageId: `pi-in-${suffix}-Q`,
+          feedReceivedAt: new Date(),
+          kindCode: "SZ",
+          // the number as another source writes it
+          documentNumber: ` ${invoice.supplierInvoiceNumber.toLowerCase()} `,
+          electronic: true,
+          issueDate: new Date("2026-10-01T00:00:00Z"),
+          supplierName: "Kitalált Más Név Kft.",
+          supplierTaxNumber: "99999999-2-42",
+          buyerName: "Acropora Kft.",
+          currency: "HUF",
+          netAmount: D(2000),
+          vatAmount: D(540),
+          grossAmount: D(2540),
+          lines: [],
+          vatSummary: [],
+          payments: [],
+          paymentsKnown: false,
+          paidAmount: D(0),
+          hasPdf: false,
+        },
+      });
+      const rowOf = () =>
+        prisma.incomingBillingDocument.findUnique({
+          where: {
+            source_externalId: { source: "PURCHASE", externalId: invoice.id },
+          },
+        });
+      await assert.rejects(
+        reviews.approve(`purchase:${invoice.id}`, null, userId),
+        PossibleDuplicateError,
+      );
+      assert.equal(await rowOf(), null, "PURCHASE-ASKED");
+      await reviews.approve(`purchase:${invoice.id}`, null, userId, true);
+      const row = await rowOf();
+      const log = await prisma.auditLog.findFirst({
+        where: { entityId: row!.id },
+      });
+      assert.equal(
+        (log?.metadata as Record<string, unknown>).confirmedNotDuplicateOf,
+        already.id,
+        "PURCHASE-CONFIRMED",
       );
     });
 

@@ -1,5 +1,9 @@
-import type { IncomingReviewInput } from "@acropora/types";
+import type {
+  IncomingApprovalInput,
+  IncomingReviewInput,
+} from "@acropora/types";
 import {
+  IsBoolean,
   IsOptional,
   IsString,
   Length,
@@ -33,4 +37,12 @@ export class IncomingReviewDto implements IncomingReviewInput {
   @IsOptional() @IsString() @Matches(AMOUNT) netAmount!: string | null;
   @IsOptional() @IsString() @Matches(AMOUNT) vatAmount!: string | null;
   @IsOptional() @IsString() @Matches(AMOUNT) grossAmount!: string | null;
+}
+
+/** A jóváhagyás törzse: ugyanezek a mezők, és a válasz a lehetséges másolatra vonatkozó kérdésre. */
+export class IncomingApprovalDto
+  extends IncomingReviewDto
+  implements IncomingApprovalInput
+{
+  @IsOptional() @IsBoolean() confirmedNotDuplicate?: boolean;
 }
