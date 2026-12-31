@@ -7,6 +7,7 @@ import type {
 import { parseUnasPackageComponents } from "../common/unas-package-product.util.js";
 import {
   LOCATED_STOCK_DETAIL,
+  missingBaselineVerdict,
   stockCorrectionVerdict,
 } from "./stock-correction.js";
 import {
@@ -124,6 +125,10 @@ export async function readStockCorrectionView(
       const item = inWarehouse.find(
         (row) => row.locationId === null && row.lotId === null,
       );
+      const missing = missingBaselineVerdict(
+        product.catalogAuthority,
+        item !== undefined,
+      );
       const verdict = stockCorrectionVerdict({
         catalogAuthority: product.catalogAuthority,
         stockTracked: product.stockTracked,
@@ -148,7 +153,9 @@ export async function readStockCorrectionView(
             ? { code: verdict.code, message: verdict.detail }
             : located
               ? { code: "LOCATED_STOCK", message: LOCATED_STOCK_DETAIL }
-              : null,
+              : missing
+                ? { code: missing.code, message: missing.detail }
+                : null,
         },
       };
     })

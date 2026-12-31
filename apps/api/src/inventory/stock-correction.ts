@@ -48,6 +48,7 @@ export type StockCorrectionCode =
   | "NOT_STOCKED"
   | "INACTIVE_VARIANT"
   | "LOCATED_STOCK"
+  | "NO_BASELINE"
   | "STOCK_CHANGED";
 
 export class StockCorrectionConflict extends Error {
@@ -106,6 +107,24 @@ export function stockCorrectionVerdict(
       detail: "A változat inaktív.",
     };
   return null;
+}
+
+/**
+ * A UNAS-OWNED VARIANT WITHOUT A WAREHOUSE-LEVEL ROW HAS NO KNOWN STOCK HERE (barracuda on #3846): the correction would start from an
+ * invented 0 and leave a row behind, and the next sale would send the old shop a number short by that whole correction. The stock count
+ * sets the start at the shop's own number first; this does not. An Acropora-owned product goes nowhere: its missing row is a true 0.
+ */
+export function missingBaselineVerdict(
+  catalogAuthority: string | null,
+  hasStockRow: boolean,
+): { code: StockCorrectionCode; detail: string } | null {
+  return catalogAuthority === "ACROPORA" || hasStockRow
+    ? null
+    : {
+        code: "NO_BASELINE",
+        detail:
+          "Ennek a terméknek még nincs készlete az OS-ben, csak a régi boltban, ezért itt nem állítható. Leltárban kap készletet.",
+      };
 }
 
 export type StockCorrectionDatabase = InventoryMovementDatabase & {
@@ -197,6 +216,11 @@ export async function postStockCorrection(
   });
   if (located > 0)
     throw new StockCorrectionConflict("LOCATED_STOCK", LOCATED_STOCK_DETAIL);
+  const unknown = missingBaselineVerdict(
+    variant.product.catalogAuthority,
+    item !== null,
+  );
+  if (unknown) throw new StockCorrectionConflict(unknown.code, unknown.detail);
   const current = new Prisma.Decimal(item?.onHand ?? 0);
   if (!current.equals(input.expectedOnHand))
     throw new StockCorrectionConflict(

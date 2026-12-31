@@ -425,13 +425,29 @@ describe(
         (await viewOf(unasOwned)).variants[0]!.refusal?.code,
         "NOT_ACROPORA",
       );
-      // the page offers it from the instant the write accepts it
-      const switched = await viewOf(unasOwned, {
-        STOCK_COUNT_NEW_SHOP_ONLY_FROM: new Date(
-          Date.now() - 60_000,
-        ).toISOString(),
+      // the page offers it from the instant the write accepts it, and only with a stock row to start from
+      const refusalAfterSwitch = async () =>
+        (
+          await viewOf(unasOwned, {
+            STOCK_COUNT_NEW_SHOP_ONLY_FROM: new Date(
+              Date.now() - 60_000,
+            ).toISOString(),
+          })
+        ).variants[0]!.refusal?.code ?? null;
+      assert.equal(await refusalAfterSwitch(), "NO_BASELINE");
+      const main = await prisma.warehouse.findFirstOrThrow({
+        orderBy: { createdAt: "asc" },
+        select: { id: true },
       });
-      assert.equal(switched.variants[0]!.refusal, null);
+      const { id: rowId } = await prisma.stockItem.create({
+        data: { variantId: unasOwned, warehouseId: main.id, onHand: 3 },
+        select: { id: true },
+      });
+      try {
+        assert.equal(await refusalAfterSwitch(), null);
+      } finally {
+        await prisma.stockItem.delete({ where: { id: rowId } });
+      }
 
       const component = await newProduct(
         { origin: "LOCAL", catalogAuthority: "ACROPORA" },

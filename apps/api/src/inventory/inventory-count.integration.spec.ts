@@ -586,14 +586,25 @@ describe(
             newShopOnly ? "OK" : "PENDING",
           );
 
+          // a product the old shop has and the OS has no stock row of: no start to correct from (barracuda on #3846)
+          const added = await product(newShopOnly ? "UJ" : "UJKI", 0);
+          await prisma.stockItem.deleteMany({ where: { variantId: added.id } });
+          await prisma.productVariant.update({
+            where: { id: added.id },
+            data: {
+              unasReportedStock: 3,
+              product: { update: { catalogAuthority: "UNAS" } },
+            },
+          });
+
           // the count was wrong about this one: put right by hand
-          const correct = () =>
+          const correct = (variantId = old.id, from = 7) =>
             prisma.$transaction((transaction) =>
               postStockCorrection(
                 transaction as unknown as StockCorrectionDatabase,
                 {
-                  variantId: old.id,
-                  expectedOnHand: new Prisma.Decimal(7),
+                  variantId,
+                  expectedOnHand: new Prisma.Decimal(from),
                   onHand: new Prisma.Decimal(5),
                   reason: "elszámolt darab",
                   actorUserId: userId,
@@ -609,6 +620,21 @@ describe(
                 error instanceof StockCorrectionConflict &&
                 error.code === "NOT_ACROPORA",
             );
+          await assert.rejects(
+            correct(added.id, 0),
+            (error: unknown) =>
+              error instanceof StockCorrectionConflict &&
+              error.code === (newShopOnly ? "NO_BASELINE" : "NOT_ACROPORA"),
+          );
+          assert.deepEqual(
+            [
+              await prisma.stockItem.count({ where: { variantId: added.id } }),
+              await prisma.stockMovementLine.count({
+                where: { variantId: added.id },
+              }),
+            ],
+            [0, 0],
+          );
           assert.equal(
             await prisma.unasStockSyncOutbox.count({
               where: { variantId: old.id },
