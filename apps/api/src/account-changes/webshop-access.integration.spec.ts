@@ -218,6 +218,27 @@ describe("Webshop access watch", { skip: gate.mode === "skip" }, () => {
     assert.equal(await fail(401, WEBSHOP_ACCESS_BLIND_MS), 2);
   });
 
+  it("told already that the shop cannot be read: an hour of refusing is said all the same, at night, once each time", async () => {
+    const { shop, scheduler, told, later } = await setup();
+    await scheduler.runOnce();
+    const hour = async (status: number) => {
+      shop.status = status;
+      await scheduler.runOnce();
+      later(WEBSHOP_ACCESS_BLIND_MS);
+      await scheduler.runOnce();
+      return told.length;
+    };
+    // noon: a failure of the network, said by day; at eleven at night the shop starts refusing our key
+    assert.equal(await hour(502), 2);
+    later(9 * 60 * 60_000);
+    assert.equal(await hour(401), 3);
+    assert.match(told[2]!.body, /^A webshop legalább egy órája elutasítja/);
+    assert.equal(await hour(401), 3);
+    // read again, and refused again: another alarm
+    assert.equal(await hour(200), 3);
+    assert.equal(await hour(401), 4);
+  });
+
   it("a shop that could be read in between has not refused our key for an hour", async () => {
     const { shop, scheduler, told, later } = await setup();
     await scheduler.runOnce();

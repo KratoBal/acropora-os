@@ -52,8 +52,10 @@ export class WebshopAccessScheduler implements OnModuleInit, OnModuleDestroy {
   private stopped = false;
   private blindSince: number | null = null;
   private blindTold = false;
-  /** since when every failure has been the shop refusing our key; `blindSince` starts anew when it could be read */
+  /** since when every reading has been refused by the shop for our key */
   private refusedSince: number | null = null;
+  /** told apart from `blindTold`: that the shop cannot be read does not say that our key may be revoked */
+  private refusedTold = false;
   now: () => Date = () => new Date();
 
   constructor(
@@ -148,9 +150,11 @@ export class WebshopAccessScheduler implements OnModuleInit, OnModuleDestroy {
     );
     let reached = 0;
     if (
-      !this.blindTold &&
-      now - this.blindSince >= WEBSHOP_ACCESS_BLIND_MS &&
-      (refused || !isNight(this.now()))
+      refused
+        ? !this.refusedTold
+        : !this.blindTold &&
+          now - this.blindSince >= WEBSHOP_ACCESS_BLIND_MS &&
+          !isNight(this.now())
     ) {
       ({ reached } = await this.admins.tell({
         subjects: [],
@@ -161,13 +165,18 @@ export class WebshopAccessScheduler implements OnModuleInit, OnModuleDestroy {
             : "Az OS legalább egy órája nem tudja elolvasni a webshop admin fiókjait és titkos kulcsait."
         } Amíg ez így van, egy új fiókról vagy kulcsról nem jön értesítés. Ellenőrizd a Beállítások, Medusa kapcsolat lapot.`,
       }));
-      this.blindTold = reached > 0;
+      if (reached > 0) {
+        this.blindTold = true;
+        this.refusedTold = refused;
+      }
     }
     return { outcome: "UNREADABLE", fresh: 0, reached };
   }
 
   private async readable(): Promise<void> {
     this.blindSince = null;
+    this.refusedSince = null;
+    this.refusedTold = false;
     if (!this.blindTold || isNight(this.now())) return;
     this.blindTold = false;
     await this.admins.tell({
