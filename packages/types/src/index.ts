@@ -3022,6 +3022,18 @@ export type {
   CouponShippingOption,
 } from "./webshop-coupons.js";
 export {
+  isWebshopCustomerId,
+  parseWebshopAccountDeletionInput,
+  WEBSHOP_DELETION_MAILS,
+} from "./webshop-account-deletion.js";
+export type {
+  WebshopAccountDeletion,
+  WebshopAccountDeletionInput,
+  WebshopAccountDeletionParse,
+  WebshopAccountToDelete,
+  WebshopDeletionMail,
+} from "./webshop-account-deletion.js";
+export {
   parseWebshopCustomerDiscountInput,
   WEBSHOP_CUSTOMER_DISCOUNT_LIMITS,
 } from "./webshop-customer-discounts.js";
