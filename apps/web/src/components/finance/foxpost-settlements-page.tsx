@@ -21,6 +21,7 @@ import {
   type FoxpostSettlementSummary,
   type FoxpostSyncState,
   type FoxpostSyncStatus,
+  FOXPOST_INVOICE_NOT_PAYABLE,
 } from "@acropora/types";
 import { useCallback, useEffect, useState } from "react";
 
@@ -96,6 +97,9 @@ function lineStatus(status: string) {
 function lineResolution(line: FoxpostSettlementLine) {
   if (line.resolutionSource === "MANUAL")
     return <PilotBadge variant="blue">Kézzel jóváhagyva</PilotBadge>;
+  // an invoice was found and left out: not the same as "there is no invoice yet"
+  if (line.errorCode === FOXPOST_INVOICE_NOT_PAYABLE)
+    return <PilotBadge variant="danger">Érvénytelen számla</PilotBadge>;
   return lineStatus(line.status);
 }
 
@@ -430,9 +434,11 @@ export function FoxpostSettlementsPage() {
               }
               onApprove={() => void approveLine(line)}
               hint={
-                line.referenceInvoiceMissing
-                  ? "Nincs ilyen érvényes kimenő számla: ellenőrizd a számlaszámot jóváhagyás előtt."
-                  : undefined
+                line.errorCode === FOXPOST_INVOICE_NOT_PAYABLE
+                  ? "A hivatkozás sztornózott, érvénytelen vagy nem fizethető számlára mutat (sztornó, díjbekérő), ezért nem párosítottuk."
+                  : line.referenceInvoiceMissing
+                    ? "Nincs ilyen érvényes kimenő számla: ellenőrizd a számlaszámot jóváhagyás előtt."
+                    : undefined
               }
             />
           ) : (

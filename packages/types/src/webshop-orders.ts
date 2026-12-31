@@ -100,6 +100,20 @@ export const WEBSHOP_ORDER_STALE_DEFAULTS = staleHoursOf(
 export type WebshopConfirmationMissing = "status" | "letter" | "queue";
 export const WEBSHOP_CONFIRMATION_MISSING_AFTER_HOURS = 24;
 
+/**
+ * A LEADÁSKOR MENŐ LEVÉL NEM MENT KI (kártya fbc6ccc7, barracuda 86048). Ez az első levél, nem a visszaigazolás: ebben kapja meg a vevő az
+ * ÁSZF-et és az elállási tájékoztatót. Ha elakad, a rendelés attól még továbbléptethető, és a lapja eddig nem szólt róla.
+ *
+ * - `queue`: a webshop sorában áll, onnan tehető újra sorba (az újraküldés egy második levelet küldene);
+ * - `letter`: a sorban sincs (el sem készült, ki volt kapcsolva a levélküldés, vagy elvetették);
+ * - `unknown`: nem ment ki, de a sor most nem olvasható, tehát előbb ott kell megnézni.
+ *
+ * A HETVEN PERC: a webshop az egy órája álló levelet teszi az elakadtak közé, a levél SAJÁT idejétől számolva. Tíz perccel később kérdezve a
+ * sorban álló levél már biztosan ott van, és nem mondjuk róla, hogy nincs a sorban.
+ */
+export type WebshopPlacementLetterMissing = "queue" | "letter" | "unknown";
+export const WEBSHOP_PLACEMENT_LETTER_AFTER_MINUTES = 70;
+
 /** A listafej számlálói: mindegyik egy szűrő is. */
 export const WEBSHOP_ORDER_STAGES = [
   "processing",
@@ -575,6 +589,8 @@ export interface WebshopOrderDetail {
   cancelled?: true;
   /** Ugyanaz a jel, mint a listán. */
   confirmationMissing?: WebshopConfirmationMissing;
+  /** `WebshopPlacementLetterMissing`. Hiányzik: a levél kiment, vagy nincs mit mondani. */
+  placementLetterMissing?: WebshopPlacementLetterMissing;
   /** A webshop átmenet-táblájából: ide léptetheti a kezelő most. */
   nextStatuses: { status: WebshopOrderStatus; label: string }[];
   /**

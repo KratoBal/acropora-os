@@ -268,10 +268,16 @@ describe("brandRecord", () => {
   });
 });
 
+/** Ezekben a termék nem írhat márka-rekordot: ha mégis kérné, az hiba. */
+const sajat = async () => assert.fail("a márka-rekord nem változott");
+
 describe("MedusaBrandModuleService", () => {
   it("elso termeknel a rekordot es a kapcsolatot is kiirja, a masodiknal a rekordot mar nem nezi", async () => {
     const { client, hivasok, links } = bolt();
-    const service = new MedusaBrandModuleService(client);
+    const service = new MedusaBrandModuleService(client, async (id) => {
+      await client.setBrand(id, brandRecord(marka()));
+      return "applied";
+    });
 
     const elso = await service.project("prod_a", marka());
     const masodik = await service.project("prod_b", marka());
@@ -291,12 +297,27 @@ describe("MedusaBrandModuleService", () => {
     assert.deepEqual(links, { prod_a: "brand-1", prod_b: "brand-1" });
   });
 
+  it("eltero rekordnal sosem a termekkel olvasott marka megy ki: a kiiras a sajat, friss olvasasae", async () => {
+    const { client, hivasok } = bolt({
+      brands: { "brand-1": brandRecord(marka({ intro: "az uj szoveg" })) },
+      links: { prod_a: "brand-1" },
+    });
+    const kert: string[] = [];
+    const kimenet = await new MedusaBrandModuleService(client, async (id) => {
+      kert.push(id);
+      return "unchanged";
+    }).project("prod_a", marka({ intro: "a regi szoveg" }));
+    assert.deepEqual(kert, ["brand-1"]);
+    assert.deepEqual(hivasok, ["GET brand brand-1", "GET link prod_a"]);
+    assert.equal(kimenet.brandRecord, "unchanged");
+  });
+
   it("ami mar igy allt, ahhoz nem ir", async () => {
     const { client, hivasok } = bolt({
       brands: { "brand-1": brandRecord(marka()) },
       links: { prod_a: "brand-1" },
     });
-    const kimenet = await new MedusaBrandModuleService(client).project(
+    const kimenet = await new MedusaBrandModuleService(client, sajat).project(
       "prod_a",
       marka(),
     );
@@ -312,7 +333,7 @@ describe("MedusaBrandModuleService", () => {
     const { client, hivasok, links } = bolt({
       links: { prod_a: "brand-1", prod_b: "brand-1" },
     });
-    const service = new MedusaBrandModuleService(client);
+    const service = new MedusaBrandModuleService(client, sajat);
     await service.project("prod_a", null);
     await service.project("prod_b", marka({ isActive: false }));
     assert.deepEqual(hivasok, [
@@ -326,7 +347,7 @@ describe("MedusaBrandModuleService", () => {
 
   it("a marka nelkuli, valtozatlan termek egyetlen irast sem kuld", async () => {
     const { client, hivasok } = bolt();
-    const kimenet = await new MedusaBrandModuleService(client).project(
+    const kimenet = await new MedusaBrandModuleService(client, sajat).project(
       "prod_a",
       null,
     );
