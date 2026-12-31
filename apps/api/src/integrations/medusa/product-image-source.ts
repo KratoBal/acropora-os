@@ -57,8 +57,17 @@ export async function readProductImage(
     if (bytes.byteLength === 0)
       return { ok: false, reason: "a válasz üres volt (0 bájt)" };
     // what is kept is never read again ("already there"): a page answered in the image's place would stand here for good
-    if (!detectImageContentType(bytes))
-      return { ok: false, reason: "a válasz nem kép" };
+    const type = detectImageContentType(bytes);
+    if (!type) return { ok: false, reason: "a válasz nem kép" };
+    /*
+      THE OLD SHOP ANSWERS A PICTURE IT DOES NOT HAVE WITH ONE: status 200 and a "no picture" GIF, whatever the address ends in, and not always
+      the same bytes (measured 2026-12-31). None of the catalogue's 3596 pictures is a GIF, so the type tells it, not a list of hashes.
+    */
+    if (type === "image/gif")
+      return {
+        ok: false,
+        reason: "a régi bolt a „nincs kép” ábráját adta (GIF), nem a képet",
+      };
     return { ok: true, bytes };
   } catch (error) {
     return { ok: false, reason: `a lehívás elhasalt: ${String(error)}` };
