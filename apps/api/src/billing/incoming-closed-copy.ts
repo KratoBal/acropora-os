@@ -120,18 +120,31 @@ export async function closeAsCopy(
   return true;
 }
 
-/** Minden itt lezárt másolat, és a bent lévő számlája forrás-dokumentuma (`null`, ha nincs): a kézi banki pár ezen megy tovább. */
-export async function closedCopySources(
+/**
+ * A KÉRT DOKUMENTUMOK KÖZÜL AZOK, amelyekről már döntés született (`reviewState`), és amelyik helyettük áll (`null`, ha semelyik): az itt lezárt
+ * másolatnál a bent lévő számla forrás-dokumentuma, a begyűjtött nyugtánál és másolatnál a fődokumentum. A kézi banki pár ezen megy tovább.
+ */
+export async function decidedDocuments(
   database: Pick<
     PrismaClient,
     "incomingSupplierDocument" | "incomingBillingDocument"
   >,
+  ids: readonly string[],
 ): Promise<Map<string, string | null>> {
-  const copies = await database.incomingSupplierDocument.findMany({
-    where: { reviewState: COPY, reviewReason: SAME_INVOICE },
-    select: { id: true, mainDocumentId: true },
+  if (!ids.length) return new Map();
+  const decided = await database.incomingSupplierDocument.findMany({
+    where: { id: { in: [...ids] }, reviewState: { not: null } },
+    select: {
+      id: true,
+      mainDocumentId: true,
+      reviewState: true,
+      reviewReason: true,
+    },
   });
-  if (!copies.length) return new Map();
+  // az itt lezárt másolat fődokumentuma számla-sor, a begyűjtésé dokumentum
+  const closedHere = (row: (typeof decided)[number]) =>
+    row.reviewState === COPY && row.reviewReason === SAME_INVOICE;
+  const copies = decided.filter(closedHere);
   const invoices = await database.incomingBillingDocument.findMany({
     where: { id: { in: copies.flatMap((copy) => copy.mainDocumentId ?? []) } },
     select: { id: true, sourceDocumentId: true },
@@ -140,7 +153,12 @@ export async function closedCopySources(
     invoices.map((invoice) => [invoice.id, invoice.sourceDocumentId]),
   );
   return new Map(
-    copies.map((copy) => [copy.id, sourceOf.get(copy.mainDocumentId!) ?? null]),
+    decided.map((row) => [
+      row.id,
+      closedHere(row)
+        ? (sourceOf.get(row.mainDocumentId!) ?? null)
+        : row.mainDocumentId,
+    ]),
   );
 }
 

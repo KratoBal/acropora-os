@@ -734,6 +734,9 @@ export function balanceDueOf(
  * bolti átvétel. Másképp a Készletezés alatt marad a következő lépés, ahogy eddig: a kapu felülbírálása és a személyes kiszállítás
  * onnan választható, nem a Visszaigazolva állapotból. A szerver a lépést ettől függetlenül a kapuval őrzi (409, vagy naplózott
  * felülbírálás); ez a szűrő csak azt dönti el, mit kínál a lista.
+ *
+ * BOLTI ÁTVÉTELNÉL EGYIK ÁLLAPOTBÓL SEM (kártya 1adb424e): a „Készletezés alatt” után a webshop a Kiszállítást adja elsőnek, az ablak tehát
+ * azt választotta ki előre az „Átvehető” helyett, és a szerver kapuja a bolti átvételt átengedi.
  */
 export function offeredNextStatuses(
   code: WebshopOrderStatus | null,
@@ -741,14 +744,14 @@ export function offeredNextStatuses(
   storePickup: boolean,
   facts: Pick<WebshopOrderFacts, "invoiceNumber" | "hasParcel">,
 ): { status: WebshopOrderStatus; label: string }[] {
-  if (code !== "confirmed") return next;
   const ready =
     !storePickup &&
-    shippingGateMissing("out_for_delivery", {
-      storePickup: false,
-      invoiceNumber: facts.invoiceNumber,
-      hasParcel: facts.hasParcel,
-    }).length === 0;
+    (code !== "confirmed" ||
+      shippingGateMissing("out_for_delivery", {
+        storePickup: false,
+        invoiceNumber: facts.invoiceNumber,
+        hasParcel: facts.hasParcel,
+      }).length === 0);
   return ready ? next : next.filter((n) => n.status !== "out_for_delivery");
 }
 

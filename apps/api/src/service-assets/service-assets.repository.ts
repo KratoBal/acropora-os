@@ -2796,25 +2796,10 @@ export class ServiceAssetsRepository extends Repository {
           HA EZ VALAHA MEGNYILIK, az kulon dontes, es ide kell irni, kitol es
           mikor.
 
-        KET FELTETEL: az eszkoz a keroe, ES a fajta lathato neki. Aki nem latja,
-        ne is torolhesse -- egy torles kulonben a LETEZEST is elarulna arrol,
-        amit meg sem lat.
-
-        === ES EZ A SOR 2026-09-21 OTA SZUKEBB, MINT AZ OLVASAS. SZANDEKOSAN. ===
-
-        Korabban itt is ugyanaz a szabaly allt, mint az olvaso agakon. Azok
-        aznap atalltak a LISTA lathatosagara (a reszlegen at is beenged), mert
-        Balazs igy mondta ki a szabalyt az eszkozok LATASARA.
-
-        A TORLESRE NEM MONDTA KI. A "latja, tehat torolhesse" nem kovetkezik a
-        "latja" mondatbol, es a ketto ara nem egyforma: egy elmaradt torles
-        panaszt szul, egy kereetlen torles visszafordithatatlan.
-
-        Ezert marad `rowBelongsToScope` -- a szukebb alak --, amig valaki, akinek
-        joga van kimondani, nem donti el. A kulonbseg KOVETKEZMENYE ma nulla: a
-        partner-fiokok egyike sem tulajdonosa egyetlen eszkoznek sem, tehat ezen
-        az agon ma egyetlen torles sem mehet at. Ha a szabaly egyszer kinyilik,
-        EZ a sor az, amit at kell irni.
+        2026-12-30 (acrobot, a biztonsagi atvizsgalasbol): A PARTNER SEMMIT NEM
+        TAVOLIT EL. A szolgaltatas meg e metodus elott megtagadja (annak, aki
+        a csatolmanyt latja, 403; aki nem, annak 404). Ez a ket ellenorzes
+        masodik kapukent marad: az eszkoz a keroe, ES a fajta lathato neki.
       */
       if (!rowBelongsToScope(document.asset, scope)) return false;
       if (!scopeMaySeeDocumentType(document.type, scope)) return false;
