@@ -539,12 +539,45 @@ describe(
         tank: heldTank,
         events: 0,
       });
+      // the stored tank sent back with the new unit does not keep it on
+      const resent = await file();
+      await assign(resent.id, heldTank, internal);
+      await change(
+        resent.id,
+        { departmentId: heldB, aquariumId: heldTank },
+        internal,
+      );
+      assert.equal((await row(resent.id)).aquariumId, null);
       // the other way round: the tank stands lower than where the asset goes
       const lower = await tank("T5", own.customerId, left);
       assert.deepEqual(await move(lower, left, heldA), {
         tank: null,
         events: 1,
       });
+    });
+
+    it("refuses a new address or aquarium on a supplier's asset from the general save", async () => {
+      const asset = await file();
+      await assign(asset.id, heldTank, customerAccount);
+      for (const patch of [
+        { aquariumId: foreignTank },
+        { customerAddressId: "address-of-nobody" },
+        // the same with the owner sent back, the editor's shape
+        {
+          ownerType: "SUPPLIER" as const,
+          ownerId: own.supplierId,
+          aquariumId: foreignTank,
+        },
+      ])
+        await assert.rejects(
+          change(asset.id, patch, internal),
+          (error: { status?: number }) => error.status === 400,
+        );
+      assert.equal((await row(asset.id)).aquariumId, heldTank);
+      // the stored values sent back, and taking the aquarium off, still save
+      await change(asset.id, { aquariumId: heldTank }, internal);
+      await change(asset.id, { aquariumId: null }, internal);
+      assert.equal((await row(asset.id)).aquariumId, null);
     });
 
     it("drops the aquarium when the asset really changes owner", async () => {
