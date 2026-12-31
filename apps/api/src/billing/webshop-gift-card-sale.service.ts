@@ -20,7 +20,10 @@ export type SoldGiftCard = SpentGiftCard & { balance: number; live: boolean };
 export type SoldGiftCards =
   /** The ones issued so far; empty when none has been yet. */
   | { state: "listed"; cards: SoldGiftCard[] }
-  /** The order is older than the shop's list: the cards seen here may not be all. */
+  /**
+   * The order is older than the shop's list: the cards seen here may not be all. A cut list alone does not lead here: when a card seen has been paid
+   * with, the state is "listed", because the answer is already known (`GiftCardSaleState`).
+   */
   | { state: "unlisted"; cards: SoldGiftCard[] }
   | { state: "unreadable" };
 

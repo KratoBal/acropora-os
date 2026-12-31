@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { ForbiddenException } from "@nestjs/common";
 import type { AuthenticatedUser } from "@acropora/types";
 
 import type { ServiceJobsRepository } from "./service-jobs.repository.js";
@@ -52,6 +53,20 @@ describe("partner által nyitott hibajegy", () => {
       /csak a saját cégéhez lehet nyitni/,
     );
     assert.equal(wasCreated(), false);
+  });
+
+  it("partnertől felelőst nem fogad el, üres listát igen", async () => {
+    const { service, wasCreated } = serviceWithCreateSpy();
+    const input = { title: "Nem indul a szivattyú", departmentId: "dep-a" };
+
+    await assert.rejects(
+      () => service.create({ ...input, assigneeIds: ["kollega"] }, PARTNER),
+      ForbiddenException,
+    );
+    assert.equal(wasCreated(), false);
+
+    await service.create({ ...input, assigneeIds: [] }, PARTNER);
+    assert.equal(wasCreated(), true);
   });
 
   it("a partnerhez köti a vevőazonosító nélkül nyitott hibajegyet", async () => {

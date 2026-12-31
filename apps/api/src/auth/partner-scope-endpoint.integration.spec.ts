@@ -1114,10 +1114,10 @@ describe(
       /**
        * ES A TORLES A PARTNERNEK NEM MEGY -- KULON ALLITAS, NEV SZERINT.
        *
-       * Nem hiany es nem feledekenyseg: a `deleteDocument` szandekosan a
-       * szukebb, tulajdon-alapu ellenorzesen maradt, mert a torles
-       * visszafordithatatlan, es a gazda a megnyitasara nem adott engedelyt
-       * (2026-09-22). A reszletek a tarolo `deleteDocument` jegyzeteben.
+       * Nem hiany es nem feledekenyseg: a torles visszafordithatatlan, es a
+       * gazda a megnyitasara nem adott engedelyt (2026-09-22). Amit a partner
+       * lat, arra megnevezett elutasitast kap ("belsos lepes"); amit nem lat,
+       * arra ugyanazt a 404-et, mint egy nem letezo dokumentumra.
        *
        * HA EZ AZ ALLITAS PIROSODIK, a valtozas nem feltetlenul hiba -- de akkor
        * a dontest ki kell mondani, nem csendben atirni.
@@ -1139,7 +1139,9 @@ describe(
               NO_REASON,
               asCustomerA,
             ),
-          /A dokumentum nem található/,
+          (error: unknown) =>
+            error instanceof ForbiddenException &&
+            /Csatolmány törlése belsős lépés/.test(error.message),
         );
 
         // ISMERT POZITIV KONTROLL: a sor LETEZIK, es belsos hivoval torolheto.
@@ -1251,10 +1253,21 @@ describe(
       });
 
       it("idegen vevő csatolmányát nem törölheti", async () => {
-        await assert.rejects(
-          () =>
-            assets.deleteDocument(assetB, warrantyOfB, NO_REASON, asCustomerA),
-          NotFoundException,
+        // a document that is there and one that is not answer alike, so the
+        // refusal does not say whether the other customer's row exists
+        const answer = (documentId: string) =>
+          assets
+            .deleteDocument(assetB, documentId, NO_REASON, asCustomerA)
+            .then(
+              () => assert.fail("a törlés átment"),
+              (error: unknown) => {
+                assert.ok(error instanceof NotFoundException);
+                return error.message;
+              },
+            );
+        assert.equal(
+          await answer(warrantyOfB),
+          await answer(`${shared}-nincs-ilyen`),
         );
 
         // A SOR MEGVAN. Enelkul ez az allitas egy olyan torlestol is zold

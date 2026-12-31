@@ -681,7 +681,10 @@ export class WorksheetsService {
   }
 
   async detail(id: string, scope: PartnerScope): Promise<WorksheetDetail> {
-    return toWorksheetDetail(await this.requireWorksheet(id, scope));
+    const detail = toWorksheetDetail(await this.requireWorksheet(id, scope));
+    if (scope.kind === "internal") return detail;
+    const [seen] = await this.repository.ticketsSeenBy([detail], scope);
+    return seen!;
   }
 
   async departments(
@@ -1598,7 +1601,8 @@ export class WorksheetsService {
         actorUserId,
       });
 
-    return this.detailAfterWrite(id);
+    // a partner signs too: the answer is what a read of the sheet would give them
+    return this.detail(id, scope);
   }
 
   /**
@@ -1981,7 +1985,11 @@ export class WorksheetsService {
    * Ugyanaz a szukites, mint a sor-vegpontoknal, es ugyanabban az alakban: a
    * hatokort a hivo helyen irjuk ki, hogy latszodjon.
    */
-  async entries(id: string, actorUserId: string) {
+  async entries(id: string, actor: AuthenticatedUser) {
+    // an empty log rather than a refusal: the mobile app asks for it on every
+    // worksheet it opens
+    if (partnerScopeOf(actor).kind !== "internal") return { items: [] };
+    const actorUserId = actor.id;
     const data = await this.repository.entries(id);
     if (!data) throw new NotFoundException("A munkalap nem található.");
     const context = {
@@ -2048,7 +2056,7 @@ export class WorksheetsService {
       body: body.trim(),
       authorId: actorUserId,
     });
-    return this.entries(id, actorUserId);
+    return this.entries(id, actor);
   }
 
   /**
@@ -2108,7 +2116,7 @@ export class WorksheetsService {
      */
     if (changed !== 1)
       throw new NotFoundException("Ezen a munkalapon nincs ilyen bejegyzés.");
-    return this.entries(id, actorUserId);
+    return this.entries(id, actor);
   }
 
   private async requireDraftVersionId(

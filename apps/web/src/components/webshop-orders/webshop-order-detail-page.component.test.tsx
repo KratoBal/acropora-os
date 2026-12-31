@@ -1308,7 +1308,7 @@ describe("WebshopOrderDetailPage", () => {
       cards: [{ last4: "PTFP", spent: 0, live: 5000 }],
     });
     expect(live.text).toBe(
-      "A rendelésen eladott ajándékkártyával (…PTFP) még lehet fizetni, 5000 Ft van rajta.Az élő kártyát ki kell kapcsolni az Ajándékkártyák lapon.",
+      "A rendelésen eladott ajándékkártyával (…PTFP) még lehet fizetni, 5000 Ft van rajta.Az élő kártyát ki kell kapcsolni az Ajándékkártyák lapon. Ha neked nem nyílik meg, szólj annak, aki a beállításokat kezeli.",
     );
     expect(live.link).toBe("/webshop/ajandekkartyak");
     const both = await said({
@@ -1320,6 +1320,42 @@ describe("WebshopOrderDetailPage", () => {
     );
     expect((await said({ cards: [], unknown: "unreadable" })).text).toMatch(
       /most nem olvasható, hogy él-e még, vagy fizettek-e vele/,
+    );
+  });
+
+  // card fbc6ccc7. RED when: a letter that did not go is not said, a queued one is asked to be sent again, or a step is named that the status no longer has
+  it("says that the placement letter with the terms did not go, and what to do from here", async () => {
+    const said = async (
+      code: WebshopOrderDetail["status"]["code"],
+      placementLetterMissing?: WebshopOrderDetail["placementLetterMissing"],
+    ) => {
+      api.detail.mockResolvedValue({
+        ...detail,
+        status: { ...detail.status, code },
+        placementLetterMissing,
+      });
+      const { unmount } = render(
+        createElement(WebshopOrderDetailPage, { id: "order_38" }),
+      );
+      await screen.findByRole("button", { name: "Státusz módosítása" });
+      const text =
+        screen.queryByTestId("leadaskori-level")?.textContent ?? null;
+      unmount();
+      return text;
+    };
+    expect(await said("confirmed")).toBeNull();
+    const stuck = await said("confirmed", "queue");
+    expect(stuck).toBe(
+      "A rendelés leadásakor menő levél nem ment ki, ezért az ÁSZF és az elállási tájékoztató nincs a vevőnél. A Levélsablonok lapon, az „Elakadt webshop levelek” között tedd újra sorba.",
+    );
+    expect(await said("pending_processing", "letter")).toMatch(
+      /Küldd újra az értesítőt az előzményeknél, mielőtt továbblépteted/,
+    );
+    expect(await said("stocking", "letter")).toMatch(
+      /már nem küldhető újra, küldd el neki külön\.$/,
+    );
+    expect(await said("confirmed", "unknown")).toMatch(
+      /Előbb nézd meg .* ha nincs ott, küldd el neki külön/,
     );
   });
 

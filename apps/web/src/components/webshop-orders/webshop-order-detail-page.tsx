@@ -2441,6 +2441,22 @@ export function confirmationMissingText(
     : "A vevő nem kapott visszaigazoló levelet, pedig a szerződés azzal jön létre. Ebből az állapotból már nem küldhető, írj neki külön. Ez a jel a kiszállításig vagy az átvehető állapotig marad.";
 }
 
+/** What to do about the letter that did not go when the order was placed (`WebshopPlacementLetterMissing`, card fbc6ccc7). */
+export function placementLetterText(
+  order: Pick<WebshopOrderDetail, "placementLetterMissing" | "status">,
+): string {
+  const fact =
+    "A rendelés leadásakor menő levél nem ment ki, ezért az ÁSZF és az elállási tájékoztató nincs a vevőnél.";
+  // the queue sends it from any status; a resend would be a second letter
+  if (order.placementLetterMissing === "queue")
+    return `${fact} A Levélsablonok lapon, az „Elakadt webshop levelek” között tedd újra sorba.`;
+  if (order.placementLetterMissing === "unknown")
+    return `${fact} Előbb nézd meg a Levélsablonok lapon, az „Elakadt webshop levelek” között: ha ott van, tedd újra sorba, ha nincs ott, küldd el neki külön.`;
+  return order.status.code === "pending_processing"
+    ? `${fact} Küldd újra az értesítőt az előzményeknél, mielőtt továbblépteted.`
+    : `${fact} Ebből az állapotból már nem küldhető újra, küldd el neki külön.`;
+}
+
 /** A státuszváltás levele; ha az OS előbb visszaigazolta a rendelést (`webshopConfirmsFirst`), a két levél sorsa külön mondat. */
 export function statusChangeText(
   result: Pick<
@@ -2641,7 +2657,8 @@ function SoldGiftCardNotice({
           <Link href="/webshop/ajandekkartyak" className="underline">
             Ajándékkártyák
           </Link>{" "}
-          lapon.
+          lapon. Ha neked nem nyílik meg, szólj annak, aki a beállításokat
+          kezeli.
         </p>
       ) : null}
       {sold.unknown === "unreadable" ? (
@@ -3700,6 +3717,14 @@ function OrderBody({
                   data-testid="nincs-visszaigazolva"
                 >
                   {confirmationMissingText(order)}
+                </span>
+              ) : null}
+              {order.placementLetterMissing ? (
+                <span
+                  className="block font-medium text-pilot-red-700"
+                  data-testid="leadaskori-level"
+                >
+                  {placementLetterText(order)}
                 </span>
               ) : null}
             </p>

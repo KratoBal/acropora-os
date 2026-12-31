@@ -310,7 +310,8 @@ export class ServiceAssetsController {
    * szigorítás rajta. Egy ma futó, még nem frissített telefon ezért nem törik
    * el: nem hívja ezt a végpontot, a létrehozás pedig betűre ugyanaz marad.
    *
-   * SZÁNDÉKOSAN GLOBÁLIS, NEM VEVŐNKÉNT SZŰKÍTETT: az egyezés szabálya egy
+   * A BELSŐ HÍVÓNAK SZÁNDÉKOSAN GLOBÁLIS, NEM VEVŐNKÉNT SZŰKÍTETT (minden más
+   * hívó a saját listájának láthatóságát kapja): az egyezés szabálya egy
    * helyen lakik, hogy a web és a mobil ne csúszhasson szét. A találat
    * MEGNEVEZI, hol áll a másik (tulajdonos és helyszín), hogy aki látja,
    * egy pillantásból eldönthesse, valódi ütközés-e, vagy csak egy másik vevő
@@ -318,8 +319,11 @@ export class ServiceAssetsController {
    */
   @Get("name-check")
   @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
-  nameCheck(@Query() query: AssetNameCheckQueryDto) {
-    return this.service.nameMatches(query.name);
+  nameCheck(
+    @Query() query: AssetNameCheckQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.nameMatches(query.name, user);
   }
 
   /**
@@ -437,11 +441,7 @@ export class ServiceAssetsController {
     @CurrentUser() user: AuthenticatedUser,
     @Headers("user-agent") userAgent?: string,
   ) {
-    const created = await this.service.create(
-      input,
-      user.id,
-      partnerScopeOf(user),
-    );
+    const created = await this.service.create(input, user.id, user);
     if (carriesLegacyPowerConsumption(input))
       await recordDroppedLegacyPowerConsumption(
         "create",

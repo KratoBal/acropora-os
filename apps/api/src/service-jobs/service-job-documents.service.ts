@@ -33,6 +33,7 @@ import { DOCUMENT_STORE } from "../service-assets/document-store/document-store.
 import { ServiceJobDocumentsRepository } from "./service-job-documents.repository.js";
 import { ServiceJobsRepository } from "./service-jobs.repository.js";
 import { serviceJobVisibilityFor } from "./service-job-visibility-scope.js";
+import { requireInternalWriter } from "../worksheets/worksheet-internal-write.js";
 import {
   thumbnailResponse,
   wantsThumbnail,
@@ -306,6 +307,7 @@ export class ServiceJobDocumentsService {
     reason?: string,
   ) {
     await this.requireVisibleJob(id, user);
+    requireInternalWriter(user, "Csatolmány törlése");
 
     const removed = await this.repository.deleteDocument(
       id,
