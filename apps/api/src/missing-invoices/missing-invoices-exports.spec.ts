@@ -83,10 +83,13 @@ function service(input: {
     ownOutgoingDocuments: async () => [],
     statementCoverage: async () => new Set([`${ACCOUNT.id}:2026-08`]),
     manualMatches: async () => new Map(),
-    closedCopySources: async () => new Map(),
+    decidedDocuments: async () => new Map(),
     manualMatchRows: async () => [],
     pendingSuggestionDocuments: async () => [],
-    candidates: async () => input.documents,
+    candidatesWithExclusions: async () => ({
+      documents: input.documents,
+      excluded: new Map(),
+    }),
     uncheckedMailboxContent: async () => [],
     setPayee: async () => undefined,
     packageReadings: async () => ({
