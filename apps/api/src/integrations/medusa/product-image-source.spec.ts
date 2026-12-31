@@ -10,9 +10,9 @@ import {
 } from "./product-image-source.js";
 
 /*
-  WHERE A PRODUCT'S IMAGE IS READ FROM. RED when: an address outside the listed hosts is asked; a redirect is followed; a listed name that leads
-  to an address that is not public is connected to; an answer is read past the size limit or without a time limit; an answer that is no image
-  counts as one; a failure throws.
+  WHERE A PRODUCT'S IMAGE IS READ FROM. RED when: the old shop's "no picture" drawing is kept as the product's image; an address outside the
+  listed hosts is asked; a redirect is followed; a listed name that leads to an address that is not public is connected to; an answer is
+  read past the size limit or without a time limit; an answer that is no image counts as one; a failure throws.
 */
 const HOST = "https://shop.acropora.hu";
 const URL_1 = `${HOST}/img/47679/AI-PUCKPHD/AI-PUCKPHD.jpg`;
@@ -79,6 +79,18 @@ describe("a product image's source", () => {
         ),
         /nem kép/,
       );
+    // the old shop's own "no picture" drawing, 170 by 170, for an address that ends in .jpg
+    const gif = (version: string) =>
+      new Response(
+        Buffer.concat([
+          Buffer.from(version),
+          Buffer.from([170, 0, 170, 0, 0xf7, 0, 0]),
+          Buffer.alloc(1200),
+        ]),
+        { headers: { "content-type": "image/gif" } },
+      );
+    for (const version of ["GIF87a", "GIF89a"])
+      assert.match(await answering(gif(version)), /nincs kép/);
     let given = 0;
     const endless = new ReadableStream<Uint8Array>({
       pull(controller) {
