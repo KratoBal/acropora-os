@@ -4191,9 +4191,9 @@ function OrderBody({
                       data-testid="order-credit-label"
                     >
                       {credit.points
-                        ? `${credit.label} (${credit.points} pont${credit.returned ? `, ${money(credit.returned)} visszaírva a vevőnek` : ""})`
+                        ? `${credit.label} (${credit.points} pont${credit.returned ? `, ${money(credit.returned)} pontként visszaírva` : ""})`
                         : credit.returned
-                          ? `${credit.label} (${money(credit.returned)} visszaírva a ${credit.kind === "loyalty" ? "vevőnek" : "kártyára"})`
+                          ? `${credit.label} (${money(credit.returned)} ${credit.kind === "loyalty" ? "pontként visszaírva" : "visszaírva a kártyára"})`
                           : credit.label}
                     </dt>
                     <dd

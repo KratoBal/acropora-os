@@ -878,6 +878,54 @@ describe("a rendelés jóváírásai a számlán", () => {
     assert.equal(Math.round(gross), -300);
   });
 
+  // the order got cheaper and the shop gave back what the points no longer needed (card b5677bad): a negative line of the same customer
+  it("points written back: the invoice is the one of the points still paid, in both shapes and with two VAT rates", () => {
+    const back = (amount: number) => ({
+      ...points(-amount, null),
+      id: "cl_back",
+      metadata: { created_in_version: 2 } as never,
+    });
+    const base = order();
+    const twoRates = {
+      items: [
+        { ...base.items[0]!, total: 10000, tax_lines: rate(27) },
+        { ...base.items[1]!, total: 5000, tax_lines: rate(5) },
+      ],
+      shipping_methods: [],
+    };
+    for (const loyaltyShape of ["payment", "discount"] as const)
+      for (const [goods, total] of [
+        [{}, 26440],
+        [twoRates, 14600],
+      ] as const) {
+        const linesOf = (credit_lines: ReturnType<typeof points>[]) => {
+          const result = invoiceDraftOf(
+            order({ ...goods, credit_lines, total }),
+            { customerId: "c", now: NOW, loyaltyShape },
+          );
+          assert.ok(result.ok, !result.ok ? result.message : "");
+          assert.equal(Math.abs(result.difference) < 1, true);
+          return result.draft.lines;
+        };
+        const lines = linesOf([points(1000), back(600)]);
+        assert.deepEqual(lines, linesOf([points(400)]));
+        assert.match(lines.at(-1)!.description, /400 pont/);
+      }
+  });
+
+  it("points that all went back leave no line on the invoice", () => {
+    const input = { customerId: "c", now: NOW };
+    const result = invoiceDraftOf(
+      order({
+        credit_lines: [points(1000), { ...points(-1000, null), id: "cl_back" }],
+      }),
+      input,
+    );
+    const without = invoiceDraftOf(order(), input);
+    assert.ok(result.ok && without.ok);
+    assert.deepEqual(result.draft.lines, without.draft.lines);
+  });
+
   it("az ajándékkártya mindig fizetés (0 százalékos sor), a kapcsoló nem érinti", () => {
     for (const loyaltyShape of ["payment", "discount"] as const) {
       const result = invoiceDraftOf(
