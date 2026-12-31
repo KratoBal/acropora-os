@@ -2098,12 +2098,14 @@ export class ServiceAssetsRepository extends Repository {
         // an asset moved out of the tank's unit does not stay in the tank. The
         // unit means its whole subtree, as in the list the portal assigns from; a
         // move ABOVE the tank's unit takes it off, that list would not offer it
-        // there either. A tank of unknown place, or one the caller names, stays
+        // there either. A tank of unknown place, or another one the caller names, stays
         const newUnit = input.departmentId;
         const tankUnit =
           newUnit &&
           newUnit !== existing.departmentId &&
-          input.aquariumId === undefined &&
+          // the stored tank sent back unchanged is not one the caller names
+          (input.aquariumId === undefined ||
+            input.aquariumId === existing.aquariumId) &&
           existing.aquariumId
             ? (
                 await tx.aquarium.findUnique({

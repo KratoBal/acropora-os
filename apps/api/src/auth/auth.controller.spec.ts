@@ -406,6 +406,7 @@ describe("AuthController", () => {
         AI_GLOSSARY_EDITOR: "true",
         MEDUSA_WEBSHOP_GIFT_CARDS: "true",
         LOYALTY_CARD: "on",
+        MEDUSA_ADMIN_URL: "https://shop.example.test",
       },
     ]) {
       const controller = new AuthController(

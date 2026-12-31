@@ -3,6 +3,8 @@ import { Controller, Headers, Post, Req, Res } from "@nestjs/common";
 import { Public } from "../auth/decorators/public.decorator.js";
 import {
   readBody,
+  refusalLimiter,
+  refuse,
   type RawRequest,
   type XmlResponse,
 } from "./szamlazz-banktranz.controller.js";
@@ -19,6 +21,8 @@ import { SzamlazzFeedsService } from "./szamlazz-feeds.service.js";
 @Controller("integrations/szamlazz")
 @Public()
 export class SzamlazzFeedsController {
+  private readonly refusals = refusalLimiter();
+
   constructor(private readonly service: SzamlazzFeedsService) {}
 
   @Post("szamlabe")
@@ -54,6 +58,9 @@ export class SzamlazzFeedsController {
     response: XmlResponse,
     key: string | undefined,
   ): Promise<void> {
+    // nothing of the body is kept before the switch and the key have answered
+    const refused = this.service.refusal(kind, key);
+    if (refused) return refuse(request, response, refused, this.refusals);
     const body = await readBody(request, SZAMLAZZ_FEED_MAX_BYTES);
     if (body === null) {
       response.status(413).end();

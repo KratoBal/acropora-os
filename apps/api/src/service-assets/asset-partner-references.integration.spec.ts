@@ -539,6 +539,15 @@ describe(
         tank: heldTank,
         events: 0,
       });
+      // the stored tank sent back with the new unit does not keep it on
+      const resent = await file();
+      await assign(resent.id, heldTank, internal);
+      await change(
+        resent.id,
+        { departmentId: heldB, aquariumId: heldTank },
+        internal,
+      );
+      assert.equal((await row(resent.id)).aquariumId, null);
       // the other way round: the tank stands lower than where the asset goes
       const lower = await tank("T5", own.customerId, left);
       assert.deepEqual(await move(lower, left, heldA), {

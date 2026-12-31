@@ -1,11 +1,14 @@
 import "reflect-metadata";
 import { BadRequestException } from "@nestjs/common";
+import { plainToInstance } from "class-transformer";
+import { validateSync } from "class-validator";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { PERMISSIONS } from "@acropora/types";
 
 import { REQUIRED_PERMISSIONS_KEY } from "../auth/decorators/require-permissions.decorator.js";
+import { IncomingApprovalDto } from "./dto/incoming-review.dto.js";
 import { IncomingBillingDocumentsController } from "./incoming-billing-documents.controller.js";
 
 /**
@@ -19,6 +22,8 @@ describe("incoming invoice review rights", () => {
     "saveReview",
     "approveReview",
     "correctNumber",
+    "closeReviewAsCopy",
+    "reopenClosedCopy",
   ] as const)
     it(`${handler} asks for finance.manage, not billing.create`, () => {
       const required = Reflect.getMetadata(
@@ -27,6 +32,58 @@ describe("incoming invoice review rights", () => {
       ) as string[] | undefined;
       assert.deepEqual(required, [PERMISSIONS.FINANCE_MANAGE]);
     });
+});
+
+// card e0424f64: the answer to the "is it in already" question is not a value of the invoice
+describe("the approval's body", () => {
+  const VALUES = { supplierName: "Kitalált Kft.", grossAmount: "81.30" };
+  for (const [name, body, values, confirmed] of [
+    ["values alone", VALUES, VALUES, false],
+    [
+      "values and the confirmation",
+      { ...VALUES, confirmedNotDuplicate: true },
+      VALUES,
+      true,
+    ],
+    [
+      "the confirmation alone: the stored reading is approved",
+      { confirmedNotDuplicate: true },
+      null,
+      true,
+    ],
+    ["nothing", undefined, null, false],
+  ] as const)
+    it(name, async () => {
+      const calls: unknown[][] = [];
+      const controller = new IncomingBillingDocumentsController(
+        {} as never,
+        {
+          approve: async (...args: unknown[]) => void calls.push(args),
+        } as never,
+      );
+      await controller.approveReview(
+        "mailbox:m",
+        body as never,
+        {
+          id: "user-1",
+        } as never,
+      );
+      assert.deepEqual(calls, [["mailbox:m", values, "user-1", confirmed]]);
+    });
+
+  it("the confirmation is a boolean or nothing", () => {
+    const refused = (value: unknown) =>
+      validateSync(
+        plainToInstance(IncomingApprovalDto, { confirmedNotDuplicate: value }),
+      ).some((error) => error.property === "confirmedNotDuplicate");
+    assert.deepEqual([true, false, undefined, "true", 1].map(refused), [
+      false,
+      false,
+      false,
+      true,
+      true,
+    ]);
+  });
 });
 
 // acrobot 49617: the number correction's input guards stand before any database call
