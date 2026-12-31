@@ -13,6 +13,7 @@ import {
   ServiceTokenGuard,
   type ServiceTokenRequest,
 } from "./service-token.guard.js";
+import { TaskIngestCallerGuard } from "./task-ingest-caller.guard.js";
 import { TaskIngestService } from "./task-ingest.service.js";
 
 /**
@@ -27,7 +28,7 @@ import { TaskIngestService } from "./task-ingest.service.js";
  */
 @Controller("tasks")
 @Public()
-@UseGuards(ServiceTokenGuard)
+@UseGuards(ServiceTokenGuard, TaskIngestCallerGuard)
 export class TaskIngestController {
   constructor(private readonly service: TaskIngestService) {}
 

@@ -213,6 +213,25 @@ export const assetEventLabel: Record<AssetEventType, string> = {
   DOCUMENT_DELETED: "Dokumentum törölve",
 };
 
+/**
+ * The history line of one event. A removal from an aquarium is named: under the
+ * generic placement label nobody could tell that the aquarium was taken off.
+ */
+export function assetEventText(event: {
+  type: AssetEventType;
+  payload?: Record<string, unknown>;
+}): string {
+  const aquariumOf = (side: unknown) =>
+    (side as { aquariumId?: string | null } | undefined)?.aquariumId;
+  if (
+    event.type === "PLACEMENT_CHANGED" &&
+    aquariumOf(event.payload?.from) &&
+    aquariumOf(event.payload?.to) === null
+  )
+    return "Elhelyezés módosítva: lekerült az akváriumról";
+  return assetEventLabel[event.type];
+}
+
 export interface AssetCustomerSummary {
   id: string;
   customerNumber: string;

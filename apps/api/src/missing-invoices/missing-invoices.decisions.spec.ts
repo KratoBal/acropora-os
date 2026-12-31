@@ -71,6 +71,7 @@ function setup(
     ownOutgoingDocuments: async () => [],
     statementCoverage: async () => new Set([`${ACCOUNT.id}:2026-08`]),
     manualMatches: async () => new Map(matches),
+    closedCopySources: async () => new Map(),
     candidates: async () => [nav, ...extra.map((d) => ({ ...d }))],
     ...packageRepositoryFake(),
     uncheckedMailboxContent: async () => [],
