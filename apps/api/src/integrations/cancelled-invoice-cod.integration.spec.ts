@@ -160,5 +160,93 @@ describe(
         [n("2"), n("4")],
       );
     });
+
+    it("Foxpost by hand: our own storno makes the invoice dead, as at GLS; an unknown number stays acceptable", async () => {
+      const own = (
+        name: string,
+        extra: Partial<Prisma.InvoiceUncheckedCreateInput>,
+      ) =>
+        prisma.invoice.create({
+          data: {
+            direction: "OUTBOUND",
+            source: "SZAMLAZZ",
+            invoiceNumber: n(name),
+            partnerName: "Kitalalt Vevo",
+            ...extra,
+          },
+        });
+      const stornoed = await own("5", {});
+      await own("6", {
+        documentType: "STORNO",
+        referencedInvoiceId: stornoed.id,
+      });
+      await own("7", { documentType: "PROFORMA" });
+      // a storno that did not get through leaves the invoice alive
+      const kept = await own("8", {});
+      await own("9", {
+        documentType: "STORNO",
+        status: "ISSUE_FAILED",
+        referencedInvoiceId: kept.id,
+      });
+      const dead = async (number: string) =>
+        (await foxpost.deadOutboundInvoiceNumbers([number])).size > 0;
+      assert.deepEqual(
+        await Promise.all(
+          [
+            n("5"),
+            n("5").toLowerCase().replace("/", "/ "),
+            n("6"),
+            n("7"),
+            n("8"),
+            n("1"),
+            n("nincs-ilyen"),
+          ].map(dead),
+        ),
+        [true, true, true, true, false, false, false],
+      );
+    });
+
+    it("the automatic matching leaves out our own storno, the storno and the proforma too, and says so for the order", async () => {
+      // 5 (stornoed), 6 (the storno) and 7 (the proforma) come from the test above
+      assert.deepEqual(
+        (
+          await foxpost.outboundInvoicesByNumber(
+            ["5", "6", "7", "8", "1"].map(n),
+          )
+        )
+          .map((row) => row.invoiceNumber)
+          .sort(),
+        [n("1"), n("8")],
+      );
+      assert.deepEqual(
+        [...(await gls.existingInvoiceNumbers(["5", "6", "7", "8"].map(n)))],
+        [n("8")],
+      );
+      // the order's mirrored invoice carries the number we stornoed
+      await order("OWN", ["10"]);
+      const issued = await prisma.invoice.create({
+        data: {
+          direction: "OUTBOUND",
+          source: "SZAMLAZZ",
+          invoiceNumber: n("10"),
+          partnerName: "Kitalalt Vevo",
+        },
+      });
+      await prisma.invoice.create({
+        data: {
+          direction: "OUTBOUND",
+          source: "SZAMLAZZ",
+          documentType: "STORNO",
+          invoiceNumber: n("11"),
+          partnerName: "Kitalalt Vevo",
+          referencedInvoiceId: issued.id,
+        },
+      });
+      const [own] = await foxpost.resolveLocal([key("OWN")]);
+      assert.deepEqual(
+        [own?.invoiceNumber, own?.invoiceId, own?.unpayable],
+        [null, null, true],
+      );
+    });
   },
 );

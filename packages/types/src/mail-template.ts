@@ -453,6 +453,17 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
       "Meddig működik a Google-összekötés megerősítő linkje, a belépés pillanatától, például 30 perc.",
   },
   {
+    name: "cim_megerosito_link",
+    description:
+      "A webshop-fiók e-mail-címének megerősítő linkje. Csak a fiókba belépve működik, és egy ideig él (lásd: cim_link_ervenyesseg).",
+    kind: "link",
+  },
+  {
+    name: "cim_link_ervenyesseg",
+    description:
+      "Meddig működik az e-mail-cím megerősítő linkje, a levél küldésétől, például 7 nap.",
+  },
+  {
     name: "google_jelszo_mondat",
     description:
       "A mondat arról, hogy a fiók korábbi, meg nem erősített jelszavát töröltük, és hol állítható be új. Üres, ha jelszó nem törlődött.",
@@ -1145,6 +1156,21 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "rendeles_megtekintes_mondat",
       "google_megerosito_link",
       "google_link_ervenyesseg",
+    ],
+  },
+  {
+    id: "WEBSHOP_ADDRESS_CONFIRM",
+    group: "WEBSHOP",
+    name: "E-mail-cím megerősítése",
+    description:
+      "Amikor valaki fiókot nyit a webshopban, vagy a fiókjából új levelet kér: a link, amellyel megerősíti, hogy az e-mail-cím az övé. A hűségpontokat a megerősítés után írjuk jóvá. A levél olyannak is érkezhet, aki nem kérte, ezért a vevő neve és más beírt adat SOHA nincs benne.",
+    // ugyfel_neve, rendeles_datum and rendeles_megtekintes_mondat are every webshop mail's; here they are always empty (see address-confirm)
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "cim_megerosito_link",
+      "cim_link_ervenyesseg",
     ],
   },
   {

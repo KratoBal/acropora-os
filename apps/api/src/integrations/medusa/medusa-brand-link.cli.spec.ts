@@ -95,6 +95,13 @@ const adatbazis = (): BrandLinkCliDatabase => ({
     ],
   },
   unasProductSnapshot: { findMany: async () => [] },
+  brand: {
+    findMany: async (args) => {
+      const { id } = (args as { where: { id: string } }).where;
+      return [{ ...marka(id), updatedAt: new Date(0) }];
+    },
+  },
+  externalReference: { upsert: async () => undefined },
 });
 
 function futtat(apply: boolean) {

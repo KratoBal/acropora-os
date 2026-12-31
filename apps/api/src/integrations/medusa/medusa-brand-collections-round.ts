@@ -18,11 +18,11 @@ import type {
  * nem torol, nem ir at. Ha a terv ütközést vagy csonkolt listát talal, a terv szerint az érintett marka érintetlen marad
  * (a `run` ezt maga tartja), a lepes ELLENBEN jelenti: az ütközés napló-figyelmeztetes, a csonkolt lista megtagadas.
  *
- * MIERT ERINTI MEG A MARKAT: a vetites a marka valtozasat a `Brand.updatedAt`-bol latja (a markak termekei esedekesse
- * valnak, ha a marka ujabb a termek koteseenel), a leképezés letrejottet viszont nem. A letrehozott (vagy leképezett)
- * markak `updatedAt`-ja ezert a lepes vegen "most" lesz: a SAJAT marka-valtozas forras a termekeket ugyanebben a korben
- * esedekesse teszi, es azok megkapjak a `collection_id`-t. A megerintes a leképezes UTAN tortenik: ha a gyujtemeny
- * letrehozasa elbukik, a marka nem lesz esedekes egy meg nem letezo gyujtemenyre.
+ * MIERT IR ESEMENYT A MARKAROL: a vetites a marka termekeit a marka esemenyeibol latja esedekesnek (`brand-events.ts`), a leképezés
+ * letrejottet viszont semmi nem irna le. A letrehozott (vagy leképezett) markakrol ezert a lepes vegen egy
+ * `brand.collection-paired` esemeny all: a termekeik ugyanebben a korben esedekesek, es megkapjak a `collection_id`-t. Az esemeny a
+ * leképezes UTAN keletkezik: ha a gyujtemeny letrehozasa elbukik, a marka nem lesz esedekes egy meg nem letezo gyujtemenyre. (5f75af52-ig
+ * a marka `updatedAt`-ja lepett; az a szerkeszto nyitott lapjat is elavultta tette.)
  *
  * KAPCSOLOVAL, ALAPBOL KI, ugyanugy, mint a tobbi lista-lepes: a lepes a boltba IR, es az iras joga nem engedely.
  */
@@ -95,7 +95,7 @@ export type BrandCollectionsOutcome =
       created: number;
       linkedOnly: number;
       relinked: number;
-      /** hany marka `updatedAt`-jat erintettuk meg */
+      /** hany markarol irtunk esemenyt: a termekeik esedekesek */
       touched: number;
       conflicts: string[];
       /** a handle-t foglalo markak (azonositok): nem hoztuk letre, nem kotottuk ossze oket */
@@ -112,7 +112,7 @@ export interface BrandCollectionsDeps {
   apply(): Promise<BrandImportReport>;
   /** Az adott markak kozul azok, amelyeknek a leképezése MOST megvan (egy felig lefutott betoltes utan is). */
   mappedAmong(ids: string[]): Promise<string[]>;
-  /** Az adott markak `updatedAt`-jat a `now`-ra teszi; a megerintettek szamat adja. */
+  /** Az adott markakrol `now` idovel felirja, hogy a gyujtemenyuk part kapott; a megerintettek szamat adja. */
   touchBrands(ids: string[], now: Date): Promise<number>;
   now(): Date;
   /** A megtagadas oka, ha a hiba a betoltes megtagadasa (csonkolt lista), kulonben `null`. */
