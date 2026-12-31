@@ -14,6 +14,9 @@ import { Prisma } from "@acropora/database";
  * goes to UNAS. It is an instant and not an on/off flag, because the earlier counts are already in the old shop's numbers and must
  * not be subtracted. Any other value is a configuration error and fails the start.
  *
+ * ONE PRODUCT CORRECTED BY HAND AFTERWARDS (stock-correction.ts) IS THE SAME: it puts right what the count got wrong, so the old shop does
+ * not get it either, and it is subtracted with the count's lines.
+ *
  * ONCE A COUNT IS CLOSED UNDER IT, THE VALUE MUST STAY while the stock push runs: clearing it, or moving it past the count, sends the
  * counted numbers to the old shop with the next movement of each product.
  */
@@ -47,6 +50,8 @@ export function isStockCountNewShopOnly(
 }
 
 export const STOCK_COUNT_REFERENCE_TYPE = "InventoryCount";
+/** One product's stock set by hand (stock-correction.ts). */
+export const STOCK_CORRECTION_REFERENCE_TYPE = "StockCorrection";
 
 /** The `StockMovementLine` filter of the corrections UNAS never got. */
 export function heldStockCountLinesWhere(params: {
@@ -57,7 +62,9 @@ export function heldStockCountLinesWhere(params: {
   return {
     variantId: { in: params.variantIds },
     movement: {
-      referenceType: STOCK_COUNT_REFERENCE_TYPE,
+      referenceType: {
+        in: [STOCK_COUNT_REFERENCE_TYPE, STOCK_CORRECTION_REFERENCE_TYPE],
+      },
       occurredAt: { gte: params.from },
       ...(params.warehouseId ? { sourceWarehouseId: params.warehouseId } : {}),
     },

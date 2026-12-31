@@ -15,6 +15,11 @@ import { postInventoryMovement } from "../common/inventory-movement-writer.js";
 import { InventoryCountRepository } from "./inventory-count.repository.js";
 import { InventoryCountService } from "./inventory-count.service.js";
 import { InventoryCountXlsx } from "./inventory-count-xlsx.js";
+import {
+  postStockCorrection,
+  StockCorrectionConflict,
+  type StockCorrectionDatabase,
+} from "./stock-correction.js";
 import { StockReconciliationRepository } from "./stock-reconciliation.repository.js";
 import { UnasStockSyncOutboxRepository } from "./unas-stock-sync-outbox.repository.js";
 import { UnasStockSyncOutboxService } from "./unas-stock-sync-outbox.service.js";
@@ -140,6 +145,12 @@ describe(
         where: {
           referenceType: { in: ["InventoryCount", "Test"] },
           referenceId: { in: countIds },
+        },
+      });
+      await prisma.stockMovement.deleteMany({
+        where: {
+          referenceType: "StockCorrection",
+          lines: { some: { variant: { sku: { startsWith: PREFIX } } } },
         },
       });
       await prisma.inventoryCount.deleteMany({
@@ -530,8 +541,9 @@ describe(
 
     /*
       A LELTÁR CSAK AZ ÚJ BOLTBA MEGY (acrobot 78096, 2026-12-22): 10 volt, 7-et számolnak, utána a régi boltban eladnak egyet.
-      A helyi készlet 6, a régi boltnak 9 megy ki. MI PIROSÍT: a zárás kiküldendő sort ír a régi bolt felé; az eladás utáni,
-      abszolút szám magával viszi a leltár korrekcióját (6). Az ellenpróba küszöb nélkül: a zárás sort ír, és 6 megy ki.
+      Az eladás előtt kiderül, hogy a számolt 7 is téves volt: 5. A helyi készlet 4, a régi boltnak 9 megy ki. MI PIROSÍT: a zárás kiküldendő sort ír a régi bolt felé; az eladás utáni,
+      abszolút szám magával viszi a leltár vagy a kézi javítás korrekcióját. Az ellenpróba küszöb nélkül: a zárás sort ír, a kézi
+      javítás nem megy (a régi bolt nem kapná meg), és 6 megy ki.
     */
     for (const newShopOnly of [true, false])
       it(`${newShopOnly ? "from the set instant a close sends nothing to the old shop, and the next sale's number leaves the correction out" : "without the instant the close is queued for the old shop, and the next sale's number contains the correction"}`, async () => {
@@ -572,6 +584,62 @@ describe(
               })
             ).syncStatus,
             newShopOnly ? "OK" : "PENDING",
+          );
+
+          // a product the old shop has and the OS has no stock row of: no start to correct from (barracuda on #3846)
+          const added = await product(newShopOnly ? "UJ" : "UJKI", 0);
+          await prisma.stockItem.deleteMany({ where: { variantId: added.id } });
+          await prisma.productVariant.update({
+            where: { id: added.id },
+            data: {
+              unasReportedStock: 3,
+              product: { update: { catalogAuthority: "UNAS" } },
+            },
+          });
+
+          // the count was wrong about this one: put right by hand
+          const correct = (variantId = old.id, from = 7) =>
+            prisma.$transaction((transaction) =>
+              postStockCorrection(
+                transaction as unknown as StockCorrectionDatabase,
+                {
+                  variantId,
+                  expectedOnHand: new Prisma.Decimal(from),
+                  onHand: new Prisma.Decimal(5),
+                  reason: "elszámolt darab",
+                  actorUserId: userId,
+                  warehouseId,
+                },
+              ),
+            );
+          if (newShopOnly) await correct();
+          else
+            await assert.rejects(
+              correct(),
+              (error: unknown) =>
+                error instanceof StockCorrectionConflict &&
+                error.code === "NOT_ACROPORA",
+            );
+          await assert.rejects(
+            correct(added.id, 0),
+            (error: unknown) =>
+              error instanceof StockCorrectionConflict &&
+              error.code === (newShopOnly ? "NO_BASELINE" : "NOT_ACROPORA"),
+          );
+          assert.deepEqual(
+            [
+              await prisma.stockItem.count({ where: { variantId: added.id } }),
+              await prisma.stockMovementLine.count({
+                where: { variantId: added.id },
+              }),
+            ],
+            [0, 0],
+          );
+          assert.equal(
+            await prisma.unasStockSyncOutbox.count({
+              where: { variantId: old.id },
+            }),
+            newShopOnly ? 0 : 1,
           );
 
           // the sale from the old shop, after the close; claimed by its own reference, so no other suite's row is touched
@@ -617,7 +685,7 @@ describe(
             where: { variantId: old.id, locationId: null, lotId: null },
             select: { onHand: true },
           });
-          assert.equal(stock.onHand.toNumber(), 6);
+          assert.equal(stock.onHand.toNumber(), newShopOnly ? 4 : 6);
         } finally {
           if (saved === undefined) delete process.env[NEW_SHOP_ONLY_FROM];
           else process.env[NEW_SHOP_ONLY_FROM] = saved;

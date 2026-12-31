@@ -31,6 +31,7 @@ const owned: StockCorrectionFacts = {
   type: "PHYSICAL",
   isPackageProduct: false,
   variantActive: true,
+  newShopOnly: false,
 };
 
 describe("stockCorrectionVerdict", () => {
@@ -67,6 +68,26 @@ const errorsOf = (body: Record<string, unknown>) =>
   validateSync(plainToInstance(StockCorrectionRequestDto, body)).map(
     (e) => e.property,
   );
+
+// a mistake of a count the old shop does not get is put right one by one; the other refusals stand
+describe("stockCorrectionVerdict once the counts go to the new shop only", () => {
+  const after = { ...owned, catalogAuthority: "UNAS", newShopOnly: true };
+  it("lets an UNAS-owned variant be corrected, and only that is new", () => {
+    assert.equal(stockCorrectionVerdict(after), null);
+    assert.equal(
+      stockCorrectionVerdict({ ...after, catalogAuthority: null })?.code,
+      "NOT_ACROPORA",
+    );
+    assert.equal(
+      stockCorrectionVerdict({ ...after, stockTracked: false })?.code,
+      "NOT_TRACKED",
+    );
+    assert.equal(
+      stockCorrectionVerdict({ ...after, isPackageProduct: true })?.code,
+      "PACKAGE",
+    );
+  });
+});
 
 describe("StockCorrectionRequestDto", () => {
   const ok = {

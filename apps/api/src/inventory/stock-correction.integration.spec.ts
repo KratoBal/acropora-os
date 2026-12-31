@@ -6,7 +6,6 @@ import { Prisma, prisma } from "@acropora/database";
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import { nincsMaradek } from "../common/takaritas-leltar.js";
 import {
-  STOCK_CORRECTION_REFERENCE_TYPE,
   StockCorrectionConflict,
   StockCorrectionVariantNotFound,
   postStockCorrection,
@@ -16,6 +15,7 @@ import {
   readStockCorrectionView,
   type StockCorrectionViewDatabase,
 } from "./stock-correction-view.js";
+import { STOCK_CORRECTION_REFERENCE_TYPE } from "./stock-count-new-shop-only.js";
 
 const gate = integrationDatabaseGate(process.env);
 const runIntegration = gate.mode !== "skip";
@@ -363,7 +363,10 @@ describe(
       refusal the write would give not shown (or shown where it would accept); a package without its components' products; the
       trace missing who, how much or why. The main warehouse is the database's oldest, so the fixture's rows are written there.
     */
-    const viewOf = async (variantId: string) => {
+    const viewOf = async (
+      variantId: string,
+      environment?: NodeJS.ProcessEnv,
+    ) => {
       const { productId } = await prisma.productVariant.findUniqueOrThrow({
         where: { id: variantId },
         select: { productId: true },
@@ -371,6 +374,7 @@ describe(
       return (await readStockCorrectionView(
         prisma as unknown as StockCorrectionViewDatabase,
         productId,
+        environment,
       ))!;
     };
 
@@ -421,6 +425,29 @@ describe(
         (await viewOf(unasOwned)).variants[0]!.refusal?.code,
         "NOT_ACROPORA",
       );
+      // the page offers it from the instant the write accepts it, and only with a stock row to start from
+      const refusalAfterSwitch = async () =>
+        (
+          await viewOf(unasOwned, {
+            STOCK_COUNT_NEW_SHOP_ONLY_FROM: new Date(
+              Date.now() - 60_000,
+            ).toISOString(),
+          })
+        ).variants[0]!.refusal?.code ?? null;
+      assert.equal(await refusalAfterSwitch(), "NO_BASELINE");
+      const main = await prisma.warehouse.findFirstOrThrow({
+        orderBy: { createdAt: "asc" },
+        select: { id: true },
+      });
+      const { id: rowId } = await prisma.stockItem.create({
+        data: { variantId: unasOwned, warehouseId: main.id, onHand: 3 },
+        select: { id: true },
+      });
+      try {
+        assert.equal(await refusalAfterSwitch(), null);
+      } finally {
+        await prisma.stockItem.delete({ where: { id: rowId } });
+      }
 
       const component = await newProduct(
         { origin: "LOCAL", catalogAuthority: "ACROPORA" },

@@ -288,7 +288,7 @@ describe("a stock count the old shop does not get", () => {
           where: {
             variantId: { in: ["variant-1"] },
             movement: {
-              referenceType: "InventoryCount",
+              referenceType: { in: ["InventoryCount", "StockCorrection"] },
               occurredAt: { gte: new Date("2027-01-02T00:00:00Z") },
               sourceWarehouseId: "warehouse-1",
             },

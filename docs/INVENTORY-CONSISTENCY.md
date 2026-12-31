@@ -1205,6 +1205,11 @@ időponttól lezárt leltár:
   következő eladás a leltározott számot vinné át. A kiküldött szám így a szabad készlet (`onHand - reserved`) mínusz a
   visszatartott leltári korrekciók összege: a régi bolt a leltár előtti számából megy tovább, a valódi mozgásokkal.
 
+Ettől az időponttól a UNAS-gazdájú termék készlete is javítható egyenként a termék lapján (`stock-correction.ts`), mert a leltár egy
+elszámolt darabját a katalógus átvételéig más nem teszi rendbe. A régi bolt ezt sem kapja meg: a küldésekből ugyanúgy levonódik. Amelyik
+UNAS-gazdájú változatnak még nincs raktári szintű készletsora, az nem javítható: nullától indulna, és a következő eladás a teljes
+javítással kevesebbet küldene a régi boltba. Az ezt nem ismerő verzióra visszaállva ugyanaz a teendő, mint lent.
+
 A készlet-egyeztetés és a rendelés-szinkron eltérés-listája ugyanezzel a levonással számol. Az időpontot az első ilyen leltár után
 nem szabad kiüríteni vagy későbbre tenni, amíg a készletküldés fut. Állapot: `GET /health/unas-import`, `osToUnas.stockCountsHeldFrom`.
 

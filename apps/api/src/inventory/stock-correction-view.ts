@@ -7,9 +7,13 @@ import type {
 import { parseUnasPackageComponents } from "../common/unas-package-product.util.js";
 import {
   LOCATED_STOCK_DETAIL,
-  STOCK_CORRECTION_REFERENCE_TYPE,
+  missingBaselineVerdict,
   stockCorrectionVerdict,
 } from "./stock-correction.js";
+import {
+  isStockCountNewShopOnly,
+  STOCK_CORRECTION_REFERENCE_TYPE,
+} from "./stock-count-new-shop-only.js";
 
 /**
  * WHAT THE PRODUCT PAGE SHOWS BEFORE A CORRECTION (card f4ee9eb6): per variant the MAIN warehouse's stock (the value the write is
@@ -72,6 +76,7 @@ interface HistoryMovementRow {
 export async function readStockCorrectionView(
   database: StockCorrectionViewDatabase,
   productId: string,
+  environment: NodeJS.ProcessEnv = process.env,
 ): Promise<StockCorrectionView | null> {
   const product = (await database.product.findUnique({
     where: { id: productId },
@@ -120,12 +125,17 @@ export async function readStockCorrectionView(
       const item = inWarehouse.find(
         (row) => row.locationId === null && row.lotId === null,
       );
+      const missing = missingBaselineVerdict(
+        product.catalogAuthority,
+        item !== undefined,
+      );
       const verdict = stockCorrectionVerdict({
         catalogAuthority: product.catalogAuthority,
         stockTracked: product.stockTracked,
         type: product.type,
         isPackageProduct: isPackage,
         variantActive: variant.isActive,
+        newShopOnly: isStockCountNewShopOnly(new Date(), environment),
       });
       const located = inWarehouse.some(
         (row) => row.locationId !== null || row.lotId !== null,
@@ -143,7 +153,9 @@ export async function readStockCorrectionView(
             ? { code: verdict.code, message: verdict.detail }
             : located
               ? { code: "LOCATED_STOCK", message: LOCATED_STOCK_DETAIL }
-              : null,
+              : missing
+                ? { code: missing.code, message: missing.detail }
+                : null,
         },
       };
     })
