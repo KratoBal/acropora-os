@@ -258,5 +258,41 @@ describe(
       assert.equal(stored?.categoryId, null);
       assert.equal(stored?.functionId, null);
     });
+
+    /**
+     * AZ EREDETI BEJEGYZÉS (`powerConsumptionRaw`) MENTŐDIK, felvitelkor és módosításkor is: a web és a mobil küldi, és ez az
+     * egyetlen hely, ahol ez valódi adatbázison látszik (a kivezetett kW-os kulcs specjéből átvéve, b9191d3a).
+     */
+    it("az eredeti bejegyzés felvitelkor és módosításkor is a táblába kerül", async () => {
+      const created = (await assets.create(
+        {
+          ownerType: "SUPPLIER",
+          ownerId: supplierId,
+          departmentId,
+          kind: "EQUIPMENT",
+          name: `${PREFIX} eredeti bejegyzés`,
+          powerConsumptionRaw: "2,2 kW",
+        } as never,
+        internalUser,
+      )) as { id: string; updatedAt: string };
+      const tarolt = async () =>
+        (
+          await prisma.asset.findUnique({
+            where: { id: created.id },
+            select: { powerConsumptionRaw: true },
+          })
+        )?.powerConsumptionRaw;
+      assert.equal(await tarolt(), "2,2 kW");
+
+      await assets.update(
+        created.id,
+        {
+          powerConsumptionRaw: "2,5 kW",
+          expectedUpdatedAt: created.updatedAt,
+        } as never,
+        internalUser,
+      );
+      assert.equal(await tarolt(), "2,5 kW");
+    });
   },
 );
