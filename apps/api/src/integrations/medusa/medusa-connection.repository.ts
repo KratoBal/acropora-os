@@ -99,7 +99,7 @@ export class MedusaConnectionRepository {
   async replaceCredential(input: {
     envelope: MedusaCredentialEnvelope;
     revision: number;
-    actorUserId: string;
+    actorUserId: string | null;
     updatedAt: Date;
   }): Promise<MedusaConnectionSettingRecord> {
     return prisma.$transaction(
