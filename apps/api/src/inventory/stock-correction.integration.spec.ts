@@ -363,7 +363,10 @@ describe(
       refusal the write would give not shown (or shown where it would accept); a package without its components' products; the
       trace missing who, how much or why. The main warehouse is the database's oldest, so the fixture's rows are written there.
     */
-    const viewOf = async (variantId: string) => {
+    const viewOf = async (
+      variantId: string,
+      environment?: NodeJS.ProcessEnv,
+    ) => {
       const { productId } = await prisma.productVariant.findUniqueOrThrow({
         where: { id: variantId },
         select: { productId: true },
@@ -371,6 +374,7 @@ describe(
       return (await readStockCorrectionView(
         prisma as unknown as StockCorrectionViewDatabase,
         productId,
+        environment,
       ))!;
     };
 
@@ -422,17 +426,12 @@ describe(
         "NOT_ACROPORA",
       );
       // the page offers it from the instant the write accepts it
-      const saved = process.env.STOCK_COUNT_NEW_SHOP_ONLY_FROM;
-      try {
-        process.env.STOCK_COUNT_NEW_SHOP_ONLY_FROM = new Date(
+      const switched = await viewOf(unasOwned, {
+        STOCK_COUNT_NEW_SHOP_ONLY_FROM: new Date(
           Date.now() - 60_000,
-        ).toISOString();
-        assert.equal((await viewOf(unasOwned)).variants[0]!.refusal, null);
-      } finally {
-        if (saved === undefined)
-          delete process.env.STOCK_COUNT_NEW_SHOP_ONLY_FROM;
-        else process.env.STOCK_COUNT_NEW_SHOP_ONLY_FROM = saved;
-      }
+        ).toISOString(),
+      });
+      assert.equal(switched.variants[0]!.refusal, null);
 
       const component = await newProduct(
         { origin: "LOCAL", catalogAuthority: "ACROPORA" },

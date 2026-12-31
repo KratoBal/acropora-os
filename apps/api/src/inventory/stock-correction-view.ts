@@ -75,6 +75,7 @@ interface HistoryMovementRow {
 export async function readStockCorrectionView(
   database: StockCorrectionViewDatabase,
   productId: string,
+  environment: NodeJS.ProcessEnv = process.env,
 ): Promise<StockCorrectionView | null> {
   const product = (await database.product.findUnique({
     where: { id: productId },
@@ -129,7 +130,7 @@ export async function readStockCorrectionView(
         type: product.type,
         isPackageProduct: isPackage,
         variantActive: variant.isActive,
-        newShopOnly: isStockCountNewShopOnly(new Date()),
+        newShopOnly: isStockCountNewShopOnly(new Date(), environment),
       });
       const located = inWarehouse.some(
         (row) => row.locationId !== null || row.lotId !== null,
