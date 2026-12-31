@@ -11,6 +11,7 @@ import {
   loginTooManyRequests,
   sharedLoginThrottle,
 } from "../auth/login-throttle.js";
+import { SignInAuditRepository } from "../auth/sign-in-audit.repository.js";
 import { isWellFormedSigningCode } from "../worksheets/worksheet-signing-code.js";
 import { verifyPassword } from "./password.util.js";
 import { UsersRepository } from "./users.repository.js";
@@ -37,6 +38,8 @@ export class AccountSettingsService {
     /** the same brake the logins use, so a guess counts wherever it is made */
     @Optional()
     private readonly throttle: LoginThrottle = sharedLoginThrottle,
+    @Optional()
+    private readonly signIns?: SignInAuditRepository,
   ) {}
 
   async changePassword(
@@ -96,7 +99,10 @@ export class AccountSettingsService {
     try {
       const hash = await this.repository.passwordHash(userId);
       if (!hash || !(await verifyPassword(password, hash))) {
-        this.throttle.recordFailure(context.address, account);
+        const locked = this.throttle.recordFailure(context.address, account);
+        if (locked.account)
+          void this.signIns?.accountLocked(context.email, "settings");
+        if (locked.address) void this.signIns?.addressLocked("settings");
         throw new UnauthorizedException("A jelenlegi jelszó nem megfelelő.");
       }
       this.throttle.recordSuccess(account);

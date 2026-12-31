@@ -9,6 +9,7 @@ import {
 } from "./device-token.repository.js";
 import { FCM_SENDING, type FcmSending } from "./fcm.sender.js";
 import {
+  type AccessSubject,
   NotificationLogRepository,
   type NotificationAttempt,
 } from "./notification-log.repository.js";
@@ -755,6 +756,45 @@ export class NotificationsService {
         }`,
       );
     });
+  }
+
+  /**
+   * WHO HAS WHAT ACCESS (`account-changes/`), to the owners and the admins; one push may carry several changes. `reachedUserIds`: those
+   * whose every device took it, for the caller's mail to the others.
+   */
+  async deliverAccessNotice(notice: {
+    subjects: readonly AccessSubject[];
+    userIds: readonly string[];
+    title: string;
+    body: string;
+  }): Promise<{ sent: number; reachedUserIds: string[] }> {
+    let tried: readonly NotificationAttempt[] = [];
+    const { sent } = await this.deliver({
+      userIds: notice.userIds,
+      title: notice.title,
+      body: notice.body,
+      // no target: the phone has no screen for the accounts, and an unknown one would open its first page
+      data: {},
+      record: (attempts) => {
+        tried = attempts;
+        return this.log.recordAccessNotice({
+          subjects: notice.subjects,
+          channel: "push",
+          attempts,
+        });
+      },
+      failureLine: (summary) =>
+        `Hozzáférés-értesítés: ${summary.sent} kiment, ${summary.failed} nem sikerült, ${summary.retired} eszköz-token elévült.`,
+    });
+    const missed = new Set(
+      tried.filter((a) => !a.delivered).map((a) => a.userId),
+    );
+    return {
+      sent,
+      reachedUserIds: [...new Set(tried.map((a) => a.userId))].filter(
+        (id) => !missed.has(id),
+      ),
+    };
   }
 
   /**

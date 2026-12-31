@@ -1331,6 +1331,8 @@ export interface MedusaAdminClient {
   ): Promise<MedusaProblemReport[]>;
   /** A bejelentés lehúzva (`POST .../:id/pulled`); idempotens. */
   markProblemReportPulled(id: string): Promise<void>;
+  /** The shop's admin accounts and living secret keys (`account-changes/`). */
+  listAdminAccess(): Promise<MedusaAdminAccess[]>;
   /**
    * A VEVŐK ELÁLLÁSI NYILATKOZATAI (V0.3; `GET /admin/order-withdrawals`): a boltban tárolt, az OS által még le nem
    * húzott nyilatkozatok, a legrégebbivel kezdve.
@@ -2162,6 +2164,15 @@ export interface MedusaAdminConfig {
   apiKey: string;
 }
 
+export const ADMIN_ACCESS_LIMIT = 200;
+
+export interface MedusaAdminAccess {
+  kind: "account" | "key";
+  id: string;
+  /** an e-mail address, or the key's title and shown ends */
+  name: string;
+}
+
 export class MedusaConfigurationError extends Error {}
 
 /**
@@ -2630,6 +2641,50 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
 
   async orderAttention(): Promise<MedusaOrderAttention> {
     return this.request<MedusaOrderAttention>("/admin/order-attention");
+  }
+
+  /** Who may enter the shop's admin side: its accounts, and its living secret keys (only their shown ends, never a key). */
+  async listAdminAccess(): Promise<MedusaAdminAccess[]> {
+    const page = async <T>(path: string, name: string, fields: string) => {
+      const body = await this.request<Record<string, unknown>>(
+        `${path}fields=${fields}&limit=${ADMIN_ACCESS_LIMIT}`,
+      );
+      const rows = body[name];
+      // a cut or a foreign answer must not pass for "nobody new"
+      if (!Array.isArray(rows) || !(Number(body.count) <= rows.length))
+        throw new Error("MEDUSA_ADMIN_ACCESS_LIST_INCOMPLETE");
+      return rows as T[];
+    };
+    const users = await page<{ id: string; email: string }>(
+      "/admin/users?",
+      "users",
+      "id,email",
+    );
+    const keys = await page<{
+      id: string;
+      title: string;
+      redacted: string;
+      revoked_at: string | null;
+    }>(
+      "/admin/api-keys?type=secret&",
+      "api_keys",
+      "id,title,redacted,revoked_at",
+    );
+    return [
+      ...users.map(({ id, email }) => ({
+        kind: "account" as const,
+        id,
+        name: email,
+      })),
+      ...keys
+        // the shop's own rule: a key works until its date has passed; no date, or one that is no date, is a working key
+        .filter((key) => !(Date.parse(key.revoked_at ?? "") <= Date.now()))
+        .map(({ id, title, redacted }) => ({
+          kind: "key" as const,
+          id,
+          name: `${title} (${redacted})`,
+        })),
+    ];
   }
 
   async listProblemReports(
