@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { departmentNote, fieldsLocked } from "./new-ticket-state.js";
+import { departmentNote, fieldsLocked, uploadAll } from "./new-ticket-state.js";
 
 describe("the partner's new ticket: when the fields are closed", () => {
   const open = { submitting: false, unresolved: false, createdId: null };
@@ -34,5 +34,23 @@ describe("the partner's new ticket: the note under the site list", () => {
       departmentNote({ loading: false, failed: false, count: 2 }),
       null,
     );
+  });
+});
+
+describe("the files of a new ticket", () => {
+  // RED when: one bad file keeps the good ones back; the sentence does not name it, or does not say that the ticket is there
+  it("one that fails does not keep the others back, and is named", async () => {
+    const sent: string[] = [];
+    const files = ["a.jpg", "b.jpg", "c.jpg"].map((name) => ({ name }));
+    const message = await uploadAll(files, async ({ name }) => {
+      if (name !== "c.jpg") throw new Error("Nem kép.");
+      sent.push(name);
+    });
+    assert.deepEqual(sent, ["c.jpg"]);
+    assert.equal(
+      message,
+      "A hibajegy megnyílt, de nem sikerült feltölteni: a.jpg, b.jpg. Nem kép. Az adatlapon pótolhatja.",
+    );
+    assert.equal(await uploadAll(files, async () => null), null);
   });
 });

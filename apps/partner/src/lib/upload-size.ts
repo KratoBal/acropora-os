@@ -6,10 +6,23 @@ import { DOCUMENT_UPLOAD_LIMITS } from "@acropora/types";
  */
 export function tooLargeMessage(body: unknown): string | null {
   if (!(body instanceof FormData)) return null;
+  const files = [...new Set(body.keys())]
+    .flatMap((name) => body.getAll(name))
+    .filter((value): value is File => value instanceof File);
+  return bySize(files).message;
+}
+
+/** The files that may go, and a sentence that names the rest: said when they are chosen, before a ticket is made for them. */
+export function bySize(files: readonly File[]): {
+  fit: File[];
+  message: string | null;
+} {
   const limit = DOCUMENT_UPLOAD_LIMITS.fileSizeBytes;
-  for (const name of new Set(body.keys()))
-    for (const value of body.getAll(name))
-      if (value instanceof File && value.size > limit)
-        return `A fájl túl nagy (${value.name}): egy fájl legfeljebb ${limit / 1024 / 1024} MB lehet.`;
-  return null;
+  const large = files.filter(({ size }) => size > limit);
+  return {
+    fit: files.filter(({ size }) => size <= limit),
+    message: large.length
+      ? `A fájl túl nagy (${large.map(({ name }) => name).join(", ")}): egy fájl legfeljebb ${limit / 1024 / 1024} MB lehet.`
+      : null,
+  };
 }
