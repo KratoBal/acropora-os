@@ -34,7 +34,13 @@ export type BrandCreated = DomainEventEnvelope<
 export type BrandUpdated = DomainEventEnvelope<
   "brand.updated",
   "Brand",
-  { name: string; previousName: string }
+  /** `slug` and `previousSlug` since card 5f75af52. */
+  {
+    name: string;
+    previousName: string;
+    slug?: string;
+    previousSlug?: string;
+  }
 >;
 export type BrandArchived = DomainEventEnvelope<
   "brand.archived",
@@ -45,6 +51,12 @@ export type BrandRestored = DomainEventEnvelope<
   "brand.restored",
   "Brand",
   { name: string }
+>;
+/** The shop's collection of the brand was paired: its products go to the shop again. No person did it. */
+export type BrandCollectionPaired = DomainEventEnvelope<
+  "brand.collection-paired",
+  "Brand",
+  Record<string, never>
 >;
 export type BrandAliasAdded = DomainEventEnvelope<
   "brand.alias-added",

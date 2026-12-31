@@ -11,8 +11,12 @@ import {
  *
  * Two writes, in this order: the brand record first (the storefront looks the
  * brand page up by it), then the product's link to it. The brand record is
- * written at most once per run: a run touches many products of one brand, and
- * the record does not change between them.
+ * looked at once per run: a run touches many products of one brand.
+ *
+ * THE RECORD IS NEVER WRITTEN FROM THE PRODUCT'S COPY OF THE BRAND. That copy is
+ * as old as the product's reading, and a brand saved since has its new page out
+ * already (card 5f75af52). A difference is handed to `carry`, which reads the
+ * brand again in its turn (`carryBrandPage`).
  *
  * Every write is preceded by a read, and the outcome says which it was. The
  * difference between "it was already so" and "we set it" is the proof that the
@@ -48,7 +52,12 @@ export class MedusaBrandModuleService {
   /** OS brand ids whose record this run already compared or wrote. */
   private readonly synced = new Set<string>();
 
-  constructor(private readonly medusa: MedusaAdminClient) {}
+  constructor(
+    private readonly medusa: MedusaAdminClient,
+    private readonly carry: (
+      brandId: string,
+    ) => Promise<"applied" | "unchanged">,
+  ) {}
 
   /**
    * `apply: false` reads the same and writes nothing: the brand-link backfill's
@@ -70,10 +79,7 @@ export class MedusaBrandModuleService {
         const current = await this.medusa.fetchBrand(shown.id);
         if (!brandRecordDiffers(current, wanted)) step = "unchanged";
         else if (!apply) step = "planned";
-        else {
-          await this.medusa.setBrand(shown.id, wanted);
-          step = "applied";
-        }
+        else step = await this.carry(shown.id);
         this.synced.add(shown.id);
       }
     }

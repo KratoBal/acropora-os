@@ -10,6 +10,12 @@ import type {
 } from "@acropora/types";
 
 import { listOrderBy } from "../common/list-sort.js";
+import {
+  BRAND_ARCHIVED_EVENT,
+  BRAND_EVENT_AGGREGATE_TYPE,
+  BRAND_RESTORED_EVENT,
+  BRAND_UPDATED_EVENT,
+} from "./brand-events.js";
 import { BRAND_LIST_SORT } from "./brand-list-sort.js";
 
 import {
@@ -262,9 +268,11 @@ export class BrandsRepository extends Repository {
           },
         });
         if (changed.count !== 1) throw new Error("STALE_UPDATE");
-        await this.event(tx, "brand.updated", id, actorId, {
+        await this.event(tx, BRAND_UPDATED_EVENT, id, actorId, {
           previousName: existing.name,
           name: name ?? existing.name,
+          previousSlug: existing.slug,
+          slug: ujSlug,
         });
         const brand = await tx.brand.findUniqueOrThrow({
           where: { id },
@@ -289,7 +297,7 @@ export class BrandsRepository extends Repository {
         });
         await this.event(
           tx,
-          archived ? "brand.archived" : "brand.restored",
+          archived ? BRAND_ARCHIVED_EVENT : BRAND_RESTORED_EVENT,
           id,
           actorId,
           { name: brand.name },
@@ -469,7 +477,7 @@ export class BrandsRepository extends Repository {
       data: {
         id: randomUUID(),
         eventType,
-        aggregateType: "Brand",
+        aggregateType: BRAND_EVENT_AGGREGATE_TYPE,
         aggregateId,
         actorUserId,
         payload,
