@@ -95,7 +95,6 @@ import {
 } from "../documents/document-intake.js";
 import { createAssetQr } from "./qr-svg.js";
 import { ServiceAssetsRepository } from "./service-assets.repository.js";
-import { requireInternalWriter } from "../worksheets/worksheet-internal-write.js";
 import {
   thumbnailResponse,
   wantsThumbnail,
