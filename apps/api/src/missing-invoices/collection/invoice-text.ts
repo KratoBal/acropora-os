@@ -469,8 +469,24 @@ export function isOwnInvoiceText(
   return ownAccounts.some((account) => digits.includes(account));
 }
 
+/** An invoice word anywhere: what a file name or a letter's subject is asked (`looksLikeInvoice` is for the PDF's own text). */
+export const hasInvoiceWord = (text: string): boolean =>
+  INVOICE_WORD.test(text);
+
+/**
+ * AN INVOICE WORD, OR A TITLE THAT SAYS PROFORMA. "Díjbekérő" stands among the invoice words, the English and German "Proforma" does not: a PDF titled PROFORMA
+ * with no separate "invoice" in it was dropped as NOT_INVOICE, and the paid debit stood on the missing invoices list without a trace instead of "Csak díjbekérő"
+ * (acrobot 64304). The word counts only in the TITLE (the first lines), as in the proforma judgement: a "pro forma" deep in a contract or in the terms is no invoice.
+ *
+ * ONLY THE PDF'S OWN TEXT, never the letter's subject: on the live site the one letter titled "Proforma invoice" with nothing else stored of it carried a Dutch
+ * offerte (measured 2026-12-31).
+ */
 export function looksLikeInvoice(text: string): boolean {
-  return INVOICE_WORD.test(text);
+  if (hasInvoiceWord(text)) return true;
+  return text
+    .split("\n")
+    .slice(0, REMINDER_TITLE_LINES)
+    .some((line) => PROFORMA_WORD.test(line.normalize("NFC")));
 }
 
 /** Ennél kevesebb szöveges jel alatt a PDF-nek nincs szövegrétege (beszkennelt kép). */

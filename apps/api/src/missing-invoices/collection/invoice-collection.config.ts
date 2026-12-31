@@ -252,8 +252,9 @@ const BUDAPEST_DAY = new Intl.DateTimeFormat("en-CA", {
  *                 váltásakor, a napi újraolvasáskor nem: task os-begyujtes-ujrafeldolgozas)
  *   2026-12-30.1  a "c/o" cella cégneve nem az eladó (kártya 448a20e7, Tesla Hrvatska): a továbbított számla szállítója felismerhető, és a
  *                 Javasolt számlák tárolt UNASSIGNED sorai a mai olvasatot kapják
+ *   2026-12-31.1  a "Proforma" a címben számla-szó (kártya fbaca589); a már eldobott leveleket nem olvassa újra
  */
-export const INVOICE_COLLECTION_RULES_VERSION = "2026-12-30.1";
+export const INVOICE_COLLECTION_RULES_VERSION = "2026-12-31.1";
 
 /**
  * Az UNMATCHED újraolvasás döntése: nincs még teljes futás, az utolsó teljes

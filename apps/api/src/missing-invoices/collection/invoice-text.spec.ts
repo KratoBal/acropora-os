@@ -40,6 +40,18 @@ describe("looksLikeInvoice", () => {
       looksLikeInvoice("Szerződés\nBankszámlaszám: 11773016-11111018"),
       false,
     );
+    // a proforma title counts like the díjbekérő word (acrobot 64304); deep in a text it does not
+    assert.equal(looksLikeInvoice("PROFORMA\nNo. PF-1"), true);
+    assert.equal(looksLikeInvoice("Pro-Forma\nNo. PF-1"), true);
+    assert.equal(
+      looksLikeInvoice(
+        [
+          ...Array.from({ length: 10 }, (_, i) => `${i + 1}. pont`),
+          "pro forma ár",
+        ].join("\n"),
+      ),
+      false,
+    );
     assert.equal(looksLikeProforma("DÍJBEKÉRŐ\nSorszám: D-1"), true);
     assert.equal(looksLikeProforma("Számla\nSorszám: SZ-1"), false);
   });
