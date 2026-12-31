@@ -732,6 +732,56 @@ describe("az anyagigény-értesítések célpontja", () => {
  * uzeneten: az allitas azt bizonyitja, hogy a KERDES iranyult at, nem csak a
  * valasz szurodott meg valahol kesobb.
  */
+describe("the access notice", () => {
+  it("counts as reached only whose every device took it: the others get a mail", async () => {
+    const recorded: Parameters<
+      NotificationLogRepository["recordAccessNotice"]
+    >[0][] = [];
+    const device = (userId: string, token: string) => ({
+      userId,
+      token,
+      bundleId: "hu.acropora.os",
+    });
+    const service = new NotificationsService(
+      tokens([
+        device("both", "b1"),
+        device("both", "b2"),
+        device("half", "h1"),
+        device("half", "h2"),
+        device("gone", "g1"),
+      ]),
+      sender(({ deviceToken }) =>
+        ["h2", "g1"].includes(deviceToken)
+          ? { ok: false, retired: deviceToken === "g1", reason: "no" }
+          : { ok: true },
+      ).sender,
+      {
+        recordAccessNotice: async (outcome: (typeof recorded)[number]) => {
+          recorded.push(outcome);
+        },
+      } as unknown as NotificationLogRepository,
+      fcmSender().sender,
+      {},
+    );
+    const subjects = [{ type: "AuditLog" as const, id: "a1" }];
+    const answer = await service.deliverAccessNotice({
+      subjects,
+      userIds: ["both", "half", "gone", "without"],
+      title: "t",
+      body: "b",
+    });
+    assert.deepEqual(answer, { sent: 3, reachedUserIds: ["both"] });
+    assert.deepEqual(
+      [
+        recorded[0]!.subjects,
+        recorded[0]!.channel,
+        recorded[0]!.attempts.length,
+      ],
+      [subjects, "push", 5],
+    );
+  });
+});
+
 describe("push redirect (staging)", () => {
   it("változó NÉLKÜL a MAI viselkedés: a valódi userId-k mennek a lekérdezésbe", async () => {
     const { sender: apns } = sender();

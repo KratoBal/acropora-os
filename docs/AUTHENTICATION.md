@@ -297,8 +297,11 @@ A tulajdonosok és az adminok értesítést kapnak az új vagy újra bekapcsolt
 fiókról, a több jogot adó változásról, a más által állított jelszóról, az új
 gépi tokenről és a kapcsolatok kulcsának cseréjéről
 (`apps/api/src/account-changes`). Az értesítés az auditnapló soraiból készül,
-ezért a parancssori változásról is megy; legfeljebb egy perc a késés. Akinek
-van telefonja az OS-ben, push jön, a többieknek e-mail. Ugyanez az út szól, ha
+ezért a parancssori változásról is megy; legfeljebb egy perc a késés. Push megy a
+telefonra, és e-mail is mindenkinek, akinek a pusht nem minden eszköze vette
+át (nincs telefonja, vagy a szolgáltató elutasította). Az
+`ACCESS_NOTICE_SKIP_EMAILS` listáján álló fiókok nem kapnak jelzést; ami velük
+történik, arról a többiek igen. Ugyanez az út szól, ha
 a webshopnak új admin fiókja vagy titkos kulcsa lett: ezt az OS negyedóránként
 olvassa, az első olvasás mindet felsorolja.
 

@@ -37,20 +37,11 @@ export class AccountChangeRepository extends Repository {
     return new Map(users.map((user) => [user.id, user.displayName]));
   }
 
-  async admins(): Promise<{ id: string; email: string; hasPhone: boolean }[]> {
-    const users = await this.database.user.findMany({
+  admins(): Promise<{ id: string; email: string }[]> {
+    return this.database.user.findMany({
       where: { role: { in: ["OWNER", "ADMIN"] }, isActive: true },
-      select: {
-        id: true,
-        email: true,
-        deviceTokens: { select: { id: true }, take: 1 },
-      },
+      select: { id: true, email: true },
       orderBy: { id: "asc" },
     });
-    return users.map(({ id, email, deviceTokens }) => ({
-      id,
-      email,
-      hasPhone: deviceTokens.length > 0,
-    }));
   }
 }

@@ -61,8 +61,11 @@ describe(
       return id;
     };
 
-    /** the database may hold other people's changes and admins: only ours are looked at. `push`: how many devices it reaches */
-    const run = async (push: number, mailWorks = true) => {
+    /** the database may hold other people's changes and admins: only ours are looked at */
+    const run = async (
+      push: "reaches" | "misses" | "breaks",
+      { mailWorks = true, skip = "" } = {},
+    ) => {
       const pushes: { userIds: readonly string[]; body: string }[] = [];
       const mails: { to: readonly string[]; text: string }[] = [];
       const repository = new AccountChangeRepository();
@@ -81,12 +84,17 @@ describe(
             notice: Parameters<NotificationsService["deliverAccessNotice"]>[0],
           ) => {
             pushes.push(notice);
+            if (push === "breaks") throw new Error("no push today");
+            const delivered = push === "reaches";
             await log.recordAccessNotice({
               subjects: notice.subjects,
               channel: "push",
-              attempts: [{ userId: admin, delivered: push > 0 }],
+              attempts: [{ userId: withPhone, delivered }],
             });
-            return { sent: push, failed: 0, retired: 0 };
+            return {
+              sent: delivered ? 1 : 0,
+              reachedUserIds: delivered ? [withPhone] : [],
+            };
           },
         } as unknown as NotificationsService,
         {
@@ -96,11 +104,22 @@ describe(
           },
         } satisfies MailSender,
         log,
+        { ACCESS_NOTICE_SKIP_EMAILS: skip },
       );
       const scheduler = new AccountChangeScheduler(repository, notices, log);
       const result = await scheduler.runOnce();
       return { result, pushes, mails, scheduler };
     };
+
+    const activated = (id: string) =>
+      prisma.auditLog.create({
+        data: {
+          action: "user.activated",
+          entityType: "User",
+          entityId: id,
+          userId: admin,
+        },
+      });
 
     before(async () => {
       if (gate.mode === "refuse") throw new Error(gate.reason);
@@ -150,7 +169,7 @@ describe(
         admin,
       );
 
-      const failed = await run(0, false);
+      const failed = await run("misses", { mailWorks: false });
       assert.deepEqual(failed.result, { outcome: "RAN", due: 2, reached: 0 });
       // the same process waits before it tries again
       assert.equal((await failed.scheduler.runOnce()).outcome, "WAITING");
@@ -158,7 +177,7 @@ describe(
         new Date(Date.now() + ACCOUNT_CHANGE_RETRY_MS);
       assert.equal((await failed.scheduler.runOnce()).outcome, "RAN");
       // nobody was reached: told again. The new one is an admin by now, and has no phone either
-      const { result, pushes, mails } = await run(1);
+      const { result, pushes, mails } = await run("reaches");
       assert.deepEqual(result, { outcome: "RAN", due: 2, reached: 3 });
       const { body, userIds } = pushes[0]!;
       assert.match(
@@ -172,23 +191,35 @@ describe(
         email("Uj"),
       ]);
       assert.ok(mails[0]!.text.startsWith(`${body}\n\n`));
-      const again = await run(1);
+      const again = await run("reaches");
       assert.deepEqual([again.pushes, again.mails], [[], []]);
     });
 
     it("a push that reaches nobody becomes a mail to everyone, and that counts as told", async () => {
-      await prisma.auditLog.create({
-        data: {
-          action: "user.activated",
-          entityType: "User",
-          entityId: withPhone,
-          userId: admin,
-        },
-      });
-      const { result, mails } = await run(0);
+      await activated(withPhone);
+      const { result, mails } = await run("misses");
       assert.deepEqual(result, { outcome: "RAN", due: 1, reached: 3 });
       assert.ok(mails.some((mail) => mail.to[0] === email("Telefonos")));
-      assert.equal((await run(0)).mails.length, 0);
+      assert.equal((await run("misses")).mails.length, 0);
+    });
+
+    it("a left-out admin is told nothing, and what happens to it is told to the others", async () => {
+      await activated(admin);
+      const { pushes, mails } = await run("breaks", {
+        skip: ` ${email("Admin").toUpperCase()}, senki@web.example,`,
+      });
+      assert.ok(!pushes[0]!.userIds.includes(admin));
+      assert.match(pushes[0]!.body, /^Újra bekapcsolt fiók: Kitalált Admin\. /);
+      assert.deepEqual(mails.map((mail) => mail.to[0]).sort(), [
+        email("Telefonos"),
+        email("Uj"),
+      ]);
+    });
+
+    it("a list that would leave nobody is not applied", async () => {
+      await activated(admin);
+      const all = ["Admin", "Telefonos", "Uj"].map(email).join(",");
+      assert.equal((await run("misses", { skip: all })).mails.length, 3);
     });
 
     it("a sign-in and a lock leave a row without an address, an unknown account none", async () => {
