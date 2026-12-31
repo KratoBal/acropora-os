@@ -43,6 +43,7 @@ import { WebshopTransferPairingScheduler } from "./webshop-transfer-pairing.sche
 import { WebshopTransferPairingService } from "./webshop-transfer-pairing.service.js";
 import { WebshopWithdrawalPullService } from "./webshop-withdrawal-pull.service.js";
 
+import { WebshopMoneyHealthController } from "./webshop-money-health.controller.js";
 import { WebshopMailOutboxHealthController } from "./webshop-mail-outbox-health.controller.js";
 import { WebshopMailOutboxController } from "./webshop-mail-outbox.controller.js";
 import {
@@ -67,6 +68,7 @@ import { GIFT_CARD_CLIENT } from "../../webshop-gift-cards/webshop-gift-cards.se
     WebshopOrderShortagesController,
     WebshopMailOutboxController,
     WebshopMailOutboxHealthController,
+    WebshopMoneyHealthController,
     WebshopParcelStatusHealthController,
     ParcelStatusCodesController,
   ],

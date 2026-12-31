@@ -1,5 +1,7 @@
+import type { PdfFetch } from "../../knowledge-base/extraction/pdf-full-text.js";
 import type { DocumentStore } from "../../service-assets/document-store/document-store.js";
 import { storageKeyFor } from "../../service-assets/document-store/document-storage-key.js";
+import { readProductImage } from "./product-image-source.js";
 import { productImageDocumentId } from "./product-image-storage-key.js";
 
 /**
@@ -42,8 +44,8 @@ export interface ImageCopyOutcome {
 }
 
 export interface ImageCopyDeps {
-  /** A kep bajtjainak lehivasa. A `fetch` azert parameter, hogy a keres ALAKJA merheto legyen. */
-  fetchImpl: typeof fetch;
+  /** A kep lehivasa (`product-image-source.ts` szabja meg, honnan es mennyit). Parameter, hogy a keres ALAKJA merheto legyen. */
+  fetchImage?: PdfFetch;
   store: DocumentStore;
   /** A `storageKey` visszairasa a sorra. */
   recordStorageKey(imageId: string, storageKey: string): Promise<void>;
@@ -86,23 +88,10 @@ async function copyOne(
     return "already";
   }
 
-  let response: Response;
-  try {
-    response = await deps.fetchImpl(image.url);
-  } catch (error) {
-    return { reason: `a lehívás elhasalt: ${String(error)}` };
-  }
-  if (!response.ok) return { reason: `HTTP ${response.status}` };
+  const answer = await readProductImage(image.url, deps.fetchImage);
+  if (!answer.ok) return { reason: answer.reason };
 
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  /**
-   * AZ URES VALASZ NEM SIKER. Egy nulla bajtos fajl a taroloban ugy nezne ki,
-   * mint egy athozott kep, es a hiba a BOLTBAN jelenne meg, egy ures kep
-   * helyen. Ilyenkor NEM irunk sem fajlt, sem mezot.
-   */
-  if (bytes.length === 0) return { reason: "a válasz üres volt (0 bájt)" };
-
-  await deps.store.put(key, bytes);
+  await deps.store.put(key, answer.bytes);
   await deps.recordStorageKey(image.id, storageKey);
   return "copied";
 }
