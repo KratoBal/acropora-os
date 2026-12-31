@@ -78,6 +78,8 @@ interface CartLine {
   unit: string;
   quantity: number;
   unitGross: number;
+  /** a rendes bruttó ár, amíg a termék akciós; a sor ebből írja ki, hogy „Akciós” */
+  regularGross?: number;
   discountPercent: number;
   currentStock: string;
   isPackageProduct: boolean;
@@ -118,6 +120,19 @@ export function manualDraftProblem(draft: ManualDraft): string | null {
   if (!draft.unitGross.trim() || !Number.isFinite(unitGross) || unitGross < 0)
     return "Add meg a bruttó árat.";
   return null;
+}
+
+/** „Akciós”, mellette az áthúzott rendes ár: a találatnál és a kosár sorában (Balázs, 2026-12-31). */
+function SaleMark({ regularGross }: { regularGross: number | string }) {
+  return (
+    <span className="mt-1 block text-[13px] font-semibold text-pilot-aqua-700">
+      Akciós{" "}
+      <s className="font-normal tabular-nums text-pilot-grey-500">
+        <span className="sr-only">rendes ár: </span>
+        {formatMoney(regularGross, "HUF", { fractionDigits: 2 })}
+      </s>
+    </span>
+  );
 }
 
 /** Aggregate by variant, matching the server's duplicate-line merge. */
@@ -523,6 +538,9 @@ export function PilotPosTerminalPage() {
           unit: product.unit,
           quantity: 1,
           unitGross: product.grossPrice ? Number(product.grossPrice) : 0,
+          ...(product.regularGrossPrice
+            ? { regularGross: Number(product.regularGrossPrice) }
+            : {}),
           discountPercent: 0,
           currentStock: product.currentStock,
           isPackageProduct: product.isPackageProduct,
@@ -1151,6 +1169,9 @@ export function PilotPosTerminalPage() {
                             })
                           : "Nincs ár"}
                       </span>
+                      {product.regularGrossPrice ? (
+                        <SaleMark regularGross={product.regularGrossPrice} />
+                      ) : null}
                       <span
                         className={`mt-1 block text-[13px] tabular-nums ${product.stockTracked !== false && Number(product.currentStock) <= 0 ? "text-pilot-amber-700" : "text-pilot-grey-600"}`}
                       >
@@ -1320,6 +1341,10 @@ export function PilotPosTerminalPage() {
                                 ? `Kézi tétel · ${line.vatRate}% ÁFA · készlet nélkül`
                                 : line.sku}
                             </p>
+                            {line.regularGross &&
+                            line.unitGross < line.regularGross ? (
+                              <SaleMark regularGross={line.regularGross} />
+                            ) : null}
                           </div>
                           <button
                             type="button"

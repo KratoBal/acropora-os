@@ -254,6 +254,31 @@ describe("PilotPosTerminalPage", () => {
     ).not.toBeInTheDocument();
   });
 
+  // AKCIÓS TERMÉK (Balázs, 2026-12-31). MI PIROSÍT: ha a pénztár a rendes árral számolna; ha a találat vagy a kosár sora nem mondaná, hogy akciós; ha a jel a kézzel visszaírt rendes ár mellett is állva maradna.
+  it("az akciós termék az akciós áron megy a kosárba, és a találat és a sor is kiírja a rendes árat", async () => {
+    api.searchProducts.mockResolvedValue([
+      { ...searchResult, grossPrice: "19900", regularGrossPrice: "24900" },
+    ]);
+    render(createElement(PilotPosTerminalPage));
+    await waitFor(() => expect(api.listSales).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByRole("textbox", { name: "Termék keresése" }), {
+      target: { value: "reef" },
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    const hit = await screen.findByRole("button", { name: /Red Sea ReefMat/ });
+    expect(hit).toHaveTextContent(/19\s900\sFt.*Akciós.*24\s900\sFt/);
+    fireEvent.click(hit);
+    const cart = screen.getByTestId("pos-cart-lines");
+    expect(cart).toHaveTextContent(/Akciós.*rendes ár:.*24\s900\sFt/);
+    const price = within(cart).getByLabelText("Egységár (Ft, bruttó)");
+    expect(price).toHaveValue(19900);
+    // the seller may still write the price by hand; at the regular price there is no sale to show
+    fireEvent.change(price, { target: { value: "24900" } });
+    expect(cart).not.toHaveTextContent("Akciós");
+  });
+
   // BELSŐ FELHASZNÁLÁS ÁR NÉLKÜL (acrobot 79276). MI PIROSÍT: ha a szerelési anyag (nincs eladási ára) ott sem lenne
   // kivehető; ha eladásra váltva a kosárban maradt ár nélküli tétel kifizethető lenne.
   it("belső felhasználásnál az ár nélküli termék is a kosárba tehető, eladásra váltva a fizetés tiltott", async () => {
