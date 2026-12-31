@@ -237,3 +237,15 @@ describe("the close window says how many stocked lines become zero (ffe35453)", 
     expect(closeButton().disabled).toBe(true);
   });
 });
+
+// one mistaken number does not need another whole count: for a count only the new shop gets, the product's page puts it right
+describe("the close says how a mistaken number is put right afterwards", () => {
+  it.each([
+    [true, /a termék lapján, a készlet javításánál írható át/],
+    [false, /Egy hibás számot egy új leltár javít/],
+  ])("newShopOnly %s", async (newShopOnly, sentence) => {
+    api.detail.mockResolvedValue({ ...detail, newShopOnly });
+    await openCloseWindow();
+    expect(await screen.findByText(sentence)).toBeTruthy();
+  });
+});

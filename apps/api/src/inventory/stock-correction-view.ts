@@ -7,9 +7,12 @@ import type {
 import { parseUnasPackageComponents } from "../common/unas-package-product.util.js";
 import {
   LOCATED_STOCK_DETAIL,
-  STOCK_CORRECTION_REFERENCE_TYPE,
   stockCorrectionVerdict,
 } from "./stock-correction.js";
+import {
+  isStockCountNewShopOnly,
+  STOCK_CORRECTION_REFERENCE_TYPE,
+} from "./stock-count-new-shop-only.js";
 
 /**
  * WHAT THE PRODUCT PAGE SHOWS BEFORE A CORRECTION (card f4ee9eb6): per variant the MAIN warehouse's stock (the value the write is
@@ -126,6 +129,7 @@ export async function readStockCorrectionView(
         type: product.type,
         isPackageProduct: isPackage,
         variantActive: variant.isActive,
+        newShopOnly: isStockCountNewShopOnly(new Date()),
       });
       const located = inWarehouse.some(
         (row) => row.locationId !== null || row.lotId !== null,

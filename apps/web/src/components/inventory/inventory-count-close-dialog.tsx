@@ -95,7 +95,11 @@ export function InventoryCountCloseDialog({
       open
       title="Lezárod a leltárt?"
       consequence={`Minden tétel készlete a leltározott mennyiségre áll. A leltár indításához képest ${summary.changed.toLocaleString("hu-HU")} tételnél van eltérés: többlet +${quantity(summary.plus)}, hiány ${quantity(summary.minus)}.${detail.newShopOnly ? " A korrekció a régi (UNAS) webshopba nem megy." : ""}`}
-      recovery="A lezárás nem vonható vissza, a leltár utána nem szerkeszthető. Egy hibás számot egy új leltár javít."
+      recovery={`A lezárás nem vonható vissza, a leltár utána nem szerkeszthető. ${
+        detail.newShopOnly
+          ? "Egy-egy hibás szám utána a termék lapján, a készlet javításánál írható át."
+          : "Egy hibás számot egy új leltár javít."
+      }`}
       confirmLabel="Lezárás"
       busy={busy}
       confirmDisabled={zeroedLines === null || (tickNeeded && !ticked)}

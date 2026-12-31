@@ -138,7 +138,7 @@ class FakeDb implements StockReconciliationDatabase {
         variantId: { in: string[] };
         movement: {
           sourceWarehouseId?: { in: string[] };
-          referenceType?: string;
+          referenceType?: { in: string[] };
           occurredAt?: { gte: Date };
         };
       };
@@ -149,7 +149,7 @@ class FakeDb implements StockReconciliationDatabase {
           .filter(
             (line) =>
               args.where.variantId.in.includes(line.variantId) &&
-              line.referenceType === referenceType &&
+              referenceType.in.includes(line.referenceType ?? "") &&
               line.occurredAt! >= occurredAt!.gte,
           )
           .map((line) => ({

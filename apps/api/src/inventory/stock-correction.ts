@@ -7,6 +7,10 @@ import {
   postInventoryMovement,
   type InventoryMovementDatabase,
 } from "../common/inventory-movement-writer.js";
+import {
+  isStockCountNewShopOnly,
+  STOCK_CORRECTION_REFERENCE_TYPE,
+} from "./stock-count-new-shop-only.js";
 
 /**
  * ONE VARIANT'S STOCK SET BY HAND, WITH THE CURRENT VALUE AS THE GUARD (acrobot 77877, 2026-12-22).
@@ -21,8 +25,10 @@ import {
  * difference, the reason as its note. A retried request is safe: after it went through, the stock no longer equals its
  * `expectedOnHand` (or equals the target: nothing to do).
  *
- * ONLY AN ACROPORA-OWNED PRODUCT (taken over from UNAS included): an UNAS-owned product's stock is UNAS's, and the next mirror
- * round would write over a local change. Not a package (its stock is its parts'), not a product without stock tracking, not an
+ * AN ACROPORA-OWNED PRODUCT (taken over from UNAS included), AND, once the stock counts go to the new shop only
+ * (stock-count-new-shop-only.ts), AN UNAS-OWNED ONE TOO: a mistake of the count has to be put right one by one until the takeover. The old
+ * shop does not get it, as it did not get the count. Before that instant an UNAS-owned product is refused: the change would stay out of the
+ * old shop, which still sells from its own number. Not a package (its stock is its parts'), not a product without stock tracking, not an
  * inactive variant.
  *
  * ONLY THE WAREHOUSE-LEVEL ROW (barracuda on #3636): the guard and the movement read and write the row with no location and no lot,
@@ -30,8 +36,6 @@ import {
  * would be wrong. Setting the stock under the reserved quantity is allowed (a count does the same) and said in the answer
  * (`belowReserved`): the free stock goes negative.
  */
-
-export const STOCK_CORRECTION_REFERENCE_TYPE = "StockCorrection";
 
 /** A located or lot row beside the warehouse-level one: the screen and the write say the same. */
 export const LOCATED_STOCK_DETAIL =
@@ -64,13 +68,18 @@ export interface StockCorrectionFacts {
   type: string;
   isPackageProduct: boolean;
   variantActive: boolean;
+  /** the stock counts go to the new shop only by now (`isStockCountNewShopOnly`) */
+  newShopOnly: boolean;
 }
 
 /** May this variant's stock be set by hand? `null`: yes; otherwise the reason, in the owner's words. */
 export function stockCorrectionVerdict(
   facts: StockCorrectionFacts,
 ): { code: StockCorrectionCode; detail: string } | null {
-  if (facts.catalogAuthority !== "ACROPORA")
+  if (
+    facts.catalogAuthority !== "ACROPORA" &&
+    !(facts.catalogAuthority === "UNAS" && facts.newShopOnly)
+  )
     return {
       code: "NOT_ACROPORA",
       detail:
@@ -157,12 +166,14 @@ export async function postStockCorrection(
     },
   })) as VariantRow | null;
   if (!variant) throw new StockCorrectionVariantNotFound();
+  const now = input.now ?? new Date();
   const refused = stockCorrectionVerdict({
     catalogAuthority: variant.product.catalogAuthority,
     stockTracked: variant.product.stockTracked,
     type: variant.product.type,
     isPackageProduct: variant.product.unasSnapshot?.isPackageProduct ?? false,
     variantActive: variant.isActive,
+    newShopOnly: isStockCountNewShopOnly(now),
   });
   if (refused) throw new StockCorrectionConflict(refused.code, refused.detail);
 
@@ -221,9 +232,9 @@ export async function postStockCorrection(
     referenceType: STOCK_CORRECTION_REFERENCE_TYPE,
     referenceId: variant.id,
     performedById: input.actorUserId,
-    occurredAt: input.now ?? new Date(),
+    occurredAt: now,
     note: input.reason,
-    // an Acropora-owned product sends nothing to UNAS, so no outbox row carries this; the nearest existing process is the count
+    // nothing goes to UNAS (see above), so no outbox row carries this; the nearest existing process is the count
     sourceProcess: "INVENTORY_COUNT",
     lines: [
       {

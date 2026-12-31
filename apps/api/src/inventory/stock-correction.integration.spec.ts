@@ -6,7 +6,6 @@ import { Prisma, prisma } from "@acropora/database";
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import { nincsMaradek } from "../common/takaritas-leltar.js";
 import {
-  STOCK_CORRECTION_REFERENCE_TYPE,
   StockCorrectionConflict,
   StockCorrectionVariantNotFound,
   postStockCorrection,
@@ -16,6 +15,7 @@ import {
   readStockCorrectionView,
   type StockCorrectionViewDatabase,
 } from "./stock-correction-view.js";
+import { STOCK_CORRECTION_REFERENCE_TYPE } from "./stock-count-new-shop-only.js";
 
 const gate = integrationDatabaseGate(process.env);
 const runIntegration = gate.mode !== "skip";
@@ -421,6 +421,18 @@ describe(
         (await viewOf(unasOwned)).variants[0]!.refusal?.code,
         "NOT_ACROPORA",
       );
+      // the page offers it from the instant the write accepts it
+      const saved = process.env.STOCK_COUNT_NEW_SHOP_ONLY_FROM;
+      try {
+        process.env.STOCK_COUNT_NEW_SHOP_ONLY_FROM = new Date(
+          Date.now() - 60_000,
+        ).toISOString();
+        assert.equal((await viewOf(unasOwned)).variants[0]!.refusal, null);
+      } finally {
+        if (saved === undefined)
+          delete process.env.STOCK_COUNT_NEW_SHOP_ONLY_FROM;
+        else process.env.STOCK_COUNT_NEW_SHOP_ONLY_FROM = saved;
+      }
 
       const component = await newProduct(
         { origin: "LOCAL", catalogAuthority: "ACROPORA" },
