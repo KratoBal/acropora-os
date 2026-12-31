@@ -34,6 +34,8 @@ const api = vi.hoisted(() => ({
   releaseHold: vi.fn(),
   switchToTransfer: vi.fn(),
   settleManualRefund: vi.fn(),
+  settleSignal: vi.fn(),
+  reopenSignal: vi.fn(),
   sendPaymentLink: vi.fn(),
   updateAddress: vi.fn(),
   saveInternalNote: vi.fn(),
@@ -340,6 +342,8 @@ beforeEach(() => {
   api.releaseHold.mockReset();
   api.switchToTransfer.mockReset();
   api.settleManualRefund.mockReset();
+  api.settleSignal.mockReset();
+  api.reopenSignal.mockReset();
   api.sendPaymentLink.mockReset();
   api.updateAddress.mockReset();
   api.saveInternalNote.mockReset();
@@ -1357,6 +1361,175 @@ describe("WebshopOrderDetailPage", () => {
     expect(await said("confirmed", "unknown")).toMatch(
       /Előbb nézd meg .* ha nincs ott, küldd el neki külön/,
     );
+  });
+
+  /*
+    „RENDEZVE” (card 95d0169f). RED when: a signal has no button, or a reader has one; it can be settled without a reason; what is sent is not
+    what the page showed; a refusal is not said; a settled signal goes on shouting, or vanishes without who, when and why.
+  */
+  it("a signal is settled by hand with a reason, and says afterwards who, when and why", async () => {
+    const open: WebshopOrderDetail = {
+      ...detail,
+      placementLetterMissing: "letter",
+      signals: [{ signal: "placement_letter", basis: "unsent" }],
+    };
+    api.detail.mockResolvedValue(open);
+    const page = () =>
+      createElement(WebshopOrderDetailPage, { id: "order_38" });
+    const { unmount } = render(page());
+    const row = await screen.findByTestId("jel-placement_letter");
+    // which signal the button belongs to is said with it
+    const start = within(row).getByRole("button", {
+      name: "Rendezve",
+      description: "A leadáskor menő levél nem ment ki.",
+    });
+    fireEvent.click(start);
+    expect(row.textContent).toMatch(/kézzel elküldted a vevőnek/);
+    const mark = () =>
+      within(row).getByRole<HTMLButtonElement>("button", {
+        name: "Rendezettnek jelölöm",
+      });
+    const reason = within(row).getByLabelText(
+      "Hogyan rendeződött? (legalább 10 karakter)",
+    );
+    fireEvent.change(reason, { target: { value: "   rövid    " } });
+    expect(mark().disabled).toBe(true);
+    fireEvent.change(reason, { target: { value: " Kézzel elküldtem ma " } });
+
+    api.settleSignal.mockRejectedValueOnce(
+      new Error("Ez a jelzés közben megváltozott"),
+    );
+    fireEvent.click(mark());
+    expect((await within(row).findByRole("alert")).textContent).toMatch(
+      /közben megváltozott/,
+    );
+    expect(screen.getByTestId("leadaskori-level")).toBeTruthy();
+
+    api.settleSignal.mockResolvedValue({
+      ...open,
+      signals: [
+        {
+          signal: "placement_letter",
+          basis: "unsent",
+          settled: {
+            by: "Kis Anna",
+            at: "2026-12-30T10:00:00.000Z",
+            reason: "Kézzel elküldtem ma",
+          },
+        },
+      ],
+    });
+    fireEvent.click(mark());
+    const done = await screen.findByTestId("jel-rendezve-placement_letter");
+    expect(done.textContent).toMatch(
+      /^A leadáskor menő levél nem ment ki\. Rendezve: Kis Anna, .*2026.*: Kézzel elküldtem maRendezés visszavonása$/,
+    );
+    expect(screen.queryByTestId("leadaskori-level")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rendezve" })).toBeNull();
+    expect(api.settleSignal.mock.calls.at(-1)?.slice(1)).toEqual([
+      "order_38",
+      {
+        signal: "placement_letter",
+        basis: "unsent",
+        reason: "Kézzel elküldtem ma",
+      },
+    ]);
+
+    // taken back: the refusal is said, then the signal stands again with an empty form
+    const undo = within(done).getByRole("button", {
+      name: "Rendezés visszavonása",
+      description: /^A leadáskor menő levél nem ment ki\. Rendezve: /,
+    });
+    api.reopenSignal.mockRejectedValueOnce(new Error("Töltsd újra a lapot"));
+    fireEvent.click(undo);
+    expect((await within(done).findByRole("alert")).textContent).toBe(
+      "Töltsd újra a lapot",
+    );
+    api.reopenSignal.mockResolvedValue(open);
+    fireEvent.click(undo);
+    const back = await screen.findByTestId("jel-placement_letter");
+    expect(api.reopenSignal.mock.calls.at(-1)?.slice(1)).toEqual([
+      "order_38",
+      { signal: "placement_letter", basis: "unsent" },
+    ]);
+    expect(screen.getByTestId("leadaskori-level")).toBeTruthy();
+    expect(within(back).queryByRole("alert")).toBeNull();
+    fireEvent.click(within(back).getByRole("button", { name: "Rendezve" }));
+    expect(
+      within(back).getByLabelText<HTMLTextAreaElement>(
+        "Hogyan rendeződött? (legalább 10 karakter)",
+      ).value,
+    ).toBe("");
+    unmount();
+
+    auth.session = session("WAREHOUSE");
+    render(page());
+    const read = await screen.findByTestId("jel-placement_letter");
+    expect(within(read).queryByRole("button")).toBeNull();
+    cleanup();
+    api.detail.mockResolvedValue({
+      ...open,
+      signals: [
+        {
+          signal: "placement_letter",
+          basis: "unsent",
+          settled: { by: null, at: "2026-12-30T10:00:00.000Z", reason: "ok" },
+        },
+      ],
+    });
+    render(page());
+    const readSettled = await screen.findByTestId(
+      "jel-rendezve-placement_letter",
+    );
+    expect(within(readSettled).queryByRole("button")).toBeNull();
+  });
+
+  it("a closed pickup's settled half is silent in the invoice box, the other goes on", async () => {
+    const said = async (settled: ("pickup_unpaid" | "invoice")[]) => {
+      const signal = (kind: "pickup_unpaid" | "invoice") => ({
+        signal: kind,
+        basis: "x",
+        ...(settled.includes(kind) && {
+          settled: { by: null, at: "2026-12-30T10:00:00.000Z", reason: "ok" },
+        }),
+      });
+      api.detail.mockResolvedValue({
+        ...detail,
+        invoice: null,
+        status: { ...detail.status, code: "closed" },
+        nextStatuses: [],
+        pickupUnpaid: "transfer",
+        pickupInvoiceMissing: { stockByInvoice: false, receipt: false },
+        pickupClosed: {
+          at: "2026-12-29T17:00:00.000Z",
+          by: "Luca",
+          invoice: "later",
+          receiptNumber: null,
+          unpaid: "transfer",
+        },
+        signals: [signal("pickup_unpaid"), signal("invoice")],
+      });
+      const { unmount } = render(
+        createElement(WebshopOrderDetailPage, { id: "order_38" }),
+      );
+      await screen.findByLabelText("Kézzel rendezhető jelzések");
+      const text =
+        screen.queryByTestId("szamla-nelkul-zarva")?.textContent ?? null;
+      unmount();
+      return text;
+    };
+    const money = /pénze még nincs nálunk/;
+    const invoice = /a számla még hátravan/;
+    const both = await said([]);
+    expect(both).toMatch(money);
+    expect(both).toMatch(invoice);
+    const paid = await said(["pickup_unpaid"]);
+    expect(paid).not.toMatch(money);
+    expect(paid).toMatch(invoice);
+    const waived = await said(["invoice"]);
+    expect(waived).toMatch(money);
+    expect(waived).not.toMatch(invoice);
+    expect(await said(["pickup_unpaid", "invoice"])).toBeNull();
   });
 
   /*

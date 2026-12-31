@@ -46,7 +46,10 @@ import type {
   WebshopOrderDetail,
   WebshopOrderListQuery,
   WebshopOrderListResponse,
+  WebshopOrderSignal,
   WebshopOrderStatusChangeResult,
+  WebshopSignalRef,
+  WebshopSignalSettleInput,
   WebshopStatusMailOutcome,
 } from "@acropora/types";
 
@@ -99,6 +102,11 @@ import {
   transferArrived,
   type PickupMoney,
 } from "./webshop-order-pickup-close.rules.js";
+import {
+  invoiceSignal,
+  settlementOf,
+  signalsOf,
+} from "./webshop-order-signals.rules.js";
 import {
   shippingGateDecision,
   type ShippingGateFacts,
@@ -347,6 +355,11 @@ export class WebshopOrdersService {
           ? [{ ...row, transfer, invoiceMissing, unpaid }]
           : [];
       });
+      const openIds = open.map((row) => row.orderId);
+      const [settlements, cancelled] = await Promise.all([
+        this.repository.signalSettlements(openIds),
+        this.repository.cancelledInvoices(openIds),
+      ]);
       const items: WebshopOrderAttentionItem[] = [];
       let over = false;
       const late = new Promise<undefined>((resolve) => {
@@ -370,10 +383,35 @@ export class WebshopOrdersService {
           const order = orders[index];
           // canceled in the shop: nothing is waited for
           if (order?.status === "canceled") return;
-          const unpaid = order
+          const known = order
             ? pickupUnpaidOf(pickupMoneyOf(order, row.transfer))
             : row.unpaid;
-          if (!unpaid && !row.invoiceMissing) return;
+          // settled by hand is not listed; an order that was not read shows no change that would bring the signal back
+          const settled = settlements.filter(
+            (one) => one.orderId === row.orderId,
+          );
+          const left = signalsOf({
+            placementLetterMissing: null,
+            unpaid: known,
+            invoiceMissing: row.invoiceMissing,
+            lastCancelledInvoiceId: cancelled.get(row.orderId)?.id ?? null,
+          }).filter(
+            ({ signal, basis }) =>
+              !settlementOf(
+                {
+                  signal,
+                  basis: order || signal !== "pickup_unpaid" ? basis : null,
+                },
+                settled,
+              ),
+          );
+          const unpaid = left.some(({ signal }) => signal === "pickup_unpaid")
+            ? known
+            : null;
+          const invoiceMissing = left.some(
+            ({ signal }) => signal === "invoice",
+          );
+          if (!left.length) return;
           items.push({
             kind: "pickup_closed_unsettled",
             orderId: row.orderId,
@@ -383,7 +421,7 @@ export class WebshopOrdersService {
             retryStopped: null,
             closedPickup: {
               ...(unpaid && { unpaid }),
-              ...(row.invoiceMissing && { invoiceMissing: true as const }),
+              ...(invoiceMissing && { invoiceMissing: true as const }),
               by: row.by,
             },
           });
@@ -544,9 +582,27 @@ export class WebshopOrdersService {
           ),
           this.repository.externalInvoices(uninvoiced.map((order) => order.id)),
         ]);
-        for (const { id } of uninvoiced)
-          if (!receipts.has(id) && !externalSettlingNumber(externals.get(id)))
-            owed.push(id);
+        const missing = uninvoiced.filter(
+          ({ id }) =>
+            !receipts.has(id) && !externalSettlingNumber(externals.get(id)),
+        );
+        // a closed one settled by hand gets no invoice any more (card 95d0169f)
+        const closed = missing.flatMap((order) =>
+          order.status === "closed" ? order.id : [],
+        );
+        const [settlements, cancelled] = await Promise.all([
+          this.repository.signalSettlements(closed),
+          this.repository.cancelledInvoices(closed),
+        ]);
+        const settled = new Set(
+          closed.filter((id) =>
+            settlementOf(
+              invoiceSignal(cancelled.get(id)?.id),
+              settlements.filter((row) => row.orderId === id),
+            ),
+          ),
+        );
+        owed.push(...missing.flatMap(({ id }) => (settled.has(id) ? [] : id)));
       }
       return owed;
     } catch (error) {
@@ -642,6 +698,67 @@ export class WebshopOrdersService {
       if (!page.items.length || offset + page.items.length >= page.count)
         return orders;
     }
+  }
+
+  private async withSettlements(
+    id: string,
+    signals: WebshopSignalRef[],
+  ): Promise<WebshopOrderSignal[]> {
+    if (!signals.length) return [];
+    const rows = await this.repository.signalSettlements([id]);
+    return signals.map((signal) => {
+      const settled = settlementOf(signal, rows);
+      return { ...signal, ...(settled && { settled }) };
+    });
+  }
+
+  /**
+   * „RENDEZVE” (card 95d0169f). Only for a signal that stands now as the page showed it: one that has gone or changed since is another
+   * question, and a settling written for it would silence what nobody has seen. Settled in the meantime: nothing is written twice.
+   */
+  async settleSignal(
+    id: string,
+    input: WebshopSignalSettleInput,
+    userId: string,
+    now = new Date(),
+  ): Promise<WebshopOrderDetail> {
+    return this.markSignal(id, input, input.reason, userId, now);
+  }
+
+  /** A settling pressed by mistake is taken back: the signal stands again, and the journal keeps both. */
+  async reopenSignal(
+    id: string,
+    input: WebshopSignalRef,
+    userId: string,
+    now = new Date(),
+  ): Promise<WebshopOrderDetail> {
+    return this.markSignal(id, input, null, userId, now);
+  }
+
+  private async markSignal(
+    id: string,
+    { signal, basis }: WebshopSignalRef,
+    reason: string | null,
+    userId: string,
+    now: Date,
+  ): Promise<WebshopOrderDetail> {
+    const order = await this.detail(id, now);
+    const standing = order.signals?.find(
+      (one) => one.signal === signal && one.basis === basis,
+    );
+    if (!standing)
+      throw new ConflictException(
+        "Ez a jelzés közben megváltozott vagy megszűnt. Töltsd újra a lapot, és nézd meg, kell-e még rendezni.",
+      );
+    if (!!standing.settled === (reason !== null)) return order;
+    await this.repository.recordSignalSettled({
+      orderId: id,
+      userId,
+      signal,
+      basis,
+      reason,
+    });
+    return this.detail(id, now);
   }
 
   /** Where the letter of the placing is, when it has not gone out (card fbc6ccc7). */
@@ -862,12 +979,11 @@ export class WebshopOrdersService {
       shipping.storePickup &&
       !detail.cancelled &&
       detail.status.code !== "closed_unsuccessfully";
-    const pickupWithoutInvoice =
-      livePickup &&
-      !(
-        detail.invoice?.status === "ISSUED" ||
-        externalSettlingNumber(externalInvoice)
-      );
+    const withoutInvoice = !(
+      detail.invoice?.status === "ISSUED" ||
+      externalSettlingNumber(externalInvoice)
+    );
+    const pickupWithoutInvoice = livePickup && withoutInvoice;
     const pickupMoney = pickupMoneyOf(order, {
       receipt: transferReceipt,
       balance: balances.get(id),
@@ -895,10 +1011,25 @@ export class WebshopOrdersService {
     )
       ? await this.placementLetterMissing(id)
       : null;
+    const isClosed = detail.status.code === "closed";
+    const orderSignals = await this.withSettlements(
+      id,
+      signalsOf({
+        placementLetterMissing,
+        unpaid: isClosed ? pickupUnpaid : null,
+        invoiceMissing:
+          isClosed &&
+          !detail.cancelled &&
+          withoutInvoice &&
+          pickupClosed?.invoice !== "receipt",
+        lastCancelledInvoiceId: cancelled?.id ?? null,
+      }),
+    );
     return {
       ...detail,
       ...(soldGiftCards && { soldGiftCards }),
       ...(placementLetterMissing && { placementLetterMissing }),
+      ...(orderSignals.length && { signals: orderSignals }),
       ...(pickupWithoutInvoice && {
         pickupInvoiceMissing: {
           stockByInvoice: webshopStockSettleEnabled(),

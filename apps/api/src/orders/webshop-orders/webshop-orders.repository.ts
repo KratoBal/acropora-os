@@ -10,7 +10,9 @@ import {
   type WebshopOrderDetail,
   type WebshopPickupCloseChoice,
   type WebshopPickupUnpaid,
+  type WebshopSignalRef,
 } from "@acropora/types";
+import type { SignalSettlementRow } from "./webshop-order-signals.rules.js";
 
 import {
   webshopStockProducts,
@@ -135,6 +137,9 @@ export const PERSONAL_DELIVERY_ACTION = "webshop-order.personal-delivery";
 export const CLOSED_ON_RECEIPT_ACTION = "webshop-order.closed-on-receipt";
 export const CLOSED_INVOICE_LATER_ACTION = "webshop-order.closed-invoice-later";
 export const CLOSED_UNPAID_ACTION = "webshop-order.closed-unpaid";
+/** A signal settled by hand (card 95d0169f): `signal`, `basis` and `reason` in the row's metadata. */
+export const SIGNAL_SETTLED_ACTION = "webshop-order.signal-settled";
+export const SIGNAL_REOPENED_ACTION = "webshop-order.signal-reopened";
 
 export type PickupCloseTrace = {
   invoice: WebshopPickupCloseChoice | null;
@@ -327,6 +332,68 @@ export class WebshopOrdersRepository {
     return rows
       .map((row) => ({ orderId: row.entityId!, ...pickupClosedOf(row) }))
       .filter((row) => row.unpaid || row.invoice === "later");
+  }
+
+  /** „Rendezve”, or with no reason the taking back of it: one row each, never rewritten. */
+  async recordSignalSettled(
+    input: WebshopSignalRef & {
+      orderId: string;
+      userId: string;
+      reason: string | null;
+    },
+  ): Promise<void> {
+    await prisma.auditLog.create({
+      data: {
+        userId: input.userId,
+        action:
+          input.reason === null
+            ? SIGNAL_REOPENED_ACTION
+            : SIGNAL_SETTLED_ACTION,
+        entityType: "WebshopOrder",
+        entityId: input.orderId,
+        metadata: {
+          signal: input.signal,
+          basis: input.basis,
+          ...(input.reason !== null && { reason: input.reason }),
+        },
+      },
+    });
+  }
+
+  /** The settlings of these orders and the ones taken back, newest first. */
+  async signalSettlements(orderIds: string[]): Promise<SignalSettlementRow[]> {
+    if (!orderIds.length) return [];
+    const rows = await prisma.auditLog.findMany({
+      where: {
+        entityType: "WebshopOrder",
+        entityId: { in: orderIds },
+        action: { in: [SIGNAL_SETTLED_ACTION, SIGNAL_REOPENED_ACTION] },
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: {
+        entityId: true,
+        action: true,
+        createdAt: true,
+        metadata: true,
+        user: { select: { displayName: true } },
+      },
+    });
+    return rows.map((row) => {
+      const kept = row.metadata as unknown as WebshopSignalRef & {
+        reason?: string;
+      };
+      return {
+        orderId: row.entityId!,
+        signal: kept.signal,
+        basis: kept.basis,
+        reason: kept.reason ?? "",
+        ...(row.action === SIGNAL_REOPENED_ACTION && {
+          reopened: true as const,
+        }),
+        by: row.user?.displayName ?? null,
+        at: row.createdAt.toISOString(),
+      };
+    });
   }
 
   /** Of these orders the ones closed as a store pickup against a cash register receipt (`pickupClosed`, for the list). */

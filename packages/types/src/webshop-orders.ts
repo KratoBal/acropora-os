@@ -506,6 +506,39 @@ export type WebshopPickupCloseChoice =
  */
 export type WebshopPickupUnpaid =
   "transfer" | "balance" | "shared_card" | "card" | "unknown";
+
+/**
+ * JELEK, AMELYEKET KÉZZEL IS LEHET RENDEZNI (kártya 95d0169f). Amit a rendszeren kívül intéztek el, azt a jel magától nem veszi észre, és egy
+ * jel, amelyet senki nem tud levenni, arra tanít, hogy ne nézzük a listát.
+ *
+ * - `placement_letter`: a leadáskor menő levelet kézzel küldték el;
+ * - `pickup_unpaid`: a pénz nélkül lezárt átvételt kifizették a pénztárnál;
+ * - `invoice`: a lezárt rendeléshez nem készül számla (visszahozott áru, sztornózott számla); a „Számla hiányzik” csempéről is leveszi.
+ */
+export const WEBSHOP_ORDER_SIGNALS = [
+  "placement_letter",
+  "pickup_unpaid",
+  "invoice",
+] as const;
+export type WebshopOrderSignalKind = (typeof WEBSHOP_ORDER_SIGNALS)[number];
+export const WEBSHOP_SIGNAL_REASON_MIN = 10;
+export const WEBSHOP_SIGNAL_REASON_MAX = 500;
+
+export interface WebshopOrderSignal {
+  signal: WebshopOrderSignalKind;
+  /** Az a tény, amelyre a rendezés szól. Ha megváltozik, a jel újra él: a rendezés egy látott állapotról szólt, nem a rendelésről örökre. */
+  basis: string;
+  settled?: WebshopSignalSettlement;
+}
+export interface WebshopSignalSettlement {
+  by: string | null;
+  at: string;
+  reason: string;
+}
+/** Melyik jelről van szó, ahogy a lap mutatta; ennyi kell egy rendezés visszavonásához. */
+export type WebshopSignalRef = Pick<WebshopOrderSignal, "signal" | "basis">;
+export type WebshopSignalSettleInput = WebshopSignalRef & { reason: string };
+
 /** Az elutasítás és az ablak közös mondatának eleje. */
 export const PICKUP_UNPAID_SENTENCE_PREFIX =
   "Ennek a rendelésnek a pénze még nincs nálunk.";
@@ -589,6 +622,8 @@ export interface WebshopOrderDetail {
   cancelled?: true;
   /** Ugyanaz a jel, mint a listán. */
   confirmationMissing?: WebshopConfirmationMissing;
+  /** A kézzel is rendezhető jelek, a rendezettek is; hiányzik, ha egy sincs. A jelek saját mezői a rendezés után is a mai tényt mondják. */
+  signals?: WebshopOrderSignal[];
   /** `WebshopPlacementLetterMissing`. Hiányzik: a levél kiment, vagy nincs mit mondani. */
   placementLetterMissing?: WebshopPlacementLetterMissing;
   /** A webshop átmenet-táblájából: ide léptetheti a kezelő most. */

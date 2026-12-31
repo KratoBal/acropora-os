@@ -15,6 +15,7 @@ import type {
   PickupClosedRow,
   WebshopOrdersRepository,
 } from "./webshop-orders.repository.js";
+import type { SignalSettlementRow } from "./webshop-order-signals.rules.js";
 import { WebshopOrdersController } from "./webshop-orders.controller.js";
 import { WebshopOrdersService } from "./webshop-orders.service.js";
 
@@ -58,6 +59,9 @@ type Closed = {
   receipts?: Record<string, unknown>;
   balances?: Record<string, unknown>;
   orders?: Record<string, unknown>;
+  settled?: Pick<SignalSettlementRow, "orderId" | "signal" | "basis">[];
+  /** The last cancelled invoice of an order. */
+  cancelled?: Record<string, unknown>;
 };
 
 function service(options: {
@@ -109,6 +113,9 @@ function service(options: {
     externalInvoices: known(closed?.externals),
     transferReceipts: known(closed?.receipts),
     balanceReceipts: known(closed?.balances),
+    cancelledInvoices: known(closed?.cancelled),
+    signalSettlements: async (ids: string[]) =>
+      (closed?.settled ?? []).filter((row) => ids.includes(row.orderId)),
   };
   const orders = new WebshopOrdersService(
     credentials,
@@ -462,6 +469,58 @@ describe("the pickups closed without money or invoice, on the attention list", (
     } finally {
       mock.timers.reset();
     }
+  });
+
+  // card 95d0169f. RED when: a settled one stays; settling one half hides the other; a settling of another order, or of a fact that has changed since, hides it
+  it("what was settled by hand is off the list, until the fact it was settled for changes", async () => {
+    const settled = (
+      orderId: string,
+      signal: SignalSettlementRow["signal"],
+      basis: string,
+    ) => ({ orderId, signal, basis });
+    const { said } = await of({
+      rows: [
+        row("paid", "transfer"),
+        row("half", "transfer", "later"),
+        row("other", "transfer"),
+        row("waived", "transfer", "later"),
+        row("changed", "transfer"),
+        row("again", null, "later"),
+        row("returned", null, "later"),
+        row("unread", "transfer"),
+        row("not found", "transfer"),
+      ],
+      receipts: { changed: { advance: true } },
+      cancelled: { again: { id: "inv_2" }, returned: { id: "inv_1" } },
+      settled: [
+        settled("paid", "pickup_unpaid", "transfer"),
+        settled("half", "pickup_unpaid", "transfer"),
+        settled("changed", "pickup_unpaid", "transfer"),
+        settled("waived", "invoice", "none"),
+        settled("again", "invoice", "inv_1"),
+        settled("returned", "invoice", "inv_1"),
+        settled("unread", "pickup_unpaid", "balance"),
+        settled("not found", "pickup_unpaid", "transfer"),
+      ],
+      orders: {
+        paid: order(1, TRANSFER),
+        half: order(2, TRANSFER),
+        other: order(3, TRANSFER),
+        changed: order(4, TRANSFER),
+        waived: order(7, TRANSFER),
+        again: order(5, TRANSFER, { captured: 1000 }),
+        returned: order(6, TRANSFER, { captured: 1000 }),
+        unread: new Error("HTTP 502"),
+        "not found": null,
+      },
+    });
+    assert.deepEqual(said, [
+      [2, { invoiceMissing: true, by }],
+      [3, { unpaid: "transfer", by }],
+      [7, { unpaid: "transfer", by }],
+      [4, { unpaid: "balance", by }],
+      [5, { invoiceMissing: true, by }],
+    ]);
   });
 
   it("an unreadable journal leaves the shop's list alone", async () => {
