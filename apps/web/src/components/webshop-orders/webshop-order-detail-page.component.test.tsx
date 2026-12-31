@@ -767,7 +767,7 @@ describe("WebshopOrderDetailPage", () => {
 
   /*
     A BOLTI ÁTVÉTEL LEZÁRÁSA SZÁMLA VAGY PÉNZ NÉLKÜL (acrobot 85698, 85963; barracuda 85961). MI PIROSÍT: ha az elsődleges gomb nem a számlát
-    nyitja, vagy maga lezár; ha a nyugta ott is választható, ahol nem a boltban fizettek; ha a hiányzó pénz külön jelölése nélkül elküldhető;
+    nyitja, vagy maga lezár; ha nyugtával is lezárható; ha a hiányzó pénz külön jelölése nélkül elküldhető;
     ha a választás nem jut el a kérésig; ha két mondat ellentmond a készletről; ha a lezárt rendelésen nem látszik, ki és hogyan zárta.
   */
   describe("closing a store pickup without its invoice or its money", () => {
@@ -777,10 +777,9 @@ describe("WebshopOrderDetailPage", () => {
       shipping: { ...detail.shipping, storePickup: true, pickupPoint: null },
       status: { ...detail.status, code: "ready_for_pickup", label: "Átvehető" },
       nextStatuses: [{ status: "closed", label: "Megrendelés lezárva" }],
-      pickupInvoiceMissing: { stockByInvoice: true, receipt: true },
+      pickupInvoiceMissing: { stockByInvoice: true },
     } as WebshopOrderDetail;
     const LATER = "Számla nélkül zárom, a számla később készül";
-    const RECEIPT = "A vevő nyugtát kapott a pénztárgépből";
     const UNPAID = "Tudom, hogy a pénz nincs meg, így is lezárom";
     const open = async (order: WebshopOrderDetail) => {
       api.detail.mockResolvedValue(order);
@@ -814,16 +813,12 @@ describe("WebshopOrderDetailPage", () => {
     it("offers the invoice first: the button closes nothing, it opens the invoice's own window", async () => {
       const dialog = await open(pickup);
       expect(dialog.getByTestId("lezaras-szamla-nelkul").textContent).toContain(
-        "nincs kiállított számla",
+        "nincs kiállított számla. Boltban átvett rendeléshez mindig számla kell, a nyugta nem elég.",
       );
       expect(dialog.getByTestId("lezaras-keszlet").textContent).toContain(
         "akkor a készlet kétszer csökken",
       );
-      expect(choices(dialog)).toEqual([
-        "Most állítom ki a számlát",
-        RECEIPT,
-        LATER,
-      ]);
+      expect(choices(dialog)).toEqual(["Most állítom ki a számlát", LATER]);
       expect(names(dialog)).toEqual(["Mégse", "Számla kiállítása"]);
       fireEvent.click(
         dialog.getByRole("button", { name: "Számla kiállítása" }),
@@ -838,43 +833,7 @@ describe("WebshopOrderDetailPage", () => {
       expect(api.issueInvoice).not.toHaveBeenCalled();
     });
 
-    it("with the receipt it closes, the number trimmed; the hand work with the stock replaces the other stock sentence", async () => {
-      closes({
-        pickupClosed: {
-          at: "2026-12-29T17:00:00.000Z",
-          by: "Minta Mária",
-          invoice: "receipt",
-          receiptNumber: "2876/00003",
-          unpaid: null,
-        },
-      });
-      const dialog = await open(pickup);
-      expect(dialog.queryByLabelText("Nyugta száma, ha tudod")).toBeNull();
-      fireEvent.click(dialog.getByRole("radio", { name: RECEIPT }));
-      const stock = dialog.getByTestId("lezaras-keszlet").textContent;
-      expect(stock).toContain("mindkettőt kézzel kell rendezni");
-      expect(stock).not.toContain("kétszer csökken");
-      fireEvent.change(dialog.getByLabelText("Nyugta száma, ha tudod"), {
-        target: { value: " 2876/00003 " },
-      });
-      expect(names(dialog)).toEqual(["Mégse", "Lezárás számla nélkül"]);
-      fireEvent.click(
-        dialog.getByRole("button", { name: "Lezárás számla nélkül" }),
-      );
-      const kept = await screen.findByTestId("szamla-nelkul-zarva");
-      expect(kept.textContent).toMatch(
-        /^Számla nélkül zárva: a vevő nyugtát kapott \(2876\/00003\)\. Minta Mária, /,
-      );
-      expect(sent()).toEqual([
-        "closed",
-        true,
-        undefined,
-        undefined,
-        { withoutInvoice: "receipt", receiptNumber: "2876/00003" },
-      ]);
-    });
-
-    it("a prepaid order gets no receipt; the invoice can come later, and a number typed before does not go with it", async () => {
+    it("the invoice can come later: said, it closes, and the order says who said it", async () => {
       closes({
         pickupClosed: {
           at: "2026-12-29T17:00:00.000Z",
@@ -884,40 +843,62 @@ describe("WebshopOrderDetailPage", () => {
           unpaid: null,
         },
       });
-      const prepaid = await open({
+      const untracked = await open({
         ...pickup,
-        pickupInvoiceMissing: { stockByInvoice: false, receipt: false },
+        pickupInvoiceMissing: { stockByInvoice: false },
       });
-      expect(choices(prepaid)).toEqual(["Most állítom ki a számlát", LATER]);
-      expect(prepaid.queryByTestId("lezaras-keszlet")).toBeNull();
+      expect(untracked.queryByTestId("lezaras-keszlet")).toBeNull();
       cleanup();
       const dialog = await open(pickup);
-      fireEvent.click(dialog.getByRole("radio", { name: RECEIPT }));
-      fireEvent.change(dialog.getByLabelText("Nyugta száma, ha tudod"), {
-        target: { value: "1" },
-      });
       fireEvent.click(dialog.getByRole("radio", { name: LATER }));
+      expect(names(dialog)).toEqual(["Mégse", "Lezárás számla nélkül"]);
       fireEvent.click(
         dialog.getByRole("button", { name: "Lezárás számla nélkül" }),
       );
       expect(
         (await screen.findByTestId("szamla-nelkul-zarva")).textContent,
       ).toMatch(/a számla még hátravan\. Ismeretlen kezelő, /);
-      expect(sent()[4]).toEqual({ withoutInvoice: "later" });
+      expect(sent()).toEqual([
+        "closed",
+        true,
+        undefined,
+        undefined,
+        { withoutInvoice: "later" },
+      ]);
     });
 
-    it("an invoice on its way is looked at, not issued again, and no receipt goes beside it", async () => {
+    it("an order closed on a receipt before the decision still says so, with the receipt's number", async () => {
+      api.detail.mockResolvedValue({
+        ...pickup,
+        nextStatuses: [],
+        status: { ...pickup.status, code: "closed" },
+        pickupClosed: {
+          at: "2026-12-29T17:00:00.000Z",
+          by: "Minta Mária",
+          invoice: "receipt",
+          receiptNumber: "2876/00003",
+          unpaid: null,
+        },
+      } as WebshopOrderDetail);
+      render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+      expect(
+        (await screen.findByTestId("szamla-nelkul-zarva")).textContent,
+      ).toMatch(
+        /^Számla nélkül zárva: a vevő nyugtát kapott \(2876\/00003\)\. Minta Mária, /,
+      );
+    });
+
+    it("an invoice on its way is looked at, not issued again", async () => {
       const dialog = await open({
         ...pickup,
         invoice: { id: "inv", status: "ISSUING", number: null },
         pickupInvoiceMissing: {
           stockByInvoice: true,
-          receipt: false,
           issuing: true,
         },
       });
       expect(dialog.getByTestId("lezaras-szamla-nelkul").textContent).toContain(
-        "nyugtát ne adj mellé",
+        "Nézd meg a számlát, mielőtt lezárod a rendelést.",
       );
       expect(choices(dialog)).toEqual(["Megnézem a számlát", LATER]);
       expect(names(dialog)).toEqual(["Mégse", "Számla megnézése"]);
@@ -965,7 +946,7 @@ describe("WebshopOrderDetailPage", () => {
         "Ehhez a rendeléshez nincs kiállított számla. A kiállítása folyamatban van, vagy az eredménye bizonytalan.";
       api.changeStatus.mockRejectedValue(new Error(refusal));
       const dialog = await open(pickup);
-      fireEvent.click(dialog.getByRole("radio", { name: RECEIPT }));
+      fireEvent.click(dialog.getByRole("radio", { name: LATER }));
       fireEvent.click(
         dialog.getByRole("button", { name: "Lezárás számla nélkül" }),
       );
@@ -1721,7 +1702,7 @@ describe("WebshopOrderDetailPage", () => {
         status: { ...detail.status, code: "closed" },
         nextStatuses: [],
         pickupUnpaid: "transfer",
-        pickupInvoiceMissing: { stockByInvoice: false, receipt: false },
+        pickupInvoiceMissing: { stockByInvoice: false },
         pickupClosed: {
           at: "2026-12-29T17:00:00.000Z",
           by: "Luca",

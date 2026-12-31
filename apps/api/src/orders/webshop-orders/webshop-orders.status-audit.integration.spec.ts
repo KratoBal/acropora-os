@@ -279,18 +279,20 @@ describe(
         reason: "x",
         missing: ["kiállított számla"],
       };
-      const receipt = {
-        ...base,
-        pickup: {
-          invoice: "receipt" as const,
-          receiptNumber: "2876/00003",
-          unpaid: null,
-        },
-      };
-      // refused by the shop: the row stays `requested`, and must not look like a receipt later (barracuda 85961)
-      const refused = await repository.requestShippingOverride(receipt);
+      // closed on a receipt while it could still be chosen: the row stays readable (nothing writes one since 2026-12-31)
+      const receiptRow = (entityId: string, status: "requested" | "applied") =>
+        prisma.auditLog.create({
+          data: {
+            userId,
+            action: "webshop-order.closed-on-receipt",
+            entityType: "WebshopOrder",
+            entityId,
+            metadata: { status, receiptNumber: "2876/00003", unpaid: null },
+          },
+        });
+      await receiptRow(ORDER, "requested");
       assert.equal(await repository.pickupClosed(ORDER), null);
-      await repository.markShippingOverrideApplied(refused, receipt);
+      await receiptRow(ORDER, "applied");
       const by = (
         await prisma.user.findUniqueOrThrow({
           where: { id: userId },
@@ -302,25 +304,35 @@ describe(
         assert.ok(!Number.isNaN(Date.parse(kept!.at)));
         return { ...kept, at: "" };
       };
-      assert.deepEqual(await read(), { at: "", by, ...receipt.pickup });
+      assert.deepEqual(await read(), {
+        at: "",
+        by,
+        invoice: "receipt",
+        receiptNumber: "2876/00003",
+        unpaid: null,
+      });
 
       for (const pickup of [
-        { invoice: "later" as const, receiptNumber: null, unpaid: null },
-        {
-          invoice: null,
-          receiptNumber: null,
-          unpaid: "shared_card" as const,
-        },
+        { invoice: "later" as const, unpaid: null },
+        { invoice: null, unpaid: "shared_card" as const },
       ]) {
+        const before = await repository.pickupClosed(ORDER);
         const rowId = await repository.requestShippingOverride({
           ...base,
           pickup,
         });
+        // refused by the shop it stays `requested`, and is not a closing (barracuda 85961)
+        assert.deepEqual(await repository.pickupClosed(ORDER), before);
         await repository.markShippingOverrideApplied(rowId, {
           ...base,
           pickup,
         });
-        assert.deepEqual(await read(), { at: "", by, ...pickup });
+        assert.deepEqual(await read(), {
+          at: "",
+          by,
+          receiptNumber: null,
+          ...pickup,
+        });
       }
       // another exception of the same order is not a closing
       const personal = {
@@ -344,13 +356,9 @@ describe(
       await repository.requestShippingOverride({
         ...base,
         orderId: `${ORDER}_refused`,
-        pickup: { invoice: "later", receiptNumber: null, unpaid: null },
+        pickup: { invoice: "later", unpaid: null },
       });
-      const paid = { ...receipt, orderId: `${ORDER}_receipt` };
-      await repository.markShippingOverrideApplied(
-        await repository.requestShippingOverride(paid),
-        paid,
-      );
+      await receiptRow(`${ORDER}_receipt`, "applied");
       assert.equal((await listed()).length, 1);
       await prisma.auditLog.deleteMany({
         where: { entityId: { in: [`${ORDER}_refused`, `${ORDER}_receipt`] } },
@@ -361,33 +369,32 @@ describe(
         kept.map((row) => row.action),
         [
           "webshop-order.closed-on-receipt",
+          "webshop-order.closed-on-receipt",
           "webshop-order.closed-invoice-later",
           "webshop-order.closed-unpaid",
           "webshop-order.personal-delivery",
         ],
       );
-      assert.deepEqual(kept[0]!.metadata, {
+      assert.deepEqual(kept[2]!.metadata, {
         status: "applied",
         from: "ready_for_pickup",
         to: "closed",
         reason: "x",
         missing: ["kiállított számla"],
-        receiptNumber: "2876/00003",
         unpaid: null,
       });
       // the list asks for many at once (card 5f3248f4): only a receipt whose closing went through
       const other = (n: number) => `${ORDER}-list-${n}`;
       try {
+        await receiptRow(other(1), "applied");
+        await receiptRow(other(2), "requested");
         for (const [n, trace, applied] of [
-          [1, receipt, true],
-          [2, receipt, false],
           [
             3,
             {
               ...base,
               pickup: {
                 invoice: "later" as const,
-                receiptNumber: null,
                 unpaid: null,
               },
             },

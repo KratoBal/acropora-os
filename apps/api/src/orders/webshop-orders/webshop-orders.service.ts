@@ -98,7 +98,6 @@ import {
   pickupCloseDecision,
   pickupMoneyOf,
   pickupUnpaidOf,
-  receiptPossible,
   transferArrived,
   type PickupMoney,
 } from "./webshop-order-pickup-close.rules.js";
@@ -1036,7 +1035,6 @@ export class WebshopOrdersService {
       ...(pickupWithoutInvoice && {
         pickupInvoiceMissing: {
           stockByInvoice: webshopStockSettleEnabled(),
-          receipt: receiptPossible(pickupMoney, issuing),
           ...(issuing && { issuing: true as const }),
         },
       }),
@@ -1272,7 +1270,6 @@ export class WebshopOrdersService {
       canOverride?: boolean;
       personalDelivery?: boolean;
       withoutInvoice?: WebshopPickupCloseChoice;
-      receiptNumber?: string;
       closeUnpaid?: boolean;
     } = {},
   ): Promise<WebshopOrderStatusChangeResult> {
@@ -1360,14 +1357,13 @@ export class WebshopOrdersService {
         storePickup: true,
         ...(await this.pickupCloseFacts(order)),
         choice: options.withoutInvoice,
-        receiptNumber: options.receiptNumber,
         closeUnpaid: options.closeUnpaid === true,
       });
       if (decision.kind === "ask")
         throw new ConflictException(decision.sentence);
       if (decision.kind === "trace") {
-        const { invoice, receiptNumber, unpaid } = decision;
-        const pickup = { invoice, receiptNumber, unpaid };
+        const { invoice, unpaid } = decision;
+        const pickup = { invoice, unpaid };
         override = {
           pickup,
           userId,

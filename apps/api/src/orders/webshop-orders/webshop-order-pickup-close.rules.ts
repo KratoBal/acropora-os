@@ -1,6 +1,5 @@
 import {
   PICKUP_INVOICE_SENTENCE_PREFIX,
-  PICKUP_RECEIPT_NUMBER_MAX,
   pickupUnpaidSentence,
   type WebshopOrderStatus,
   type WebshopPickupCloseChoice,
@@ -92,15 +91,11 @@ export const pickupUnpaidOf = (
 ): WebshopPickupUnpaid | null =>
   money === "at_counter" || money === "settled" ? null : money;
 
-/** A till receipt can only be there where the money goes through the till, and never beside an invoice being issued (two documents). */
-export const receiptPossible = (money: PickupMoney, issuing: boolean) =>
-  money === "at_counter" && !issuing;
-
 /**
  * A BOLTI ÁTVÉTEL LEZÁRÁSA (acrobot 85698, 85963; mérés: exchange/commerce/bolti-atvetel-szamla-2026-12-29.txt). A számlát eddig csak a
  * Kiszállítás kapuja kérte, a bolti átvétel azon nem megy át: számla és pénz nélkül is lezárult, és utána semmi nem jelezte.
  *
- * KÉRDEZ, NEM TILT:
+ * KÉRDEZ, NEM TILT. Nyugtával nem zárható: boltban átvett és fizetett rendelésről mindig számla készül (Balázs, 2026-12-31).
  *   go      nem bolti átvétel lezárása, vagy van számla és a pénz is rendben. Egy mégis elküldött választás nem hagy nyomot
  *   ask     hiányzik a számla vagy a pénz, és nem jött rá kimondott választás: a 409 mondata mondja meg, mi a teendő
  *   trace   a kezelő kimondta: a lépés megy, a választás a naplóba és a rendelésre kerül
@@ -111,7 +106,6 @@ export type PickupCloseDecision =
   | {
       kind: "trace";
       invoice: WebshopPickupCloseChoice | null;
-      receiptNumber: string | null;
       unpaid: WebshopPickupUnpaid | null;
     };
 
@@ -123,7 +117,6 @@ export function pickupCloseDecision(input: {
   issuing: boolean;
   money: PickupMoney;
   choice?: WebshopPickupCloseChoice;
-  receiptNumber?: string;
   closeUnpaid: boolean;
 }): PickupCloseDecision {
   if (input.to !== "closed" || !input.storePickup) return { kind: "go" };
@@ -131,31 +124,23 @@ export function pickupCloseDecision(input: {
   const uninvoiced = !input.invoiceNumber;
   if (!unpaid && !uninvoiced) return { kind: "go" };
 
-  const receipt = receiptPossible(input.money, input.issuing);
   const asked: string[] = [];
   if (unpaid && !input.closeUnpaid)
     asked.push(
       `${pickupUnpaidSentence(unpaid)} Ha így is lezárod, azt külön jelölni kell.`,
     );
-  if (uninvoiced && (!input.choice || (input.choice === "receipt" && !receipt)))
+  if (uninvoiced && !input.choice)
     asked.push(
       `${PICKUP_INVOICE_SENTENCE_PREFIX} ${
         input.issuing
           ? "A kiállítása folyamatban van, vagy az eredménye bizonytalan: előbb nézd meg a számlát, vagy jelöld, hogy a számla később készül."
-          : receipt
-            ? "Állítsd ki a számlát, vagy jelöld, hogy a vevő nyugtát kapott a pénztárgépből, vagy hogy a számla később készül."
-            : "Állítsd ki a számlát, vagy jelöld, hogy a számla később készül. Nyugta csak a boltban fizetett rendelésnél választható."
+          : "Állítsd ki a számlát, vagy jelöld, hogy a számla később készül."
       }`,
     );
   if (asked.length) return { kind: "ask", sentence: asked.join(" ") };
-  const choice = uninvoiced ? input.choice! : null;
   return {
     kind: "trace",
-    invoice: choice,
-    receiptNumber:
-      (choice === "receipt" &&
-        input.receiptNumber?.trim().slice(0, PICKUP_RECEIPT_NUMBER_MAX)) ||
-      null,
+    invoice: uninvoiced ? input.choice! : null,
     unpaid,
   };
 }
