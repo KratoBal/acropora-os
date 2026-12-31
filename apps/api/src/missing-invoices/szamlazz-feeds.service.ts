@@ -154,11 +154,11 @@ export class SzamlazzFeedsService {
     );
   }
 
-  async receive(
+  /** The answer that needs no body: the switch is off, or the key is wrong. `null`: go on and read it. */
+  refusal(
     kind: SzamlazzFeedKind,
     headerKey: string | undefined,
-    body: string,
-  ): Promise<FeedResponse> {
+  ): FeedResponse | null {
     if (!this.enabled(kind)) return { status: 404, body: "" };
     if (!this.keyMatches(headerKey)) {
       this.logger.warn(
@@ -169,6 +169,16 @@ export class SzamlazzFeedsService {
         body: feedReply(REPLY[kind], { hibakod: "KEY_ERR" }),
       };
     }
+    return null;
+  }
+
+  async receive(
+    kind: SzamlazzFeedKind,
+    headerKey: string | undefined,
+    body: string,
+  ): Promise<FeedResponse> {
+    const refused = this.refusal(kind, headerKey);
+    if (refused) return refused;
     const sha256 = createHash("sha256").update(body).digest("hex");
     try {
       if (kind === "NYUGTA") {

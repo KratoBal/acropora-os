@@ -2,6 +2,7 @@ import {
   reminderFileName,
   reminderSender,
 } from "../missing-invoices/collection/invoice-text.js";
+import { SAME_INVOICE } from "./incoming-closed-copy.js";
 import { hungarianTaxBase } from "../purchasing/nav-incoming-invoices/nav-incoming-invoice.types.js";
 
 /**
@@ -42,12 +43,17 @@ export interface CollectedDocument {
   purchaseInvoiceId?: string | null;
   /** `SUGGESTED`: a javaslat még nincs elfogadva; az ilyen fájl nem kerül az indexbe. */
   reviewState?: string | null;
+  /** Az átnézéskor másolatként lezárt fájl a számla soráé, amit ember nevezett meg (`mainDocumentId`), nem azé, amit a száma mond. */
+  reviewReason?: string | null;
+  mainDocumentId?: string | null;
   /** A levél feladója; egy felszólítás-feladó (`dunning@`) fájlja nem kerül az indexbe. */
   sender?: string | null;
 }
 
 /** A számla, amihez a PDF-et keressük. */
 export interface BillForPdf {
+  /** a bejövő számla sora; nélküle a lezárt másolatok kimaradnak */
+  id?: string;
   documentNumber: string;
   supplierTaxNumber: string | null;
   /** A feed saját dokumentuma: azt nem adjuk ki begyűjtöttként. */
@@ -82,6 +88,8 @@ const text = (value: unknown): string | null =>
  * számlaszámot és adószámot (az illesztő a közösségi alakot, `HU12805637`).
  */
 function documentKeys(doc: CollectedDocument): string[] {
+  if (doc.reviewReason === SAME_INVOICE)
+    return doc.mainDocumentId ? [closedCopyKey(doc.mainDocumentId)] : [];
   const reading = record(doc.textReading);
   const imported = record(doc.importResult);
   const supplier = record(imported?.supplier);
@@ -91,6 +99,9 @@ function documentKeys(doc: CollectedDocument): string[] {
   ];
   return [...new Set(keys.filter((key): key is string => key !== null))];
 }
+
+/** A sor lezárt másolatainak kulcsa az indexben; számla-kulccsal nem eshet egybe (abban `|` áll). */
+const closedCopyKey = (invoiceId: string) => `copy:${invoiceId}`;
 
 /** PDF-nek látszik-e a fájl neve (a tartalmat a letöltés ellenőrzi). */
 export function isPdfFileName(fileName: string): boolean {
@@ -133,16 +144,19 @@ export function collectedPdfIndex(
 
 /**
  * A számla begyűjtött PDF-jei, párosítási sorrendben (a feed saját
- * dokumentuma nélkül). Üres: nincs ilyen, vagy a számlának nincs magyar
- * adószáma.
+ * dokumentuma nélkül), utánuk az átnézéskor a másolataként lezártak. Üres:
+ * nincs ilyen, vagy a számlának nincs magyar adószáma és másolata.
  */
 export function collectedPdfIds(
   bill: BillForPdf,
   index: ReadonlyMap<string, readonly string[]>,
 ): string[] {
   const key = invoiceKey(bill.documentNumber, bill.supplierTaxNumber);
-  if (!key) return [];
-  return (index.get(key) ?? []).filter((id) => id !== bill.sourceDocumentId);
+  return [
+    ...((key && index.get(key)) || []),
+    // last: a closed copy stands in only where the invoice has no PDF of its own
+    ...((bill.id && index.get(closedCopyKey(bill.id))) || []),
+  ].filter((id) => id !== bill.sourceDocumentId);
 }
 
 /** Amennyi adatbázis a betöltéshez kell (a tesztek ezt cserélik). */
@@ -158,6 +172,8 @@ export interface CollectedPdfSource {
         importResult: true;
         purchaseInvoiceId: true;
         reviewState: true;
+        reviewReason: true;
+        mainDocumentId: true;
         sender: true;
       };
     }): Promise<CollectedDocument[]>;
@@ -183,6 +199,8 @@ export async function loadCollectedPdfIndex(
         importResult: true,
         purchaseInvoiceId: true,
         reviewState: true,
+        reviewReason: true,
+        mainDocumentId: true,
         sender: true,
       },
     }),

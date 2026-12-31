@@ -77,7 +77,7 @@ describe("a munkanapló olvasása", () => {
           },
         ],
       }),
-    }).entries("worksheet-1", "user-1");
+    }).entries("worksheet-1", belsos("user-1"));
     assert.equal(out.items.length, 1);
     assert.equal(out.items[0]?.authorName, null);
   });
@@ -91,9 +91,34 @@ describe("a munkanapló olvasása", () => {
       MI PIROSIT: ha a hianyzo lapra ures listat adnank.
     */
     await assert.rejects(
-      () => service({ entries: async () => null }).entries("nincs", "user-1"),
+      () =>
+        service({ entries: async () => null }).entries(
+          "nincs",
+          belsos("user-1"),
+        ),
       NotFoundException,
     );
+  });
+});
+
+describe("a munkanapló a hívó szerint válaszol", () => {
+  it("a hívó fiókja dönti el, mit olvas a tárból", async () => {
+    for (const link of [{ customerId: "v-1" }, { supplierId: "sz-1" }]) {
+      let reads = 0;
+      const out = await service({
+        entries: async () => {
+          reads += 1;
+          return null;
+        },
+      }).entries("worksheet-1", {
+        id: "user-1",
+        customerId: null,
+        supplierId: null,
+        ...link,
+      } as never);
+      assert.deepEqual(out, { items: [] });
+      assert.equal(reads, 0);
+    }
   });
 });
 
@@ -169,7 +194,7 @@ describe("a bejegyzés szerkesztése a szerveren", () => {
       mondat a valaszban all, tehat a ket kliens (web es mobil) ugyanazt
       mutatja, es egyik sem talalja ki a sajatjat.
     */
-    const out = await service().entries("worksheet-1", "user-9");
+    const out = await service().entries("worksheet-1", belsos("user-9"));
     assert.equal(out.items[0]?.canEdit, false);
     assert.match(out.items[0]?.editRefusal ?? "", /munkalap készítője/);
   });

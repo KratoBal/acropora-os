@@ -318,8 +318,11 @@ export class ServiceAssetsController {
    */
   @Get("name-check")
   @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
-  nameCheck(@Query() query: AssetNameCheckQueryDto) {
-    return this.service.nameMatches(query.name);
+  nameCheck(
+    @Query() query: AssetNameCheckQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.nameMatches(query.name, user);
   }
 
   /**
@@ -437,11 +440,7 @@ export class ServiceAssetsController {
     @CurrentUser() user: AuthenticatedUser,
     @Headers("user-agent") userAgent?: string,
   ) {
-    const created = await this.service.create(
-      input,
-      user.id,
-      partnerScopeOf(user),
-    );
+    const created = await this.service.create(input, user.id, user);
     if (carriesLegacyPowerConsumption(input))
       await recordDroppedLegacyPowerConsumption(
         "create",
