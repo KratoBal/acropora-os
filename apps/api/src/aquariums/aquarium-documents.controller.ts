@@ -39,6 +39,7 @@ import {
   IcpReportService,
 } from "./icp/icp-report.service.js";
 import { AquariumsService } from "./aquariums.service.js";
+import { requireInternalWriter } from "../worksheets/worksheet-internal-write.js";
 
 /**
  * THE AQUARIUM'S DOCUMENTS (task t-20261204-dokumodell-tar, step 2, the aquarium slice): the ICP result, the aquarium log, photos.
@@ -222,6 +223,7 @@ export class AquariumDocumentsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     await this.aquariums.writable(id, user);
+    requireInternalWriter(user, "Csatolmány törlése");
     // the ICP values and the read record go with the link, in the same transaction (no report is left behind by a deleted document)
     return this.documents.unlink(owner(id), documentId, (tx) =>
       this.icp.forget(tx, id, documentId),

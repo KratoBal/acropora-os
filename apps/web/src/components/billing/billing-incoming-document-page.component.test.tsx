@@ -5,7 +5,11 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { IncomingDocumentDetail, Session } from "@acropora/types";
+import type {
+  IncomingDocumentDetail,
+  Session,
+  UserRole,
+} from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api/client";
@@ -30,10 +34,13 @@ const api = vi.hoisted(() => ({
   attachIncomingPdf: vi.fn(),
   setIncomingNotBookable: vi.fn(),
   setIncomingPaperOriginal: vi.fn(),
+  incomingCopyPdf: vi.fn(),
+  reopenIncomingCopy: vi.fn(),
   correctIncomingNumber: vi.fn(),
 }));
 vi.mock("@/lib/api/billing-documents", () => ({ billingDocumentsApi: api }));
 
+const role = vi.hoisted(() => ({ value: "OWNER" as UserRole }));
 vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({
     session: {
@@ -44,7 +51,7 @@ vi.mock("@/components/auth/auth-provider", () => ({
         id: "u",
         email: "u@acropora.local",
         displayName: "U",
-        role: "OWNER",
+        role: role.value,
         customerId: null,
         supplierId: null,
       },
@@ -137,6 +144,8 @@ beforeEach(() => {
   api.setIncomingNotBookable.mockReset();
   api.setIncomingPaperOriginal.mockReset();
   api.correctIncomingNumber.mockReset();
+  api.reopenIncomingCopy.mockReset();
+  role.value = "OWNER";
 });
 
 // MI PIROSÍT: ha a PDF-gomb ott is megjelenne, ahol nem jött PDF; ha a
@@ -350,6 +359,85 @@ describe("BillingIncomingDocumentPage", () => {
   });
 
   // „Nem könyvelendő” (Balázs, 2026-10-26)
+  // MI PIROSÍT: ha a másolat látszatra eltűnne (nem volna honnan visszavonni); ha a visszavonás más dokumentumra szólna, vagy a hiba elveszne; ha
+  // pénzügyi írási jog nélkül is lenne gomb; ha másolat nélkül is állna a szakasz.
+  it("a copy closed at the review stands on the page, and can be taken back", async () => {
+    const closedCopies = [
+      {
+        id: "doc-copy",
+        fileName: "szamla-masodszor.pdf",
+        sender: "szamla@example.invalid",
+        receivedAt: "2026-09-19T08:00:00.000Z",
+        closedAt: "2026-09-30T08:00:00.000Z",
+        closedBy: "Kitalált Könyvelő",
+      },
+    ];
+    api.incomingDetail.mockResolvedValue(detail({ closedCopies }));
+    api.reopenIncomingCopy
+      .mockRejectedValueOnce(new Error("Ez a másolat már nincs lezárva."))
+      .mockResolvedValue(detail());
+    render(<BillingIncomingDocumentPage documentId="in-1" />);
+    const list = await screen.findByRole("list", { name: "Lezárt másolatok" });
+    expect(list).toHaveTextContent(
+      /szamla-masodszor\.pdf.*szamla@example\.invalid · érkezett 2026\. ?09\. ?19\.? · lezárva 2026\. ?09\. ?30\.?, Kitalált Könyvelő/,
+    );
+    api.incomingCopyPdf
+      .mockRejectedValueOnce(new Error("A PDF nem olvasható."))
+      .mockResolvedValue(new Blob(["%PDF-"]));
+    const open = { name: "Másolat megnyitása" };
+    fireEvent.click(within(list).getByRole("button", open));
+    expect(await screen.findByText("A PDF nem olvasható.")).toBeInTheDocument();
+    fireEvent.click(within(list).getByRole("button", open));
+    await waitFor(() =>
+      expect(screen.queryByText("A PDF nem olvasható.")).toBeNull(),
+    );
+    expect(api.incomingCopyPdf).toHaveBeenLastCalledWith(
+      "token-1",
+      "in-1",
+      "doc-copy",
+    );
+    const button = { name: "Lezárás visszavonása" };
+    fireEvent.click(within(list).getByRole("button", button));
+    expect(
+      await screen.findByText("Ez a másolat már nincs lezárva."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", button));
+    await waitFor(() =>
+      expect(screen.queryByText("Lezárt másolatok")).toBeNull(),
+    );
+    expect(api.reopenIncomingCopy).toHaveBeenLastCalledWith(
+      "token-1",
+      "in-1",
+      "doc-copy",
+    );
+  });
+
+  it("without the finance right the closed copy is only read", async () => {
+    role.value = "VIEWER";
+    api.incomingDetail.mockResolvedValue(
+      detail({
+        closedCopies: [
+          {
+            id: "doc-copy",
+            fileName: "szamla-masodszor.pdf",
+            sender: null,
+            receivedAt: null,
+            closedAt: null,
+            closedBy: null,
+          },
+        ],
+      }),
+    );
+    render(<BillingIncomingDocumentPage documentId="in-1" />);
+    expect(await screen.findByText("szamla-masodszor.pdf")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Másolat megnyitása" }),
+    ).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: "Lezárás visszavonása" }),
+    ).toBeNull();
+  });
+
   it("Nem könyvelendő asks first (naming the paired debits), sends nothing until confirmed, then shows the pill instead of the payment", async () => {
     api.setIncomingNotBookable.mockResolvedValue(
       detail({

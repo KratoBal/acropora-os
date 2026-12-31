@@ -3,7 +3,11 @@ import "reflect-metadata";
 import assert from "node:assert/strict";
 import { describe, it, mock } from "node:test";
 
-import { BadRequestException, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  NotFoundException,
+  ForbiddenException,
+} from "@nestjs/common";
 import type { AuthenticatedUser } from "@acropora/types";
 
 import type { OwnedDocumentsService } from "../documents/owned-documents.service.js";
@@ -116,6 +120,16 @@ describe("a medence dokumentumainak kapui", () => {
       "writable",
       `store.unlink:${OWNER}`,
     ]);
+  });
+
+  it("eltavolitani csak belsos hivo tud, a tar meg sem kerdezodik", async () => {
+    const { controller, calls } = setup(true);
+    for (const link of [{ customerId: "v-1" }, { supplierId: "sz-1" }])
+      await assert.rejects(
+        controller.remove("a1", "d1", { ...user, ...link }),
+        ForbiddenException,
+      );
+    assert.deepEqual(calls, ["writable", "writable"]);
   });
 
   it("a nem lathato medencenel egyik utvonal sem kerdezi a tarat", async () => {

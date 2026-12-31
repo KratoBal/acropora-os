@@ -1,3 +1,4 @@
+import { accountDeletionAvailable } from "../webshop-account-deletion/webshop-account-deletion.service.js";
 import type { NavigationFeature } from "@acropora/types";
 
 import { homepageProjectionAllowed } from "../homepage-content/homepage-content.service.js";
@@ -66,6 +67,9 @@ export const NAVIGATION_ENV = Symbol("NAVIGATION_ENV");
  *   webshop-gift-cards       the web shop's gift cards: issuing, the list, the
  *                            ledger, disabling (`MEDUSA_WEBSHOP_GIFT_CARDS=true`).
  *                            The endpoints follow the same switch (404 off).
+ *   webshop-account-deletion deleting a webshop account at the customer's request:
+ *                            wherever there is a webshop (`MEDUSA_ADMIN_URL`), no
+ *                            switch of its own. The endpoints follow it (404 off).
  *   ai-glossary              the AI service's aquarium glossary editor: history,
  *                            one version, save (`AI_GLOSSARY_EDITOR=true`). The
  *                            endpoints follow the same switch (404 off).
@@ -94,6 +98,7 @@ export function navigationFeatures(
   // the webshop's own texts are on that page too (the test OS): the Settings tile describes the whole page only then
   if (customerTextsAllowed(env)) features.add("webshop-customer-texts-shop");
   if (giftCardsAllowed(env)) features.add("webshop-gift-cards");
+  if (accountDeletionAvailable(env)) features.add("webshop-account-deletion");
   if (aiGlossaryAllowed(env)) features.add("ai-glossary");
   if (loyaltyCardOn(env)) features.add("loyalty-card");
   return features;

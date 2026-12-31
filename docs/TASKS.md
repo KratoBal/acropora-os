@@ -93,6 +93,13 @@ A végponton `@Public()` szerepel, de az nem publikus végpontot jelent, csak az
 hogy a globális `AuthGuard` álljon félre. Session cookie-t a guard nem néz, ezért
 CSRF-ellenőrzés sem kell: a kérés nem hordoz ambient credentialt.
 
+### Ki vehet fel feladatot
+
+Érvényes token nem elég: a végpont a `TaskIngestCallerGuard`-ban felsorolt
+hívókat engedi (a token `slug`-ja szerint), minden mást `403`-mal utasít el, és
+a slugot naplózza (a tokent nem). Visszavont vagy ismeretlen token továbbra is
+`401`. Új hívó felvétele a lista módosítása, vagyis kódváltoztatás.
+
 ### Kérés
 
 ```http

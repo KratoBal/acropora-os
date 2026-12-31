@@ -1,3 +1,4 @@
+import { decidedDocuments } from "../billing/incoming-closed-copy.js";
 import { loadCollectedPdfIndex } from "../billing/incoming-collected-pdf.js";
 import { attachedPdfIds } from "../billing/incoming-pdf-attach.js";
 import { pdfIdsToRead } from "../billing/supplier-bank-account-extract.js";
@@ -582,6 +583,13 @@ export class MissingInvoicesRepository {
         row.documentId,
       ]);
     return matches;
+  }
+
+  /** A kért dokumentumok közül a már eldöntöttek, és ami helyettük áll (`livePairs`). */
+  decidedDocuments(
+    ids: readonly string[],
+  ): Promise<Map<string, string | null>> {
+    return decidedDocuments(this.database, ids);
   }
 
   /**

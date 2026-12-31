@@ -1,5 +1,6 @@
 import { assignedUnitIdsFor } from "../service-jobs/assigned-units.query.js";
 import { isTextReadable } from "./asset-document-text.js";
+import { aquariumVisibilityWhere } from "../aquariums/aquarium-visibility.js";
 import {
   ASSET_DOCUMENT_TYPES,
   rowBelongsToScope,
@@ -845,15 +846,27 @@ export class ServiceAssetsRepository extends Repository {
    * `name` mezőn, és ez SZÁNDÉKOSAN marad így -- ez figyelmeztetés, nem
    * megkötés, tehát az azonos név a mentés után is átmegy.
    *
-   * SZÁNDÉKOSAN NEM SZŰKÍTETT VEVŐNKÉNT: a `assetSummaryInclude` és a
+   * A BELSŐ HÍVÓNAK SZÁNDÉKOSAN NEM SZŰKÍTETT VEVŐNKÉNT, minden más hívó a
+   * saját listájának láthatóságát kapja. A `assetSummaryInclude` és a
    * `unitPaths`/`toListItem` pár ugyanazt az alakot adja vissza, mint a
    * lista végpont, hogy a hívó lássa, KI és HOL a másik.
    */
-  async matchesByName(name: string): Promise<AssetListItem[]> {
+  async matchesByName(
+    name: string,
+    scope: PartnerScope,
+    assignedUnitIds: readonly string[],
+  ): Promise<AssetListItem[]> {
     const trimmed = name.trim();
     if (!trimmed) return [];
     const rows = await prisma.asset.findMany({
-      where: { name: { equals: trimmed, mode: "insensitive" } },
+      // the same visibility as the list: empty for an internal caller, so the
+      // match stays global there
+      where: {
+        AND: [
+          assetVisibilityForAndBranch(scope, assignedUnitIds),
+          { name: { equals: trimmed, mode: "insensitive" } },
+        ],
+      },
       include: assetSummaryInclude,
       orderBy: { createdAt: "asc" },
     });
@@ -1251,6 +1264,7 @@ export class ServiceAssetsRepository extends Repository {
         id: true,
         customerId: true,
         supplierId: true,
+        departmentId: true,
         customerAddressId: true,
         aquariumId: true,
         parentAssetId: true,
@@ -2075,6 +2089,48 @@ export class ServiceAssetsRepository extends Repository {
          * A TERFOGAT ALAKJA, UGYANITT ES UGYANEZERT -- de par nelkul.
          */
         const volume = volumeValue(input.volume);
+        // an owner sent back unchanged is not a move: only a real one takes the
+        // address and the aquarium of the previous owner off the asset
+        const ownerMoves =
+          input.ownerType !== undefined &&
+          (input.ownerType === "CUSTOMER"
+            ? existing.customerId !== input.ownerId
+            : existing.supplierId !== input.ownerId);
+        // an asset moved out of the tank's unit does not stay in the tank. The
+        // unit means its whole subtree, as in the list the portal assigns from; a
+        // move ABOVE the tank's unit takes it off, that list would not offer it
+        // there either. A tank of unknown place, or another one the caller names, stays
+        const newUnit = input.departmentId;
+        const tankUnit =
+          newUnit &&
+          newUnit !== existing.departmentId &&
+          // the stored tank sent back unchanged is not one the caller names
+          (input.aquariumId === undefined ||
+            input.aquariumId === existing.aquariumId) &&
+          existing.aquariumId
+            ? (
+                await tx.aquarium.findUnique({
+                  where: { id: existing.aquariumId },
+                  select: { departmentId: true },
+                })
+              )?.departmentId
+            : null;
+        let leavesTank = false;
+        if (newUnit && tankUnit && tankUnit !== newUnit) {
+          const { customerId } = await tx.worksheetDepartment.findUniqueOrThrow(
+            {
+              where: { id: tankUnit },
+              select: { customerId: true },
+            },
+          );
+          const units = await tx.worksheetDepartment.findMany({
+            where: { customerId },
+            select: { id: true, name: true, parentId: true },
+          });
+          leavesTank = !collectUnitSubtreeIds(units, tankUnit).includes(
+            newUnit,
+          );
+        }
         const data: Prisma.AssetUncheckedUpdateManyInput = {
           customerId:
             input.ownerType === undefined
@@ -2089,8 +2145,13 @@ export class ServiceAssetsRepository extends Repository {
                 ? input.ownerId
                 : null,
           customerAddressId:
-            input.ownerType === "SUPPLIER" ? null : input.customerAddressId,
-          aquariumId: input.ownerType === "SUPPLIER" ? null : input.aquariumId,
+            input.ownerType === "SUPPLIER" && ownerMoves
+              ? null
+              : input.customerAddressId,
+          aquariumId:
+            (input.ownerType === "SUPPLIER" && ownerMoves) || leavesTank
+              ? null
+              : input.aquariumId,
           /**
            * Vevo tulajdonosra valtaskor az alegyseg TORLODIK, ahogy a cim is
            * torlodik szallitora valtaskor: a ket mezo egymast zarja ki.
@@ -2735,25 +2796,10 @@ export class ServiceAssetsRepository extends Repository {
           HA EZ VALAHA MEGNYILIK, az kulon dontes, es ide kell irni, kitol es
           mikor.
 
-        KET FELTETEL: az eszkoz a keroe, ES a fajta lathato neki. Aki nem latja,
-        ne is torolhesse -- egy torles kulonben a LETEZEST is elarulna arrol,
-        amit meg sem lat.
-
-        === ES EZ A SOR 2026-09-21 OTA SZUKEBB, MINT AZ OLVASAS. SZANDEKOSAN. ===
-
-        Korabban itt is ugyanaz a szabaly allt, mint az olvaso agakon. Azok
-        aznap atalltak a LISTA lathatosagara (a reszlegen at is beenged), mert
-        Balazs igy mondta ki a szabalyt az eszkozok LATASARA.
-
-        A TORLESRE NEM MONDTA KI. A "latja, tehat torolhesse" nem kovetkezik a
-        "latja" mondatbol, es a ketto ara nem egyforma: egy elmaradt torles
-        panaszt szul, egy kereetlen torles visszafordithatatlan.
-
-        Ezert marad `rowBelongsToScope` -- a szukebb alak --, amig valaki, akinek
-        joga van kimondani, nem donti el. A kulonbseg KOVETKEZMENYE ma nulla: a
-        partner-fiokok egyike sem tulajdonosa egyetlen eszkoznek sem, tehat ezen
-        az agon ma egyetlen torles sem mehet at. Ha a szabaly egyszer kinyilik,
-        EZ a sor az, amit at kell irni.
+        2026-12-30 (acrobot, a biztonsagi atvizsgalasbol): A PARTNER SEMMIT NEM
+        TAVOLIT EL. A szolgaltatas meg e metodus elott megtagadja (annak, aki
+        a csatolmanyt latja, 403; aki nem, annak 404). Ez a ket ellenorzes
+        masodik kapukent marad: az eszkoz a keroe, ES a fajta lathato neki.
       */
       if (!rowBelongsToScope(document.asset, scope)) return false;
       if (!scopeMaySeeDocumentType(document.type, scope)) return false;
@@ -3106,6 +3152,28 @@ export class ServiceAssetsRepository extends Repository {
         : undefined,
       createdAt: document.createdAt.toISOString(),
     };
+  }
+
+  /** Whether the caller can see this aquarium, by the aquarium list's own rule. */
+  async aquariumInReach(
+    aquariumId: string,
+    scope: PartnerScope,
+    assignedUnitIds: readonly string[],
+  ): Promise<boolean> {
+    const found = await prisma.aquarium.findFirst({
+      where: {
+        AND: [
+          { id: aquariumId },
+          aquariumVisibilityWhere({
+            scope,
+            unitIds: assignedUnitIds,
+            mode: "WRITE",
+          }),
+        ],
+      },
+      select: { id: true },
+    });
+    return found !== null;
   }
 
   /**
