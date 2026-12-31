@@ -242,11 +242,11 @@ jelszó ellenőrzése ELŐTT egy közös fékre kérdez (`auth/login-throttle.ts
 
 - Csak a SIKERTELEN próbálkozás számít. Fiókonként (a beírt e-mail cím,
   levágva és kisbetűsítve, akkor is, ha ilyen fiók nincs) 15 percen belül 5
-  hiba zárol; címenként 30 hiba zárol. A cím a látogatóé: a web szervere
-  egy közös titokkal (`OS_WEB_PROXY_SECRET`) igazolja az API felé, nélküle a
+  hiba zárol; címenként 30 hiba zárol. A cím a látogatóé: a web és a partner
+  portál szervere egy közös titokkal (`OS_WEB_PROXY_SECRET`) igazolja az API felé, nélküle a
   saját proxynk által írt utolsó `X-Forwarded-For` elem számít. Ha a titok az
-  egyik oldalon hiányzik, minden webes látogató EGY címnek számít; az API ezt
-  induláskor és az első ilyen kérésnél kiírja (kártya 80d19ef1).
+  egyik oldalon hiányzik, annak az appnak minden látogatója EGY címnek számít; az API ezt
+  induláskor és az első ilyen kérésnél kiírja (kártya 80d19ef1, b859d35a).
 - A fék a PÁRHUZAMOS kéréseket is fogja: a jelszó ellenőrzése (scrypt) előtt
   minden kérés FOGLAL egy helyet a fiókon és a címen, és a már számolt hibák
   plusz a folyamatban lévő próbák együtt nem érhetik el a határt. Egy hullámban
