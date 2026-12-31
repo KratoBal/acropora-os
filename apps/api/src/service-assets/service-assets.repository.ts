@@ -846,7 +846,8 @@ export class ServiceAssetsRepository extends Repository {
    * `name` mezőn, és ez SZÁNDÉKOSAN marad így -- ez figyelmeztetés, nem
    * megkötés, tehát az azonos név a mentés után is átmegy.
    *
-   * SZÁNDÉKOSAN NEM SZŰKÍTETT VEVŐNKÉNT: a `assetSummaryInclude` és a
+   * A BELSŐ HÍVÓNAK SZÁNDÉKOSAN NEM SZŰKÍTETT VEVŐNKÉNT, minden más hívó a
+   * saját listájának láthatóságát kapja. A `assetSummaryInclude` és a
    * `unitPaths`/`toListItem` pár ugyanazt az alakot adja vissza, mint a
    * lista végpont, hogy a hívó lássa, KI és HOL a másik.
    */
