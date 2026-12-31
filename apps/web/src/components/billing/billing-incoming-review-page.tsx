@@ -10,6 +10,7 @@ import {
   Skeleton,
 } from "@acropora/ui";
 import {
+  incomingDocumentPath,
   hasPermission,
   INCOMING_BANK_MATCH_LABELS,
   INCOMING_READING_FIELD_LABELS,
@@ -18,10 +19,13 @@ import {
   INCOMING_REVIEW_LABELS,
   PERMISSIONS,
   POSSIBLE_DUPLICATE_CODE,
+  SAME_INVOICE_CODE,
+  type IncomingClosedAsCopy,
   type IncomingDocumentReview,
   type IncomingReadingField,
   type IncomingReadingValues,
 } from "@acropora/types";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
@@ -108,9 +112,13 @@ export function BillingIncomingReviewPage({ itemId }: { itemId: string }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   /** a szerver kérdése: bent van-e már ez a számla más szállító-azonosítóval */
-  const [duplicateQuestion, setDuplicateQuestion] = useState<string | null>(
-    null,
-  );
+  const [duplicateQuestion, setDuplicateQuestion] = useState<{
+    text: string;
+    /** a szállító is egyezik: nincs miben dönteni, csak a lezárás marad */
+    certain: boolean;
+  } | null>(null);
+  /** lezárva: melyik bent lévő számla másolataként */
+  const [closedAs, setClosedAs] = useState<IncomingClosedAsCopy | null>(null);
   const [busy, setBusy] = useState(false);
 
   const accept = (next: IncomingDocumentReview) => {
@@ -167,13 +175,37 @@ export function BillingIncomingReviewPage({ itemId }: { itemId: string }) {
           : "Jóváhagyva. A számla adata mostantól a könyvelői csomagba is bekerül.",
       );
     } catch (cause) {
-      if (cause instanceof ApiError && cause.code === POSSIBLE_DUPLICATE_CODE)
-        setDuplicateQuestion(cause.message);
+      if (
+        cause instanceof ApiError &&
+        (cause.code === POSSIBLE_DUPLICATE_CODE ||
+          cause.code === SAME_INVOICE_CODE)
+      )
+        setDuplicateQuestion({
+          text: cause.message,
+          certain: cause.code === SAME_INVOICE_CODE,
+        });
       else
         setActionError(
           cause instanceof Error ? cause.message : "A művelet nem sikerült.",
         );
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const closeAsCopy = async () => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      setClosedAs(
+        await billingDocumentsApi.closeIncomingReviewAsCopy(token, itemId),
+      );
+    } catch (cause) {
+      setActionError(
+        cause instanceof Error ? cause.message : "A lezárás nem sikerült.",
+      );
+    } finally {
+      setDuplicateQuestion(null);
       setBusy(false);
     }
   };
@@ -215,6 +247,27 @@ export function BillingIncomingReviewPage({ itemId }: { itemId: string }) {
     return (
       <PilotThemeRoot theme="light" className="space-y-6">
         <Skeleton className="h-72" />
+      </PilotThemeRoot>
+    );
+
+  if (closedAs)
+    return (
+      <PilotThemeRoot theme="light" className="space-y-6">
+        <PilotBackLink href={`${BILLING_LIST_PATH}?nezet=bejovo`} flush>
+          Bejövő számlák
+        </PilotBackLink>
+        <Alert
+          title="Lezárva másolatként"
+          description={`Ez a számla már bent van: ${closedAs.supplierName}, ${closedAs.documentNumber}. A másolatból nem lett külön számla, és a listáról lekerült. A lezárást a bent lévő számla lapján vonhatod vissza.`}
+          action={
+            <Link
+              href={incomingDocumentPath(closedAs.invoiceId)}
+              className="text-sm font-semibold text-pilot-aqua-700 underline"
+            >
+              A bent lévő számla megnyitása
+            </Link>
+          }
+        />
       </PilotThemeRoot>
     );
 
@@ -347,17 +400,47 @@ export function BillingIncomingReviewPage({ itemId }: { itemId: string }) {
                     role="alert"
                     className="space-y-3 rounded-lg bg-pilot-accent-warm-soft p-3 text-sm text-pilot-accent-warm-text"
                   >
-                    <p className="font-semibold">Bent van már ez a számla?</p>
-                    <p>{duplicateQuestion}</p>
-                    <p>Ha ugyanaz, ne hagyd jóvá még egyszer.</p>
-                    <PilotButton
-                      size="regular"
-                      variant="secondary"
-                      onClick={() => void run("approve-other")}
-                      disabled={busy}
-                    >
-                      Két külön számla, jóváhagyom
-                    </PilotButton>
+                    <p className="font-semibold">
+                      {duplicateQuestion.certain
+                        ? "Ez a számla már bent van"
+                        : "Bent van már ez a számla?"}
+                    </p>
+                    <p>{duplicateQuestion.text}</p>
+                    {item.origin === "PURCHASE" ? (
+                      <p>
+                        Ha ugyanaz, ne hagyd jóvá még egyszer. A beszerzésből
+                        jött sor itt nem zárható le.
+                      </p>
+                    ) : (
+                      <>
+                        <p>
+                          {duplicateQuestion.certain
+                            ? "Lezáráskor"
+                            : "Ha ugyanaz, zárd le másolatként:"}{" "}
+                          a bent lévő számla marad, ez a listáról lekerül.
+                          {item.bankMatch.debits.length
+                            ? " A hozzá párosított banki terhelés újra számlát keres magának."
+                            : ""}
+                        </p>
+                        <PilotButton
+                          size="regular"
+                          onClick={() => void closeAsCopy()}
+                          disabled={busy}
+                        >
+                          Ugyanaz a számla, lezárom
+                        </PilotButton>
+                      </>
+                    )}
+                    {duplicateQuestion.certain ? null : (
+                      <PilotButton
+                        size="regular"
+                        variant="secondary"
+                        onClick={() => void run("approve-other")}
+                        disabled={busy}
+                      >
+                        Két külön számla, jóváhagyom
+                      </PilotButton>
+                    )}
                   </div>
                 ) : (
                   <PilotButton

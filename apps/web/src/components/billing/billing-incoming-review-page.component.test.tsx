@@ -31,6 +31,7 @@ const api = vi.hoisted(() => ({
   incomingReview: vi.fn(),
   saveIncomingReview: vi.fn(),
   approveIncomingReview: vi.fn(),
+  closeIncomingReviewAsCopy: vi.fn(),
   incomingPdf: vi.fn(),
 }));
 vi.mock("@/lib/api/billing-documents", () => ({ billingDocumentsApi: api }));
@@ -234,6 +235,92 @@ describe("the review page", () => {
     expect(api.approveIncomingReview.mock.calls[1]![2]).not.toHaveProperty(
       "confirmedNotDuplicate",
     );
+  });
+
+  /*
+    UGYANAZ, LEZÁROM (kártya 92b141d0). MI PIROSÍT: ha a lezárás jóváhagyást is küldene; ha a lap utána még szerkeszthető maradna, vagy nem
+    vinne a bent lévő számlához; ha a szerver mondata elveszne; ha a beszerzésből jött sor is lezárható volna.
+  */
+  it("the same invoice: closes the row, and leads to the one that is in", async () => {
+    api.approveIncomingReview
+      .mockReset()
+      .mockRejectedValue(
+        new ApiError("Már van bent egy ilyen.", 409, "possible_duplicate"),
+      );
+    api.closeIncomingReviewAsCopy
+      .mockReset()
+      .mockRejectedValueOnce(new ApiError("Közben más döntött.", 409))
+      .mockResolvedValue({
+        invoiceId: "ibd-7",
+        documentNumber: "KIT-2026-0042",
+        supplierName: "Kitalált Előfizetés Inc.",
+      });
+    render(<BillingIncomingReviewPage itemId="mailbox:mail-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Jóváhagyás" }));
+    const close = { name: "Ugyanaz a számla, lezárom" };
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "A hozzá párosított banki terhelés újra számlát keres magának.",
+    );
+    fireEvent.click(await screen.findByRole("button", close));
+    expect(await screen.findByText("Közben más döntött.")).toBeInTheDocument();
+    expect(screen.queryByText("Bent van már ez a számla?")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Jóváhagyás" }));
+    fireEvent.click(await screen.findByRole("button", close));
+    expect(await screen.findByText("Lezárva másolatként")).toBeInTheDocument();
+    expect(api.closeIncomingReviewAsCopy.mock.calls).toEqual([
+      ["token-1", "mailbox:mail-1"],
+      ["token-1", "mailbox:mail-1"],
+    ]);
+    expect(api.approveIncomingReview).toHaveBeenCalledTimes(2);
+    expect(
+      screen.getByRole("link", { name: "A bent lévő számla megnyitása" }),
+    ).toHaveAttribute("href", "/penzugy/szamlazas/bejovo/ibd-7");
+    expect(screen.queryByLabelText("Bruttó")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Jóváhagyás" })).toBeNull();
+  });
+
+  // MI PIROSÍT: ha a biztos másolatnál is két válasz állna: a jóváhagyást a szerver megerősítve sem engedi, a gomb zsákutca volna
+  it("the same supplier too: closing is the only answer", async () => {
+    api.approveIncomingReview
+      .mockReset()
+      .mockRejectedValue(
+        new ApiError("Lezárhatod másolatként.", 409, "same_invoice"),
+      );
+    render(<BillingIncomingReviewPage itemId="mailbox:mail-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Jóváhagyás" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /^Ez a számla már bent van\s*Lezárhatod másolatként\.\s*Lezáráskor a bent lévő számla marad/,
+    );
+    expect(
+      screen.getByRole("button", { name: "Ugyanaz a számla, lezárom" }),
+    ).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: "Két külön számla, jóváhagyom" }),
+    ).toBeNull();
+  });
+
+  it("a row from purchasing has no closing answer", async () => {
+    const purchase = review();
+    api.incomingReview.mockResolvedValue({
+      ...purchase,
+      item: { ...purchase.item, origin: "PURCHASE" },
+    });
+    api.approveIncomingReview
+      .mockReset()
+      .mockRejectedValue(
+        new ApiError("Már van bent egy ilyen.", 409, "possible_duplicate"),
+      );
+    render(<BillingIncomingReviewPage itemId="purchase:pi-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Jóváhagyás" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /Ha ugyanaz, ne hagyd jóvá még egyszer\. A beszerzésből jött sor itt nem zárható le\./,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Ugyanaz a számla, lezárom" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Két külön számla, jóváhagyom" }),
+    ).toBeInTheDocument();
   });
 
   it("another 409 stays an error, without an answer to give", async () => {
