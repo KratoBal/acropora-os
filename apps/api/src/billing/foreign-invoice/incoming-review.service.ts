@@ -10,6 +10,7 @@ import {
   INCOMING_READING_FIELDS,
   INCOMING_READING_FIELD_LABELS,
   INCOMING_READING_REQUIRED,
+  POSSIBLE_DUPLICATE_CODE,
   type IncomingDocumentReview,
   type IncomingReadingField,
   type IncomingReadingSource,
@@ -60,6 +61,7 @@ import {
   incomingRowFor,
   lockIncomingKey,
   otherSourceRowFor,
+  possibleDuplicateOf,
   PURCHASE_ITEM_PREFIX,
   PURCHASE_KIND_CODE,
   PURCHASE_SOURCE,
@@ -271,6 +273,19 @@ export class DuplicateIncomingError extends ConflictException {
   }
 }
 
+/**
+ * Lehet, hogy ez a számla már bent van, csak a szállító azonosítója más a két sorban (`possibleDuplicateOf`). A kolléga dönt: a
+ * `confirmedNotDuplicate` jelzéssel a jóváhagyás átmegy. Az automatikus jóváhagyás nem dönt helyette, a sor ellenőrizendő marad.
+ */
+export class PossibleDuplicateError extends ConflictException {
+  constructor(row: { supplierName: string; issueDate: Date }) {
+    super({
+      code: POSSIBLE_DUPLICATE_CODE,
+      message: `Ugyanezzel a számlaszámmal, összeggel és pénznemmel már van bent egy számla: ${row.supplierName}, ${row.issueDate.toISOString().slice(0, 10)}. A szállító azonosítója a kettőben más, ezért nézd meg, nem ugyanaz-e.`,
+    });
+  }
+}
+
 /** Az olvasat a beolvasás óta megváltozott: az automatikus jóváhagyás nem ír rá. */
 class ReadingChangedError extends Error {
   constructor() {
@@ -429,9 +444,10 @@ export class IncomingReviewService {
     itemId: string,
     input: IncomingReviewInput | null,
     userId: string,
+    confirmedNotDuplicate = false,
   ): Promise<IncomingDocumentReview> {
     if (itemId.startsWith(PURCHASE_ITEM_PREFIX))
-      return this.purchaseApprove(itemId, input, userId);
+      return this.purchaseApprove(itemId, input, userId, confirmedNotDuplicate);
     const documentId = this.documentIdOf(itemId);
     const pairings = await this.missing.documentPairings();
     const existing = await this.storedReadingOf(documentId, pairings);
@@ -454,6 +470,7 @@ export class IncomingReviewService {
       userId,
       {
         action: "billing.incoming-reading.approved",
+        confirmedNotDuplicate,
         // mely mezőket írt át ember a kinyerthez képest
         metadata: (reading) => ({
           manualFields: Object.entries(
@@ -482,6 +499,8 @@ export class IncomingReviewService {
     audit: {
       action: string;
       metadata: (reading: StoredReading) => Prisma.InputJsonObject;
+      /** ember kimondta, hogy a hasonló, bent lévő számla egy másik; az automatikus jóváhagyásnál soha */
+      confirmedNotDuplicate?: boolean;
       /**
        * Az első lépés a tranzakcióban (barracuda #1790): az automatikus jóváhagyás
        * itt írja az olvasatot, feltételesen. Ha dob, semmi nem íródik.
@@ -524,6 +543,12 @@ export class IncomingReviewService {
         ? await incomingRowFor(tx, values.documentNumber!, key)
         : null;
       if (same) throw new DuplicateIncomingError(same.source);
+      const similar = await this.similarRow(
+        tx,
+        values,
+        key,
+        audit.confirmedNotDuplicate === true,
+      );
       const now = new Date();
       const row = await tx.incomingBillingDocument.create({
         data: {
@@ -575,6 +600,7 @@ export class IncomingReviewService {
             documentId,
             readingId: reading.id,
             ...audit.metadata(reading),
+            ...(similar ? { confirmedNotDuplicateOf: similar.id } : {}),
           },
         },
       });
@@ -716,7 +742,8 @@ export class IncomingReviewService {
               basis: null,
               reason:
                 error instanceof ReadingChangedError ||
-                error instanceof DuplicateIncomingError
+                error instanceof DuplicateIncomingError ||
+                error instanceof PossibleDuplicateError
                   ? error.message
                   : "közben jóváhagyták",
               written: false,
@@ -1256,6 +1283,25 @@ export class IncomingReviewService {
   }
 
   /**
+   * A HASONLÓ, BENT LÉVŐ SZÁMLA (kártya e0424f64): megerősítés nélkül megállítja a jóváhagyást, megerősítve az azonosítója a naplóba kerül.
+   */
+  private async similarRow(
+    tx: Prisma.TransactionClient,
+    values: IncomingReadingValues,
+    key: string | null,
+    confirmed: boolean,
+  ): Promise<{ id: string } | null> {
+    const similar = await possibleDuplicateOf(tx, {
+      number: values.documentNumber!,
+      key,
+      gross: asDecimal(values.grossAmount)!,
+      currency: values.currency!,
+    });
+    if (similar && !confirmed) throw new PossibleDuplicateError(similar);
+    return similar;
+  }
+
+  /**
    * JÓVÁHAGYÁS a beszerzésből jött sorra: ugyanaz a lépéssor, mint a
    * postafiókosnál, de a sor `PURCHASE` forrású, és a beszerzési számlára
    * mutat. Kép nélkül nem hagyható jóvá: a könyvelőnek a PDF kell.
@@ -1264,6 +1310,7 @@ export class IncomingReviewService {
     itemId: string,
     input: IncomingReviewInput | null,
     userId: string,
+    confirmedNotDuplicate: boolean,
   ): Promise<IncomingDocumentReview> {
     const subject = await this.purchaseSubject(itemId);
     const documentId = scanOf(subject);
@@ -1317,6 +1364,12 @@ export class IncomingReviewService {
       });
       if (taken)
         throw new ConflictException("Ez a számla már jóvá van hagyva.");
+      const similar = await this.similarRow(
+        tx,
+        values,
+        key,
+        confirmedNotDuplicate,
+      );
       const now = new Date();
       const row = await tx.incomingBillingDocument.create({
         data: {
@@ -1368,6 +1421,7 @@ export class IncomingReviewService {
             documentId,
             readingId: reading.id,
             purchaseInvoiceId: subject.purchaseInvoiceId,
+            ...(similar ? { confirmedNotDuplicateOf: similar.id } : {}),
             manualFields: Object.entries(
               (reading.sources ?? {}) as Record<string, string>,
             )

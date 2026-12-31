@@ -17,6 +17,7 @@ import {
   INCOMING_READING_SOURCE_LABELS,
   INCOMING_REVIEW_LABELS,
   PERMISSIONS,
+  POSSIBLE_DUPLICATE_CODE,
   type IncomingDocumentReview,
   type IncomingReadingField,
   type IncomingReadingValues,
@@ -25,6 +26,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
+import { ApiError } from "@/lib/api/client";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
 import { BILLING_LIST_PATH, formatDay } from "./billing-document-table";
 import { formatMoney } from "./billing-editor-state";
@@ -105,6 +107,10 @@ export function BillingIncomingReviewPage({ itemId }: { itemId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** a szerver kérdése: bent van-e már ez a számla más szállító-azonosítóval */
+  const [duplicateQuestion, setDuplicateQuestion] = useState<string | null>(
+    null,
+  );
   const [busy, setBusy] = useState(false);
 
   const accept = (next: IncomingDocumentReview) => {
@@ -136,10 +142,11 @@ export function BillingIncomingReviewPage({ itemId }: { itemId: string }) {
     return () => controller.abort();
   }, [load]);
 
-  const run = async (kind: "save" | "approve") => {
+  const run = async (kind: "save" | "approve" | "approve-other") => {
     if (!form) return;
     setBusy(true);
     setActionError(null);
+    setDuplicateQuestion(null);
     setNotice(null);
     try {
       const values = toValues(form);
@@ -149,7 +156,9 @@ export function BillingIncomingReviewPage({ itemId }: { itemId: string }) {
           : await billingDocumentsApi.approveIncomingReview(
               token,
               itemId,
-              values,
+              kind === "approve-other"
+                ? { ...values, confirmedNotDuplicate: true }
+                : values,
             ),
       );
       setNotice(
@@ -158,9 +167,12 @@ export function BillingIncomingReviewPage({ itemId }: { itemId: string }) {
           : "Jóváhagyva. A számla adata mostantól a könyvelői csomagba is bekerül.",
       );
     } catch (cause) {
-      setActionError(
-        cause instanceof Error ? cause.message : "A művelet nem sikerült.",
-      );
+      if (cause instanceof ApiError && cause.code === POSSIBLE_DUPLICATE_CODE)
+        setDuplicateQuestion(cause.message);
+      else
+        setActionError(
+          cause instanceof Error ? cause.message : "A művelet nem sikerült.",
+        );
     } finally {
       setBusy(false);
     }
@@ -299,11 +311,13 @@ export function BillingIncomingReviewPage({ itemId }: { itemId: string }) {
                         }
                         value={form[field]}
                         readOnly={!editable}
-                        onChange={(value) =>
+                        onChange={(value) => {
+                          // the answer was about the values the question named
+                          setDuplicateQuestion(null);
                           setForm((current) =>
                             current ? { ...current, [field]: value } : current,
-                          )
-                        }
+                          );
+                        }}
                         className="h-10"
                       />
                     </label>
@@ -328,13 +342,32 @@ export function BillingIncomingReviewPage({ itemId }: { itemId: string }) {
               </p>
             ) : editable ? (
               <div className="flex flex-col gap-2">
-                <PilotButton
-                  size="regular"
-                  onClick={() => void run("approve")}
-                  disabled={busy}
-                >
-                  Jóváhagyás
-                </PilotButton>
+                {duplicateQuestion ? (
+                  <div
+                    role="alert"
+                    className="space-y-3 rounded-lg bg-pilot-accent-warm-soft p-3 text-sm text-pilot-accent-warm-text"
+                  >
+                    <p className="font-semibold">Bent van már ez a számla?</p>
+                    <p>{duplicateQuestion}</p>
+                    <p>Ha ugyanaz, ne hagyd jóvá még egyszer.</p>
+                    <PilotButton
+                      size="regular"
+                      variant="secondary"
+                      onClick={() => void run("approve-other")}
+                      disabled={busy}
+                    >
+                      Két külön számla, jóváhagyom
+                    </PilotButton>
+                  </div>
+                ) : (
+                  <PilotButton
+                    size="regular"
+                    onClick={() => void run("approve")}
+                    disabled={busy}
+                  >
+                    Jóváhagyás
+                  </PilotButton>
+                )}
                 <PilotButton
                   size="regular"
                   variant="secondary"

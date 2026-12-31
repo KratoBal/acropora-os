@@ -85,7 +85,7 @@ describe("eszköz-akvárium hozzárendelés: jog, kapacitás és DTO", () => {
    * mellékhatást -- az írást -- akkor is elérné, ha utána a kapacitás
    * hiánya miatt dobnánk).
    */
-  it("a service.assignAquarium() a hasAquariumAssetAssignCapability-t ellenőrzi update() előtt, és 403-at dob, ha hiányzik", () => {
+  it("a service.assignAquarium() a hasAquariumAssetAssignCapability-t ellenőrzi az írás előtt, és 403-at dob, ha hiányzik", () => {
     const src = olvas(SERVICE);
     const i = src.indexOf("async assignAquarium(");
     assert.notEqual(i, -1, "assignAquarium nincs a service-ben");
@@ -93,13 +93,13 @@ describe("eszköz-akvárium hozzárendelés: jog, kapacitás és DTO", () => {
     const block = src.slice(i, end);
     const kapacitasSor = block.indexOf("hasAquariumAssetAssignCapability");
     const forbiddenSor = block.indexOf("ForbiddenException");
-    const updateSor = block.indexOf("this.update(");
+    const updateSor = block.indexOf("this.write(");
     assert.ok(kapacitasSor !== -1, "nincs kapacitás-ellenőrzés");
     assert.ok(forbiddenSor !== -1, "nincs ForbiddenException a hiány esetére");
-    assert.ok(updateSor !== -1, "nincs this.update() hívás");
+    assert.ok(updateSor !== -1, "nincs this.write() hívás");
     assert.ok(
       kapacitasSor < forbiddenSor && forbiddenSor < updateSor,
-      "a sorrend nem kapacitás -> elutasítás -> update()",
+      "a sorrend nem kapacitás -> elutasítás -> írás",
     );
   });
 

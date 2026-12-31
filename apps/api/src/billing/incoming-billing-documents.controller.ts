@@ -40,7 +40,10 @@ import {
 } from "./incoming-number-correction.js";
 import { IncomingPaperOriginalDto } from "./dto/incoming-paper-original.dto.js";
 import { IncomingDocumentListQueryDto } from "./dto/incoming-document-list-query.dto.js";
-import { IncomingReviewDto } from "./dto/incoming-review.dto.js";
+import {
+  IncomingApprovalDto,
+  IncomingReviewDto,
+} from "./dto/incoming-review.dto.js";
 import { IncomingReviewService } from "./foreign-invoice/incoming-review.service.js";
 import {
   assignDocumentToIncomingRow,
@@ -166,13 +169,17 @@ export class IncomingBillingDocumentsController {
   @RequirePermissions(PERMISSIONS.FINANCE_MANAGE)
   approveReview(
     @Param("id") id: string,
-    @Body() input: IncomingReviewDto,
+    @Body() input: IncomingApprovalDto,
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<IncomingDocumentReview> {
-    const given = Object.values(input ?? {}).some(
-      (value) => value !== undefined,
+    const { confirmedNotDuplicate, ...values } = input ?? {};
+    const given = Object.values(values).some((value) => value !== undefined);
+    return this.reviews.approve(
+      id,
+      given ? values : null,
+      user.id,
+      confirmedNotDuplicate === true,
     );
-    return this.reviews.approve(id, given ? input : null, user.id);
   }
 
   @Get("incoming-documents/:id")

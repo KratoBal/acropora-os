@@ -716,6 +716,39 @@ export async function otherSourceRowFor(
   return incomingRowFor(transaction, number, key, PURCHASE_SOURCE);
 }
 
+/** A bejövő sorok, amiknek a száma a kulcs alakjára hozva ez, a szállítótól függetlenül. */
+async function rowsWithNumber(
+  transaction: Pick<
+    Prisma.TransactionClient,
+    "incomingBillingDocument" | "$queryRaw"
+  >,
+  number: string,
+  excludeSource: string | null = null,
+) {
+  const ids = excludeSource
+    ? await transaction.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "IncomingBillingDocument"
+    WHERE source <> ${excludeSource}
+      AND ${NUMBER_KEY_SQL("documentNumber")} = ${invoiceNumberKey(number)}`
+    : await transaction.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "IncomingBillingDocument"
+    WHERE ${NUMBER_KEY_SQL("documentNumber")} = ${invoiceNumberKey(number)}`;
+  return transaction.incomingBillingDocument.findMany({
+    where: { id: { in: ids.map((row) => row.id) } },
+    select: {
+      id: true,
+      source: true,
+      documentNumber: true,
+      supplierTaxNumber: true,
+      supplierEuTaxNumber: true,
+      supplierName: true,
+      issueDate: true,
+      currency: true,
+      grossAmount: true,
+    },
+  });
+}
+
 /**
  * BÁRMELY bejövő sor ugyanazzal a kulccsal (szám és szállító), egy forrás kizárásával vagy anélkül. A postafiókos
  * jóváhagyás ezzel nézi, hogy a számla nincs-e már bent (a niceshops R49010000026240667 kétszer: a 11-05-i levél és a
@@ -732,25 +765,7 @@ export async function incomingRowFor(
   /** a saját sor a számjavításnál: a régi kulcson önmagával nem ütközik */
   excludeId: string | null = null,
 ): Promise<{ id: string; source: string } | null> {
-  const ids = excludeSource
-    ? await transaction.$queryRaw<{ id: string }[]>`
-    SELECT id FROM "IncomingBillingDocument"
-    WHERE source <> ${excludeSource}
-      AND ${NUMBER_KEY_SQL("documentNumber")} = ${invoiceNumberKey(number)}`
-    : await transaction.$queryRaw<{ id: string }[]>`
-    SELECT id FROM "IncomingBillingDocument"
-    WHERE ${NUMBER_KEY_SQL("documentNumber")} = ${invoiceNumberKey(number)}`;
-  const rows = await transaction.incomingBillingDocument.findMany({
-    where: { id: { in: ids.map((row) => row.id) } },
-    select: {
-      id: true,
-      source: true,
-      documentNumber: true,
-      supplierTaxNumber: true,
-      supplierEuTaxNumber: true,
-      supplierName: true,
-    },
-  });
+  const rows = await rowsWithNumber(transaction, number, excludeSource);
   const row = rows.find(
     (candidate) =>
       candidate.id !== excludeId &&
@@ -761,6 +776,39 @@ export async function incomingRowFor(
       ) === key,
   );
   return row ? { id: row.id, source: row.source } : null;
+}
+
+/**
+ * EGY SOR, AMI UGYANEZ A SZÁMLA LEHET, CSAK A SZÁLLÍTÓJA MÁS KULCSON ÁLL (kártya e0424f64): a szám, a bruttó és a pénznem egyezik, a
+ * szállító kulcsa viszont nem (az egyik sor az adószámból, a másik a névből kapja; `incomingKey`). Az `incomingRowFor` ezt nem látja, így
+ * a számla második sort kapna. NEM bizonyosság: két szállító adhat ugyanolyan számot ugyanakkora összegről, ezért erre ember felel. A
+ * kulcs zárja csak a saját kulcsot fogja, tehát két egyszerre jóváhagyott sort ez nem lát.
+ */
+export async function possibleDuplicateOf(
+  transaction: Pick<
+    Prisma.TransactionClient,
+    "incomingBillingDocument" | "$queryRaw"
+  >,
+  invoice: {
+    number: string;
+    key: string | null;
+    gross: Prisma.Decimal;
+    currency: string;
+  },
+): Promise<{ id: string; supplierName: string; issueDate: Date } | null> {
+  const rows = await rowsWithNumber(transaction, invoice.number);
+  return (
+    rows.find(
+      (row) =>
+        row.currency === invoice.currency &&
+        row.grossAmount.equals(invoice.gross) &&
+        incomingKey(
+          row.documentNumber,
+          row.supplierTaxNumber ?? row.supplierEuTaxNumber,
+          row.supplierName,
+        ) !== invoice.key,
+    ) ?? null
+  );
 }
 
 /**
