@@ -551,6 +551,8 @@ export type ProjectionDatabase = Pick<
    */
   | "productKnowledgeFact"
   | "productCopy"
+  /** Whether the accepted dose is disputed (card c0625ab7): asked only for a product that has one. */
+  | "productEnrichmentFieldResult"
   /** A változatok vonalkódja (SEO P0 PR 4). */
   | "productBarcode"
   /** A natív célú definíciók: tömeg és méretek (SEO P0 PR 8). */
