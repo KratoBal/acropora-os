@@ -523,6 +523,38 @@ describe("WebshopOrderDetailPage", () => {
     ).toMatch(/^Ajándékkártya \(500\sFt visszaírva a kártyára\)$/);
   });
 
+  // card b5677bad: the same for the points of the customer
+  it("says on the points' row how much went back to the customer", async () => {
+    const credit = {
+      id: "cl_1",
+      kind: "loyalty",
+      label: "Hűségpont",
+      amount: 8000,
+      returned: 8500,
+    };
+    api.detail.mockResolvedValue({
+      ...detail,
+      totals: {
+        ...detail.totals,
+        credits: [
+          { ...credit, points: 8000 },
+          { ...credit, id: "cl_2", points: null },
+        ],
+      },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    expect(
+      (await screen.findAllByTestId("order-credit-label")).map(
+        (label) => label.textContent,
+      ),
+    ).toEqual([
+      expect.stringMatching(
+        /^Hűségpont \(8000 pont, 8500\sFt visszaírva a vevőnek\)$/,
+      ),
+      expect.stringMatching(/^Hűségpont \(8500\sFt visszaírva a vevőnek\)$/),
+    ]);
+  });
+
   it("shows the order the way the design does", async () => {
     api.detail.mockResolvedValue(detail);
     render(createElement(WebshopOrderDetailPage, { id: "order_38" }));

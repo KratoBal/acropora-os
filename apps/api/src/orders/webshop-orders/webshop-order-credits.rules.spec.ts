@@ -197,4 +197,64 @@ describe("orderCreditsOf: written back to the card", () => {
       [],
     );
   });
+
+  /* card b5677bad. What turns red: the invoice and the order's page carry points the customer got back */
+  const points = (id: string, amount: number, metadata: unknown = null) =>
+    line({ id, amount, metadata });
+
+  it("takes the points written back off the points' line, the amount and the count alike", () => {
+    assert.deepEqual(
+      orderCreditsOf({
+        credit_lines: [
+          points("cl_1", 16500, { points: 16500 }),
+          points("cl_2", -8000),
+          points("cl_3", -500),
+        ],
+      }),
+      [
+        {
+          id: "cl_1",
+          kind: "loyalty",
+          label: "Hűségpont",
+          amount: 8000,
+          points: 8000,
+          returned: 8500,
+        },
+      ],
+    );
+  });
+
+  it("counts the points by what they were worth, not one by one", () => {
+    const [credit] = orderCreditsOf({
+      credit_lines: [
+        points("cl_1", 5000, { points: 1000 }),
+        points("cl_2", -2000),
+      ],
+    });
+    assert.deepEqual([credit!.amount, credit!.points], [3000, 600]);
+  });
+
+  it("a write-back belongs to its own payer: points never lower a gift card with the same id", () => {
+    assert.deepEqual(
+      orderCreditsOf({
+        credit_lines: [
+          card("cl_1", 500, "same"),
+          line({ id: "cl_2", amount: -500, reference_id: "same" }),
+        ],
+      }).map((credit) => [credit.kind, credit.amount]),
+      [["gift_card", 500]],
+    );
+  });
+
+  it("drops the points when all of them went back", () => {
+    assert.deepEqual(
+      orderCreditsOf({
+        credit_lines: [
+          points("cl_1", 400, { points: 400 }),
+          points("cl_2", -400),
+        ],
+      }),
+      [],
+    );
+  });
 });

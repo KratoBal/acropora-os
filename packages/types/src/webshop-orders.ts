@@ -661,7 +661,7 @@ export interface WebshopOrderCredit {
   label: string;
   /** a jóváírt összeg (pozitív, a végösszeget csökkenti) */
   amount: number;
-  /** Written back to the gift card since (card d305e78a); `amount` is already without it. Absent: nothing went back. */
+  /** Written back since, to the gift card or the customer's points (cards d305e78a, b5677bad); `amount` and `points` are already without it. Absent: nothing went back. */
   returned?: number;
   /** a beváltott pontok száma (csak hűségpontnál, ha a sor megmondja) */
   points: number | null;
