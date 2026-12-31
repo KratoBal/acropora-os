@@ -26,25 +26,32 @@ const money = (value: unknown): number => {
 
 const cents = (value: number) => Math.round(value * 100) / 100;
 
+/** One payer of an order: a gift card, or the points of a customer. */
+const payerOf = (line: {
+  reference?: string | null;
+  reference_id?: string | null;
+}) => `${line.reference}:${line.reference_id ?? ""}`;
+
 /**
- * WHAT WAS WRITTEN BACK TO EACH GIFT CARD (card d305e78a): when the order costs less than the card paid on it (an item removed),
- * the shop gives the surplus back to the card and records it as a NEGATIVE `gift_card` line naming the same card. Read as one
- * with the card's own line, so the view, the "paid" sum and the invoice all carry what the card really paid.
+ * WHAT WAS WRITTEN BACK TO EACH GIFT CARD, AND TO THE CUSTOMER'S POINTS (cards d305e78a, b5677bad): when the order costs less than they
+ * paid on it (an item removed), the shop gives the surplus back and records it as a NEGATIVE line naming the same card or customer. Read
+ * as one with the payer's own line, so the view, the "paid" sum and the invoice all carry what was really paid with it.
  */
-function writtenBackByCard(
+function writtenBackByPayer(
   lines: NonNullable<MedusaOrderDetailRow["credit_lines"]>,
 ): Map<string, number> {
   const returned = new Map<string, number>();
   for (const line of lines) {
     const amount = money(line.amount);
     if (
-      line.reference === GIFT_CARD_CREDIT_REFERENCE &&
+      (line.reference === GIFT_CARD_CREDIT_REFERENCE ||
+        line.reference === LOYALTY_CREDIT_REFERENCE) &&
       line.reference_id &&
       amount < 0
     )
       returned.set(
-        line.reference_id,
-        cents((returned.get(line.reference_id) ?? 0) - amount),
+        payerOf(line),
+        cents((returned.get(payerOf(line)) ?? 0) - amount),
       );
   }
   return returned;
@@ -54,25 +61,30 @@ export function orderCreditsOf(
   order: Pick<MedusaOrderDetailRow, "credit_lines">,
 ): WebshopOrderCredit[] {
   const credits: WebshopOrderCredit[] = [];
-  const returned = writtenBackByCard(order.credit_lines ?? []);
+  const returned = writtenBackByPayer(order.credit_lines ?? []);
   for (const line of order.credit_lines ?? []) {
     const amount = money(line.amount);
     if (!(amount > 0)) continue;
+    const payer = payerOf(line);
+    const back = Math.min(amount, returned.get(payer) ?? 0);
+    if (back > 0) returned.set(payer, cents(returned.get(payer)! - back));
+    const paid = cents(amount - back);
+    if (!(paid > 0)) continue;
     if (line.reference === LOYALTY_CREDIT_REFERENCE) {
       const points = Number(line.metadata?.points);
       credits.push({
         id: line.id,
         kind: "loyalty",
         label: "Hűségpont",
-        amount,
-        points: Number.isInteger(points) && points > 0 ? points : null,
+        amount: paid,
+        // a point is worth the same on both lines
+        points:
+          Number.isInteger(points) && points > 0
+            ? Math.round((points * paid) / amount)
+            : null,
+        ...(back > 0 ? { returned: back } : {}),
       });
     } else if (line.reference === GIFT_CARD_CREDIT_REFERENCE) {
-      const card = line.reference_id ?? "";
-      const back = Math.min(amount, returned.get(card) ?? 0);
-      if (back > 0) returned.set(card, cents(returned.get(card)! - back));
-      const paid = cents(amount - back);
-      if (!(paid > 0)) continue;
       credits.push({
         id: line.id,
         kind: "gift_card",
