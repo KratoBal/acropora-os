@@ -37,9 +37,10 @@ const cents = (amount: string | number): number | null => {
   return Number.isFinite(value) ? Math.round(value * 100) : null;
 };
 
-function reading(document: PendingSuggestionDocument): {
+function reading(document: Pick<PendingSuggestionDocument, "textReading">): {
   gross: string | null;
   currency: string | null;
+  supplier: string | null;
 } {
   const r =
     document.textReading && typeof document.textReading === "object"
@@ -53,12 +54,16 @@ function reading(document: PendingSuggestionDocument): {
     typeof r.currency === "string" && r.currency.trim()
       ? r.currency.trim().toUpperCase()
       : null;
-  return { gross, currency };
+  const name = [r.supplierName, r.sellerName].find(
+    (value): value is string => typeof value === "string" && !!value.trim(),
+  );
+  return { gross, currency, supplier: name ?? null };
 }
 
 /**
  * A JAVASLAT ÉS A TERHELÉS KÉT JELE KÜLÖN (acrobot 64552: a lista elejére az megy, amelyiknek a szállítója ÉS összege is egyezik egy nyitott terheléssel). Ugyanaz az
  * ablak és ugyanaz a két jel, mint a `pendingSuggestionsFor`-nál; `inWindow` hamis, ha a dokumentum a terhelés napjától `WINDOW_DAYS`-nál távolabb érkezett.
+ * A SZÁLLÍTÓ KÉT HELYRŐL ISMERHETŐ FEL (kártya 448a20e7): a feladó tartományából, vagy a PDF-ből olvasott eladó nevéből (egy továbbított levél feladója nem a szállító).
  */
 export function pairSignals(
   item: {
@@ -72,7 +77,7 @@ export function pairSignals(
     PendingSuggestionDocument,
     "sender" | "receivedAt" | "createdAt" | "textReading"
   >,
-): { inWindow: boolean; byAmount: boolean; bySender: boolean } {
+): { inWindow: boolean; byAmount: boolean; bySupplier: boolean } {
   const booked = new Date(`${item.bookingDate}T00:00:00Z`).getTime();
   const day = (document.receivedAt ?? document.createdAt).getTime();
   const inWindow = Math.abs(day - booked) <= WINDOW_DAYS * DAY_MS;
@@ -83,12 +88,7 @@ export function pairSignals(
     cents: cents(a.amount),
     currency: a.currency.toUpperCase(),
   }));
-  const { gross, currency } = reading({
-    ...document,
-    id: "",
-    reviewState: null,
-    fileName: "",
-  });
+  const { gross, currency, supplier } = reading(document);
   const grossCents = gross === null ? null : cents(gross);
   const byAmount =
     grossCents !== null &&
@@ -100,7 +100,11 @@ export function pairSignals(
   return {
     inWindow,
     byAmount,
-    bySender: Boolean(sign && domain && domain.includes(sign)),
+    bySupplier: Boolean(
+      sign &&
+      (domain?.includes(sign) ||
+        (supplier && normalizeName(supplier).split(" ").includes(sign))),
+    ),
   };
 }
 

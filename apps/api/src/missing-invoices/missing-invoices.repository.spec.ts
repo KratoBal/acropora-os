@@ -690,6 +690,49 @@ describe("splitNotBookable: what the not-bookable mark removed, and why", () => 
       ],
     );
   });
+
+  // card 448a20e7. RED when: the mark on one of two rows of the same invoice also hides the row that stands, or leaves the marked copy a candidate
+  it("an invoice recorded twice, one copy marked: only that copy's document goes", () => {
+    const copy = doc({ id: "copy", number: "R-1" });
+    const good = doc({ id: "good", number: "R-1" });
+    const nav = doc({ id: "nav", number: "R-1" });
+    const ids = (
+      standing: { sourceDocumentIds: Set<string>; keys: Set<string> },
+      goodKey = "r-1|figma",
+    ) =>
+      splitNotBookable(
+        [copy, good, nav],
+        new Map([
+          ["copy", "r-1|figma"],
+          ["good", goodKey],
+          ["nav", "r-1|figma"],
+        ]),
+        {
+          sourceDocumentIds: new Set(["copy"]),
+          keys: new Set(["r-1|figma"]),
+          standing,
+        },
+      ).kept.map((d) => d.id);
+    assert.deepEqual(
+      ids({
+        sourceDocumentIds: new Set(["good"]),
+        keys: new Set(["r-1|figma"]),
+      }),
+      ["good", "nav"],
+    );
+    // the standing row carries a tax number, the copy only a name: its document is told by the row
+    assert.deepEqual(
+      ids({
+        sourceDocumentIds: new Set(["good"]),
+        keys: new Set(["r-1|3668997"]),
+      }),
+      ["good"],
+    );
+    assert.deepEqual(
+      ids({ sourceDocumentIds: new Set(), keys: new Set() }),
+      [],
+    );
+  });
 });
 
 /*

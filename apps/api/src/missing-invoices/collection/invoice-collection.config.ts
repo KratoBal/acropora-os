@@ -250,8 +250,10 @@ const BUDAPEST_DAY = new Intl.DateTimeFormat("en-CA", {
  *   2026-12-10.1  egy nem jelölt postafiókos bájtazonos példány nem ejti ki a gyűjtött számlát (#3386, Aquarioom CM9480): az első
  *                 futás a 150 napos ablak dokumentum nélküli DUPLICATE/SAME_CONTENT leveleit IS újraolvassa (csak a verzió
  *                 váltásakor, a napi újraolvasáskor nem: task os-begyujtes-ujrafeldolgozas)
+ *   2026-12-30.1  a "c/o" cella cégneve nem az eladó (kártya 448a20e7, Tesla Hrvatska): a továbbított számla szállítója felismerhető, és a
+ *                 Javasolt számlák tárolt UNASSIGNED sorai a mai olvasatot kapják
  */
-export const INVOICE_COLLECTION_RULES_VERSION = "2026-12-10.1";
+export const INVOICE_COLLECTION_RULES_VERSION = "2026-12-30.1";
 
 /**
  * Az UNMATCHED újraolvasás döntése: nincs még teljes futás, az utolsó teljes
