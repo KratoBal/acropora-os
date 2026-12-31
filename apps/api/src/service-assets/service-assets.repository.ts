@@ -2095,8 +2095,10 @@ export class ServiceAssetsRepository extends Repository {
           (input.ownerType === "CUSTOMER"
             ? existing.customerId !== input.ownerId
             : existing.supplierId !== input.ownerId);
-        // an asset moved to another unit does not stay in a tank that is known to
-        // stand elsewhere; a tank of unknown place, or one the caller names, stays
+        // an asset moved out of the tank's unit does not stay in the tank. The
+        // unit means its whole subtree, as in the list the portal assigns from; a
+        // move ABOVE the tank's unit takes it off, that list would not offer it
+        // there either. A tank of unknown place, or one the caller names, stays
         const newUnit = input.departmentId;
         const tankUnit =
           newUnit &&
@@ -2110,7 +2112,22 @@ export class ServiceAssetsRepository extends Repository {
                 })
               )?.departmentId
             : null;
-        const leavesTank = Boolean(tankUnit) && tankUnit !== newUnit;
+        let leavesTank = false;
+        if (newUnit && tankUnit && tankUnit !== newUnit) {
+          const { customerId } = await tx.worksheetDepartment.findUniqueOrThrow(
+            {
+              where: { id: tankUnit },
+              select: { customerId: true },
+            },
+          );
+          const units = await tx.worksheetDepartment.findMany({
+            where: { customerId },
+            select: { id: true, name: true, parentId: true },
+          });
+          leavesTank = !collectUnitSubtreeIds(units, tankUnit).includes(
+            newUnit,
+          );
+        }
         const data: Prisma.AssetUncheckedUpdateManyInput = {
           customerId:
             input.ownerType === undefined
