@@ -42,7 +42,14 @@ export type UserAuditMetadata = {
   customerId?: { from: string | null; to: string | null };
   /** only when it really changed: the admins are told about a role that gives more */
   role?: { from: UserRole; to: UserRole };
+  email?: { from: string; to: string };
+  /** an owner's or an admin's role or address changed: where the person is written to about it, the address before */
+  adminEmail?: string;
 };
+
+/** Who is told about the changes of accounts (`account-changes/`). */
+export const isAdminRole = (role: UserRole): boolean =>
+  role === "OWNER" || role === "ADMIN";
 
 /**
  * A NAPLO-BEJEGYZES EGY MODOSITASHOZ.
@@ -58,19 +65,26 @@ export type UserAuditMetadata = {
  */
 export function userAuditMetadata(input: {
   fields: Record<string, unknown>;
-  before: { customerId: string | null; role: UserRole };
-  after: { customerId: string | null; role: UserRole };
+  before: { customerId: string | null; role: UserRole; email: string };
+  after: { customerId: string | null; role: UserRole; email: string };
 }): UserAuditMetadata {
   const changedFields = Object.keys(input.fields).filter(
     (key) => key !== "expectedUpdatedAt",
   );
+  const roleChanged = input.before.role !== input.after.role;
+  const emailChanged = input.before.email !== input.after.email;
   return {
     changedFields,
     ...(input.fields.customerId !== undefined && {
       customerId: { from: input.before.customerId, to: input.after.customerId },
     }),
-    ...(input.before.role !== input.after.role && {
+    ...(roleChanged && {
       role: { from: input.before.role, to: input.after.role },
     }),
+    ...(emailChanged && {
+      email: { from: input.before.email, to: input.after.email },
+    }),
+    ...((roleChanged || emailChanged) &&
+      isAdminRole(input.before.role) && { adminEmail: input.before.email }),
   };
 }

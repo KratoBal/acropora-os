@@ -2,16 +2,17 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  accountChangePush,
+  accountChangeNotice,
   accountChangeText,
   type AuditRow,
+  concernedEmail,
   roleGivesMore,
   WATCHED,
 } from "./account-change-notice.js";
 
 /**
- * WHAT THE ADMINS ARE TOLD. RED when: a change that gives rights says nothing; one that takes them away, or an ordinary edit, sends a push; the
- * words do not say whose account it is and what became of it.
+ * WHAT THE ADMINS ARE TOLD. RED when: a change they have to hear about says nothing, an ordinary edit sends a push, or the words do not say
+ * whose account it is and what became of it.
  */
 const row = (action: string, metadata: unknown = {}, userId = "admin") =>
   ({
@@ -80,10 +81,38 @@ describe("the notice of an account change", () => {
     assert.equal(text("user.deactivated"), null);
   });
 
+  it("tells every change of an owner's or an admin's role, address and state", () => {
+    const adminEmail = "a@web.example";
+    const cases: [string, Record<string, unknown>, string][] = [
+      ["user.deactivated", {}, "Kikapcsolt admin fiók: Kitalált Anna"],
+      [
+        "user.updated",
+        { role: { from: "ADMIN", to: "SERVICE" } },
+        "Kitalált Anna: Admin helyett Szerviz",
+      ],
+      [
+        "user.updated",
+        { email: { from: adminEmail, to: "b@web.example" } },
+        "Kitalált Anna: új e-mail cím",
+      ],
+    ];
+    for (const [action, metadata, expected] of cases) {
+      assert.equal(text(action, { ...metadata, adminEmail }), expected);
+      assert.equal(
+        concernedEmail(row(action, { ...metadata, adminEmail })),
+        adminEmail,
+      );
+      // the same of anybody else: no notice, nobody to write to
+      assert.equal(text(action, metadata), null);
+      assert.equal(concernedEmail(row(action, metadata)), null);
+    }
+  });
+
   it("asks for no action it has no words for", () => {
     const telling: Record<string, unknown> = {
       "user.updated": { role: { from: "SERVICE", to: "ADMIN" } },
       "user.permissions-changed": { gained: ["x"] },
+      "user.deactivated": { adminEmail: "a@web.example" },
     };
     for (const action of WATCHED.actions)
       assert.ok(text(action, telling[action]), action);
@@ -98,24 +127,39 @@ describe("the notice of an account change", () => {
 
   it("puts who and when into the push, by the Budapest clock", () => {
     const at = new Date("2026-12-30T23:05:00Z");
-    const push = accountChangePush([{ text: "Új", actor: "Béla", at }]);
+    const push = accountChangeNotice([
+      { id: "a1", text: "Új", actor: "Béla", at },
+    ]);
     assert.equal(push.title, "Változás a hozzáférésekben");
     assert.match(push.body, /^Új\. Béla, 12\. 31\. 00:05$/);
     assert.match(
-      accountChangePush([{ text: "Új", actor: null, at }]).body,
+      accountChangeNotice([{ id: "a1", text: "Új", actor: null, at }]).body,
       /^Új\. Szerverparancs, /,
     );
   });
 
-  it("one push for many: four lines and the number of the rest", () => {
+  it("many changes: the whole list, and a short form for the push that names what it shows", () => {
     const at = new Date("2026-12-30T23:05:00Z");
-    const { title, body } = accountChangePush(
-      Array.from({ length: 6 }, (_, i) => ({ text: `v${i}`, actor: "B", at })),
-    );
+    const many = (length: number) =>
+      accountChangeNotice(
+        Array.from({ length }, (_, i) => ({
+          id: `a${i}`,
+          text: `v${i}`,
+          actor: "B",
+          at,
+        })),
+      );
+    const { title, body, subjects, short } = many(6);
     assert.equal(title, "6 változás a hozzáférésekben");
-    const lines = body.split("\n");
+    assert.deepEqual([body.split("\n").length, subjects.length], [6, 6]);
+    const lines = short!.body.split("\n");
     assert.equal(lines.length, 5);
     assert.match(lines[3]!, /^v3/);
-    assert.equal(lines[4], "és még 2");
+    assert.equal(lines[4], "és még 2, a teljes lista e-mailben");
+    assert.deepEqual(
+      short!.subjects.map(({ id }) => id),
+      ["a0", "a1", "a2", "a3"],
+    );
+    assert.equal(many(4).short, undefined);
   });
 });

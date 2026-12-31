@@ -725,13 +725,6 @@ describe("az anyagigény-értesítések célpontja", () => {
   });
 });
 
-/**
- * A PUSH-ATIRANYITAS -- LASD `push-redirect.ts`.
- *
- * A MERES A `recipients()`-nek atadott userId-listan all, NEM a kuldott
- * uzeneten: az allitas azt bizonyitja, hogy a KERDES iranyult at, nem csak a
- * valasz szurodott meg valahol kesobb.
- */
 describe("the access notice", () => {
   it("counts as reached only whose every device took it: the others get a mail", async () => {
     const recorded: Parameters<
@@ -782,6 +775,13 @@ describe("the access notice", () => {
   });
 });
 
+/**
+ * A PUSH-ATIRANYITAS -- LASD `push-redirect.ts`.
+ *
+ * A MERES A `recipients()`-nek atadott userId-listan all, NEM a kuldott
+ * uzeneten: az allitas azt bizonyitja, hogy a KERDES iranyult at, nem csak a
+ * valasz szurodott meg valahol kesobb.
+ */
 describe("push redirect (staging)", () => {
   it("változó NÉLKÜL a MAI viselkedés: a valódi userId-k mennek a lekérdezésbe", async () => {
     const { sender: apns } = sender();

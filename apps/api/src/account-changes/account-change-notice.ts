@@ -5,10 +5,12 @@ import {
   type UserRole,
 } from "@acropora/types";
 
+import type { AccessNotice } from "./admin-notice.service.js";
+
 /**
  * WHICH CHANGES THE ADMINS ARE TOLD ABOUT, AND IN WHAT WORDS: a new account, one that gets more rights than it had, a password set by somebody
- * else, a machine token, a replaced key of a connection. What takes rights away, and an ordinary edit, says nothing: a notice that comes every
- * day is not read on the day it matters.
+ * else, every change of an owner's or an admin's role, address and state, a machine token, a replaced key of a connection. An ordinary edit
+ * says nothing: a notice that comes every day is not read on the day it matters.
  */
 export interface AuditRow {
   id: string;
@@ -40,6 +42,7 @@ export const WATCHED = {
     "user.created",
     "user.updated",
     "user.activated",
+    "user.deactivated",
     "user.password-changed",
     "user.permissions-changed",
     "service_token.created",
@@ -65,6 +68,12 @@ export function roleGivesMore(from: unknown, to: unknown): boolean {
   return effectivePermissions({ role: to }).some((right) => !had.has(right));
 }
 
+/** The address of the owner or admin whose role, address or account was changed: that person is told too. `null`: nobody. */
+export function concernedEmail(row: AuditRow): string | null {
+  const { adminEmail } = object(row.metadata);
+  return typeof adminEmail === "string" ? adminEmail : null;
+}
+
 /** The change in a few words, or `null` when nobody has to be told. `name`: whose account it is. */
 export function accountChangeText(row: AuditRow, name: string): string | null {
   const data = object(row.metadata);
@@ -73,6 +82,8 @@ export function accountChangeText(row: AuditRow, name: string): string | null {
       return `Új felhasználó: ${name} (${roleName(data.role)})`;
     case "user.activated":
       return `Újra bekapcsolt fiók: ${name}`;
+    case "user.deactivated":
+      return concernedEmail(row) ? `Kikapcsolt admin fiók: ${name}` : null;
     case "user.password-changed":
       // one's own is an ordinary day
       return row.userId === row.entityId
@@ -86,9 +97,11 @@ export function accountChangeText(row: AuditRow, name: string): string | null {
       const role = object(data.role);
       const customer = object(data.customerId);
       const parts = [
-        ...("to" in role && roleGivesMore(role.from, role.to)
+        ...("to" in role &&
+        (concernedEmail(row) || roleGivesMore(role.from, role.to))
           ? [`${roleName(role.from)} helyett ${roleName(role.to)}`]
           : []),
+        ...(concernedEmail(row) && "email" in data ? ["új e-mail cím"] : []),
         // an account that belonged to a customer saw only that customer's; without it, everything its role may
         ...(customer.from && !customer.to ? ["már nem vevőhöz kötött"] : []),
       ];
@@ -111,32 +124,41 @@ const MOMENT = new Intl.DateTimeFormat("hu-HU", {
   minute: "2-digit",
 });
 
-/** Lines of one push; the rest is a number. */
+/** Lines of one push; the rest is a number, and an e-mail has them all. */
 export const LINES_IN_A_PUSH = 4;
 
 export interface AccountChange {
+  id: string;
   text: string;
   /** `null`: a command on the server, no signed-in person */
   actor: string | null;
   at: Date;
 }
 
-export function accountChangePush(changes: readonly AccountChange[]): {
-  title: string;
-  body: string;
-} {
-  const lines = changes
-    .slice(0, LINES_IN_A_PUSH)
-    .map(
-      ({ text, actor, at }) =>
-        `${text}. ${actor ?? "Szerverparancs"}, ${MOMENT.format(at)}`,
-    );
-  const rest = changes.length - lines.length;
+/** All the changes, and `short` when a push cannot hold them. */
+export function accountChangeNotice(
+  changes: readonly AccountChange[],
+): AccessNotice {
+  const lines = changes.map(
+    ({ text, actor, at }) =>
+      `${text}. ${actor ?? "Szerverparancs"}, ${MOMENT.format(at)}`,
+  );
+  const subjects = changes.map(({ id }) => ({ type: "AuditLog" as const, id }));
   return {
+    subjects,
     title:
       changes.length === 1
         ? "Változás a hozzáférésekben"
         : `${changes.length} változás a hozzáférésekben`,
-    body: [...lines, ...(rest > 0 ? [`és még ${rest}`] : [])].join("\n"),
+    body: lines.join("\n"),
+    ...(changes.length > LINES_IN_A_PUSH && {
+      short: {
+        subjects: subjects.slice(0, LINES_IN_A_PUSH),
+        body: [
+          ...lines.slice(0, LINES_IN_A_PUSH),
+          `és még ${changes.length - LINES_IN_A_PUSH}, a teljes lista e-mailben`,
+        ].join("\n"),
+      },
+    }),
   };
 }

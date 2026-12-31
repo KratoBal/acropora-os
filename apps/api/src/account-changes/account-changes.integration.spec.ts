@@ -13,6 +13,8 @@ import { integrationDatabaseGate } from "../common/integration-database.js";
 import { NotificationLogRepository } from "../notifications/notification-log.repository.js";
 import type { MailSender } from "../notifications/mail/mail.port.js";
 import type { NotificationsService } from "../notifications/notifications.service.js";
+import { main } from "../tasks/service-token.cli.js";
+import { ServiceTokenRepository } from "../tasks/service-token.repository.js";
 import { UsersRepository } from "../users/users.repository.js";
 import { AccountChangeRepository } from "./account-change.repository.js";
 import {
@@ -68,6 +70,7 @@ describe(
     ) => {
       const pushes: { userIds: readonly string[]; body: string }[] = [];
       const mails: { to: readonly string[]; text: string }[] = [];
+      const subjects: string[] = [];
       const repository = new AccountChangeRepository();
       const changes = repository.changesSince.bind(repository);
       repository.changesSince = async (since) =>
@@ -84,6 +87,7 @@ describe(
             notice: Parameters<NotificationsService["deliverAccessNotice"]>[0],
           ) => {
             pushes.push(notice);
+            subjects.push(...notice.subjects.map(({ id }) => id));
             if (push === "breaks") throw new Error("no push today");
             const delivered = push === "reaches";
             await log.recordAccessNotice({
@@ -108,7 +112,7 @@ describe(
       );
       const scheduler = new AccountChangeScheduler(repository, notices, log);
       const result = await scheduler.runOnce();
-      return { result, pushes, mails, scheduler };
+      return { result, pushes, mails, scheduler, subjects };
     };
 
     const activated = (id: string) =>
@@ -143,6 +147,7 @@ describe(
       await prisma.auditLog.deleteMany({
         where: { id: { in: rows.map((row) => row.id) } },
       });
+      await prisma.serviceToken.deleteMany({ where: { id: { in: ids } } });
       await prisma.user.deleteMany({ where: { id: { in: ids } } });
       await prisma.$disconnect();
     });
@@ -216,10 +221,165 @@ describe(
       ]);
     });
 
-    it("a list that would leave nobody is not applied", async () => {
+    it("with everybody left out nobody is told, and the change waits", async () => {
       await activated(admin);
       const all = ["Admin", "Telefonos", "Uj"].map(email).join(",");
-      assert.equal((await run("misses", { skip: all })).mails.length, 3);
+      const { result, mails } = await run("misses", { skip: all });
+      assert.deepEqual([result.reached, mails.length], [0, 0]);
+      assert.equal((await run("misses")).mails.length, 3);
+    });
+
+    it("a changed admin account is told to the others, and to its owner at the address before", async () => {
+      const update = async (id: string, data: Record<string, unknown>) => {
+        const { updatedAt } = await prisma.user.findUniqueOrThrow({
+          where: { id },
+        });
+        await users.update(
+          id,
+          { ...data, expectedUpdatedAt: updatedAt } as never,
+          admin,
+        );
+      };
+      const other = await person("Masik", "ADMIN");
+      const to = (
+        mails: { to: readonly string[]; text: string }[],
+        name: string,
+      ) => mails.filter((mail) => mail.to[0] === email(name));
+
+      await users.setActive(other, false, admin);
+      ids.push(
+        (
+          await users.create(
+            {
+              email: email("Kovetkezo"),
+              firstName: "Kovetkezo",
+              lastName: "Kitalált",
+              role: "SERVICE",
+            } as never,
+            admin,
+          )
+        ).id,
+      );
+      const off = await run("misses");
+      assert.equal(off.result.due, 2);
+      const [own, ...more] = to(off.mails, "Masik");
+      assert.match(
+        own!.text,
+        /^Kikapcsolt admin fiók: Kitalált Masik\. Kitalált Admin, /,
+      );
+      assert.match(own!.text, /a te fiókodat érinti/);
+      assert.doesNotMatch(own!.text, /Kovetkezo/);
+      assert.equal(more.length, 0);
+      assert.match(to(off.mails, "Admin")[0]!.text, /Masik.*\n.*Kovetkezo/);
+      assert.deepEqual((await run("misses")).mails, []);
+
+      await users.setActive(other, true, admin);
+      await update(other, { email: email("Atirt") });
+      const moved = await run("misses");
+      assert.match(
+        to(moved.mails, "Masik")[0]!.text,
+        /Kitalált Masik: új e-mail cím/,
+      );
+      assert.equal(to(moved.mails, "Atirt").length, 1);
+
+      await update(other, { role: "SERVICE" });
+      const lowered = await run("misses");
+      assert.match(
+        to(lowered.mails, "Atirt")[0]!.text,
+        /Admin helyett Szerviz/,
+      );
+      assert.equal(lowered.mails.length, 4);
+    });
+
+    it("the two lists are apart: an unreached person is written to again, the admins are not", async () => {
+      const other = await person("Harmadik", "ADMIN");
+      await users.setActive(other, false, admin);
+      const first = await run("reaches", { mailWorks: false });
+      assert.deepEqual(first.result, { outcome: "RAN", due: 1, reached: 1 });
+      // the same process waits before it writes again, and then does
+      const tries = () =>
+        prisma.domainEvent.count({
+          where: {
+            aggregateType: "AuditLogConcerned",
+            payload: { path: ["channel"], equals: "mail" },
+            aggregateId: { in: first.subjects },
+          },
+        });
+      assert.equal((await first.scheduler.runOnce()).outcome, "IDLE");
+      assert.equal(await tries(), 1);
+      first.scheduler.now = () =>
+        new Date(Date.now() + ACCOUNT_CHANGE_RETRY_MS);
+      await first.scheduler.runOnce();
+      assert.equal(await tries(), 2);
+      const second = await run("reaches");
+      assert.equal(second.result.outcome, "IDLE");
+      assert.deepEqual(
+        second.mails.map((mail) => mail.to[0]),
+        [email("Harmadik")],
+      );
+      assert.equal((await run("reaches")).mails.length, 0);
+      // a left-out one is not written to about its own account either
+      await users.setActive(other, true, admin);
+      await users.setActive(other, false, admin);
+      const { mails } = await run("reaches", { skip: email("Harmadik") });
+      assert.ok(mails.every((mail) => mail.to[0] !== email("Harmadik")));
+    });
+
+    it("more than a push can hold: everybody gets the whole list by e-mail, or the rest comes in the next one", async () => {
+      for (let i = 0; i < 6; i += 1) await activated(left);
+      const cut = await run("reaches", { mailWorks: false });
+      assert.deepEqual(cut.result, { outcome: "RAN", due: 6, reached: 1 });
+      const rest = await run("reaches");
+      assert.equal(rest.result.due, 2);
+      assert.doesNotMatch(rest.pushes[0]!.body, /és még/);
+
+      for (let i = 0; i < 6; i += 1) await activated(left);
+      const { mails } = await run("reaches");
+      assert.ok(mails.some((mail) => mail.to[0] === email("Telefonos")));
+      for (const mail of mails)
+        assert.equal(mail.text.match(/Újra bekapcsolt fiók/g)?.length, 6);
+      assert.equal((await run("reaches")).result.outcome, "IDLE");
+    });
+
+    it("a token made by the server's command is told as that", async () => {
+      const slug = `${PREFIX}-token`.toLowerCase();
+      const output: string[] = [];
+      const code = await main(
+        ["create", "--name", "Kitalált gép", "--slug", slug],
+        new ServiceTokenRepository(),
+        { stdout: (value) => output.push(value), stderr: () => {} },
+      );
+      assert.equal(code, 0);
+      const { id, token } = JSON.parse(output.join("")) as {
+        id: string;
+        token: string;
+      };
+      ids.push(id);
+      const { pushes } = await run("reaches");
+      assert.match(
+        pushes[0]!.body,
+        /^Új gépi token: Kitalált gép\. Szerverparancs, /,
+      );
+      const [row] = await prisma.auditLog.findMany({ where: { entityId: id } });
+      assert.equal(row!.userId, null);
+      assert.ok(!JSON.stringify(row).includes(token));
+      // no account to tie it to: neither a token nor a row
+      const before = await prisma.auditLog.count({
+        where: { entityType: "ServiceToken" },
+      });
+      await assert.rejects(
+        new ServiceTokenRepository().create({
+          name: "x",
+          slug: `${slug}-2`,
+          rawToken: "x",
+          dailyLimit: 1,
+          userEmail: email("nincs"),
+        }),
+      );
+      assert.equal(
+        await prisma.auditLog.count({ where: { entityType: "ServiceToken" } }),
+        before,
+      );
     });
 
     it("a sign-in and a lock leave a row without an address, an unknown account none", async () => {

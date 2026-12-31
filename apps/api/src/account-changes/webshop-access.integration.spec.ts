@@ -164,6 +164,26 @@ describe("Webshop access watch", { skip: gate.mode === "skip" }, () => {
     assert.equal(told.length, 3);
   });
 
+  it("reads a key's date as the shop does", async () => {
+    const { shop, scheduler, told } = await setup();
+    const key = (name: string, revoked_at: string) => ({
+      id: id(name),
+      title: name,
+      redacted: "sk_c***3",
+      revoked_at,
+    });
+    shop.keys = [
+      key("elmult", new Date(Date.now() - 60_000).toISOString()),
+      key("eljovendo", new Date(Date.now() + 60_000).toISOString()),
+      key("ertelmetlen", "nem dátum"),
+    ];
+    await scheduler.runOnce();
+    assert.match(told[0]!.body, /2 titkos kulcs/);
+    assert.match(told[0]!.body, /eljovendo/);
+    assert.match(told[0]!.body, /ertelmetlen/);
+    assert.doesNotMatch(told[0]!.body, /elmult/);
+  });
+
   it("a list that is cut short counts as unreadable", async () => {
     const { shop, scheduler, told } = await setup();
     shop.count = 500;

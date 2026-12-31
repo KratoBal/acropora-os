@@ -288,22 +288,17 @@ zár le.
 
 ### Belépések nyoma, és értesítés a hozzáférések változásáról
 
-Az auditnaplóba egy sor kerül minden sikeres jelszavas belépésről
-(`auth.signed-in`: ki, melyik kliens), és egy minden zárolásról
-(`auth.account-locked`, `auth.address-locked`). Egy-egy hibás próbáról nem, és
-nem létező fiókról sem. A hívó címe egyik sorban sincs benne.
+Az auditnaplóba egy sor kerül a sikeres jelszavas belépésről
+(`auth.signed-in`: ki, melyik kliens) és a zárolásról (`auth.account-locked`,
+`auth.address-locked`), a hívó címe nélkül.
 
-A tulajdonosok és az adminok értesítést kapnak az új vagy újra bekapcsolt
-fiókról, a több jogot adó változásról, a más által állított jelszóról, az új
-gépi tokenről és a kapcsolatok kulcsának cseréjéről
-(`apps/api/src/account-changes`). Az értesítés az auditnapló soraiból készül,
-ezért a parancssori változásról is megy; legfeljebb egy perc a késés. Push megy a
-telefonra, és e-mail is mindenkinek, akinek a pusht nem minden eszköze vette
-át (nincs telefonja, vagy a szolgáltató elutasította). Az
-`ACCESS_NOTICE_SKIP_EMAILS` listáján álló fiókok nem kapnak jelzést; ami velük
-történik, arról a többiek igen. Ugyanez az út szól, ha
-a webshopnak új admin fiókja vagy titkos kulcsa lett: ezt az OS negyedóránként
-olvassa, az első olvasás mindet felsorolja.
+A tulajdonosok és az adminok pushban és e-mailben értesülnek a fiókok, a
+szerepek, a gépi tokenek és a kapcsolat-kulcsok változásáról
+(`apps/api/src/account-changes`), az auditnapló soraiból, tehát a parancssori
+változásról is. Tulajdonos vagy admin fiókjának változásáról maga az érintett
+is kap levelet. Ugyanez az út szól a webshop admin fiókjairól és titkos
+kulcsairól. Az `ACCESS_NOTICE_SKIP_EMAILS` listáján a gépi fiókok állnak,
+amelyeknek nem kell értesítés.
 
 ### Jelszó beállítása egy felhasználónak
 

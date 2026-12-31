@@ -14,7 +14,7 @@ import { hashPassword } from "./password.util.js";
 import { retryOnSerializationConflict } from "../common/transaction-retry.util.js";
 import { revokeUserSessions } from "./session-revocation.js";
 import { DEFAULT_SIGNING_CODE } from "../worksheets/worksheet-signing-code.js";
-import { userAuditMetadata } from "./user-audit.js";
+import { isAdminRole, userAuditMetadata } from "./user-audit.js";
 import { USER_LIST_SORT } from "./user-list-sort.js";
 import { toUserDetail, toUserSummary } from "./user-view.js";
 import type {
@@ -378,8 +378,8 @@ export class UsersRepository extends Repository {
          */
         const metadata = userAuditMetadata({
           fields: input as unknown as Record<string, unknown>,
-          before: { customerId: existing.customerId, role: existing.role },
-          after: { customerId: user.customerId, role: user.role },
+          before: existing,
+          after: user,
         });
         await this.event(tx, "user.updated", id, actorId, metadata);
         await tx.auditLog.create({
@@ -467,6 +467,8 @@ export class UsersRepository extends Repository {
               entityId: id,
               metadata: {
                 email: user.email,
+                ...(!isActive &&
+                  isAdminRole(user.role) && { adminEmail: user.email }),
                 ...(revoked && {
                   revokedSessions: revoked.user,
                   revokedAssistantSessions: revoked.assistant,

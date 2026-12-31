@@ -40,8 +40,6 @@ const line = ({ kind, id, name }: MedusaAdminAccess) =>
  * this is the first look, and the notice lists all of them: a stranger who is there already must be seen too.
  *
  * OUR OWN KEY REPLACEMENT is told like any other new key, on purpose.
- *
- * NOT SEEN: one that came and went between two looks, and a changed password of an account that was there.
  */
 @Injectable()
 export class WebshopAccessScheduler implements OnModuleInit, OnModuleDestroy {

@@ -58,6 +58,15 @@ export interface AquariumMeasurementNotificationOutcome {
 }
 
 /**
+ * What an access notice is about: a row of the audit log, told to the admins; the same row, told to the person whose account it is; an account
+ * or a key of the webshop.
+ */
+export interface AccessSubject {
+  type: "AuditLog" | "AuditLogConcerned" | "WebshopAccess";
+  id: string;
+}
+
+/**
  * Writes down who was reached and who was not.
  *
  * A log line is enough while somebody is watching the process; this is for
@@ -70,12 +79,6 @@ export interface AquariumMeasurementNotificationOutcome {
  * somebody's phone; the colleague's id answers the question just as well, and
  * an event row is read by more people than the device table is.
  */
-/** What an access notice is about: a row of the audit log, or an account or a key of the webshop. */
-export interface AccessSubject {
-  type: "AuditLog" | "WebshopAccess";
-  id: string;
-}
-
 @Injectable()
 export class NotificationLogRepository extends Repository {
   constructor() {

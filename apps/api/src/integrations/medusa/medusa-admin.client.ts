@@ -2624,7 +2624,8 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
         name: email,
       })),
       ...keys
-        .filter((key) => !key.revoked_at)
+        // the shop's own rule: a key works until its date has passed; no date, or one that is no date, is a working key
+        .filter((key) => !(Date.parse(key.revoked_at ?? "") <= Date.now()))
         .map(({ id, title, redacted }) => ({
           kind: "key" as const,
           id,

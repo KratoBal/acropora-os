@@ -6,6 +6,7 @@ import {
   Optional,
 } from "@nestjs/common";
 
+import { TicketMailError } from "../notifications/mail/gmail-mail.sender.js";
 import {
   MAIL_SENDER,
   type MailSender,
@@ -20,6 +21,16 @@ import { AccountChangeRepository } from "./account-change.repository.js";
 
 const FOOTER =
   "Ezt a levelet az Acropora OS küldte a tulajdonosoknak és az adminoknak. Ha a változást nem ismered fel, szólj a többieknek, és nézd meg a Felhasználók lapot.";
+const FOOTER_CONCERNED =
+  "Ezt a levelet az Acropora OS küldte, mert a változás a te fiókodat érinti. Ha nem tudsz róla, szólj a tulajdonosnak vagy egy adminnak.";
+
+export interface AccessNotice {
+  subjects: readonly AccessSubject[];
+  title: string;
+  body: string;
+  /** what a push says instead when it cannot hold everything: these subjects only. Everybody gets the whole in an e-mail then. */
+  short?: { subjects: readonly AccessSubject[]; body: string };
+}
 
 /**
  * ACCESS_NOTICE_SKIP_EMAILS: admins who get no access notice, comma separated (an account of a machine, with no phone and no mail box). Only who
@@ -60,22 +71,18 @@ export class AdminNoticeService implements OnModuleInit {
   }
 
   /** `reached`: devices and mail boxes. Nobody reached: the caller asks again. */
-  async tell(notice: {
-    subjects: readonly AccessSubject[];
-    title: string;
-    body: string;
-  }): Promise<{ reached: number }> {
+  async tell({ short, ...notice }: AccessNotice): Promise<{ reached: number }> {
     const admins = await this.recipients();
     const push = await this.push(
-      notice,
+      { ...notice, ...short },
       admins.map((admin) => admin.id),
     );
     const attempts = [];
     for (const admin of admins)
-      if (!push.reachedUserIds.includes(admin.id))
+      if (short || !push.reachedUserIds.includes(admin.id))
         attempts.push({
           userId: admin.id,
-          ...(await this.post(admin.email, notice)),
+          ...(await this.post(admin.email, notice, FOOTER)),
         });
     await this.log.recordAccessNotice({
       subjects: notice.subjects,
@@ -87,20 +94,36 @@ export class AdminNoticeService implements OnModuleInit {
     };
   }
 
+  /** The person whose account it is, by e-mail. A left-out address counts as told: there is nobody behind it. */
+  async tellConcerned(
+    { subjects, title, body }: AccessNotice,
+    { userId, email }: { userId: string; email: string },
+  ): Promise<boolean> {
+    if (accessNoticeSkips(this.environment).has(email.toLowerCase()))
+      return true;
+    const attempt = await this.post(email, { title, body }, FOOTER_CONCERNED);
+    await this.log.recordAccessNotice({
+      subjects,
+      channel: "mail",
+      attempts: [{ userId, ...attempt }],
+    });
+    return attempt.delivered;
+  }
+
   private async recipients() {
     const admins = await this.repository.admins();
     const skips = accessNoticeSkips(this.environment);
     const kept = admins.filter(({ email }) => !skips.has(email.toLowerCase()));
-    if (kept.length > 0 || admins.length === 0) return kept;
-    this.logger.warn(
-      "ACCESS_NOTICE_SKIP_EMAILS would leave nobody to tell: it is not applied",
-    );
-    return admins;
+    if (kept.length === 0)
+      this.logger.error(
+        "Access notice: there is no owner or admin to tell. See ACCESS_NOTICE_SKIP_EMAILS",
+      );
+    return kept;
   }
 
   /** A push path that breaks altogether is the mail's case, not the end of the notice. */
   private async push(
-    notice: Parameters<AdminNoticeService["tell"]>[0],
+    notice: Omit<AccessNotice, "short">,
     userIds: readonly string[],
   ): Promise<{ sent: number; reachedUserIds: readonly string[] }> {
     try {
@@ -116,20 +139,26 @@ export class AdminNoticeService implements OnModuleInit {
     }
   }
 
-  /** One mail each: a bad address does not take the others with it. Only the error's name is kept, its text can quote the address. */
+  /** One mail each: a bad address does not take the others with it. Only the error's code or name is kept, its text can quote the address. */
   private async post(
     to: string,
     { title, body }: { title: string; body: string },
+    footer: string,
   ): Promise<{ delivered: boolean; reason?: string }> {
     try {
       await this.mail.send({
         to: [to],
         subject: title,
-        text: `${body}\n\n${FOOTER}`,
+        text: `${body}\n\n${footer}`,
       });
       return { delivered: true };
     } catch (error) {
-      const reason = error instanceof Error ? error.name : "unknown";
+      const reason =
+        error instanceof TicketMailError
+          ? error.code
+          : error instanceof Error
+            ? error.name
+            : "unknown";
       this.logger.warn(`Access notice: a mail was not sent (${reason})`);
       return { delivered: false, reason };
     }
