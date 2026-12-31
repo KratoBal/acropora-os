@@ -513,6 +513,17 @@ type WebshopTemplateFacts =
     }
   | {
       /**
+       * The confirmation of an account's address (commerce task megerositett-cim): sent when an account is opened, and again when its
+       * holder asks for it. Anybody can type anybody's address into a sign-up, so this mail may reach a person who asked for nothing:
+       * it carries NOTHING that was typed in. `customer_name` is null whatever the shop sends (`parseWebshopMailFacts`), and there is no
+       * order. The link works only for the signed-in holder of the account and lives for `valid_days`.
+       */
+      readonly template: "address-confirm";
+      readonly confirm_url: string;
+      readonly valid_days: number;
+    }
+  | {
+      /**
        * The notice that a Google sign-in was tied to the account (commerce
        * card 28d69de0, slice 3). `password_removed`: the account's
        * never-verified password was removed with the tie (someone else may
@@ -602,6 +613,7 @@ export const WEBSHOP_MAIL_KEYS = {
   "unas-password-setup": "WEBSHOP_UNAS_PASSWORD_SETUP",
   "google-link-confirm": "WEBSHOP_GOOGLE_LINK_CONFIRM",
   "google-linked": "WEBSHOP_GOOGLE_LINKED",
+  "address-confirm": "WEBSHOP_ADDRESS_CONFIRM",
   "stock-alert-confirm": "WEBSHOP_STOCK_ALERT_CONFIRM",
   "stock-alert-arrival": "WEBSHOP_STOCK_ALERT_ARRIVAL",
 } as const satisfies Record<WebshopMailTemplate, string>;
@@ -645,6 +657,13 @@ export function mailDay(
     day: "numeric",
   }).format(new Date(iso));
 }
+
+/** A link's lifetime in days: "7 nap" / "7 days". */
+const mailDays = (
+  days: number,
+  locale: WebshopMailLocale | undefined,
+): string =>
+  locale === "en" ? `${days} ${days === 1 ? "day" : "days"}` : `${days} nap`;
 
 /**
  * A link's lifetime as the mail says it: "15 perc" / "15 minutes" (whole minutes; one hour or more as whole hours: "1 óra" / "1 hour").
@@ -1937,6 +1956,15 @@ function templateContent(
     case "customer-deleted":
       return { values: {}, blocks: {} };
 
+    case "address-confirm":
+      return {
+        values: {
+          cim_megerosito_link: facts.confirm_url,
+          cim_link_ervenyesseg: mailDays(facts.valid_days, locale),
+        },
+        blocks: {},
+      };
+
     case "google-linked":
       return {
         values: {
@@ -2247,6 +2275,15 @@ export const WEBSHOP_MAIL_SAMPLE_FACTS: Readonly<
     template: "google-link-confirm",
     confirm_url: "https://shop.example/hu/auth/google/megerosites?token=minta",
     valid_minutes: 30,
+  },
+  "address-confirm": {
+    ...SAMPLE_COMMON,
+    customer_name: null,
+    order_created_at: null,
+    order_view_url: null,
+    template: "address-confirm",
+    confirm_url: "https://shop.example/hu/email-megerosites?token=minta",
+    valid_days: 7,
   },
   "google-linked": {
     ...SAMPLE_COMMON,
@@ -2616,7 +2653,11 @@ export function parseWebshopMailFacts(
       ok: true,
       facts: {
         ...parsed,
-        customer_name: strOrNull(f.customer_name, "facts.customer_name"),
+        // the address confirmation may reach somebody who asked for nothing: whatever name was typed in stays out of it
+        customer_name:
+          parsed.template === "address-confirm"
+            ? null
+            : strOrNull(f.customer_name, "facts.customer_name"),
         order_created_at: created,
         locale: parseLocale(f.locale),
         order_view_url: safeOrderViewUrl(f.order_view_url),
@@ -2964,6 +3005,19 @@ function parseTemplateFacts(
     case "newsletter-unsubscribed":
     case "customer-deleted":
       return { template };
+    case "address-confirm": {
+      // the shop's signed token is in the link, as in the Google one, so the same limit
+      const confirm_url = safeOrderViewUrl(
+        f.confirm_url,
+        PASSWORD_RESET_URL_MAX_LENGTH,
+      );
+      if (!confirm_url)
+        throw new FactsError("facts.confirm_url: tiszta https cím kell");
+      const valid_days = num(f.valid_days, "facts.valid_days");
+      if (!Number.isInteger(valid_days) || valid_days < 1 || valid_days > 30)
+        throw new FactsError("facts.valid_days: 1 és 30 közötti egész kell");
+      return { template, confirm_url, valid_days };
+    }
     case "google-linked": {
       if (typeof f.password_removed !== "boolean")
         throw new FactsError("facts.password_removed: igaz vagy hamis kell");

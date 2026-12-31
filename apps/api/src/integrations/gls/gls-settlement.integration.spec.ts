@@ -192,6 +192,16 @@ describe("GLS settlement integration", { skip: gate.mode === "skip" }, () => {
     await prisma.invoice.deleteMany({
       where: { invoiceNumber: { startsWith: `${INVOICE_PREFIX}-` } },
     });
+    const orders = await prisma.salesOrder.findMany({
+      where: { orderNumber: { startsWith: `${INVOICE_PREFIX}-ORDER-` } },
+      select: { id: true },
+    });
+    await prisma.externalReference.deleteMany({
+      where: { entityId: { in: orders.map((order) => order.id) } },
+    });
+    await prisma.salesOrder.deleteMany({
+      where: { id: { in: orders.map((order) => order.id) } },
+    });
     await prisma.glsCompensationLetter.deleteMany({
       where: { fileName: { startsWith: `${INVOICE_PREFIX}-` } },
     });
@@ -319,6 +329,64 @@ describe("GLS settlement integration", { skip: gate.mode === "skip" }, () => {
       `${INVOICE_PREFIX}-2026-404`,
     ]);
     assert.deepEqual([...known], [`${INVOICE_PREFIX}-2026-1`]);
+  });
+
+  it("an order key gives only the order's live invoices: invoice, storno and new invoice give the new one", async () => {
+    const order = async (name: string) => {
+      const created = await prisma.salesOrder.create({
+        data: {
+          orderNumber: `${INVOICE_PREFIX}-ORDER-${name}`,
+          channel: "UNAS",
+          totalGross: 500,
+        },
+      });
+      await prisma.externalReference.create({
+        data: {
+          system: "UNAS",
+          entityType: "SalesOrder",
+          entityId: created.id,
+          externalId: `${INVOICE_PREFIX}-ORDER-${name}`,
+          externalKey: `${INVOICE_PREFIX}-KEY-${name}`,
+        },
+      });
+      return created.id;
+    };
+    const document = async (
+      salesOrderId: string,
+      number: string,
+      over: { documentType?: "STORNO" | "PROFORMA"; of?: string } = {},
+    ) =>
+      (
+        await prisma.invoice.create({
+          data: {
+            direction: "OUTBOUND",
+            source: "MANUAL",
+            invoiceNumber: `${INVOICE_PREFIX}-${number}`,
+            partnerName: "Kitalalt Vevo",
+            salesOrderId,
+            documentType: over.documentType ?? "INVOICE",
+            referencedInvoiceId: over.of,
+          },
+        })
+      ).id;
+    const reissued = await order("A");
+    await document(reissued, "PF-1", { documentType: "PROFORMA" });
+    const first = await document(reissued, "A-1");
+    await document(reissued, "A-2", { documentType: "STORNO", of: first });
+    await document(reissued, "A-3");
+    const stornoed = await order("B");
+    const only = await document(stornoed, "B-1");
+    await document(stornoed, "B-2", { documentType: "STORNO", of: only });
+
+    const found = await new GlsSettlementRepository().orderInvoiceNumbers([
+      `${INVOICE_PREFIX}-KEY-A`,
+      `${INVOICE_PREFIX}-KEY-B`,
+    ]);
+    assert.deepEqual(found.get(`${INVOICE_PREFIX}-KEY-A`), [
+      `${INVOICE_PREFIX}-A-3`,
+    ]);
+    // the order is found, with nothing to settle: the line goes to a person
+    assert.deepEqual(found.get(`${INVOICE_PREFIX}-KEY-B`), []);
   });
 
   it("puts the month's transfer and its invoice into the accountant's file, and not the next month's", async () => {

@@ -699,7 +699,9 @@ export interface InvoiceCollectionSuggestion {
   receipts: InvoiceCollectionSuggestionAttachment[];
   /** A nyitott terhelés, aminek ez a párja (a lista elején), vagy null. */
   debitPair: InvoiceCollectionSuggestionDebitPair | null;
-  /** Ha nincs pár: miért nem. */
+  /** The one open debit whose AMOUNT is this invoice's to the cent, when the supplier could not be recognised (a forwarded mail): a hint, not a pair. */
+  amountPair: InvoiceCollectionSuggestionDebitPair | null;
+  /** Ha nincs pár (és `amountPair` sem): miért nem. */
   pairNote: InvoiceCollectionSuggestionPairNote | null;
 }
 
@@ -801,7 +803,7 @@ export interface InvoiceCollectionSuggestionDebitPair {
 
 /** Miért NEM párosodott egy javaslat nyitott terheléssel (a sor megmondja): a lap magyarul írja ki. */
 export type InvoiceCollectionSuggestionPairNote =
-  "NO_OPEN_DEBIT" | "AMOUNT_DIFFERS" | "NO_AMOUNT";
+  "NO_OPEN_DEBIT" | "AMOUNT_DIFFERS" | "SEVERAL_AMOUNTS" | "NO_AMOUNT";
 
 export interface InvoiceCollectionSuggestionsResponse {
   items: InvoiceCollectionSuggestion[];

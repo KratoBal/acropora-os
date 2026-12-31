@@ -560,6 +560,63 @@ describe("InvoiceCollectionSuggestionsService.list rows", () => {
       { openDebitsForSuggestions: async () => [debit] },
     ).list(NOW);
     assert.equal(result.items[0]?.debitPair, null);
+    // it is said, as a hint: one open debit has this very amount
+    assert.equal(result.items[0]?.amountPair?.itemId, "debit-1");
+    assert.equal(result.items[0]?.pairNote, null);
+  });
+
+  // card 448a20e7. RED when: a forwarded invoice is told to have no open debit although the PDF names the supplier, or one amount stands on several debits and one is picked
+  it("a forwarded invoice: the seller read from the PDF pairs it, whoever sent the mail", async () => {
+    const forwarded = (sellerName: string | undefined, over = {}) =>
+      row("f", "UNASSIGNED", 1, {
+        fileName: "f.pdf",
+        sender: "Valaki <valaki@magan.example>",
+        receivedAt: received("2026-11-30T00:00:00Z"),
+        textReading: {
+          invoiceNumber: "X1",
+          gross: "1010.96",
+          currency: "EUR",
+          ...(sellerName ? { sellerName } : {}),
+          ...over,
+        },
+      });
+    const list = async (
+      rows: ReturnType<typeof row>[],
+      debits: (typeof debit)[],
+    ) =>
+      (
+        await new InvoiceCollectionSuggestionsService(
+          repo(rows),
+          {},
+          {
+            openDebitsForSuggestions: async () => debits,
+          },
+        ).list(NOW)
+      ).items[0]!;
+    const named = await list([forwarded("Aquarioom SARL")], [debit]);
+    assert.equal(named.debitPair?.itemId, "debit-1");
+    assert.equal(named.amountPair, null);
+    const other = await list([forwarded("Másik Cég Kft.")], [debit]);
+    assert.equal(other.debitPair, null);
+    assert.equal(other.amountPair?.itemId, "debit-1");
+    const two = await list(
+      [forwarded(undefined)],
+      [debit, { ...debit, itemId: "debit-2" }],
+    );
+    assert.deepEqual(
+      [two.debitPair, two.amountPair, two.pairNote],
+      [null, null, "SEVERAL_AMOUNTS"],
+    );
+    const late = await list(
+      [forwarded(undefined)],
+      [{ ...debit, bookingDate: "2026-06-01" }],
+    );
+    assert.deepEqual([late.amountPair, late.pairNote], [null, "NO_OPEN_DEBIT"]);
+    const wrongAmount = await list(
+      [forwarded("Aquarioom SARL", { gross: "5" })],
+      [debit],
+    );
+    assert.equal(wrongAmount.pairNote, "AMOUNT_DIFFERS");
   });
 
   it("the decision carries the copies: accepting or rejecting the main row names them", async () => {

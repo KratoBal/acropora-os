@@ -21,6 +21,7 @@ import {
   type MedusaAdminClient,
   type MedusaCustomerRef,
 } from "../integrations/medusa/medusa-admin.client.js";
+import { hasConfirmedAddress } from "../integrations/medusa/medusa-customer-address.js";
 import { MedusaConnectionError } from "../integrations/medusa/medusa-connection.types.js";
 import { MedusaCredentialProvider } from "../integrations/medusa/medusa-credential.provider.js";
 import { LoyaltyCardTextsService } from "../loyalty-card-texts/loyalty-card-texts.service.js";
@@ -68,7 +69,8 @@ export function failureKind(error: unknown): string {
  * egyenleg”). A pont a webshop főkönyvében él, a webshop-vevőhöz kötve, tehát a bolti vevőnek is kell egy webshop-vevő:
  *
  *   1. ha az OS-vevő már össze van kötve (`CustomerExternalAccount`, MEDUSA), az;
- *   2. különben a webshop vevője ugyanazzal az e-mail-címmel: a regisztrált (`has_account`), ha pontosan egy van; ha nincs
+ *   2. különben a webshop vevője ugyanazzal az e-mail-címmel: a regisztrált (`has_account`), akinek a címét a webshop
+ *      megerősítettnek ismeri (`hasConfirmedAddress`), ha pontosan egy van; a meg nem erősített fiók olyan, mintha nem lenne; ha nincs
  *      regisztrált, a vendég-vevő (a legkisebb azonosítójú, hogy két hívás ugyanazt válassza); két regisztrált: nem dönt (409);
  *   3. ha nincs ilyen, az OS létrehozza, fiók és jelszó nélkül, csak az e-mail-címmel (kisbetűvel, ahogy a webshop is tárolja).
  *
@@ -248,7 +250,16 @@ export class LoyaltyCardLinkService {
     const sameAddress = found.filter(
       (row) => row.email.trim().toLowerCase() === address,
     );
-    const registered = sameAddress.filter((row) => row.has_account);
+    const accounts = sameAddress.filter((row) => row.has_account);
+    const registered = accounts.filter(hasConfirmedAddress);
+    // the card stays on a guest until the address is confirmed: the shop then moves the points over, and `followMerge` the link
+    if (accounts.length > registered.length)
+      this.logger.log(
+        `Webshop account left out of the link for ${customer.id}: address not confirmed (${accounts
+          .filter((row) => !registered.includes(row))
+          .map((row) => row.id)
+          .join(", ")}).`,
+      );
     if (registered.length > 1)
       throw new ConflictException(
         "A webshopban két regisztrált vevő is ezzel az e-mail-címmel áll: kézzel kell eldönteni, melyiké a kártya.",
@@ -323,7 +334,7 @@ export class LoyaltyCardLinkService {
    *
    * NEM TÖRHETI EL A HÍVÓT, KIVÉVE A VALÓDI ÜTKÖZÉST: ha a webshop nem érhető el, a kötés marad a régin és a következő feloldás újra
    * megpróbálja (naplóba megy). Ha a regisztrált vevő már MÁSIK OS-vevőhöz kötött, a kötés nem mozdul, és 409 jön (a pont két
-   * ügyfél között elakadt, kézzel kell eldönteni). A regisztráltat csak akkor fogadja el, ha létezik, fiókja van, és az e-mail-címe
+   * ügyfél között elakadt, kézzel kell eldönteni). A regisztráltat csak akkor fogadja el, ha létezik, fiókja van, a címe megerősített, és
    * a vendégével egyezik (egy hibás jelzés ne vigyen át idegen vevőre).
    */
   private async followMerge(
@@ -360,6 +371,7 @@ export class LoyaltyCardLinkService {
       if (
         !registered ||
         !registered.has_account ||
+        !hasConfirmedAddress(registered) ||
         registered.email.trim().toLowerCase() !==
           current.email.trim().toLowerCase()
       ) {

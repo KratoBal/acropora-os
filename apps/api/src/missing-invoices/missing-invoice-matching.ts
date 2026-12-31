@@ -47,6 +47,8 @@ export interface CandidateDocument {
   number: string;
   /** ÉÉÉÉ-HH-NN */
   date: string;
+  /** `date` is the day the file ARRIVED, no date was read from the invoice: good for a window, not as the issue date (card 448a20e7). */
+  dateIsArrival?: true;
   /** `null`, ahol a forrás nem ad bruttót (hazai postafiók-számla): ott csak a
    *  számlaszám-szabály párosíthat. */
   gross: Prisma.Decimal | null;

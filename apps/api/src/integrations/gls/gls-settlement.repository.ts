@@ -271,7 +271,8 @@ export class GlsSettlementRepository {
    * mirror (the same chain as the Foxpost settlement, without its webshop
    * call). A key with no order is missing from the map.
    *
-   * An invoice cancelled at Számlázz.hu is left out (b1f3377f): the line stays for a person instead of looking settled by it.
+   * Only LIVE invoices (513c0693): not a stornoed one, not the storno document, not a pro forma; and one cancelled at
+   * Számlázz.hu is left out (b1f3377f). An order with none left stays for a person instead of looking settled.
    */
   async orderInvoiceNumbers(
     keys: readonly string[],
@@ -290,7 +291,11 @@ export class GlsSettlementRepository {
       select: {
         id: true,
         invoices: {
-          where: { direction: "OUTBOUND", invoiceNumber: { not: null } },
+          where: {
+            direction: "OUTBOUND",
+            invoiceNumber: { not: null },
+            ...LIVE_INVOICE_WHERE,
+          },
           select: { invoiceNumber: true },
           orderBy: { createdAt: "asc" },
         },
