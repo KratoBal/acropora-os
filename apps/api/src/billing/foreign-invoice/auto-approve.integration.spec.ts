@@ -339,6 +339,91 @@ describe(
       );
     });
 
+    it("the same number and amount already in under another supplier key: nobody is there to answer, so it stays for a person (card e0424f64)", async () => {
+      const similar = `${PREFIX}similar`;
+      await prisma.incomingSupplierDocument.create({
+        data: {
+          id: similar,
+          gmailMessageId: similar,
+          fileName: "invoice.pdf",
+          sizeBytes: 9,
+          sha256: similar,
+          content: new Uint8Array(Buffer.from("%PDF-1.4 ")),
+          status: "FAILED",
+          kind: "INVOICE",
+          origin: "COLLECTED_MAIL",
+        },
+      });
+      await prisma.incomingDocumentReading.create({
+        data: {
+          documentId: similar,
+          documentNumber: `${PREFIX}F-9`,
+          supplierName: "Kitalált Előfizetés Ltd.",
+          supplierEuTaxNumber: "IE9999999XX",
+          issueDate: new Date("2026-09-19T00:00:00Z"),
+          currency: "HUF",
+          netAmount: new Prisma.Decimal("15900"),
+          vatAmount: new Prisma.Decimal("0"),
+          grossAmount: new Prisma.Decimal("15900"),
+          sources: { grossAmount: "TEXT" },
+          warnings: [],
+          hasText: true,
+        },
+      });
+      // the row already in has no tax number, so its key comes from the name
+      await prisma.incomingBillingDocument.create({
+        data: {
+          source: "SZAMLAZZ",
+          externalId: `${PREFIX}similar-in`,
+          feedMessageId: `${PREFIX}similar-in`,
+          feedReceivedAt: new Date(),
+          kindCode: "SZ",
+          documentNumber: `${PREFIX}F-9`,
+          electronic: true,
+          issueDate: new Date("2026-09-19T00:00:00Z"),
+          currency: "HUF",
+          supplierName: "Kitalált Más Név",
+          buyerName: "Acropora Kft.",
+          netAmount: new Prisma.Decimal("15900"),
+          vatAmount: new Prisma.Decimal("0"),
+          grossAmount: new Prisma.Decimal("15900"),
+          lines: [],
+          vatSummary: [],
+          payments: [],
+          paymentsKnown: false,
+          paidAmount: new Prisma.Decimal("0"),
+          hasPdf: false,
+        },
+      });
+      // the collector misread the number: under the right one the list would hide it as known
+      pairings.set(
+        similar,
+        pairing(similar, `${PREFIX}F-9-misread`, "15900", "15900"),
+      );
+      const report = await reviews.autoApprovePending({ apply: true });
+      pairings.delete(similar);
+      const row = report.rows.find((r) => r.documentId === similar);
+      assert.equal(row?.written, false);
+      assert.match(
+        row?.reason ?? "",
+        /már van bent egy számla: Kitalált Más Név/,
+      );
+      assert.equal(
+        await prisma.incomingBillingDocument.count({
+          where: { externalId: similar },
+        }),
+        0,
+      );
+      assert.equal(
+        (
+          await prisma.incomingDocumentReading.findUniqueOrThrow({
+            where: { documentId: similar },
+          })
+        ).state,
+        "TO_REVIEW",
+      );
+    });
+
     /*
       A NÉV-ÜTKÖZÉS A CIKLUSBAN (kártya dbab22cd, acrobot 48944/48965, #2475). A tiszta függvény, az autoApproval és a lapi figyelmeztetés unit-teszttel védett; ez az eset a CIKLUS BEKÖTÉSÉT méri
       valódi adatbázison: az `autoApprovePending` a nameConflict-et átadja-e. MI PIROSÍT: ha a PDF szövegéből olvasott, a korábbi ember által jóváhagyott névtől eltérő nevű sor

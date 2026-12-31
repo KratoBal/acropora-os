@@ -12,6 +12,7 @@ import type {
   IncomingDocumentDetail,
   IncomingDocumentListResponse,
   IncomingDocumentReview,
+  IncomingApprovalInput,
   IncomingReviewInput,
   MailTemplateVariable,
   ReceiptsResponse,
@@ -314,9 +315,14 @@ export const billingDocumentsApi = {
   /**
    * Jóváhagyás a megadott értékekkel: utána a sor rendes bejövő számla.
    * Hiányos vagy ellentmondó adatnál 400, magyar üzenettel; már
-   * jóváhagyottnál 409.
+   * jóváhagyottnál 409. `possible_duplicate` kódú 409-nél a kolléga dönt, és a
+   * `confirmedNotDuplicate` jelzéssel küldi újra.
    */
-  approveIncomingReview(token: string, id: string, input: IncomingReviewInput) {
+  approveIncomingReview(
+    token: string,
+    id: string,
+    input: IncomingApprovalInput,
+  ) {
     return apiRequest<IncomingDocumentReview>(
       `/billing/incoming-documents/${encodeURIComponent(id)}/review/approve`,
       token,

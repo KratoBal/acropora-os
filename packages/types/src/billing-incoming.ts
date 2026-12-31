@@ -264,6 +264,14 @@ export interface IncomingDocumentReview {
 /** A javított mezők (`PUT .../review`), és jóváhagyáskor ugyanez (`POST .../review/approve`). */
 export type IncomingReviewInput = IncomingReadingValues;
 
+/** Jóváhagyáskor a mezők mellett: a kolléga megnézte a hasonló számlát, és az egy másik (`POSSIBLE_DUPLICATE_CODE` után). */
+export type IncomingApprovalInput = IncomingReviewInput & {
+  confirmedNotDuplicate?: boolean;
+};
+
+/** A 409 kódja, ha a szám, az összeg és a pénznem egyezik egy bent lévő számláéval, a szállító azonosítója viszont nem. */
+export const POSSIBLE_DUPLICATE_CODE = "possible_duplicate";
+
 export interface IncomingDocumentListItem {
   id: string;
   /**
