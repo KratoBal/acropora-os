@@ -7,7 +7,6 @@ import {
   hasPermission,
   PERMISSIONS,
   PICKUP_INVOICE_SENTENCE_PREFIX,
-  PICKUP_RECEIPT_NUMBER_MAX,
   PICKUP_UNPAID_SENTENCE_PREFIX,
   pickupUnpaidSentence,
   SHIPPING_GATE_SENTENCE_PREFIX,
@@ -324,7 +323,6 @@ function StatusDialog({
   const [invoiceAsked, setInvoiceAsked] = useState(false);
   const [unpaidAsked, setUnpaidAsked] = useState(false);
   const [choice, setChoice] = useState<WebshopPickupCloseChoice | null>(null);
-  const [receiptNumber, setReceiptNumber] = useState("");
   const [unpaidSaid, setUnpaidSaid] = useState(false);
   const closing = next === "closed";
   const missing = order.pickupInvoiceMissing;
@@ -347,7 +345,6 @@ function StatusDialog({
       setInvoiceAsked(false);
       setUnpaidAsked(false);
       setChoice(null);
-      setReceiptNumber("");
       setUnpaidSaid(false);
     }
   }, [open, order.nextStatuses]);
@@ -364,10 +361,6 @@ function StatusDialog({
         invoiceQuestion || unpaidQuestion
           ? {
               ...(invoiceQuestion && choice && { withoutInvoice: choice }),
-              ...(choice === "receipt" &&
-                receiptNumber.trim() && {
-                  receiptNumber: receiptNumber.trim(),
-                }),
               ...(unpaidQuestion && unpaidSaid && { closeUnpaid: true }),
             }
           : undefined,
@@ -523,8 +516,8 @@ function StatusDialog({
           >
             <p>
               {missing?.issuing
-                ? "A rendelés számlája most készül, vagy a kiállítás eredménye bizonytalan. Nézd meg a számlát, és nyugtát ne adj mellé."
-                : PICKUP_INVOICE_SENTENCE_PREFIX}
+                ? "A rendelés számlája most készül, vagy a kiállítás eredménye bizonytalan. Nézd meg a számlát, mielőtt lezárod a rendelést."
+                : `${PICKUP_INVOICE_SENTENCE_PREFIX} Boltban átvett rendeléshez mindig számla kell, a nyugta nem elég.`}
             </p>
             {invoiceOffered ? null : (
               <p>A számlát az állíthatja ki, akinek van hozzá joga.</p>
@@ -537,11 +530,6 @@ function StatusDialog({
                     ? "Megnézem a számlát"
                     : "Most állítom ki a számlát",
                   invoiceOffered,
-                ],
-                [
-                  "receipt",
-                  "A vevő nyugtát kapott a pénztárgépből",
-                  !!missing?.receipt,
                 ],
                 ["later", "Számla nélkül zárom, a számla később készül", true],
               ] as const
@@ -559,23 +547,10 @@ function StatusDialog({
                 </label>
               ) : null,
             )}
-            {choice === "receipt" ? (
-              <label className="block text-xs text-pilot-grey-600">
-                Nyugta száma, ha tudod
-                <input
-                  type="text"
-                  value={receiptNumber}
-                  maxLength={PICKUP_RECEIPT_NUMBER_MAX}
-                  onChange={(event) => setReceiptNumber(event.target.value)}
-                  className="mt-1 h-10 w-full rounded-lg border border-pilot-grey-500 px-2 text-sm"
-                />
-              </label>
-            ) : null}
             {missing?.stockByInvoice ? (
               <p data-testid="lezaras-keszlet">
-                {choice === "receipt"
-                  ? "Nyugtával a készlet nem csökken, és a webshop foglalása is megmarad: mindkettőt kézzel kell rendezni."
-                  : "A készletet a számla vonja le. Az OS pénztárába ne üsd be a rendelést, mert akkor a készlet kétszer csökken."}
+                A készletet a számla vonja le. Az OS pénztárába ne üsd be a
+                rendelést, mert akkor a készlet kétszer csökken.
               </p>
             ) : null}
             {choice ? <p>A választás a rendelésen marad, a neveddel.</p> : null}

@@ -856,7 +856,7 @@ export function WebshopOrdersListPage() {
           title={
             data && data.invoiceOwed == null
               ? "Most nem tudjuk: a webshop nem adta meg az átadott rendeléseket."
-              : "Kiszállított vagy lezárt rendelések, amelyekhez nincs számla. A nyugtával lezárt bolti átvétel nem számít ide."
+              : "Kiszállított vagy lezárt rendelések, amelyekhez nincs számla. A korábban nyugtával lezárt bolti átvétel nem számít ide."
           }
           onClick={() =>
             replace((next) => {

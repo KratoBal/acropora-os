@@ -496,8 +496,8 @@ export const SHIPPING_OVERRIDE_REASON_MAX = 500;
  */
 export const PICKUP_INVOICE_SENTENCE_PREFIX =
   "Ehhez a rendeléshez nincs kiállított számla.";
-/** `receipt`: the buyer got a till receipt, no invoice is owed. `later`: the invoice is still to come. */
-export const WEBSHOP_PICKUP_CLOSE_CHOICES = ["receipt", "later"] as const;
+/** A till receipt is not a choice: an order collected and paid in the shop is always invoiced (Balázs, 2026-12-31). `later`: the invoice is still to come. */
+export const WEBSHOP_PICKUP_CLOSE_CHOICES = ["later"] as const;
 export type WebshopPickupCloseChoice =
   (typeof WEBSHOP_PICKUP_CLOSE_CHOICES)[number];
 /**
@@ -612,8 +612,6 @@ const PICKUP_UNPAID_WHY: Record<WebshopPickupUnpaid, string> = {
 };
 export const pickupUnpaidSentence = (why: WebshopPickupUnpaid): string =>
   `${PICKUP_UNPAID_SENTENCE_PREFIX} ${PICKUP_UNPAID_WHY[why]}`;
-/** A pénztárgép-nyugta száma a `receipt` mellett (nem kötelező), például 2876/00003. */
-export const PICKUP_RECEIPT_NUMBER_MAX = 40;
 
 /**
  * A SZEMÉLYES KISZÁLLÍTÁS (Luca, 2026-11-20 08:17 UTC, a Kiszállítás kivétele a kapu alól; acrobot 57771): ritkán, de a kolléga viszi ki a csomagot, ilyenkor
@@ -703,8 +701,6 @@ export interface WebshopOrderDetail {
    */
   pickupInvoiceMissing?: {
     stockByInvoice: boolean;
-    /** Csak a boltban fizetett rendelésnél adhat a pénztárgép nyugtát, és készülő számla mellett nem. */
-    receipt: boolean;
     /** A számla kiállítása folyamatban van, vagy az eredménye bizonytalan. */
     issuing?: true;
   };
@@ -717,7 +713,8 @@ export interface WebshopOrderDetail {
   pickupClosed?: {
     at: string;
     by: string | null;
-    invoice: WebshopPickupCloseChoice | null;
+    /** `receipt`: closed on a till receipt before 2026-12-31, when it could still be chosen; only read. */
+    invoice: WebshopPickupCloseChoice | "receipt" | null;
     receiptNumber: string | null;
     unpaid: WebshopPickupUnpaid | null;
   };
