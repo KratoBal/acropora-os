@@ -205,6 +205,12 @@ describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
     const mirrorOpen = await make("mirror-open", null, { from: -1, to: null });
     const ownOver = await make("own-over", { from: -3, to: -1 }, null);
     const mirrorLater = await make("mirror-later", null, { from: 1, to: 2 });
+    // the mirror keeps the last day as its midnight: on that day it is still a sale, the day after it is not
+    const mirrorLastDay = await make("mirror-last", null, {
+      from: -72,
+      to: -20,
+    });
+    const mirrorOver = await make("mirror-over", null, { from: -72, to: -25 });
     const plain = await make("plain", null, null);
     // átvett termék: a tükör befagyott, a benne álló vég nélküli akció nem akció
     const takenOver = await make(
@@ -219,13 +225,18 @@ describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
         mirrorOpen,
         ownOver,
         mirrorLater,
+        mirrorLastDay,
+        mirrorOver,
         plain,
         takenOver,
         ownRunning,
       ],
       now,
     );
-    assert.deepEqual([...onSale].sort(), [ownRunning, mirrorOpen].sort());
+    assert.deepEqual(
+      [...onSale].sort(),
+      [ownRunning, mirrorOpen, mirrorLastDay].sort(),
+    );
     assert.deepEqual([...(await repository.variantsOnSale([], now))], []);
   });
 

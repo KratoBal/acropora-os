@@ -315,7 +315,8 @@ számlasor szinkronállapota `NOT_APPLICABLE`.
 A szabály helye: `apps/api/src/pos/pos-sellable.ts`.
 
 - UNAS-gazdájú termék: a tükör bruttó ára a változat felárával, futó akciónál az akciós ár
-  (Balázs, 2026-12-31), ugyanazzal a szabállyal, mint az ajánlaté (`resolvePriceSource`). A
+  (Balázs, 2026-12-31), ugyanazzal a szabállyal, mint az ajánlaté (`resolvePriceSource`).
+  A pénztárban az akció az utolsó napján is él (a tükör azt a napot éjfélként őrzi). A
   UNAS jelentett készlete a tartalék, a levonásról szám megy a régi boltba.
 - Acropora-gazdájú termék (átvett vagy az OS-ben felvett): akkor adható el, ha van saját
   bruttó ára és ÁFA-kulcsa. Az ár a saját ár, futó saját akciónál az akciós ár.

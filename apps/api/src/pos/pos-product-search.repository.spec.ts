@@ -350,8 +350,13 @@ describe("POS search, an Acropora-mastered product", () => {
     };
     const regular = ["4000", undefined];
     assert.deepEqual(
-      await mirror({ saleEndsAt: new Date(Date.now() - day) }),
+      await mirror({ saleEndsAt: new Date(Date.now() - 1.1 * day) }),
       regular,
+    );
+    // the mirror keeps the last day as its midnight: the sale still runs that day
+    assert.deepEqual(
+      await mirror({ saleEndsAt: new Date(Date.now() - 0.9 * day) }),
+      ["3000", "4000"],
     );
     assert.deepEqual(
       await mirror({ saleStartsAt: new Date(Date.now() + day) }),
