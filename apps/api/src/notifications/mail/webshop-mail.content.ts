@@ -348,6 +348,16 @@ const RAW: Readonly<
       "<p>Ha nem te próbáltál belépni, ne kattints a linkre: a fiókod változatlan marad.</p>",
     ].join(""),
   },
+  WEBSHOP_ADDRESS_CONFIRM: {
+    subject: "Erősítsd meg az e-mail-címedet",
+    bodyHtml: [
+      "<p>Ezzel az e-mail-címmel fiókot nyitottak az Acropora webáruházában. Ha te voltál, erősítsd meg, hogy a cím a tiéd. A hűségpontjaidat a megerősítés után írjuk jóvá.</p>",
+      `<p data-cta=""><a href="{{cim_megerosito_link}}">E-mail-cím megerősítése</a></p>`,
+      `<p>A link ${v("cim_link_ervenyesseg")} múlva lejár, és a fiókodba belépve működik. Ha lejárt, a fiókodban kérhetsz újat.</p>`,
+      "<p>Ha nem te nyitottad a fiókot, ne kattints a linkre. Nincs más teendőd.</p>",
+      contact,
+    ].join(""),
+  },
   WEBSHOP_GOOGLE_LINKED: {
     subject: "Google-belépés kapcsolódott a fiókodhoz",
     bodyHtml: [
@@ -653,6 +663,16 @@ const RAW_EN: typeof RAW = {
       `<p data-cta=""><a href="{{google_megerosito_link}}">Connect your Google account</a></p>`,
       `<p>The link expires after ${v("google_link_ervenyesseg")}. If it has expired, sign in with Google again and we will send a new one.</p>`,
       "<p>If it was not you who tried to sign in, do not click the link: your account stays as it is.</p>",
+    ].join(""),
+  },
+  WEBSHOP_ADDRESS_CONFIRM: {
+    subject: "Confirm your e-mail address",
+    bodyHtml: [
+      "<p>An account was opened at the Acropora webshop with this e-mail address. If it was you, please confirm that the address is yours. We credit your loyalty points once it is confirmed.</p>",
+      `<p data-cta=""><a href="{{cim_megerosito_link}}">Confirm your e-mail address</a></p>`,
+      `<p>The link expires after ${v("cim_link_ervenyesseg")} and works when you are signed in to your account. If it has expired, you can ask for a new one in your account.</p>`,
+      "<p>If you did not open the account, do not click the link. There is nothing else to do.</p>",
+      EN.contact,
     ].join(""),
   },
   WEBSHOP_GOOGLE_LINKED: {

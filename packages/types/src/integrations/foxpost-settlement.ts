@@ -6,6 +6,9 @@ export type FoxpostSettlementLineStatus =
 
 export type FoxpostResolutionSource = "LOCAL" | "UNAS" | "MANUAL" | "WEBSHOP";
 
+/** A line's `errorCode`: the reference points at an invoice that cannot be marked as paid (stornoed, a storno or a proforma, not issued, or cancelled at Számlázz.hu). */
+export const FOXPOST_INVOICE_NOT_PAYABLE = "FOXPOST_INVOICE_NOT_PAYABLE";
+
 export interface FoxpostSettlementLine {
   id: string;
   sourceRowNumber: number;

@@ -12,6 +12,10 @@ import type {
 
 import type { DocumentPairing } from "../missing-invoices/missing-invoices.service.js";
 import { incomingKey } from "./billing-duplicates.js";
+import {
+  moveClosedCopies,
+  reopenClosedCopies,
+} from "./incoming-closed-copy.js";
 import { setOffKeyOf, type SetOffPayment } from "./incoming-set-off.js";
 import { invoiceNumberKey } from "./external-billing-one-row.js";
 import {
@@ -468,7 +472,10 @@ export function purchaseListItem(
 export async function supersedePurchaseRows(
   transaction: Pick<
     Prisma.TransactionClient,
-    "incomingBillingDocument" | "incomingDocumentReading" | "auditLog"
+    | "incomingBillingDocument"
+    | "incomingSupplierDocument"
+    | "incomingDocumentReading"
+    | "auditLog"
   >,
   feed: {
     externalId: string;
@@ -544,12 +551,25 @@ export async function supersedePurchaseRows(
       data: { paperOriginalAt: firstPaper },
     });
   }
+  // the feed's row stands in the replaced one's place for its closed copies too
+  const feedRow = superseded.length
+    ? await transaction.incomingBillingDocument.findUnique({
+        where: {
+          source_externalId: {
+            source: "SZAMLAZZ",
+            externalId: feed.externalId,
+          },
+        },
+        select: { id: true },
+      })
+    : null;
   for (const row of superseded) {
     await transaction.incomingDocumentReading.updateMany({
       where: { incomingBillingDocumentId: row.id },
       data: { incomingBillingDocumentId: null },
     });
     await transaction.incomingBillingDocument.delete({ where: { id: row.id } });
+    if (feedRow) await moveClosedCopies(transaction, row.id, feedRow.id);
     await transaction.auditLog.create({
       data: {
         action: "billing.incoming-purchase.superseded",
@@ -716,6 +736,39 @@ export async function otherSourceRowFor(
   return incomingRowFor(transaction, number, key, PURCHASE_SOURCE);
 }
 
+/** A bejövő sorok, amiknek a száma a kulcs alakjára hozva ez, a szállítótól függetlenül. */
+async function rowsWithNumber(
+  transaction: Pick<
+    Prisma.TransactionClient,
+    "incomingBillingDocument" | "$queryRaw"
+  >,
+  number: string,
+  excludeSource: string | null = null,
+) {
+  const ids = excludeSource
+    ? await transaction.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "IncomingBillingDocument"
+    WHERE source <> ${excludeSource}
+      AND ${NUMBER_KEY_SQL("documentNumber")} = ${invoiceNumberKey(number)}`
+    : await transaction.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "IncomingBillingDocument"
+    WHERE ${NUMBER_KEY_SQL("documentNumber")} = ${invoiceNumberKey(number)}`;
+  return transaction.incomingBillingDocument.findMany({
+    where: { id: { in: ids.map((row) => row.id) } },
+    select: {
+      id: true,
+      source: true,
+      documentNumber: true,
+      supplierTaxNumber: true,
+      supplierEuTaxNumber: true,
+      supplierName: true,
+      issueDate: true,
+      currency: true,
+      grossAmount: true,
+    },
+  });
+}
+
 /**
  * BÁRMELY bejövő sor ugyanazzal a kulccsal (szám és szállító), egy forrás kizárásával vagy anélkül. A postafiókos
  * jóváhagyás ezzel nézi, hogy a számla nincs-e már bent (a niceshops R49010000026240667 kétszer: a 11-05-i levél és a
@@ -732,25 +785,7 @@ export async function incomingRowFor(
   /** a saját sor a számjavításnál: a régi kulcson önmagával nem ütközik */
   excludeId: string | null = null,
 ): Promise<{ id: string; source: string } | null> {
-  const ids = excludeSource
-    ? await transaction.$queryRaw<{ id: string }[]>`
-    SELECT id FROM "IncomingBillingDocument"
-    WHERE source <> ${excludeSource}
-      AND ${NUMBER_KEY_SQL("documentNumber")} = ${invoiceNumberKey(number)}`
-    : await transaction.$queryRaw<{ id: string }[]>`
-    SELECT id FROM "IncomingBillingDocument"
-    WHERE ${NUMBER_KEY_SQL("documentNumber")} = ${invoiceNumberKey(number)}`;
-  const rows = await transaction.incomingBillingDocument.findMany({
-    where: { id: { in: ids.map((row) => row.id) } },
-    select: {
-      id: true,
-      source: true,
-      documentNumber: true,
-      supplierTaxNumber: true,
-      supplierEuTaxNumber: true,
-      supplierName: true,
-    },
-  });
+  const rows = await rowsWithNumber(transaction, number, excludeSource);
   const row = rows.find(
     (candidate) =>
       candidate.id !== excludeId &&
@@ -761,6 +796,60 @@ export async function incomingRowFor(
       ) === key,
   );
   return row ? { id: row.id, source: row.source } : null;
+}
+
+/**
+ * EGY SOR, AMI UGYANEZ A SZÁMLA LEHET, CSAK A SZÁLLÍTÓJA MÁS KULCSON ÁLL (kártya e0424f64): a szám, a bruttó és a pénznem egyezik, a
+ * szállító kulcsa viszont nem (az egyik sor az adószámból, a másik a névből kapja; `incomingKey`). Az `incomingRowFor` ezt nem látja, így
+ * a számla második sort kapna. NEM bizonyosság: két szállító adhat ugyanolyan számot ugyanakkora összegről, ezért erre ember felel. A
+ * kulcs zárja csak a saját kulcsot fogja, tehát két egyszerre jóváhagyott sort ez nem lát.
+ */
+export async function possibleDuplicateOf(
+  transaction: Parameters<typeof rowsLike>[0],
+  invoice: Parameters<typeof rowsLike>[1],
+): Promise<{ id: string; supplierName: string; issueDate: Date } | null> {
+  return (
+    (await rowsLike(transaction, invoice)).find((row) => !row.same) ?? null
+  );
+}
+
+/** A bent lévő számla, aminek ez a másolata lehet: a szám, a bruttó és a pénznem egyezik; ha a szállító kulcsa is, az áll elöl. */
+export async function invoiceAlreadyIn(
+  transaction: Parameters<typeof rowsLike>[0],
+  invoice: Parameters<typeof rowsLike>[1],
+): Promise<{ id: string; same: boolean } | null> {
+  const rows = await rowsLike(transaction, invoice);
+  return rows.find((row) => row.same) ?? rows[0] ?? null;
+}
+
+/** A bent lévő sorok ugyanezzel a számmal, bruttóval és pénznemmel; `same`: a szállító kulcsa is ugyanaz. */
+async function rowsLike(
+  transaction: Pick<
+    Prisma.TransactionClient,
+    "incomingBillingDocument" | "$queryRaw"
+  >,
+  invoice: {
+    number: string;
+    key: string | null;
+    gross: Prisma.Decimal;
+    currency: string;
+  },
+) {
+  return (await rowsWithNumber(transaction, invoice.number))
+    .filter(
+      (row) =>
+        row.currency === invoice.currency &&
+        row.grossAmount.equals(invoice.gross),
+    )
+    .map((row) => ({
+      ...row,
+      same:
+        incomingKey(
+          row.documentNumber,
+          row.supplierTaxNumber ?? row.supplierEuTaxNumber,
+          row.supplierName,
+        ) === invoice.key,
+    }));
 }
 
 /**
@@ -840,6 +929,7 @@ export async function withdrawPurchaseRow(
     Prisma.TransactionClient,
     | "$executeRaw"
     | "incomingBillingDocument"
+    | "incomingSupplierDocument"
     | "incomingDocumentReading"
     | "auditLog"
   >,
@@ -879,6 +969,7 @@ export async function withdrawPurchaseRow(
     },
   });
   await transaction.incomingBillingDocument.delete({ where: { id: row.id } });
+  await reopenClosedCopies(transaction, row, userId);
   await transaction.auditLog.create({
     data: {
       userId,
@@ -906,6 +997,7 @@ export async function followPurchaseEdit(
     | "$executeRaw"
     | "$queryRaw"
     | "incomingBillingDocument"
+    | "incomingSupplierDocument"
     | "incomingDocumentReading"
     | "auditLog"
   >,
@@ -959,6 +1051,7 @@ export async function followPurchaseEdit(
       data: { incomingBillingDocumentId: null },
     });
     await transaction.incomingBillingDocument.delete({ where: { id: row.id } });
+    await moveClosedCopies(transaction, row.id, known.id);
     await transaction.auditLog.create({
       data: {
         action: "billing.incoming-purchase.superseded",

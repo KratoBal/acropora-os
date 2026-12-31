@@ -2305,6 +2305,14 @@ describe("sellerName", () => {
       null,
     );
     assert.equal(sellerName(["EPODEX GmbH", "DHL Express GmbH"]), null);
+    // whose address it is, not who sells (card 448a20e7)
+    assert.equal(
+      sellerName([
+        "Töltő Hrvatska d.o.o.",
+        "c/o Law Firm Minta & Példa Ltd. | Számlaszám | 1/2/3",
+      ]),
+      "Töltő Hrvatska d.o.o.",
+    );
     assert.equal(sellerName(["Rechnung 40136785", "Kunden-Nr. 33620"]), null);
   });
   it("withSellerName keeps an existing supplier name", () => {

@@ -15,7 +15,7 @@ import {
   pilotBadgeVariantForTone,
 } from "@acropora/ui";
 import {
-  assetEventLabel,
+  assetEventText,
   assetStatusLabel,
   assetStatusTone,
   type AssetQrCode,
@@ -280,7 +280,7 @@ export function AssetDetail({ id }: { id: string }) {
                 <PilotTimeline
                   items={asset.events.map((esemeny) => ({
                     key: esemeny.id,
-                    text: assetEventLabel[esemeny.type],
+                    text: assetEventText(esemeny),
                     meta: `${new Date(esemeny.occurredAt).toLocaleString("hu-HU")}${
                       esemeny.actor ? ` · ${esemeny.actor.displayName}` : ""
                     }`,

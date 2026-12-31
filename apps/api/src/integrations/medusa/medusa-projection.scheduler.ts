@@ -3,6 +3,8 @@ import {
   latestArrivalCancellations,
   latestArrivalReceipts,
 } from "./medusa-livestock-arrived.js";
+import { randomUUID } from "node:crypto";
+
 import {
   Inject,
   Injectable,
@@ -14,6 +16,12 @@ import {
 
 import { prisma } from "@acropora/database";
 
+import {
+  BRAND_COLLECTION_PAIRED_EVENT,
+  BRAND_EVENT_AGGREGATE_TYPE,
+  BRAND_PRODUCT_EVENT_TYPES,
+  brandEventConcernsProducts,
+} from "../../brands/brand-events.js";
 import {
   brandCollectionsFailedStep,
   brandCollectionsOffStep,
@@ -30,6 +38,12 @@ import {
 } from "./medusa-brand-import.service.js";
 import { handleContentReader } from "./medusa-brand-handle-content.js";
 import { MedusaBrandLinkRepository } from "./medusa-brand-link.repository.js";
+import {
+  carryBrandPages,
+  describeBrandPages,
+  type BrandPagesDatabase,
+  type BrandPagesReport,
+} from "./medusa-brand-pages.js";
 import { decideProjectionDue } from "./medusa-projection-due.js";
 import { productsNamingNewlyLinked } from "./medusa-new-link-due.js";
 import {
@@ -91,6 +105,7 @@ import {
 } from "./medusa-livestock-arrivals-projection.js";
 import {
   describeRedirectProjection,
+  projectRedirectsInRound,
   projectUrlRedirects,
   type RedirectProjectionOutcome,
 } from "./medusa-redirect-projection.js";
@@ -98,15 +113,6 @@ import {
   OWN_SALE_EVENT_TYPES,
   PRODUCT_EVENT_AGGREGATE_TYPE,
 } from "../../products/product-sale-events.js";
-
-/**
- * AZ ÁTIRÁNYÍTÁS-LISTA A KÖRBEN (SEO P0 PR 7b), kapcsolóval, alapból KI: a
- * commerce `url_redirect` modulja (PR 7a) előbb kerül ki, és amíg nincs ott, a
- * kör egy nem létező végpontot kérdezne. Bekapcsolva egy kör egy `GET`, és
- * `PUT` csak eltérésnél.
- */
-export const projectRedirectsInRound = (env: NodeJS.ProcessEnv): boolean =>
-  env.MEDUSA_PROJECT_REDIRECTS === "true";
 
 /**
  * A LANDING OLDALAK A KORBEN (SEO P1-14), ugyanugy kapcsoloval, alapbol KI: a
@@ -267,14 +273,14 @@ export type ProjectionSchedulerDatabase = Pick<
   | "productKnowledgeFact"
   /** A natív célú kulcsok (tömeg, méret): azok akkor is esedékessé tesznek, ha a termékismeret ki van kapcsolva. */
   | "attributeDefinition"
-  /** A márka változása (t11): az átnevezés és a SEO-mezők a terméket nem érintik. */
+  /** A márkák, a boltbeli lapjuk kiviteléhez (5f75af52). */
   | "brand"
   /** A kezdőlap kapcsolója (az admin szerkesztő-oldali kapcsolója, egy sor). */
   | "homepageContent"
   /** A bevételezés (e4352fe7): a valódi átvételek sorai, és a számla állapota (a sztornózott nem számít). */
   | "stockMovementLine"
   | "purchaseInvoice"
-  /** A saját akció kézi beállítása és levétele (K11): a levett akció mezői üresek, a nyoma az eseménynaplóban áll. */
+  /** A saját akció kézi beállítása és levétele (K11), és a márka termékeit érintő események (5f75af52): a nyomuk az eseménynaplóban áll. */
   | "domainEvent"
 >;
 
@@ -299,10 +305,11 @@ export type ProjectionRunOutcome = "APPLIED" | "SKIPPED" | "FAILED";
 export const PROJECTION_ROUND_SOURCES = [
   "sale",
   "fact",
-  "brand",
   /** A bevetelezes (e4352fe7): a termek-sort nem erinti, a legutobbi beerkezes napja megis a vetites resze. */
   "receipt",
   "general",
+  /** A marka termekei a sima valtozasok (koztuk az arak) MOGOTT, a keret otodevel (5f75af52). */
+  "brand",
   /** Someone it names (similar, accessory, package component) got its shop link since (ffeb7311): after the changes, a list that is short is the smaller harm. */
   "link",
   "inactive",
@@ -425,6 +432,11 @@ export type RoundStepCounts = {
    * naploja a flottanak nem olvashato, es a lepes eredmenye eddig csak naplo-sor volt. Lasd `BrandCollectionsStep`.
    */
   brandCollections: BrandCollectionsStep | null;
+  /** a markaoldalak kivitele (5f75af52): ami a menteskor nem ment ki, azt a kor potolja; `failed: true` = a lepes dobott */
+  brandPages:
+    | { failed: true }
+    | { failed: false; waiting: number; written: number; notTaken: number }
+    | null;
   arrivals:
     | { failed: true }
     | {
@@ -457,6 +469,7 @@ function korMasolat(kor: KorAllapot): ProjectionRoundSnapshot {
           ? { planned: { ...kor.steps.brandCollections.planned } }
           : {}),
       },
+      brandPages: kor.steps.brandPages && { ...kor.steps.brandPages },
       arrivals: kor.steps.arrivals && { ...kor.steps.arrivals },
     },
   };
@@ -512,6 +525,8 @@ export interface MedusaProjectionSchedulerDeps {
   runLeftoverKinds?: () => Promise<LeftoverKindReport>;
   /** A hiányzó márka-gyűjtemények biztosítása a kör elején (kártya ec82b629). */
   runBrandCollections?: () => Promise<BrandCollectionsOutcome>;
+  /** A várakozó márkaoldalak kivitele (5f75af52). */
+  runBrandPages?: () => Promise<BrandPagesReport>;
 }
 
 /**
@@ -556,6 +571,7 @@ export class MedusaProjectionScheduler
   private readonly runLivestockArrivals: () => Promise<LivestockArrivalsOutcome>;
   private readonly runLeftoverKinds: () => Promise<LeftoverKindReport>;
   private readonly runBrandCollections: () => Promise<BrandCollectionsOutcome>;
+  private readonly runBrandPages: () => Promise<BrandPagesReport>;
   /** Az első lefutás összegzést is naplóz (ez a futás látható jele), a többi csak, ha törölt valamit. */
   private fajtaElsoKor = true;
   /** Hany URES kor telt el egymas utan. A nem-ures kor nullazza. */
@@ -764,9 +780,15 @@ export class MedusaProjectionScheduler
           touchBrands: async (ids, now) =>
             ids.length
               ? (
-                  await prisma.brand.updateMany({
-                    where: { id: { in: ids } },
-                    data: { updatedAt: now },
+                  await prisma.domainEvent.createMany({
+                    data: ids.map((id) => ({
+                      id: randomUUID(),
+                      eventType: BRAND_COLLECTION_PAIRED_EVENT,
+                      aggregateType: BRAND_EVENT_AGGREGATE_TYPE,
+                      aggregateId: id,
+                      payload: {},
+                      occurredAt: now,
+                    })),
                   })
                 ).count
               : 0,
@@ -777,6 +799,18 @@ export class MedusaProjectionScheduler
               : null,
         });
       });
+    this.runBrandPages =
+      deps?.runBrandPages ??
+      (() =>
+        carryBrandPages(
+          this.db as unknown as BrandPagesDatabase,
+          () =>
+            medusaClientForProjection(storedCredentialProvider(), {
+              stdout: (value) => this.logNemUres(value, "log"),
+              stderr: (value) => this.logNemUres(value, "warn"),
+            }),
+          () => this.now(),
+        ));
     this.homepageOn =
       deps?.homepageSwitchedOn ??
       (() =>
@@ -870,7 +904,12 @@ export class MedusaProjectionScheduler
       pricingExit: null,
       productFailures: null,
       priceConflictRows: null,
-      steps: { leftoverKind: null, brandCollections: null, arrivals: null },
+      steps: {
+        leftoverKind: null,
+        brandCollections: null,
+        brandPages: null,
+        arrivals: null,
+      },
     };
     this.utolsoKor = kor;
     try {
@@ -899,6 +938,7 @@ export class MedusaProjectionScheduler
     */
     // A MÁRKA-GYŰJTEMÉNYEK ELŐBB, a termékek előtt: ami itt leképeződik, azt a termék-vetítés ugyanebben a körben viszi
     await this.markaGyujtemenyKor(allapot);
+    await this.markaLapKor(allapot);
     await this.atiranyitasKor();
     await this.landingKor();
     await this.kezdolapKor();
@@ -940,19 +980,23 @@ export class MedusaProjectionScheduler
       ]),
       arvak,
     );
-    const inaktivHely = Math.min(
-      inaktivalt.length,
-      Math.ceil(limit / 5),
-      limit - 1,
-    );
+    const otod = Math.min(Math.ceil(limit / 5), limit - 1);
+    const inaktivHely = Math.min(inaktivalt.length, otod);
+    /*
+      A MÁRKA TERMÉKEI A SIMA VÁLTOZÁSOK MÖGÖTT (5f75af52, acrobot 87223). Egy átnevezett vagy visszakapcsolt márka minden terméke újra
+      megy, és eddig a sor elején: mérve a teszten 12-21-én (márka 98, általános 0), és egy ár addig várt. A szöveg és a kép már nem
+      ezzel megy (`markaLapKor`). A KERET ÖTÖDE AZ ÖVÉ, mint a kivezetetteké: egy tele általános sor (teljes UNAS-futás) mögött se álljon.
+    */
+    const markaHely = Math.min(marka.length, otod);
     const esedekes = [
       ...new Set([
         ...akcio,
         ...inaktivalt.slice(0, inaktivHely),
+        ...marka.slice(0, markaHely),
         ...teny,
-        ...marka,
         ...bevetelezes,
         ...altalanos,
+        ...marka,
         ...kotes,
         ...inaktivalt,
         ...frissites,
@@ -1250,6 +1294,31 @@ export class MedusaProjectionScheduler
       allapot.steps.brandCollections = brandCollectionsFailedStep(error);
       this.naplo.warn(
         `Márka-gyűjtemények: a kör nem futott le (${
+          error instanceof Error ? error.message : String(error)
+        })`,
+      );
+    }
+  }
+
+  /**
+   * A VÁRAKOZÓ MÁRKAOLDALAK EGY KÖRE (5f75af52): amit a mentés nem tudott kivinni (a bolt nem válaszolt, vagy közben újraindult az API). A
+   * hiba csak napló, a termék-vetítést nem állítja meg.
+   */
+  private async markaLapKor(allapot: KorAllapot): Promise<void> {
+    try {
+      const jelentes = await this.runBrandPages();
+      allapot.steps.brandPages = {
+        failed: false,
+        waiting: jelentes.waiting,
+        written: jelentes.written,
+        notTaken: jelentes.failed,
+      };
+      if (jelentes.failed) this.naplo.warn(describeBrandPages(jelentes));
+      else if (jelentes.waiting) this.naplo.log(describeBrandPages(jelentes));
+    } catch (error) {
+      allapot.steps.brandPages = { failed: true };
+      this.naplo.warn(
+        `Márkaoldalak: a kör nem futott le (${
           error instanceof Error ? error.message : String(error)
         })`,
       );
@@ -1610,28 +1679,39 @@ export class MedusaProjectionScheduler
   }
 
   /**
-   * A MÁRKA VÁLTOZÁSA IS ESEDÉKESSÉ TESZI A TERMÉKEIT (t11, barracuda #1684).
-   * A boltbeli márka-rekordot a termék-vetítés írja ki
-   * (`MedusaBrandModuleService`), tehát egy átnevezés vagy a márka SEO-mezőinek
-   * szerkesztése csak a márka valamelyik termékének következő, más okú
-   * vetítésével jutott volna ki. Átnevezésnél ez rosszabb a késésnél: a 301
-   * (`/hu/marka/régi` → `/hu/marka/új`) az átirányítás-körrel azonnal kimegy,
-   * és addig egy 404-re visz. A márka-írás a `Product` sort nem érinti, ezért
-   * KÜLÖN LEKÉRDEZÉS, a tény-változás mintájára.
+   * EGY MÁRKA TERMÉKEI, HA RÁJUK IS TARTOZIK A VÁLTOZÁS (t11; szűkítve: 5f75af52). A márka szövege és képe a saját boltbeli rekordján áll,
+   * azt a mentés és a `markaLapKor` viszi. A termék a márkából a kapcsolatát és a gyűjteményét hordozza, tehát akkor megy újra, ha a márka
+   * neve vagy címe változott, archiválták vagy visszakapcsolták, vagy a gyűjteménye most kapott bolti párt. Mindegyik eseményt ír
+   * (`brand-events.ts`), a mentések többi része nem számít.
    *
-   * A döntés a kötés `lastSyncedAt`-je: ha a márka változása későbbi, a termék
-   * esedékes; egy vetítés után már nem. Kötés nélküli termék nem kerül be.
+   * A döntés a kötés `lastSyncedAt`-je: ha az esemény későbbi, a termék esedékes; egy vetítés után már nem. Kötés nélküli termék nem
+   * kerül be.
    */
   private async markaValtozasAzonositok(): Promise<string[]> {
     const most = this.now();
-    const markak = await this.db.brand.findMany({
+    const esemenyek = await this.db.domainEvent.findMany({
       where: {
-        updatedAt: { gt: new Date(most.getTime() - AKCIO_ABLAK_MS), lte: most },
+        aggregateType: BRAND_EVENT_AGGREGATE_TYPE,
+        eventType: { in: [...BRAND_PRODUCT_EVENT_TYPES] },
+        occurredAt: {
+          gt: new Date(most.getTime() - AKCIO_ABLAK_MS),
+          lte: most,
+        },
       },
-      select: { id: true, updatedAt: true },
+      select: {
+        aggregateId: true,
+        eventType: true,
+        payload: true,
+        occurredAt: true,
+      },
     });
-    if (!markak.length) return [];
-    const valtozas = new Map(markak.map((m) => [m.id, m.updatedAt]));
+    const valtozas = new Map<string, Date>();
+    for (const esemeny of esemenyek.filter(brandEventConcernsProducts)) {
+      const eddig = valtozas.get(esemeny.aggregateId);
+      if (!eddig || esemeny.occurredAt > eddig)
+        valtozas.set(esemeny.aggregateId, esemeny.occurredAt);
+    }
+    if (!valtozas.size) return [];
     const termekek = await this.db.product.findMany({
       where: {
         brandId: { in: [...valtozas.keys()] },

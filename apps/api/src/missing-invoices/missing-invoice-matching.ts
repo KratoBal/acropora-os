@@ -47,7 +47,7 @@ export interface CandidateDocument {
   number: string;
   /** ÉÉÉÉ-HH-NN */
   date: string;
-  /** A `date` a fájl beérkezésének (feltöltésének) napja: a számla keltét a dokumentumból nem olvastuk ki (kártya de3192b3). */
+  /** `date` is the day the file ARRIVED, no date was read from the invoice: good for a window, not as the issue date (card 448a20e7). */
   dateIsArrival?: true;
   /** `null`, ahol a forrás nem ad bruttót (hazai postafiók-számla): ott csak a
    *  számlaszám-szabály párosíthat. */
@@ -860,6 +860,52 @@ export function mergeManualUploads(
       },
     ];
   });
+}
+
+/** Minden azonosító, amelyen egy jelölt elérhető: a sajátja és az összevont társaié. */
+const idsOf = (documents: readonly CandidateDocument[]) =>
+  new Set(documents.flatMap((d) => [d.id, ...(d.aliasIds ?? [])]));
+
+/** A kézzel párosított dokumentumok, amelyek nincsenek a jelöltek között. */
+export function pairedButAbsent(
+  manual: ReadonlyMap<string, readonly string[]>,
+  documents: readonly CandidateDocument[],
+): string[] {
+  const known = idsOf(documents);
+  return [...new Set([...manual.values()].flat())].filter(
+    (id) => !known.has(id),
+  );
+}
+
+/**
+ * A KÉZI PÁROK, AHOGY MA ÁLLNAK (kártya 92b141d0 és 41347528; mérve 2026-12-31). A kézi pár egy dokumentum azonosítójára szól. Ha arról a
+ * dokumentumról később döntöttek (másolatként lezárták, nem számla, nyugta, „Nem könyvelendő”), többé nem jelölt, és a terhelés dokumentum és
+ * teendő nélkül „Megvan” maradt. Itt, olvasáskor vezetjük át, tehát nem ír semmit, és a döntés visszavonásával magától visszaáll:
+ *
+ * - ha áll helyette másik jelölt (a másolatnál a bent lévő számla, a nyugtánál a számlája), a pár annál van;
+ * - ha nem, a pár nem köt semmit, és a terhelés a szabályokhoz megy, mint amihez nem nyúltak.
+ *
+ * Ami csak nincs betöltve (az időablakon kívüli számla), ahhoz nem nyúlunk: ott a párosítás ma is igaz. Ha a másik jelöltnek már van kézi párja,
+ * két terhelés áll rajta: azt a `markDoublePaid` jelzi mindkettőn.
+ */
+export function livePairs(
+  manual: ReadonlyMap<string, readonly string[]>,
+  /** a már nem jelölt dokumentum -> ami helyette áll, vagy `null` */
+  gone: ReadonlyMap<string, string | null>,
+  documents: readonly CandidateDocument[],
+): ReadonlyMap<string, readonly string[]> {
+  if (gone.size === 0) return manual;
+  const known = idsOf(documents);
+  const live = new Map<string, readonly string[]>();
+  for (const [debitId, ids] of manual) {
+    const kept = ids.flatMap((id) => {
+      const instead = gone.get(id);
+      if (instead === undefined) return [id];
+      return instead !== null && known.has(instead) ? [instead] : [];
+    });
+    if (kept.length) live.set(debitId, [...new Set(kept)]);
+  }
+  return live;
 }
 
 export interface MatchMonthInput {

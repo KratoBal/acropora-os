@@ -41,7 +41,7 @@ import {
 } from "../asset-maintenance-form";
 import { startMaintenanceHref } from "../maintenance-due-url";
 import {
-  assetEventLabel,
+  assetEventText,
   assetStatusLabel,
   assetStatusPilotVariant,
 } from "../asset-labels";
@@ -812,7 +812,7 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
                       </div>
                       <div className="min-h-0 pb-0">
                         <p className="text-xs text-pilot-grey-700">
-                          {assetEventLabel[event.type]}
+                          {assetEventText(event)}
                         </p>
                         <p className="mt-0.5 text-[10px] text-pilot-grey-400">
                           {formatDateTime(event.occurredAt)}

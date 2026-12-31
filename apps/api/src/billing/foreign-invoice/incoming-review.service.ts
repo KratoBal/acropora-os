@@ -10,6 +10,9 @@ import {
   INCOMING_READING_FIELDS,
   INCOMING_READING_FIELD_LABELS,
   INCOMING_READING_REQUIRED,
+  POSSIBLE_DUPLICATE_CODE,
+  SAME_INVOICE_CODE,
+  type IncomingClosedAsCopy,
   type IncomingDocumentReview,
   type IncomingReadingField,
   type IncomingReadingSource,
@@ -35,6 +38,11 @@ import {
 } from "../incoming-billing-documents.js";
 import { loadCollectedPdfIndex } from "../incoming-collected-pdf.js";
 import { attachedPdfIds } from "../incoming-pdf-attach.js";
+import {
+  closeAsCopy,
+  lockInvoice,
+  lockUndecided,
+} from "../incoming-closed-copy.js";
 import { incomingHasPdf } from "../incoming-pdf-state.js";
 import {
   isEuNotHungarian,
@@ -60,6 +68,8 @@ import {
   incomingRowFor,
   lockIncomingKey,
   otherSourceRowFor,
+  invoiceAlreadyIn,
+  possibleDuplicateOf,
   PURCHASE_ITEM_PREFIX,
   PURCHASE_KIND_CODE,
   PURCHASE_SOURCE,
@@ -264,10 +274,32 @@ export class NoMailboxDocumentError extends Error {
  * 338 018 Ft-os R…0667 számával lett jóváhagyva). Az összeget nem nézzük: mindkét esetben a számot kell ellenőrizni.
  */
 export class DuplicateIncomingError extends ConflictException {
-  constructor(source: string) {
+  constructor(
+    source: string,
+    /** az összeg és a pénznem is egyezik: ez ugyanaz a számla, a lap a lezárást ajánlja; eltérő összegnél a szám az elírás */
+    sameAmount = false,
+  ) {
     super(
-      `Ez a számlaszám ennél a szállítónál már egy bent lévő számláé (${source}). Ellenőrizd a számot: ha elírás, javítsd; ugyanaz a számla másodszor nem hagyható jóvá.`,
+      sameAmount
+        ? {
+            code: SAME_INVOICE_CODE,
+            message: `Ez a számla már bent van: a szállító, a számlaszám, az összeg és a pénznem is egyezik. Másodszor nem hagyható jóvá, de lezárhatod másolatként.`,
+          }
+        : `Ez a számlaszám ennél a szállítónál már egy bent lévő számláé (${source}). Ellenőrizd a számot: ha elírás, javítsd; ugyanaz a számla másodszor nem hagyható jóvá.`,
     );
+  }
+}
+
+/**
+ * Lehet, hogy ez a számla már bent van, csak a szállító azonosítója más a két sorban (`possibleDuplicateOf`). A kolléga dönt: a
+ * `confirmedNotDuplicate` jelzéssel a jóváhagyás átmegy. Az automatikus jóváhagyás nem dönt helyette, a sor ellenőrizendő marad.
+ */
+export class PossibleDuplicateError extends ConflictException {
+  constructor(row: { supplierName: string; issueDate: Date }) {
+    super({
+      code: POSSIBLE_DUPLICATE_CODE,
+      message: `Ugyanezzel a számlaszámmal, összeggel és pénznemmel már van bent egy számla: ${row.supplierName}, ${row.issueDate.toISOString().slice(0, 10)}. A szállító azonosítója a kettőben más, ezért nézd meg, nem ugyanaz-e.`,
+    });
   }
 }
 
@@ -429,9 +461,10 @@ export class IncomingReviewService {
     itemId: string,
     input: IncomingReviewInput | null,
     userId: string,
+    confirmedNotDuplicate = false,
   ): Promise<IncomingDocumentReview> {
     if (itemId.startsWith(PURCHASE_ITEM_PREFIX))
-      return this.purchaseApprove(itemId, input, userId);
+      return this.purchaseApprove(itemId, input, userId, confirmedNotDuplicate);
     const documentId = this.documentIdOf(itemId);
     const pairings = await this.missing.documentPairings();
     const existing = await this.storedReadingOf(documentId, pairings);
@@ -454,6 +487,7 @@ export class IncomingReviewService {
       userId,
       {
         action: "billing.incoming-reading.approved",
+        confirmedNotDuplicate,
         // mely mezőket írt át ember a kinyerthez képest
         metadata: (reading) => ({
           manualFields: Object.entries(
@@ -465,6 +499,73 @@ export class IncomingReviewService {
       },
     );
     return this.view(pairing, verified, null);
+  }
+
+  /**
+   * LEZÁRÁS MÁSOLATKÉNT (kártya 92b141d0): a jóváhagyás kérdésére („bent van már ez a számla?”) a másik válasz, és az egyetlen, ha a
+   * szállítója is ugyanaz (`SAME_INVOICE_CODE`). A bent lévő sort itt újra megkeressük, a jóváhagyáskor elmentett mezőkkel: ha már nincs, vagy a dokumentumról közben más döntött, 409, és semmi nem íródik.
+   */
+  async closeAsCopy(
+    itemId: string,
+    userId: string,
+    now = new Date(),
+  ): Promise<IncomingClosedAsCopy> {
+    if (itemId.startsWith(PURCHASE_ITEM_PREFIX))
+      throw new BadRequestException(
+        "A beszerzésből jött számla itt nem zárható le: a beszerzési számláját kell rendezni.",
+      );
+    const documentId = this.documentIdOf(itemId);
+    const pairings = await this.missing.documentPairings();
+    const stored = await this.storedReadingOf(documentId, pairings);
+    if (stored?.state === "VERIFIED")
+      throw new ConflictException("Ez a számla már jóvá van hagyva.");
+    const { pairing } = await this.pairingOf(documentId, false, pairings);
+    const changed = () =>
+      new ConflictException(
+        "Már nincs bent hasonló számla, vagy erről a számláról közben más döntött. Töltsd újra a lapot.",
+      );
+    if (
+      !stored?.documentNumber ||
+      stored.grossAmount === null ||
+      !stored.currency
+    )
+      throw changed();
+    const { documentNumber: number, grossAmount: gross, currency } = stored;
+    return this.database.$transaction(async (tx) => {
+      const key = await lockIncomingKey(tx, storedValues(stored));
+      const documentIds = readingDocumentIds(pairing.document);
+      // an approval of this document may have finished since the page was read; from here it waits for us
+      if (
+        !(await lockUndecided(tx, documentIds)) ||
+        (await tx.incomingDocumentReading.count({
+          where: { documentId: { in: documentIds }, state: "VERIFIED" },
+        })) > 0
+      )
+        throw changed();
+      const similar = await invoiceAlreadyIn(tx, {
+        number,
+        key,
+        gross,
+        currency,
+      });
+      const of = similar && (await lockInvoice(tx, similar.id));
+      if (
+        !of ||
+        !(await closeAsCopy(tx, {
+          documentIds,
+          pairedDebits: pairing.debits.length,
+          of,
+          userId,
+          now,
+        }))
+      )
+        throw changed();
+      return {
+        invoiceId: of.id,
+        documentNumber: of.documentNumber,
+        supplierName: of.supplierName,
+      };
+    });
   }
 
   /**
@@ -482,6 +583,8 @@ export class IncomingReviewService {
     audit: {
       action: string;
       metadata: (reading: StoredReading) => Prisma.InputJsonObject;
+      /** ember kimondta, hogy a hasonló, bent lévő számla egy másik; az automatikus jóváhagyásnál soha */
+      confirmedNotDuplicate?: boolean;
       /**
        * Az első lépés a tranzakcióban (barracuda #1790): az automatikus jóváhagyás
        * itt írja az olvasatot, feltételesen. Ha dob, semmi nem íródik.
@@ -523,7 +626,28 @@ export class IncomingReviewService {
       const same = key
         ? await incomingRowFor(tx, values.documentNumber!, key)
         : null;
-      if (same) throw new DuplicateIncomingError(same.source);
+      if (!(await lockUndecided(tx, readingDocumentIds(pairing.document))))
+        throw new ConflictException(
+          "Erről a számláról közben más döntött (lezárták másolatként, vagy nem számla). Töltsd újra a lapot.",
+        );
+      if (same)
+        throw new DuplicateIncomingError(
+          same.source,
+          (
+            await invoiceAlreadyIn(tx, {
+              number: values.documentNumber!,
+              key,
+              gross: asDecimal(values.grossAmount)!,
+              currency: values.currency!,
+            })
+          )?.same,
+        );
+      const similar = await this.similarRow(
+        tx,
+        values,
+        key,
+        audit.confirmedNotDuplicate === true,
+      );
       const now = new Date();
       const row = await tx.incomingBillingDocument.create({
         data: {
@@ -575,6 +699,7 @@ export class IncomingReviewService {
             documentId,
             readingId: reading.id,
             ...audit.metadata(reading),
+            ...(similar ? { confirmedNotDuplicateOf: similar.id } : {}),
           },
         },
       });
@@ -716,7 +841,8 @@ export class IncomingReviewService {
               basis: null,
               reason:
                 error instanceof ReadingChangedError ||
-                error instanceof DuplicateIncomingError
+                error instanceof DuplicateIncomingError ||
+                error instanceof PossibleDuplicateError
                   ? error.message
                   : "közben jóváhagyták",
               written: false,
@@ -939,6 +1065,7 @@ export class IncomingReviewService {
           number: document.number,
           supplierName: document.supplierName,
           date: document.date,
+          dateIsArrival: document.dateIsArrival,
           gross: document.gross?.toFixed(2) ?? null,
           currency: document.currency,
           debits: pairing.debits,
@@ -1256,6 +1383,25 @@ export class IncomingReviewService {
   }
 
   /**
+   * A HASONLÓ, BENT LÉVŐ SZÁMLA (kártya e0424f64): megerősítés nélkül megállítja a jóváhagyást, megerősítve az azonosítója a naplóba kerül.
+   */
+  private async similarRow(
+    tx: Prisma.TransactionClient,
+    values: IncomingReadingValues,
+    key: string | null,
+    confirmed: boolean,
+  ): Promise<{ id: string } | null> {
+    const similar = await possibleDuplicateOf(tx, {
+      number: values.documentNumber!,
+      key,
+      gross: asDecimal(values.grossAmount)!,
+      currency: values.currency!,
+    });
+    if (similar && !confirmed) throw new PossibleDuplicateError(similar);
+    return similar;
+  }
+
+  /**
    * JÓVÁHAGYÁS a beszerzésből jött sorra: ugyanaz a lépéssor, mint a
    * postafiókosnál, de a sor `PURCHASE` forrású, és a beszerzési számlára
    * mutat. Kép nélkül nem hagyható jóvá: a könyvelőnek a PDF kell.
@@ -1264,6 +1410,7 @@ export class IncomingReviewService {
     itemId: string,
     input: IncomingReviewInput | null,
     userId: string,
+    confirmedNotDuplicate: boolean,
   ): Promise<IncomingDocumentReview> {
     const subject = await this.purchaseSubject(itemId);
     const documentId = scanOf(subject);
@@ -1317,6 +1464,12 @@ export class IncomingReviewService {
       });
       if (taken)
         throw new ConflictException("Ez a számla már jóvá van hagyva.");
+      const similar = await this.similarRow(
+        tx,
+        values,
+        key,
+        confirmedNotDuplicate,
+      );
       const now = new Date();
       const row = await tx.incomingBillingDocument.create({
         data: {
@@ -1368,6 +1521,7 @@ export class IncomingReviewService {
             documentId,
             readingId: reading.id,
             purchaseInvoiceId: subject.purchaseInvoiceId,
+            ...(similar ? { confirmedNotDuplicateOf: similar.id } : {}),
             manualFields: Object.entries(
               (reading.sources ?? {}) as Record<string, string>,
             )

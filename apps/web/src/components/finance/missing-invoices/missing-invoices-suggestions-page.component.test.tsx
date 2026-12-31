@@ -100,6 +100,7 @@ const suggestion = (
   copies: [],
   receipts: [],
   debitPair: null,
+  amountPair: null,
   pairNote: null,
 });
 
@@ -854,6 +855,28 @@ describe("the Javasolt számlák list and the Nem számla pile", () => {
     expect(
       screen.getByText("Facture FA00009368.pdf").closest("tr")?.className,
     ).toContain("bg-pilot-green-50");
+  });
+
+  // card 448a20e7. RED when: an amount-only match looks like a pair (green row, "Párja"), or does not say what to look at
+  it("an amount-only match is a hint: which debit, and that the supplier must be looked at", async () => {
+    const { debitPair, ...rest } = paired();
+    api.suggestions.mockResolvedValue({
+      items: [{ ...rest, debitPair: null, amountPair: debitPair }],
+      notInvoiceCount: 0,
+      staleAfterDays: 60,
+      staleCount: 0,
+      supplierRules: { live: false, amountlessAccepted: false },
+    });
+    render(<MissingInvoicesSuggestionsPage />);
+    const hint = await screen.findByTestId("amount-pair");
+    expect(hint.textContent!.replace(/\s+/g, " ")).toContain(
+      "Csak az összege egyezik ezzel, a szállítót nézd meg: Aquarioom",
+    );
+    expect(within(hint).getByRole("link").getAttribute("href")).toBe(
+      "/penzugy/hianyzo-szamlak/2026-11",
+    );
+    expect(screen.queryByTestId("debit-pair")).toBeNull();
+    expect(hint.closest("tr")?.className).not.toContain("bg-pilot-green-50");
   });
 
   it("tells why a row has no pair, in words", async () => {

@@ -690,6 +690,7 @@ export type {
   BrandAlias,
   BrandAliasInput,
   BrandDetail,
+  BrandShopPage,
   BrandExternalMapping,
   BrandListResponse,
   BrandListSortField,
@@ -785,6 +786,7 @@ export {
   assetUnitApplies,
   withAssetUnit,
   assetEventLabel,
+  assetEventText,
 } from "./asset-management.js";
 export {
   ASSET_EXPORT_HEADERS,
@@ -1028,6 +1030,7 @@ export type {
   BrandAliasAdded,
   BrandAliasRemoved,
   BrandArchived,
+  BrandCollectionPaired,
   BrandCreated,
   BrandRestored,
   BrandUpdated,
@@ -1540,7 +1543,10 @@ export type {
   FoxpostSyncStatus,
   FoxpostSyncSummary,
 } from "./integrations/foxpost-settlement.js";
-export { FOXPOST_SETTLEMENT_SORT_FIELDS } from "./integrations/foxpost-settlement.js";
+export {
+  FOXPOST_INVOICE_NOT_PAYABLE,
+  FOXPOST_SETTLEMENT_SORT_FIELDS,
+} from "./integrations/foxpost-settlement.js";
 export type {
   GlsCodLineError,
   GlsCodLineStatus,
@@ -2016,12 +2022,16 @@ export {
   INCOMING_READING_SOURCE_LABELS,
   INCOMING_REVIEW_LABELS,
   INCOMING_REVIEW_STATES,
+  POSSIBLE_DUPLICATE_CODE,
+  SAME_INVOICE_CODE,
 } from "./billing-incoming.js";
 export type {
   IncomingBankMatch,
   IncomingBankMatchState,
   IncomingDateBasis,
   IncomingNotToPairReason,
+  IncomingClosedAsCopy,
+  IncomingClosedCopy,
   IncomingDocumentDetail,
   IncomingRelatedDocument,
   IncomingDocumentLine,
@@ -2030,6 +2040,7 @@ export type {
   IncomingReadingField,
   IncomingReadingSource,
   IncomingReadingValues,
+  IncomingApprovalInput,
   IncomingReviewInput,
   IncomingReviewState,
   IncomingDocumentOrigin,
@@ -2215,6 +2226,7 @@ export {
   WEBSHOP_PROFORMA_DUE_DAYS,
   WEBSHOP_PROFORMA_MISSING_AFTER_DAYS,
   WEBSHOP_CONFIRMATION_MISSING_AFTER_HOURS,
+  WEBSHOP_PLACEMENT_LETTER_AFTER_MINUTES,
   webshopConfirmsFirst,
   webshopProformaExpired,
   WEBSHOP_ORDER_STAGES,
@@ -2266,6 +2278,7 @@ export type {
   WebshopOrderLine,
   WebshopOrderStep,
   WebshopConfirmationMissing,
+  WebshopPlacementLetterMissing,
   WebshopOrderListItem,
   WebshopOrderListQuery,
   WebshopOrderListResponse,
@@ -3021,6 +3034,18 @@ export type {
   WebshopCouponState,
   CouponShippingOption,
 } from "./webshop-coupons.js";
+export {
+  isWebshopCustomerId,
+  parseWebshopAccountDeletionInput,
+  WEBSHOP_DELETION_MAILS,
+} from "./webshop-account-deletion.js";
+export type {
+  WebshopAccountDeletion,
+  WebshopAccountDeletionInput,
+  WebshopAccountDeletionParse,
+  WebshopAccountToDelete,
+  WebshopDeletionMail,
+} from "./webshop-account-deletion.js";
 export {
   parseWebshopCustomerDiscountInput,
   WEBSHOP_CUSTOMER_DISCOUNT_LIMITS,
