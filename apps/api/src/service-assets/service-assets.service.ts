@@ -6,6 +6,7 @@ import type {
   PartnerScope,
 } from "../auth/partner-scope.util.js";
 import { partnerScopeOf } from "../auth/partner-scope.util.js";
+import { requireInternalWriter } from "../worksheets/worksheet-internal-write.js";
 import { assetDeletionRefusal } from "./asset-deletion.js";
 import {
   ASSET_DOCUMENT_TEXT_MAX_BYTES,
@@ -112,6 +113,13 @@ const MATRICA_UZENET_BELSOS =
   "Ez a matricakód nincs kiadva, vagy már egy másik eszközön áll. Nézd meg a kiadott kódok listáját, vagy olvass be másik matricát.";
 const MATRICA_UZENET_PARTNER =
   "Ez a matricakód nem köthető ehhez az eszközhöz. Olvass be másik matricát.";
+
+export const REFERENCE_REFUSAL_MESSAGE =
+  "A megadott tulajdonos, helyszín, akvárium, termék vagy szülőeszköz nem választható.";
+
+function refuseReference(): never {
+  throw new BadRequestException(REFERENCE_REFUSAL_MESSAGE);
+}
 
 @Injectable()
 export class ServiceAssetsService {
@@ -271,6 +279,46 @@ export class ServiceAssetsService {
   }
 
   /**
+   * The unit and the parent a partner account may name: a unit it holds (on the
+   * supplier side the company check of `validateReferences` is the limit), a
+   * parent it can see.
+   */
+  private async requireHeldReferences(
+    {
+      scope,
+      assignedUnitIds,
+    }: { scope: PartnerScope; assignedUnitIds: string[] },
+    refs: { departmentId?: string | null; parentAssetId?: string | null },
+  ) {
+    if (
+      scope.kind === "customer" &&
+      refs.departmentId &&
+      !assignedUnitIds.includes(refs.departmentId)
+    )
+      refuseReference();
+    if (
+      refs.parentAssetId &&
+      !(await this.repository.detail(
+        refs.parentAssetId,
+        scope,
+        assignedUnitIds,
+      ))
+    )
+      refuseReference();
+  }
+
+  /** For a partner account every reference refusal is the same one. */
+  private async asCaller(scope: PartnerScope, check: () => Promise<unknown>) {
+    try {
+      await check();
+    } catch (error) {
+      if (scope.kind !== "internal" && error instanceof BadRequestException)
+        refuseReference();
+      throw error;
+    }
+  }
+
+  /**
    * AZ ESZKOZ LETEZIK-E, ES A KEROE-E -- A KET IRO UT KOZOS KAPUJA.
    *
    * === MIERT KELL, HOLOTT A VEGPONTON MAR ALL EGY JOG ===
@@ -371,17 +419,14 @@ export class ServiceAssetsService {
     input: CreateAssetDto,
     actorUserId: string,
     /**
-     * A HATOKOR CSAK A HIBAUZENET MIATT KELL, es ezt ki kell mondani, mert
-     * kulonben a kovetkezo olvaso azt hiszi, hogy a letrehozas szur ra.
-     *
-     * Balazs dontese (2026-09-02 20:2x): "a sajat embereinknek mondjuk meg
-     * melyik eset all fenn". A BELSOS felhasznalo megtudja, hogy a kod nincs
-     * kiadva VAGY mar mason all; a PARTNER a mai, osszevont uzenetet kapja --
-     * mert a ket eset kulonvalasztasa nala felterkepezhetove tenne a kiadott
-     * keszletet (ot karakteres kod).
+     * The caller decides what may be referenced (see `requireHeldReferences`) and
+     * which message a refused label code gets (Balázs, 2026-09-02: the detail is
+     * for our own people only).
      */
-    scope: PartnerScope,
+    user: AuthenticatedUser,
   ) {
+    const caller = await this.latasiHatokor(user);
+    const { scope } = caller;
     /**
      * A MATRICA-SZABALY EGY HELYEN ALL, ES ITT KERDEZZUK MEG.
      *
@@ -414,15 +459,30 @@ export class ServiceAssetsService {
     )
       throw new BadRequestException(ASSET_DEPARTMENT_PRESENCE_REFUSAL_MESSAGE);
 
-    await this.validateReferences({
-      ownerType: input.ownerType,
-      ownerId: input.ownerId,
-      customerAddressId: input.customerAddressId,
-      departmentId: input.departmentId,
-      aquariumId: input.aquariumId,
-      parentAssetId: input.parentAssetId,
-      productVariantId: input.productVariantId,
-    });
+    if (scope.kind !== "internal") {
+      if (input.customerAddressId || input.aquariumId)
+        requireInternalWriter(user, "Cím és akvárium megadása");
+      if (
+        (scope.kind === "supplier" &&
+          (input.ownerType !== "SUPPLIER" ||
+            input.ownerId !== scope.supplierId)) ||
+        (scope.kind === "customer" && !input.departmentId)
+      )
+        refuseReference();
+      await this.requireHeldReferences(caller, input);
+    }
+
+    await this.asCaller(scope, () =>
+      this.validateReferences({
+        ownerType: input.ownerType,
+        ownerId: input.ownerId,
+        customerAddressId: input.customerAddressId,
+        departmentId: input.departmentId,
+        aquariumId: input.aquariumId,
+        parentAssetId: input.parentAssetId,
+        productVariantId: input.productVariantId,
+      }),
+    );
     let mentett: Awaited<ReturnType<ServiceAssetsRepository["create"]>>;
     try {
       mentett = await this.repository.create(input, actorUserId, {
@@ -569,6 +629,21 @@ export class ServiceAssetsService {
     actorUserId: string,
     user: AuthenticatedUser,
   ) {
+    return this.write(id, input, actorUserId, user, false);
+  }
+
+  /**
+   * `aquariumHeld`: the caller of this method has already checked that the
+   * aquarium in the input is one the user can see. Only the assignment route
+   * does that; the general update never passes it.
+   */
+  private async write(
+    id: string,
+    input: UpdateAssetDto,
+    actorUserId: string,
+    user: AuthenticatedUser,
+    aquariumHeld: boolean,
+  ) {
     /*
       A HATOKOR AZ ELSO SOR, ES EZ A HELYE SZAMIT.
 
@@ -583,6 +658,38 @@ export class ServiceAssetsService {
     await this.requireAssetInScope(id, user);
     const existing = await this.repository.basic(id);
     if (!existing) throw new NotFoundException("Az eszköz nem található.");
+    const caller = await this.latasiHatokor(user);
+    const { scope } = caller;
+    // who owns it and where it stands is ours to say; a partner moves it only between the units it holds
+    if (scope.kind !== "internal") {
+      // only a value that differs from the stored one is a write: an editor
+      // that sends the whole form back changes nothing with the fields it echoes
+      const changed = (
+        next: string | null | undefined,
+        stored: string | null,
+      ) => next !== undefined && next !== stored;
+      if (
+        changed(
+          input.ownerType,
+          existing.customerId ? "CUSTOMER" : "SUPPLIER",
+        ) ||
+        changed(input.ownerId, existing.customerId ?? existing.supplierId) ||
+        changed(input.customerAddressId, existing.customerAddressId) ||
+        (!aquariumHeld && changed(input.aquariumId, existing.aquariumId))
+      )
+        requireInternalWriter(
+          user,
+          "A tulajdonos, a cím és az akvárium módosítása",
+        );
+      await this.requireHeldReferences(caller, {
+        departmentId: changed(input.departmentId, existing.departmentId)
+          ? input.departmentId
+          : undefined,
+        parentAssetId: changed(input.parentAssetId, existing.parentAssetId)
+          ? input.parentAssetId
+          : undefined,
+      });
+    }
     if ((input.ownerType === undefined) !== (input.ownerId === undefined))
       throw new BadRequestException(
         "A tulajdonos típusa és azonosítója csak együtt módosítható.",
@@ -610,11 +717,10 @@ export class ServiceAssetsService {
      *
      * AMIT EZ NEM FED LE, SZÁNDÉKOSAN: ha a hívó CUSTOMER-ről SUPPLIER-re
      * vált ÉS nem küld departmentId-t, a végső érték az `existing` sorból
-     * öröklődne -- de a `repository.basic()` ma nem adja vissza a meglévő
-     * departmentId-t, tehát ez innen nem eldönthető. Ma ez nem kockázat: a
-     * CUSTOMER_OWNER ág mindig elutasítja az ownerType: CUSTOMER-t, tehát
-     * nem is létezhet olyan meglévő sor, aminek CUSTOMER tulajdonosa van (a
-     * mérés szerint 0/124 éles eszköz ilyen).
+     * öröklődne, és ezt itt nem nézzük. Ma ez nem kockázat: a CUSTOMER_OWNER
+     * ág mindig elutasítja az ownerType: CUSTOMER-t, tehát nem is létezhet
+     * olyan meglévő sor, aminek CUSTOMER tulajdonosa van (a mérés szerint
+     * 0/124 éles eszköz ilyen).
      */
     if (
       assetDepartmentPresenceRefusal({
@@ -625,39 +731,35 @@ export class ServiceAssetsService {
     )
       throw new BadRequestException(ASSET_DEPARTMENT_PRESENCE_REFUSAL_MESSAGE);
 
-    await this.validateReferences({
-      ownerType,
-      ownerId,
-      customerAddressId:
-        ownerType === "SUPPLIER"
-          ? null
-          : input.customerAddressId === undefined
-            ? existing.customerAddressId
-            : input.customerAddressId,
-      departmentId: input.departmentId,
-      aquariumId:
-        ownerType === "SUPPLIER"
-          ? null
-          : input.aquariumId === undefined
-            ? existing.aquariumId
-            : input.aquariumId,
-      parentAssetId,
-      productVariantId:
-        input.productVariantId === undefined
-          ? existing.productVariantId
-          : input.productVariantId,
-    });
+    await this.asCaller(scope, () =>
+      this.validateReferences({
+        ownerType,
+        ownerId,
+        customerAddressId:
+          ownerType === "SUPPLIER"
+            ? null
+            : input.customerAddressId === undefined
+              ? existing.customerAddressId
+              : input.customerAddressId,
+        departmentId: input.departmentId,
+        aquariumId:
+          ownerType === "SUPPLIER"
+            ? null
+            : input.aquariumId === undefined
+              ? existing.aquariumId
+              : input.aquariumId,
+        parentAssetId,
+        productVariantId:
+          input.productVariantId === undefined
+            ? existing.productVariantId
+            : input.productVariantId,
+      }),
+    );
     try {
       return await this.repository.update(id, input, actorUserId);
     } catch (error) {
-      /**
-       * A HATOKOR KIMONDVA `internal`, mert a vegpont `SERVICE_MANAGE` jog
-       * alatt all (a kontroller 193. sora). Enelkul a `map` a PARTNER-nek
-       * szant, OSSZEVONT mondatot adna vissza egy belsos kezelonek -- aki
-       * viszont latja a kiadott kodok listajat, tehat neki a ket eset
-       * kulonvalasztasa hasznos es nem szivargas.
-       */
-      this.map(error, { kind: "internal" });
+      // a partner holds `SERVICE_MANAGE` too: the message follows the caller, as on create
+      this.map(error, scope);
     }
   }
 
@@ -676,10 +778,10 @@ export class ServiceAssetsService {
    * (staff és partner) által elérhető jogot szűkít tovább egyetlen
    * fiókra.
    *
-   * UTÁNA A MEGLÉVŐ `update()`-ot HÍVJA, VÁLTOZATLANUL -- innentől a
-   * hatókör- (`requireAssetInScope`) és ütközés-védelem
-   * (`asset-field-conflict.ts`) pontosan úgy fut, mint bármely más
-   * hívónál.
+   * UTÁNA AZ ÁLTALÁNOS MÓDOSÍTÁS ÍRÓJÁT (`write`) HÍVJA -- a hatókör-
+   * (`requireAssetInScope`) és ütközés-védelem (`asset-field-conflict.ts`)
+   * ugyanúgy fut, mint a `PATCH :id` útján. Az egyetlen különbség: partnernek
+   * itt szabad akváriumot megnevezni, ha a hívó látja.
    */
   async assignAquarium(
     id: string,
@@ -694,7 +796,21 @@ export class ServiceAssetsService {
       throw new ForbiddenException(
         "Nincs bejelölve nálad az eszköz akváriumhoz rendelésének joga.",
       );
-    return this.update(
+    const { scope, assignedUnitIds } = await this.latasiHatokor(user);
+    if (
+      scope.kind !== "internal" &&
+      input.aquariumId !== null &&
+      !(await this.repository.aquariumInReach(
+        input.aquariumId,
+        scope,
+        assignedUnitIds,
+      ))
+    ) {
+      // an asset the caller cannot see stays "not found", whatever they name
+      await this.requireAssetInScope(id, user);
+      refuseReference();
+    }
+    return this.write(
       id,
       {
         aquariumId: input.aquariumId,
@@ -702,6 +818,7 @@ export class ServiceAssetsService {
       },
       actorUserId,
       user,
+      true,
     );
   }
 

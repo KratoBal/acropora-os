@@ -147,6 +147,9 @@ const HELPERS = [
    * szarmaztatja az erteket es a feltetelbe kerul, nem csak a neve hasonlit.
    */
   "scopeVisibleDocumentTypes",
+  // the aquarium list's own rule: it turns the scope into the `where`
+  // (a supplier account gets an empty set), so whoever calls it has filtered
+  "aquariumVisibilityWhere",
 ];
 
 /**

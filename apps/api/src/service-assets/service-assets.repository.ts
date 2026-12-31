@@ -1,5 +1,6 @@
 import { assignedUnitIdsFor } from "../service-jobs/assigned-units.query.js";
 import { isTextReadable } from "./asset-document-text.js";
+import { aquariumVisibilityWhere } from "../aquariums/aquarium-visibility.js";
 import {
   ASSET_DOCUMENT_TYPES,
   rowBelongsToScope,
@@ -1262,6 +1263,7 @@ export class ServiceAssetsRepository extends Repository {
         id: true,
         customerId: true,
         supplierId: true,
+        departmentId: true,
         customerAddressId: true,
         aquariumId: true,
         parentAssetId: true,
@@ -2086,6 +2088,13 @@ export class ServiceAssetsRepository extends Repository {
          * A TERFOGAT ALAKJA, UGYANITT ES UGYANEZERT -- de par nelkul.
          */
         const volume = volumeValue(input.volume);
+        // an owner sent back unchanged is not a move: only a real one takes the
+        // address and the aquarium of the previous owner off the asset
+        const ownerMoves =
+          input.ownerType !== undefined &&
+          (input.ownerType === "CUSTOMER"
+            ? existing.customerId !== input.ownerId
+            : existing.supplierId !== input.ownerId);
         const data: Prisma.AssetUncheckedUpdateManyInput = {
           customerId:
             input.ownerType === undefined
@@ -2100,8 +2109,13 @@ export class ServiceAssetsRepository extends Repository {
                 ? input.ownerId
                 : null,
           customerAddressId:
-            input.ownerType === "SUPPLIER" ? null : input.customerAddressId,
-          aquariumId: input.ownerType === "SUPPLIER" ? null : input.aquariumId,
+            input.ownerType === "SUPPLIER" && ownerMoves
+              ? null
+              : input.customerAddressId,
+          aquariumId:
+            input.ownerType === "SUPPLIER" && ownerMoves
+              ? null
+              : input.aquariumId,
           /**
            * Vevo tulajdonosra valtaskor az alegyseg TORLODIK, ahogy a cim is
            * torlodik szallitora valtaskor: a ket mezo egymast zarja ki.
@@ -3102,6 +3116,28 @@ export class ServiceAssetsRepository extends Repository {
         : undefined,
       createdAt: document.createdAt.toISOString(),
     };
+  }
+
+  /** Whether the caller can see this aquarium, by the aquarium list's own rule. */
+  async aquariumInReach(
+    aquariumId: string,
+    scope: PartnerScope,
+    assignedUnitIds: readonly string[],
+  ): Promise<boolean> {
+    const found = await prisma.aquarium.findFirst({
+      where: {
+        AND: [
+          { id: aquariumId },
+          aquariumVisibilityWhere({
+            scope,
+            unitIds: assignedUnitIds,
+            mode: "WRITE",
+          }),
+        ],
+      },
+      select: { id: true },
+    });
+    return found !== null;
   }
 
   /**

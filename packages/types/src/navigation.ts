@@ -84,6 +84,8 @@ export type NavigationVisibility =
  * #889), so the page exists only where the OS may write it.
  * `webshop-gift-cards` is `MEDUSA_WEBSHOP_GIFT_CARDS=true`: issuing a gift card writes money into the TEST shop (card
  * 495c0007), so the page exists only where the OS may write it.
+ * `webshop-account-deletion` is `MEDUSA_ADMIN_URL` set: deleting a webshop account at the customer's request (card 73bc282f) is needed
+ * wherever there is a webshop, the live one first of all, so it has no switch of its own.
  * `ai-glossary` is `AI_GLOSSARY_EDITOR=true`: the editor of the AI service's aquarium glossary (card 7a5ea203, part C) saves a new
  * version of the abbreviation list the model is told, so the page exists only where the OS may write it (the test OS first).
  *
@@ -105,6 +107,7 @@ export const NAVIGATION_FEATURES = [
   "webshop-customer-texts",
   "webshop-customer-texts-shop",
   "webshop-gift-cards",
+  "webshop-account-deletion",
   "ai-glossary",
   "loyalty-card",
 ] as const;
@@ -805,6 +808,16 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     surfaces: ["web"],
     visibility: permission(PERMISSIONS.SETTINGS_MANAGE),
     feature: "webshop-customer-texts-shop",
+  },
+  {
+    /**
+     * WEBSHOP-FIÓK TÖRLÉSE A VEVŐ KÉRÉSÉRE (/webshop/fiok-torlese; kártya 73bc282f). Nem menüpont: a Webshop beállítások lap
+     * kártyája. Ugyanaz a jog, mint a végpontoké (`settings.manage`), és ott van, ahol az OS-nek van webshopja.
+     */
+    id: "webshop-account-deletion",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.SETTINGS_MANAGE),
+    feature: "webshop-account-deletion",
   },
   {
     /**
