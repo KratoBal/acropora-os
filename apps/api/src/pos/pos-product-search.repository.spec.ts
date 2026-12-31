@@ -192,6 +192,7 @@ describe("POS search, a local product without stock", () => {
         vatRate: decimal("27"),
         sellingGrossPrice: decimal("127"),
         unasReportedStock: null,
+        unasVariantExtraGrossPrice: null,
         product: {
           name: "Ozmózisvíz",
           catalogAuthority: "ACROPORA" as const,
@@ -404,6 +405,7 @@ describe("the till's reader (QR sheet)", () => {
     sellingSaleStartsAt: null,
     sellingSaleEndsAt: null,
     unasReportedStock: null,
+    unasVariantExtraGrossPrice: null,
     product: {
       name: `Bolti termék ${index}`,
       catalogAuthority: "ACROPORA" as const,
