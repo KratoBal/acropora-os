@@ -126,6 +126,12 @@ export interface CorrectPurchaseInvoiceLinesInput {
   lines: PurchaseInvoiceLineCorrection[];
   /** miért (a naplóba kerül) */
   note?: string;
+  /**
+   * A leltár lezárása utáni 30 napban a készletet mozdító mentés kérdése: az áru NINCS benne a leltárban (utána jött, vagy
+   * közben, és félretették). Enélkül a szerver 409-et ad
+   * (`ARRIVAL_AFTER_COUNT_REQUIRED`), és az üzenete a kérdés; más időben nem számít.
+   */
+  arrivedAfterCount?: boolean;
 }
 
 export interface PurchaseInvoiceDetail extends PurchaseInvoiceSummary {
@@ -248,12 +254,24 @@ export interface CreatePurchaseInvoiceInput {
   expectedArrivalId?: string;
   /** Piszkozat: a számla megvan, de a készlet, az ár és a UNAS-küldés csak a „Bevételezés lezárása” után mozdul. Projektfoglalás piszkozaton nincs. */
   draft?: boolean;
+  /**
+   * A leltár lezárása utáni 30 napban a készletet mozdító mentés kérdése: az áru NINCS benne a leltárban (utána jött, vagy
+   * közben, és félretették). Enélkül a szerver 409-et ad
+   * (`ARRIVAL_AFTER_COUNT_REQUIRED`), és az üzenete a kérdés; más időben nem számít.
+   */
+  arrivedAfterCount?: boolean;
   lines: CreatePurchaseInvoiceLineInput[];
 }
 
 /** A piszkozat számla bevételezésének lezárása: a látott állapotra ír (409 STALE_WRITE, ha közben változott). */
 export interface ClosePurchaseInvoiceReceivingInput {
   expectedUpdatedAt: string;
+  /**
+   * A leltár lezárása utáni 30 napban a készletet mozdító mentés kérdése: az áru NINCS benne a leltárban (utána jött, vagy
+   * közben, és félretették). Enélkül a szerver 409-et ad
+   * (`ARRIVAL_AFTER_COUNT_REQUIRED`), és az üzenete a kérdés; más időben nem számít.
+   */
+  arrivedAfterCount?: boolean;
 }
 
 export interface ExchangeRateLookupResult {

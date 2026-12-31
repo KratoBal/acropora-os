@@ -34,8 +34,8 @@ import { productApi } from "@/lib/api/products";
  * UNAS-ról"; kártya 94f8e5d0). ELSŐ KÖR: CSAK BOLTI termék (vízmérés, ozmózisvíz): készlet NÉLKÜL, a webshopba nem kerül, a pénztár eladja és blokkot ad.
  *
  * A WEBSHOPOS TERMÉK (S4, acrobot 71091): a "Webshopra is felkerül" jelölővel a termék piszkozatként bekerül a webshop vetítésébe (`webshopDraft`), eladhatóvá magától nem lesz (a Vásárolható jelölés az
- * adatlapon, előfeltételekkel). A KÉSZLETKEZELÉS a fajtából jön, acrobot döntése szerint: a fizikai webshopos termék készletkezelt, a szolgáltatás készlet nélküli. A készletkezelt helyi terméket a pénztár
- * ma még nem adja el (S5), ezt a jelölő alatt kimondjuk.
+ * adatlapon, előfeltételekkel). A KÉSZLETKEZELÉS a fajtából jön, acrobot döntése szerint: a fizikai webshopos termék készletkezelt, a szolgáltatás készlet nélküli. A pénztár mind a
+ * kettőt eladja (`pos-sellable.ts`); a készletkezelt 0 készlettel indul, ezt a jelölő alatt kimondjuk.
  *
  * AMIT AZ ŰRLAP NEM KÉR, MERT A SZERVER ADJA: a cikkszám (`ACR-L-`), az eladhatóság, a webshop-kizárás, a keresési dokumentum. A fajta két értéke (Szolgáltatás, Fizikai termék): az élő állat nem
  * ezen az úton megy. Az űrlap a webshopos termékhez is ez az út lesz (a `webshopDraft` és a készletkezelés kapcsolója a bemeneten már megvan), de ma csak a bolti termék épül.
@@ -184,7 +184,7 @@ export function ProductCreatePage() {
                 {webshop ? (
                   <p className="mt-2 text-sm text-pilot-grey-600">
                     {productType === "PHYSICAL"
-                      ? "A fizikai webshopos termék készletkezelt. A készletkezelt helyi terméket a pénztár ma még nem adja el."
+                      ? "A fizikai webshopos termék készletkezelt: a pénztár eladja, és az eladás levonja a készletét. A készlete 0-ról indul, a darabszámot a termék lapján, a Készlet javításánál írd be."
                       : "A szolgáltatás készlet nélküli."}{" "}
                     Képet, kategóriát és leírást az adatlapon adhatsz hozzá; a
                     Vásárolható jelölés csak a teljes terméken kapcsolható be.

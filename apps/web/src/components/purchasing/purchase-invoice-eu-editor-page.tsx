@@ -53,6 +53,10 @@ import {
   type ViesConflict,
 } from "@/components/vies/vies-conflicts";
 import { ViesMissingDetails } from "@/components/vies/vies-missing-details";
+import {
+  ArrivalAfterCountDialog,
+  arrivalQuestionOf,
+} from "./arrival-after-count-dialog";
 import { PurchaseInvoiceScans } from "./purchase-invoice-scans";
 import { createDebouncer } from "@/lib/products/list-state";
 
@@ -253,6 +257,7 @@ export function PurchaseInvoiceEuEditorPage() {
   const supplierInvoiceNumberFieldRef = useRef<HTMLDivElement>(null);
   // which of the two save buttons submitted: the draft button sets it, the main one clears it (2026-12-10)
   const saveAsDraft = useRef(false);
+  const [arrivalQuestion, setArrivalQuestion] = useState<string | null>(null);
   const inlineSearchRef = useRef<HTMLDivElement>(null);
   const [currency, setCurrency] = useState(navInvoiceId ? "HUF" : "EUR");
   const [exchangeRate, setExchangeRate] = useState<number | "">("");
@@ -1065,8 +1070,9 @@ export function PurchaseInvoiceEuEditorPage() {
     }
   };
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const submit = async (event?: FormEvent, arrivedAfterCount?: true) => {
+    event?.preventDefault();
+    setArrivalQuestion(null);
     setError(null);
     if (!supplierInvoiceNumber.trim()) {
       setSupplierInvoiceNumberError(true);
@@ -1159,6 +1165,7 @@ export function PurchaseInvoiceEuEditorPage() {
         navIncomingInvoiceId: navInvoiceId,
         expectedArrivalId: arrivalId,
         ...(saveAsDraft.current ? { draft: true } : {}),
+        ...(arrivedAfterCount ? { arrivedAfterCount } : {}),
         lines: lines.map((line) => ({
           variantId: line.variantId ?? undefined,
           createLocalProduct: line.createLocalProduct
@@ -1210,11 +1217,14 @@ export function PurchaseInvoiceEuEditorPage() {
       setProductSearch("");
       setProductResults([]);
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "A számla rögzítése nem sikerült.",
-      );
+      const asked = arrivalQuestionOf(cause);
+      if (asked) setArrivalQuestion(asked);
+      else
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "A számla rögzítése nem sikerült.",
+        );
     } finally {
       setSubmitting(false);
     }
@@ -1490,7 +1500,7 @@ export function PurchaseInvoiceEuEditorPage() {
         />
       ) : null}
 
-      <form className="space-y-6" onSubmit={submit}>
+      <form className="space-y-6" onSubmit={(event) => void submit(event)}>
         {/*
           A BESZÁLLÍTÓ ÉS A SZÁMLA ADATAI EGYMÁS MELLETT (Figma 302:64), közös
           kezdőponttal; szűkebb képernyőn egymás alá törnek.
@@ -2567,6 +2577,16 @@ export function PurchaseInvoiceEuEditorPage() {
           </div>
         </section>
       </form>
+      <ArrivalAfterCountDialog
+        question={arrivalQuestion}
+        countedHint="Ha megszámoltátok, a számlát piszkozatként mentjük: megvan, lekerül a várható beérkezésekről, és a készlet nem változik."
+        onCounted={() => {
+          saveAsDraft.current = true;
+          void submit();
+        }}
+        onNotCounted={() => void submit(undefined, true)}
+        onClose={() => setArrivalQuestion(null)}
+      />
     </PilotThemeRoot>
   );
 }

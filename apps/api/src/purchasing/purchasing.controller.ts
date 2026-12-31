@@ -279,7 +279,12 @@ export class PurchasingController {
     @Body() input: CloseReceivingDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.closing.closeReceiving(id, input.expectedUpdatedAt, user.id);
+    return this.closing.closeReceiving(
+      id,
+      input.expectedUpdatedAt,
+      user.id,
+      input.arrivedAfterCount,
+    );
   }
 
   @Post("invoices")

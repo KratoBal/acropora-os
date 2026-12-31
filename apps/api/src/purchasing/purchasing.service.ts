@@ -600,6 +600,7 @@ export class PurchasingService {
           navIncomingInvoiceId: input.navIncomingInvoiceId,
           expectedArrivalId: input.expectedArrivalId,
           draft: input.draft === true,
+          arrivedAfterCount: input.arrivedAfterCount,
           actorUserId,
           lines: preparedLines,
         }),

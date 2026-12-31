@@ -129,7 +129,7 @@ describe("ProductCreatePage", () => {
     expect(shopOnly.stockTracked).toBe(false);
   });
 
-  it("says what a webshop product means before it is created: draft, stock follows the kind, the till does not sell stock-tracked yet", () => {
+  it("says what a webshop product means before it is created: draft, stock follows the kind and starts at zero", () => {
     render(createElement(ProductCreatePage));
     fireEvent.change(screen.getByRole("combobox", { name: "Fajta" }), {
       target: { value: "PHYSICAL" },
@@ -139,7 +139,7 @@ describe("ProductCreatePage", () => {
     );
     expect(
       screen.getByText(
-        /készletkezelt\. A készletkezelt helyi terméket a pénztár ma még nem adja el/,
+        /készletkezelt: a pénztár eladja, és az eladás levonja a készletét\. A készlete 0-ról indul/,
       ),
     ).toBeTruthy();
     expect(screen.getByText(/piszkozatként bekerül/)).toBeTruthy();

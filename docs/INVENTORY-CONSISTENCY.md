@@ -1205,6 +1205,23 @@ UNAS_STOCK_SYNC_WORKER_MAX_BACKOFF_SECONDS=1800
 STOCK_COUNT_NEW_SHOP_ONLY_FROM=
 ```
 
+### Bevételezés a leltár után: benne volt-e az áru a számolásban
+
+A leltár mindent megszámol, ami a boltban van, a bontatlan dobozt is, tehát ami
+benne volt, azt utána bevételezni kétszer számítana. Ami közben jön, azt félreteszik,
+nem számolják meg, és a lezárás után vételezik be. Hogy melyik áru melyik, azt egyik
+adatunk sem tudja: a számla kelte mindkét irányban tévedhet. Ezért
+a raktár utolsó lezárt leltára (`CORRECTED`) utáni 30 napban minden mentés, ami egy
+beszerzési számla áruját készletre tenné (rögzítés, piszkozat bevételezésének
+lezárása, rögzített számla tételjavítása), `arrivedAfterCount: true` választ kér
+(az áru nincs benne a leltárban).
+Enélkül a szerver 409-et ad (`ARRIVAL_AFTER_COUNT_REQUIRED`), és semmi nem íródik;
+a felület ebből teszi fel a kérdést. „Igen, megszámoltuk”
+esetén a rögzítés piszkozatként megy
+(a számla megvan, a készlet nem mozdul), a másik kettő elmarad. A 30 napot a számla
+RÖGZÍTÉSE dönti el, nem a mai nap: egy a leltár óta álló piszkozat később is kérdez.
+A szabály egy helyen áll: `purchasing/arrival-after-count.ts`.
+
 ### Leltár, ami a régi (UNAS) boltba nem megy
 
 `STOCK_COUNT_NEW_SHOP_ONLY_FROM` (ISO időpont eltolással, például `2027-01-02T00:00:00Z`; üresen a mai működés). Az ettől az

@@ -3,6 +3,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsISO8601,
   IsNumber,
   IsOptional,
@@ -35,4 +36,6 @@ export class CorrectPurchaseInvoiceLinesDto implements CorrectPurchaseInvoiceLin
   @Type(() => PurchaseInvoiceLineCorrectionDto)
   lines!: PurchaseInvoiceLineCorrectionDto[];
   @IsOptional() @IsString() @MaxLength(500) note?: string;
+  /** The answer to the count's question (`arrival-after-count.ts`). */
+  @IsOptional() @IsBoolean() arrivedAfterCount?: boolean;
 }

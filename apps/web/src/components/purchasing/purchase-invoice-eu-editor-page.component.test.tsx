@@ -14,6 +14,7 @@ import type {
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/lib/api/client";
 import { answered } from "@/test/answered";
 import {
   lineState,
@@ -339,6 +340,59 @@ describe("PurchaseInvoiceEuEditorPage NAV bevételezés", () => {
   });
 
   /** 5ec62e35 (Luca): a kép a rögzítés után a szerkesztőben is csatolható. */
+  it("a leltár utáni kérdés: „megszámoltuk” piszkozatként ment", async () => {
+    render(createElement(PurchaseInvoiceEuEditorPage));
+    fireEvent.click(await screen.findByText(supplier.name));
+    const question = "Megszámoltátok ezt az árut a leltárban?";
+    const asked = new ApiError(question, 409, "ARRIVAL_AFTER_COUNT_REQUIRED");
+    purchasingApiMock.create
+      .mockRejectedValueOnce(asked)
+      .mockRejectedValueOnce(asked);
+    const main = () =>
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Számla rögzítése és készlet frissítése",
+        }),
+      );
+    main();
+    fireEvent.click(await screen.findByRole("button", { name: "Mégse" }));
+    expect(screen.queryByText(question)).toBeNull();
+    expect(purchasingApiMock.create).toHaveBeenCalledTimes(1);
+
+    await waitFor(main);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Igen, megszámoltuk" }),
+    );
+    await waitFor(() =>
+      expect(purchasingApiMock.create).toHaveBeenCalledTimes(3),
+    );
+    const draft = purchasingApiMock.create.mock.calls.at(-1)![1];
+    expect(draft).toMatchObject({ draft: true });
+    expect(draft).not.toHaveProperty("arrivedAfterCount");
+  });
+
+  it("a leltár utáni kérdésre a „nincs benne” válasz a rögzítéssel megy, piszkozat nélkül", async () => {
+    render(createElement(PurchaseInvoiceEuEditorPage));
+    fireEvent.click(await screen.findByText(supplier.name));
+    purchasingApiMock.create.mockRejectedValueOnce(
+      new ApiError("Előtt vagy után?", 409, "ARRIVAL_AFTER_COUNT_REQUIRED"),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Számla rögzítése és készlet frissítése",
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Nem, nincs benne" }),
+    );
+    await waitFor(() =>
+      expect(purchasingApiMock.create).toHaveBeenCalledTimes(2),
+    );
+    const sent = purchasingApiMock.create.mock.calls.at(-1)![1];
+    expect(sent).toMatchObject({ arrivedAfterCount: true });
+    expect(sent).not.toHaveProperty("draft");
+  });
+
   it("SCAN-IN-EDITOR: a rögzített számlához itt csatolja a számlaképet", async () => {
     purchasingApiMock.attachScan.mockReset().mockResolvedValue([
       {

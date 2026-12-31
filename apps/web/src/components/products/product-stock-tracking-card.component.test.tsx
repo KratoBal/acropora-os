@@ -76,10 +76,14 @@ describe("ProductStockTrackingCard", () => {
     expect(onChanged).not.toHaveBeenCalled();
   });
 
-  it("warns about the till before switching a stock-free product to stock-tracked", () => {
+  it("says what stock-tracking means before switching a stock-free product to stock-tracked", () => {
     renderCard(false);
     expect(screen.getByText("Készlet nélküli")).toBeTruthy();
-    expect(screen.getByText(/pénztárban ma nem adható el/)).toBeTruthy();
+    expect(
+      screen.getByText(
+        /minden eladás levonja a készletét\. A készlete 0-ról indul/,
+      ),
+    ).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Készletkezeltté teszem" }),
     ).toBeTruthy();

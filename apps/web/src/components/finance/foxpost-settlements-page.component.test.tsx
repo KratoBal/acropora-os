@@ -417,7 +417,8 @@ describe("FoxpostSettlementsPage", () => {
     const download = await screen.findByRole("button", {
       name: "XLSX letöltése",
     });
-    expect(download).toBeEnabled();
+    // the button is there before the reports are: wait for the state, not for the button
+    await waitFor(() => expect(download).toBeEnabled());
     expect(
       screen.getByText(/1 ellenőrzendő tétel a külön munkalapon/),
     ).toBeInTheDocument();

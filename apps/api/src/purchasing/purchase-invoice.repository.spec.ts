@@ -361,6 +361,9 @@ class FakeDb {
 
   unasStockSyncOutbox = createOutboxDouble(this.outbox, nextId);
 
+  // no closed count: the question about the goods' arrival has its own spec (arrival-after-count.integration.spec.ts)
+  inventoryCount = { findFirst: async () => null };
+
   async $executeRaw() {
     return 1;
   }

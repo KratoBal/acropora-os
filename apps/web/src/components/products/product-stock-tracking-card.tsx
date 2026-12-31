@@ -12,7 +12,7 @@ import { productApi } from "@/lib/api/products";
  * AMIT A KAPCSOLÓ MEGMONDJA, HA TILT: a szerver 409-cel utasítja el az átkapcsolást, ha a készlet, a mozgás vagy a pénztári eladás miatt nem egyértelmű, és az üzenete az OK, szó szerint kiírva
  * (például "volt készletmozgás", "van készlet: nullázd le leltárral"). A felület nem találgat, nem ismétli meg a szabályt: a szerver a hiteles.
  *
- * A KÖVETKEZMÉNY ELŐRE: a készletkezelt helyi termék a pénztárban ma nem adható el (a pénztár csak az UNAS-terméket és a készlet nélküli helyit adja), ezért a bekapcsolás előtt ez áll a gomb alatt.
+ * A KÖVETKEZMÉNY ELŐRE: a pénztár a készletkezelt helyi terméket is eladja (`pos-sellable.ts`), de onnantól a készletéből, ami 0-ról indul: a bekapcsolás előtt ez áll a gomb alatt.
  */
 export function ProductStockTrackingCard({
   token,
@@ -80,7 +80,8 @@ export function ProductStockTrackingCard({
           </PilotButton>
           {!tracked ? (
             <p className="text-sm text-pilot-grey-600">
-              A készletkezelt helyi termék a pénztárban ma nem adható el.
+              A készletkezelt termék bekerül a leltárba, és minden eladás
+              levonja a készletét. A készlete 0-ról indul.
             </p>
           ) : null}
         </div>
