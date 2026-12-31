@@ -96,6 +96,7 @@ export function BillingIncomingDocumentPage({
   const [confirmingMark, setConfirmingMark] = useState(false);
   const [markBusy, setMarkBusy] = useState(false);
   const [markError, setMarkError] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
   // a jóváhagyott postafiókos sor elírt száma (acrobot 49617): szám és kelt, a sor saját értékével kitöltve
   const [numberForm, setNumberForm] = useState<{
     documentNumber: string;
@@ -160,6 +161,38 @@ export function BillingIncomingDocumentPage({
     } catch (cause) {
       setMarkError(
         cause instanceof Error ? cause.message : "A jelölés nem menthető.",
+      );
+    } finally {
+      setMarkBusy(false);
+    }
+  };
+
+  const openCopy = async (copyId: string) => {
+    setCopyError(null);
+    try {
+      const blob = await billingDocumentsApi.incomingCopyPdf(
+        token,
+        documentId,
+        copyId,
+      );
+      window.open(URL.createObjectURL(blob), "_blank");
+    } catch (cause) {
+      setCopyError(
+        cause instanceof Error ? cause.message : "A PDF nem tölthető le.",
+      );
+    }
+  };
+
+  const reopenCopy = async (copyId: string) => {
+    setMarkBusy(true);
+    setCopyError(null);
+    try {
+      setDetail(
+        await billingDocumentsApi.reopenIncomingCopy(token, documentId, copyId),
+      );
+    } catch (cause) {
+      setCopyError(
+        cause instanceof Error ? cause.message : "A visszavonás nem sikerült.",
       );
     } finally {
       setMarkBusy(false);
@@ -632,6 +665,64 @@ export function BillingIncomingDocumentPage({
                     <p className="shrink-0 text-xs text-pilot-grey-600">
                       {RELATED_STATUS_LABELS[related.status] ?? related.status}
                     </p>
+                  </li>
+                ))}
+              </ul>
+            </PilotSection>
+          ) : null}
+
+          {detail.closedCopies ? (
+            <PilotSection
+              title="Lezárt másolatok"
+              subtitle="Ugyanez a számla még egyszer megérkezett, és átnézéskor másolatként zárták le. Külön számla nem lett belőlük."
+            >
+              {copyError ? <Alert variant="danger" title={copyError} /> : null}
+              <ul
+                aria-label="Lezárt másolatok"
+                className="divide-y divide-pilot-grey-100 text-sm"
+              >
+                {detail.closedCopies.map((copy) => (
+                  <li
+                    key={copy.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="break-words font-medium text-pilot-grey-900">
+                        {copy.fileName}
+                      </p>
+                      <p className="break-words text-xs text-pilot-grey-500">
+                        {[
+                          copy.sender,
+                          copy.receivedAt
+                            ? `érkezett ${formatDay(copy.receivedAt.slice(0, 10))}`
+                            : null,
+                          copy.closedAt
+                            ? `lezárva ${formatDay(copy.closedAt.slice(0, 10))}${copy.closedBy ? `, ${copy.closedBy}` : ""}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <PilotButton
+                        size="regular"
+                        variant="secondary"
+                        onClick={() => void openCopy(copy.id)}
+                      >
+                        Másolat megnyitása
+                      </PilotButton>
+                      {canAttach ? (
+                        <PilotButton
+                          size="regular"
+                          variant="secondary"
+                          disabled={markBusy}
+                          onClick={() => void reopenCopy(copy.id)}
+                        >
+                          Lezárás visszavonása
+                        </PilotButton>
+                      ) : null}
+                    </div>
                   </li>
                 ))}
               </ul>
