@@ -36,7 +36,9 @@ const HOW: Record<WebshopSentBackHow, { answer: string; said: string }> = {
 
 /** Somebody has sent this money already, and the note spoke again since: asking for it once more could pay twice (barracuda 87480). */
 const sentBefore = ({ settledBefore }: WebshopSentBackRefund) =>
-  settledBefore?.findLast(({ how }) => WEBSHOP_SENT_BACK_SENT.includes(how));
+  settledBefore
+    ?.filter(({ how }) => WEBSHOP_SENT_BACK_SENT.includes(how))
+    .at(-1);
 
 /** What happened, and whether the customer has the money: known, or not (`covered`). */
 const sentBackText = (refund: WebshopSentBackRefund, money: string): string => {
