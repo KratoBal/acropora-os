@@ -2198,6 +2198,57 @@ describe("a márka változása és a termékei (t11, 5f75af52)", () => {
     );
   });
 
+  /*
+    A TÉNYEK TERMÉKEI (5adc1753). MI PIROSÍT: egy tömeges tény-futás a sima változások elé kerül; egy tele általános sor mögött a tény vagy a
+    márka egyáltalán nem jut sorra; a kettő együtt a keret ötödénél többet vesz el; ha a sima változás kevés, a maradék hely üresen marad.
+  */
+  it("a tények termékei is a sima változás mögött mennek, a márkáéval együtt a keret ötödében", async () => {
+    const sor = (betu: string, db: number, updatedAt: Date, brandId?: string) =>
+      Array.from({ length: db }, (_, i) =>
+        termek({ id: `${betu}-${i}`, updatedAt, ...(brandId && { brandId }) }),
+      );
+    const eset = async (
+      valtozottDb: number,
+      tenyDb: number,
+      markaDb: number,
+    ) => {
+      const valtozott = sor("v", valtozottDb, MOST);
+      const tenyes = sor("t", tenyDb, REGEN);
+      const markae = sor("m", markaDb, REGEN, "b1");
+      const mind = [...valtozott, ...tenyes, ...markae];
+      const { db } = adatbazis(
+        mind,
+        mind.map((t) => ({ entityId: t.id, lastSyncedAt: ELOTTE })),
+        undefined,
+        [],
+        [],
+        tenyes.map((t) => ({ productId: t.id, updatedAt: MOST })),
+        markaDb ? [esemeny("brand.archived")] : [],
+      );
+      (db.product as unknown as { findMany: unknown }).findMany = async (args: {
+        where: { brandId?: unknown };
+      }) => (args.where.brandId ? markae : mind);
+      const { kapott, allapot } = await kor(db, {
+        ...BEKAPCSOLVA,
+        MEDUSA_PROJECT_KNOWLEDGE: "true",
+        MEDUSA_PROJECTION_SCHEDULE_BATCH_SIZE: "20",
+      });
+      assert.equal(new Set(kapott[0]).size, kapott[0]!.length);
+      return [
+        allapot.taken?.general,
+        allapot.taken?.fact,
+        allapot.taken?.brand,
+        allapot.candidates?.fact,
+      ];
+    };
+    // the round holds 20: a fifth is 4
+    assert.deepEqual(await eset(30, 40, 0), [16, 4, 0, 40]);
+    assert.deepEqual(await eset(30, 40, 40), [16, 2, 2, 40]);
+    assert.deepEqual(await eset(30, 40, 1), [16, 3, 1, 40]);
+    assert.deepEqual(await eset(30, 1, 40), [16, 1, 3, 1]);
+    assert.deepEqual(await eset(3, 40, 0), [3, 17, 0, 40]);
+  });
+
   it("a várakozó márkaoldalak a termékek előtt mennek, és a számuk az állapotban áll", async () => {
     const sorrend: string[] = [];
     const { db } = vilag([termek({ updatedAt: MOST })], []);

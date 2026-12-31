@@ -304,11 +304,11 @@ export type ProjectionRunOutcome = "APPLIED" | "SKIPPED" | "FAILED";
 /** A kör esedékes-forrásai, a sorrendjükben: egy termék az ELSŐ forrásánál számít. */
 export const PROJECTION_ROUND_SOURCES = [
   "sale",
-  "fact",
   /** A bevetelezes (e4352fe7): a termek-sort nem erinti, a legutobbi beerkezes napja megis a vetites resze. */
   "receipt",
   "general",
-  /** A marka termekei a sima valtozasok (koztuk az arak) MOGOTT, a keret otodevel (5f75af52). */
+  /** A tenyek es a marka termekei a sima valtozasok (koztuk az arak) MOGOTT, egyutt a keret otodevel (5f75af52, 5adc1753). */
+  "fact",
   "brand",
   /** Someone it names (similar, accessory, package component) got its shop link since (ffeb7311): after the changes, a list that is short is the smaller harm. */
   "link",
@@ -987,15 +987,24 @@ export class MedusaProjectionScheduler
       megy, és eddig a sor elején: mérve a teszten 12-21-én (márka 98, általános 0), és egy ár addig várt. A szöveg és a kép már nem
       ezzel megy (`markaLapKor`). A KERET ÖTÖDE AZ ÖVÉ, mint a kivezetetteké: egy tele általános sor (teljes UNAS-futás) mögött se álljon.
     */
-    const markaHely = Math.min(marka.length, otod);
+    /*
+      A TÉNYEKÉI UGYANÍGY (5adc1753): egy tömeges tény-futás ezer terméke elöl minden árat feltartana. A két háttérforrás EGYÜTT kap egy
+      ötödöt, hogy egy tele körben is a sima változásé maradjon a nagyobb rész; amelyikből nincs, azé a másiké.
+    */
+    const tenyHely = Math.min(
+      teny.length,
+      Math.max(Math.ceil(otod / 2), otod - marka.length),
+    );
+    const markaHely = Math.min(marka.length, otod - tenyHely);
     const esedekes = [
       ...new Set([
         ...akcio,
         ...inaktivalt.slice(0, inaktivHely),
+        ...teny.slice(0, tenyHely),
         ...marka.slice(0, markaHely),
-        ...teny,
         ...bevetelezes,
         ...altalanos,
+        ...teny,
         ...marka,
         ...kotes,
         ...inaktivalt,
