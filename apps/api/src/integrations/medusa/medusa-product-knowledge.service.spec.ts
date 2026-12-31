@@ -288,7 +288,7 @@ describe("the knowledge rows the runner reads", () => {
    * filter dropped, or applied to a field without a native target.
    */
   it("a fact whose definition has a native Medusa field is not a knowledge row", async () => {
-    const tenyek = ["weight", "dosing"].map((field) => ({
+    const tenyek = ["weight", "packSize"].map((field) => ({
       field,
       variantId: null,
       value: "120",
@@ -301,13 +301,13 @@ describe("the knowledge rows the runner reads", () => {
       {
         productKnowledgeFact: { findMany: async () => tenyek },
         productCopy: { findMany: async () => [] },
-        attributeDefinition: definiciok(["weight", "dosing"], ["weight"]),
+        attributeDefinition: definiciok(["weight", "packSize"], ["weight"]),
       },
       "p-kz",
     );
     assert.deepEqual(
       rows.facts.map((f) => f.field),
-      ["dosing"],
+      ["packSize"],
     );
   });
 
@@ -425,6 +425,127 @@ describe("the knowledge rows the runner reads", () => {
       knowledgeProjection(rows.facts, []).facts[0]!.source_type,
       "MANUFACTURER_PAGE",
     );
+  });
+});
+
+/**
+ * A DOSE WHOSE MODE IS DISPUTED STAYS IN THE OS (card c0625ab7): neither the
+ * value nor a text built on it reaches the shop, and everything else does. The
+ * dispute rule itself is measured beside `modeAllowsDose`.
+ *
+ * WHAT TURNS IT RED: the dispute not asked for, asked for another product,
+ * applied to another field, or the row dropped (the text would look stale and
+ * the product-wide rule would hold the other blocks back too).
+ */
+describe("a disputed dose is held back", () => {
+  const fact = (field: string, more: object = {}) => ({
+    productId: "p-kz",
+    field,
+    variantId: null,
+    value: field === "dosing" ? "1 ml / 100 l" : "x",
+    unit: null,
+    status: "VERIFIED",
+    revision: 1,
+    acceptedByRule: null,
+    fieldResult: { status: "VERIFIED", sourceType: null, conflicts: null },
+    ...more,
+  });
+  const block = (name: string, usedFields: string[]) => ({
+    block: name,
+    body: `${name}.`,
+    status: "APPROVED",
+    revision: 1,
+    basedOn: Object.fromEntries(usedFields.map((field) => [field, 1])),
+    usedFields,
+  });
+  type Result = { status: string; value: string | null };
+  async function read(
+    accepted: ReturnType<typeof fact>[],
+    results: Result[],
+    copy = [block("lead", ["packSize"]), block("usage", ["dosing"])],
+  ) {
+    const asked: { field: unknown; productId: unknown }[] = [];
+    const rows = await knowledgeRowsFor(
+      {
+        productKnowledgeFact: {
+          findMany: async (args: { where: { field?: string } }) =>
+            args.where.field === undefined
+              ? accepted
+              : accepted.filter((f) => f.field === args.where.field),
+        },
+        productEnrichmentFieldResult: {
+          findMany: async (args: {
+            where: { field: string; check: { productId: { in: string[] } } };
+          }) => {
+            asked.push({
+              field: args.where.field,
+              productId: args.where.check.productId.in,
+            });
+            return results.map((result) => ({
+              ...result,
+              check: { productId: "p-kz" },
+            }));
+          },
+        },
+        productCopy: { findMany: async () => copy },
+        attributeDefinition: definiciok(["packSize", "dosing"]),
+      },
+      "p-kz",
+    );
+    const sent = knowledgeProjection(rows.facts, rows.copy);
+    return {
+      asked,
+      facts: sent.facts.map((f) => f.field),
+      copy: sent.copy.map((c) => c.block),
+      kept: rows.facts.map((f) => [f.field, f.value]),
+    };
+  }
+  const both = [fact("dosing"), fact("packSize")];
+
+  it("the latest run's sources disagree on the mode: the dose and the text built on it stay", async () => {
+    const out = await read(both, [
+      { status: "CONFLICTING_SOURCES", value: null },
+    ]);
+    assert.deepEqual(out.facts, ["packSize"]);
+    assert.deepEqual(out.copy, ["lead"]);
+    assert.deepEqual(out.kept, [
+      ["dosing", "1 ml / 100 l"],
+      ["packSize", "x"],
+    ]);
+    assert.deepEqual(out.asked, [{ field: "dosingMode", productId: ["p-kz"] }]);
+  });
+
+  it("nobody recorded a mode, or it is fixed: the dose goes", async () => {
+    for (const results of [
+      [],
+      [{ status: "MISSING", value: null }],
+      [{ status: "VERIFIED", value: "FIXED" }],
+    ]) {
+      const out = await read(both, results);
+      assert.deepEqual(out.facts, ["dosing", "packSize"]);
+      assert.deepEqual(out.copy, ["lead", "usage"]);
+    }
+  });
+
+  it("an accepted mode that is not fixed keeps the dose; a person's FIXED lets it go", async () => {
+    const mode = (value: string) => [...both, fact("dosingMode", { value })];
+    const conflict = [{ status: "CONFLICTING_SOURCES", value: null }];
+    assert.deepEqual((await read(mode("TEST_DEPENDENT"), [])).facts, [
+      "packSize",
+    ]);
+    assert.deepEqual((await read(mode("FIXED"), conflict)).facts, [
+      "dosing",
+      "packSize",
+    ]);
+  });
+
+  it("a product without an accepted dose asks nothing more", async () => {
+    const out = await read(
+      [fact("packSize"), fact("dosing", { variantId: "v-a" })],
+      [{ status: "CONFLICTING_SOURCES", value: null }],
+    );
+    assert.deepEqual(out.asked, []);
+    assert.deepEqual(out.facts, ["packSize"]);
   });
 });
 
