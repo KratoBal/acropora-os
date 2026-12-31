@@ -80,10 +80,8 @@ export class SzamlazzBanktranzService {
     );
   }
 
-  async receive(
-    headerKey: string | undefined,
-    body: string,
-  ): Promise<BanktranzResponse> {
+  /** The answer that needs no body: the switch is off, or the key is wrong. `null`: go on and read it. */
+  refusal(headerKey: string | undefined): BanktranzResponse | null {
     if (!this.enabled()) return { status: 404, body: "" };
     if (!this.keyMatches(headerKey)) {
       this.logger.warn(
@@ -91,6 +89,15 @@ export class SzamlazzBanktranzService {
       );
       return { status: 200, body: banktranzReply("KEY_ERR") };
     }
+    return null;
+  }
+
+  async receive(
+    headerKey: string | undefined,
+    body: string,
+  ): Promise<BanktranzResponse> {
+    const refused = this.refusal(headerKey);
+    if (refused) return refused;
     let message;
     try {
       message = parseBanktranz(body);
