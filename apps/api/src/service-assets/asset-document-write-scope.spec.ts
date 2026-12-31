@@ -3,7 +3,7 @@ import { belsosUser, vevoUser } from "../testing/scope-user.fixture.js";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { NotFoundException } from "@nestjs/common";
+import { ForbiddenException, NotFoundException } from "@nestjs/common";
 
 import type { PartnerScope } from "../auth/partner-scope.util.js";
 import { InMemoryDocumentStore } from "./document-store/in-memory-document-store.js";
@@ -67,7 +67,9 @@ function upload(): Express.Multer.File {
 }
 
 /** Elteszi, MILYEN hatókörrel hívták a tároló egyes metódusait. */
-function szolgaltatas(options: { lathatoE?: boolean } = {}) {
+function szolgaltatas(
+  options: { lathatoE?: boolean; dokumentumLathatoE?: boolean } = {},
+) {
   const kapott: {
     detail: PartnerScope[];
     detailEgysegek: string[][];
@@ -96,6 +98,8 @@ function szolgaltatas(options: { lathatoE?: boolean } = {}) {
       return options.lathatoE === false ? null : { id };
     },
     documentBytesInUse: async () => 0,
+    document: async () =>
+      options.dokumentumLathatoE === false ? null : { fileName: "a.pdf" },
     addDocument: async () => {
       kapott.feltoltve += 1;
       return { id: "doc-1" };
@@ -160,11 +164,21 @@ describe("az eszköz-csatolmányok írása a hívó hatókörével megy", () => 
     assert.deepEqual(kapott.setCaption, [VEVO_HATOKOR]);
   });
 
-  it("a törlés a hívó hatókörét adja tovább a tárolónak", async () => {
-    const { service, kapott } = szolgaltatas();
-    await service.deleteDocument(ASSET, "doc-1", "user-1", VEVO);
+  it("a törlés csak belsős hívónál jut el a tárolóig", async () => {
+    const lathato = szolgaltatas();
+    await assert.rejects(
+      () => lathato.service.deleteDocument(ASSET, "doc-1", "user-1", VEVO),
+      ForbiddenException,
+    );
+    // amit a hívó nem is lát, arra ugyanaz a 404 jön, mint eddig
+    const rejtett = szolgaltatas({ dokumentumLathatoE: false });
+    await assert.rejects(
+      () => rejtett.service.deleteDocument(ASSET, "doc-1", "user-1", VEVO),
+      NotFoundException,
+    );
 
-    assert.deepEqual(kapott.torles, [VEVO_HATOKOR]);
+    assert.deepEqual(lathato.kapott.torles, []);
+    assert.deepEqual(rejtett.kapott.torles, []);
   });
 
   /**
