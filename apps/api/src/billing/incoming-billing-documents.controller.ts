@@ -21,6 +21,7 @@ import { prisma } from "@acropora/database";
 import {
   PERMISSIONS,
   type AuthenticatedUser,
+  type IncomingClosedAsCopy,
   type IncomingDocumentDetail,
   type IncomingDocumentReview,
   type IncomingDocumentListResponse,
@@ -57,6 +58,7 @@ import {
 import { setIncomingPaperOriginal } from "./incoming-paper-original.js";
 import { loadSetOffPayments } from "./incoming-set-off.loader.js";
 import { setOffKeyOf } from "./incoming-set-off.js";
+import { loadClosedCopies, reopenCopy } from "./incoming-closed-copy.js";
 import { loadRelatedDocuments } from "./incoming-related-documents.js";
 import {
   incomingListResponse,
@@ -182,13 +184,68 @@ export class IncomingBillingDocumentsController {
     );
   }
 
+  /** A sor egy bent lévő számla másolata: lezárjuk, számla-sor nem lesz belőle (kártya 92b141d0). */
+  @Post("incoming-documents/:id/review/close-as-copy")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.FINANCE_MANAGE)
+  closeReviewAsCopy(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<IncomingClosedAsCopy> {
+    return this.reviews.closeAsCopy(id, user.id);
+  }
+
+  /** A lezárás visszavonása a bent lévő számla adatlapjáról. */
+  @Post("incoming-documents/:id/copies/:documentId/reopen")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.FINANCE_MANAGE)
+  async reopenClosedCopy(
+    @Param("id") id: string,
+    @Param("documentId") documentId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<IncomingDocumentDetail> {
+    const row = await this.database.incomingBillingDocument.findUnique({
+      where: { id },
+      select: { id: true, documentNumber: true },
+    });
+    if (!row) throw new NotFoundException("Nincs ilyen bejövő számla.");
+    if (
+      !(await reopenCopy(this.database, {
+        documentId,
+        of: row,
+        userId: user.id,
+      }))
+    )
+      throw new ConflictException(
+        "Ez a másolat már nincs lezárva. Töltsd újra a lapot.",
+      );
+    return this.detail(id);
+  }
+
+  /** A lezárt másolat saját PDF-je, a „Lezárt másolatok” sorából: más úton már nem nyitható meg. */
+  @Get("incoming-documents/:id/copies/:documentId/pdf")
+  @Header("Cache-Control", "private, no-store")
+  async closedCopyPdf(
+    @Param("id") id: string,
+    @Param("documentId") documentId: string,
+  ) {
+    const copy = (await loadClosedCopies(this.database, id)).find(
+      (one) => one.id === documentId,
+    );
+    if (!copy) throw new NotFoundException("Nincs ilyen lezárt másolat.");
+    return pdfFile(
+      await this.firstPdf([copy.id]),
+      copy.fileName.replace(/\.pdf$/i, ""),
+    );
+  }
+
   @Get("incoming-documents/:id")
   async detail(@Param("id") id: string): Promise<IncomingDocumentDetail> {
     const row = await this.database.incomingBillingDocument.findUnique({
       where: { id },
     });
     if (!row) throw new NotFoundException("Nincs ilyen bejövő számla.");
-    const [pairings, collected, manualPaid, attached, related, setOff] =
+    const [pairings, collected, manualPaid, attached, related, setOff, copies] =
       await Promise.all([
         this.missing.documentPairings(),
         this.collectedIndex(),
@@ -196,15 +253,19 @@ export class IncomingBillingDocumentsController {
         attachedPdfIds(this.database, [row.id]),
         loadRelatedDocuments(this.database, row.sourceDocumentId),
         loadSetOffPayments(this.database, [row]),
+        loadClosedCopies(this.database, row.id),
       ]);
-    return toIncomingDetail(
-      row,
-      pairings,
-      incomingHasPdf(row, { attached, collected }),
-      manualPaid.get(row.externalId) ?? null,
-      related,
-      setOff.get(setOffKeyOf(row)) ?? null,
-    );
+    return {
+      ...toIncomingDetail(
+        row,
+        pairings,
+        incomingHasPdf(row, { attached, collected }),
+        manualPaid.get(row.externalId) ?? null,
+        related,
+        setOff.get(setOffKeyOf(row)) ?? null,
+      ),
+      ...(copies.length && { closedCopies: copies }),
+    };
   }
 
   /**

@@ -392,6 +392,7 @@ describe("supersedePurchaseRows carries the not-bookable mark over", () => {
     const transaction = {
       incomingBillingDocument: {
         findMany: async () => rows,
+        findUnique: async () => ({ id: "feed-row" }),
         updateMany: async (args: unknown) => {
           calls.updateMany.push(args);
           return { count: 1 };
@@ -402,6 +403,7 @@ describe("supersedePurchaseRows carries the not-bookable mark over", () => {
         },
       },
       incomingDocumentReading: { updateMany: async () => ({ count: 0 }) },
+      incomingSupplierDocument: { updateMany: async () => ({ count: 0 }) },
       auditLog: { create: async () => ({}) },
     };
     return { transaction: transaction as never, calls };

@@ -11,6 +11,8 @@ import {
   INCOMING_READING_FIELD_LABELS,
   INCOMING_READING_REQUIRED,
   POSSIBLE_DUPLICATE_CODE,
+  SAME_INVOICE_CODE,
+  type IncomingClosedAsCopy,
   type IncomingDocumentReview,
   type IncomingReadingField,
   type IncomingReadingSource,
@@ -36,6 +38,11 @@ import {
 } from "../incoming-billing-documents.js";
 import { loadCollectedPdfIndex } from "../incoming-collected-pdf.js";
 import { attachedPdfIds } from "../incoming-pdf-attach.js";
+import {
+  closeAsCopy,
+  lockInvoice,
+  lockUndecided,
+} from "../incoming-closed-copy.js";
 import { incomingHasPdf } from "../incoming-pdf-state.js";
 import {
   isEuNotHungarian,
@@ -61,6 +68,7 @@ import {
   incomingRowFor,
   lockIncomingKey,
   otherSourceRowFor,
+  invoiceAlreadyIn,
   possibleDuplicateOf,
   PURCHASE_ITEM_PREFIX,
   PURCHASE_KIND_CODE,
@@ -266,9 +274,18 @@ export class NoMailboxDocumentError extends Error {
  * 338 018 Ft-os R…0667 számával lett jóváhagyva). Az összeget nem nézzük: mindkét esetben a számot kell ellenőrizni.
  */
 export class DuplicateIncomingError extends ConflictException {
-  constructor(source: string) {
+  constructor(
+    source: string,
+    /** az összeg és a pénznem is egyezik: ez ugyanaz a számla, a lap a lezárást ajánlja; eltérő összegnél a szám az elírás */
+    sameAmount = false,
+  ) {
     super(
-      `Ez a számlaszám ennél a szállítónál már egy bent lévő számláé (${source}). Ellenőrizd a számot: ha elírás, javítsd; ugyanaz a számla másodszor nem hagyható jóvá.`,
+      sameAmount
+        ? {
+            code: SAME_INVOICE_CODE,
+            message: `Ez a számla már bent van: a szállító, a számlaszám, az összeg és a pénznem is egyezik. Másodszor nem hagyható jóvá, de lezárhatod másolatként.`,
+          }
+        : `Ez a számlaszám ennél a szállítónál már egy bent lévő számláé (${source}). Ellenőrizd a számot: ha elírás, javítsd; ugyanaz a számla másodszor nem hagyható jóvá.`,
     );
   }
 }
@@ -485,6 +502,73 @@ export class IncomingReviewService {
   }
 
   /**
+   * LEZÁRÁS MÁSOLATKÉNT (kártya 92b141d0): a jóváhagyás kérdésére („bent van már ez a számla?”) a másik válasz, és az egyetlen, ha a
+   * szállítója is ugyanaz (`SAME_INVOICE_CODE`). A bent lévő sort itt újra megkeressük, a jóváhagyáskor elmentett mezőkkel: ha már nincs, vagy a dokumentumról közben más döntött, 409, és semmi nem íródik.
+   */
+  async closeAsCopy(
+    itemId: string,
+    userId: string,
+    now = new Date(),
+  ): Promise<IncomingClosedAsCopy> {
+    if (itemId.startsWith(PURCHASE_ITEM_PREFIX))
+      throw new BadRequestException(
+        "A beszerzésből jött számla itt nem zárható le: a beszerzési számláját kell rendezni.",
+      );
+    const documentId = this.documentIdOf(itemId);
+    const pairings = await this.missing.documentPairings();
+    const stored = await this.storedReadingOf(documentId, pairings);
+    if (stored?.state === "VERIFIED")
+      throw new ConflictException("Ez a számla már jóvá van hagyva.");
+    const { pairing } = await this.pairingOf(documentId, false, pairings);
+    const changed = () =>
+      new ConflictException(
+        "Már nincs bent hasonló számla, vagy erről a számláról közben más döntött. Töltsd újra a lapot.",
+      );
+    if (
+      !stored?.documentNumber ||
+      stored.grossAmount === null ||
+      !stored.currency
+    )
+      throw changed();
+    const { documentNumber: number, grossAmount: gross, currency } = stored;
+    return this.database.$transaction(async (tx) => {
+      const key = await lockIncomingKey(tx, storedValues(stored));
+      const documentIds = readingDocumentIds(pairing.document);
+      // an approval of this document may have finished since the page was read; from here it waits for us
+      if (
+        !(await lockUndecided(tx, documentIds)) ||
+        (await tx.incomingDocumentReading.count({
+          where: { documentId: { in: documentIds }, state: "VERIFIED" },
+        })) > 0
+      )
+        throw changed();
+      const similar = await invoiceAlreadyIn(tx, {
+        number,
+        key,
+        gross,
+        currency,
+      });
+      const of = similar && (await lockInvoice(tx, similar.id));
+      if (
+        !of ||
+        !(await closeAsCopy(tx, {
+          documentIds,
+          pairedDebits: pairing.debits.length,
+          of,
+          userId,
+          now,
+        }))
+      )
+        throw changed();
+      return {
+        invoiceId: of.id,
+        documentNumber: of.documentNumber,
+        supplierName: of.supplierName,
+      };
+    });
+  }
+
+  /**
    * A JÓVÁHAGYÁS MAGJA: a tárolt (kitöltött) olvasatból rendes bejövő számla-sor
    * lesz, az olvasat VERIFIED. A kézi és az automatikus jóváhagyás is ezt hívja
    * (acrobot 34633): ugyanaz a sor, ugyanaz a zárolás, csak a szerző és a napló
@@ -542,7 +626,22 @@ export class IncomingReviewService {
       const same = key
         ? await incomingRowFor(tx, values.documentNumber!, key)
         : null;
-      if (same) throw new DuplicateIncomingError(same.source);
+      if (!(await lockUndecided(tx, readingDocumentIds(pairing.document))))
+        throw new ConflictException(
+          "Erről a számláról közben más döntött (lezárták másolatként, vagy nem számla). Töltsd újra a lapot.",
+        );
+      if (same)
+        throw new DuplicateIncomingError(
+          same.source,
+          (
+            await invoiceAlreadyIn(tx, {
+              number: values.documentNumber!,
+              key,
+              gross: asDecimal(values.grossAmount)!,
+              currency: values.currency!,
+            })
+          )?.same,
+        );
       const similar = await this.similarRow(
         tx,
         values,

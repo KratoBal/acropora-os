@@ -272,6 +272,26 @@ export type IncomingApprovalInput = IncomingReviewInput & {
 /** A 409 kódja, ha a szám, az összeg és a pénznem egyezik egy bent lévő számláéval, a szállító azonosítója viszont nem. */
 export const POSSIBLE_DUPLICATE_CODE = "possible_duplicate";
 
+/** A 409 kódja, ha a szállító is egyezik: ugyanaz a számla másodszor. Jóvá nem hagyható, másolatként lezárható. */
+export const SAME_INVOICE_CODE = "same_invoice";
+
+/** `POST .../review/close-as-copy`: melyik bent lévő számla másolataként zárult le a sor. */
+export interface IncomingClosedAsCopy {
+  invoiceId: string;
+  documentNumber: string;
+  supplierName: string;
+}
+
+/** Egy átnézéskor másolatként lezárt dokumentum, a számla adatlapján (kártya 92b141d0). */
+export interface IncomingClosedCopy {
+  id: string;
+  fileName: string;
+  sender: string | null;
+  receivedAt: string | null;
+  closedAt: string | null;
+  closedBy: string | null;
+}
+
 export interface IncomingDocumentListItem {
   id: string;
   /**
@@ -402,6 +422,8 @@ export interface IncomingRelatedDocument {
 export interface IncomingDocumentDetail extends IncomingDocumentListItem {
   /** A feed- vagy postafiókos sor dokumentumával egy várható beérkezésen álló többi dokumentum (díjbekérő, korábbi vagy javított számla); üres, ha nincs. */
   relatedDocuments: IncomingRelatedDocument[];
+  /** Az átnézéskor ennek a számlának a másolataként lezárt dokumentumok; hiányzik, ha nincs. */
+  closedCopies?: IncomingClosedCopy[];
   /**
    * Adatlapja a feed sorának van: ott a formátum és az összegek megvannak. A
    * jóváhagyott postafiókos sor is ide tartozik (`MAILBOX`, kártya e4c3b0fb).
