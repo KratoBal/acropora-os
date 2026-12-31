@@ -45,6 +45,13 @@ async function removeLeftovers() {
   await prisma.user.deleteMany({
     where: { email: { startsWith: PREFIX.toLowerCase() } },
   });
+  // children first: a unit with a child under it cannot be deleted
+  await prisma.worksheetDepartment.deleteMany({
+    where: {
+      customer: { customerNumber: { startsWith: PREFIX } },
+      parentId: { not: null },
+    },
+  });
   await prisma.worksheetDepartment.deleteMany({
     where: { customer: { customerNumber: { startsWith: PREFIX } } },
   });
