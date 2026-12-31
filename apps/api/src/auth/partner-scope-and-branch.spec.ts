@@ -144,11 +144,16 @@ async function hivasiHelyek(): Promise<HivasiHely[]> {
  * HA EZ A SZAM VALTOZIK: ne csak ird at. Nezd meg, MELYIK hely jott vagy ment,
  * es a datumot is frissitsd, kulonben a kovetkezo olvaso egy regi merESre
  * hivatkozik.
+ *
+ * 2026-12-30: 18. Az uj hely a `service-assets.repository.ts` `matchesByName`,
+ * `AND` agban, a lista lathatosagi fuggvenyevel.
  */
-const VART_HIVASI_HELY = 17;
+const VART_HIVASI_HELY = 18;
 
 const SCOPE_HELPERS = [
   "scopeWhereForAndBranch",
+  // the sheet's own owner rule: it has no supplier column
+  "worksheetOwnerWhere",
   "scopeOwnWhereForAndBranch",
   // 2026-09-18: az eszkoz-lathatosag sajat fuggvenyt kapott (tulajdon VAGY sajat
   // helyszin). EZ A LISTA KEZZEL IRT, tehat egy uj hatokor-seged CSENDBEN kikerulne

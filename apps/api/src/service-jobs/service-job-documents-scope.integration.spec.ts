@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 
+import { ForbiddenException } from "@nestjs/common";
 import { prisma } from "@acropora/database";
 import type { AuthenticatedUser } from "@acropora/types";
 
@@ -356,6 +357,15 @@ describe(
         elotte,
         "a partner törlése elvitte az IDEGEN jegy csatolmányát",
       );
+    });
+
+    it("törlés: a SAJÁT jegyén sem törli a partner, a sor MEGMARAD", async () => {
+      const elotte = await darab(sajatJob);
+      await assert.rejects(
+        service.deleteDocument(sajatJob, sajatDoc, partner),
+        ForbiddenException,
+      );
+      assert.equal(await darab(sajatJob), elotte);
     });
 
     it("törlés: a belsős hívónál a sor ELTŰNIK", async () => {

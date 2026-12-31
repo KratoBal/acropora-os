@@ -101,6 +101,8 @@ describe("Webshop beállítások", () => {
       "/webshop/egyedi-kedvezmenyek",
       // the gift cards (card 495c0007): behind their own served switch
       "/webshop/ajandekkartyak",
+      // deleting an account at the customer's request (card 73bc282f): where there is a webshop
+      "/webshop/fiok-torlese",
       // the shipping fees and payment methods (card e0e2378b): behind their own served switch
       "/webshop/szallitas-fizetes",
       // the loyalty redemption and the Omnibus threshold (acrobot 60467): behind their own served switch
@@ -127,6 +129,7 @@ describe("Webshop beállítások", () => {
     expect(without).not.toContain("/webshop/szallitas-fizetes");
     expect(without).not.toContain("/webshop/ertesitesek");
     expect(without).not.toContain("/webshop/ajandekkartyak");
+    expect(without).not.toContain("/webshop/fiok-torlese");
     expect(without).not.toContain("/webshop/arszabalyok");
     expect(without).not.toContain("/webshop/vevoi-szovegek");
     expect(without).toContain("/admin/integrations/medusa/connection");
@@ -141,6 +144,7 @@ describe("Webshop beállítások", () => {
       { id: "webshop-price-rules" },
       { id: "webshop-customer-texts" },
       { id: "webshop-gift-cards" },
+      { id: "webshop-account-deletion" },
     ];
     render(<WebshopSettingsPage />);
     expect(hrefsOnScreen().sort()).toEqual(
@@ -157,6 +161,7 @@ describe("Webshop beállítások", () => {
       { id: "webshop-price-rules" },
       { id: "webshop-customer-texts" },
       { id: "webshop-gift-cards" },
+      { id: "webshop-account-deletion" },
     ];
     for (const role of USER_ROLES) {
       auth.role = role;

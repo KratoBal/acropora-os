@@ -161,7 +161,9 @@ describe("worksheetListWheres", () => {
         megcafolni. Ugyanez a dontes all az eszkoz oldalan is; ha a ketto
         elternne, ugyanaz a felhasznalo ket felulet kozott mast latna.
       */
-      [{ supplierId: "s-1" }, {}, { hiddenAt: null }, {}],
+      // a sheet has no supplier column, so the owner branch matches nothing; the
+      // earlier `supplierId` here was rejected by the database (2026-12-30)
+      [{ id: { in: [] } }, {}, { hiddenAt: null }, {}],
     );
   });
 });
