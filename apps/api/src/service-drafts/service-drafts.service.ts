@@ -22,6 +22,7 @@ import {
 } from "./capasuli-gmail.config.js";
 import { ServiceJobsService } from "../service-jobs/service-jobs.service.js";
 import { NotificationsService } from "../notifications/notifications.service.js";
+import { contentTypeFromBytes } from "../service-assets/uploaded-file-type.js";
 export function requireDraftAdmin(user: AuthenticatedUser) {
   if (
     !["OWNER", "ADMIN"].includes(user.role) ||
@@ -148,7 +149,12 @@ export class ServiceDraftsService {
       throw new GoneException(
         "A csatolmány lejárt: a lezárt piszkozat melléklete 90 nap után törlődik.",
       );
-    return { ...a, content: a.content };
+    // rows stored before the intake read the bytes still carry the sender's type
+    return {
+      ...a,
+      content: a.content,
+      contentType: contentTypeFromBytes(a.content),
+    };
   }
   async sync() {
     if (this.running)

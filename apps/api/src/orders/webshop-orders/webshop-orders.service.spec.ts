@@ -932,11 +932,16 @@ describe("WebshopOrdersService.detail", () => {
       notCanceled?: boolean;
       /** Put on the order's metadata beside the fixture's own. */
       metadata?: Record<string, unknown>;
+      /** The fate of the letter sent at placing; `null`: the shop knows of none. */
+      placed?: string | null;
+      /** The shop's stuck mails; an error: the list cannot be read. */
+      stuck?: { template: string; resource_id: string }[] | Error;
       /** The customer has other orders: what the shop's order list answers. */
       overview?: (page: OverviewQuestion) => Promise<unknown>;
     } = {},
   ) {
     const counted: string[] = [];
+    const askedStuck: number[] = [];
     const client = {
       order: async (id: string) => {
         if (options.http) throw new MedusaAdminHttpError(500, "boom");
@@ -991,9 +996,33 @@ describe("WebshopOrdersService.detail", () => {
               label: options.status,
               changed_at: "2026-10-05T10:00:00.000Z",
               next_statuses: [],
-              history: [],
+              history:
+                options.placed === undefined
+                  ? []
+                  : [
+                      {
+                        from_status: null,
+                        from_label: null,
+                        to_status: "pending_processing",
+                        to_label: "Feldolgozásra vár",
+                        actor: "system",
+                        source: "order_created",
+                        created_at: "2026-10-05T10:00:00.000Z",
+                        notification: options.placed && {
+                          status: options.placed,
+                          at: "2026-10-05T10:00:00.000Z",
+                          resent: 0,
+                        },
+                      },
+                    ],
             }
           : null,
+      stuckMails: async () => {
+        askedStuck.push(1);
+        if (options.stuck instanceof Error) throw options.stuck;
+        const items = options.stuck ?? [];
+        return { items, count: items.length };
+      },
       transferRefundState: async () => {
         if (options.transferShop instanceof Error) throw options.transferShop;
         return options.transferShop;
@@ -1019,8 +1048,49 @@ describe("WebshopOrdersService.detail", () => {
         () => client,
       ),
       counted,
+      askedStuck,
     };
   }
+
+  /*
+    THE LETTER SENT AT PLACING, WITH THE TERMS (card fbc6ccc7). RED when: a stuck one is not said, or is said to be nowhere, so it is sent a
+    second time; another order's or another letter's sticking counts for this one; an unreadable queue is an empty one, or takes the page with
+    it; the queue is asked for an order whose letter has gone.
+  */
+  it("says where the placement letter is when it has not gone out", async () => {
+    const of = async (options: Parameters<typeof detailService>[0]) => {
+      const made = detailService({ status: "stocking", ...options });
+      const { placementLetterMissing } = await made.orders.detail(
+        "order_38",
+        new Date("2026-10-07T10:00:00.000Z"),
+      );
+      return [placementLetterMissing, made.askedStuck.length];
+    };
+    const own = { template: "order-placed", resource_id: "order_38" };
+    assert.deepEqual(await of({ placed: null, stuck: [own] }), ["queue", 1]);
+    const others = [
+      { ...own, resource_id: "order_2" },
+      { ...own, template: "order-status-confirmed" },
+    ];
+    assert.deepEqual(await of({ placed: null, stuck: others }), ["letter", 1]);
+    assert.deepEqual(await of({ placed: "failed", stuck: new Error("502") }), [
+      "unknown",
+      1,
+    ]);
+    assert.deepEqual(await of({ placed: "sent" }), [undefined, 0]);
+    // the pickup half of a mixed cart and a split-off order: the other order's letter speaks of them
+    const half = { acropora_parent_order_id: "order_39" };
+    const pickupHalf = { acropora_pickup_order_id: null, ...half };
+    assert.deepEqual(await of({ placed: null, metadata: pickupHalf }), [
+      undefined,
+      0,
+    ]);
+    assert.deepEqual(await of({ placed: null, split: true }), [undefined, 0]);
+    assert.deepEqual(await of({ placed: null, canceled: true }), [
+      undefined,
+      0,
+    ]);
+  });
 
   /*
     THE CUSTOMER'S SIGNALS OF A RETURNING CUSTOMER (card 52fe30b1). RED when: the page reads the shop's whole order list for one row; an

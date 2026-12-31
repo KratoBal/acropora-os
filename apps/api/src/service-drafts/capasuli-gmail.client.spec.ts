@@ -83,6 +83,55 @@ describe("Cápasuli Gmail read-only access", () => {
     assert.equal(m.reporterPersonName, "Szilveszter Roland");
     assert.equal(m.attachments[0]!.buffer.toString(), "image");
   });
+  it("types an attachment by its bytes, not by the declared type", async () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]);
+    const ftyp = (brand: string) =>
+      Buffer.from(`\0\0\0\x18ftyp${brand}`, "latin1");
+    // only the names this client takes: pictures and videos
+    const files: Array<[string, string, Buffer]> = [
+      ["a.jpg", "text/html", jpeg],
+      ["b.webp", "image/jpeg", Buffer.from("RIFF0000WEBPVP8 ", "latin1")],
+      ["c.gif", "application/x-other", Buffer.from("GIF89a...")],
+      ["d.png", "image/png", Buffer.from("<p>x</p>")],
+      ["e.jpg", "image/svg+xml", Buffer.from("<svg/>")],
+      ["f.mp4", "application/octet-stream", ftyp("isom")],
+      ["g.mov", "video/mp4", ftyp("qt  ")],
+      ["h.jpg", "image/jpeg", ftyp("heic")],
+      ["i.jpg", "image/jpeg", ftyp("avif")],
+    ];
+    const client = new CapasuliGmailClient(async (input) => {
+      const url = new URL(String(input));
+      if (url.host === "oauth.test")
+        return Response.json({ access_token: "token", expires_in: 3600 });
+      return Response.json({
+        id: "msg",
+        internalDate: "1791021600000",
+        payload: {
+          headers: [],
+          parts: files.map(([filename, mimeType, bytes]) => ({
+            filename,
+            mimeType,
+            body: { data: bytes.toString("base64url") },
+          })),
+        },
+      });
+    });
+    const message = await client.getMessage("msg");
+    assert.deepEqual(
+      message.attachments.map((a) => [a.fileName, a.contentType]),
+      [
+        ["a.jpg", "image/jpeg"],
+        ["b.webp", "image/webp"],
+        ["c.gif", "image/gif"],
+        ["d.png", "application/octet-stream"],
+        ["e.jpg", "application/octet-stream"],
+        ["f.mp4", "video/mp4"],
+        ["g.mov", "video/quicktime"],
+        ["h.jpg", "application/octet-stream"],
+        ["i.jpg", "application/octet-stream"],
+      ],
+    );
+  });
   it("reports auth failures as a safe code", async () => {
     const client = new CapasuliGmailClient(
       async () => new Response("private body", { status: 403 }),

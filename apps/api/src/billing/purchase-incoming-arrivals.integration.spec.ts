@@ -10,6 +10,7 @@ import { SzamlazzFeedsRepository } from "../missing-invoices/szamlazz-feeds.repo
 import { PurchaseInvoiceCancelService } from "../purchasing/purchase-invoice-cancel.service.js";
 import { PurchaseInvoiceEditService } from "../purchasing/purchase-invoice-edit.service.js";
 import { incomingKey } from "./billing-duplicates.js";
+import { closeAsCopy, lockInvoice } from "./incoming-closed-copy.js";
 import { IncomingReviewService } from "./foreign-invoice/incoming-review.service.js";
 import {
   incomingListItems,
@@ -79,6 +80,68 @@ describe(
       });
       invoiceIds.push(invoice.id);
       return invoice;
+    }
+
+    /** igaz, ha valaki egy sor zárjára vár (nem a számla kulcsára) */
+    async function rowLockWaited() {
+      for (let i = 0; i < 100; i += 1) {
+        const [waiting] = await prisma.$queryRaw<{ n: bigint }[]>`
+          SELECT count(*) AS n FROM pg_locks
+          WHERE NOT granted AND locktype IN ('transactionid', 'tuple')`;
+        if (Number(waiting?.n) > 0) return true;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return false;
+    }
+
+    /** a copy of the approved purchase, closed at the review; `where()` says which row it stands at now */
+    async function closedCopyOf(
+      invoice: { id: string },
+      whileOpen?: () => Promise<unknown>,
+    ) {
+      const row = await prisma.incomingBillingDocument.findFirstOrThrow({
+        where: { source: "PURCHASE", externalId: invoice.id },
+        select: { id: true },
+      });
+      const { id } = await prisma.incomingSupplierDocument.create({
+        data: {
+          gmailMessageId: `copy:${suffix}:${invoice.id}`,
+          fileName: "masolat.pdf",
+          sizeBytes: 9,
+          sha256: `${suffix}-copy-${invoice.id}`,
+          content: new Uint8Array(Buffer.from("%PDF-1.4 ")),
+          status: "FAILED",
+          kind: "INVOICE",
+          origin: "COLLECTED_MAIL",
+        },
+        select: { id: true },
+      });
+      const closed = await prisma.$transaction(async (tx) => {
+        const of = await lockInvoice(tx, row.id);
+        const done = await closeAsCopy(tx, {
+          documentIds: [id],
+          pairedDebits: 0,
+          of: of!,
+          userId,
+          now: new Date(),
+        });
+        await whileOpen?.();
+        return done;
+      });
+      assert.equal(closed, true);
+      return async () => {
+        const copy = await prisma.incomingSupplierDocument.findUniqueOrThrow({
+          where: { id },
+          select: { reviewState: true, mainDocumentId: true },
+        });
+        const at = copy.mainDocumentId
+          ? await prisma.incomingBillingDocument.findUnique({
+              where: { id: copy.mainDocumentId },
+              select: { source: true },
+            })
+          : null;
+        return [copy.reviewState, at?.source ?? null];
+      };
     }
 
     async function feed(documentNumber: string, tag: string) {
@@ -310,7 +373,9 @@ describe(
     it("a Számlázz.hu row after an approved PURCHASE row replaces it: one row for the invoice", async () => {
       const invoice = await purchase("F");
       await reviews.approve(`purchase:${invoice.id}`, null, userId);
+      const copy = await closedCopyOf(invoice);
       const outcome = await feed(invoice.supplierInvoiceNumber, "feed");
+      assert.deepEqual(await copy(), ["COPY", "SZAMLAZZ"], "COPY-MOVES");
       const rows = await prisma.incomingBillingDocument.findMany({
         where: { documentNumber: invoice.supplierInvoiceNumber },
         select: { source: true },
@@ -510,11 +575,15 @@ describe(
     it("a cancelled purchase takes its approved incoming row with it; the reading is to review again", async () => {
       const invoice = await purchase("C");
       await reviews.approve(`purchase:${invoice.id}`, null, userId);
+      const copy = await closedCopyOf(invoice);
+      assert.deepEqual(await copy(), ["COPY", "PURCHASE"]);
       await new PurchaseInvoiceCancelService().cancel(
         invoice.id,
         "rossz számla rögzítve",
         userId,
       );
+      // nothing is left for it to be a copy of
+      assert.deepEqual(await copy(), [null, null], "COPY-REOPENS");
       const rows = await prisma.incomingBillingDocument.findMany({
         where: { documentNumber: invoice.supplierInvoiceNumber },
         select: { source: true },
@@ -546,6 +615,23 @@ describe(
         ],
         "CANCEL-WITHDRAWS",
       );
+    });
+
+    // MI PIROSÍT: ha a visszavonás előbb nézné meg a másolatokat, és csak aztán várna a sorra: a közben lezárt egy törölt számla másolata maradna
+    it("a copy closed while the purchase is being cancelled is not left behind", async () => {
+      const invoice = await purchase("CR");
+      await reviews.approve(`purchase:${invoice.id}`, null, userId);
+      let cancelling: Promise<unknown> = Promise.resolve();
+      const copy = await closedCopyOf(invoice, async () => {
+        cancelling = new PurchaseInvoiceCancelService().cancel(
+          invoice.id,
+          "rossz számla rögzítve",
+          userId,
+        );
+        assert.equal(await rowLockWaited(), true);
+      });
+      await cancelling;
+      assert.deepEqual(await copy(), [null, null]);
     });
 
     it("a corrected number, date and due date of an approved purchase reach its incoming row and reading", async () => {
@@ -611,11 +697,13 @@ describe(
       const fedNumber = `FEED-${invoice.supplierInvoiceNumber}`;
       await feed(fedNumber, "renamed");
       await reviews.approve(`purchase:${invoice.id}`, null, userId);
+      const copy = await closedCopyOf(invoice);
       await new PurchaseInvoiceEditService().update(
         invoice.id,
         { supplierInvoiceNumber: fedNumber },
         userId,
       );
+      assert.deepEqual(await copy(), ["COPY", "SZAMLAZZ"], "COPY-MOVES-EDIT");
       const rows = await prisma.incomingBillingDocument.findMany({
         where: {
           documentNumber: { in: [invoice.supplierInvoiceNumber, fedNumber] },

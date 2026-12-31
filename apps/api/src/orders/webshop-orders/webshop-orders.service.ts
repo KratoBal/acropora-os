@@ -37,6 +37,7 @@ import {
   type WebshopOrderStatus,
   type WebshopStaleThreshold,
   type WebshopPickupCloseChoice,
+  type WebshopPlacementLetterMissing,
 } from "@acropora/types";
 import type {
   WebshopOrderAttentionItem,
@@ -72,6 +73,7 @@ import {
   factsOf,
   inView,
   needsConfirmationLetter,
+  placementLetterUnsent,
   proformaMissingOf,
   queuedLetterOf,
   sortItems,
@@ -139,8 +141,9 @@ const chunksOf = <T>(items: readonly T[], size: number): T[][] =>
     items.slice(index * size, (index + 1) * size),
   );
 
-/** The shop's own name of the letter that confirms an order, and the most stuck mails it gives at once. */
+/** The shop's own names of the letter that confirms an order and of the one sent at placing, and the most stuck mails it gives at once. */
 const CONFIRMATION_MAIL_TEMPLATE = "order-status-confirmed";
+const PLACEMENT_MAIL_TEMPLATE = "order-placed";
 const STUCK_MAIL_READ = 100;
 
 /**
@@ -488,7 +491,7 @@ export class WebshopOrdersService {
     if (!queued.length) return letters;
     try {
       const [stuck, discarded] = await Promise.all([
-        this.stuckConfirmations(),
+        this.stuckLetters(CONFIRMATION_MAIL_TEMPLATE),
         this.repository.discardedMailOrders(CONFIRMATION_MAIL_TEMPLATE),
       ]);
       for (const id of queued)
@@ -501,17 +504,31 @@ export class WebshopOrdersService {
     return letters;
   }
 
-  /** The orders whose confirmation letter stands stuck in the shop's queue. */
-  private async stuckConfirmations(): Promise<Set<string>> {
+  /** The orders whose letter of this kind stands stuck in the shop's queue. */
+  private async stuckLetters(template: string): Promise<Set<string>> {
     const client = await this.client();
     const orders = new Set<string>();
     for (let offset = 0; ; offset += STUCK_MAIL_READ) {
       const page = await client.stuckMails({ limit: STUCK_MAIL_READ, offset });
       for (const mail of page.items)
-        if (mail.template === CONFIRMATION_MAIL_TEMPLATE)
-          orders.add(mail.resource_id);
+        if (mail.template === template) orders.add(mail.resource_id);
       if (!page.items.length || offset + page.items.length >= page.count)
         return orders;
+    }
+  }
+
+  /** Where the letter of the placing is, when it has not gone out (card fbc6ccc7). */
+  private async placementLetterMissing(
+    id: string,
+  ): Promise<WebshopPlacementLetterMissing> {
+    try {
+      const stuck = await this.stuckLetters(PLACEMENT_MAIL_TEMPLATE);
+      return stuck.has(id) ? "queue" : "letter";
+    } catch (error) {
+      this.logger.warn(
+        `the webshop's stuck mails are unreadable, the placement letter of ${id} is not out: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return "unknown";
     }
   }
 
@@ -737,8 +754,22 @@ export class WebshopOrdersService {
       (pickupWithoutInvoice || pickupUnpaid) && detail.status.code === "closed"
         ? await this.repository.pickupClosed(id)
         : null;
+    const placementLetterMissing = placementLetterUnsent(
+      {
+        code: detail.status.code,
+        createdAt: order.created_at,
+        cancelled: !!detail.cancelled,
+        withoutOwnLetter:
+          detail.relatedOrder?.role === "parent" || !!splitIds.from,
+        history: status?.history ?? [],
+      },
+      now,
+    )
+      ? await this.placementLetterMissing(id)
+      : null;
     return {
       ...detail,
+      ...(placementLetterMissing && { placementLetterMissing }),
       ...(pickupWithoutInvoice && {
         pickupInvoiceMissing: {
           stockByInvoice: webshopStockSettleEnabled(),

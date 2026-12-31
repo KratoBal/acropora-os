@@ -1,5 +1,6 @@
 import {
   WEBSHOP_CONFIRMATION_MISSING_AFTER_HOURS,
+  WEBSHOP_PLACEMENT_LETTER_AFTER_MINUTES,
   WEBSHOP_ORDER_CLOSED_STATUSES,
   WEBSHOP_ORDER_STAGES,
   WEBSHOP_ORDER_STALE_DEFAULTS,
@@ -309,6 +310,35 @@ export function confirmationMissingOf(
   if (!needsConfirmationLetter(order.code, order.createdAt, now)) return null;
   if (letter === "stuck") return "queue";
   return letter === "missing" ? "letter" : null;
+}
+
+/**
+ * The letter sent when the order was placed has not gone out (`WebshopPlacementLetterMissing`); the same meaning as the order guard's
+ * (acroveliq `os-t10-elso-24-ora-ellenor.py`), later by an hour. A pickup half and a split-off order have no letter of their own, a
+ * called-off order needs none. `collected`: a collecting test shop kept it.
+ */
+export function placementLetterUnsent(
+  order: {
+    code: string | null;
+    createdAt: string;
+    cancelled: boolean;
+    /** Another order's letter speaks of this one too. */
+    withoutOwnLetter: boolean;
+    history: {
+      from_status: string | null;
+      notification?: { status: string } | null;
+    }[];
+  },
+  now: Date,
+): boolean {
+  if (order.cancelled || order.withoutOwnLetter) return false;
+  if (order.code === null || order.code === "closed_unsuccessfully")
+    return false;
+  const age = now.getTime() - Date.parse(order.createdAt);
+  if (age < WEBSHOP_PLACEMENT_LETTER_AFTER_MINUTES * 60_000) return false;
+  const placed = order.history.find((row) => row.from_status === null);
+  const letter = placed?.notification?.status;
+  return !!placed && letter !== "sent" && letter !== "collected";
 }
 export const NO_FACTS: WebshopOrderFacts = {
   invoiceNumber: null,
