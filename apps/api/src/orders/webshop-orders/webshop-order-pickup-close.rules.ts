@@ -26,6 +26,20 @@ import {
 /** `at_counter`: paid when the goods are handed over; `settled`: the money is in, the closing takes it, or there is none to wait for. */
 export type PickupMoney = "at_counter" | "settled" | WebshopPickupUnpaid;
 
+/** What the OS knows of a transfer: the shop may not have booked it. */
+export type PickupTransfer = {
+  receipt?: Pick<WebshopTransferReceipt, "advance"> | null;
+  balance?: object | null;
+  external?: { paid?: boolean } | null;
+};
+/** The whole of it, not the advance alone. */
+export const transferArrived = (transfer: PickupTransfer): boolean =>
+  !!(
+    (transfer.receipt && !transfer.receipt.advance) ||
+    transfer.balance ||
+    transfer.external?.paid
+  );
+
 /**
  * WHERE THE MONEY OF A STORE PICKUP IS WHEN IT IS CLOSED (barracuda 85961). The shop's closing takes a plain card's hold and books what was
  * paid at the counter; it lets everything else through without a word: a transfer that has not come, a mixed cart's card (taken by the OTHER
@@ -41,12 +55,7 @@ export function pickupMoneyOf(
     | "payment_collections"
     | "metadata"
   >,
-  /** What the OS knows of a transfer: the shop may not have booked it. */
-  transfer: {
-    receipt?: Pick<WebshopTransferReceipt, "advance"> | null;
-    balance?: object | null;
-    external?: { paid?: boolean } | null;
-  },
+  transfer: PickupTransfer,
 ): PickupMoney {
   if (nothingToPayOf(order)) return "settled";
   const collections = order.payment_collections;
@@ -67,10 +76,10 @@ export function pickupMoneyOf(
   )
     return "settled";
   if (provider === BANK_TRANSFER_PROVIDER_ID) {
-    const { receipt, balance, external } = transfer;
-    if ((receipt && !receipt.advance) || balance || external?.paid)
-      return "settled";
-    return receipt || state === "PARTIALLY_CAPTURED" ? "balance" : "transfer";
+    if (transferArrived(transfer)) return "settled";
+    return transfer.receipt || state === "PARTIALLY_CAPTURED"
+      ? "balance"
+      : "transfer";
   }
   if (provider !== "pp_stripe_stripe") return "unknown";
   if (relatedOf(order.metadata)?.role === "parent") return "shared_card";

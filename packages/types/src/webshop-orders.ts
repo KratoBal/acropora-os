@@ -1275,14 +1275,15 @@ export interface WebshopOrderNotesInput {
  * tudja (`WEBSHOP_PROFORMA_DUE_DAYS`, `webshopProformaExpired`), a webshop a
  * díjbekérő kiküldésének napját nem ismeri.
  */
-/** `pickup_missing` comes from the webshop; the stock ones from the OS itself (card 24a40d20). */
+/** `pickup_missing` comes from the webshop; the stock ones (card 24a40d20) and `pickup_closed_unsettled` (17b5e4ae) from the OS itself. */
 export type WebshopOrderAttentionKind =
   | "pickup_missing"
   | "closed_pickup_live"
   | "card_refund_sent_back"
   | "invoice_stock_missing"
   | "storno_stock_missing"
-  | "invoice_stock_unplaced";
+  | "invoice_stock_unplaced"
+  | "pickup_closed_unsettled";
 
 export interface WebshopOrderAttentionItem {
   kind: WebshopOrderAttentionKind;
@@ -1314,6 +1315,15 @@ export interface WebshopOrderAttentionItem {
    * fizetése, a Stripe-ban indított visszatérítésből a webshop nem tudja, melyik rendelésé a pénz.
    */
   cardRefund?: { amount: number; stripeRefundId: string; shared: boolean };
+  /**
+   * `pickup_closed_unsettled`: BOLTI ÁTVÉTEL, AMELYET PÉNZ VAGY SZÁMLA NÉLKÜL ZÁRTAK LE, ÉS AZÓTA SEM RENDEZŐDÖTT (kártya 17b5e4ae). `unpaid`: a
+   * pénz hiányzik, és miért; `invoiceMissing`: a számla. A kettő együtt is állhat. `by`: aki lezárta.
+   */
+  closedPickup?: {
+    unpaid?: WebshopPickupUnpaid;
+    invoiceMissing?: true;
+    by: string | null;
+  };
 }
 
 export interface WebshopOrderAttentionResponse {

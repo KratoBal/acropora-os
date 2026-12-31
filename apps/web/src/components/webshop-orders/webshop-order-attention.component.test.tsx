@@ -79,6 +79,34 @@ describe("WebshopOrderAttention", () => {
     );
   });
 
+  // card 17b5e4ae. RED when: the missing money and the missing invoice read alike, or one hides the other; who closed it is not said
+  it("says of a closed pickup what was missing, the money or the invoice, and who closed it", async () => {
+    const closed = (
+      closedPickup: WebshopOrderAttentionResponse["items"][number]["closedPickup"],
+    ) => ({
+      ...RESPONSE.items[0]!,
+      kind: "pickup_closed_unsettled" as const,
+      orderId: `order_${closedPickup!.unpaid}_${closedPickup!.invoiceMissing}`,
+      closedPickup,
+    });
+    api.attention.mockResolvedValue({
+      available: true,
+      count: 3,
+      items: [
+        closed({ unpaid: "transfer", by: "Kis Anna" }),
+        closed({ invoiceMissing: true, by: null }),
+        closed({ unpaid: "card", invoiceMissing: true, by: "Kis Anna" }),
+      ],
+    });
+    render(<WebshopOrderAttention token="t" />);
+    const rows = await screen.findAllByTestId("figyelem-sor");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "#57: a bolti átvételt pénz nélkül (az átutalás nem érkezett meg) zárták le, 1 órája (Kis Anna)",
+      "#57: a bolti átvételt számla nélkül (a lezáráskor azt jelölték, hogy később készül) zárták le, 1 órája",
+      "#57: a bolti átvételt pénz nélkül (a kártyáról nem jött pénz) és számla nélkül (a lezáráskor azt jelölték, hogy később készül) zárták le, 1 órája (Kis Anna)",
+    ]);
+  });
+
   it("shows nothing when nothing needs attention", async () => {
     api.attention.mockResolvedValue({ available: true, count: 0, items: [] });
     const { container } = render(<WebshopOrderAttention token="t" />);
