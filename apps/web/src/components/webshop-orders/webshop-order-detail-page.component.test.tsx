@@ -3103,35 +3103,140 @@ describe("WebshopOrderDetailPage", () => {
     );
   });
 
-  it("an order whose money is in says why no line can be added, and lets a price only go down", async () => {
-    const reason = "A rendelés utalása már megérkezett.";
-    api.detail.mockResolvedValue({ ...held, lineIncreaseRefusal: reason });
+  const openPrice = async (detail: WebshopOrderDetail) => {
+    api.detail.mockResolvedValue(detail);
     render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
     const items = await screen.findByRole("region", { name: "Tételek" });
+    const open = (name: string, title = name) => {
+      fireEvent.click(within(items).getAllByRole("button", { name })[0]!);
+      return within(screen.getByRole("dialog", { name: title }));
+    };
+    return { items, open };
+  };
+
+  it("a transfer paid in full: no line to add, and the price, the quantity and the removal say why they stay", async () => {
+    const limits = {
+      max: 20840,
+      over: "Ennél több nem lehet.",
+      min: 20840,
+      under: "A számla nem állítható ki.",
+    };
+    const { items, open } = await openPrice({
+      ...held,
+      lineTotalLimits: limits,
+    });
     expect(
       within(items).getByRole<HTMLButtonElement>("button", {
         name: "Tétel hozzáadása",
       }).disabled,
     ).toBe(true);
-    expect(within(items).getByText(reason)).toBeTruthy();
-    fireEvent.click(
-      within(items).getAllByRole("button", { name: "Egységár módosítása" })[0]!,
-    );
-    const dialog = within(
-      screen.getByRole("dialog", { name: "Egységár módosítása" }),
-    );
-    for (const [value, disabled] of [
-      ["18901", true],
-      ["18899", false],
+    expect(within(items).getByText(limits.over)).toBeTruthy();
+    const price = open("Egységár módosítása");
+    for (const [value, reason] of [
+      ["18901", limits.over],
+      ["18899", limits.under],
     ] as const) {
-      fireEvent.change(dialog.getByLabelText("Új egységár"), {
+      fireEvent.change(price.getByLabelText("Új egységár"), {
+        target: { value },
+      });
+      expect(price.getByText(reason)).toBeTruthy();
+      expect(price.queryByRole("status")).toBeNull();
+      expect(
+        price.getByRole<HTMLButtonElement>("button", { name: "Mentés" })
+          .disabled,
+      ).toBe(true);
+    }
+    fireEvent.click(price.getByRole("button", { name: "Mégse" }));
+    const quantity = open("Mennyiség módosítása");
+    fireEvent.change(quantity.getByLabelText("Új mennyiség"), {
+      target: { value: "2" },
+    });
+    expect(quantity.getByText(limits.over)).toBeTruthy();
+    expect(
+      quantity.getByRole<HTMLButtonElement>("button", { name: "Mentés" })
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(quantity.getByRole("button", { name: "Mégse" }));
+    const remove = open("Tétel törlése");
+    expect(remove.getByText(limits.under)).toBeTruthy();
+    expect(
+      remove.getByRole<HTMLButtonElement>("button", { name: "Törlés" })
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("a captured card: what goes back to the customer is said, and the old price may come back", async () => {
+    const limits = { max: 20840, over: "Ennél több nem lehet.", paid: 20840 };
+    const { open } = await openPrice({ ...held, lineTotalLimits: limits });
+    const price = open("Egységár módosítása");
+    fireEvent.change(price.getByLabelText("Új egységár"), {
+      target: { value: "17900" },
+    });
+    expect(plain(price.getByRole("status").textContent)).toMatch(
+      /Befizetve: 20 840 Ft\. Ebből 1 ?000 Ft visszajár a vevőnek/,
+    );
+    cleanup();
+    const again = await openPrice({
+      ...held,
+      totals: { ...held.totals, total: 19840 },
+      lines: [
+        { ...held.lines[0]!, unitPrice: 17900, quantity: 1, total: 17900 },
+      ],
+      lineTotalLimits: limits,
+    });
+    const back = again.open("Egységár módosítása");
+    for (const [value, disabled] of [
+      ["18900", false],
+      ["18901", true],
+    ] as const) {
+      fireEvent.change(back.getByLabelText("Új egységár"), {
         target: { value },
       });
       expect(
-        dialog.getByRole<HTMLButtonElement>("button", { name: "Mentés" })
+        back.getByRole<HTMLButtonElement>("button", { name: "Mentés" })
           .disabled,
+        value,
       ).toBe(disabled);
     }
+    // at the full sum nothing goes back, and nothing is said about it
+    expect(back.queryByText(/visszajár/)).toBeNull();
+  });
+
+  it("where the total can only go down, the window says it cannot be raised again", async () => {
+    const { open } = await openPrice({
+      ...held,
+      lineTotalLimits: { max: null, over: "Nem nőhet." },
+    });
+    const remove = open("Tétel törlése");
+    expect(remove.getByText(/már nem lehet visszaemelni/)).toBeTruthy();
+  });
+
+  it("a difference already paid by a link is not asked for again", async () => {
+    const { open } = await openPrice({
+      ...held,
+      totals: { ...held.totals, total: 22840 },
+      cardPayment: {
+        state: "paid",
+        holdExpiresAt: null,
+        holdWarning: null,
+        link: null,
+        paidAt: "2026-10-06T08:00:00.000Z",
+        due: null,
+        canRelease: false,
+        canSendLink: false,
+      },
+    });
+    const price = open("Egységár módosítása");
+    const sum = (value: string) => {
+      fireEvent.change(price.getByLabelText("Új egységár"), {
+        target: { value },
+      });
+      return plain(price.getByRole("status").textContent);
+    };
+    expect(sum("18400")).not.toContain("fizetési linket");
+    expect(sum("19400")).toMatch(
+      /20 840 Ft van zárolva, és 2 ?000 Ft már ki van fizetve\. A 500 Ft különbözetre/,
+    );
   });
 
   it("a gift card's line has no price to set, and nothing can be added beside it", async () => {

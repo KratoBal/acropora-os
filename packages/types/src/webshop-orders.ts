@@ -953,11 +953,8 @@ export interface WebshopOrderDetail {
    * miért (Rendelések, 6. PR).
    */
   lineEdit: { allowed: boolean; reason: string | null };
-  /**
-   * Why the order cannot cost MORE now (a new line, a higher price or quantity), although its lines may change: its money
-   * is already in. Absent: it can.
-   */
-  lineIncreaseRefusal?: string;
+  /** What the money already in lets the total become, although the lines may change. Absent: it decides nothing. */
+  lineTotalLimits?: WebshopLineTotalLimits;
   /** The shop's version of the order: every line operation raises it, so an edit from an old page is told apart. */
   version?: number;
   /**
@@ -1145,6 +1142,50 @@ export interface WebshopOrderLineAdd {
 /** Whole forints, gross. The upper end is a guard against a slipped digit, not a business rule. */
 export const WEBSHOP_LINE_PRICE_MIN = 1;
 export const WEBSHOP_LINE_PRICE_MAX = 2_000_000;
+
+/** THE MONEY ALREADY IN, AND THE TOTAL: one rule for the page's windows and for the server (card 551c792e). */
+export interface WebshopLineTotalLimits {
+  /** The total may go up to this; `null`: not above what it is now. */
+  max: number | null;
+  over: string;
+  /** The total may not go below this; absent: it may. */
+  min?: number;
+  under?: string;
+  /** What came in, where a lower total leaves a part of it to give back. */
+  paid?: number;
+}
+
+/** What a line's new quantity or price changes the total by. Of a discounted line it is an estimate: the shop counts the discount again. */
+export function webshopLineChange(
+  line: Pick<WebshopOrderLine, "quantity" | "unitPrice" | "total">,
+  next: { quantity?: number; unitPrice?: number },
+): { difference: number; estimate: boolean } {
+  const gross = line.unitPrice * line.quantity;
+  const nextGross =
+    (next.unitPrice ?? line.unitPrice) * (next.quantity ?? line.quantity);
+  return {
+    difference: Math.round(
+      (nextGross - gross) * (gross > 0 ? line.total / gross : 1),
+    ),
+    estimate: line.total !== gross && nextGross > 0,
+  };
+}
+
+/** Why the total cannot change by that much; `null`: it can. An estimate is given the one forint its rounding may miss by. */
+export function webshopLineTotalRefusal(
+  limits: WebshopLineTotalLimits | undefined,
+  total: number,
+  change: { difference: number; estimate?: boolean },
+): string | null {
+  if (!limits) return null;
+  const next = total + change.difference;
+  const slack = change.estimate ? 1 : 0;
+  if (change.difference > 0 && next > (limits.max ?? total) + slack)
+    return limits.over;
+  if (change.difference < 0 && next < (limits.min ?? -Infinity) - slack)
+    return limits.under ?? limits.over;
+  return null;
+}
 
 /** Egy termékváltozat a cseréhez és az új tételhez. */
 export interface WebshopVariantOption {

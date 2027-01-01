@@ -10,6 +10,8 @@ import {
 import {
   WEBSHOP_LINE_PRICE_MAX,
   WEBSHOP_LINE_PRICE_MIN,
+  webshopLineChange,
+  webshopLineTotalRefusal,
   type AuthenticatedUser,
   type WebshopOrderDetail,
   type WebshopOrderLine,
@@ -60,9 +62,16 @@ function refuseOtherVersion(
     );
 }
 
-function refuseIncrease(detail: WebshopOrderDetail): void {
-  if (detail.lineIncreaseRefusal)
-    throw new ConflictException(detail.lineIncreaseRefusal);
+function refuseTotal(
+  detail: WebshopOrderDetail,
+  change: { difference: number; estimate?: boolean },
+): void {
+  const reason = webshopLineTotalRefusal(
+    detail.lineTotalLimits,
+    detail.totals.total,
+    change,
+  );
+  if (reason) throw new ConflictException(reason);
 }
 
 /**
@@ -114,14 +123,21 @@ export class WebshopOrderLinesService {
       return detail;
     if (edit.kind === "price" && edit.unitPrice === line.unitPrice)
       return detail;
-    if (
-      (edit.kind === "quantity" && edit.quantity > line.quantity) ||
-      (edit.kind === "price" && edit.unitPrice > line.unitPrice)
-    )
-      refuseIncrease(detail);
     if (edit.kind === "remove" && detail.lines.length === 1)
       throw new ConflictException(
         "Az utolsó tétel nem törölhető: ilyenkor a rendelést kell lezárni (Sikertelenül lezárt rendelés).",
+      );
+    if (edit.kind !== "replace")
+      refuseTotal(
+        detail,
+        webshopLineChange(
+          line,
+          edit.kind === "remove"
+            ? { quantity: 0 }
+            : edit.kind === "price"
+              ? { unitPrice: edit.unitPrice }
+              : { quantity: edit.quantity },
+        ),
       );
 
     await this.change(
@@ -180,7 +196,7 @@ export class WebshopOrderLinesService {
       throw new BadRequestException("A mennyiség legalább 1 egész darab.");
     refuseBadPrice(input.unitPrice);
     refuseOtherVersion(detail.version, input.version);
-    refuseIncrease(detail);
+    refuseTotal(detail, { difference: input.quantity * input.unitPrice });
     // a gift card is invoiced in its own way: with goods beside it the order could not be invoiced at all
     if (detail.lines.some((line) => line.giftCard))
       throw new ConflictException(
@@ -269,6 +285,7 @@ export class WebshopOrderLinesService {
         `${failed}: a webshop nem nyitotta meg a szerkesztést`,
       );
     }
+    let confirming = false;
     try {
       if (version !== undefined) {
         const open = await client.order(orderId);
@@ -276,9 +293,22 @@ export class WebshopOrderLinesService {
       }
       await work(client);
       await client.requestOrderEdit(orderId);
+      confirming = true;
       await client.confirmOrderEdit(orderId);
     } catch (error) {
       await this.cancel(client, orderId);
+      // a confirm without an answer may have been done: no claim either way
+      if (
+        confirming &&
+        !(error instanceof MedusaAdminHttpError && error.status < 500)
+      ) {
+        this.logger.warn(
+          `order edit of ${orderId}: the confirm has no answer: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        throw new ServiceUnavailableException(
+          "Nem tudjuk, a webshop elmentette-e a változást: töltsd újra az oldalt, és nézd meg a tételeket, mielőtt újra mentesz.",
+        );
+      }
       throw this.webshopError(error, `${failed}. A webshop válasza`);
     }
   }

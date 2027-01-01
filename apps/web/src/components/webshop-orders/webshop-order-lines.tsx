@@ -3,6 +3,8 @@ import { Icon } from "@acropora/ui";
 import {
   WEBSHOP_LINE_PRICE_MAX,
   WEBSHOP_LINE_PRICE_MIN,
+  webshopLineChange,
+  webshopLineTotalRefusal,
   type WebshopOrderDetail,
   type WebshopOrderLine,
   type WebshopOrderLineAdd,
@@ -167,7 +169,9 @@ export function OrderLinesTable({
   const [open, setOpen] = useState<Open>(null);
   const editable = canManage && order.lineEdit.allowed;
   const addRefusal =
-    order.lineIncreaseRefusal ??
+    webshopLineTotalRefusal(order.lineTotalLimits, order.totals.total, {
+      difference: WEBSHOP_LINE_PRICE_MIN,
+    }) ??
     (order.lines.some((line) => line.giftCard)
       ? "Ajándékkártyás rendeléshez más tétel nem adható."
       : null);
@@ -315,6 +319,8 @@ export function OrderLinesTable({
       ) : null}
       {open?.kind === "quantity" ? (
         <QuantityDialog
+          order={order}
+          money={money}
           line={open.line}
           onClose={() => setOpen(null)}
           onEdit={onEdit}
@@ -330,6 +336,8 @@ export function OrderLinesTable({
       ) : null}
       {open?.kind === "remove" ? (
         <RemoveDialog
+          order={order}
+          money={money}
           line={open.line}
           onClose={() => setOpen(null)}
           onEdit={onEdit}
@@ -361,10 +369,14 @@ function useRun(onClose: () => void) {
 }
 
 function QuantityDialog({
+  order,
+  money,
   line,
   onClose,
   onEdit,
 }: {
+  order: WebshopOrderDetail;
+  money: (value: number) => string;
   line: WebshopOrderLine;
   onClose: () => void;
   onEdit: (itemId: string, edit: WebshopOrderLineEdit) => Promise<void>;
@@ -372,7 +384,10 @@ function QuantityDialog({
   const [value, setValue] = useState(String(line.quantity));
   const { busy, error, run } = useRun(onClose);
   const quantity = Number(value);
-  const valid = Number.isInteger(quantity) && quantity >= 1;
+  const whole = Number.isInteger(quantity) && quantity >= 1;
+  const change = whole ? webshopLineChange(line, { quantity }) : null;
+  const blocked = change && refusalOf(order, change);
+  const valid = whole && !blocked;
   return (
     <DialogShell
       title="Mennyiség módosítása"
@@ -418,6 +433,12 @@ function QuantityDialog({
         A rendelés összege változik; kártyás fizetésnél a levonás a
         Kiszállításkor megy, az új összeggel.
       </p>
+      {blocked ? <p className="text-xs text-pilot-red-700">{blocked}</p> : null}
+      <NewTotal
+        order={order}
+        change={valid && quantity !== line.quantity ? change : null}
+        money={money}
+      />
     </DialogShell>
   );
 }
@@ -513,6 +534,11 @@ function VariantSearch({
   );
 }
 
+const refusalOf = (
+  order: WebshopOrderDetail,
+  change: { difference: number; estimate?: boolean },
+) => webshopLineTotalRefusal(order.lineTotalLimits, order.totals.total, change);
+
 const goodPrice = (price: number) =>
   Number.isInteger(price) &&
   price >= WEBSHOP_LINE_PRICE_MIN &&
@@ -524,24 +550,32 @@ const goodPrice = (price: number) =>
  */
 function NewTotal({
   order,
-  difference,
+  change,
   money,
-  estimate = false,
 }: {
   order: WebshopOrderDetail;
-  /** What the lines change by; `null`: not filled in yet. */
-  difference: number | null;
+  /** What the lines change by; `null`: not filled in yet, or not allowed. */
+  change: { difference: number; estimate?: boolean } | null;
   money: (value: number) => string;
-  /** The discount is counted again by the shop: the sum is known only after saving. */
-  estimate?: boolean;
 }) {
-  if (difference === null) return null;
+  if (!change) return null;
+  const { difference, estimate } = change;
   const total = order.totals.total + difference;
   const held =
     order.payment?.state === "AUTHORIZED" &&
     order.payment.stripePaymentIntentId !== null
       ? order.payment.authorized
       : null;
+  // the shop says what today's total still lacks: whatever else it has is held, or paid through an earlier link
+  const covered =
+    held !== null && order.cardPayment
+      ? Math.max(
+          held,
+          order.totals.total - (order.cardPayment.due?.amount ?? 0),
+        )
+      : held;
+  const limits = order.lineTotalLimits;
+  const back = (limits?.paid ?? 0) - total;
   return (
     <div
       role="status"
@@ -561,11 +595,26 @@ function NewTotal({
         </p>
       ) : null}
       <p className="text-xs">A szállítási díj nem változik.</p>
-      {held !== null && total > held ? (
+      {held !== null && covered !== null && total > covered ? (
         <p className="text-xs font-medium text-pilot-amber-700">
-          A kártyán {money(held)} van zárolva. A {money(total - held)}{" "}
-          különbözetre fizetési linket kell küldeni, és a csomag csak a
-          kifizetése után adható fel.
+          A kártyán {money(held)} van zárolva
+          {covered > held
+            ? `, és ${money(covered - held)} már ki van fizetve`
+            : ""}
+          . A {money(total - covered)} különbözetre fizetési linket kell
+          küldeni, és a csomag csak a kifizetése után adható fel.
+        </p>
+      ) : null}
+      {difference < 0 && back > 0 ? (
+        <p className="text-xs font-medium text-pilot-amber-700">
+          Befizetve: {money(limits!.paid!)}. Ebből {money(back)} visszajár a
+          vevőnek, ezt a rendszer magától nem utalja vissza.
+        </p>
+      ) : null}
+      {difference < 0 && limits?.max === null ? (
+        <p className="text-xs font-medium text-pilot-amber-700">
+          Nézd meg kétszer: a végösszeget mentés után már nem lehet
+          visszaemelni.
         </p>
       ) : null}
       {order.proforma ? (
@@ -596,11 +645,14 @@ function AddDialog({
   const { busy, error, run } = useRun(onClose);
   const quantity = Number(count);
   const unitPrice = Number(price);
-  const valid =
+  const filled =
     picked !== null &&
     Number.isInteger(quantity) &&
     quantity >= 1 &&
     goodPrice(unitPrice);
+  const change = { difference: quantity * unitPrice };
+  const blocked = filled ? refusalOf(order, change) : null;
+  const valid = filled && blocked === null;
   return (
     <DialogShell
       title="Tétel hozzáadása"
@@ -675,11 +727,8 @@ function AddDialog({
           Ennek a terméknek a bolti árát az OS nem ismeri, írd be az árat.
         </p>
       ) : null}
-      <NewTotal
-        order={order}
-        difference={valid ? quantity * unitPrice : null}
-        money={money}
-      />
+      {blocked ? <p className="text-xs text-pilot-red-700">{blocked}</p> : null}
+      <NewTotal order={order} change={valid ? change : null} money={money} />
       {order.totals.discount > 0 ? (
         <p className="text-xs text-pilot-grey-600">
           A rendelés kuponja erre a tételre nem vonatkozik.
@@ -705,12 +754,10 @@ function PriceDialog({
   const [value, setValue] = useState(String(line.unitPrice));
   const { busy, error, run } = useRun(onClose);
   const unitPrice = Number(value);
-  const gross = line.unitPrice * line.quantity;
-  const discounted = line.total !== gross;
-  const blocked =
-    unitPrice > line.unitPrice ? (order.lineIncreaseRefusal ?? null) : null;
-  const valid =
-    goodPrice(unitPrice) && unitPrice !== line.unitPrice && blocked === null;
+  const changed = goodPrice(unitPrice) && unitPrice !== line.unitPrice;
+  const change = webshopLineChange(line, { unitPrice });
+  const blocked = changed ? refusalOf(order, change) : null;
+  const valid = changed && blocked === null;
   return (
     <DialogShell
       title="Egységár módosítása"
@@ -761,20 +808,7 @@ function PriceDialog({
         />
       </label>
       {blocked ? <p className="text-xs text-pilot-red-700">{blocked}</p> : null}
-      <NewTotal
-        order={order}
-        difference={
-          valid
-            ? Math.round(
-                (unitPrice - line.unitPrice) *
-                  line.quantity *
-                  (gross > 0 ? line.total / gross : 1),
-              )
-            : null
-        }
-        money={money}
-        estimate={discounted}
-      />
+      <NewTotal order={order} change={valid ? change : null} money={money} />
     </DialogShell>
   );
 }
@@ -853,15 +887,21 @@ function ReplaceDialog({
 }
 
 function RemoveDialog({
+  order,
+  money,
   line,
   onClose,
   onEdit,
 }: {
+  order: WebshopOrderDetail;
+  money: (value: number) => string;
   line: WebshopOrderLine;
   onClose: () => void;
   onEdit: (itemId: string, edit: WebshopOrderLineEdit) => Promise<void>;
 }) {
   const { busy, error, run } = useRun(onClose);
+  const change = webshopLineChange(line, { quantity: 0 });
+  const blocked = refusalOf(order, change);
   return (
     <DialogShell
       title="Tétel törlése"
@@ -881,7 +921,7 @@ function RemoveDialog({
           <PilotButton
             size="regular"
             variant="danger"
-            disabled={busy}
+            disabled={busy || blocked !== null}
             onClick={() => void run(() => onEdit(line.id, { kind: "remove" }))}
           >
             Törlés
@@ -893,6 +933,8 @@ function RemoveDialog({
         Törlöd a rendelésből: <span className="font-medium">{line.title}</span>{" "}
         ({line.quantity} db)?
       </p>
+      {blocked ? <p className="text-xs text-pilot-red-700">{blocked}</p> : null}
+      <NewTotal order={order} change={blocked ? null : change} money={money} />
     </DialogShell>
   );
 }

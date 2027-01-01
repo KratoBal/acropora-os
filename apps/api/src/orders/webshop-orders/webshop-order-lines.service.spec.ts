@@ -24,9 +24,22 @@ const USER = { id: "user_1", displayName: "Luca" } as AuthenticatedUser;
 const DETAIL = {
   id: "order_38",
   lines: [
-    { id: "i1", title: "Reef Salt Pro 20 kg", quantity: 1, unitPrice: 18900 },
-    { id: "i2", title: "Coral Food · 100 ml", quantity: 2, unitPrice: 3000 },
+    {
+      id: "i1",
+      title: "Reef Salt Pro 20 kg",
+      quantity: 1,
+      unitPrice: 18900,
+      total: 18900,
+    },
+    {
+      id: "i2",
+      title: "Coral Food · 100 ml",
+      quantity: 2,
+      unitPrice: 3000,
+      total: 6000,
+    },
   ],
+  totals: { total: 24900 },
   lineEdit: { allowed: true, reason: null },
   version: 4,
 } as unknown as WebshopOrderDetail;
@@ -348,38 +361,76 @@ describe("WebshopOrderLinesService", () => {
     }
   });
 
-  it("an order whose money is in takes nothing that costs more; what costs less still goes", async () => {
-    const paid = { detail: { lineIncreaseRefusal: "Az utalás megjött." } };
-    for (const run of [
-      (service: WebshopOrderLinesService) => service.add("order_38", ADD, USER),
-      (service: WebshopOrderLinesService) =>
-        service.edit(
-          "order_38",
-          "i2",
-          { kind: "price", unitPrice: 3001, version: 4 },
-          USER,
-        ),
-      (service: WebshopOrderLinesService) =>
-        service.edit("order_38", "i2", { kind: "quantity", quantity: 3 }, USER),
-    ]) {
+  it("the money already in stops a change above it or below it before the webshop is called; within it, it goes", async () => {
+    const price = (unitPrice: number) => (service: WebshopOrderLinesService) =>
+      service.edit(
+        "order_38",
+        "i2",
+        { kind: "price", unitPrice, version: 4 },
+        USER,
+      );
+    const count = (quantity: number) => (service: WebshopOrderLinesService) =>
+      service.edit("order_38", "i2", { kind: "quantity", quantity }, USER);
+    const remove = (service: WebshopOrderLinesService) =>
+      service.edit("order_38", "i2", { kind: "remove" }, USER);
+    // the order is 24 900: a received transfer of 27 900 leaves room for exactly one more piece of 3 000
+    const paid = {
+      detail: {
+        lineTotalLimits: {
+          max: 27900,
+          over: "Több.",
+          min: 24900,
+          under: "Kevesebb.",
+        },
+      },
+    };
+    for (const [run, message] of [
+      [
+        (service: WebshopOrderLinesService) =>
+          service.add(
+            "order_38",
+            { ...ADD, quantity: 1, unitPrice: 3001 },
+            USER,
+          ),
+        "Több.",
+      ],
+      [price(4501), "Több."],
+      [count(4), "Több."],
+      [price(2999), "Kevesebb."],
+      [count(1), "Kevesebb."],
+      [remove, "Kevesebb."],
+    ] as const) {
       const { calls, service } = setup(paid);
-      await assert.rejects(run(service), { message: "Az utalás megjött." });
+      await assert.rejects(run(service), { status: 409, message });
       assert.deepEqual(calls, []);
     }
-    const less = setup(paid);
-    await less.service.edit(
-      "order_38",
-      "i2",
-      { kind: "price", unitPrice: 2999, version: 4 },
-      USER,
-    );
-    await less.service.edit(
-      "order_38",
-      "i2",
-      { kind: "quantity", quantity: 1 },
-      USER,
-    );
-    assert.equal(less.calls.filter((call) => call === "confirm").length, 2);
+    for (const run of [price(4500), count(3)]) {
+      const { calls, service } = setup(paid);
+      await run(service);
+      assert.equal(calls.at(-1), "confirm");
+    }
+  });
+
+  it("a confirm without an answer is not called a failure: the page is to be read again", async () => {
+    for (const status of [502, 504]) {
+      const { audited, service } = setup({
+        failAt: "confirm",
+        failWith: new MedusaAdminHttpError(status, ""),
+      });
+      await assert.rejects(service.add("order_38", ADD, USER), {
+        status: 503,
+        message: /Nem tudjuk, a webshop elmentette-e/,
+      });
+      assert.deepEqual(audited, []);
+    }
+    // refused, or stopped before the confirm: that is known
+    for (const over of [
+      { failAt: "confirm" },
+      { failAt: "request", failWith: new MedusaAdminHttpError(502, "") },
+    ])
+      await assert.rejects(setup(over).service.add("order_38", ADD, USER), {
+        message: /A tétel nem került a rendelésre/,
+      });
   });
 
   it("a bad price, a gift card's price, goods beside a gift card, and the same price: the webshop is not called", async () => {

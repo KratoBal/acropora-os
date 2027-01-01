@@ -1,4 +1,8 @@
-import type { WebshopOrderDetail, WebshopOrderStatus } from "@acropora/types";
+import type {
+  WebshopLineTotalLimits,
+  WebshopOrderDetail,
+  WebshopOrderStatus,
+} from "@acropora/types";
 
 import { forints } from "./webshop-order-card-payment.rules.js";
 
@@ -41,22 +45,59 @@ export function lineEditRefusal(input: {
 }
 
 /**
- * WHY THE ORDER CANNOT COST MORE NOW; `null` if it can. Once the money is in there is nothing that would collect the rest:
- * the shop refuses it for a captured card itself, but knows nothing of a transfer the OS recorded, and an order its credits
- * paid in full has no payment that could take a new amount. A lower total stays allowed, as before.
+ * WHAT THE MONEY ALREADY IN LETS THE TOTAL BECOME; `undefined` if it decides nothing. Above it nothing would collect the rest: the
+ * shop refuses it for a captured card itself, but knows nothing of a transfer the OS recorded, and an order its credits paid in full
+ * has no payment that could take a new amount. Up to it the total may always go back: a slipped price must have a way out.
+ *
+ * A TRANSFER PAID IN FULL HOLDS FROM BELOW TOO: the invoice is issued only for exactly the received sum (`requireTransferGross`),
+ * so a cheaper order would have no invoice, no parcel and no dispatch.
  */
-export function lineIncreaseRefusal(input: {
+export function lineTotalLimits(input: {
+  total: number;
   payment: WebshopOrderDetail["payment"];
-  transferReceipt: unknown;
+  transferReceipt: { amount: string; advance: boolean } | null;
+  balanceReceipt: { amount: string } | null;
   externalPaid: boolean;
-}): string | null {
-  if (input.transferReceipt || input.externalPaid)
-    return "A rendelés utalása már megérkezett: a végösszeg nem nőhet. A többletre új rendelés kell.";
-  if (input.payment?.paidByCredits)
-    return "A rendelést ajándékkártya vagy hűségpont fizette ki, nincs fizetés, ami a többletet beszedné. A többletre új rendelés kell.";
-  if ((input.payment?.captured ?? 0) > 0)
-    return "A kártyás fizetés már le van vonva: a végösszeg nem nőhet. A többletre új rendelés kell.";
-  return null;
+}): WebshopLineTotalLimits | undefined {
+  const { payment, transferReceipt: receipt, balanceReceipt: balance } = input;
+  const rest = "A többletre új rendelés kell.";
+  if (receipt?.advance && !balance)
+    return {
+      max: null,
+      over: `A rendelés előlege már megérkezett: a végösszeg nem nőhet. ${rest}`,
+      paid: Number(receipt.amount),
+    };
+  if (receipt) {
+    const received = Number(receipt.amount) + Number(balance?.amount ?? 0);
+    return {
+      max: received,
+      over: `A rendelés utalása már megérkezett (${forints(received)} Ft): a végösszeg ennél több nem lehet. ${rest}`,
+      min: received,
+      under: `A rendelés utalása már megérkezett (${forints(received)} Ft): kisebb végösszegről a számla nem állítható ki, ezért a végösszeg nem csökkenthető.`,
+    };
+  }
+  if (input.externalPaid)
+    return {
+      max: null,
+      over: `A rendelés utalása már megérkezett: a végösszeg nem nőhet. ${rest}`,
+      min: input.total,
+      under:
+        "A rendelés utalása már megérkezett, és a számlája ki van egyenlítve: a végösszeg nem csökkenthető.",
+    };
+  if (payment?.paidByCredits)
+    return {
+      max: null,
+      over: `A rendelést ajándékkártya vagy hűségpont fizette ki, nincs fizetés, ami a többletet beszedné. ${rest}`,
+    };
+  if ((payment?.captured ?? 0) > 0) {
+    const kept = payment!.captured - payment!.refunded;
+    return {
+      max: kept,
+      over: `A fizetés már le van vonva (${forints(kept)} Ft): a végösszeg ennél több nem lehet. ${rest}`,
+      paid: kept,
+    };
+  }
+  return undefined;
 }
 
 /** A hand-set price in the order's history: what, from what to what, who. */

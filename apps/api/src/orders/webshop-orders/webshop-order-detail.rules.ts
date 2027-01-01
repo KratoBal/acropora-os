@@ -34,7 +34,7 @@ import {
 } from "./webshop-order-invoice.rules.js";
 import {
   lineEditRefusal,
-  lineIncreaseRefusal,
+  lineTotalLimits,
 } from "./webshop-order-lines.rules.js";
 import { shippingGateMissing } from "./webshop-order-shipping-gate.rules.js";
 import {
@@ -831,9 +831,11 @@ export function toDetail(input: {
     now,
   );
   const sentBack = sentBackRefundsOf(order.metadata);
-  const increaseRefusal = lineIncreaseRefusal({
+  const totalLimits = lineTotalLimits({
+    total,
     payment,
-    transferReceipt: input.transferReceipt,
+    transferReceipt: input.transferReceipt ?? null,
+    balanceReceipt: input.balanceReceipt ?? null,
     externalPaid: !!input.externalInvoice?.paid,
   });
   return {
@@ -971,7 +973,7 @@ export function toDetail(input: {
           });
       return { allowed: reason === null, reason };
     })(),
-    ...(increaseRefusal && { lineIncreaseRefusal: increaseRefusal }),
+    ...(totalLimits && { lineTotalLimits: totalLimits }),
     ...(order.version != null && { version: Number(order.version) }),
     // a bontás az eredeti tételeit csökkenti: a tételek határa az övé is
     splitEdit: (() => {

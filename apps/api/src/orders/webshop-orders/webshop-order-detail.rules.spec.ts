@@ -469,7 +469,7 @@ describe("the detail", () => {
   it("says the order's version, which line is a gift card, and why the order cannot cost more", () => {
     const plain = detail();
     assert.equal("version" in plain, false);
-    assert.equal(plain.lineIncreaseRefusal, undefined);
+    assert.equal(plain.lineTotalLimits, undefined);
     const base = order();
     const sold = toDetail({
       order: {
@@ -498,7 +498,8 @@ describe("the detail", () => {
       sold.lines.map((line) => line.giftCard),
       [true, undefined],
     );
-    assert.match(sold.lineIncreaseRefusal ?? "", /utalása már megérkezett/);
+    assert.match(sold.lineTotalLimits?.over ?? "", /utalása már megérkezett/);
+    assert.equal(sold.lineTotalLimits?.min, 1000);
   });
 
   it("the buyer, the addresses, the Foxpost point and the mixed cart's pair", () => {
