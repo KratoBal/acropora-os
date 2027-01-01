@@ -9,6 +9,8 @@ import {
   establishDeviceUser,
   foreignRowError,
   OWN_ROW_SQL,
+  prepareEnqueue,
+  rememberSignedInUser,
   type OwnerDatabase,
 } from "./queue-owner";
 
@@ -98,6 +100,19 @@ describe("the upload queue knows who recorded each row", () => {
     assert.equal(t.ownerOf("old"), ANNA.id);
     await establishDeviceUser(t.owner, BELA);
     assert.equal(t.ownerOf("old"), ANNA.id);
+  });
+
+  it("attributes a new row to who is signed in, even if the database still names the previous user", async () => {
+    const t = await database();
+    await establishDeviceUser(t.owner, ANNA);
+    rememberSignedInUser(BELA);
+    try {
+      assert.equal(await prepareEnqueue(t.owner, "b-1"), null);
+    } finally {
+      rememberSignedInUser(null);
+    }
+    t.record("b-1");
+    assert.equal(t.ownerOf("b-1"), BELA.id);
   });
 
   it("refuses a key that another user's row already holds", async () => {

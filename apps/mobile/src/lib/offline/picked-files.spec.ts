@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { isFileReferenced } from "./picked-files";
+import {
+  isFileReferenced,
+  isRecentlyPicked,
+  PICKED_FILE_GRACE_MS,
+} from "./picked-files";
 
 describe("a picked file stays while something still needs it", () => {
   const queued = JSON.stringify({
@@ -24,5 +28,19 @@ describe("a picked file stays while something still needs it", () => {
       ]),
       true,
     );
+  });
+});
+
+describe("a freshly picked file is left for a save still on its way", () => {
+  const NOW = 1_800_000_000_000;
+
+  it("keeps a recent one and one whose time is unknown", () => {
+    assert.equal(isRecentlyPicked(NOW - 1000, NOW), true);
+    assert.equal(isRecentlyPicked(null, NOW), true);
+    assert.equal(isRecentlyPicked(undefined, NOW), true);
+  });
+
+  it("lets an older one go", () => {
+    assert.equal(isRecentlyPicked(NOW - PICKED_FILE_GRACE_MS, NOW), false);
   });
 });

@@ -4,7 +4,7 @@ import {
   type QueuedAssetUpdate,
 } from "./asset-update-queue";
 import { offlineDatabase } from "./database";
-import { foreignRowError, OWN_ROW_SQL } from "./queue-owner";
+import { OWN_ROW_SQL, prepareEnqueue } from "./queue-owner";
 import { readPhotoPayload, type PhotoPayload } from "./queue-order";
 import {
   summarizeQueuedGeneralMaintenance,
@@ -139,7 +139,7 @@ export async function enqueueAssetCreate(
 ): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await foreignRowError(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id);
     if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
@@ -189,7 +189,7 @@ export async function enqueueAssetUpdate(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await foreignRowError(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id);
     if (foreign) return { ok: false, error: foreign };
     const letezo = await db.getFirstAsync<{
       payload_json: string;
@@ -267,7 +267,7 @@ export async function enqueueWorksheetStep(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await foreignRowError(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id);
     if (foreign) return { ok: false, error: foreign };
     const letezo = await db.getFirstAsync<{ state: string }>(
       `SELECT state FROM sync_queue WHERE id = ?`,
@@ -335,7 +335,7 @@ export async function enqueueWorksheetCreate(
 ): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await foreignRowError(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id);
     if (foreign) return { ok: false, error: foreign };
     const fuggoseg = input.dependsOnServiceJobOperationId?.trim() || null;
     await db.runAsync(
@@ -400,7 +400,7 @@ export async function enqueueServiceJobCreate(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await foreignRowError(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id);
     if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
@@ -434,7 +434,7 @@ export async function enqueueAquariumCreate(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await foreignRowError(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id);
     if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
@@ -469,7 +469,7 @@ export async function enqueueAquariumMeasurement(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await foreignRowError(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id);
     if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
@@ -506,7 +506,7 @@ export async function enqueueOperationsEntry(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await foreignRowError(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id);
     if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
@@ -533,7 +533,7 @@ export async function enqueueWorksheetLine(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await foreignRowError(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id);
     if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
@@ -590,7 +590,7 @@ export async function enqueuePhoto(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await foreignRowError(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id);
     if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       /**
@@ -906,7 +906,7 @@ export async function enqueueJobStep(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await foreignRowError(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id);
     if (foreign) return { ok: false, error: foreign };
     const letezo = await db.getFirstAsync<{ state: string }>(
       `SELECT state FROM sync_queue WHERE id = ?`,

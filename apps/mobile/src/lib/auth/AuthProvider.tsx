@@ -29,7 +29,10 @@ import {
   countUnfinishedDrafts,
   forgetDraftsOfUser,
 } from "@/lib/offline/operations-draft-store";
-import { establishDeviceUser } from "@/lib/offline/queue-owner";
+import {
+  establishDeviceUser,
+  rememberSignedInUser,
+} from "@/lib/offline/queue-owner";
 
 import { personDisplayName } from "./person-name";
 import { restoreSession } from "./restore-session";
@@ -47,6 +50,8 @@ import type { AuthenticatedUser } from "./types";
 async function recordDeviceUser(
   user: AuthenticatedUser,
 ): Promise<{ changed: boolean }> {
+  const deviceUser = { id: user.id, name: personDisplayName(user) };
+  rememberSignedInUser(deviceUser);
   let database;
   try {
     database = await offlineDatabase();
@@ -54,10 +59,7 @@ async function recordDeviceUser(
     console.warn("A helyi adatbázis nem nyílt meg.", error);
     return { changed: true };
   }
-  return establishDeviceUser(database, {
-    id: user.id,
-    name: personDisplayName(user),
-  });
+  return establishDeviceUser(database, deviceUser);
 }
 
 /** Unfinished forms are lost on a chosen sign-out, so the user is asked. */

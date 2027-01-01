@@ -1,6 +1,6 @@
 import { batchForPass } from "./queue-order";
 import { isDueForRetry } from "./queue-drain";
-import { drainQueue, type QueueRunReport } from "./queue-runner";
+import { drainQueue, pinSession, type QueueRunReport } from "./queue-runner";
 import {
   attachRecordingResult,
   markQueueConflict,
@@ -26,6 +26,11 @@ export interface DrainDeps {
    * kuldo munkamenetet irja a felvitelre, tehat mas sora mas neven menne fel.
    */
   userId: string;
+  /**
+   * A kuldes pillanataban ervenyes token. A kor az indulaskori munkamenethez
+   * kotott: kijelentkezes vagy felhasznalo-valtas utan nem kuld tovabb.
+   */
+  sessionToken(): Promise<string | null>;
   /** A felvitel elkuldese a szervernek. Kivulrol jon: itt nincs API-kliens. */
   send(row: SyncQueueRow): Promise<{
     httpStatus: number | null;
@@ -54,7 +59,9 @@ export async function drainOfflineQueue(
    * Ezert MINDEN menet friss olvasassal indul, es a `nextBatch` dont ujra: ha
    * maradt fel nem ment rogzites, a kepek megint varnak.
    */
-  const elso = await egyMenet(deps, "create");
+  // egyszer, a harom menet elott: a kesobbi menet sem indulhat mas neveben
+  const mayContinue = await pinSession(deps.sessionToken);
+  const elso = await egyMenet(deps, "create", mayContinue);
   /**
    * A MODOSITASOK MENETE A KETTO KOZOTT, ES A HELYE NEM MINDEGY.
    *
@@ -65,8 +72,8 @@ export async function drainOfflineQueue(
    * Nem is a kepek MOGE: a kepek menete a rogzitesekre var, es egy modositas
    * ebbe a varakozasba semmilyen modon nem tartozik bele.
    */
-  const masodik = await egyMenet(deps, "update");
-  const harmadik = await egyMenet(deps, "upload-photo");
+  const masodik = await egyMenet(deps, "update", mayContinue);
+  const harmadik = await egyMenet(deps, "upload-photo", mayContinue);
   return {
     attempted: elso.attempted + masodik.attempted + harmadik.attempted,
     done: elso.done + masodik.done + harmadik.done,
@@ -92,8 +99,10 @@ export async function drainOfflineQueue(
 function egyMenet(
   deps: DrainDeps,
   muvelet: SyncQueueRow["operation"],
+  mayContinue: () => Promise<boolean>,
 ): Promise<QueueRunReport> {
   return drainQueue({
+    mayContinue,
     pendingRows: async () => {
       /**
        * A VARAKOZTATAS ITT SZUR, ES NEM IDOZITO.

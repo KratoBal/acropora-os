@@ -53,6 +53,28 @@ export async function establishDeviceUser(
   return { changed: previous?.user_id !== user.id };
 }
 
+let signedIn: { id: string; name: string } | null = null;
+
+/** Who is signed in, kept in memory for the enqueue path. */
+export function rememberSignedInUser(
+  user: { id: string; name: string } | null,
+): void {
+  signedIn = user;
+}
+
+/**
+ * Before a row is written: the database may still name the previous user (it
+ * failed to open when this one signed in), and the trigger takes the owner from
+ * it. Returns the refusal of `foreignRowError`, or `null`.
+ */
+export async function prepareEnqueue(
+  database: OwnerDatabase,
+  id: string,
+): Promise<string | null> {
+  if (signedIn) await establishDeviceUser(database, signedIn);
+  return foreignRowError(database, id);
+}
+
 /**
  * The message to refuse an enqueue with, when the key is already taken by
  * another user's row. Without this the new recording would be dropped by

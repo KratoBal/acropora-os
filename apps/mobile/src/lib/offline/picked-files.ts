@@ -18,3 +18,20 @@ export function isFileReferenced(
     (text) => text.includes(name) || text.includes(encoded),
   );
 }
+
+/**
+ * A file picked a few minutes ago may belong to a save that is still on its way:
+ * if that fails, the queue row it creates names this file. An unknown time counts
+ * as recent, so nothing is deleted on a guess.
+ */
+export const PICKED_FILE_GRACE_MS = 10 * 60 * 1000;
+
+export function isRecentlyPicked(
+  modifiedAtMs: number | null | undefined,
+  nowMs: number,
+): boolean {
+  return (
+    typeof modifiedAtMs !== "number" ||
+    nowMs - modifiedAtMs < PICKED_FILE_GRACE_MS
+  );
+}

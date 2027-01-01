@@ -87,9 +87,9 @@ describe("a három menet", () => {
 
       MI PIROSIT: a menet elhagyasa, vagy a sorrend felcserelese.
     */
-    const menetek = [...forras.matchAll(/egyMenet\(deps, "([a-z-]+)"\)/g)].map(
-      (m) => m[1],
-    );
+    const menetek = [
+      ...forras.matchAll(/egyMenet\(deps, "([a-z-]+)", mayContinue\)/g),
+    ].map((m) => m[1]);
     assert.deepEqual(menetek, ["create", "update", "upload-photo"]);
   });
 
@@ -102,8 +102,8 @@ describe("a három menet", () => {
       MI PIROSIT: egyetlen menet. Akkor a kepek a rogzitesekkel EGYUTT
       indulnanak, es a szerver utasitana el oket.
     */
-    assert.match(forras, /egyMenet\(deps, "create"\)/);
-    assert.match(forras, /egyMenet\(deps, "upload-photo"\)/);
+    assert.match(forras, /egyMenet\(deps, "create", mayContinue\)/);
+    assert.match(forras, /egyMenet\(deps, "upload-photo", mayContinue\)/);
   });
 
   it("a második menet ÚJRAOLVASSA a sort", () => {
@@ -156,6 +156,21 @@ describe("a küldés csak a belépett felhasználó sorait viszi", () => {
     assert.match(
       forras,
       /row\.ownerUserId == null \|\| row\.ownerUserId === deps\.userId/,
+    );
+  });
+});
+
+describe("a kör a saját munkamenetéhez kötött", () => {
+  it("egyszer rögzíti, és mind a három menet megkapja", () => {
+    assert.equal(
+      forras.match(/await pinSession\(deps\.sessionToken\)/g)?.length,
+      1,
+    );
+    assert.equal(
+      forras.match(
+        /egyMenet\(deps, "(?:create|update|upload-photo)", mayContinue\)/g,
+      )?.length,
+      3,
     );
   });
 });

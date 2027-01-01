@@ -44,6 +44,7 @@ import { ApiError } from "@/lib/api/client";
 
 import { readQueuedAssetUpdate } from "./asset-update-queue";
 import { subscribeToAppState } from "@/lib/auth/app-state";
+import { authSessionStore } from "@/lib/auth/token-store";
 
 import { drainOfflineQueue } from "./drain-offline-queue";
 import { pendingQueueRows } from "./queue-store";
@@ -98,6 +99,8 @@ export function useQueueDrain(
       try {
         const report = await drainOfflineQueue({
           userId,
+          sessionToken: async () =>
+            (await authSessionStore.getSession())?.token ?? null,
           send: async (row) => {
             if (row.operation === "upload-photo") return kepetKuld(row);
             if (row.operation === "update") return modositastKuld(row);
