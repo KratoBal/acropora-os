@@ -236,10 +236,11 @@ export class FeedBackfillService {
       }
     }
     this.running.total = targets.length;
-    this.current = this.loop(phase, targets, userId).catch((error: unknown) =>
-      this.logger.error(
-        `Feed-visszatöltés (${phase}): váratlanul megállt (${error instanceof Error ? error.name : "UNKNOWN"})`,
-      ),
+    this.current = this.loop(phase, targets, userId, now).catch(
+      (error: unknown) =>
+        this.logger.error(
+          `Feed-visszatöltés (${phase}): váratlanul megállt (${error instanceof Error ? error.name : "UNKNOWN"})`,
+        ),
     );
     return { status: "started", phase, total: targets.length };
   }
@@ -359,6 +360,8 @@ export class FeedBackfillService {
     phase: "dry" | "apply",
     numbers: readonly string[],
     userId: string,
+    /** when the round began: the series are of its year, also when the round runs over the new year */
+    startedAt: Date,
   ): Promise<void> {
     const outcomes: Record<string, number> = {};
     const noes: { number: string; series: string; detail: string }[] = [];
@@ -401,7 +404,8 @@ export class FeedBackfillService {
         outcomes[recorded.outcome] = (outcomes[recorded.outcome] ?? 0) + 1;
         this.running!.done = i + 1;
       }
-      if (noes.length > 0) await this.revokeNoesIfBroken(noes, userId);
+      if (noes.length > 0)
+        await this.revokeNoesIfBroken(noes, userId, startedAt);
       this.logger.log(
         `Feed-visszatöltés ${phase === "apply" ? "BEHÚZÁS" : "száraz"} (user ${userId}): ${numbers.length} szám, ${Object.entries(
           outcomes,
@@ -427,8 +431,10 @@ export class FeedBackfillService {
   private async revokeNoesIfBroken(
     noes: readonly { number: string; series: string; detail: string }[],
     userId: string,
+    startedAt: Date,
   ): Promise<void> {
-    const results = await this.controlRound(userId, new Date());
+    // the control numbers of the round's own year: on January 1st the new year's empty series would pass without a question
+    const results = await this.controlRound(userId, startedAt);
     if (results.every((r) => r.passed)) return;
     for (const no of noes)
       await this.store.record({
