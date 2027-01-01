@@ -1,6 +1,8 @@
 // RELATÍV ÚT, NEM `@/`: a teszt-fordító nem ismeri az aliast (`tsconfig.test.json`-ban nincs `paths`).
 import {
+  DRAFT_MAX_AGE_MS,
   draftIsFresh,
+  entryDraftKeyPrefix,
   entryFormHasContent,
   parseEntryForm,
   serializeEntryForm,
@@ -95,4 +97,42 @@ export async function deleteOperationsDraft(
   } catch {
     return false;
   }
+}
+
+/** How many unfinished operations log forms are still within their age limit. */
+export async function countUnfinishedDrafts(
+  database: DraftDatabase,
+  userId: string,
+  now: Date = new Date(),
+): Promise<number> {
+  const row = await database.getFirstAsync<{ db: number }>(
+    "SELECT COUNT(*) AS db FROM operations_entry_drafts WHERE draft_key LIKE ? AND saved_at > ?",
+    [
+      entryDraftKeyPrefix(userId),
+      new Date(now.getTime() - DRAFT_MAX_AGE_MS).toISOString(),
+    ],
+  );
+  return row?.db ?? 0;
+}
+
+/** The user chose to sign out: that user's unfinished forms go. */
+export async function forgetDraftsOfUser(
+  database: DraftDatabase,
+  userId: string,
+): Promise<void> {
+  await database.runAsync(
+    "DELETE FROM operations_entry_drafts WHERE draft_key LIKE ?",
+    [entryDraftKeyPrefix(userId)],
+  );
+}
+
+/** A draft past its age limit would never be restored: it is only data at rest. */
+export async function forgetExpiredDrafts(
+  database: DraftDatabase,
+  now: Date = new Date(),
+): Promise<void> {
+  await database.runAsync(
+    "DELETE FROM operations_entry_drafts WHERE saved_at <= ?",
+    [new Date(now.getTime() - DRAFT_MAX_AGE_MS).toISOString()],
+  );
 }

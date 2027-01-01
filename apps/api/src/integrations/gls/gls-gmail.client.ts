@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
 
+import { senderRefusal } from "../google/gmail-sender.js";
 import {
   DEFAULT_GLS_GMAIL_QUERY,
   glsGmailCredentials,
@@ -20,6 +21,7 @@ export const GLS_GMAIL_FETCH = Symbol("GLS_GMAIL_FETCH");
 
 const DEFAULT_GMAIL_API_URL = "https://gmail.googleapis.com/gmail/v1";
 const DEFAULT_GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+const SENDER_DOMAIN = "gls-hungary.com";
 const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_PAGES = 5;
@@ -136,6 +138,9 @@ export class GlsGmailClient {
     }>(new URL(`${base}?format=full`), {
       headers: { Authorization: `Bearer ${token}` },
     });
+    // before anything is downloaded
+    const refusal = senderRefusal(message.payload?.headers, SENDER_DOMAIN);
+    if (refusal) throw new GlsGmailError(`GLS_GMAIL_SENDER_${refusal}`);
     const subject =
       message.payload?.headers
         ?.find((header) => header.name?.toLowerCase() === "subject")

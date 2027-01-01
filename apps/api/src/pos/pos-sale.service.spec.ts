@@ -769,7 +769,13 @@ describe("PosSaleService.createSale: the customer's loyalty points (e295215d, 3r
       customerId: "os-cus-1",
       totalGross: "127",
       // what tells a sale item from the others
-      lines: [{ variantId: "variant-1", lineGross: "127" }],
+      lines: [
+        {
+          id: result.detail.lines[0]!.id,
+          variantId: "variant-1",
+          lineGross: "127",
+        },
+      ],
       orderDiscountPercent: null,
       paidShare: new Prisma.Decimal(1),
     });

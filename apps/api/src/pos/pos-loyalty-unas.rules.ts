@@ -160,6 +160,15 @@ export const receiptAccrualBasis = (
     )
     .times(new Prisma.Decimal(sale.paidShare ?? 1));
 
+/** The receipt's lines that earn nothing: their product was on sale. Stored with the accrual, for the day the points go back. */
+export const leftOutLineIds = (
+  lines: readonly { id: string; variantId: string | null }[],
+  onSale: ReadonlySet<string>,
+): string[] =>
+  lines
+    .filter((line) => line.variantId !== null && onSale.has(line.variantId))
+    .map((line) => line.id);
+
 /** Egész pont: 1 pont = 1 Ft, lefelé kerekítve, ugyanazzal a számolással, mint a Medusa-út. */
 export const unasAccrualPoints = (
   basis: Prisma.Decimal.Value,

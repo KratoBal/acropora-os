@@ -31,6 +31,7 @@ export class PosLoyaltyRepository {
     salesOrderId: string;
     customerId: string;
     basisGross: Prisma.Decimal.Value;
+    leftOutLineIds: string[];
   }): Promise<PosLoyaltyAccrual> {
     return prisma.posLoyaltyAccrual.upsert({
       where: { salesOrderId: input.salesOrderId },
@@ -38,6 +39,7 @@ export class PosLoyaltyRepository {
         salesOrderId: input.salesOrderId,
         customerId: input.customerId,
         basisGross: new Prisma.Decimal(input.basisGross),
+        leftOutLineIds: input.leftOutLineIds,
         percent: 0,
         points: 0,
         state: "PENDING",

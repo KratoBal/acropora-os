@@ -505,3 +505,30 @@ describe("az üzemeltetési napló bejegyzés a soron", () => {
     assert.match(entry?.fixHint ?? "", /üzemeltetési naplóbejegyzést/);
   });
 });
+
+describe("another user's rows on the same phone", () => {
+  const foreign = (over: Partial<SyncQueueRow> = {}) =>
+    sor({
+      foreign: true,
+      ownerName: "Anna",
+      state: "conflict",
+      lastError: "Validation failed",
+      ...over,
+    });
+
+  it("is listed with who recorded it, without its content or any action", () => {
+    const [entry] = toQueueEntries([foreign()]);
+    assert.equal(entry?.section, "foreign");
+    assert.equal(entry?.title, "Anna rögzítette");
+    assert.ok(!JSON.stringify(entry).includes("Szivattyú"));
+    assert.ok(!JSON.stringify(entry).includes("Validation failed"));
+    assert.equal(entry?.canRetry, false);
+    assert.equal(entry?.canFix, false);
+    assert.equal(entry?.canResolve, false);
+    assert.equal(entry?.canDiscard, false);
+  });
+
+  it("does not list what the other user had already discarded", () => {
+    assert.deepEqual(toQueueEntries([foreign({ state: "discarded" })]), []);
+  });
+});

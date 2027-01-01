@@ -59,6 +59,7 @@ function memoryRows(
       salesOrderId: string;
       customerId: string;
       basisGross: Prisma.Decimal.Value;
+      leftOutLineIds: string[];
       percent: number;
       points: number;
     }) => {
@@ -71,6 +72,7 @@ function memoryRows(
         salesOrderId: input.salesOrderId,
         customerId: input.customerId,
         basisGross: new Prisma.Decimal(input.basisGross),
+        leftOutLineIds: input.leftOutLineIds,
         percent: input.percent,
         points: input.points,
         state: "PENDING",
@@ -181,6 +183,7 @@ const SALE = {
   orderNumber: "POS-1",
   customerId: "os-1",
   basisGross: "10000",
+  leftOutLineIds: [],
 };
 const ACCOUNT = (balance: number | null): UnasPointsAccount[] => [
   { externalId: "4170", balance },
@@ -357,6 +360,7 @@ describe("PosLoyaltyUnasService.accrueForSale", () => {
       const result = await service.accrueForSale({
         ...SALE,
         basisGross: basis,
+        leftOutLineIds: [],
       });
       assert.deepEqual(result, {
         state: "DONE",
@@ -719,13 +723,14 @@ describe("PosLoyaltyUnasService.accrueForSaleLines", () => {
       orderNumber: "POS-9",
       customerId: "os-1",
       lines: [
-        { variantId: "rendes-1", lineGross: "10000" },
-        { variantId: "akcios-1", lineGross: "50000" },
-        { variantId: null, lineGross: "1000" },
+        { id: "sor-1", variantId: "rendes-1", lineGross: "10000" },
+        { id: "sor-2", variantId: "akcios-1", lineGross: "50000" },
+        { id: "sor-3", variantId: null, lineGross: "1000" },
       ],
     });
     assert.equal(result?.points, 330);
     assert.equal([...rows.values()][0]!.basisGross.toString(), "11000");
+    assert.deepEqual([...rows.values()][0]!.leftOutLineIds, ["sor-2"]);
   });
 
   it("applies the receipt's discount to what is left after the sale items (barracuda: no points on money not paid)", async () => {
@@ -738,8 +743,8 @@ describe("PosLoyaltyUnasService.accrueForSaleLines", () => {
       customerId: "os-1",
       orderDiscountPercent: "10",
       lines: [
-        { variantId: "rendes-1", lineGross: "100000" },
-        { variantId: "akcios-1", lineGross: "50000" },
+        { id: "sor-4", variantId: "rendes-1", lineGross: "100000" },
+        { id: "sor-5", variantId: "akcios-1", lineGross: "50000" },
       ],
     });
     assert.equal([...rows.values()][0]!.basisGross.toString(), "90000");
@@ -755,7 +760,7 @@ describe("PosLoyaltyUnasService.accrueForSaleLines", () => {
       orderNumber: "POS-11",
       customerId: "os-1",
       paidShare: "0.75",
-      lines: [{ variantId: null, lineGross: "40000" }],
+      lines: [{ id: "sor-6", variantId: null, lineGross: "40000" }],
     });
     assert.equal([...rows.values()][0]!.basisGross.toString(), "30000");
     assert.equal(result?.points, 900);
@@ -773,7 +778,7 @@ describe("PosLoyaltyUnasService.accrueForSaleLines", () => {
         id: "s",
         orderNumber: "P",
         customerId: "c",
-        lines: [{ variantId: null, lineGross: "1000" }],
+        lines: [{ id: "sor-7", variantId: null, lineGross: "1000" }],
       }),
       undefined,
     );
