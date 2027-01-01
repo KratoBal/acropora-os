@@ -26,6 +26,7 @@ const api = vi.hoisted(() => ({
   restore: vi.fn(),
   unreadDocuments: vi.fn(),
   reread: vi.fn(),
+  rejectDocument: vi.fn(),
 }));
 const auth = vi.hoisted(() => ({ session: null as Session | null }));
 
@@ -77,6 +78,8 @@ const item = (
   netTotal: 120.5,
   lineCount: 7,
   suggestedLineCount: 4,
+  senderNotVerified: false,
+  waitingVersions: 0,
   editorPath: "/beszerzes/uj?beerkezes=arr-1",
   ...overrides,
 });
@@ -120,6 +123,7 @@ beforeEach(() => {
   api.dismiss.mockReset().mockResolvedValue(undefined);
   api.unreadDocuments.mockReset().mockResolvedValue([]);
   api.reread.mockReset().mockResolvedValue({ outcome: "READ" });
+  api.rejectDocument.mockReset().mockResolvedValue(undefined);
   api.restore.mockReset().mockResolvedValue(undefined);
   api.syncStatus.mockReset().mockResolvedValue(status);
   api.sync.mockReset().mockResolvedValue({
@@ -394,6 +398,7 @@ describe("Várható beérkezések -- olvasatlan mellékletek", () => {
     subject: "Invoice",
     receivedAt: "2026-12-14T09:00:00.000Z",
     errorCode: "PDF_LAYOUT_UNKNOWN",
+    waitsBeside: null,
   };
 
   it("lists an unread attachment with its reason; Újraolvasás reads it again, says where it went, and reloads", async () => {
@@ -438,6 +443,58 @@ describe("Várható beérkezések -- olvasatlan mellékletek", () => {
     render(createElement(ExpectedArrivalListPage));
     expect(await screen.findByTestId("olvasatlan-sor")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Újraolvasás" })).toBeNull();
+  });
+
+  /*
+    NEM IGAZOLT FELADÓ (kártya d700fb2a). MI PIROSÍT: a váró változat az olvasatlan fájlok közt, a tétele nélkül jelenik meg; az
+    Elfogadom vagy az Elvetem nem a dokumentum azonosítójával hív; a lista sora nem mondja, hogy a feladó nem igazolt, vagy hogy vár mellette változat.
+  */
+  const second = {
+    ...unread,
+    id: "doc-2",
+    fileName: "second.pdf",
+    errorCode: "SENDER_NOT_VERIFIED",
+    waitsBeside: {
+      supplierName: "Aquarioom",
+      orderReference: "13858",
+      invoiceNumber: "FA00009139",
+    },
+  };
+
+  it("a version that waits for a decision says beside what it waits; Elfogadom reads it again", async () => {
+    api.unreadDocuments.mockResolvedValue([second]);
+    render(createElement(ExpectedArrivalListPage));
+    const row = await screen.findByTestId("varo-valtozat");
+    expect(row.textContent).toContain(
+      "Aquarioom, rendelés 13858, számla FA00009139",
+    );
+    expect(screen.queryByTestId("olvasatlan-sor")).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "Elfogadom" }));
+    await waitFor(() =>
+      expect(api.reread).toHaveBeenCalledWith("token-owner", "doc-2"),
+    );
+    expect(await screen.findByText(/a rendeléséhez került/)).toBeTruthy();
+  });
+
+  it("Elvetem sends the waiting version away, and says that the existing one stays", async () => {
+    api.unreadDocuments.mockResolvedValue([second]);
+    render(createElement(ExpectedArrivalListPage));
+    fireEvent.click(await screen.findByRole("button", { name: "Elvetem" }));
+    await waitFor(() =>
+      expect(api.rejectDocument).toHaveBeenCalledWith("token-owner", "doc-2"),
+    );
+    expect(await screen.findByText(/a meglévő dokumentum marad/)).toBeTruthy();
+  });
+
+  it("a row says that its sender is not verified, and that a version waits beside it", async () => {
+    api.list.mockResolvedValue({
+      items: [item({ senderNotVerified: true, waitingVersions: 2 })],
+      dismissed: [],
+    });
+    render(createElement(ExpectedArrivalListPage));
+    const [row] = await screen.findAllByTestId("varhato-sor");
+    expect(row!.textContent).toContain("A feladó nem igazolt");
+    expect(row!.textContent).toContain("2 változat vár döntésre");
   });
 
   it("a list that cannot be loaded says so; it does not look like an empty one", async () => {

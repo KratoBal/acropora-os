@@ -9,6 +9,7 @@ import type { SupplierLineSuggestionService } from "../line-suggestions/supplier
 import { SupplierInvoiceImportError } from "../supplier-invoice-import/supplier-invoice-import.error.js";
 import type { SupplierInvoiceImportService } from "../supplier-invoice-import/supplier-invoice-import.service.js";
 import { ExpectedArrivalIntakeService } from "./expected-arrival-intake.service.js";
+import { ExpectedArrivalService } from "./expected-arrival.service.js";
 import {
   SupplierInvoiceMailError,
   type SupplierInvoiceMail,
@@ -158,6 +159,7 @@ describe(
       receivedAt: new Date("2026-09-30T05:54:00Z"),
       subject: tag,
       sender: "contact@aquarioom.com",
+      senderVerified: true,
       pdfs: [pdf(tag)],
       xmls: [],
     });
@@ -597,6 +599,110 @@ describe(
       fetched.length = 0;
       await intake.sync("MANUAL");
       assert.deepEqual(fetched, [id(5)]);
+    });
+
+    /*
+      A SENDER NOBODY VOUCHES FOR (acrobot, 2027-01-01). MI PIROSIT: such a mail's second invoice replaces the first or gets
+      into the editor; it is not offered to a person; the person's yes does not put it in place, or the no does; the decision is
+      not audited; or the list does not say either the unverified sender or the waiting version.
+    */
+    it("a second invoice from an unvouched sender waits beside the first: a person accepts it, or sends it away", async () => {
+      const list = new ExpectedArrivalService();
+      const invoice = (order: string, number: string, netTotal: number) =>
+        doc({
+          documentKind: "INVOICE",
+          orderReference: order,
+          invoiceNumber: number,
+          netTotal,
+        });
+      const unvouched = (n: number, tag: string, minute: number) => ({
+        ...mail(n, tag),
+        senderVerified: false,
+        receivedAt: new Date(Date.UTC(2026, 9, 1, 8, minute)),
+      });
+      const row = async (order: string) =>
+        (await list.list()).items.find(
+          (item) => item.supplierName && item.orderReference === order,
+        );
+      const waiting = async (n: number) =>
+        (await intake.unreadDocuments()).find(
+          (document) => document.fileName === `${n}-second.pdf`,
+        );
+      for (const [n, order] of [
+        [30, `W${suffix}1`],
+        [32, `W${suffix}2`],
+      ] as const) {
+        readings.set(`${n}-first ${suffix}`, invoice(order, `F${n}`, 100));
+        readings.set(`${n}-second ${suffix}`, invoice(order, `S${n}`, 200));
+        messages.set(id(n), unvouched(n, `${n}-first`, 1));
+        messages.set(id(n + 1), unvouched(n + 1, `${n}-second`, 2));
+      }
+      await intake.sync("MANUAL");
+
+      for (const order of [`W${suffix}1`, `W${suffix}2`]) {
+        const shown = await row(order);
+        assert.deepEqual(
+          [
+            shown?.stage,
+            shown?.netTotal,
+            shown?.senderNotVerified,
+            shown?.waitingVersions,
+          ],
+          ["INVOICE", 100, true, 1],
+        );
+        assert.equal((await list.detail(shown!.id)).importResult.netTotal, 100);
+      }
+      const [yes, no] = [await waiting(30), await waiting(32)];
+      assert.equal(yes?.errorCode, "SENDER_NOT_VERIFIED");
+      assert.deepEqual(yes?.waitsBeside, {
+        supplierName: "Aquarioom teszt",
+        orderReference: `W${suffix}1`,
+        invoiceNumber: "F30",
+      });
+
+      assert.deepEqual(await intake.reread(yes!.id, rereadUser), {
+        outcome: "READ",
+      });
+      const accepted = (await row(`W${suffix}1`))!;
+      assert.deepEqual(
+        [accepted.senderNotVerified, accepted.waitingVersions],
+        [false, 0],
+      );
+      assert.equal((await list.detail(accepted.id)).importResult.netTotal, 200);
+
+      await intake.reject(no!.id, rereadUser);
+      const kept = (await row(`W${suffix}2`))!;
+      assert.equal(kept.waitingVersions, 0);
+      assert.equal((await list.detail(kept.id)).importResult.netTotal, 100);
+      assert.equal(await waiting(32), undefined);
+
+      // a vouched mail with the same number takes the unvouched one's place, though it was sent earlier
+      readings.set(`34-vouched ${suffix}`, invoice(`W${suffix}2`, "F32", 300));
+      messages.set(id(34), {
+        ...mail(34, "34-vouched"),
+        receivedAt: new Date(Date.UTC(2026, 9, 1, 8, 0)),
+      });
+      await intake.sync("MANUAL");
+      const replaced = (await row(`W${suffix}2`))!;
+      assert.equal(replaced.senderNotVerified, false);
+      assert.equal((await list.detail(replaced.id)).importResult.netTotal, 300);
+      await assert.rejects(
+        intake.reject(no!.id, rereadUser),
+        /már nem vár döntésre/,
+      );
+      assert.deepEqual(
+        (
+          await prisma.auditLog.findMany({
+            where: { entityId: { in: [yes!.id, no!.id] } },
+            select: { action: true },
+            orderBy: { createdAt: "asc" },
+          })
+        ).map((entry) => entry.action),
+        [
+          "purchasing.supplier-document.reread",
+          "purchasing.supplier-document.rejected",
+        ],
+      );
     });
 
     /*

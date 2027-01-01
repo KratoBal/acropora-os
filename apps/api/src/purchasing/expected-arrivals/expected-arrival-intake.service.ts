@@ -31,6 +31,7 @@ import {
   keepsUnreadFile,
   placeDocument,
   supplierIdByTaxKey,
+  SENDER_NOT_VERIFIED,
 } from "./expected-arrival.intake.js";
 import {
   SupplierInvoiceMailClient,
@@ -75,6 +76,8 @@ type DocumentBase = {
   sizeBytes: number;
   sha256: string;
   content: Uint8Array;
+  /** VERIFIED, NOT_VERIFIED, ACCEPTED (a person), or null for a document from before the check. */
+  senderCheck: string | null;
 };
 
 /** Where a PDF went, or the code it failed with. */
@@ -329,6 +332,7 @@ export class ExpectedArrivalIntakeService {
       sizeBytes: file.buffer.length,
       sha256,
       content: new Uint8Array(file.buffer),
+      senderCheck: message.senderVerified ? "VERIFIED" : "NOT_VERIFIED",
     };
 
     let result: SupplierInvoiceImportResult;
@@ -370,11 +374,20 @@ export class ExpectedArrivalIntakeService {
         subject: true,
         receivedAt: true,
         errorCode: true,
+        expectedArrival: {
+          select: {
+            supplierName: true,
+            orderReference: true,
+            invoiceNumber: true,
+          },
+        },
       },
     });
-    return rows.map((row) => ({
+    return rows.map(({ expectedArrival, ...row }) => ({
       ...row,
       receivedAt: row.receivedAt?.toISOString() ?? null,
+      waitsBeside:
+        row.errorCode === SENDER_NOT_VERIFIED ? expectedArrival : null,
     }));
   }
 
@@ -386,6 +399,10 @@ export class ExpectedArrivalIntakeService {
    * failing again, it stays FAILED with the new code. Every write is conditional on the row still being FAILED: a second click
    * (or a parallel one) gets a conflict and writes nothing. The mail's own row (SupplierInvoiceMailMessage) is left as it was: it
    * records what that mail's first pass found. Audited.
+   *
+   * A document that waits because nobody vouched for its sender (`SENDER_NOT_VERIFIED`) goes the same way: pressing the button IS
+   * the person's word for it (`ACCEPTED`), so it may now replace what it waited beside. Any other unread file keeps its check, and
+   * may end up waiting.
    */
   async reread(
     documentId: string,
@@ -406,6 +423,7 @@ export class ExpectedArrivalIntakeService {
         sizeBytes: true,
         sha256: true,
         content: true,
+        senderCheck: true,
         purchaseInvoiceId: true,
         reviewState: true,
         mainDocumentId: true,
@@ -444,6 +462,10 @@ export class ExpectedArrivalIntakeService {
           sizeBytes: row.sizeBytes,
           sha256: row.sha256,
           content: row.content,
+          senderCheck:
+            row.errorCode === SENDER_NOT_VERIFIED
+              ? "ACCEPTED"
+              : row.senderCheck,
         },
         result,
         row.id,
@@ -466,6 +488,34 @@ export class ExpectedArrivalIntakeService {
       },
     });
     return { outcome };
+  }
+
+  /**
+   * The other answer to a waiting document: it does not replace anything. It stays with the arrival as a version that is not used
+   * (SUPERSEDED), so the same file sent again is a copy and is not asked about twice. Audited.
+   */
+  async reject(documentId: string, userId: string): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+      const { count } = await tx.incomingSupplierDocument.updateMany({
+        where: {
+          id: documentId,
+          ...REREADABLE,
+          errorCode: SENDER_NOT_VERIFIED,
+        },
+        data: { status: "SUPERSEDED", errorCode: null },
+      });
+      if (count !== 1)
+        throw new ConflictException("Ez a változat már nem vár döntésre.");
+      await tx.auditLog.create({
+        data: {
+          userId,
+          action: "purchasing.supplier-document.rejected",
+          entityType: "IncomingSupplierDocument",
+          entityId: documentId,
+          metadata: { reason: SENDER_NOT_VERIFIED },
+        },
+      });
+    });
   }
 
   /**
@@ -549,6 +599,7 @@ export class ExpectedArrivalIntakeService {
                 importResult: true,
                 receivedAt: true,
                 createdAt: true,
+                senderCheck: true,
               },
             },
           },
@@ -561,6 +612,7 @@ export class ExpectedArrivalIntakeService {
             invoiceNumber: identity.invoiceNumber,
             content: documentContent(result),
             receivedAt: base.receivedAt ?? new Date(),
+            trusted: base.senderCheck !== "NOT_VERIFIED",
           },
           arrival.documents.map((document) => {
             const reading =
@@ -574,6 +626,7 @@ export class ExpectedArrivalIntakeService {
                   : null,
               content: documentContent(reading),
               receivedAt: document.receivedAt ?? document.createdAt,
+              trusted: document.senderCheck !== "NOT_VERIFIED",
             };
           }),
           arrival.status === "OPEN",
@@ -585,7 +638,15 @@ export class ExpectedArrivalIntakeService {
             : [];
         // the document before the supersede: a re-read that lost its race writes nothing, and the whole transaction is undone
         const written = await this.writeDocument(tx, target, base, {
-          status: placement.status,
+          status:
+            placement.status === "SENDER_NOT_VERIFIED"
+              ? "FAILED"
+              : placement.status,
+          errorCode:
+            placement.status === "SENDER_NOT_VERIFIED"
+              ? SENDER_NOT_VERIFIED
+              : null,
+          senderCheck: base.senderCheck,
           kind: identity.kind,
           importResult: result as unknown as Prisma.InputJsonValue,
           expectedArrivalId: arrival.id,

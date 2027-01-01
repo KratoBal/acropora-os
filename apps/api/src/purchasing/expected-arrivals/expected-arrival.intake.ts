@@ -88,6 +88,9 @@ export function documentContent(
   ]);
 }
 
+/** The error code a document waits with (see `DocumentPlacement`). */
+export const SENDER_NOT_VERIFIED = "SENDER_NOT_VERIFIED";
+
 export interface PlacedDocument {
   sha256: string;
   kind: "INVOICE" | "PROFORMA" | null;
@@ -96,6 +99,8 @@ export interface PlacedDocument {
   content: string;
   /** When the mail arrived: the later mail is the newer document. */
   receivedAt: Date;
+  /** False when nobody vouches for the sender: neither Gmail nor a person. */
+  trusted: boolean;
 }
 
 /**
@@ -109,10 +114,17 @@ export interface PlacedDocument {
  *   often read before its original: the order of reading decides nothing.
  * - LATE_CORRECTION: a different version of an invoice whose arrival is no
  *   longer open (booked): it replaces nothing, the list shows it.
+ * - SENDER_NOT_VERIFIED: nobody vouches for the sender, and the arrival
+ *   already has a document of this kind. It waits beside it for a person: the
+ *   editor opens with the newest invoice, so ANY second one would take its
+ *   place, with another number too.
  */
 export type DocumentPlacement =
   | { status: "READ"; supersedes: number[] }
-  | { status: "DUPLICATE" | "SUPERSEDED" | "LATE_CORRECTION" };
+  | {
+      status:
+        "DUPLICATE" | "SUPERSEDED" | "LATE_CORRECTION" | "SENDER_NOT_VERIFIED";
+    };
 
 /**
  * Where an arrived document goes (acrobot's decision, 2026-09-30 10:42): an
@@ -149,10 +161,17 @@ export function placeDocument(
   if (
     versions.some(
       ({ document }) =>
+        // an unvouched later version does not outrank this one
+        document.trusted &&
         document.receivedAt.getTime() > incoming.receivedAt.getTime(),
     )
   )
     return { status: "SUPERSEDED" };
+  if (
+    !incoming.trusted &&
+    existing.some((document) => document.kind === incoming.kind)
+  )
+    return { status: "SENDER_NOT_VERIFIED" };
   return { status: "READ", supersedes: versions.map(({ index }) => index) };
 }
 

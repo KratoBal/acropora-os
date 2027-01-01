@@ -40,6 +40,7 @@ function doc(
     invoiceNumber: "32600434",
     content: "c",
     receivedAt: new Date(Date.UTC(2026, 5, 18, 12, at)),
+    trusted: true,
     ...rest,
   };
 }
@@ -213,6 +214,56 @@ describe("what an arrived document opens or joins", () => {
         false,
       ),
       { status: "DUPLICATE" },
+    );
+  });
+
+  /*
+    THE SENDER NOBODY VOUCHES FOR (acrobot, 2027-01-01). What must fail: such a mail replacing what is there, by the same number
+    or by another one (the editor opens with the newest invoice); its first document on an order not read at all; its later
+    version outranking a vouched one.
+  */
+  it("a document from an unvouched sender opens, but waits beside one of its kind that is there", () => {
+    const unvouched = doc({
+      sha256: "u",
+      content: "254",
+      at: 2,
+      trusted: false,
+    });
+    const original = doc({ sha256: "o", content: "180", at: 1 });
+    const waits = { status: "SENDER_NOT_VERIFIED" };
+    assert.deepEqual(placeDocument(unvouched, [], true), {
+      status: "READ",
+      supersedes: [],
+    });
+    // the proforma is another kind: the invoice comes beside it
+    assert.deepEqual(
+      placeDocument(
+        unvouched,
+        [doc({ sha256: "p", kind: "PROFORMA", invoiceNumber: null })],
+        true,
+      ),
+      { status: "READ", supersedes: [] },
+    );
+    assert.deepEqual(placeDocument(unvouched, [original], true), waits);
+    assert.deepEqual(
+      placeDocument({ ...unvouched, invoiceNumber: "OTHER" }, [original], true),
+      waits,
+    );
+    // the same content is a copy, whoever sent it
+    assert.deepEqual(
+      placeDocument({ ...unvouched, content: "180" }, [original], true),
+      { status: "DUPLICATE" },
+    );
+  });
+
+  it("a vouched document replaces an unvouched one, though that came later", () => {
+    assert.deepEqual(
+      placeDocument(
+        doc({ sha256: "o", content: "180", at: 1 }),
+        [doc({ sha256: "u", content: "254", at: 2, trusted: false })],
+        true,
+      ),
+      { status: "READ", supersedes: [0] },
     );
   });
 
