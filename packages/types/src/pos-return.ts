@@ -173,21 +173,18 @@ export function posReturnLineGross(line: {
 
 /**
  * WHAT OF A RETURN GOES BACK IN POINTS, AND WHAT IN MONEY (card 3b24c63d). The points' share of the goods' worth is the share they paid
- * of the sale, rounded down to whole points and counted together with the earlier returns: the parts add up to exactly the points
- * that were used, and money and points together are always what the goods are worth. The last piece brings back every point that is
- * left, told by the pieces and not by the money: a free line may still be out.
+ * of the sale, rounded down to whole points and counted together with the earlier returns: money and points together are always what
+ * the goods are worth, and when everything is back, so is every point that was used.
  */
 export function posReturnBack(
   loyalty: PosSaleReturnLoyalty | null,
-  now: { gross: number; everythingBack: boolean },
+  gross: number,
 ): PosReturnBack {
-  if (!loyalty) return { money: now.gross, points: 0 };
-  const due = now.everythingBack
-    ? loyalty.redeemedPoints
-    : Math.floor(
-        (loyalty.redeemedPoints * (loyalty.returnedGross + now.gross)) /
-          loyalty.paidGross,
-      );
+  if (!loyalty) return { money: gross, points: 0 };
+  const due = Math.floor(
+    (loyalty.redeemedPoints * (loyalty.returnedGross + gross)) /
+      loyalty.paidGross,
+  );
   const points = due - loyalty.returnedPoints;
-  return { money: now.gross - points * loyalty.pointValueHuf, points };
+  return { money: gross - points * loyalty.pointValueHuf, points };
 }

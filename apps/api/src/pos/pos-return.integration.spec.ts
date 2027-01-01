@@ -880,7 +880,13 @@ describe(
         returns.resolveLoyalty(clash.id, userId, "Még egyszer lezárnám."),
         ConflictException,
       );
-      await credits.retryPending(new Date(Date.now() + 2 * 60 * 60_000), 1000);
+      const later = new Date(Date.now() + 2 * 60 * 60_000);
+      // not even looked at: settled ones would take the round's places from the waiting
+      assert.equal(
+        (await creditRows.pending(later, 1000)).includes(clash.id),
+        false,
+      );
+      await credits.retryPending(later, 1000);
       assert.equal(ledger.entries.has(`pos-return:${clash.id}`), false);
       assert.deepEqual(
         (
@@ -914,39 +920,45 @@ describe(
       );
     });
 
-    it("the till does not wait longer than it may for the webshop", async () => {
-      const sale = await sell([{ key: "a", quantity: 1, unitGross: 1000 }]);
-      await paidWithPoints(sale, 100);
-      let answer: () => void = () => undefined;
-      const slow = new PosReturnLoyaltyService(creditRows, {
-        adjust: () =>
-          new Promise((resolve) => {
-            answer = () =>
-              resolve({ entryId: "late", balance: 0, created: true });
-          }),
-      } as unknown as PosLoyaltyShop);
-      (slow as unknown as { answerMs: number }).answerMs = 20;
-      const recorded = await new PosReturnService(
-        new PosReturnRepository(),
-        slow,
-      ).create(
-        sale.id,
-        {
-          key: nextKey(),
-          refundMethod: "CASH",
-          lines: [{ lineId: sale.lineOf("a"), quantity: 1, restock: true }],
-          shown: { money: 900, points: 100 },
-        },
-        userId,
-      );
-      assert.equal(recorded.loyalty!.state, "PENDING");
-      answer();
-      for (let i = 0; i < 50; i += 1) {
-        if ((await creditRows.find(recorded.id))!.state === "DONE") break;
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      assert.equal((await creditRows.find(recorded.id))!.state, "DONE");
-    });
+    it(
+      "the till does not wait longer than it may for the webshop",
+      {
+        timeout: 15_000,
+      },
+      async () => {
+        const sale = await sell([{ key: "a", quantity: 1, unitGross: 1000 }]);
+        await paidWithPoints(sale, 100);
+        let answer: () => void = () => undefined;
+        const slow = new PosReturnLoyaltyService(creditRows, {
+          adjust: () =>
+            new Promise((resolve) => {
+              answer = () =>
+                resolve({ entryId: "late", balance: 0, created: true });
+            }),
+        } as unknown as PosLoyaltyShop);
+        (slow as unknown as { answerMs: number }).answerMs = 20;
+        const recorded = await new PosReturnService(
+          new PosReturnRepository(),
+          slow,
+        ).create(
+          sale.id,
+          {
+            key: nextKey(),
+            refundMethod: "CASH",
+            lines: [{ lineId: sale.lineOf("a"), quantity: 1, restock: true }],
+            shown: { money: 900, points: 100 },
+          },
+          userId,
+        );
+        assert.equal(recorded.loyalty!.state, "PENDING");
+        answer();
+        for (let i = 0; i < 50; i += 1) {
+          if ((await creditRows.find(recorded.id))!.state === "DONE") break;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        assert.equal((await creditRows.find(recorded.id))!.state, "DONE");
+      },
+    );
 
     it("the sale's invoice starts from what the customer kept, and there is none when everything came back", async () => {
       const billing = new BillingDocumentsService(

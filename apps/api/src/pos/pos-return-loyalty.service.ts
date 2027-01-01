@@ -75,7 +75,7 @@ export class PosReturnLoyaltyService {
 
   /** A stopped credit again, from the start: the ledger's key keeps an earlier one that went through from counting twice. */
   async retry(returnId: string, userId: string): Promise<void> {
-    await this.stopped(returnId);
+    await this.known(returnId);
     if (!(await this.rows.decide(returnId, userId, { to: "PENDING" })))
       throw new ConflictException(NOT_STOPPED);
     await this.creditNow(returnId);
@@ -87,7 +87,7 @@ export class PosReturnLoyaltyService {
       throw new BadRequestException(
         "Írd le röviden, mit ellenőriztél vagy javítottál a webshopban (legalább 10 karakter).",
       );
-    await this.stopped(returnId);
+    await this.known(returnId);
     if (
       !(await this.rows.decide(returnId, userId, {
         to: "RESOLVED",
@@ -97,11 +97,10 @@ export class PosReturnLoyaltyService {
       throw new ConflictException(NOT_STOPPED);
   }
 
-  private async stopped(returnId: string): Promise<void> {
-    const row = await this.rows.find(returnId);
-    if (!row)
+  /** Whether it is stopped is asked where it is changed (`decide`), so two people at once cannot both settle it. */
+  private async known(returnId: string): Promise<void> {
+    if (!(await this.rows.find(returnId)))
       throw new NotFoundException("Nincs ilyen, pontot visszaadó visszavétel.");
-    if (row.state !== "DIVERGED") throw new ConflictException(NOT_STOPPED);
   }
 
   /** One try; never throws. `true`: the points are back. */
