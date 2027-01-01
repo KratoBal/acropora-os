@@ -41,9 +41,9 @@ import type { PosLoyaltyUnasRepository } from "./pos-loyalty-unas.repository.js"
 
 const D = (value: Prisma.Decimal.Value) => new Prisma.Decimal(value);
 
-/** l1: 2 pieces, 6000; l2: a sale item (UNAS: no points), 4000. */
+/** l1: 2 pieces, 6000; l2: a sale item (no points, unless the webshop let it in), 4000. */
 function saleWith(accrual: {
-  local?: { state: string; points: number };
+  local?: { state: string; points: number; basis?: number };
   unas?: { state: string; points: number };
 }): ReversalSale {
   return {
@@ -51,6 +51,8 @@ function saleWith(accrual: {
     orderNumber: "POS-1",
     customerId: "os-1",
     createdAt: new Date("2026-12-02T10:00:00Z"),
+    totalGross: D(10000),
+    loyaltyRedeemedHuf: null,
     lines: [
       { id: "l1", variantId: "v1", quantity: D(2), lineGross: D(6000) },
       { id: "l2", variantId: "akcios-v2", quantity: D(1), lineGross: D(4000) },
@@ -59,6 +61,7 @@ function saleWith(accrual: {
       ? {
           state: accrual.local.state,
           points: accrual.local.points,
+          basisGross: D(accrual.local.basis ?? 10000),
           customerId: "os-1",
           medusaCustomerId: "cus_1",
         }
@@ -262,8 +265,13 @@ const ON = {
   POS_LOYALTY_UNAS_APPROVAL: "Balázs 2026-12-02 21:59 UTC, c6607f50",
 };
 
-const local = (balance = 1000, accrued = 300, locking = true) => {
-  const sale = saleWith({ local: { state: "DONE", points: accrued } });
+const local = (
+  balance = 1000,
+  accrued = 300,
+  locking = true,
+  basis?: number,
+) => {
+  const sale = saleWith({ local: { state: "DONE", points: accrued, basis } });
   const reversals = memoryReversals(sale, locking);
   const shop = fakeShop(balance);
   const unas = fakeUnas(0);
@@ -327,7 +335,7 @@ describe("planReversal: the points, proportionally", () => {
     assert.deepEqual(got, [3, 3, 4]);
   });
 
-  it("gives a line with no weight (a sale item on the UNAS road) no points", () => {
+  it("gives a line with no weight (a sale item) no points", () => {
     const plan = planReversal({
       lines: [
         { id: "a", quantity: 1, weight: 0 },
@@ -419,6 +427,14 @@ describe("the webshop road (the ledger)", () => {
       [`adjust -90 pos-storno:${first.id}`],
     );
     assert.equal(shop.state.balance, 910);
+  });
+
+  it("a sale item that earned nothing gives back nothing: the points are the other lines'", async () => {
+    const { service } = local(1000, 180, true, 6000);
+    const ask = (key: string, line: string) =>
+      service.request("sale-1", { key, lines: one(line) }, "u1");
+    assert.equal((await ask("kulcs-0001", "l2")).points, 0);
+    assert.equal((await ask("kulcs-0002", "l1")).points, 90);
   });
 
   it("reverses a whole sale in parts to exactly the points accrued, then refuses more", async () => {

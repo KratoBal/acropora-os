@@ -38,6 +38,7 @@ function memoryRows() {
     }
   >();
   const links = new Map<string, string>();
+  const onSale = new Set<string>();
   let n = 0;
   const repo = {
     ensureRow: async (input: {
@@ -89,8 +90,10 @@ function memoryRows() {
         (c) => c.customerNumber.toLowerCase() === number.toLowerCase(),
       ) ?? null,
     medusaLink: async (customerId: string) => links.get(customerId) ?? null,
+    variantsOnSale: async (ids: readonly string[]) =>
+      new Set(ids.filter((id) => onSale.has(id))),
   } as unknown as PosLoyaltyRepository;
-  return { repo, rows, customers, links };
+  return { repo, rows, customers, links, onSale };
 }
 
 /** A webshop beváltási szabálya a tesztekben: be van kapcsolva, a bolti kapcsoló viszont külön, környezeti. */
@@ -129,6 +132,7 @@ function build(options: {
       const s = options.settings ?? {
         accrualEnabled: true,
         percent: 3,
+        onSaleItems: false,
         pointValueHuf: 1,
         redemption: REDEMPTION_ON,
       };
@@ -167,6 +171,13 @@ const sale = {
   orderNumber: "POS-0001",
   customerId: "os-cus-1",
   totalGross: "10000",
+  lines: [
+    { variantId: "v1", lineGross: "6000" },
+    { variantId: "akcios-v2", lineGross: "4000" },
+    { variantId: null, lineGross: "0" },
+  ],
+  orderDiscountPercent: null,
+  paidShare: new Prisma.Decimal(1),
 };
 
 describe("PosLoyaltyService.accrueForSale (e295215d, 3rd slice)", () => {
@@ -199,11 +210,52 @@ describe("PosLoyaltyService.accrueForSale (e295215d, 3rd slice)", () => {
     assert.equal(calls.length, 1, "a finished row is not sent again");
   });
 
+  it("a sale item earns nothing, as in the webshop: the base is the other lines, less the receipt's discount and the part paid with points", async () => {
+    const { service, calls, rows, onSale } = build({});
+    onSale.add("akcios-v2");
+    await service.accrueForSale(sale);
+    assert.equal(calls[0]!.points, 180);
+    await service.accrueForSale({
+      ...sale,
+      id: "sale-2",
+      totalGross: "4500",
+      orderDiscountPercent: "10",
+      paidShare: new Prisma.Decimal("0.5"),
+    });
+    assert.equal(Number([...rows.values()][1]!.basisGross), 2700);
+    assert.equal(calls[1]!.points, 81);
+  });
+
+  it("the webshop's setting that lets the sale items in counts at the till too", async () => {
+    const { service, calls, onSale } = build({
+      settings: {
+        accrualEnabled: true,
+        percent: 3,
+        onSaleItems: true,
+        pointValueHuf: 1,
+        redemption: REDEMPTION_ON,
+      },
+    });
+    onSale.add("akcios-v2");
+    await service.accrueForSale(sale);
+    assert.equal(calls[0]!.points, 300);
+  });
+
+  it("a webshop that does not answer: the row waits, with the sale items left out of its base", async () => {
+    const { service, rows, onSale } = build({
+      settings: new PosLoyaltyShopError("transient", "HTTP 503"),
+    });
+    onSale.add("akcios-v2");
+    assert.equal((await service.accrueForSale(sale))?.state, "PENDING");
+    assert.equal(Number([...rows.values()][0]!.basisGross), 6000);
+  });
+
   it("the webshop's accrual switch off: skipped with the reason, no ledger call, and the sale is not touched", async () => {
     const { service, calls } = build({
       settings: {
         accrualEnabled: false,
         percent: 3,
+        onSaleItems: false,
         pointValueHuf: 1,
         redemption: REDEMPTION_ON,
       },
@@ -437,6 +489,7 @@ describe("PosLoyaltyService.lookup: the till's customer field", () => {
         settings: {
           accrualEnabled: true,
           percent: 3,
+          onSaleItems: false,
           pointValueHuf: 1,
           redemption: { ...REDEMPTION_ON, enabled: false },
         },

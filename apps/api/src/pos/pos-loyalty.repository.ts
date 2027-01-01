@@ -6,6 +6,8 @@ import {
   type PosLoyaltyRedemption,
 } from "@acropora/database";
 
+import { variantsOnSale } from "./variants-on-sale.js";
+
 /** A vevő keresése vevőszám szerint, és ami a POS-nak kell belőle. */
 export interface PosCustomerRow {
   id: string;
@@ -16,6 +18,14 @@ export interface PosCustomerRow {
 
 @Injectable()
 export class PosLoyaltyRepository {
+  /** `variantsOnSale`: the sale items of a receipt earn no points. */
+  async variantsOnSale(
+    variantIds: readonly string[],
+    now: Date,
+  ): Promise<Set<string>> {
+    return variantsOnSale(variantIds, now);
+  }
+
   /** Egy sor eladásonként: ugyanarra az eladásra újra hívva a meglévőt adja (nem ír felül). */
   async ensureRow(input: {
     salesOrderId: string;

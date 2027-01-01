@@ -119,29 +119,25 @@ export class PosSaleService {
     if (!customerId) return undefined;
     const unas = this.unas?.config.enabled ? this.unas : null;
     if (!unas && !this.loyalty) return undefined;
+    // what the points are counted on: the lines, the receipt's discount, and the share paid in money (points earn none)
+    const receipt = {
+      id: detail.id,
+      orderNumber: detail.orderNumber,
+      customerId,
+      lines: detail.lines.map((line) => ({
+        variantId: line.variantId,
+        lineGross: line.lineGross,
+      })),
+      orderDiscountPercent: detail.discountPercent,
+      paidShare: PosSaleService.paidShare(detail.totalGross, redeemedHuf),
+    };
     try {
       const attempt = unas
         ? unas
-            .accrueForSaleLines({
-              id: detail.id,
-              orderNumber: detail.orderNumber,
-              customerId,
-              lines: detail.lines.map((line) => ({
-                variantId: line.variantId,
-                lineGross: line.lineGross,
-              })),
-              orderDiscountPercent: detail.discountPercent,
-              // the part paid with points earns none (as on the Medusa path below): the basis shrinks by the paid share
-              paidShare: PosSaleService.paidShare(
-                detail.totalGross,
-                redeemedHuf,
-              ),
-            })
+            .accrueForSaleLines(receipt)
             .then((row) => (row ? PosSaleService.unasLoyalty(row) : undefined))
         : this.loyalty!.accrueForSale({
-            id: detail.id,
-            orderNumber: detail.orderNumber,
-            customerId,
+            ...receipt,
             // a pontra fizetett rész nem gyűjt: az alap a ténylegesen fizetett összeg
             totalGross: new Prisma.Decimal(detail.totalGross)
               .minus(redeemedHuf)
