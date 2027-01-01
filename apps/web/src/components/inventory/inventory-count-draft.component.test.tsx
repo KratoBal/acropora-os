@@ -97,7 +97,7 @@ describe("an unsaved entry survives a reload", () => {
         "token-1",
         "count-1",
         "line-2",
-        7,
+        { countedQty: 7, seenCountedQty: null, repeat: true },
       ),
     );
     await waitFor(() => expect(localStorage.getItem(KEY)).toBeNull());

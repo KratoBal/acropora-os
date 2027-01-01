@@ -95,7 +95,10 @@ export class InventoryCountController {
     @Body() dto: UpdateInventoryCountLineDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.counts.updateLineCount(id, lineId, dto.countedQty, user.id);
+    return this.counts.updateLineCount(id, lineId, dto.countedQty, user.id, {
+      seenCountedQty: dto.seenCountedQty,
+      repeat: dto.repeat,
+    });
   }
 
   /** inventory.manage adds, never replaces or removes (os-leltar-s4, acrobot 75490); the product page's own add stays products.manage */
@@ -152,6 +155,7 @@ export class InventoryCountController {
       id,
       user.id,
       dto.confirmedZeroedLines ?? 0,
+      dto.confirmedSuspicious ?? [],
     );
   }
 }

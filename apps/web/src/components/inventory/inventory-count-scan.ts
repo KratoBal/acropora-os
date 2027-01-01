@@ -9,9 +9,14 @@ import {
   a fókusz épp áll.
 */
 
+/** What was typed without the spaces a code may carry, its letters as they are. */
+function withoutSpaces(raw: string): string {
+  return raw.normalize("NFC").replace(/[\s\u200b-\u200d\ufeff]/g, "");
+}
+
 /** The scanned code without the spaces it may carry, its letters as the reader meant them. */
 export function repairScan(raw: string): string {
-  return repairScannedText(raw).replace(/[\s\u200b-\u200d\ufeff]/g, "");
+  return repairScannedText(withoutSpaces(raw));
 }
 
 /*
@@ -61,6 +66,24 @@ export function parseCount(raw: string): number | null {
   return stockQuantityRefusal(value) ? null : value;
 }
 
+/**
+ * The line whose barcode ends the text. Stricter than `lineOfBarcode`: with any number of leading zeros allowed, "50" and a 13 digit
+ * code read as 5 and a 14 digit one. Only a 12 digit UPC is also its own 13 digit form, as the readers send it.
+ */
+function lineOfTrailingCode(
+  lines: readonly CountLine[],
+  raw: string,
+): CountLine | null {
+  const form = (code: string) =>
+    /^\d{12}$/.test(code) ? `0${code}` : code.toUpperCase();
+  const code = form(repairScan(raw));
+  return (
+    lines.find((line) =>
+      (line.barcodes ?? []).some((own) => form(repairScan(own)) === code),
+    ) ?? null
+  );
+}
+
 /** Shorter codes are not looked for at the end of a number: a count and a short code could be read two ways. */
 const SHORTEST_TRAILING_CODE = 8;
 
@@ -72,24 +95,27 @@ export type CountEntry =
 
 /**
  * WHAT WAS WRITTEN INTO A LINE'S COUNT FIELD. The reader types wherever the focus is, so the next product's barcode can land here,
- * alone or right after a number that was not closed with Enter ("5" and then the code). A barcode is never saved as a count.
+ * alone or right after a number that was not closed with Enter ("5" and then the code). A barcode is never saved as a count. The
+ * letters are turned back only to look a code up: a count is read as it was typed, so a slip ("9ö") is refused and is not 90.
  */
 export function readCountEntry(
   raw: string,
   lines: readonly CountLine[],
 ): CountEntry {
-  const text = repairScan(raw);
+  const text = withoutSpaces(raw);
   const scanned = text.length >= 4 ? lineOfBarcode(lines, text) : null;
   if (scanned) return { kind: "scan", line: scanned, count: null };
   const value = parseCount(text);
   if (value !== null) return { kind: "count", value };
   const bySku = findScannedLine(lines, text);
   if (bySku) return { kind: "scan", line: bySku, count: null };
-  // the longest code first
+  const readings: CountEntry[] = [];
   for (let cut = 1; cut <= text.length - SHORTEST_TRAILING_CODE; cut++) {
     const count = parseCount(text.slice(0, cut));
-    const line = count === null ? null : lineOfBarcode(lines, text.slice(cut));
-    if (line) return { kind: "scan", line, count };
+    const line =
+      count === null ? null : lineOfTrailingCode(lines, text.slice(cut));
+    if (line) readings.push({ kind: "scan", line, count });
   }
-  return { kind: "refused" };
+  // "10" and a UPC is also "1" and its 13 digit form: a guess would be a wrong count nobody notices
+  return readings.length === 1 ? readings[0]! : { kind: "refused" };
 }

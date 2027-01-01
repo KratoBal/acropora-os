@@ -3,7 +3,9 @@
 import { ConfirmDialog } from "@acropora/ui";
 import {
   needsZeroedTick,
+  suspiciousLineKey,
   type ApplyInventoryCountInput,
+  type InventoryCountClosePreview,
   type InventoryCountDetail,
 } from "@acropora/types";
 import { useEffect, useState } from "react";
@@ -45,58 +47,50 @@ export function closeSummary(lines: readonly CountLine[]): {
 }
 
 /*
-  GYANÚSAN NAGY SZÁMOK (acrobot 88646): egy elírás vagy egy darabszámnak mentett kód a lezárás előtt külön listában áll, és pipát kér.
-  Gyanús, ami legalább 20, és a leltár előtti készlet legalább tízszerese (nulla készletnél egy darabbal számolva).
-*/
-const SUSPICIOUS_FROM = 20;
-const SUSPICIOUS_TIMES = 10;
-export const SUSPICIOUS_SHOWN = 20;
-
-export function suspiciousLines(lines: readonly CountLine[]): CountLine[] {
-  return lines
-    .filter((line) => {
-      const counted = Number(line.countedQty ?? 0);
-      return (
-        counted >= SUSPICIOUS_FROM &&
-        counted >= SUSPICIOUS_TIMES * Math.max(1, Number(line.expectedQty))
-      );
-    })
-    .sort((left, right) => Number(right.countedQty) - Number(left.countedQty));
-}
-
-/*
   HÁNY TÉTEL LESZ NULLA (kártya ffe35453): a letöltött lap minden sora 0-val indul, tehát egy kitöltött sorral visszatöltve az
   összes többi nullának számít, és a lezárás nem vonható vissza. Az ablak ezért megmondja, hány tételnek van most készlete, ami a
   lezárás után 0 lesz; sok ilyennél külön pipát kér. A szám a szervertől jön, a MOSTANI készletből: a lapon lévő várt mennyiség a
   leltár indításakori. Amíg nincs meg, vagy nem jött meg, az ablak nem zár. A lezáráskor a szerver újra megszámolja.
+
+  GYANÚSAN NAGY SZÁMOK (acrobot 88646, `isSuspiciousCount`): a szerver adja, mindet, és a lezáráskor a bepipált számokhoz méri. Az
+  ablak a leltárt is újra lekéri: a másik számoló számait a lap magától nem látja.
 */
 export function InventoryCountCloseDialog({
   token,
   detail,
   busy,
   refusal,
+  onFresh,
   onConfirm,
   onCancel,
 }: {
   token: string;
   detail: InventoryCountDetail;
   busy: boolean;
-  /** the server's sentence when it refused the previous try for more zeroed lines than ticked */
+  /** the server's sentence when it refused the previous try for something not ticked */
   refusal: string | null;
+  /** the count as it stands when the window opens, the other counter's numbers with it */
+  onFresh(detail: InventoryCountDetail): void;
   onConfirm(input: ApplyInventoryCountInput): void;
   onCancel(): void;
 }) {
-  const [zeroedLines, setZeroedLines] = useState<number | null>(null);
+  const [preview, setPreview] = useState<InventoryCountClosePreview | null>(
+    null,
+  );
   const [previewFailed, setPreviewFailed] = useState(false);
   const [ticked, setTicked] = useState(false);
   const [suspiciousTicked, setSuspiciousTicked] = useState(false);
 
   useEffect(() => {
     let current = true;
-    inventoryApi
-      .closePreview(token, detail.id)
-      .then((preview) => {
-        if (current) setZeroedLines(preview.zeroedLines);
+    Promise.all([
+      inventoryApi.closePreview(token, detail.id),
+      inventoryApi.detail(token, detail.id),
+    ])
+      .then(([now, fresh]) => {
+        if (!current) return;
+        onFresh(fresh);
+        setPreview(now);
       })
       .catch(() => {
         if (current) setPreviewFailed(true);
@@ -104,10 +98,13 @@ export function InventoryCountCloseDialog({
     return () => {
       current = false;
     };
+    // once per window: `onFresh` changes what the page renders
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, detail.id]);
 
   const summary = closeSummary(detail.lines);
-  const suspicious = suspiciousLines(detail.lines);
+  const zeroedLines = preview?.zeroedLines ?? null;
+  const suspicious = preview?.suspiciousLines ?? [];
   const quantity = (value: number) =>
     value.toLocaleString("hu-HU", { maximumFractionDigits: 3 });
   const tickNeeded = zeroedLines !== null && needsZeroedTick(zeroedLines);
@@ -183,19 +180,14 @@ export function InventoryCountCloseDialog({
                 {quantity(suspicious.length)} tétel száma gyanúsan nagy a leltár
                 előtti készlethez képest:
               </p>
-              <ul className="space-y-0.5">
-                {suspicious.slice(0, SUSPICIOUS_SHOWN).map((line) => (
-                  <li key={line.id}>
+              <ul className="max-h-60 space-y-0.5 overflow-y-auto">
+                {suspicious.map((line) => (
+                  <li key={line.lineId}>
                     <span className="font-mono text-xs">{line.sku}</span>{" "}
                     {line.productName}: {line.expectedQty} → {line.countedQty}
                   </li>
                 ))}
               </ul>
-              {suspicious.length > SUSPICIOUS_SHOWN ? (
-                <p>
-                  és még {quantity(suspicious.length - SUSPICIOUS_SHOWN)} tétel.
-                </p>
-              ) : null}
               <label className="flex items-start gap-2">
                 <input
                   type="checkbox"
@@ -213,9 +205,14 @@ export function InventoryCountCloseDialog({
         </>
       }
       onConfirm={() =>
-        onConfirm(
-          tickNeeded && ticked ? { confirmedZeroedLines: zeroedLines } : {},
-        )
+        onConfirm({
+          ...(tickNeeded && ticked
+            ? { confirmedZeroedLines: zeroedLines }
+            : {}),
+          ...(suspiciousTicked
+            ? { confirmedSuspicious: suspicious.map(suspiciousLineKey) }
+            : {}),
+        })
       }
       onCancel={onCancel}
     >

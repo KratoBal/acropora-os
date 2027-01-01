@@ -6,6 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import type {
+  InventoryCountClosePreview,
   InventoryCountDetail,
   InventoryCountLineDetail,
   Session,
@@ -14,7 +15,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api/client";
 
-import { closeSummary, suspiciousLines } from "./inventory-count-close-dialog";
+import { closeSummary } from "./inventory-count-close-dialog";
 import { InventoryCountDetailPage } from "./inventory-count-detail-page";
 
 /*
@@ -82,9 +83,24 @@ const detail: InventoryCountDetail = {
   lines,
 };
 
+/** What the server says of the count; the typo is its one suspicious line unless the case says otherwise. */
+const preview = (
+  zeroedLines: number,
+  suspicious: InventoryCountLineDetail[] = [],
+): InventoryCountClosePreview => ({
+  zeroedLines,
+  suspiciousLines: suspicious.map((row) => ({
+    lineId: row.id,
+    sku: row.sku,
+    productName: row.productName,
+    expectedQty: row.expectedQty,
+    countedQty: row.countedQty!,
+  })),
+});
+
 beforeEach(() => {
   api.detail.mockReset().mockResolvedValue(detail);
-  api.closePreview.mockReset().mockResolvedValue({ zeroedLines: 0 });
+  api.closePreview.mockReset().mockResolvedValue(preview(0, [lines[1]!]));
   api.apply.mockReset().mockResolvedValue({
     detail: { ...detail, status: "CORRECTED" },
     movementNumber: "MOZG-1",
@@ -133,7 +149,10 @@ describe("the close asks first, with the largest differences", () => {
     expect(closeButton().disabled).toBe(false);
     expect(screen.queryByTestId("close-zeroed")).toBeNull();
     fireEvent.click(closeButton());
-    expect(api.apply).toHaveBeenCalledWith("token-1", "count-1", {});
+    // the tick goes with the number it was about
+    expect(api.apply).toHaveBeenCalledWith("token-1", "count-1", {
+      confirmedSuspicious: ["line-2:5000"],
+    });
     expect(
       await screen.findByText("Korrekció mozgásszám: MOZG-1"),
     ).toBeTruthy();
@@ -142,8 +161,7 @@ describe("the close asks first, with the largest differences", () => {
 
   it("lists the suspiciously large number apart, and does not close until it is ticked", async () => {
     await openCloseWindow();
-    await waitFor(() => expect(api.closePreview).toHaveBeenCalled());
-    const box = screen.getByTestId("close-suspicious");
+    const box = await screen.findByTestId("close-suspicious");
     expect(within(box).getAllByRole("listitem")).toHaveLength(1);
     expect(box.textContent).toContain("SKU-0002 Termék 2: 50 → 5000");
     await waitFor(() =>
@@ -154,16 +172,54 @@ describe("the close asks first, with the largest differences", () => {
     expect(closeButton().disabled).toBe(false);
   });
 
-  it("calls a number suspicious from 20 pieces and ten times the stock before", () => {
-    const picked = suspiciousLines([
-      line(1, "0", "19"),
-      line(2, "0", "20"),
-      line(3, "3", "30"),
-      line(4, "3", "29"),
-      line(5, "50", "400"),
-      line(6, "0", "2900202701027"),
-    ]);
-    expect(picked.map((row) => row.id)).toEqual(["line-6", "line-3", "line-2"]);
+  it("lists every one of them, and what the other counter wrote since the page was opened", async () => {
+    const many = Array.from({ length: 40 }, (_, n) =>
+      line(100 + n, "1", String(500 - n)),
+    );
+    api.closePreview.mockResolvedValue(preview(0, many));
+    render(<InventoryCountDetailPage countId="count-1" />);
+    const start = await screen.findByRole("button", {
+      name: "Korrekció indítása",
+    });
+    api.detail.mockResolvedValue({
+      ...detail,
+      lines: [line(1, "10", "900"), lines[1]!, lines[2]!],
+    });
+    fireEvent.click(start);
+    const box = await screen.findByTestId("close-suspicious");
+    expect(within(box).getAllByRole("listitem")).toHaveLength(40);
+    expect(screen.getByTestId("close-largest").textContent).toContain(
+      "10 → 900",
+    );
+  });
+
+  it("asks again when the server finds a suspicious number that was not ticked", async () => {
+    api.closePreview
+      .mockResolvedValueOnce(preview(0, [lines[1]!]))
+      .mockResolvedValueOnce(preview(0, [lines[1]!, line(3, "4", "500")]));
+    api.apply.mockRejectedValueOnce(
+      new ApiError(
+        "A leltár nem zárult le: 1 tétel száma gyanúsan nagy.",
+        409,
+        "INVENTORY_COUNT_SUSPICIOUS_NOT_CONFIRMED",
+      ),
+    );
+    await openCloseWindow();
+    await screen.findByTestId("close-suspicious");
+    tickSuspicious();
+    fireEvent.click(closeButton());
+    await waitFor(() =>
+      expect(screen.getByTestId("close-suspicious").textContent).toContain(
+        "4 → 500",
+      ),
+    );
+    expect(screen.getByRole("alert").textContent).toContain("nem zárult le");
+    expect(closeButton().disabled).toBe(true);
+    tickSuspicious();
+    fireEvent.click(closeButton());
+    expect(api.apply).toHaveBeenLastCalledWith("token-1", "count-1", {
+      confirmedSuspicious: ["line-2:5000", "line-3:500"],
+    });
   });
 
   it("does not close on cancel", async () => {
@@ -203,7 +259,7 @@ describe("the close window says how many stocked lines become zero (ffe35453)", 
   });
 
   it("shows the server's number from the first one, and asks for no tick up to ten", async () => {
-    api.closePreview.mockResolvedValue({ zeroedLines: 10 });
+    api.closePreview.mockResolvedValue(preview(10));
     await openCloseWindow();
     expect(
       await screen.findByText(
@@ -219,7 +275,7 @@ describe("the close window says how many stocked lines become zero (ffe35453)", 
   });
 
   it("above ten closes only with the tick, and sends the number the tick was about", async () => {
-    api.closePreview.mockResolvedValue({ zeroedLines: 11 });
+    api.closePreview.mockResolvedValue(preview(11));
     await openCloseWindow();
     const tick = await screen.findByRole("checkbox", {
       name: "Megnéztem, ez a 11 tétel tényleg 0.",
@@ -237,8 +293,8 @@ describe("the close window says how many stocked lines become zero (ffe35453)", 
 
   it("when the server refuses, the window stays with the new number and an empty tick", async () => {
     api.closePreview
-      .mockResolvedValueOnce({ zeroedLines: 11 })
-      .mockResolvedValueOnce({ zeroedLines: 14 });
+      .mockResolvedValueOnce(preview(11))
+      .mockResolvedValueOnce(preview(14));
     api.apply.mockRejectedValueOnce(
       new ApiError(
         "A leltár nem zárult le: 14 tétel készlete lenne 0.",

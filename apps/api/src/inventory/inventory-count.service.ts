@@ -6,11 +6,14 @@ import {
 } from "@nestjs/common";
 import {
   isOpenInventoryCount,
+  isSuspiciousCount,
   stockQuantityRefusal,
   type InventoryCountApplyResult,
   type InventoryCountClosePreview,
   type InventoryCountDetail,
+  type InventoryCountSuspiciousLine,
   type InventoryCountUploadResult,
+  type UpdateInventoryCountLineInput,
 } from "@acropora/types";
 
 import type { InventoryCountListQueryDto } from "./dto/inventory-count-list-query.dto.js";
@@ -22,6 +25,27 @@ function barcodeRowOf(
   code: string,
 ): { sku: string; row: number; code: string } {
   return { sku: request.sku, row: request.row ?? 0, code };
+}
+
+function suspiciousLinesOf(
+  lines: InventoryCountDetail["lines"],
+): InventoryCountSuspiciousLine[] {
+  return lines
+    .flatMap((line) =>
+      line.countedQty !== null &&
+      isSuspiciousCount(Number(line.countedQty), Number(line.expectedQty))
+        ? [
+            {
+              lineId: line.id,
+              sku: line.sku,
+              productName: line.productName,
+              expectedQty: line.expectedQty,
+              countedQty: line.countedQty,
+            },
+          ]
+        : [],
+    )
+    .sort((left, right) => Number(right.countedQty) - Number(left.countedQty));
 }
 
 const DISCARDED_MESSAGE = "A leltár el lett vetve, nem módosítható.";
@@ -223,6 +247,8 @@ export class InventoryCountService {
     lineId: string,
     countedQty: number,
     actorUserId: string,
+    /** an older page says neither */
+    page: Omit<UpdateInventoryCountLineInput, "countedQty"> = {},
   ): Promise<InventoryCountDetail> {
     const { status } = await this.requireLine(id, lineId);
     if (status === "DISCARDED") throw new ConflictException(DISCARDED_MESSAGE);
@@ -242,15 +268,18 @@ export class InventoryCountService {
       lineId,
       String(countedQty),
       actorUserId,
+      page,
     );
   }
 
-  /** What a close now would do: how many stocked lines it would turn to zero (card ffe35453); read only. */
+  /** What a close now would do: how many stocked lines it would turn to zero (card ffe35453), and the suspiciously large numbers; read only. */
   async closePreview(id: string): Promise<InventoryCountClosePreview> {
     const current = await this.requireCount(id);
-    if (!isOpenInventoryCount(current.status)) return { zeroedLines: 0 };
+    if (!isOpenInventoryCount(current.status))
+      return { zeroedLines: 0, suspiciousLines: [] };
     return {
       zeroedLines: await this.counts.zeroedLineCount(id, current.warehouseId),
+      suspiciousLines: suspiciousLinesOf(current.lines),
     };
   }
 
@@ -266,6 +295,7 @@ export class InventoryCountService {
     id: string,
     actorUserId: string,
     confirmedZeroedLines = 0,
+    confirmedSuspicious: readonly string[] = [],
   ): Promise<InventoryCountApplyResult> {
     const current = await this.requireCount(id);
     // a count recorded line by line in the UI, with no sheet uploaded, closes too (os-leltar-s1): the guard is that every line is
@@ -281,7 +311,12 @@ export class InventoryCountService {
       );
     }
 
-    return this.counts.applyCorrection(id, actorUserId, confirmedZeroedLines);
+    return this.counts.applyCorrection(
+      id,
+      actorUserId,
+      confirmedZeroedLines,
+      confirmedSuspicious,
+    );
   }
 
   /** The count's status and the line, the light way (stock-take review point 11); the same 404s as the full load gave. */

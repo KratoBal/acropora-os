@@ -22,6 +22,7 @@ import {
 } from "@acropora/ui";
 import {
   hasPermission,
+  INVENTORY_COUNT_SUSPICIOUS_NOT_CONFIRMED,
   INVENTORY_COUNT_ZEROED_NOT_CONFIRMED,
   isOpenInventoryCount,
   PERMISSIONS,
@@ -36,6 +37,17 @@ import { useReturnTo } from "@/components/navigation-history";
 import { ApiError } from "@/lib/api/client";
 import { inventoryApi } from "@/lib/api/inventory";
 
+import {
+  CountSaver,
+  type CountSave,
+  type CountSaverHooks,
+} from "./count-saver";
+import {
+  InventoryCountChoiceDialog,
+  addCounts,
+  type CountAnswer,
+  type CountChoice,
+} from "./inventory-count-choice-dialog";
 import { InventoryCountCloseDialog } from "./inventory-count-close-dialog";
 import {
   findScannedLine,
@@ -98,6 +110,7 @@ export const COUNT_LINE_PAGE_SIZE = 50;
   elhagyásával mennek. A tárolás hibája (privát ablak, tiltott tár) csak ezt a kényelmet veszi el, a lapot nem.
 */
 const DRAFT_STORAGE_PREFIX = "acropora.leltar-piszkozat.v1.";
+const UNSAVED_STORAGE_PREFIX = "acropora.leltar-nem-mentett.v1.";
 
 export function readStoredDrafts(countId: string): Record<string, string> {
   try {
@@ -111,6 +124,34 @@ export function readStoredDrafts(countId: string): Record<string, string> {
     );
   } catch {
     return {};
+  }
+}
+
+/** Beside the not saved numbers, what the page knew when they were typed: a question after a reload is about the same number. */
+export function readStoredUnsaved(
+  countId: string,
+): Record<string, UnsavedCount> {
+  try {
+    const raw = localStorage.getItem(UNSAVED_STORAGE_PREFIX + countId);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, UnsavedCount>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function writeStoredUnsaved(
+  countId: string,
+  unsaved: Record<string, UnsavedCount>,
+): void {
+  try {
+    const key = UNSAVED_STORAGE_PREFIX + countId;
+    if (Object.keys(unsaved).length === 0) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(unsaved));
+  } catch {
+    // no storage: see `writeStoredDrafts`
   }
 }
 
@@ -289,8 +330,8 @@ export function countLineColumns({
   newShopOnly,
   canManage,
   lineDrafts,
-  savingLineId,
-  lineError,
+  savingLineIds,
+  lineErrors,
   setDraft,
   onCountEnter,
   saveLineCount,
@@ -301,9 +342,9 @@ export function countLineColumns({
   newShopOnly?: boolean;
   canManage: boolean;
   lineDrafts: Record<string, string>;
-  savingLineId: string | null;
-  /** why a line's number was not saved, shown under its field */
-  lineError?: { lineId: string; message: string } | null;
+  savingLineIds: readonly string[];
+  /** why what was typed on a line was not taken, shown under its field */
+  lineErrors?: Readonly<Record<string, string>>;
   setDraft: (lineId: string, value: string) => void;
   /** Enter in the field, before it is left: a scanned line then gives the focus back to the scanner */
   onCountEnter?: (lineId: string) => void;
@@ -438,12 +479,18 @@ export function countLineColumns({
                 event.currentTarget.blur();
               }}
             />
-            {lineError?.lineId === line.id ? (
+            {lineErrors?.[line.id] ? (
               <span role="alert" className="text-[11px] text-rose-600">
-                {lineError.message}
+                {lineErrors[line.id]}
               </span>
             ) : null}
-            {savingLineId === line.id ? (
+            {lineDrafts[line.id] === "" && Number(line.countedQty) > 0 ? (
+              // scanned again: the field is empty for the second number, and the first one stands here
+              <span className="text-[11px] font-semibold text-amber-700">
+                Már beírva: {line.countedQty}
+              </span>
+            ) : null}
+            {savingLineIds.includes(line.id) ? (
               <span className="text-[11px] text-dusk-500">Mentés…</span>
             ) : countedBy ? (
               <span
@@ -516,6 +563,32 @@ export function countLineColumns({
   return columns;
 }
 
+function without<Value>(
+  record: Record<string, Value>,
+  key: string,
+): Record<string, Value> {
+  if (!(key in record)) return record;
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
+
+/** A number the server did not take, with what a later save of it needs. */
+type UnsavedCount = Pick<
+  CountSave,
+  "value" | "seen" | "decidedOver" | "typed"
+> & { message: string };
+
+interface OpenChoice extends CountChoice {
+  id: number;
+  seen: number | null;
+  decidedOver?: number;
+  /** the colleague's number the server holds: "Mégsem" gives up the typed one */
+  conflict: boolean;
+  /** the product scanned right behind the number */
+  jumpTo?: string;
+}
+
 /** A mouse, so a computer: a field can take the focus without a phone keyboard opening. */
 function hasFinePointer(): boolean {
   return window.matchMedia?.("(pointer: fine)").matches ?? false;
@@ -554,17 +627,22 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [lineDrafts, setLineDrafts] = useState<Record<string, string>>({});
-  const [savingLineId, setSavingLineId] = useState<string | null>(null);
-  const [lineError, setLineError] = useState<{
-    lineId: string;
-    message: string;
-  } | null>(null);
-  // numbers the server did not take: they stay as drafts, and the scanner's card names them until they are saved
-  const [unsaved, setUnsaved] = useState<
-    Record<string, { value: number; message: string }>
-  >({});
+  const [savingLineIds, setSavingLineIds] = useState<string[]>([]);
+  // what was typed on a line and is not a number: named until the line gets one
+  const [lineErrors, setLineErrors] = useState<Record<string, string>>({});
+  // numbers the server did not take: the scanner's card names them until they are saved
+  const [unsaved, setUnsaved] = useState<Record<string, UnsavedCount>>({});
+  // the products that already have a number and got another one: asked one by one
+  const [choices, setChoices] = useState<OpenChoice[]>([]);
+  const choiceId = useRef(0);
+  // the line scanned again though it has a number: what is typed into it next is asked about
+  const recountLine = useRef<string | null>(null);
+  // a question that comes with a late answer waits while a number is being typed: opening it would save half of the number
+  const [inCountField, setInCountField] = useState(false);
   // the answers come as whole counts: one overtaken by a later save must not put the later line back
-  const saveSequence = useRef({ sent: 0, shown: 0 });
+  const shownOrder = useRef(0);
+  const saverHooks = useRef<CountSaverHooks | null>(null);
+  const [saver] = useState(() => new CountSaver(() => saverHooks.current!));
   // the line whose field is being left by Enter: read once by its save
   const enteredLine = useRef<string | null>(null);
   const scanForm = useRef<HTMLFormElement>(null);
@@ -577,6 +655,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     message: string;
   } | null>(null);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const [discardTicked, setDiscardTicked] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   // the countable variants the open count has no line for (review point 18): read with the page, added only on the click
   const [missingCount, setMissingCount] = useState(0);
@@ -617,14 +696,18 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       .then((loaded) => {
         setDetail(loaded);
         const restored = restorableDrafts(loaded, readStoredDrafts(countId));
+        const known = readStoredUnsaved(countId);
         setLineDrafts((previous) => ({ ...restored, ...previous }));
         // named by the scanner with the button that saves them: among two thousand lines nobody finds the field again
         setUnsaved((previous) => ({
           ...Object.fromEntries(
-            Object.entries(restored).map(([lineId, value]) => [
+            Object.entries(restored).map(([lineId, draft]) => [
               lineId,
               {
-                value: parseCount(value)!,
+                // typed but never sent: what the page saw then is not known, and a number that stands there now is asked about
+                ...(known[lineId]?.value === parseCount(draft)
+                  ? known[lineId]
+                  : { value: parseCount(draft)!, seen: null }),
                 message:
                   "Ezt a lap előző megnyitásakor írtad be, és nem mentődött el.",
               },
@@ -658,8 +741,17 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   }, [canView, load]);
 
   useEffect(() => {
-    if (draftsRestored) writeStoredDrafts(countId, lineDrafts);
-  }, [countId, draftsRestored, lineDrafts]);
+    if (!draftsRestored) return;
+    const kept = Object.entries(unsaved).map(([lineId, { value }]) => [
+      lineId,
+      String(value),
+    ]);
+    const typed = Object.entries(lineDrafts).filter(([, draft]) =>
+      draft.trim(),
+    );
+    writeStoredDrafts(countId, Object.fromEntries([...kept, ...typed]));
+    writeStoredUnsaved(countId, unsaved);
+  }, [countId, draftsRestored, lineDrafts, unsaved]);
 
   // the scanned line's count input takes the focus, so the number can be typed straight after the scan
   useEffect(() => {
@@ -757,14 +849,40 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
         (saved !== undefined && parseCount(draft) !== saved)
       )
         return previous;
-      const next = { ...previous };
-      delete next[lineId];
-      return next;
+      return without(previous, lineId);
     });
+
+  const setDraft = (lineId: string, value: string) =>
+    setLineDrafts((previous) => ({ ...previous, [lineId]: value }));
+
+  /** The field goes back to what the line has: a number not saved yet, else the stored one. */
+  const resetDraft = (lineId: string) => {
+    const waits = unsaved[lineId];
+    if (waits) setDraft(lineId, String(waits.value));
+    else dropDraft(lineId);
+  };
 
   const focusLine = (lineId: string) => {
     setFocusLineId(lineId);
     setFocusRequest((previous) => previous + 1);
+  };
+
+  const focusScanner = (preventScroll = false) =>
+    scanForm.current?.querySelector("input")?.focus({ preventScroll });
+
+  const lineOf = (lineId: string) =>
+    detail?.lines.find((candidate) => candidate.id === lineId);
+
+  /** The number the counter has on a line: on its way, not saved, or stored. `own`: not known to be on the server. */
+  const standingCount = (
+    lineId: string,
+  ): { value: number; own: boolean } | null => {
+    const own = saver.pending(lineId) ?? unsaved[lineId]?.value;
+    if (own !== undefined) return { value: own, own: true };
+    const stored = lineOf(lineId)?.countedQty;
+    return stored === null || stored === undefined
+      ? null
+      : { value: Number(stored), own: false };
   };
 
   const saveLineCount = (lineId: string, rawValue: string) => {
@@ -772,110 +890,227 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     if (!canManage || !detail) return;
     const byEnter = enteredLine.current === lineId;
     enteredLine.current = null;
-    setLineError(null);
+    const again = recountLine.current === lineId;
+    recountLine.current = null;
     // a line closed with Enter: the next thing is the next scan. A line found by hand keeps the list where it is, and opens no
     // phone keyboard.
     const toScanner = () => {
       const scanned = lineId === focusLineId;
-      if (byEnter && (scanned || hasFinePointer()))
-        scanForm.current
-          ?.querySelector("input")
-          ?.focus({ preventScroll: !scanned });
+      if (byEnter && (scanned || hasFinePointer())) focusScanner(!scanned);
     };
     if (rawValue.trim() === "") {
-      dropDraft(lineId);
+      resetDraft(lineId);
       toScanner();
       return;
     }
     const entry = readCountEntry(rawValue, detail.lines);
     if (entry.kind === "refused") {
-      dropDraft(lineId);
-      setLineError({
-        lineId,
-        message: `„${rawValue.trim()}” nem darabszám, nem mentettük. Ha vonalkód volt, olvasd be a lista feletti mezőbe.`,
-      });
-      if (byEnter) focusLine(lineId);
+      resetDraft(lineId);
+      setLineErrors((previous) => ({
+        ...previous,
+        [lineId]: `„${rawValue.trim()}” nem darabszám, nem mentettük. Ha vonalkód volt, olvasd be a lista feletti mezőbe.`,
+      }));
+      if (byEnter) {
+        // what comes now is still the answer to the same scan
+        if (again) {
+          recountLine.current = lineId;
+          setDraft(lineId, "");
+        }
+        focusLine(lineId);
+      }
       return;
     }
     // the next product's barcode landed in this field: it is a scan, and the number before it is this line's count
-    if (entry.kind === "scan") {
-      if (entry.count === null) dropDraft(lineId);
-      else {
-        // the field holds the number and the code; the line keeps the number
-        setLineDrafts((previous) => ({
+    const jumpTo = entry.kind === "scan" ? entry.line.id : undefined;
+    const value = entry.kind === "scan" ? entry.count : entry.value;
+    if (value === null) resetDraft(lineId);
+    else {
+      setDraft(lineId, String(value));
+      const standing = again ? standingCount(lineId) : null;
+      const line = lineOf(lineId);
+      if (standing && line) {
+        setChoices((previous) => [
           ...previous,
-          [lineId]: String(entry.count),
-        }));
-        storeLineCount(lineId, entry.count, true);
+          {
+            id: ++choiceId.current,
+            lineId,
+            productName: line.productName,
+            sku: line.sku,
+            base: standing.value,
+            baseBy: standing.own ? "te, az imént" : countedByLabel(line),
+            typed: value,
+            seen: seenOn(lineId),
+            decidedOver: standing.own ? standing.value : undefined,
+            conflict: false,
+            jumpTo,
+          },
+        ]);
+        return;
       }
-      jumpToLine(entry.line.id);
-      return;
+      storeLineCount(lineId, value, byEnter || jumpTo !== undefined);
     }
-    storeLineCount(lineId, entry.value, byEnter);
-    toScanner();
+    if (jumpTo) jumpToLine(jumpTo);
+    else toScanner();
   };
 
-  const forgetUnsaved = (lineId: string) =>
-    setUnsaved((previous) => {
-      if (!(lineId in previous)) return previous;
-      const next = { ...previous };
-      delete next[lineId];
-      return next;
-    });
+  /** What the page saw stored on the line: under a number that was not saved, what was there when it was typed. */
+  const seenOn = (lineId: string): number | null => {
+    const waits = unsaved[lineId];
+    if (waits) return waits.seen;
+    const stored = lineOf(lineId)?.countedQty;
+    return stored === null || stored === undefined ? null : Number(stored);
+  };
+
+  const isOwn = (line: CountLine) =>
+    line.countedByName === session?.user.displayName;
+
+  const countedNotice = (lineId: string, value: number) =>
+    `Megszámolva: ${lineOf(lineId)?.productName ?? ""} – ${value.toLocaleString("hu-HU")}`;
 
   const storeLineCount = (lineId: string, value: number, closed: boolean) => {
-    if (!detail) return;
-    const line = detail.lines.find((candidate) => candidate.id === lineId);
-    const stored = line?.countedQty;
-    const done = `Megszámolva: ${line?.productName ?? ""} – ${value.toLocaleString("hu-HU")}`;
+    const stored = lineOf(lineId)?.countedQty;
+    setLineErrors((previous) => without(previous, lineId));
     // leaving a counted line without a change writes nothing
-    if (stored !== null && stored !== undefined && Number(stored) === value) {
+    if (
+      saver.pending(lineId) === undefined &&
+      !unsaved[lineId] &&
+      stored !== null &&
+      stored !== undefined &&
+      Number(stored) === value
+    ) {
       dropDraft(lineId, value);
-      forgetUnsaved(lineId);
-      if (closed) setBarcodeNotice(done);
+      if (closed) setBarcodeNotice(countedNotice(lineId, value));
       return;
     }
     setBarcodeNotice(null);
-    setSavingLineId(lineId);
-    const sequence = ++saveSequence.current.sent;
-    void inventoryApi
-      .updateLineCount(token, detail.id, lineId, value)
-      .then((updated) => {
-        if (sequence > saveSequence.current.shown) {
-          saveSequence.current.shown = sequence;
-          setDetail(updated);
-        } else {
-          const own = updated.lines.find((row) => row.id === lineId);
-          setDetail((previous) =>
-            previous && own
-              ? {
-                  ...previous,
-                  lines: previous.lines.map((row) =>
-                    row.id === lineId ? own : row,
-                  ),
-                }
-              : previous,
-          );
-        }
-        dropDraft(lineId, value);
-        forgetUnsaved(lineId);
-        setBarcodeNotice(done);
-      })
-      .catch((cause: unknown) =>
-        setUnsaved((previous) => ({
-          ...previous,
-          [lineId]: {
-            value,
-            message:
-              cause instanceof Error
-                ? cause.message
-                : "A mennyiség mentése nem sikerült.",
-          },
-        })),
-      )
-      .finally(() =>
-        setSavingLineId((current) => (current === lineId ? null : current)),
-      );
+    saver.save({
+      lineId,
+      value,
+      seen: seenOn(lineId),
+      decidedOver: unsaved[lineId]?.value,
+    });
+    setUnsaved((previous) => without(previous, lineId));
+  };
+
+  const saveAgain = () => {
+    for (const { line, value, seen, decidedOver, typed } of unsavedLines) {
+      saver.save({
+        lineId: line.id,
+        value,
+        seen,
+        decidedOver,
+        typed,
+        repeat: true,
+      });
+      setUnsaved((previous) => without(previous, line.id));
+    }
+    focusScanner();
+  };
+
+  const answerChoice = (choice: OpenChoice, answer: CountAnswer) => {
+    const { lineId } = choice;
+    setChoices((previous) => previous.filter((row) => row.id !== choice.id));
+    if (answer === "cancel") {
+      if (choice.conflict) dropDraft(lineId);
+      else resetDraft(lineId);
+    } else {
+      const value =
+        answer === "add" ? addCounts(choice.base, choice.typed) : choice.typed;
+      setDraft(lineId, String(value));
+      setLineErrors((previous) => without(previous, lineId));
+      // the earlier number was on its way when the question opened, and has arrived since
+      const line = lineOf(lineId);
+      const arrived =
+        choice.decidedOver !== undefined &&
+        line?.countedQty != null &&
+        Number(line.countedQty) === choice.decidedOver &&
+        isOwn(line);
+      // the sum itself goes, over the number it was made from: sent twice it is the same number
+      saver.save({
+        lineId,
+        value,
+        seen: arrived ? choice.decidedOver! : choice.seen,
+        decidedOver: choice.decidedOver,
+        typed: choice.typed,
+      });
+      setUnsaved((previous) => without(previous, lineId));
+    }
+    if (choice.jumpTo) jumpToLine(choice.jumpTo);
+    else focusScanner();
+  };
+
+  /** A whole count from an answer; one overtaken by a later answer gives only its own line. */
+  const showDetail = (
+    updated: InventoryCountDetail,
+    order: number,
+    lineId: string,
+  ) => {
+    if (order > shownOrder.current) {
+      shownOrder.current = order;
+      setDetail(updated);
+      return;
+    }
+    const own = updated.lines.find((row) => row.id === lineId);
+    setDetail((previous) =>
+      previous && own
+        ? {
+            ...previous,
+            lines: previous.lines.map((row) => (row.id === lineId ? own : row)),
+          }
+        : previous,
+    );
+  };
+
+  saverHooks.current = {
+    send: ({ lineId, value, seen, repeat }) =>
+      inventoryApi.updateLineCount(token, countId, lineId, {
+        countedQty: value,
+        seenCountedQty: seen,
+        ...(repeat ? { repeat } : {}),
+      }),
+    reload: () => inventoryApi.detail(token, countId),
+    isOwn,
+    onSaved: ({ lineId, value }, updated, order) => {
+      showDetail(updated, order, lineId);
+      dropDraft(lineId, value);
+      setUnsaved((previous) => without(previous, lineId));
+      setBarcodeNotice(countedNotice(lineId, value));
+    },
+    onFailed: ({ lineId, value, seen, decidedOver, typed }, cause) =>
+      setUnsaved((previous) => ({
+        ...previous,
+        [lineId]: {
+          value,
+          seen,
+          decidedOver,
+          typed,
+          message:
+            cause instanceof Error
+              ? cause.message
+              : "A mennyiség mentése nem sikerült.",
+        },
+      })),
+    onConflict: ({ lineId, value, typed }, line, fresh, order) => {
+      showDetail(fresh, order, lineId);
+      const base = Number(line.countedQty);
+      // the window takes the keyboard: half a code must not stay in the scanner for the next scan to continue
+      setScanValue("");
+      setChoices((previous) => [
+        ...previous,
+        {
+          id: ++choiceId.current,
+          lineId,
+          productName: line.productName,
+          sku: line.sku,
+          base,
+          baseBy: countedByLabel(line),
+          typed: typed ?? value,
+          seen: base,
+          conflict: true,
+        },
+      ]);
+    },
+    onBusy: setSavingLineIds,
   };
 
   const jumpToLine = (lineId: string) => {
@@ -883,6 +1118,12 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     setLineSearch("");
     setPendingOnly(false);
     setLinePage(pageOfLine(lines, lineId));
+    // a number is there already: the field opens empty, and what is typed is asked about (5 more on the other shelf, or 5 instead)
+    const standing = standingCount(lineId);
+    if (canManage && isEditableCount(detail.status) && standing?.value) {
+      recountLine.current = lineId;
+      setDraft(lineId, "");
+    } else recountLine.current = null;
     focusLine(lineId);
   };
 
@@ -1000,7 +1241,8 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
         // more lines would turn to zero than what was ticked (the stock moved since): the window stays, with the new number
         if (
           cause instanceof ApiError &&
-          cause.code === INVENTORY_COUNT_ZEROED_NOT_CONFIRMED
+          (cause.code === INVENTORY_COUNT_ZEROED_NOT_CONFIRMED ||
+            cause.code === INVENTORY_COUNT_SUSPICIOUS_NOT_CONFIRMED)
         ) {
           setCloseRefusal((previous) => ({
             attempt: (previous?.attempt ?? 0) + 1,
@@ -1022,6 +1264,19 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     const failed = unsaved[line.id];
     return failed ? [{ line, ...failed }] : [];
   });
+  const refusedLines = lines.flatMap((line) => {
+    const message = lineErrors[line.id];
+    return message ? [{ line, message }] : [];
+  });
+  // a close now would miss a number that is still on its way or was not saved
+  const closeWaitsFor =
+    savingLineIds.length > 0
+      ? "Egy szám mentése még fut, utána zárható le."
+      : unsavedLines.length > 0
+        ? "Van el nem mentett szám (a beolvasó mellett látod), előbb azt mentsd el."
+        : choices.length > 0
+          ? "Egy számról még döntened kell, utána zárható le."
+          : null;
   const uncounted = lines.filter((line) => line.countedQty === null).length;
   const lineView = countLinesView(lines, {
     search: lineSearch,
@@ -1251,15 +1506,15 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                 <div className="flex flex-col items-end gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3">
                   {/* the close locks every counted line's stock for a few seconds (barracuda, #3558; acrobot 75488) */}
                   <p className="text-xs text-dusk-500">
-                    Bolt zárása után zárd le: a lezárás néhány másodpercig
-                    várakoztatja a pénztár és a webshop készletírását.
+                    {closeWaitsFor ??
+                      "Bolt zárása után zárd le: a lezárás néhány másodpercig várakoztatja a pénztár és a webshop készletírását."}
                   </p>
                   <PilotButton
                     onClick={() => {
                       setCloseRefusal(null);
                       setConfirmingClose(true);
                     }}
-                    disabled={applying}
+                    disabled={applying || closeWaitsFor !== null}
                   >
                     {applying ? "Korrekció folyamatban…" : "Korrekció indítása"}
                   </PilotButton>
@@ -1277,7 +1532,10 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                 <div className="flex justify-end">
                   <PilotButton
                     variant="ghost"
-                    onClick={() => setConfirmingDiscard(true)}
+                    onClick={() => {
+                      setDiscardTicked(false);
+                      setConfirmingDiscard(true);
+                    }}
                     disabled={discarding || applying}
                   >
                     Leltár elvetése
@@ -1292,6 +1550,23 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                 recovery="Nem vonható vissza: a leltár és a tételei nem lesznek meg. A közben beolvasott vonalkódok a termékeknél maradnak."
                 confirmLabel="Elvetés"
                 busy={discarding}
+                // a barcode scanned over the open window ends with an Enter: it must not throw the count away
+                initialFocus="cancel"
+                confirmDisabled={!discardTicked}
+                beforeActions={
+                  <label className="flex items-start gap-2 text-sm text-dusk-900">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={discardTicked}
+                      disabled={discarding}
+                      onChange={(event) =>
+                        setDiscardTicked(event.target.checked)
+                      }
+                    />
+                    Tudom, hogy a beírt számok végleg elvesznek.
+                  </label>
+                }
                 onConfirm={discardCount}
                 onCancel={() => setConfirmingDiscard(false)}
               />
@@ -1304,8 +1579,18 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                   detail={detail}
                   busy={applying}
                   refusal={closeRefusal?.message ?? null}
+                  onFresh={setDetail}
                   onConfirm={applyCorrection}
                   onCancel={() => setConfirmingClose(false)}
+                />
+              ) : null}
+
+              {choices[0] && !inCountField ? (
+                <InventoryCountChoiceDialog
+                  key={choices[0].id}
+                  choice={choices[0]}
+                  waiting={choices.length - 1}
+                  onAnswer={(answer) => answerChoice(choices[0]!, answer)}
                 />
               ) : null}
             </div>
@@ -1370,15 +1655,30 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                     )
                     .join(" · ")}. ${unsavedLines.at(-1)!.message}`}
                   action={
+                    <PilotButton variant="secondary" onClick={saveAgain}>
+                      Mentés újra
+                    </PilotButton>
+                  }
+                />
+              ) : null}
+              {refusedLines.length > 0 ? (
+                <Alert
+                  variant="danger"
+                  title="Amit beírtál, nem darabszám"
+                  description={refusedLines
+                    .map(
+                      ({ line, message }) => `${line.productName}: ${message}`,
+                    )
+                    .join(" · ")}
+                  action={
                     <PilotButton
                       variant="secondary"
-                      onClick={() =>
-                        unsavedLines.forEach(({ line, value }) =>
-                          storeLineCount(line.id, value, true),
-                        )
-                      }
+                      onClick={() => {
+                        setLineErrors({});
+                        focusScanner();
+                      }}
                     >
-                      Mentés újra
+                      Rendben
                     </PilotButton>
                   }
                 />
@@ -1444,47 +1744,50 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                 onPageChange={setLinePage}
               />
             </div>
-            <PilotDataTable
-              columns={countLineColumns({
-                status: detail.status,
-                newShopOnly: detail.newShopOnly,
-                canManage,
-                lineDrafts,
-                savingLineId,
-                lineError,
-                onCountEnter: (lineId) => {
-                  enteredLine.current = lineId;
-                },
-                setDraft: (lineId, value) =>
-                  setLineDrafts((previous) => ({
-                    ...previous,
-                    [lineId]: value,
-                  })),
-                saveLineCount,
-                barcode: {
-                  drafts: barcodeDrafts,
-                  savingLineId: savingBarcodeLineId,
-                  pendingCode,
-                  setDraft: (lineId, value) =>
-                    setBarcodeDrafts((previous) => ({
-                      ...previous,
-                      [lineId]: value,
-                    })),
-                  add: addLineBarcode,
-                },
-              })}
-              rows={lineView.rows}
-              rowKey={(line) => line.id}
-              rowTestId="count-line-row"
-              rowClassName={(line) =>
-                line.id === focusLineId
-                  ? "bg-sky-50"
-                  : isPendingLine(detail.status, line)
-                    ? "bg-amber-50"
-                    : ""
+            <div
+              onFocus={(event) =>
+                setInCountField("countLine" in event.target.dataset)
               }
-              minWidth={COUNT_LINE_TABLE_MIN_WIDTH}
-            />
+              onBlur={() => setInCountField(false)}
+            >
+              <PilotDataTable
+                columns={countLineColumns({
+                  status: detail.status,
+                  newShopOnly: detail.newShopOnly,
+                  canManage,
+                  lineDrafts,
+                  savingLineIds,
+                  lineErrors,
+                  onCountEnter: (lineId) => {
+                    enteredLine.current = lineId;
+                  },
+                  setDraft,
+                  saveLineCount,
+                  barcode: {
+                    drafts: barcodeDrafts,
+                    savingLineId: savingBarcodeLineId,
+                    pendingCode,
+                    setDraft: (lineId, value) =>
+                      setBarcodeDrafts((previous) => ({
+                        ...previous,
+                        [lineId]: value,
+                      })),
+                    add: addLineBarcode,
+                  },
+                })}
+                rows={lineView.rows}
+                rowKey={(line) => line.id}
+                rowTestId="count-line-row"
+                rowClassName={(line) =>
+                  line.id === focusLineId
+                    ? "bg-sky-50"
+                    : isPendingLine(detail.status, line)
+                      ? "bg-amber-50"
+                      : ""
+                }
+                minWidth={COUNT_LINE_TABLE_MIN_WIDTH}
+              />
+            </div>
             {lineView.shown === 0 ? (
               <p className="px-5 py-8 text-center text-sm text-pilot-grey-500">
                 {pendingOnly && lineSearch.trim() === ""

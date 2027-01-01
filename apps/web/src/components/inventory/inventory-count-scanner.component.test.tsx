@@ -5,12 +5,16 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import type {
-  InventoryCountDetail,
-  InventoryCountLineDetail,
-  Session,
+import {
+  INVENTORY_COUNT_LINE_CHANGED,
+  type InventoryCountDetail,
+  type InventoryCountLineDetail,
+  type Session,
+  type UpdateInventoryCountLineInput,
 } from "@acropora/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ApiError } from "@/lib/api/client";
 
 import { InventoryCountDetailPage } from "./inventory-count-detail-page";
 import { parseCount, readCountEntry } from "./inventory-count-scan";
@@ -90,18 +94,54 @@ const detailWith = (counted: Record<string, string>): InventoryCountDetail => ({
 });
 
 let stored: Record<string, string>;
+let writer: Record<string, string>;
+/** What another counter's page writes while this one is open. */
+const colleague = (lineId: string, value: number) => {
+  stored = { ...stored, [lineId]: String(value) };
+  writer = { ...writer, [lineId]: "Luca" };
+};
+const now = (): InventoryCountDetail => {
+  const detail = detailWith(stored);
+  return {
+    ...detail,
+    lines: detail.lines.map((row) =>
+      row.countedQty === null
+        ? row
+        : {
+            ...row,
+            countedByName: writer[row.id] ?? "Raktáros",
+            countedAt: "2027-01-04T10:30:00.000Z",
+          },
+    ),
+  };
+};
+/** The server's rule (`InventoryCountRepository.updateLineCount`): a number goes over what the page saw, and over nothing else. */
+const serverWrite = (lineId: string, input: UpdateInventoryCountLineInput) => {
+  const stands = stored[lineId];
+  const own = (writer[lineId] ?? "Raktáros") === "Raktáros";
+  const seen =
+    input.seenCountedQty === null || input.seenCountedQty === undefined
+      ? stands === undefined || stands === "0"
+      : Number(stands) === input.seenCountedQty;
+  const again = input.repeat && own && Number(stands) === input.countedQty;
+  if (!seen && !again)
+    throw new ApiError("Közben változott.", 409, INVENTORY_COUNT_LINE_CHANGED);
+  stored = { ...stored, [lineId]: String(input.countedQty) };
+  writer = { ...writer, [lineId]: "Raktáros" };
+  return now();
+};
+const save = async (
+  _token: string,
+  _count: string,
+  lineId: string,
+  input: UpdateInventoryCountLineInput,
+) => serverWrite(lineId, input);
 beforeEach(() => {
   localStorage.clear();
   stored = {};
-  api.detail.mockReset().mockImplementation(async () => detailWith(stored));
-  api.updateLineCount
-    .mockReset()
-    .mockImplementation(
-      async (_t: string, _c: string, lineId: string, value: number) => {
-        stored = { ...stored, [lineId]: String(value) };
-        return detailWith(stored);
-      },
-    );
+  writer = {};
+  api.detail.mockReset().mockImplementation(async () => now());
+  api.updateLineCount.mockReset().mockImplementation(save);
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -123,9 +163,10 @@ function enter() {
 }
 
 async function open() {
-  render(<InventoryCountDetailPage countId="count-1" />);
+  const page = render(<InventoryCountDetailPage countId="count-1" />);
   await screen.findByLabelText("Leltározott mennyiség – SALT");
   act(() => scannerField().focus());
+  return page;
 }
 
 describe("scan, number, Enter, and the next scan, without touching the mouse", () => {
@@ -187,7 +228,11 @@ describe("scan, number, Enter, and the next scan, without touching the mouse", (
     keys("5998200310010");
     enter();
     expect(
-      await screen.findByText(/„5998200310010” nem darabszám, nem mentettük/),
+      (
+        await screen.findAllByText(
+          /„5998200310010” nem darabszám, nem mentettük/,
+        )
+      )[0],
     ).toBeInTheDocument();
     expect(api.updateLineCount).not.toHaveBeenCalled();
     expect(countField("SALT").value).toBe("");
@@ -223,7 +268,9 @@ describe("scan, number, Enter, and the next scan, without touching the mouse", (
 describe("a number the server did not take", () => {
   it("is named by the scanner until it is saved, and the scanner keeps the focus", async () => {
     await open();
-    api.updateLineCount.mockRejectedValueOnce(new Error("Nincs hálózat."));
+    api.updateLineCount.mockRejectedValueOnce(
+      new ApiError("Nincs hálózat.", 0),
+    );
     keys(SALT);
     enter();
     await waitFor(() =>
@@ -278,7 +325,273 @@ describe("a number the server did not take", () => {
   });
 });
 
+/** Scan, number, Enter: nothing else is touched. */
+async function countByScan(code: string, sku: string, text: string) {
+  act(() => scannerField().focus());
+  keys(code);
+  enter();
+  await waitFor(() => expect(document.activeElement).toBe(countField(sku)));
+  keys(text);
+  enter();
+}
+const question = () =>
+  screen.findByRole("dialog", { name: "Ez a termék már meg van számolva" });
+const noQuestion = () => expect(screen.queryByRole("dialog")).toBeNull();
+const press = (name: string) =>
+  fireEvent.click(screen.getByRole("button", { name }));
+const sent = () =>
+  api.updateLineCount.mock.calls.map(
+    (call) => call[3] as UpdateInventoryCountLineInput,
+  );
+
+/*
+  TWO NUMBERS FOR ONE PRODUCT (acrobot 88663): it stands on the shelf and in the store room. WHAT TURNS IT RED: a colleague's number is
+  written over without a word; the second shelf's number is lost or added twice; a reader's Enter answers the question.
+*/
+describe("a product that already has a number", () => {
+  it.each([
+    ["Összeadom (5 + 3 = 8)", "8"],
+    ["Lecserélem (3)", "3"],
+    ["Mégsem (marad 5)", "5"],
+  ])("a colleague counted it meanwhile: %s", async (button, ends) => {
+    await open();
+    colleague("line-1", 5);
+    await countByScan(SALT, "SALT", "3");
+    const window = await question();
+    expect(window.textContent).toContain(
+      "Már beírva: 5 (01. 04. 11:30 · Luca)",
+    );
+    expect(stored["line-1"]).toBe("5");
+    press(button);
+    await waitFor(() => expect(stored["line-1"]).toBe(ends));
+    await waitFor(() => expect(countField("SALT").value).toBe(ends));
+    noQuestion();
+    expect(document.activeElement).toBe(scannerField());
+  });
+
+  it("asks when it is scanned again, for the same number too, and sends the sum over the number it was made from", async () => {
+    await open();
+    await countByScan(SALT, "SALT", "5");
+    await screen.findByText("Megszámolva: Termék 1 – 5");
+    await countByScan(SALT, "SALT", "5");
+    await question();
+    press("Összeadom (5 + 5 = 10)");
+    await waitFor(() => expect(stored["line-1"]).toBe("10"));
+    expect(sent().at(-1)).toEqual({ countedQty: 10, seenCountedQty: 5 });
+  });
+
+  it("shows the standing number beside the empty field, and a scan with no number changes nothing", async () => {
+    stored = { "line-1": "5" };
+    await open();
+    keys(SALT);
+    enter();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(countField("SALT")),
+    );
+    expect(countField("SALT").value).toBe("");
+    expect(screen.getByText("Már beírva: 5")).toBeInTheDocument();
+    enter();
+    await waitFor(() => expect(countField("SALT").value).toBe("5"));
+    noQuestion();
+    expect(api.updateLineCount).not.toHaveBeenCalled();
+  });
+
+  it("does not ask when a number is corrected in its field", async () => {
+    stored = { "line-1": "5" };
+    await open();
+    act(() => countField("SALT").focus());
+    keys("6");
+    enter();
+    await waitFor(() => expect(stored["line-1"]).toBe("6"));
+    noQuestion();
+  });
+
+  it("is not answered by a reader: no button has the focus, and a scanned code only brings a line", async () => {
+    await open();
+    colleague("line-1", 5);
+    await countByScan(SALT, "SALT", "3");
+    const window = await question();
+    expect(document.activeElement).toBe(window);
+    for (const key of [...PUMP, "Enter"])
+      expect(fireEvent.keyDown(window, { key })).toBe(false);
+    // and with a button reached by Tab
+    const add = screen.getByRole("button", { name: "Összeadom (5 + 3 = 8)" });
+    act(() => add.focus());
+    expect(fireEvent.keyDown(add, { key: "Enter" })).toBe(false);
+    expect(screen.getByText(/A beolvasás most nem számít/)).toBeInTheDocument();
+    expect(stored["line-1"]).toBe("5");
+    await question();
+    // the second click of a double click is not an answer
+    fireEvent.click(add, { detail: 2 });
+    await question();
+    fireEvent.click(add, { detail: 1 });
+    await waitFor(() => expect(stored["line-1"]).toBe("8"));
+  });
+
+  it("asks again when the number changed while the question was open", async () => {
+    await open();
+    colleague("line-1", 5);
+    await countByScan(SALT, "SALT", "3");
+    await question();
+    colleague("line-1", 6);
+    press("Összeadom (5 + 3 = 8)");
+    await screen.findByRole("button", { name: "Összeadom (6 + 3 = 9)" });
+    expect(stored["line-1"]).toBe("6");
+  });
+
+  it("does not open over a half typed number", async () => {
+    await open();
+    let refuse: () => void = () => undefined;
+    api.updateLineCount.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          refuse = () =>
+            reject(new ApiError("x", 409, INVENTORY_COUNT_LINE_CHANGED));
+        }),
+    );
+    await countByScan(SALT, "SALT", "3");
+    colleague("line-1", 5);
+    keys(PUMP);
+    enter();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(countField("PUMP")),
+    );
+    keys("1");
+    await act(async () => refuse());
+    await waitFor(() => expect(api.detail).toHaveBeenCalledTimes(2));
+    await act(async () => undefined);
+    noQuestion();
+    keys("12");
+    enter();
+    await question();
+    await waitFor(() => expect(stored["line-2"]).toBe("12"));
+  });
+});
+
+describe("a save whose answer never came", () => {
+  const lostAnswer = () =>
+    api.updateLineCount.mockImplementationOnce(
+      async (
+        _token: string,
+        _count: string,
+        lineId: string,
+        input: UpdateInventoryCountLineInput,
+      ) => {
+        serverWrite(lineId, input);
+        throw new ApiError("Nincs hálózat.", 0);
+      },
+    );
+
+  it("is sent again without a question, and is not counted twice", async () => {
+    await open();
+    lostAnswer();
+    await countByScan(SALT, "SALT", "5");
+    fireEvent.click(await screen.findByRole("button", { name: "Mentés újra" }));
+    expect(document.activeElement).toBe(scannerField());
+    await screen.findByText("Megszámolva: Termék 1 – 5");
+    noQuestion();
+    expect(stored["line-1"]).toBe("5");
+    expect(sent().at(-1)).toEqual({
+      countedQty: 5,
+      seenCountedQty: null,
+      repeat: true,
+    });
+  });
+
+  it("and the other shelf's number is added to it once", async () => {
+    await open();
+    lostAnswer();
+    await countByScan(SALT, "SALT", "5");
+    await screen.findByRole("button", { name: "Mentés újra" });
+    await countByScan(SALT, "SALT", "3");
+    expect((await question()).textContent).toContain(
+      "Már beírva: 5 (te, az imént)",
+    );
+    press("Összeadom (5 + 3 = 8)");
+    await waitFor(() => expect(stored["line-1"]).toBe("8"));
+    noQuestion();
+  });
+
+  it("and a sum that was not saved is asked about by the typed number, after a reload too", async () => {
+    stored = { "line-1": "5" };
+    const page = await open();
+    api.updateLineCount.mockRejectedValueOnce(
+      new ApiError("Nincs hálózat.", 0),
+    );
+    await countByScan(SALT, "SALT", "3");
+    await question();
+    press("Összeadom (5 + 3 = 8)");
+    await screen.findByText(/nincs elmentve/);
+    page.unmount();
+    colleague("line-1", 6);
+    await open();
+    fireEvent.click(await screen.findByRole("button", { name: "Mentés újra" }));
+    await question();
+    press("Összeadom (6 + 3 = 9)");
+    await waitFor(() => expect(stored["line-1"]).toBe("9"));
+  });
+
+  it("does not write over what a colleague counted since", async () => {
+    await open();
+    api.updateLineCount.mockRejectedValueOnce(
+      new ApiError("Nincs hálózat.", 0),
+    );
+    await countByScan(SALT, "SALT", "4");
+    await screen.findByRole("button", { name: "Mentés újra" });
+    colleague("line-1", 7);
+    press("Mentés újra");
+    await question();
+    expect(stored["line-1"]).toBe("7");
+    press("Mégsem (marad 7)");
+    await waitFor(() => expect(countField("SALT").value).toBe("7"));
+    expect(screen.queryByText(/nincs elmentve/)).toBeNull();
+  });
+});
+
+describe("what holds the close back", () => {
+  const close = () =>
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: "Korrekció indítása",
+    });
+
+  it("a save on its way, and a number that was not saved", async () => {
+    stored = { "line-1": "1", "line-2": "2", "line-3": "3" };
+    await open();
+    expect(close().disabled).toBe(false);
+    let refuse: () => void = () => undefined;
+    api.updateLineCount.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          refuse = () => reject(new ApiError("Nincs hálózat.", 0));
+        }),
+    );
+    act(() => countField("SALT").focus());
+    keys("6");
+    enter();
+    await waitFor(() => expect(close().disabled).toBe(true));
+    expect(screen.getByText(/Egy szám mentése még fut/)).toBeInTheDocument();
+    await act(async () => refuse());
+    expect(screen.getByText(/Van el nem mentett szám/)).toBeInTheDocument();
+    expect(close().disabled).toBe(true);
+    press("Mentés újra");
+    await waitFor(() => expect(close().disabled).toBe(false));
+  });
+});
+
 describe("what was written into a count field", () => {
+  it("keeps what was refused in sight after the next save", async () => {
+    await open();
+    await countByScan(SALT, "SALT", "55998200310010");
+    await countByScan(PUMP, "PUMP", "2");
+    await screen.findByText("Megszámolva: Termék 2 – 2");
+    expect(
+      screen.getByText(/Termék 1: „55998200310010” nem darabszám/),
+    ).toBeInTheDocument();
+    await countByScan(SALT, "SALT", "5");
+    await screen.findByText("Megszámolva: Termék 1 – 5");
+    expect(screen.queryByText("Amit beírtál, nem darabszám")).toBeNull();
+  });
+
   it("reads a count with a comma or a point, and nothing that is not one", () => {
     expect(parseCount(" 2,5 ")).toBe(2.5);
     expect(parseCount("0")).toBe(0);
@@ -300,5 +613,21 @@ describe("what was written into a count field", () => {
       line: { sku: "PUMP" },
     });
     expect(readCountEntry("99999999999", lines)).toEqual({ kind: "refused" });
+    // the letters are turned back to find a code, never to make a count
+    expect(readCountEntry("9ö", lines)).toEqual({ kind: "refused" });
+    expect(readCountEntry("426ö11945ö486", lines)).toMatchObject({
+      kind: "scan",
+      count: null,
+    });
+    expect(readCountEntry("5ö426ö11945ö486", lines)).toEqual({
+      kind: "refused",
+    });
+    // the zero belongs to the count
+    expect(readCountEntry(`50${SALT}`, lines)).toMatchObject({
+      kind: "scan",
+      count: 50,
+    });
+    expect(readCountEntry(`7${PUMP}`, lines)).toMatchObject({ count: 7 });
+    expect(readCountEntry(`70${PUMP}`, lines)).toEqual({ kind: "refused" });
   });
 });
