@@ -11,7 +11,10 @@ vi.mock("next/font/local", () => ({
 }));
 
 const navigation = vi.hoisted(() => ({ push: vi.fn() }));
-const api = vi.hoisted(() => ({ paymentSummary: vi.fn() }));
+const api = vi.hoisted(() => ({
+  paymentSummary: vi.fn(),
+  returnLoyaltyIssues: vi.fn(),
+}));
 const auth = vi.hoisted(() => ({ session: null as Session | null }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => navigation }));
@@ -81,6 +84,8 @@ const budapestToday = () =>
 
 beforeEach(() => {
   auth.session = ownerSession;
+  api.returnLoyaltyIssues.mockReset();
+  api.returnLoyaltyIssues.mockResolvedValue([]);
   api.paymentSummary.mockReset();
   api.paymentSummary.mockImplementation(
     async (_token: string, query: { from: string; to: string }) =>
@@ -98,6 +103,47 @@ describe("PilotPosSummaryPage", () => {
     render(createElement(PilotPosSummaryPage));
     const back = await screen.findByRole("link", { name: "Pénztár" });
     expect(back).toHaveAttribute("href", "/pos");
+  });
+
+  // WHAT TURNS IT RED: points we owe a customer are nowhere on the page, or an unreadable list looks like an empty one (3b24c63d)
+  it("says which returns' points have not got back, with the way to the sale; and when it cannot tell", async () => {
+    const quiet = render(createElement(PilotPosSummaryPage));
+    await screen.findByRole("link", { name: "Pénztár" });
+    await waitFor(() =>
+      expect(api.returnLoyaltyIssues).toHaveBeenCalledWith("token-owner"),
+    );
+    expect(screen.queryByText(/pontja nem ment vissza/)).toBeNull();
+    quiet.unmount();
+
+    const issue = {
+      returnId: "r1",
+      number: "VISSZ-1",
+      saleId: "sale-1",
+      orderNumber: "POS-0001",
+      occurredAt: "2026-12-23T10:00:00.000Z",
+      points: 333,
+      state: "DIVERGED",
+      reason: "GAVE_UP",
+    };
+    api.returnLoyaltyIssues.mockResolvedValue([
+      issue,
+      { ...issue, returnId: "r2", orderNumber: "POS-0002", state: "PENDING" },
+    ]);
+    const owed = render(createElement(PilotPosSummaryPage));
+    expect(
+      await screen.findByText("2 visszavétel pontja nem ment vissza a vevőnek"),
+    ).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: "POS-0001" });
+    expect(link).toHaveAttribute("href", "/pos/sale-1");
+    expect(link.closest("li")).toHaveTextContent("VISSZ-1, 333 pont, elakadt");
+    expect(
+      screen.getByRole("link", { name: "POS-0002" }).closest("li"),
+    ).toHaveTextContent("több mint egy órája vár");
+    owed.unmount();
+
+    api.returnLoyaltyIssues.mockRejectedValue(new Error("Nincs kapcsolat."));
+    render(createElement(PilotPosSummaryPage));
+    expect(await screen.findByText(/^Nem tudni, van-e/)).toBeInTheDocument();
   });
 
   it("links to the sales list of the SAME range (the days travel in the address)", async () => {

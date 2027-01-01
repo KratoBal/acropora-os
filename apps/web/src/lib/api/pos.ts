@@ -10,6 +10,7 @@ import type {
   PosLoyaltyReversalView,
   PosProductSearchResult,
   PosPaymentSummaryResponse,
+  PosReturnLoyaltyIssue,
   PosReturnView,
   PosSaleDetail,
   PosSaleListResponse,
@@ -120,6 +121,31 @@ export const posApi = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
+      },
+    );
+  },
+  // a visszavétellel visszajáró pont, ami még nem ért a vevőhöz (3b24c63d)
+  returnLoyaltyIssues(token: string) {
+    return apiRequest<PosReturnLoyaltyIssue[]>(
+      "/pos/returns/loyalty-issues",
+      token,
+    );
+  },
+  retryReturnLoyalty(token: string, returnId: string) {
+    return apiRequest<PosReturnView>(
+      `/pos/returns/${encodeURIComponent(returnId)}/loyalty/retry`,
+      token,
+      { method: "POST" },
+    );
+  },
+  resolveReturnLoyalty(token: string, returnId: string, note: string) {
+    return apiRequest<PosReturnView>(
+      `/pos/returns/${encodeURIComponent(returnId)}/loyalty/resolve`,
+      token,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ note }),
       },
     );
   },
