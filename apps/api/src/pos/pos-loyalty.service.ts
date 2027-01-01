@@ -137,29 +137,19 @@ export class PosLoyaltyService {
     paidShare: Prisma.Decimal;
   }): Promise<PosSaleLoyalty | undefined> {
     if (!this.enabled) return undefined;
-    // one read for the base and for the first try; its failure is the try's to record
-    const settings = this.shop.settings();
+    // the row is written before the shop is asked: a slow shop, or a restart meanwhile, leaves it for the scheduler (barracuda, #3862)
     const row = await this.rows.ensureRow({
       salesOrderId: sale.id,
       customerId: sale.customerId,
-      basisGross: await this.basisOf(
-        sale,
-        // a shop that does not answer now: sale items are left out, as its default is
-        await settings.then(
-          (read) => read.onSaleItems,
-          () => false,
-        ),
-      ),
+      basisGross: await this.basisOf(sale),
     });
-    return this.attempt(row.id, sale.orderNumber, settings);
+    return this.attempt(row.id, sale.orderNumber, sale.totalGross);
   }
 
-  /** What earns points: the money paid, without the sale items unless the webshop's setting lets them in (the webshop's own rule). */
+  /** What earns points: the money paid, without the sale items, which is the webshop's own rule and its setting's default. */
   private async basisOf(
     sale: Parameters<PosLoyaltyService["accrueForSale"]>[0],
-    onSaleItems: boolean,
   ): Promise<Prisma.Decimal.Value> {
-    if (onSaleItems) return sale.totalGross;
     const onSale = await this.rows.variantsOnSale(
       sale.lines.flatMap((line) => (line.variantId ? [line.variantId] : [])),
       new Date(),
@@ -169,25 +159,30 @@ export class PosLoyaltyService {
       : receiptAccrualBasis(sale, onSale);
   }
 
-  /** Egy próba: a sor PENDING állapotából DONE, SKIPPED, vagy marad PENDING (egy hiba a sorban, nem kivétel). */
+  /**
+   * Egy próba: a sor PENDING állapotából DONE, SKIPPED, vagy marad PENDING (egy hiba a sorban, nem kivétel). `moneyPaid`: az eladás
+   * első próbája adja; ez lesz az alap, ha a webshop beállítása az akciós tételt is beengedi. Egy későbbi próba a sor alapjával megy.
+   */
   async attempt(
     rowId: string,
     orderNumber?: string,
-    read?: ReturnType<PosLoyaltyShop["settings"]>,
+    moneyPaid?: string,
   ): Promise<PosSaleLoyalty> {
-    const row = await this.rows.find(rowId);
+    let row = await this.rows.find(rowId);
     if (!row) throw new Error(`Nincs ilyen jóváírás-sor: ${rowId}`);
     if (row.state !== "PENDING") return loyaltyView(row);
     const attempts = row.attempts + 1;
 
     let settings: Awaited<ReturnType<PosLoyaltyShop["settings"]>>;
     try {
-      settings = await (read ?? this.shop.settings());
+      settings = await this.shop.settings();
     } catch (error) {
       return this.later(row, attempts, error);
     }
     if (!settings.accrualEnabled)
       return this.skip(row, attempts, "ACCRUAL_OFF", settings.percent, 0);
+    if (settings.onSaleItems && moneyPaid && !row.basisGross.eq(moneyPaid))
+      row = await this.rows.update(row.id, { basisGross: moneyPaid });
     const points = posAccrualPoints(
       row.basisGross,
       settings.percent,
