@@ -76,6 +76,13 @@ function memoryRows() {
       const next = {
         ...rows.get(id)!,
         ...data,
+        ...(data.basisGross === undefined
+          ? {}
+          : {
+              basisGross: new Prisma.Decimal(
+                data.basisGross as Prisma.Decimal.Value,
+              ),
+            }),
         updatedAt: new Date(),
       } as PosLoyaltyAccrual;
       rows.set(id, next);
@@ -113,6 +120,8 @@ type ShopCall = {
 
 function build(options: {
   settings?: Awaited<ReturnType<PosLoyaltyShop["settings"]>> | Error;
+  /** Runs when the webshop is asked for its settings. */
+  asked?: () => void;
   link?: () => Promise<{ medusaCustomerId: string; source: string }>;
   adjust?: (
     call: ShopCall,
@@ -129,6 +138,7 @@ function build(options: {
   const calls: ShopCall[] = [];
   const shop: PosLoyaltyShop = {
     settings: async () => {
+      options.asked?.();
       const s = options.settings ?? {
         accrualEnabled: true,
         percent: 3,
@@ -227,7 +237,7 @@ describe("PosLoyaltyService.accrueForSale (e295215d, 3rd slice)", () => {
   });
 
   it("the webshop's setting that lets the sale items in counts at the till too", async () => {
-    const { service, calls, onSale } = build({
+    const { service, calls, rows, onSale } = build({
       settings: {
         accrualEnabled: true,
         percent: 3,
@@ -239,6 +249,18 @@ describe("PosLoyaltyService.accrueForSale (e295215d, 3rd slice)", () => {
     onSale.add("akcios-v2");
     await service.accrueForSale(sale);
     assert.equal(calls[0]!.points, 300);
+    assert.equal(Number([...rows.values()][0]!.basisGross), 10000);
+  });
+
+  it("the row is there before the webshop is asked: a slow answer or a restart leaves it for the scheduler", async () => {
+    const seen: number[] = [];
+    const memory = build({
+      asked: () => {
+        seen.push(memory.rows.size);
+      },
+    });
+    await memory.service.accrueForSale(sale);
+    assert.deepEqual(seen, [1]);
   });
 
   it("a webshop that does not answer: the row waits, with the sale items left out of its base", async () => {
