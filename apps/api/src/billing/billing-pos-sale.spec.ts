@@ -549,16 +549,22 @@ describe("the invoice of a sale paid with points", () => {
   });
 
   it("comes to the money paid at every number of points, also when they paid for everything", () => {
-    for (let points = 1; points <= 3000; points += 7)
-      assert.equal(
-        printed({
-          ...SALE,
-          loyaltyRedeemedPoints: points,
-          loyaltyRedeemedHuf: d(String(points)),
-        }),
-        3000 - points,
-        String(points),
-      );
+    // half the goods at each rate: an odd number of points is two halves of a forint
+    const halves = {
+      ...SALE,
+      lines: SALE.lines.map((line) => ({ ...line, lineGross: d("1500") })),
+    };
+    for (const row of [SALE, halves])
+      for (let points = 1; points <= 3000; points += 7)
+        assert.equal(
+          printed({
+            ...row,
+            loyaltyRedeemedPoints: points,
+            loyaltyRedeemedHuf: d(String(points)),
+          }),
+          3000 - points,
+          String(points),
+        );
     const whole = {
       ...SALE,
       loyaltyRedeemedPoints: 3000,
