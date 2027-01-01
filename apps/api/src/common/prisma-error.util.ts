@@ -51,6 +51,16 @@ export function isPrismaErrorCode(error: unknown, code: string): boolean {
   return getPrismaErrorCode(error) === code;
 }
 
+/// The SQLSTATE of a failed raw query (Prisma's P2010 carries it as
+/// `meta.code`), undefined for every other error.
+export function rawQuerySqlState(error: unknown): string | undefined {
+  if (getPrismaErrorCode(error) !== "P2010") return undefined;
+  const meta = (error as { meta?: unknown }).meta;
+  return typeof meta === "object" && meta !== null && "code" in meta
+    ? String(meta.code)
+    : undefined;
+}
+
 /// True when `error` is a Prisma P2002 (unique constraint violation) whose
 /// `meta.target` mentions `targetField` - e.g. the name of the unique
 /// column/index that was violated. `target` can be a string or a string

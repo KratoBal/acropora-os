@@ -1,4 +1,4 @@
-import { isPrismaErrorCode } from "./prisma-error.util.js";
+import { isPrismaErrorCode, rawQuerySqlState } from "./prisma-error.util.js";
 
 /// Prisma's own code for "Transaction failed due to a write conflict or a
 /// deadlock. Please retry your transaction" - the exact message this
@@ -23,6 +23,20 @@ import { isPrismaErrorCode } from "./prisma-error.util.js";
 /// re-reads current state from scratch.
 const SERIALIZATION_CONFLICT_ERROR_CODE = "P2034";
 
+/// The same two aborts when a RAW query ran into them (a `FOR UPDATE`, an
+/// advisory lock): Prisma names them by its general raw-query code, P2010,
+/// and only the SQLSTATE says that the transaction can be tried again.
+/// 40001 is a serialization failure, 40P01 a deadlock; Postgres has rolled
+/// the whole transaction back in both.
+const RETRYABLE_SQL_STATES: readonly string[] = ["40001", "40P01"];
+
+function isRetryableConflict(error: unknown): boolean {
+  return (
+    isPrismaErrorCode(error, SERIALIZATION_CONFLICT_ERROR_CODE) ||
+    RETRYABLE_SQL_STATES.includes(rawQuerySqlState(error) ?? "")
+  );
+}
+
 function jitteredBackoffMs(attempt: number): number {
   // Small, capped, linearly-increasing base (50ms/100ms/150ms/...) plus up
   // to 50ms of jitter - enough to de-correlate two competing retries
@@ -38,7 +52,8 @@ function delay(ms: number): Promise<void> {
 }
 
 /// Retries `operation` up to `maxAttempts` times, but ONLY when it rejects
-/// with Prisma's P2034 (Postgres serialization-conflict) error code - every
+/// with Postgres' serialization conflict or deadlock (Prisma's P2034, or
+/// P2010 with that SQLSTATE) - every
 /// other error (a real business error, a different Prisma error code, a
 /// non-Prisma exception) is rethrown immediately on the very first
 /// attempt, never retried. `operation` is expected to run one complete,
@@ -65,11 +80,7 @@ export async function retryOnSerializationConflict<T>(
     try {
       return await operation();
     } catch (error) {
-      const isRetryable = isPrismaErrorCode(
-        error,
-        SERIALIZATION_CONFLICT_ERROR_CODE,
-      );
-      if (!isRetryable || attempt >= maxAttempts) {
+      if (!isRetryableConflict(error) || attempt >= maxAttempts) {
         throw error;
       }
       await delay(jitteredBackoffMs(attempt));
