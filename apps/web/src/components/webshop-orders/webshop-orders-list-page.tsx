@@ -34,7 +34,6 @@ import { useAuth } from "@/components/auth/auth-provider";
 import {
   PilotButton,
   PilotInput,
-  PilotSegmentedControl,
   PilotSelect,
   PilotThemeRoot,
 } from "@/components/pilot/pilot-ui";
@@ -92,6 +91,12 @@ export function paymentText(item: WebshopOrderListItem): string {
   const state = item.payment.state
     ? WEBSHOP_ORDER_PAYMENT_STATE_LABELS[item.payment.state]
     : null;
+  // „Fizetés átvételkor · Átvételkor fizet” would say one thing twice
+  if (
+    item.payment.state === "ON_RECEIPT" &&
+    item.payment.method === "Fizetés átvételkor"
+  )
+    return state!;
   return [item.payment.method, state].filter(Boolean).join(" · ") || "—";
 }
 
@@ -394,6 +399,18 @@ const MORE_FILTER_KEYS = [
 const withChosen = (choices: string[] = [], chosen: string | null) =>
   chosen && !choices.includes(chosen) ? [chosen, ...choices] : choices;
 
+/**
+ * WHICH ORDERS THE PAGE READS (card 20ee0dde; Luca at the first live trial could not find a closed order): the open ones are the default
+ * and a choice of the status filter, not a view beside it. A status or a search reaches every order; „Nyitottak” picked over a search
+ * narrows it. Saved links with `view=all` read as before.
+ */
+export function orderScope(params: URLSearchParams): "open" | "all" {
+  if (params.get("status")) return "all";
+  const view = params.get("view");
+  if (view === "all" || view === "open") return view;
+  return params.get("q")?.trim() ? "all" : "open";
+}
+
 export function WebshopOrdersListPage() {
   const { session } = useAuth();
   const router = useRouter();
@@ -478,13 +495,9 @@ export function WebshopOrdersListPage() {
       setLoading(true);
       setError(null);
       try {
-        setData(
-          await webshopOrdersApi.list(
-            token,
-            new URLSearchParams(paramsKey),
-            signal,
-          ),
-        );
+        const query = new URLSearchParams(paramsKey);
+        query.set("view", orderScope(query));
+        setData(await webshopOrdersApi.list(token, query, signal));
         setNow(Date.now());
       } catch (cause) {
         if (!(cause instanceof DOMException && cause.name === "AbortError"))
@@ -517,7 +530,12 @@ export function WebshopOrdersListPage() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       if (search === (new URLSearchParams(paramsKey).get("q") ?? "")) return;
-      replace((next) => (search ? next.set("q", search) : next.delete("q")));
+      replace((next) => {
+        if (search) next.set("q", search);
+        else next.delete("q");
+        // a new search reaches every order, whatever the last one was narrowed to
+        if (next.get("view") === "open") next.delete("view");
+      });
     }, 350);
     return () => window.clearTimeout(timer);
   }, [paramsKey, replace, search]);
@@ -529,7 +547,7 @@ export function WebshopOrdersListPage() {
     setSearch("");
     replace((next) => FILTER_KEYS.forEach((key) => next.delete(key)));
   };
-  const view = params.get("view") === "all" ? "all" : "open";
+  const view = orderScope(params);
   const sort =
     (params.get("sort") as WebshopOrderSortField | null) ?? "createdAt";
   const direction = params.get("direction") === "asc" ? "asc" : "desc";
@@ -898,16 +916,6 @@ export function WebshopOrdersListPage() {
         </button>
       </div>
 
-      <PilotSegmentedControl
-        options={["Nyitott", "Összes"]}
-        value={view === "all" ? "Összes" : "Nyitott"}
-        onChange={(value) =>
-          replace((next) =>
-            value === "Összes" ? next.set("view", "all") : next.delete("view"),
-          )
-        }
-      />
-
       <section className="rounded-2xl border border-pilot-grey-200 bg-white p-5">
         <div className="flex flex-wrap items-center gap-3">
           <div className="min-w-[240px] flex-[2_1_320px]">
@@ -944,19 +952,25 @@ export function WebshopOrdersListPage() {
           <PilotSelect
             chevron
             aria-label="Státusz"
-            value={params.get("status") ?? ""}
+            value={params.get("status") ?? view}
             onChange={(value) =>
-              value === "cancelled"
-                ? // canceled orders are not open: the filter shows them in the all view
-                  replace((next) => {
-                    next.set("status", value);
-                    next.set("view", "all");
-                  })
-                : setParam("status", value)
+              replace((next) => {
+                if (value === "open" || value === "all") {
+                  next.delete("status");
+                  next.set("view", value);
+                  // the default: no parameter, unless a search would reach further
+                  if (value === "open" && !next.get("q")) next.delete("view");
+                } else {
+                  next.set("status", value);
+                  // the status cleared later leaves every order, not the open ones
+                  next.set("view", "all");
+                }
+              })
             }
             className="min-w-[180px] flex-[1_1_180px] [&_select]:h-10"
           >
-            <option value="">Minden státusz</option>
+            <option value="open">Nyitottak</option>
+            <option value="all">Minden státusz</option>
             {WEBSHOP_ORDER_STATUSES.map((status) => (
               <option key={status} value={status}>
                 {WEBSHOP_ORDER_STATUS_LABELS[status]}
@@ -999,6 +1013,18 @@ export function WebshopOrdersListPage() {
             </button>
           ) : null}
         </div>
+        {view === "open" ? (
+          <p className="mt-3 text-xs text-pilot-grey-600">
+            Csak a nyitott rendelések látszanak, a lezárt és a lemondott nem.{" "}
+            <button
+              type="button"
+              onClick={() => replace((next) => next.set("view", "all"))}
+              className="bg-transparent text-pilot-accent-warm-text underline-offset-2 hover:underline"
+            >
+              Minden rendelés mutatása
+            </button>
+          </p>
+        ) : null}
         {moreOpen ? (
           <div className="mt-3 flex flex-wrap gap-3 border-t border-pilot-grey-200 pt-3">
             <PilotSelect
@@ -1166,7 +1192,7 @@ export function WebshopOrdersListPage() {
             }
             description={
               view === "open"
-                ? "Minden rendelés feldolgozva. Az „Összes” nézet a lezártakat is mutatja."
+                ? "Minden rendelés feldolgozva. A „Minden státusz” a lezártakat is mutatja."
                 : "Az új webshop első rendelése itt jelenik meg."
             }
           />

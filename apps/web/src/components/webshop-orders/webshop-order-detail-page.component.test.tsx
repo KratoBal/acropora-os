@@ -5331,9 +5331,34 @@ describe("a cancelled order", () => {
     ).toBeTruthy();
   });
 
+  it("an order paid on receipt says so, with no held and no due amount (40b2df5e)", async () => {
+    for (const [method, authorized] of [
+      ["Fizetés átvételkor", 9600],
+      ["Utánvét", 0],
+    ] as const) {
+      const payment = {
+        method,
+        state: "ON_RECEIPT" as const,
+        authorized,
+        toCapture: 9600,
+        captured: 0,
+        refunded: 0,
+        stripePaymentIntentId: null,
+      };
+      const view = await show({ ...open, payment });
+      expect(screen.getByText("Átvételkor fizet")).toBeTruthy();
+      expect(screen.getByText("Átvételkor fizetendő")).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(/Zárol|Levon/);
+      view.unmount();
+      const over = await show({ ...cancelled, payment });
+      expect(screen.queryByText("Átvételkor fizetendő")).toBeNull();
+      over.unmount();
+    }
+  });
+
   it("shows no amount to capture and offers no shortage; the open order has both", async () => {
     const payment = {
-      method: "Utánvét",
+      method: "Stripe",
       state: "AWAITING" as const,
       authorized: 0,
       toCapture: 9600,

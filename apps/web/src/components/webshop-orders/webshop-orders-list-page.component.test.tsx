@@ -1077,6 +1077,100 @@ describe("an order canceled in the shop", () => {
     expect(line.textContent).not.toContain("Nincs státusz");
   });
 
+  // card 20ee0dde. WHAT TURNS IT RED: a search or a status stays inside the open orders, or the default hides that it is a filter.
+  it("reads the open orders by default and says so; a status, a search or the saved all link reaches every order", async () => {
+    api.list.mockResolvedValue(response([order()]));
+    for (const [link, view, chosen] of [
+      ["", "open", "open"],
+      ["view=all", "all", "all"],
+      ["status=closed", "all", "closed"],
+      ["status=closed&view=open", "all", "closed"],
+      ["q=Kov%C3%A1cs", "all", "all"],
+      ["q=Kov%C3%A1cs&view=open", "open", "open"],
+      ["stage=invoice", "open", "open"],
+    ]) {
+      nav.params = new URLSearchParams(link);
+      api.list.mockClear();
+      const page = render(createElement(WebshopOrdersListPage));
+      await row(/#38 megnyitása$/);
+      expect(api.list.mock.calls[0]![1].get("view")).toBe(view);
+      expect(
+        (screen.getByRole("combobox", { name: "Státusz" }) as HTMLSelectElement)
+          .value,
+      ).toBe(chosen);
+      expect(!!screen.queryByText(/Csak a nyitott rendelések látszanak/)).toBe(
+        view === "open",
+      );
+      page.unmount();
+    }
+  });
+
+  it("„Nyitottak” and „Minden státusz” are choices of the status filter, and the open list leads to every order", async () => {
+    api.list.mockResolvedValue(response([order()]));
+    const pick = async (link: string, act: () => void) => {
+      nav.params = new URLSearchParams(link);
+      const page = render(createElement(WebshopOrdersListPage));
+      await row(/#38 megnyitása$/);
+      act();
+      page.unmount();
+      return String(nav.replace.mock.calls.at(-1)?.[0]);
+    };
+    const choose = (value: string) => () =>
+      fireEvent.change(screen.getByRole("combobox", { name: "Státusz" }), {
+        target: { value },
+      });
+    const at = "/webshop/rendelesek";
+    expect(await pick("status=closed&view=all", choose("open"))).toBe(at);
+    expect(await pick("status=closed&view=all", choose("all"))).toBe(
+      `${at}?view=all`,
+    );
+    expect(await pick("", choose("closed"))).toBe(
+      `${at}?status=closed&view=all`,
+    );
+    expect(await pick("q=anna", choose("open"))).toBe(`${at}?q=anna&view=open`);
+    expect(
+      await pick("", () =>
+        fireEvent.click(
+          screen.getByRole("button", { name: "Minden rendelés mutatása" }),
+        ),
+      ),
+    ).toBe(`${at}?view=all`);
+    expect(screen.queryByRole("button", { name: "Összes" })).toBeNull();
+  });
+
+  it("a new search leaves the open orders it was narrowed to", async () => {
+    nav.params = new URLSearchParams("q=anna&view=open");
+    api.list.mockResolvedValue(response([order()]));
+    render(createElement(WebshopOrdersListPage));
+    await row(/#38 megnyitása$/);
+    fireEvent.change(screen.getByRole("textbox", { name: "Keresés" }), {
+      target: { value: "béla" },
+    });
+    await vi.waitFor(() =>
+      expect(nav.replace).toHaveBeenLastCalledWith(
+        `/webshop/rendelesek?${new URLSearchParams({ q: "béla" })}`,
+      ),
+    );
+  });
+
+  it("an order paid on receipt reads so, once (40b2df5e)", async () => {
+    viewport(false);
+    const paid = (id: string, method: string) =>
+      order({
+        id,
+        payment: { ...order().payment, method, state: "ON_RECEIPT" },
+      });
+    api.list.mockResolvedValue(
+      response([
+        paid("order_a", "Utánvét"),
+        paid("order_b", "Fizetés átvételkor"),
+      ]),
+    );
+    render(createElement(WebshopOrdersListPage));
+    expect(await screen.findByText("Utánvét · Átvételkor fizet")).toBeTruthy();
+    expect(screen.getByText("Átvételkor fizet")).toBeTruthy();
+  });
+
   it("the status filter offers Lemondva, which opens the all view with it", async () => {
     api.list.mockResolvedValue(response([order()]));
     render(createElement(WebshopOrdersListPage));

@@ -247,6 +247,8 @@ export function webshopProformaExpired(
 
 export type WebshopOrderPaymentState =
   | "AWAITING"
+  /** Cash on delivery or pay at the store, nothing taken yet (card 40b2df5e): no money is held anywhere, the customer pays on receipt. */
+  | "ON_RECEIPT"
   | "AUTHORIZED"
   | "CAPTURED"
   /** An advance arrived by transfer, the balance not yet (card d31a66a3, 2b): part of the order is paid. */
@@ -261,6 +263,7 @@ export const WEBSHOP_ORDER_PAYMENT_STATE_LABELS: Record<
   string
 > = {
   AWAITING: "Fizetésre vár",
+  ON_RECEIPT: "Átvételkor fizet",
   AUTHORIZED: "Zárolva",
   CAPTURED: "Levonva",
   PARTIALLY_CAPTURED: "Előleg fizetve",
