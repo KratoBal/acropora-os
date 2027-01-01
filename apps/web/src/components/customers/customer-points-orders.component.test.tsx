@@ -113,6 +113,7 @@ const order = (
   businessStatus: "CLOSED",
   totalGross: "12500",
   returnedGross: null,
+  returnedPoints: 0,
   currency: "HUF",
   orderedAt: "2026-11-20T10:00:00.000Z",
   href: "/webshop/so_1",
@@ -126,6 +127,9 @@ describe("CustomerOrdersPanel", () => {
     expect(customerOrderState({ ...till, returnedGross: "4500" })).toBe(
       "Eladva, visszavétel: 4500 Ft",
     );
+    expect(
+      customerOrderState({ ...till, returnedGross: "0", returnedPoints: 900 }),
+    ).toBe("Eladva, visszavétel: 900 pont");
   });
 
   it("lists the orders, newest first as served, each number a link to its own page; a channel without a page has none", async () => {

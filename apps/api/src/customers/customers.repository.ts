@@ -14,7 +14,10 @@ import type {
 } from "@acropora/types";
 
 import { listOrderBy } from "../common/list-sort.js";
-import { posReturnedGross } from "../pos/pos-return.rules.js";
+import {
+  posReturnedGross,
+  posReturnedPoints,
+} from "../pos/pos-return.rules.js";
 import { CUSTOMER_LIST_SORT } from "./customer-list-sort.js";
 import { withUniqueCode } from "../common/unique-code.util.js";
 import {
@@ -335,7 +338,9 @@ export class CustomersRepository extends Repository {
           currency: true,
           orderedAt: true,
           createdAt: true,
-          posReturns: { select: { totalGross: true, loyaltyHuf: true } },
+          posReturns: {
+            select: { totalGross: true, loyaltyHuf: true, loyaltyPoints: true },
+          },
         },
       }),
     ]);
@@ -697,7 +702,11 @@ function customerOrderItem(row: {
   currency: string;
   orderedAt: Date | null;
   createdAt: Date;
-  posReturns: { totalGross: Prisma.Decimal; loyaltyHuf: Prisma.Decimal }[];
+  posReturns: {
+    totalGross: Prisma.Decimal;
+    loyaltyHuf: Prisma.Decimal;
+    loyaltyPoints: number;
+  }[];
 }): CustomerOrderListItem {
   return {
     id: row.id,
@@ -707,6 +716,7 @@ function customerOrderItem(row: {
     businessStatus: row.businessStatus,
     totalGross: row.totalGross.toString(),
     returnedGross: posReturnedGross(row.posReturns),
+    returnedPoints: posReturnedPoints(row.posReturns),
     currency: row.currency,
     orderedAt: (row.orderedAt ?? row.createdAt).toISOString(),
     href: customerOrderHref(row.channel, row.id),

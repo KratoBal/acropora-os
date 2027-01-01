@@ -7,7 +7,7 @@ import type {
   SalesOrderLineSyncStatus,
 } from "@acropora/types";
 
-import { posReturnedGross } from "./pos-return.rules.js";
+import { posReturnedGross, posReturnedPoints } from "./pos-return.rules.js";
 
 // Hand-written instead of `Prisma.SalesOrderGetPayload<...>`: several of the
 // fields read here (warehouseId, soldById, paymentMethod, unasInvoiceStatus,
@@ -75,7 +75,11 @@ export interface SalesOrderListWithRelations {
   createdAt: Date;
   customer: { displayName: string } | null;
   soldBy: { displayName: string } | null;
-  posReturns: { totalGross: Prisma.Decimal; loyaltyHuf: Prisma.Decimal }[];
+  posReturns: {
+    totalGross: Prisma.Decimal;
+    loyaltyHuf: Prisma.Decimal;
+    loyaltyPoints: number;
+  }[];
   _count: { lines: number };
 }
 
@@ -135,6 +139,7 @@ export function toPosSaleListItem(
     soldByName: order.soldBy?.displayName ?? null,
     totalGross: order.totalGross.toString(),
     returnedGross: posReturnedGross(order.posReturns),
+    returnedPoints: posReturnedPoints(order.posReturns),
     lineCount: order._count.lines,
     createdAt: order.createdAt.toISOString(),
   };

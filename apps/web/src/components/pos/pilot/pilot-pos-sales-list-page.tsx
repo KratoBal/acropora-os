@@ -22,6 +22,7 @@ import {
   formatMoney,
   hasPermission,
   PERMISSIONS,
+  posReturnBackText,
   type PosPaymentMethod,
   type PosSaleListResponse,
 } from "@acropora/types";
@@ -279,7 +280,11 @@ export function PilotPosSalesListPage({
                     </span>
                     {sale.returnedGross != null ? (
                       <span className="mt-1 block text-[13px] font-medium text-pilot-amber-700">
-                        Visszavétel: {formatMoney(sale.returnedGross, "HUF")}
+                        Visszavétel:{" "}
+                        {posReturnBackText({
+                          money: Number(sale.returnedGross),
+                          points: sale.returnedPoints,
+                        })}
                       </span>
                     ) : null}
                   </span>

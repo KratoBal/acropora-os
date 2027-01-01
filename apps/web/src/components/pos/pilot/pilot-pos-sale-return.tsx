@@ -5,6 +5,7 @@ import {
   formatMoney,
   POS_RETURN_NOTE_MAX,
   posReturnBack,
+  posReturnBackText,
   posReturnLineGross,
   type CreatePosReturnInput,
   type PosPaymentMethod,
@@ -55,15 +56,6 @@ const grossOf = (line: PosSaleReturnableLine, quantity: number): number =>
     returnedGross: Number(line.paidGross) - Number(line.returnableGross),
     quantity,
   });
-
-/** What goes back, in words: "667 Ft", "667 Ft és 333 pont", "333 pont". */
-const backText = ({ money, points }: PosReturnBack): string =>
-  [
-    money > 0 || points === 0 ? forint(money) : null,
-    points > 0 ? `${points} pont` : null,
-  ]
-    .filter(Boolean)
-    .join(" és ");
 
 const backOf = (row: PosReturnView): PosReturnBack => ({
   money: Number(row.refundGross),
@@ -261,7 +253,7 @@ export function PilotPosSaleReturn({
         action={
           state.returns.length > 0 ? (
             <PilotBadge variant="amber">
-              {backText(returnedTotal)} visszaadva
+              {posReturnBackText(returnedTotal)} visszaadva
             </PilotBadge>
           ) : undefined
         }
@@ -274,7 +266,7 @@ export function PilotPosSaleReturn({
           >
             <p className="font-semibold">
               A visszavétel rögzítve ({done.number}). Visszajár a vevőnek:{" "}
-              {backText(backOf(done))}.
+              {posReturnBackText(backOf(done))}.
             </p>
             <Steps steps={outsideSteps(done, sale)} />
           </div>
@@ -522,7 +514,7 @@ export function PilotPosSaleReturn({
                     {new Date(row.occurredAt).toLocaleString("hu-HU")}
                   </span>
                   <span className="font-semibold tabular-nums">
-                    {backText(backOf(row))}
+                    {posReturnBackText(backOf(row))}
                     {Number(row.refundGross) > 0 || !row.loyalty
                       ? ` · ${POS_PAYMENT_METHOD_LABEL[row.refundMethod]}`
                       : ""}

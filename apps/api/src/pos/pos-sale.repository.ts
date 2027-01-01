@@ -92,7 +92,9 @@ const OUTBOX_STATE_SELECT = {
 const listInclude = {
   customer: { select: { displayName: true } },
   soldBy: { select: { displayName: true } },
-  posReturns: { select: { totalGross: true, loyaltyHuf: true } },
+  posReturns: {
+    select: { totalGross: true, loyaltyHuf: true, loyaltyPoints: true },
+  },
   _count: { select: { lines: true } },
 } as const;
 

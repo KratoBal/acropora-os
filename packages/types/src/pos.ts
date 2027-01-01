@@ -134,6 +134,8 @@ export interface PosSaleListItem {
   totalGross: string;
   /** The money given back for what came back of the sale; `null`: nothing came back. `totalGross` stays what was sold. */
   returnedGross: string | null;
+  /** The points that went back with it, where the sale was partly paid with points. */
+  returnedPoints: number;
   lineCount: number;
   createdAt: string;
 }

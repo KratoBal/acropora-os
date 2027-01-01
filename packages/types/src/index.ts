@@ -1172,6 +1172,7 @@ export {
   POS_RETURN_KEY_PATTERN,
   POS_RETURN_NOTE_MAX,
   posReturnBack,
+  posReturnBackText,
   posReturnLineGross,
 } from "./pos-return.js";
 export { isRefusalStatus } from "./lost-answer.js";

@@ -94,10 +94,22 @@ describe("toPosSaleListItem", () => {
         posReturns: amounts.map((amount) => ({
           totalGross: new Prisma.Decimal(amount),
           loyaltyHuf: new Prisma.Decimal(0),
+          loyaltyPoints: 0,
         })),
       });
     assert.equal(back("100", "27").returnedGross, "127");
     assert.equal(back("0").returnedGross, "0");
     assert.equal(back("100").totalGross, "254");
+    assert.equal(back("100").returnedPoints, 0);
+    const inPoints = toPosSaleListItem({
+      ...row,
+      posReturns: [200, 54].map((huf) => ({
+        totalGross: new Prisma.Decimal(huf),
+        loyaltyHuf: new Prisma.Decimal(huf),
+        loyaltyPoints: huf,
+      })),
+    });
+    assert.equal(inPoints.returnedGross, "0");
+    assert.equal(inPoints.returnedPoints, 254);
   });
 });
