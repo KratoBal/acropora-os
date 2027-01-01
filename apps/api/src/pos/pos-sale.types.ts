@@ -75,7 +75,7 @@ export interface SalesOrderListWithRelations {
   createdAt: Date;
   customer: { displayName: string } | null;
   soldBy: { displayName: string } | null;
-  posReturns: { totalGross: Prisma.Decimal }[];
+  posReturns: { totalGross: Prisma.Decimal; loyaltyHuf: Prisma.Decimal }[];
   _count: { lines: number };
 }
 

@@ -2200,6 +2200,9 @@ export const ANONYMIZATION_REGISTER: Readonly<
     number: "identifier",
     requestKey: "identifier",
     note: "freeText",
+    loyaltyReason: "business",
+    loyaltyEntryId: "identifier",
+    loyaltyLastError: "business",
   },
   PosReturnStock: { unit: "business" },
   PosInternalUseLine: {

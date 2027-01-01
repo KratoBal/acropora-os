@@ -7,6 +7,8 @@ import type {
   PosPaymentSummaryResponse,
 } from "@acropora/types";
 
+import { returnedMoney } from "./pos-return.rules.js";
+
 /** One completed POS sale, as far as the summary reads it. */
 export interface PosPaymentRow {
   createdAt: Date;
@@ -21,6 +23,8 @@ export interface PosReturnRow {
   occurredAt: Date;
   refundMethod: PosPaymentMethod;
   totalGross: Prisma.Decimal;
+  /** What of it went back in points (card 3b24c63d): not money of the drawer. */
+  loyaltyHuf: Prisma.Decimal;
 }
 
 /** A fizetett összeg: az áru bruttója a pontból fizetett rész nélkül (az nem pénz a pénztárban). */
@@ -80,10 +84,13 @@ const emptyReturned = (): ReturnedAccumulator => ({
 });
 
 function addReturned(target: ReturnedAccumulator, row: PosReturnRow) {
+  const money = returnedMoney(row);
+  // everything went back in points: nothing was taken out of any drawer, there is nothing to count here
+  if (row.loyaltyHuf.gt(0) && money.lte(0)) return;
   const cell = target.byMethod.get(row.refundMethod) ?? emptyAccumulator();
   target.byMethod.set(row.refundMethod, cell);
-  add(cell, row.totalGross);
-  add(target.total, row.totalGross);
+  add(cell, money);
+  add(target.total, money);
 }
 
 const returnedCells = (

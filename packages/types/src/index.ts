@@ -1152,15 +1152,22 @@ export type {
 export type {
   CreatePosReturnInput,
   CreatePosReturnLineInput,
+  PosReturnBack,
   PosReturnLineView,
   PosReturnListResponse,
+  PosReturnLoyalty,
+  PosReturnLoyaltyIssue,
+  PosReturnLoyaltyReason,
+  PosReturnLoyaltyState,
   PosReturnView,
   PosSaleReturnableLine,
+  PosSaleReturnLoyalty,
   PosSaleReturns,
 } from "./pos-return.js";
 export {
   POS_RETURN_KEY_PATTERN,
   POS_RETURN_NOTE_MAX,
+  posReturnBack,
   posReturnLineGross,
 } from "./pos-return.js";
 export { isRefusalStatus } from "./lost-answer.js";

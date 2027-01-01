@@ -328,7 +328,9 @@ eladás.
 - **A felső határ:** egy változatból soha nem jön vissza több, mint amennyit az eladás levont, mínusz az eddig elszámolt; az eladás zárja alatt ellenőrzött.
 - **Az eladásból készült számla** a vevőnél maradt mennyiségről szól. Ha a számla a visszavétel előtt kiment, sztornózni kell, és újat készíteni a
   megmaradt tételekről; ez a számla nem mozgat készletet, a sztornója sem.
-- Hűségponttal fizetett eladás visszavétele egyelőre nem rögzíthető; a szerzett pontot az eladás lapján kell visszavonni.
+- **Hűségponttal fizetett eladás** (3b24c63d): az érték arányos része pontban jár vissza (`posReturnBack`), a beváltáskori ponttértéken, a webshop
+  főkönyvébe (`pos-return:<id>` hivatkozással). `PosReturn.totalGross` az áru értéke, a visszaadott pénz ebből `loyaltyHuf` híján. Ha a pont nem ment vissza,
+  a sor DIVERGED, és a `GET /pos/returns/loyalty-issues` és a `/health/pos-loyalty-unas` mutatja. A szerzett pontot az eladás lapján kell visszavonni.
 
 ## Beszállítói számla piszkozat és „Bevételezés lezárása” (2026-12-10)
 

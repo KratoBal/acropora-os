@@ -27,6 +27,20 @@ describe("PosReturnController", () => {
       ],
     );
   });
+
+  it("shows the points that did not get back with orders.view, moves them with orders.manage", () => {
+    const proto = PosReturnController.prototype;
+    assert.deepEqual(
+      [proto.loyaltyIssues, proto.retryLoyalty, proto.resolveLoyalty].map(
+        permissionsFor,
+      ),
+      [
+        [PERMISSIONS.ORDERS_VIEW],
+        [PERMISSIONS.ORDERS_MANAGE],
+        [PERMISSIONS.ORDERS_MANAGE],
+      ],
+    );
+  });
 });
 
 describe("CreatePosReturnDto", () => {
@@ -48,6 +62,34 @@ describe("CreatePosReturnDto", () => {
     // a missing answer must not mean "back to the shelf"
     for (const restock of [undefined, null, "false", 0])
       assert.equal(await valid(body({ restock })), false, String(restock));
+  });
+
+  it("takes what the screen showed only as whole, not negative money and points", async () => {
+    for (const shown of [
+      undefined,
+      { money: 0, points: 0 },
+      { money: 1000, points: 30 },
+    ])
+      assert.equal(
+        await valid(body({}, { shown })),
+        true,
+        JSON.stringify(shown),
+      );
+    for (const shown of [
+      {},
+      { money: 1000 },
+      { points: 30 },
+      { money: -1, points: 0 },
+      { money: 0, points: -1 },
+      { money: 0.5, points: 0 },
+      { money: "1000", points: 0 },
+      "1000",
+    ])
+      assert.equal(
+        await valid(body({}, { shown })),
+        false,
+        JSON.stringify(shown),
+      );
   });
 
   it("refuses a bad key, method, quantity, an empty list and a note that does not fit", async () => {

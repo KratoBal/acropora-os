@@ -7,10 +7,14 @@ import { lineStockOf } from "./pos-sale.repository.js";
 import {
   lineFootprints,
   planPosReturn,
+  posReturnedGross,
   posReturnRefusal,
   returnableLines,
+  returnLoyalty,
+  shownRefusal,
   type EarlierReturn,
   type ReturnPlan,
+  type ReturnRedemption,
   type ReturnRequestLine,
   type ReturnSale,
   type ReturnSaleLine,
@@ -53,6 +57,7 @@ function sale(
     totalGross: lines.reduce((sum, row) => sum.plus(row.lineGross), d(0)),
     lines,
     movement,
+    redemption: null,
     ...over,
   };
 }
@@ -77,6 +82,7 @@ function done(plan: ReturnPlan): EarlierReturn {
       ),
       ...plan.unassignedStock.map((p) => ({ ...p, saleLineId: null })),
     ],
+    loyaltyPoints: plan.back.points,
   };
 }
 /** What goes back to the shelf: the damaged lines' pieces are accounted for, not returned. */
@@ -431,7 +437,9 @@ describe("posReturnRefusal", () => {
   const facts = {
     orderNumber: "POS-1",
     status: "COMPLETED",
+    loyaltyRedeemedPoints: null,
     loyaltyRedeemedHuf: null,
+    redemption: null,
   };
   it("a completed sale paid with money only", () => {
     assert.equal(posReturnRefusal(facts), null);
@@ -440,13 +448,176 @@ describe("posReturnRefusal", () => {
       null,
     );
     assert.match(
-      posReturnRefusal({ ...facts, loyaltyRedeemedHuf: d(500) })!,
-      /hűségponttal/,
-    );
-    assert.match(
       posReturnRefusal({ ...facts, status: "CANCELLED" })!,
       /nincs lezárva/,
     );
+  });
+
+  it("a sale paid with points: only when the record of the points fits the sale", () => {
+    const withPoints = {
+      ...facts,
+      loyaltyRedeemedPoints: 250,
+      loyaltyRedeemedHuf: d(500),
+      redemption: points(250, { pointValueHuf: 2 }),
+    };
+    assert.equal(posReturnRefusal(withPoints), null);
+    assert.match(
+      posReturnRefusal({
+        ...withPoints,
+        redemption: points(250, { ledger: "UNAS", medusaCustomerId: null }),
+      })!,
+      /régi webshop/,
+    );
+    for (const redemption of [
+      null,
+      points(250, { pointValueHuf: 2, state: "UNDONE" }),
+      points(249, { pointValueHuf: 2 }),
+      points(250, { pointValueHuf: 1 }),
+      points(250, { pointValueHuf: 2, medusaCustomerId: null }),
+    ])
+      assert.match(
+        posReturnRefusal({ ...withPoints, redemption })!,
+        /nem egyezik/,
+        JSON.stringify(redemption),
+      );
+    // the worth fits, the number of points on the sale does not
+    assert.match(
+      posReturnRefusal({ ...withPoints, loyaltyRedeemedPoints: 249 })!,
+      /nem egyezik/,
+    );
+  });
+});
+
+/*
+  A SALE PAID WITH POINTS (card 3b24c63d). WHAT TURNS IT RED: the points are shared by the receipt's unrounded total; the earlier
+  returns' points are not counted; a sale whose point was not worth 1 Ft comes back in parts, or keeps a damaged piece from being
+  marked; the till gives back what an old page shows.
+*/
+function points(
+  amount: number,
+  over: Partial<ReturnRedemption> = {},
+): ReturnRedemption {
+  return {
+    ledger: "MEDUSA",
+    state: "COMPLETED",
+    points: amount,
+    pointValueHuf: 1,
+    medusaCustomerId: "cus_1",
+    ...over,
+  };
+}
+describe("planPosReturn: a sale paid with points", () => {
+  const two = (redemption: ReturnRedemption, over: Partial<ReturnSale> = {}) =>
+    sale(
+      [
+        line({ id: "l", quantity: d(2), lineGross: d(200) }),
+        line({ id: "m", variantId: "b", lineGross: d(100) }),
+      ],
+      [part("a", 2), part("b", 1)],
+      { redemption, ...over },
+    );
+  const backOf = (plan: ReturnPlan) => {
+    assert.ok(plan.ok, plan.ok ? "" : plan.error);
+    return plan.back;
+  };
+
+  it("in parts: each takes the points that are still due, the last one the rest", () => {
+    const of = two(points(100));
+    const first = planPosReturn({
+      sale: of,
+      earlier: [],
+      request: [ask("l", 1)],
+    });
+    const second = planPosReturn({
+      sale: of,
+      earlier: [done(first)],
+      request: [ask("m", 1)],
+    });
+    const last = planPosReturn({
+      sale: of,
+      earlier: [done(first), done(second)],
+      request: [ask("l", 1)],
+    });
+    assert.deepEqual([first, second, last].map(backOf), [
+      { money: 67, points: 33 },
+      { money: 67, points: 33 },
+      { money: 66, points: 34 },
+    ]);
+  });
+
+  it("shares by the lines' whole forints: a receipt discount that leaves a fraction does not take a point", () => {
+    // 15% off 99 is 84.15; one line, paid with 84 points and nothing else
+    const of = sale(
+      [line({ id: "l", quantity: d(2), lineGross: d(99) })],
+      [part("a", 2)],
+      {
+        discountPercent: d(15),
+        totalGross: d("84.15"),
+        redemption: points(84),
+      },
+    );
+    assert.equal(returnLoyalty(of, [])!.paidGross, 84);
+    assert.deepEqual(
+      backOf(planPosReturn({ sale: of, earlier: [], request: [ask("l", 1)] })),
+      { money: 0, points: 42 },
+    );
+  });
+
+  it("a point that was not worth 1 Ft: only the whole sale at once, and a damaged piece of it still stays off the shelf", () => {
+    const of = two(points(50, { pointValueHuf: 2 }));
+    assert.equal(returnLoyalty(of, [])!.atOnce, true);
+    assert.match(
+      error(planPosReturn({ sale: of, earlier: [], request: [ask("l", 2)] })),
+      /csak egyben/,
+    );
+    const whole = planPosReturn({
+      sale: of,
+      earlier: [],
+      request: [ask("l", 2, false), ask("m", 1)],
+    });
+    assert.deepEqual(backOf(whole), { money: 200, points: 50 });
+    assert.deepEqual(shelf(whole), { b: "1" });
+  });
+
+  it("a sale paid with money has no points side", () => {
+    assert.equal(returnLoyalty(sale([line()], [part("a", 1)]), []), null);
+  });
+
+  it("the screen's figures have to be the server's; a money-only sale may come without them", () => {
+    const of = two(points(100));
+    const back = { money: 67, points: 33 };
+    assert.equal(shownRefusal(of, back, back), null);
+    for (const shown of [
+      undefined,
+      { money: 100, points: 0 },
+      { money: 67, points: 32 },
+      { money: 66, points: 33 },
+    ])
+      assert.match(shownRefusal(of, back, shown)!, /67 Ft és 33 pont/);
+    const money = sale([line()], [part("a", 1)]);
+    assert.equal(
+      shownRefusal(money, { money: 1000, points: 0 }, undefined),
+      null,
+    );
+    assert.match(
+      shownRefusal(
+        money,
+        { money: 1000, points: 0 },
+        { money: 900, points: 0 },
+      )!,
+      /1000 Ft\./,
+    );
+  });
+
+  it("the lists say the money that was given back, without the points", () => {
+    assert.equal(
+      posReturnedGross([
+        { totalGross: d(100), loyaltyHuf: d(33) },
+        { totalGross: d(50), loyaltyHuf: d(0) },
+      ]),
+      "117",
+    );
+    assert.equal(posReturnedGross([]), null);
   });
 });
 

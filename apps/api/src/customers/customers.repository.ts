@@ -335,7 +335,7 @@ export class CustomersRepository extends Repository {
           currency: true,
           orderedAt: true,
           createdAt: true,
-          posReturns: { select: { totalGross: true } },
+          posReturns: { select: { totalGross: true, loyaltyHuf: true } },
         },
       }),
     ]);
@@ -697,7 +697,7 @@ function customerOrderItem(row: {
   currency: string;
   orderedAt: Date | null;
   createdAt: Date;
-  posReturns: { totalGross: Prisma.Decimal }[];
+  posReturns: { totalGross: Prisma.Decimal; loyaltyHuf: Prisma.Decimal }[];
 }): CustomerOrderListItem {
   return {
     id: row.id,

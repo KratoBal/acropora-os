@@ -14,6 +14,12 @@ import { CustomersRepository } from "../customers/customers.repository.js";
 import { UnasOrderStockAuditRepository } from "../orders/unas-order-sync/unas-order-stock-audit.repository.js";
 import { budapestDay } from "./pos-payment-summary.js";
 import {
+  PosLoyaltyShopError,
+  type PosLoyaltyShop,
+} from "./pos-loyalty.ports.js";
+import { PosReturnLoyaltyRepository } from "./pos-return-loyalty.repository.js";
+import { PosReturnLoyaltyService } from "./pos-return-loyalty.service.js";
+import {
   POS_RETURN_REFERENCE_TYPE,
   PosReturnRepository,
 } from "./pos-return.repository.js";
@@ -26,6 +32,8 @@ import { PosSaleService } from "./pos-sale.service.js";
   together take back more than was sold; the same request twice makes two returns; a damaged piece reaches the shelf, now or with a
   later return; the sale or the closed day changes; a number goes to the old shop for a product taken over since the sale; the order
   audit reports the return's movement as an orphan; the invoice of the sale still holds what came back.
+  PAID WITH POINTS (card 3b24c63d): the points go back twice, to another account, or not at all without anyone seeing it; the till
+  gives back money that was never paid.
 */
 const gate = integrationDatabaseGate(process.env);
 const D = (value: number | string) => new Prisma.Decimal(value);
@@ -41,7 +49,32 @@ describe(
     let warehousesBefore: string[] = [];
     let keyCounter = 0;
     const sales = new PosSaleService(new PosSaleRepository());
-    const returns = new PosReturnService(new PosReturnRepository());
+    /** The webshop's ledger: one entry per reference, as the real one; `down` makes the next calls fail. */
+    const ledger = {
+      entries: new Map<string, { customerId: string; points: number }>(),
+      down: null as PosLoyaltyShopError | null,
+      calls: 0,
+    };
+    const shop = {
+      adjust: async (input: {
+        customerId: string;
+        points: number;
+        reference: string;
+      }) => {
+        ledger.calls += 1;
+        if (ledger.down) throw ledger.down;
+        const created = !ledger.entries.has(input.reference);
+        if (created)
+          ledger.entries.set(input.reference, {
+            customerId: input.customerId,
+            points: input.points,
+          });
+        return { entryId: `entry-${input.reference}`, balance: 0, created };
+      },
+    } as unknown as PosLoyaltyShop;
+    const creditRows = new PosReturnLoyaltyRepository();
+    const credits = new PosReturnLoyaltyService(creditRows, shop);
+    const returns = new PosReturnService(new PosReturnRepository(), credits);
 
     const nextKey = () => `${prefix}-key-${(keyCounter += 1)}`;
 
@@ -94,7 +127,11 @@ describe(
     const give = (
       saleId: string,
       lines: [string, number, boolean?][],
-      over: { key?: string; note?: string } = {},
+      over: {
+        key?: string;
+        note?: string;
+        shown?: { money: number; points: number };
+      } = {},
     ) =>
       returns.create(
         saleId,
@@ -102,6 +139,7 @@ describe(
           key: over.key ?? nextKey(),
           refundMethod: "CASH",
           note: over.note,
+          shown: over.shown,
           lines: lines.map(([lineId, quantity, restock = true]) => ({
             lineId,
             quantity,
@@ -110,6 +148,32 @@ describe(
         },
         userId,
       );
+
+    /** The sale's points, as the till's redemption leaves them behind a recorded sale. */
+    async function paidWithPoints(
+      sale: { id: string },
+      points: number,
+      over: { ledger?: "UNAS"; pointValueHuf?: number } = {},
+    ) {
+      const value = points * (over.pointValueHuf ?? 1);
+      await prisma.salesOrder.update({
+        where: { id: sale.id },
+        data: { loyaltyRedeemedPoints: points, loyaltyRedeemedHuf: D(value) },
+      });
+      await prisma.posLoyaltyRedemption.create({
+        data: {
+          redeemKey: nextKey(),
+          customerId: `${prefix}-os`,
+          medusaCustomerId: over.ledger ? null : `cus-${sale.id}`,
+          ledger: over.ledger ?? "MEDUSA",
+          points,
+          valueHuf: D(value),
+          pointValueHuf: over.pointValueHuf ?? 1,
+          state: "COMPLETED",
+          salesOrderId: sale.id,
+        },
+      });
+    }
 
     const stock = async () => {
       const rows = await prisma.stockItem.findMany({
@@ -193,6 +257,10 @@ describe(
       await prisma.posReturn.deleteMany({
         where: { salesOrderId: { in: orderIds } },
       });
+      await prisma.posLoyaltyRedemption.deleteMany({
+        where: { salesOrderId: { in: orderIds } },
+      });
+      await prisma.auditLog.deleteMany({ where: { userId } });
       await prisma.salesOrder.deleteMany({ where: { id: { in: orderIds } } });
       await prisma.stockMovement.deleteMany({
         where: { performedById: userId },
@@ -562,7 +630,7 @@ describe(
       assert.equal(await outbox(), 1);
     });
 
-    it("a sale partly paid with points, a missing one and a webshop order are refused, and nothing is written", async () => {
+    it("a sale whose points cannot go back, a missing one and a webshop order are refused, and nothing is written", async () => {
       const sale = await sell([{ key: "a", quantity: 1, unitGross: 1000 }]);
       await prisma.salesOrder.update({
         where: { id: sale.id },
@@ -592,6 +660,305 @@ describe(
         0,
       );
     });
+
+    it("paid with points: in parts the points go back to the account they came from, once each, and the rest is money", async () => {
+      const sale = await sell([{ key: "a", quantity: 3, unitGross: 1000 }]);
+      await paidWithPoints(sale, 1000);
+      const before = await returns.forSale(sale.id);
+      assert.equal(before.refusal, null);
+      assert.deepEqual(before.loyalty, {
+        paidGross: 3000,
+        redeemedPoints: 1000,
+        pointValueHuf: 1,
+        returnedGross: 0,
+        returnedPoints: 0,
+        atOnce: false,
+      });
+      const line = sale.lineOf("a");
+
+      // an old page, or one from before another till's return: nothing is written, nothing goes back
+      for (const shown of [
+        undefined,
+        { money: 1000, points: 0 },
+        { money: 668, points: 332 },
+      ])
+        assert.deepEqual(
+          await moved(() =>
+            assert.rejects(
+              give(sale.id, [[line, 1]], { shown }),
+              /667 Ft és 333 pont/,
+            ),
+          ),
+          {},
+        );
+      assert.equal(ledger.entries.size, 0);
+
+      const key = nextKey();
+      const shown = { money: 667, points: 333 };
+      const first = await give(sale.id, [[line, 1]], { key, shown });
+      assert.deepEqual(
+        [first.totalGross, first.refundGross, first.loyalty],
+        [
+          "1000",
+          "667",
+          { points: 333, gross: "333", state: "DONE", reason: null },
+        ],
+      );
+      // the answer was lost: the same request shows the figures from before, and gets the same return
+      assert.equal(
+        (await give(sale.id, [[line, 1]], { key, shown })).id,
+        first.id,
+      );
+      const last = await give(sale.id, [[line, 2]], {
+        shown: { money: 1333, points: 667 },
+      });
+      assert.deepEqual(
+        [...ledger.entries],
+        [
+          [
+            `pos-return:${first.id}`,
+            { customerId: `cus-${sale.id}`, points: 333 },
+          ],
+          [
+            `pos-return:${last.id}`,
+            { customerId: `cus-${sale.id}`, points: 667 },
+          ],
+        ],
+      );
+      const after = await returns.forSale(sale.id);
+      assert.equal(after.loyalty!.returnedPoints, 1000);
+      assert.equal(after.loyalty!.returnedGross, 3000);
+      // the lists and the day's summary say the money, not what the goods are worth
+      const { items } = await new PosSaleRepository().list({
+        page: 1,
+        pageSize: 100,
+      });
+      assert.equal(
+        items.find((item) => item.id === sale.id)!.returnedGross,
+        "2000",
+      );
+    });
+
+    it("two tills at once on a sale paid with points: the second one's screen is old, it is refused", async () => {
+      const sale = await sell([{ key: "a", quantity: 2, unitGross: 1000 }]);
+      await paidWithPoints(sale, 999);
+      const line = sale.lineOf("a");
+      // 499.5 points each: whoever is second gets 500
+      const outcomes = await Promise.allSettled(
+        [1, 2].map(() =>
+          give(sale.id, [[line, 1]], { shown: { money: 501, points: 499 } }),
+        ),
+      );
+      assert.deepEqual(outcomes.map((row) => row.status).sort(), [
+        "fulfilled",
+        "rejected",
+      ]);
+      assert.equal(
+        (await returns.forSale(sale.id)).loyalty!.returnedPoints,
+        499,
+      );
+    });
+
+    it("the webshop does not answer: the return stands, the points go back later, once, and not by a second try of a settled one", async () => {
+      const sale = await sell([{ key: "a", quantity: 1, unitGross: 1000 }]);
+      await paidWithPoints(sale, 400);
+      ledger.down = new PosLoyaltyShopError("transient", "HTTP 503");
+      const recorded = await give(sale.id, [[sale.lineOf("a"), 1]], {
+        shown: { money: 600, points: 400 },
+      });
+      assert.equal(recorded.loyalty!.state, "PENDING");
+      const mine = async (now: Date) =>
+        (await credits.issues(now)).filter((row) => row.saleId === sale.id);
+      // on its way is not an issue; an hour later it is
+      assert.deepEqual(await mine(new Date()), []);
+      const later = new Date(Date.now() + 2 * 60 * 60_000);
+      assert.deepEqual(
+        (await mine(later)).map((row) => [row.returnId, row.state, row.points]),
+        [[recorded.id, "PENDING", 400]],
+      );
+      // tried just now: this round leaves it
+      const calls = ledger.calls;
+      await credits.retryPending(new Date(), 1000);
+      assert.equal(ledger.calls, calls);
+
+      ledger.down = null;
+      await credits.retryPending(later, 1000);
+      await credits.retryPending(later, 1000);
+      const reference = `pos-return:${recorded.id}`;
+      assert.equal(ledger.entries.get(reference)!.points, 400);
+      assert.equal(
+        (await returns.forSale(sale.id)).returns[0]!.loyalty!.state,
+        "DONE",
+      );
+      assert.deepEqual(await mine(later), []);
+    });
+
+    it("the longest waiting is tried first, so stuck ones do not hold back a new one for ever", async () => {
+      const ids: string[] = [];
+      for (const triedAt of ["2020-01-03", "2020-01-01", null]) {
+        const sale = await sell([{ key: "a", quantity: 1, unitGross: 1000 }]);
+        await paidWithPoints(sale, 100);
+        ledger.down = new PosLoyaltyShopError("transient", "HTTP 503");
+        const row = await give(sale.id, [[sale.lineOf("a"), 1]], {
+          shown: { money: 900, points: 100 },
+        });
+        await prisma.posReturn.update({
+          where: { id: row.id },
+          data: {
+            loyaltyTriedAt: triedAt ? new Date(triedAt) : null,
+            createdAt: new Date("2020-01-01"),
+          },
+        });
+        ids.push(row.id);
+      }
+      ledger.down = null;
+      assert.deepEqual(
+        (await creditRows.pending(new Date("2020-02-01"), 1000)).filter((id) =>
+          ids.includes(id),
+        ),
+        [ids[2], ids[1], ids[0]],
+      );
+      await credits.retryPending(new Date("2020-02-01"), 1000);
+    });
+
+    it("a credit that cannot go through stops with its reason; a person tries it again or settles it, by name, and it is not touched after", async () => {
+      const make = async () => {
+        const sale = await sell([{ key: "a", quantity: 1, unitGross: 1000 }]);
+        await paidWithPoints(sale, 100);
+        return give(sale.id, [[sale.lineOf("a"), 1]], {
+          shown: { money: 900, points: 100 },
+        });
+      };
+      ledger.down = new PosLoyaltyShopError("no_customer", "HTTP 404");
+      const gone = await make();
+      assert.deepEqual(
+        [gone.loyalty!.state, gone.loyalty!.reason],
+        ["DIVERGED", "NO_CUSTOMER"],
+      );
+      ledger.down = new PosLoyaltyShopError("conflict", "HTTP 409");
+      const clash = await make();
+      assert.equal(clash.loyalty!.reason, "CONFLICT");
+
+      // the tries ran out
+      ledger.down = new PosLoyaltyShopError("transient", "HTTP 503");
+      const tired = await make();
+      await assert.rejects(
+        returns.retryLoyalty(tired.id, userId),
+        ConflictException,
+      );
+      await prisma.posReturn.update({
+        where: { id: tired.id },
+        data: { loyaltyAttempts: 143, loyaltyTriedAt: new Date("2020-01-01") },
+      });
+      await credits.retryPending(new Date("2020-02-01"), 1000);
+      const issue = (await credits.issues()).find(
+        (row) => row.returnId === tired.id,
+      );
+      assert.equal(issue!.reason, "GAVE_UP");
+
+      // again, from the start: while the webshop is still down it waits, with all its tries
+      const waiting = await returns.retryLoyalty(tired.id, userId);
+      assert.equal(waiting.loyalty!.state, "PENDING");
+      assert.equal((await creditRows.find(tired.id))!.attempts, 1);
+      ledger.down = null;
+      assert.equal(
+        (await returns.retryLoyalty(gone.id, userId)).loyalty!.state,
+        "DONE",
+      );
+
+      await assert.rejects(
+        returns.resolveLoyalty(clash.id, userId, "   rövid  "),
+        /legalább 10/,
+      );
+      const settled = await returns.resolveLoyalty(
+        clash.id,
+        userId,
+        "A vevő egyenlegén kézzel jóváírva.",
+      );
+      assert.equal(settled.loyalty!.state, "RESOLVED");
+      await assert.rejects(
+        returns.resolveLoyalty(clash.id, userId, "Még egyszer lezárnám."),
+        ConflictException,
+      );
+      const later = new Date(Date.now() + 2 * 60 * 60_000);
+      // not even looked at: settled ones would take the round's places from the waiting
+      assert.equal(
+        (await creditRows.pending(later, 1000)).includes(clash.id),
+        false,
+      );
+      await credits.retryPending(later, 1000);
+      assert.equal(ledger.entries.has(`pos-return:${clash.id}`), false);
+      assert.deepEqual(
+        (
+          await prisma.auditLog.findMany({
+            where: { userId, entityType: "PosReturn" },
+            orderBy: { createdAt: "asc" },
+            select: { action: true, entityId: true, metadata: true },
+          })
+        ).map((row) => [row.action, row.entityId, row.metadata]),
+        [
+          [
+            "pos_return_loyalty.retried",
+            tired.id,
+            { previousReason: "GAVE_UP", points: 100 },
+          ],
+          [
+            "pos_return_loyalty.retried",
+            gone.id,
+            { previousReason: "NO_CUSTOMER", points: 100 },
+          ],
+          [
+            "pos_return_loyalty.resolved",
+            clash.id,
+            {
+              previousReason: "CONFLICT",
+              points: 100,
+              note: "A vevő egyenlegén kézzel jóváírva.",
+            },
+          ],
+        ],
+      );
+    });
+
+    it(
+      "the till does not wait longer than it may for the webshop",
+      {
+        timeout: 15_000,
+      },
+      async () => {
+        const sale = await sell([{ key: "a", quantity: 1, unitGross: 1000 }]);
+        await paidWithPoints(sale, 100);
+        let answer: () => void = () => undefined;
+        const slow = new PosReturnLoyaltyService(creditRows, {
+          adjust: () =>
+            new Promise((resolve) => {
+              answer = () =>
+                resolve({ entryId: "late", balance: 0, created: true });
+            }),
+        } as unknown as PosLoyaltyShop);
+        (slow as unknown as { answerMs: number }).answerMs = 20;
+        const recorded = await new PosReturnService(
+          new PosReturnRepository(),
+          slow,
+        ).create(
+          sale.id,
+          {
+            key: nextKey(),
+            refundMethod: "CASH",
+            lines: [{ lineId: sale.lineOf("a"), quantity: 1, restock: true }],
+            shown: { money: 900, points: 100 },
+          },
+          userId,
+        );
+        assert.equal(recorded.loyalty!.state, "PENDING");
+        answer();
+        for (let i = 0; i < 50; i += 1) {
+          if ((await creditRows.find(recorded.id))!.state === "DONE") break;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        assert.equal((await creditRows.find(recorded.id))!.state, "DONE");
+      },
+    );
 
     it("the sale's invoice starts from what the customer kept, and there is none when everything came back", async () => {
       const billing = new BillingDocumentsService(
