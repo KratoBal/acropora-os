@@ -4246,8 +4246,8 @@ function OrderBody({
                     {money(payment.paidByCredits)}
                   </Field>
                 ) : payment.state === "ON_RECEIPT" ? (
-                  // nothing is held and nothing will be taken from a card: the customer pays when the goods are handed over
-                  calledOff ? null : (
+                  // nothing is held and nothing will be taken from a card: the customer pays when the goods are handed over; once closed, they have
+                  calledOff || order.status.code === "closed" ? null : (
                     <Field label="Átvételkor fizetendő">
                       {money(payment.toCapture)}
                     </Field>

@@ -5355,6 +5355,14 @@ describe("a cancelled order", () => {
       const over = await show({ ...cancelled, payment });
       expect(screen.queryByText("Átvételkor fizetendő")).toBeNull();
       over.unmount();
+      // handed over and paid: the shop never books a cash on delivery, so the state stays, the amount would ask for it again
+      const closed = await show({
+        ...open,
+        payment,
+        status: { ...open.status, code: "closed", label: "Lezárt rendelés" },
+      });
+      expect(screen.queryByText("Átvételkor fizetendő")).toBeNull();
+      closed.unmount();
     }
   });
 

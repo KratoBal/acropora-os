@@ -1103,6 +1103,18 @@ describe("an order canceled in the shop", () => {
       );
       page.unmount();
     }
+    // the two tiles that list closed and cancelled orders too
+    for (const link of ["invoiceOwed=due", "transferRefund=due"]) {
+      nav.params = new URLSearchParams(link);
+      const page = render(createElement(WebshopOrdersListPage));
+      await screen.findByRole("combobox", { name: "Státusz" });
+      await waitFor(() => expect(api.list).toHaveBeenCalled());
+      expect(
+        screen.queryByText(/Csak a nyitott rendelések látszanak/),
+        link,
+      ).toBeNull();
+      page.unmount();
+    }
   });
 
   it("„Nyitottak” and „Minden státusz” are choices of the status filter, and the open list leads to every order", async () => {

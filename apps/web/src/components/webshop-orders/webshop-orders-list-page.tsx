@@ -1013,7 +1013,8 @@ export function WebshopOrdersListPage() {
             </button>
           ) : null}
         </div>
-        {view === "open" ? (
+        {/* these two tiles reach the closed and cancelled orders too, whatever the view */}
+        {view === "open" && !owedFilter && !refundFilter ? (
           <p className="mt-3 text-xs text-pilot-grey-600">
             Csak a nyitott rendelések látszanak, a lezárt és a lemondott nem.{" "}
             <button
