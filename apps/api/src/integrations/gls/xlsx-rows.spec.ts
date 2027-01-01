@@ -5,6 +5,7 @@ import { zip } from "../../testing/gls-xlsx.fixture.js";
 import {
   XLSX_LIMITS,
   XLSX_MAX_COLUMNS,
+  XLSX_MAX_DEPTH,
   XlsxReadError,
   readXlsxSheets,
 } from "./xlsx-rows.js";
@@ -99,6 +100,15 @@ describe("the settlement sheet reader", () => {
     tooLarge(file(11));
     const inline = `<row><c t="inlineStr"><is><t>${text}</t></is></c></row>`;
     tooLarge(workbook(inline.repeat(11)));
+  });
+
+  it("refuses elements nested deeper than the limit", () => {
+    const nested = (depth: number) =>
+      workbook("", 1, [
+        ["xl/sharedStrings.xml", "<a>".repeat(depth) + "</a>".repeat(depth)],
+      ]);
+    assert.equal(readXlsxSheets(nested(XLSX_MAX_DEPTH)).size, 1);
+    tooLarge(nested(XLSX_MAX_DEPTH + 1));
   });
 
   it("refuses a row wider than the limit", () => {

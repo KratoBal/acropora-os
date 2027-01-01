@@ -22,8 +22,8 @@ import { SaxesParser } from "saxes";
  * and cells a position in the sheet makes us fill up to it, and the text the
  * cells show. Measured 2027-01-01 on the real GLS and Foxpost files: at most
  * 95 kB, 8289 elements and attributes, 1573 rows and cells, 8338 characters
- * and 43 columns. Each limit is at least twenty times that, and each but the
- * columns counts over the whole workbook, not per part or per sheet.
+ * and 43 columns, elements at most 5 deep. Each limit is well above that, and
+ * each but the columns and the depth counts over the whole workbook, not per part or per sheet.
  */
 
 export type CellValue = string | number | boolean | null;
@@ -43,6 +43,8 @@ export const XLSX_LIMITS = {
 
 /** Columns of one row: a reader looks a label up among them for every row. */
 export const XLSX_MAX_COLUMNS = 1_000;
+/** Elements open inside each other: a walk of the tree costs by its depth. */
+export const XLSX_MAX_DEPTH = 16;
 
 /** Counts one workbook's cost, and refuses it at the limit. */
 class Budget {
@@ -146,6 +148,9 @@ function parseXml(xml: string, budget: Budget): XmlElement {
   const stack: XmlElement[] = [root];
   const parser = new SaxesParser({ xmlns: false });
   parser.on("opentag", (tag) => {
+    // the first of the stack is the root of our own
+    if (stack.length > XLSX_MAX_DEPTH)
+      throw new XlsxReadError("XLSX_TOO_LARGE");
     budget.take("elements", 1 + Object.keys(tag.attributes).length);
     const element: XmlElement = {
       name: localName(tag.name),
