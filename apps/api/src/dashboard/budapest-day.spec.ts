@@ -73,8 +73,8 @@ describe("parseBudapestTime", () => {
       ["2026-03-29T04:00:00", "2026-03-29T02:00:00.000Z"],
       ["2027-01-01T21:32:48Z", "2027-01-01T21:32:48.000Z"],
       ["2027-01-01T22:32:48+01:00", "2027-01-01T21:32:48.000Z"],
-    ])
-      assert.equal(parseBudapestTime(text!)?.toISOString(), instant, text);
+    ] as const)
+      assert.equal(parseBudapestTime(text)?.toISOString(), instant, text);
     assert.equal(parseBudapestTime("tegnap"), null);
   });
 });
