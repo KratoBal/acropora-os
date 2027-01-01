@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
+import { gmailSenderHeaders } from "../../testing/gmail-sender.fixture.js";
 import { GlsGmailClient } from "./gls-gmail.client.js";
 
 const saved = { ...process.env };
@@ -41,6 +42,7 @@ describe("GlsGmailClient", () => {
           internalDate: "1790000000000",
           payload: {
             headers: [
+              ...gmailSenderHeaders("szamlamelleklet@gls-hungary.com"),
               { name: "Subject", value: "GLS - Számla és Számlamelléklet" },
             ],
             parts: [
@@ -97,7 +99,10 @@ describe("GlsGmailClient", () => {
     const mail = (subject: string, attachmentId: string) => ({
       id: attachmentId,
       payload: {
-        headers: [{ name: "Subject", value: subject }],
+        headers: [
+          ...gmailSenderHeaders("dunning@gls-hungary.com"),
+          { name: "Subject", value: subject },
+        ],
         parts: [
           {
             filename: "100031291_20260910.pdf",
@@ -135,6 +140,33 @@ describe("GlsGmailClient", () => {
     const reminder = await client.getMessage("reminder");
     assert.deepEqual([reminder.pdf, reminder.xlsx], [[], []]);
     assert.ok(!requested.some((path) => path.includes("reminder-pdf")));
+  });
+
+  it("reads nothing from a mail whose sender Gmail did not verify", async () => {
+    const requested: string[] = [];
+    const fetcher: typeof fetch = async (input) => {
+      const url = String(input);
+      requested.push(url);
+      if (url === "https://oauth.test/token")
+        return Response.json({ access_token: "access", expires_in: 3600 });
+      return Response.json({
+        id: "gls-1",
+        payload: {
+          headers: gmailSenderHeaders("utanvet@gls-hungary.com", "fail"),
+          parts: [
+            {
+              filename: "SettlementDocument.xlsx",
+              body: { attachmentId: "xlsx-1", size: 4 },
+            },
+          ],
+        },
+      });
+    };
+    await assert.rejects(
+      new GlsGmailClient(fetcher).getMessage("gls-1"),
+      /^GlsGmailError: GLS_GMAIL_SENDER_DMARC_NOT_PASS$/,
+    );
+    assert.equal(requested.length, 2);
   });
 
   it("refuses to run without a key", async () => {

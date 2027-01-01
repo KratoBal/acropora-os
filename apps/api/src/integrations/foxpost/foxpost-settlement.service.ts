@@ -212,6 +212,10 @@ export class FoxpostSettlementService {
               settlementId,
               errorCode(error, "FOXPOST_MESSAGE_PROCESSING_FAILED"),
             );
+          else
+            this.logger.warn(
+              `Foxpost Gmail: mail ${messageId} not read (${errorCode(error, "FOXPOST_MESSAGE_PROCESSING_FAILED")})`,
+            );
         }
       }
       return await this.repository.completeRun(runId, counts);
