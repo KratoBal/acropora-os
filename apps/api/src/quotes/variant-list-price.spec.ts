@@ -117,6 +117,43 @@ describe("loadVariantListPrices", () => {
     ]);
   });
 
+  it("the old shop's sale: the sale price through its whole last day, the regular price after it, and a sale price of zero is no sale", async () => {
+    // the mirror keeps the last day as its midnight
+    const net = async (now: string, sale = "6350") => {
+      const db = database({ vatRate: "27", gross: null }) as unknown as {
+        productVariant: {
+          findMany: () => Promise<{ product: { catalogAuthority: string } }[]>;
+        };
+      };
+      const variants = await db.productVariant.findMany();
+      variants[0]!.product.catalogAuthority = "UNAS";
+      const price = await loadVariantListPrices(
+        {
+          productVariant: { findMany: async () => variants },
+          unasProductSnapshot: {
+            findMany: async () => [
+              {
+                productId: "p1",
+                grossPrice: new Prisma.Decimal("12700"),
+                currency: "HUF",
+                saleGrossPrice: new Prisma.Decimal(sale),
+                saleStartsAt: new Date("2026-12-01T00:00:00.000Z"),
+                saleEndsAt: new Date("2026-12-31T00:00:00.000Z"),
+              },
+            ],
+          },
+        } as never,
+        ["v1"],
+        new Date(now),
+      );
+      return price.get("v1")!.unitNet?.toFixed(2);
+    };
+    assert.equal(await net("2026-12-30T12:00:00.000Z"), "5000.00");
+    assert.equal(await net("2026-12-31T16:00:00.000Z"), "5000.00");
+    assert.equal(await net("2027-01-01T08:00:00.000Z"), "10000.00");
+    assert.equal(await net("2026-12-30T12:00:00.000Z", "0"), "10000.00");
+  });
+
   it("returns nothing for an empty list of variants", async () => {
     assert.equal((await loadVariantListPrices(database({}), [])).size, 0);
   });

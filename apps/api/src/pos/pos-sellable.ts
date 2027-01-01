@@ -1,6 +1,7 @@
 import type { Prisma } from "@acropora/database";
 
 import {
+  asTheOldShopSells,
   resolvePriceSource,
   type MirrorPriceRow,
   type PriceSourceDecision,
@@ -72,23 +73,9 @@ function tillPriceOf(
   };
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 /**
- * The old shop's sale runs through its LAST DAY, and the mirror keeps that day as a bare date, its midnight. Read as an instant the sale
- * was over before the shop opened that day.
- */
-export function throughLastDay<Row extends { saleEndsAt: Date | null }>(
-  mirror: Row,
-): Row {
-  return mirror.saleEndsAt
-    ? { ...mirror, saleEndsAt: new Date(mirror.saleEndsAt.getTime() + DAY_MS) }
-    : mirror;
-}
-
-/**
- * A UNAS-mastered variant's price at the till: the old shop's, by the rule the quote uses. A sale price of zero is no sale: the till would
- * sell the goods for nothing.
+ * A UNAS-mastered variant's price at the till: the old shop's, by the rule the quote uses. (A sale price of zero would
+ * otherwise sell the goods for nothing.)
  */
 export function tillMirrorPrice(
   mirror: MirrorPriceRow | null,
@@ -98,9 +85,7 @@ export function tillMirrorPrice(
   const { grossPrice, regularGrossPrice } = tillPriceOf(
     resolvePriceSource({
       authority: "UNAS",
-      mirror: mirror?.saleGrossPrice?.greaterThan(0)
-        ? throughLastDay(mirror)
-        : mirror && { ...mirror, saleGrossPrice: null },
+      mirror: mirror && asTheOldShopSells(mirror),
       own: { sellingGrossPrice: null, sellingPriceCurrency: null },
       ownSale: null,
       variantSurcharge,

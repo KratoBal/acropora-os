@@ -1,10 +1,12 @@
 import { Injectable } from "@nestjs/common";
 
-import { isSaleActive } from "../integrations/medusa/medusa-price-source.js";
+import {
+  asTheOldShopSells,
+  isSaleActive,
+} from "../integrations/medusa/medusa-price-source.js";
 import { isAcroporaMasteredVariant } from "../products/catalog-authority.js";
 import { isOwnSaleActive } from "../products/own-sale.js";
 import { Prisma, prisma, type PosLoyaltyUnasAccrual } from "@acropora/database";
-import { throughLastDay } from "./pos-sellable.js";
 
 @Injectable()
 export class PosLoyaltyUnasRepository {
@@ -109,7 +111,7 @@ export class PosLoyaltyUnasRepository {
             : mirrorByProduct.get(variant.productId);
           return (
             isOwnSaleActive(variant, now) ||
-            (mirror ? isSaleActive(throughLastDay(mirror), now) : false)
+            (mirror ? isSaleActive(asTheOldShopSells(mirror), now) : false)
           );
         })
         .map((variant) => variant.id),
