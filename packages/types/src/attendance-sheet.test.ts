@@ -16,8 +16,8 @@ import {
 } from "./hungarian-work-calendar.js";
 
 /*
-  WHAT TURNS THIS RED. A wrong Easter (and so a wrong Good Friday, Easter Monday or Whit Monday); 24 December taken as a
-  public holiday (in 2026 it is a swapped rest day, which it could not be if it were one); a 2026 swap missing or reversed;
+  WHAT TURNS THIS RED. A wrong Easter (and so a wrong Good Friday, Easter Monday or Whit Monday); 24 December an
+  ordinary day, or its Saturday still worked; a 2026 swap missing or reversed;
   a swapped Saturday worked by its own weekday's schedule instead of the day it stands in for; a schedule change applied to
   days before its start (a signed month rewritten); an entry losing to the calendar or the schedule (a worked holiday not
   counted); a lunch break deducted (7 to 16 is 9 hours); a day without any schedule printed as free; a year without its
@@ -63,7 +63,7 @@ describe("the Hungarian work calendar", () => {
     assert.equal(easterSunday(2038), "2038-04-25");
   });
 
-  it("lists the 11 holidays of 102. § (1) and the two Sundays of (4), the movable ones from Easter", () => {
+  it("lists the 12 holidays of 102. § (1) and the two Sundays of (4), the movable ones from Easter", () => {
     const days = hungarianPublicHolidays(2026);
     assert.deepEqual([...days.keys()].sort(), [
       "2026-01-01",
@@ -77,6 +77,7 @@ describe("the Hungarian work calendar", () => {
       "2026-08-20",
       "2026-10-23",
       "2026-11-01",
+      "2026-12-24",
       "2026-12-25",
       "2026-12-26",
     ]);
@@ -84,14 +85,17 @@ describe("the Hungarian work calendar", () => {
     assert.equal(days.get("2026-05-25"), "Pünkösdhétfő");
   });
 
-  it("knows the 2026 decree's swaps, and that 24 December is one of them", () => {
-    assert.deepEqual(hungarianCalendarDay("2026-12-24"), {
-      kind: "SWAPPED_REST",
-    });
-    assert.deepEqual(hungarianCalendarDay("2026-12-12"), {
-      kind: "SWAPPED_WORK",
-      standsFor: "2026-12-24",
-    });
+  it("holds 24 December for a holiday since 2026, so no Saturday is worked for it", () => {
+    for (const day of ["2026-12-24", "2027-12-24"])
+      assert.deepEqual(hungarianCalendarDay(day), {
+        kind: "HOLIDAY",
+        name: "Szenteste",
+      });
+    assert.equal(hungarianPublicHolidays(2025).has("2025-12-24"), false);
+    assert.deepEqual(hungarianCalendarDay("2026-12-12"), { kind: "ORDINARY" });
+  });
+
+  it("knows the 2026 decree's swaps", () => {
     assert.deepEqual(hungarianCalendarDay("2026-01-02"), {
       kind: "SWAPPED_REST",
     });
@@ -209,26 +213,46 @@ describe("the monthly sheet", () => {
   it("rests on the decree's rest day and works the swapped Saturday by the day it stands for", () => {
     const sheet = attendanceSheet({
       now: LATER,
-      month: "2026-12",
-      // Thursday is a shorter day, so the swapped Saturday shows whose schedule it took
+      month: "2026-08",
+      // Friday is a shorter day, so the swapped Saturday shows whose schedule it took
       schedules: [
-        version("2026-10-01", [
-          ...weekdays("07:00", "16:00", 1, 3),
-          { weekday: 4, start: "08:00", end: "12:00" },
-          { weekday: 5, start: "07:00", end: "16:00" },
+        version("2026-07-01", [
+          ...weekdays("07:00", "16:00", 1, 4),
+          { weekday: 5, start: "08:00", end: "12:00" },
         ]),
       ],
       entries: [],
     });
     const row = (date: string) => sheet.rows.find((r) => r.date === date)!;
     assert.deepEqual(
-      [row("2026-12-12").kind, row("2026-12-12").start, row("2026-12-12").end],
+      [row("2026-08-08").kind, row("2026-08-08").start, row("2026-08-08").end],
       ["WORK", "08:00", "12:00"],
     );
-    assert.equal(row("2026-12-24").kind, "SWAPPED_REST");
-    assert.equal(row("2026-12-25").kind, "HOLIDAY");
-    assert.equal(row("2026-12-26").kind, "HOLIDAY");
-    assert.equal(row("2026-12-19").kind, "FREE");
+    assert.equal(row("2026-08-21").kind, "SWAPPED_REST");
+    assert.equal(row("2026-08-20").kind, "HOLIDAY");
+    assert.equal(row("2026-08-15").kind, "FREE");
+  });
+
+  it("rests on 24 December and on the Saturday no longer worked for it, and counts that Saturday when it was worked", () => {
+    const sheet = (entries: AttendanceDayEntry[]) =>
+      attendanceSheet({
+        now: LATER,
+        month: "2026-12",
+        schedules: [version("2026-10-01", weekdays("07:00", "16:00"))],
+        entries,
+      });
+    const row = (date: string) =>
+      sheet([]).rows.find((r) => r.date === date)!.kind;
+    assert.deepEqual(
+      ["2026-12-12", "2026-12-24", "2026-12-25", "2026-12-26"].map(row),
+      ["FREE", "HOLIDAY", "HOLIDAY", "HOLIDAY"],
+    );
+    // 23 weekdays, two of them holidays
+    assert.equal(sheet([]).totalMinutes, 21 * 540);
+    assert.equal(
+      sheet([entry("2026-12-12", "WORKED", "08:00", "12:00")]).totalMinutes,
+      21 * 540 + 240,
+    );
   });
 
   it("counts a worked holiday, and says when no schedule is in force", () => {
@@ -406,22 +430,22 @@ describe("the sheet as of now (Balázs on stage, 2026-11-13: never filled ahead)
   });
 
   it("leaves holidays and swapped days as they were, on the days already past", () => {
-    const december = attendanceSheet({
-      month: "2026-12",
-      schedules,
+    const august = attendanceSheet({
+      month: "2026-08",
+      schedules: schedules.map((s) => ({ ...s, validFrom: "2026-01-01" })),
       entries: [],
-      now: new Date("2026-12-31T20:00:00.000Z"),
+      now: new Date("2026-08-31T20:00:00.000Z"),
     });
     assert.equal(
-      december.rows.find((r) => r.date === "2026-12-24")!.kind,
+      august.rows.find((r) => r.date === "2026-08-21")!.kind,
       "SWAPPED_REST",
     );
     assert.equal(
-      december.rows.find((r) => r.date === "2026-12-25")!.kind,
+      august.rows.find((r) => r.date === "2026-08-20")!.kind,
       "HOLIDAY",
     );
     assert.equal(
-      december.rows.find((r) => r.date === "2026-12-12")!.start,
+      august.rows.find((r) => r.date === "2026-08-08")!.start,
       "08:00",
     );
   });
