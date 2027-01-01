@@ -963,9 +963,11 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     // the next product's barcode landed in this field: it is a scan, and the number before it is this line's count
     const jumpTo = entry.kind === "scan" ? entry.line.id : undefined;
     const value = entry.kind === "scan" ? entry.count : entry.value;
+    // a refusal is put behind a number typed after it: the field shows that later one
+    const waiting = choices.filter((row) => row.lineId === lineId);
     const waits = again
       ? undefined
-      : choices.filter((row) => row.lineId === lineId).at(-1);
+      : (waiting.filter((row) => !row.refused).at(-1) ?? waiting.at(-1));
     if (value === null) resetDraft(lineId);
     else if (waits) {
       // the field holds the number of a question that has not opened yet: it is put right there, and nothing goes over the
@@ -1207,18 +1209,23 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   };
   openChoice.current = openNextChoice;
 
-  const jumpToLine = (lineId: string) => {
-    if (!detail) return;
+  /** The line's page of the list, with nothing filtered away: only then is its field there to take the focus. */
+  const showLine = (lineId: string) => {
     setLineSearch("");
     setPendingOnly(false);
     setLinePage(pageOfLine(lines, lineId));
+    focusLine(lineId);
+  };
+
+  const jumpToLine = (lineId: string) => {
+    if (!detail) return;
     // a number is there already: the field opens empty, and what is typed is asked about (5 more on the other shelf, or 5 instead)
     const standing = standingCount(lineId);
     if (canManage && isEditableCount(detail.status) && standing?.value) {
       recountLine.current = lineId;
       setDraft(lineId, "");
     } else recountLine.current = null;
-    focusLine(lineId);
+    showLine(lineId);
   };
 
   const scan = (raw: string) => {
@@ -1687,7 +1694,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                     setConfirmingClose(false);
                     // its own number stands in the field: what is typed over it replaces it, without the two-shelves question
                     recountLine.current = null;
-                    focusLine(lineId);
+                    showLine(lineId);
                   }}
                   onConfirm={applyCorrection}
                   onCancel={() => setConfirmingClose(false)}

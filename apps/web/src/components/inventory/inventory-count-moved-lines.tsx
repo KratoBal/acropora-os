@@ -87,7 +87,7 @@ export function InventoryCountMovedLines({
                 {line.movedAfterCount ? (
                   <strong className="text-rose-700">
                     {" "}
-                    Azóta is mozgott, számold újra!
+                    Azóta is mozgott, számold újra! Ha ugyanannyi, elég a pipa.
                   </strong>
                 ) : null}
               </p>

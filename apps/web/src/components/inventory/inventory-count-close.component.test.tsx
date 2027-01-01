@@ -298,6 +298,26 @@ describe("the close asks first, with the largest differences", () => {
     expect(screen.queryByText(/már meg van számolva/)).toBeNull();
   });
 
+  it("goes to a line of another page, past a search and a filter", async () => {
+    const many = Array.from({ length: 120 }, (_, n) => line(n + 1, "4", "4"));
+    api.detail.mockResolvedValue({ ...detail, lines: many });
+    const far = { ...sold, lineId: "line-90", productName: "Termék 90" };
+    api.closePreview.mockResolvedValue(preview(0, [], [far]));
+    await openCloseWindow();
+    await screen.findByTestId("close-moved");
+    fireEvent.change(screen.getByPlaceholderText(/^Cikkszám, vonalkód/), {
+      target: { value: "SKU-0001" },
+    });
+    fireEvent.click(screen.getByLabelText("Csak a meg nem számoltak"));
+    expect(screen.queryByLabelText(/Leltározott.*SKU-0090/)).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Újraszámolom: Termék 90" }),
+    );
+    const field = await screen.findByLabelText(/Leltározott.*SKU-0090/);
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect((field as HTMLInputElement).value).toBe("4");
+  });
+
   it("asks again when something moved after the window was opened", async () => {
     api.closePreview
       .mockResolvedValueOnce(preview(0, [], [sold]))

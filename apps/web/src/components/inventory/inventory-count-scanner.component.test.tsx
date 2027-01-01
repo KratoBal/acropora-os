@@ -671,6 +671,32 @@ describe("a save whose answer never came", () => {
     },
   );
 
+  it("a refusal that arrives behind a later number does not take the correction of that one", async () => {
+    await open();
+    let refuse: () => void = () => undefined;
+    api.updateLineCount.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          refuse = () =>
+            reject(new ApiError("x", 409, INVENTORY_COUNT_LINE_CHANGED));
+        }),
+    );
+    await countByScan(SALT, "SALT", "5");
+    await countByScan(SALT, "SALT", "3");
+    act(() => countField("SALT").focus());
+    keys("4");
+    colleague("line-1", 7);
+    await act(async () => refuse());
+    enter();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Összeadom (7 + 5 = 12)" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Összeadom (12 + 4 = 16)" }),
+    );
+    await waitFor(() => expect(stored["line-1"]).toBe("16"));
+  });
+
   it("with two numbers waiting the field puts right the one it shows", async () => {
     await open();
     let answer: () => void = () => undefined;
