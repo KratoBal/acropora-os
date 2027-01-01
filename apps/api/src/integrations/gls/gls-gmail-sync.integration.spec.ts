@@ -245,7 +245,7 @@ describe("GLS Gmail sync integration", { skip: gate.mode === "skip" }, () => {
       await sync.sync("MANUAL");
       assert.equal(await standing(id(7)), null);
       assert.deepEqual(await standing(id(8)), [1, null]);
-      // any other error ends the run, and takes its mark with it
+      // any other error fails the run, and takes its mark with it
       gmail.getMessage = async () => {
         throw new Error("the database is away");
       };
@@ -256,6 +256,27 @@ describe("GLS Gmail sync integration", { skip: gate.mode === "skip" }, () => {
     }
     await sync.sync("MANUAL");
     assert.deepEqual(await standing(id(7)), [0, "GLS_DOCUMENT_UNKNOWN"]);
+  });
+
+  it("one mail's unexpected error does not keep the mails behind it out, and the run is a failed one", async () => {
+    messages.set(id(9), { ...messages.get(id(2))!, id: id(9) });
+    messages.set(id(10), { ...messages.get(id(2))!, id: id(10) });
+    const real = gmail.getMessage;
+    gmail.getMessage = async (messageId: string) => {
+      if (messageId === id(9)) throw new TypeError("unexpected");
+      return real(messageId);
+    };
+    try {
+      await assert.rejects(sync.sync("MANUAL"), /unexpected/);
+      assert.equal(await standing(id(9)), null);
+      assert.deepEqual(await standing(id(10)), [0, "GLS_DOCUMENT_UNKNOWN"]);
+      const { lastRun } = await sync.status();
+      assert.deepEqual([lastRun?.status, lastRun?.failedCount], ["FAILED", 2]);
+    } finally {
+      gmail.getMessage = real;
+    }
+    assert.equal((await sync.sync("MANUAL")).status, "APPLIED");
+    assert.deepEqual(await standing(id(9)), [0, "GLS_DOCUMENT_UNKNOWN"]);
   });
 
   it("keeps the last AUTOMATIC run apart: a button run does not replace it, an unknown one never counts", async () => {
