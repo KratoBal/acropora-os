@@ -342,9 +342,11 @@ describe("NavOutboundBackfill.run", () => {
       }),
     };
     const written: string[][] = [];
+    const given: string[][] = [];
     const writer: NavOutboundWriter = {
-      write: async (items) => {
+      write: async (items, seen) => {
         written.push(items.map((i) => i.invoiceNumber));
+        given.push(seen.map((i) => i.invoiceNumber));
         return { created: items.length, cancelled: 0, skippedNoAmount: 0 };
       },
     };
@@ -356,6 +358,11 @@ describe("NavOutboundBackfill.run", () => {
       instant,
     ).run({ from: day("2026-01-01"), to: day("2026-02-05"), apply: true });
     assert.deepEqual(written, [["2026/00001"], ["2026/00003"]]);
+    // the writer sees the whole window too: a storno stored earlier still cancels an original stored now
+    assert.deepEqual(given, [
+      ["2026/00001", "2026/00002", "E-CRPR-2026-7"],
+      ["2026/00003"],
+    ]);
     assert.deepEqual(
       results.map((r) => [
         r.seen,

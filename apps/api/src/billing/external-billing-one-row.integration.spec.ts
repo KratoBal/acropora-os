@@ -28,6 +28,8 @@ import {
   prismaNavOutboundPresent,
   prismaNavOutboundWriter,
 } from "./nav-outbound-backfill.js";
+import { readPdfTextLines } from "../documents/pdf/pdf-text-readback.js";
+import { OutgoingPackageService } from "./outgoing-package.service.js";
 import { prismaFeedBackfillStore } from "./paid-marks/feed-backfill.service.js";
 import { mailPdfCandidates } from "./external-invoice-mail-pdf.js";
 
@@ -309,12 +311,12 @@ describe(
           invoiceVatAmount: "-27",
         }),
       ];
-      assert.deepEqual(await prismaNavOutboundWriter.write(batch), {
+      assert.deepEqual(await prismaNavOutboundWriter.write(batch, batch), {
         created: 3,
         cancelled: 1,
         skippedNoAmount: 1,
       });
-      assert.deepEqual(await prismaNavOutboundWriter.write(batch), {
+      assert.deepEqual(await prismaNavOutboundWriter.write(batch, batch), {
         created: 0,
         cancelled: 0,
         skippedNoAmount: 1,
@@ -428,8 +430,114 @@ describe(
       );
     });
 
+    /*
+      THE OLD SHOP'S MIRRORED INVOICES (card 7979dfdd): a number on a UNAS order, no date, no amount. RED IF the NAV fill takes one for
+      present (the outgoing list and the month's package stay without it); IF an invoice whose storno was stored earlier comes in as a
+      live one; IF the number stands twice on the list, in its total or in the package beside the mirrored row.
+    */
+    it("--apply: an invoice known only from a UNAS order is filled in, once everywhere; one whose storno is already here comes in cancelled", async () => {
+      const mirrored = [`${NUMBER}U1`, `${NUMBER}U2`];
+      await prisma.invoice.createMany({
+        data: mirrored.map((invoiceNumber) => ({
+          direction: "OUTBOUND" as const,
+          source: "UNAS" as const,
+          partnerName: "Teszt Vevő Kft.",
+          invoiceNumber,
+        })),
+      });
+      const date = { invoiceIssueDate: "2024-03-10" };
+      const storno = navItem(`${NUMBER}U3`, {
+        ...date,
+        invoiceOperation: "STORNO",
+        originalInvoiceNumber: `${NUMBER}U2`,
+        invoiceNetAmount: "-100",
+        invoiceVatAmount: "-27",
+      });
+      await prismaNavOutboundWriter.write([storno], [storno]);
+      const backfill = new NavOutboundBackfill(
+        {
+          queryInvoiceDigest: async () => ({
+            currentPage: 1,
+            availablePage: 1,
+            items: [...mirrored.map((n) => navItem(n, date)), storno],
+          }),
+        } as never,
+        {
+          resolve: async () => ({ technicalUser: {}, software: {} }),
+        } as never,
+        prismaNavOutboundPresent,
+        prismaNavOutboundWriter,
+        async () => undefined,
+      );
+      const window = {
+        from: new Date("2024-03-01T00:00:00Z"),
+        to: new Date("2024-03-20T00:00:00Z"),
+      };
+      const [dry] = await backfill.dryRun(window);
+      assert.deepEqual(
+        dry!.missingItems.map((row) => [row.number, row.issueDate, row.gross]),
+        mirrored.map((number) => [number, "2024-03-10", "127.00"]),
+      );
+      const [applied] = await backfill.run({ ...window, apply: true });
+      assert.deepEqual([applied!.created, applied!.cancelled], [2, 1]);
+      const [again] = await backfill.run({ ...window, apply: true });
+      assert.deepEqual([again!.missing, again!.cancelled], [0, 0]);
+
+      const list = await new BillingDocumentListRepository().list({
+        page: 1,
+        pageSize: 100,
+        q: `${NUMBER}U`,
+      });
+      assert.deepEqual(
+        list.items
+          .map((row) => `${row.documentNumber} ${row.grossAmount}`)
+          .sort(),
+        [`${NUMBER}U1 127`, `${NUMBER}U2 127`, `${NUMBER}U3 -127`],
+      );
+      assert.deepEqual(
+        list.totals.map((total) => [total.count, total.grossAmount]),
+        [[3, "127"]],
+      );
+      assert.deepEqual(
+        await prisma.externalBillingDocument.findMany({
+          where: { documentNumber: { startsWith: `${NUMBER}U` } },
+          orderBy: { documentNumber: "asc" },
+          select: { documentNumber: true, source: true, cancelled: true },
+        }),
+        [
+          {
+            documentNumber: `${NUMBER}U1`,
+            source: "NAV",
+            cancelled: false,
+          },
+          { documentNumber: `${NUMBER}U2`, source: "NAV", cancelled: true },
+          {
+            documentNumber: `${NUMBER}U3`,
+            source: "NAV",
+            cancelled: false,
+          },
+        ],
+      );
+      const pack = await new OutgoingPackageService({
+        get: async () => null,
+      } as never).build("2024-03");
+      // the cover's numbered lines: "1. <number> <day> <customer> <gross>"
+      const cover = (await readPdfTextLines(pack.content)).flatMap(
+        (line) =>
+          /^\d+\. (ITDUP-U\d) 2024-03-10 .* (-?\d+,\d\d HUF)$/
+            .exec(line.text)
+            ?.slice(1)
+            .join(" ") ?? [],
+      );
+      assert.deepEqual(cover.sort(), [
+        `${NUMBER}U1 127,00 HUF`,
+        `${NUMBER}U2 127,00 HUF`,
+        `${NUMBER}U3 -127,00 HUF`,
+      ]);
+    });
+
     it("NAV first: Számlázz.hu takes the NAV row over, the same row, and its PDF reason goes", async () => {
-      await prismaNavOutboundWriter.write([navItem(`${NUMBER}D`)]);
+      await prismaNavOutboundWriter.write([navItem(`${NUMBER}D`)], []);
       const [navRow] = await rowsOf(`${NUMBER}D`);
       assert.equal(navRow!.source, "NAV");
       assert.equal(await szamlazz(`${PREFIX}d`, `${NUMBER}D`), "PROJECTED");
@@ -460,7 +568,7 @@ describe(
     });
 
     it("NAV first: eBIZ takes the NAV row over, the same row, and the next eBIZ run adds none", async () => {
-      await prismaNavOutboundWriter.write([navItem(`${NUMBER}E`)]);
+      await prismaNavOutboundWriter.write([navItem(`${NUMBER}E`)], []);
       const [navRow] = await rowsOf(`${NUMBER}E`);
       const sync = ebiz([item(990005, `${NUMBER}E`)]);
       await sync();
@@ -480,7 +588,7 @@ describe(
     });
 
     it("the feed backfill counts a NAV row as stored", async () => {
-      await prismaNavOutboundWriter.write([navItem(`${NUMBER}2026/00077`)]);
+      await prismaNavOutboundWriter.write([navItem(`${NUMBER}2026/00077`)], []);
       const stored = await prismaFeedBackfillStore.storedNumbers(2026);
       assert.ok(
         stored.some((row) => row.documentNumber === `${NUMBER}2026/00077`),
@@ -488,9 +596,10 @@ describe(
     });
 
     it("a NAV row without a PDF is a candidate of the cmfx letter fill, with its gross", async () => {
-      await prismaNavOutboundWriter.write([
-        navItem(`${NUMBER}M1`, { invoiceIssueDate: "2026-03-10" }),
-      ]);
+      await prismaNavOutboundWriter.write(
+        [navItem(`${NUMBER}M1`, { invoiceIssueDate: "2026-03-10" })],
+        [],
+      );
       const candidates = (await mailPdfCandidates("2026-03")).filter((row) =>
         row.documentNumber.startsWith(NUMBER),
       );

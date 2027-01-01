@@ -15,11 +15,11 @@ import {
 /**
  * A KIMENŐ SZÁMLÁK A NAV-BÓL (kártya 785dfea6; lásd `nav-outbound-backfill.ts`).
  *
- *   node dist/billing/nav-outbound-backfill.cli.js --from=2026-01-01 [--to=2026-11-20] [--apply]
+ *   node dist/billing/nav-outbound-backfill.cli.js --from=2026-01-01 [--to=2026-11-20] [--lista] [--apply]
  *
  * ALAPBÓL SZÁRAZ: a NAV OUTBOUND digestjét kérdezi kelt szerint, és ablakonként kiírja, mi van már meg (külső számla vagy az OS saját
- * számlája) és mi hiányzik, sorozatonként. `--apply`-jal a hiányzókat fel is veszi (`source` NAV). Vevőnevet, adószámot és összeget
- * nem ír ki. Kilépés: 0 lefutott; 2 rossz bemenet, a NAV hibája (a szövegével, például a 9-es: a technikai felhasználónak nincs joga a
+ * számlája) és mi hiányzik, sorozatonként. `--apply`-jal a hiányzókat fel is veszi (`source` NAV). `--lista`: a hiányzók soronként,
+ * számmal, kelttel és bruttóval. Vevőnevet és adószámot egyik alak sem ír ki. Kilépés: 0 lefutott; 2 rossz bemenet, a NAV hibája (a szövegével, például a 9-es: a technikai felhasználónak nincs joga a
  * lekérdezéshez), vagy az oldalhatár (az ablak megnevezésével).
  */
 async function main(argv: readonly string[]): Promise<number> {
@@ -67,6 +67,13 @@ async function main(argv: readonly string[]): Promise<number> {
   ki(
     `hiányzó számlaszámok (${missing.length}): ${missing.join(", ") || "nincs"}\n`,
   );
+  if (argv.includes("--lista")) {
+    ki(`a hiányzók: szám | kelt | bruttó | pénznem | művelet\n`);
+    for (const item of results.flatMap((w) => w.missingItems))
+      ki(
+        `  ${item.number} | ${item.issueDate} | ${item.gross ?? "nincs összeg"} | ${item.currency} | ${item.operation}\n`,
+      );
+  }
   return 0;
 }
 
