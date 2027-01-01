@@ -42,7 +42,7 @@ export interface NavOutboundWindowResult {
   seen: number;
   /** már van külső számla-sora (Számlázz.hu, eBIZ) */
   presentExternal: number;
-  /** az OS maga állította ki (`Invoice`, OUTBOUND) */
+  /** az OS maga állította ki (`Invoice`, OUTBOUND; a régi bolt rendeléseiből tükrözött UNAS sor nem számít annak) */
   presentOwn: number;
   /** nálunk sehol nincs: ezt hozná a visszatöltés */
   missing: number;
@@ -53,7 +53,24 @@ export interface NavOutboundWindowResult {
   bySeries: Record<string, NavOutboundSeriesCount>;
   /** a hiányzó számlák számai, sorrendben */
   missingNumbers: string[];
+  /** the same invoices with their date and amount, for the `--lista` output; no buyer on purpose */
+  missingItems: NavOutboundMissingItem[];
 }
+
+export interface NavOutboundMissingItem {
+  number: string;
+  issueDate: string;
+  /** `null`: NAV gives no net or VAT, so the writer would leave it out */
+  gross: string | null;
+  currency: string;
+  operation: NavInvoiceDigestItem["invoiceOperation"];
+}
+
+/** The gross of a digest item, or `null` when NAV gives no net or VAT. */
+const grossOf = (item: NavInvoiceDigestItem): Prisma.Decimal | null =>
+  item.invoiceNetAmount === undefined || item.invoiceVatAmount === undefined
+    ? null
+    : new Prisma.Decimal(item.invoiceNetAmount).plus(item.invoiceVatAmount);
 
 /** Egy ablak tételeinek besorolása. Tiszta függvény: az adatbázist a hívó kérdezi. */
 export function classifyNavOutbound(
@@ -73,6 +90,7 @@ export function classifyNavOutbound(
     privatePerson: 0,
     bySeries: {},
     missingNumbers: [],
+    missingItems: [],
   };
   for (const item of items) {
     result.seen += 1;
@@ -92,6 +110,13 @@ export function classifyNavOutbound(
       result.missing += 1;
       series.missing += 1;
       result.missingNumbers.push(item.invoiceNumber);
+      result.missingItems.push({
+        number: item.invoiceNumber,
+        issueDate: item.invoiceIssueDate.slice(0, 10),
+        gross: grossOf(item)?.toFixed(2) ?? null,
+        currency: (item.currency ?? "HUF").toUpperCase(),
+        operation: item.invoiceOperation,
+      });
     }
   }
   return result;
@@ -136,6 +161,10 @@ export interface NavOutboundPresentLookup {
  * A KULCS AZ ADATBÁZIS OLDALÁN IS (barracuda, #2775): a tárolt számot ugyanúgy normalizálja, mint az `invoiceNumberKey` (szóköz ki,
  * nagybetű), nem pontos egyezéssel keres. Írás mellett a pontos egyezés egy másként írt tárolt számot („acrw-2026/00571”)
  * hiányzónak látna, és a NAV sor mellé kerülne: ugyanaz a szám két sorban, és a `skipDuplicates` sem fogja meg (más forrás).
+ *
+ * THE OLD SHOP'S MIRRORED INVOICE IS NOT "OURS" HERE (card 7979dfdd). The row mirrored from a UNAS order (`source` UNAS) has a number and
+ * nothing else: no date, no amount. Neither the outgoing list nor the monthly package reads it, so taking it for present left those
+ * invoices out of both. Its NAV row stands beside it, as a Számlázz.hu one does for the later numbers.
  */
 export const prismaNavOutboundPresent: NavOutboundPresentLookup = {
   async present(numbers) {
@@ -150,6 +179,7 @@ export const prismaNavOutboundPresent: NavOutboundPresentLookup = {
         SELECT DISTINCT upper(regexp_replace("invoiceNumber", '[[:space:]]', '', 'g')) AS "key"
         FROM "Invoice"
         WHERE "direction" = 'OUTBOUND'
+          AND "source" <> 'UNAS'
           AND upper(regexp_replace("invoiceNumber", '[[:space:]]', '', 'g')) = ANY(${keys})`,
     ]);
     return {
@@ -244,23 +274,26 @@ export interface NavOutboundWriteResult {
 }
 
 export interface NavOutboundWriter {
+  /** `items`: the missing ones, to be stored. `seen`: everything NAV gave for the window, whose stornos cancel. */
   write(
     items: readonly NavInvoiceDigestItem[],
+    seen: readonly NavInvoiceDigestItem[],
   ): Promise<NavOutboundWriteResult>;
 }
 
 /**
  * A HIÁNYZÓK FELVÉTELE. Egy ablak egy tranzakció. Előbb a sorok, utána a sztornó: így egy ugyanebben az ablakban felvett eredetit is
- * érvénytelenít. Csak a NAV-ból felvett eredetihez nyúl: a Számlázz.hu sor sztornóját a feed hozza. A `skipDuplicates` miatt egy
+ * érvénytelenít. A sztornó akkor is számít, ha a saját sora már megvan: egy most felvett eredetit egy korábban felvett sztornó is
+ * érvénytelenít, különben a visszavont számla élőként állna a listán. Csak a NAV-ból felvett eredetihez nyúl: a Számlázz.hu sor sztornóját a feed hozza. A `skipDuplicates` miatt egy
  * újrafuttatás (vagy két egyidejű) nem ad második sort.
  */
 export const prismaNavOutboundWriter: NavOutboundWriter = {
-  async write(items) {
+  async write(items, seen) {
     const rows = items.flatMap((item) => {
       const row = navOutboundRow(item);
       return row ? [row] : [];
     });
-    const originals = items
+    const originals = seen
       .filter(
         (item) =>
           item.invoiceOperation === "STORNO" && item.originalInvoiceNumber,
@@ -386,7 +419,7 @@ export class NavOutboundBackfill {
         const kept = wanted.filter(
           (item) => !beforeEbizCutoff(item, ebizSince),
         );
-        Object.assign(result, await this.writer.write(kept), {
+        Object.assign(result, await this.writer.write(kept, items), {
           skippedEbizCutoff: wanted.length - kept.length,
         });
       }
