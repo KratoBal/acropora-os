@@ -54,7 +54,7 @@ export interface ParsedFoxpostInvoicePdf {
   currency: string;
 }
 
-function textOf(value: CellValue | undefined): string {
+function textOf(value: CellValue): string {
   return String(value ?? "").trim();
 }
 
@@ -256,8 +256,8 @@ export function parseFoxpostInvoiceTokens(
     invoiceIssueDate: issueDate,
     invoiceGrossAmount: total,
     currency: "HUF",
-    periodStart: dateOf(periodMatch[1], "FOXPOST_PDF_PERIOD_INVALID"),
-    periodEnd: dateOf(periodMatch[2], "FOXPOST_PDF_PERIOD_INVALID"),
+    periodStart: dateOf(periodMatch[1]!, "FOXPOST_PDF_PERIOD_INVALID"),
+    periodEnd: dateOf(periodMatch[2]!, "FOXPOST_PDF_PERIOD_INVALID"),
     settlementCode: periodMatch[3]!.toUpperCase(),
   };
 }
