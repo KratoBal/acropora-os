@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { zip } from "../../testing/gls-xlsx.fixture.js";
-import { XLSX_LIMITS, XlsxReadError, readXlsxSheets } from "./xlsx-rows.js";
+import {
+  XLSX_LIMITS,
+  XLSX_MAX_COLUMNS,
+  XlsxReadError,
+  readXlsxSheets,
+} from "./xlsx-rows.js";
 
 const sheetTags = (count: number) =>
   Array.from({ length: count }, (_, i) => `<sheet name="S${i}" id="R1"/>`).join(
@@ -44,12 +49,12 @@ describe("the settlement sheet reader", () => {
 
   it("reads a sheet far larger than any real one", () => {
     const rows = Array.from(
-      { length: 5_000 },
+      { length: 900 },
       (_, i) =>
         `<row r="${i + 1}">${cell(`A${i + 1}`)}${cell(`AZ${i + 1}`)}</row>`,
     ).join("");
     const read = readXlsxSheets(workbook(rows)).get("S0")!;
-    assert.equal(read.length, 5_000);
+    assert.equal(read.length, 900);
     assert.equal(read.at(-1)!.length, 52);
   });
 
@@ -66,8 +71,43 @@ describe("the settlement sheet reader", () => {
     tooLarge(workbook(rows, 3));
   });
 
-  it("refuses more elements than the limit", () => {
-    tooLarge(workbook("<row/>".repeat(XLSX_LIMITS.elements)));
+  it("refuses more elements and attributes than the limit", () => {
+    // in a part of their own: no row or cell is made of them
+    const styles = (body: string) =>
+      workbook("", 1, [["xl/sharedStrings.xml", `<sst>${body}</sst>`]]);
+    assert.equal(readXlsxSheets(styles("<a/>".repeat(1_000))).size, 1);
+    tooLarge(styles("<a/>".repeat(XLSX_LIMITS.elements)));
+    const attributes = Array.from(
+      { length: XLSX_LIMITS.elements },
+      (_, i) => `a${i}=""`,
+    ).join(" ");
+    tooLarge(styles(`<a ${attributes}/>`));
+  });
+
+  it("counts a text for every cell that shows it", () => {
+    const text = "x".repeat(XLSX_LIMITS.text / 10);
+    const file = (cells: number) =>
+      workbook(
+        Array.from(
+          { length: cells },
+          () => '<row><c t="s"><v>0</v></c></row>',
+        ).join(""),
+        1,
+        [["xl/sharedStrings.xml", `<sst><si><t>${text}</t></si></sst>`]],
+      );
+    assert.equal(readXlsxSheets(file(10)).get("S0")!.length, 10);
+    tooLarge(file(11));
+    const inline = `<row><c t="inlineStr"><is><t>${text}</t></is></c></row>`;
+    tooLarge(workbook(inline.repeat(11)));
+  });
+
+  it("refuses a row wider than the limit", () => {
+    assert.equal(
+      readXlsxSheets(workbook(`<row>${cell("ALL1")}</row>`)).get("S0")![0]!
+        .length,
+      XLSX_MAX_COLUMNS,
+    );
+    tooLarge(workbook(`<row>${cell("ALM1")}</row>`));
   });
 
   it("refuses more unpacked bytes than the limit, and does not unpack what it does not read", () => {

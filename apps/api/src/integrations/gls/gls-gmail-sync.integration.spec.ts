@@ -212,13 +212,13 @@ describe("GLS Gmail sync integration", { skip: gate.mode === "skip" }, () => {
     assert.deepEqual(await standing(id(4)), [0, "GLS_DOCUMENT_UNKNOWN"]);
   });
 
-  it("begins an unfinished mail again, three times and not a fourth", async () => {
+  it("begins an unfinished mail again, twice and not a third time", async () => {
     messages.set(id(5), { ...messages.get(id(2))!, id: id(5) });
     messages.set(id(6), { ...messages.get(id(2))!, id: id(6) });
     await prisma.glsGmailMessage.createMany({
       data: [
-        { gmailMessageId: id(5), documentCount: 0, unfinishedReads: 2 },
-        { gmailMessageId: id(6), documentCount: 0, unfinishedReads: 3 },
+        { gmailMessageId: id(5), documentCount: 0, unfinishedReads: 1 },
+        { gmailMessageId: id(6), documentCount: 0, unfinishedReads: 2 },
       ],
     });
     fetched.length = 0;

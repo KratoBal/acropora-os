@@ -18,11 +18,12 @@ import { SaxesParser } from "saxes";
  * so a change on their side does not silently empty a column.
  *
  * THE FILE COMES FROM OUTSIDE, SO WHAT IT MAY COST IS BOUNDED HERE, before the
- * memory is taken: the unpacked size, the number of XML elements, and the rows
- * and cells a position in the sheet makes us fill up to it. Measured
- * 2027-01-01 on 311 GLS and 29 Foxpost files: at most 95 kB unpacked, 3358
- * elements, 53 rows and 43 columns. Each limit is at least a hundred times
- * that, and each counts over the whole workbook, not per part or per sheet.
+ * memory is taken: the unpacked size, the XML elements and attributes, the rows
+ * and cells a position in the sheet makes us fill up to it, and the text the
+ * cells show. Measured 2027-01-01 on the real GLS and Foxpost files: at most
+ * 95 kB, 8289 elements and attributes, 1573 rows and cells, 8338 characters
+ * and 43 columns. Each limit is at least twenty times that, and each but the
+ * columns counts over the whole workbook, not per part or per sheet.
  */
 
 export type CellValue = string | number | boolean | null;
@@ -32,10 +33,16 @@ export type SheetRows = CellValue[][];
 export const XLSX_LIMITS = {
   /** unpacked bytes of the parts that are read */
   bytes: 10 * 1024 * 1024,
-  elements: 400_000,
+  /** XML elements and their attributes together */
+  elements: 200_000,
   /** rows and cells together, the empty ones before a position included */
-  cells: 500_000,
+  cells: 50_000,
+  /** characters handed out in cells: a shared text counts for every cell that shows it */
+  text: 1_000_000,
 } as const;
+
+/** Columns of one row: a reader looks a label up among them for every row. */
+export const XLSX_MAX_COLUMNS = 1_000;
 
 /** Counts one workbook's cost, and refuses it at the limit. */
 class Budget {
@@ -139,7 +146,7 @@ function parseXml(xml: string, budget: Budget): XmlElement {
   const stack: XmlElement[] = [root];
   const parser = new SaxesParser({ xmlns: false });
   parser.on("opentag", (tag) => {
-    budget.take("elements", 1);
+    budget.take("elements", 1 + Object.keys(tag.attributes).length);
     const element: XmlElement = {
       name: localName(tag.name),
       attributes: Object.fromEntries(
@@ -247,9 +254,13 @@ export function readXlsxSheets(buffer: Buffer): Map<string, SheetRows> {
       let next = 0;
       for (const cell of row.children.filter((child) => child.name === "c")) {
         const index = cell.attributes.r ? columnIndex(cell.attributes.r) : next;
+        if (index >= XLSX_MAX_COLUMNS)
+          throw new XlsxReadError("XLSX_TOO_LARGE");
         budget.take("cells", Math.max(1, index + 1 - values.length));
         while (values.length < index) values.push(null);
-        values[index] = cellValue(cell, shared);
+        const value = cellValue(cell, shared);
+        if (typeof value === "string") budget.take("text", value.length);
+        values[index] = value;
         next = index + 1;
       }
       // rows keep their sheet position: an empty row stays an empty row

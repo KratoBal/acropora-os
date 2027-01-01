@@ -28,7 +28,7 @@ export const GLS_SYNC_ENV = Symbol("GLS_SYNC_ENV");
 const ACTIVE_KEY = "GLS_GMAIL_SYNC";
 const STALE_RUN_AFTER_MS = 30 * 60_000;
 /** A mail whose reading stopped the process this many times is not begun again. */
-export const GLS_MAX_UNFINISHED_READS = 3;
+export const GLS_MAX_UNFINISHED_READS = 2;
 
 function errorCodeOf(error: unknown, fallback: string): string {
   return error instanceof GlsGmailError || error instanceof GlsDocumentError
@@ -61,9 +61,10 @@ export function glsSyncState(
  * the page can say when it last ran and what it found.
  *
  * A mail is written down BEFORE it is read, as an unfinished read: if reading
- * it stops the whole process, the next run knows, and after the third time it
- * leaves that mail alone and says so. A failure the process survives takes the
- * mark off again, so a network or database error never uses these up.
+ * it stops the whole process, the next run knows, and after the second time it
+ * leaves that mail alone and says so. A failure of the reading that the process
+ * survives takes the mark off again, so a network or database error there does
+ * not use these up.
  */
 @Injectable()
 export class GlsGmailSyncService {
