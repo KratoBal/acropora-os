@@ -182,7 +182,6 @@ export function pageOfLine(
 }
 
 export function countLinesView(
-  status: InventoryCountStatus,
   lines: readonly CountLine[],
   view: { search: string; pendingOnly: boolean; page: number },
 ): { shown: number; totalPages: number; page: number; rows: CountLine[] } {
@@ -1024,7 +1023,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     return failed ? [{ line, ...failed }] : [];
   });
   const uncounted = lines.filter((line) => line.countedQty === null).length;
-  const lineView = countLinesView(detail?.status ?? "DRAFT", lines, {
+  const lineView = countLinesView(lines, {
     search: lineSearch,
     pendingOnly,
     page: linePage,
