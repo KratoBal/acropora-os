@@ -14766,6 +14766,8 @@ model PosLoyaltyAccrual {
   customerId       String
   /// Az alap: az eladás fizetendő bruttója a jóváírás pillanatában (HUF).
   basisGross       Decimal                @db.Decimal(19, 4)
+  /// Az eladás tételei (SalesOrderLine.id), amik után nem járt pont (akciósak voltak): JSON-lista. NULL: a sor régebbi a mezőnél.
+  leftOutLineIds   Json?
   /// A webshop pontgyűjtési százaléka, ahogy a jóváíráskor volt (egész százalék).
   percent          Int
   /// A jóváírandó egész pont (lefelé kerekítve, a webshop szabálya).
@@ -14813,6 +14815,8 @@ model PosLoyaltyUnasAccrual {
   customerId     String
   /// A pontot érő bruttó (HUF): az eladás tételei, az akciós termékek nélkül (a UNAS mai szabálya).
   basisGross     Decimal             @db.Decimal(19, 4)
+  /// Az eladás tételei (SalesOrderLine.id), amik után nem járt pont (akciósak voltak): JSON-lista. NULL: a sor régebbi a mezőnél.
+  leftOutLineIds   Json?
   /// A százalék, ahogy a jóváíráskor volt (`POS_LOYALTY_UNAS_PERCENT`).
   percent        Int
   /// A jóváírandó egész pont (1 pont = 1 Ft, lefelé kerekítve).

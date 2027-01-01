@@ -24,6 +24,7 @@ const SALE_SELECT = {
     select: {
       state: true,
       points: true,
+      leftOutLineIds: true,
       basisGross: true,
       customerId: true,
       medusaCustomerId: true,
@@ -33,6 +34,7 @@ const SALE_SELECT = {
     select: {
       state: true,
       points: true,
+      leftOutLineIds: true,
       customerId: true,
       unasCustomerId: true,
     },

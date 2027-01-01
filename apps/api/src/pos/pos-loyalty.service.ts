@@ -27,7 +27,10 @@ import {
   loyaltyCardOn,
 } from "../loyalty-card/loyalty-card.switch.js";
 import { PosLoyaltyRepository } from "./pos-loyalty.repository.js";
-import { receiptAccrualBasis } from "./pos-loyalty-unas.rules.js";
+import {
+  leftOutLineIds,
+  receiptAccrualBasis,
+} from "./pos-loyalty-unas.rules.js";
 import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
 import {
   huLayoutScanCandidate,
@@ -132,7 +135,11 @@ export class PosLoyaltyService {
     customerId: string;
     /** The money paid: the receipt's total less what points paid. */
     totalGross: string;
-    lines: ReadonlyArray<{ variantId: string | null; lineGross: string }>;
+    lines: ReadonlyArray<{
+      id: string;
+      variantId: string | null;
+      lineGross: string;
+    }>;
     orderDiscountPercent: string | null;
     paidShare: Prisma.Decimal;
   }): Promise<PosSaleLoyalty | undefined> {
@@ -141,7 +148,7 @@ export class PosLoyaltyService {
     const row = await this.rows.ensureRow({
       salesOrderId: sale.id,
       customerId: sale.customerId,
-      basisGross: await this.basisOf(sale),
+      ...(await this.basisOf(sale)),
     });
     return this.attempt(row.id, sale.orderNumber, sale.totalGross);
   }
@@ -149,14 +156,16 @@ export class PosLoyaltyService {
   /** What earns points: the money paid, without the sale items, which is the webshop's own rule and its setting's default. */
   private async basisOf(
     sale: Parameters<PosLoyaltyService["accrueForSale"]>[0],
-  ): Promise<Prisma.Decimal.Value> {
+  ): Promise<{ basisGross: Prisma.Decimal.Value; leftOutLineIds: string[] }> {
     const onSale = await this.rows.variantsOnSale(
       sale.lines.flatMap((line) => (line.variantId ? [line.variantId] : [])),
       new Date(),
     );
-    return onSale.size === 0
-      ? sale.totalGross
-      : receiptAccrualBasis(sale, onSale);
+    return {
+      basisGross:
+        onSale.size === 0 ? sale.totalGross : receiptAccrualBasis(sale, onSale),
+      leftOutLineIds: leftOutLineIds(sale.lines, onSale),
+    };
   }
 
   /**
@@ -182,7 +191,10 @@ export class PosLoyaltyService {
     if (!settings.accrualEnabled)
       return this.skip(row, attempts, "ACCRUAL_OFF", settings.percent, 0);
     if (settings.onSaleItems && moneyPaid && !row.basisGross.eq(moneyPaid))
-      row = await this.rows.update(row.id, { basisGross: moneyPaid });
+      row = await this.rows.update(row.id, {
+        basisGross: moneyPaid,
+        leftOutLineIds: [],
+      });
     const points = posAccrualPoints(
       row.basisGross,
       settings.percent,

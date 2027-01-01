@@ -85,6 +85,7 @@ describe("the point reversal rows", { skip: gate.mode === "skip" }, () => {
         salesOrderId: sale.id,
         customerId,
         basisGross: "1000",
+        leftOutLineIds: ["sor-2"],
         percent: 3,
         points: 30,
         state: "DONE",
@@ -177,6 +178,7 @@ describe("the point reversal rows", { skip: gate.mode === "skip" }, () => {
       state: "DONE",
       points: 30,
       basisGross: new Prisma.Decimal(1000),
+      leftOutLineIds: ["sor-2"],
       customerId,
       medusaCustomerId: "cus_it",
     });

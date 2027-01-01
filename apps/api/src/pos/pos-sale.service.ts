@@ -125,6 +125,7 @@ export class PosSaleService {
       orderNumber: detail.orderNumber,
       customerId,
       lines: detail.lines.map((line) => ({
+        id: line.id,
         variantId: line.variantId,
         lineGross: line.lineGross,
       })),
