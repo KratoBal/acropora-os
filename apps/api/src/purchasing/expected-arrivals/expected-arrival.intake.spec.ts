@@ -267,6 +267,37 @@ describe("what an arrived document opens or joins", () => {
     );
   });
 
+  it("a vouched copy takes the place of an unvouched one, and only then", () => {
+    const unvouched = doc({ sha256: "u", at: 1, trusted: false });
+    const vouched = doc({ sha256: "o", at: 2 });
+    const takesOver = { status: "READ", supersedes: [0] };
+    // the same invoice from two senders, the same file, and the same file whose number was not read
+    assert.deepEqual(placeDocument(vouched, [unvouched], true), takesOver);
+    assert.deepEqual(
+      placeDocument({ ...vouched, sha256: "u" }, [unvouched], true),
+      takesOver,
+    );
+    assert.deepEqual(
+      placeDocument(
+        { ...vouched, sha256: "u", invoiceNumber: null },
+        [{ ...unvouched, invoiceNumber: null }],
+        true,
+      ),
+      takesOver,
+    );
+    const copy = { status: "DUPLICATE" };
+    // another unvouched copy, a second vouched one, and a booked arrival
+    assert.deepEqual(
+      placeDocument({ ...vouched, trusted: false }, [unvouched], true),
+      copy,
+    );
+    assert.deepEqual(
+      placeDocument(vouched, [unvouched, doc({ sha256: "k" })], true),
+      copy,
+    );
+    assert.deepEqual(placeDocument(vouched, [unvouched], false), copy);
+  });
+
   it("the content is what the invoice says, not the file: a reading with one more line differs", () => {
     const base = result({
       lines: [

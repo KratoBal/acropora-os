@@ -475,6 +475,35 @@ describe(
       );
     });
 
+    it("an unverified sender's file is no proof that the invoice came; the others are", async () => {
+      const marks = ["NOT_VERIFIED", "ACCEPTED", "VERIFIED", null];
+      const shown: unknown[] = [];
+      for (const [index, senderCheck] of marks.entries()) {
+        const invoice = await purchase(`S9${index}`);
+        const document = await prisma.incomingSupplierDocument.create({
+          data: {
+            gmailMessageId: `mail:${suffix}:S9${index}`,
+            fileName: `S9${index}.pdf`,
+            sizeBytes: 9,
+            sha256: `${suffix}-mail-S9${index}`,
+            content: new Uint8Array(Buffer.from("%PDF-1.4 ")),
+            status: "READ",
+            kind: "INVOICE",
+            origin: "MAILBOX",
+            senderCheck,
+            importResult: {
+              invoiceNumber: invoice.supplierInvoiceNumber,
+              supplier: { vatId: tax, name: "Kitalált név" },
+            },
+          },
+          select: { id: true },
+        });
+        scanIds.push(document.id);
+        shown.push((await listed(invoice.id)) !== null);
+      }
+      assert.deepEqual(shown, [true, false, false, false]);
+    });
+
     it("approved with a number the reviewer corrected: the purchase is not listed again", async () => {
       const invoice = await purchase("H");
       const review = await reviews.review(`purchase:${invoice.id}`);

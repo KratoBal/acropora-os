@@ -141,19 +141,24 @@ export function placeDocument(
     document.kind === incoming.kind &&
     incoming.invoiceNumber !== null &&
     document.invoiceNumber === incoming.invoiceNumber;
-  if (
-    existing.some(
-      (document) =>
-        document.sha256 === incoming.sha256 ||
-        (sameNumber(document) && document.content === incoming.content),
-    )
-  )
-    return { status: "DUPLICATE" };
+  const sameFile = (document: PlacedDocument) =>
+    document.sha256 === incoming.sha256;
+  const copies = existing.filter(
+    (document) =>
+      sameFile(document) ||
+      (sameNumber(document) && document.content === incoming.content),
+  );
+  // a vouched document is no copy of an unvouched one: it stands in its place, though a person set that one aside
+  const standing =
+    arrivalOpen && incoming.trusted
+      ? copies.filter((document) => document.trusted)
+      : copies;
+  if (standing.length > 0) return { status: "DUPLICATE" };
 
   // every kept version counts; replacing an already replaced one is a no-op
   const versions = existing
     .map((document, index) => ({ document, index }))
-    .filter(({ document }) => sameNumber(document));
+    .filter(({ document }) => sameNumber(document) || sameFile(document));
   if (!arrivalOpen)
     return versions.length > 0
       ? { status: "LATE_CORRECTION" }
