@@ -1824,6 +1824,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
     medusaCustomerId: "identifier",
     entryId: "identifier",
     lastError: "business",
+    leftOutLineIds: "identifier",
   },
   // a bolti pont a UNAS-egyenlegen (c6607f50): azonosítók, okok és rövid hibakód, személyes adat nélkül; a jóváhagyás a döntés hivatkozása
   PosLoyaltyUnasAccrual: {
@@ -1833,6 +1834,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
     approval: "business",
     lastError: "business",
     reverseReason: "business",
+    leftOutLineIds: "identifier",
   },
   // a bolti pont visszavonása: azonosítók (a kassza kulcsa, a vevők, a főkönyvi sor, a kérő), a tételek (azonosító és darab), okok és rövid hibakód
   PosLoyaltyReversal: {
