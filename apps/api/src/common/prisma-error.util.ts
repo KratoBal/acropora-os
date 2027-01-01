@@ -51,9 +51,17 @@ export function isPrismaErrorCode(error: unknown, code: string): boolean {
   return getPrismaErrorCode(error) === code;
 }
 
-/// The SQLSTATE of a failed raw query (Prisma's P2010 carries it as
-/// `meta.code`), undefined for every other error.
-export function rawQuerySqlState(error: unknown): string | undefined {
+/// The SQLSTATE of an error Prisma has no code of its own for, undefined
+/// for every other error. A raw query's P2010 carries it as `meta.code`. A
+/// model write that was a deadlock's victim is a
+/// PrismaClientUnknownRequestError, and only its text has the code
+/// (measured on Prisma 6 and Postgres 17, 2027-01-01).
+export function unnamedSqlState(error: unknown): string | undefined {
+  if (
+    error instanceof Error &&
+    error.name === "PrismaClientUnknownRequestError"
+  )
+    return /\bcode: \\?"([0-9A-Z]{5})\\?"/.exec(error.message)?.[1];
   if (getPrismaErrorCode(error) !== "P2010") return undefined;
   const meta = (error as { meta?: unknown }).meta;
   return typeof meta === "object" && meta !== null && "code" in meta

@@ -62,7 +62,7 @@ describe("retryOnSerializationConflict", () => {
     assert.equal(calls, 1);
   });
 
-  it("retries a raw query's serialization failure and deadlock, and no other raw error", async () => {
+  it("retries a serialization failure and a deadlock Prisma does not name, and no other unnamed error", async () => {
     const callsFor = async (error: unknown) => {
       let calls = 0;
       await retryOnSerializationConflict(async () => {
@@ -71,6 +71,10 @@ describe("retryOnSerializationConflict", () => {
       }).catch(() => undefined);
       return calls;
     };
+    const unknown = (text: string, name = "PrismaClientUnknownRequestError") =>
+      Object.assign(new Error(text), { name });
+    const DEADLOCK =
+      'PostgresError { code: "40P01", message: "deadlock detected", severity: "ERROR" }';
     const raw = (meta?: unknown, code = "P2010") =>
       new FakePrismaKnownRequestError(code, "x", meta);
     assert.deepEqual(
@@ -81,8 +85,12 @@ describe("retryOnSerializationConflict", () => {
         await callsFor(raw({ code: "23505" })),
         await callsFor(raw()),
         await callsFor(raw({ code: "40P01" }, "P2002")),
+        // a model write's deadlock has no Prisma code, only its text
+        await callsFor(unknown(DEADLOCK)),
+        await callsFor(unknown(DEADLOCK.replace("40P01", "23505"))),
+        await callsFor(unknown(DEADLOCK, "Error")),
       ],
-      [2, 2, 1, 1, 1],
+      [2, 2, 1, 1, 1, 2, 1, 1],
     );
   });
 

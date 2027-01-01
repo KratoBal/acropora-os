@@ -146,9 +146,9 @@ async function run(
   // Measured in CI on a5da426d: with a raw lock, the second of two
   // concurrent requests got a 500 (the data stayed right). The reading, from
   // Prisma's codes, not measured apart: Postgres refuses the second with
-  // 40001 when the first commits; through a raw query Prisma calls that
-  // P2010, which the retry does not know, and through a model write P2034,
-  // which it retries, and the retry finds the handoff above.
+  // 40001 when the first commits; through a raw query Prisma called that
+  // P2010, which the retry did not know then, and through a model write
+  // P2034, which it retries, and the retry finds the handoff above.
   const touched = await tx.quote.updateMany({
     where: { id: quoteId },
     data: { updatedAt: new Date() },

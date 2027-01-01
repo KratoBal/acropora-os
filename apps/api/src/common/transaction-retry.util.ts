@@ -1,4 +1,4 @@
-import { isPrismaErrorCode, rawQuerySqlState } from "./prisma-error.util.js";
+import { isPrismaErrorCode, unnamedSqlState } from "./prisma-error.util.js";
 
 /// Prisma's own code for "Transaction failed due to a write conflict or a
 /// deadlock. Please retry your transaction" - the exact message this
@@ -23,9 +23,10 @@ import { isPrismaErrorCode, rawQuerySqlState } from "./prisma-error.util.js";
 /// re-reads current state from scratch.
 const SERIALIZATION_CONFLICT_ERROR_CODE = "P2034";
 
-/// The same two aborts when a RAW query ran into them (a `FOR UPDATE`, an
-/// advisory lock): Prisma names them by its general raw-query code, P2010,
-/// and only the SQLSTATE says that the transaction can be tried again.
+/// The same two aborts when Prisma does not name them: in a RAW query (a
+/// `FOR UPDATE`, an advisory lock) they are its general P2010, and a
+/// deadlock between two model writes has no Prisma code at all. Only the
+/// SQLSTATE says that the transaction can be tried again.
 /// 40001 is a serialization failure, 40P01 a deadlock; Postgres has rolled
 /// the whole transaction back in both.
 const RETRYABLE_SQL_STATES: readonly string[] = ["40001", "40P01"];
@@ -33,7 +34,7 @@ const RETRYABLE_SQL_STATES: readonly string[] = ["40001", "40P01"];
 function isRetryableConflict(error: unknown): boolean {
   return (
     isPrismaErrorCode(error, SERIALIZATION_CONFLICT_ERROR_CODE) ||
-    RETRYABLE_SQL_STATES.includes(rawQuerySqlState(error) ?? "")
+    RETRYABLE_SQL_STATES.includes(unnamedSqlState(error) ?? "")
   );
 }
 
@@ -53,7 +54,7 @@ function delay(ms: number): Promise<void> {
 
 /// Retries `operation` up to `maxAttempts` times, but ONLY when it rejects
 /// with Postgres' serialization conflict or deadlock (Prisma's P2034, or
-/// P2010 with that SQLSTATE) - every
+/// an unnamed error with that SQLSTATE) - every
 /// other error (a real business error, a different Prisma error code, a
 /// non-Prisma exception) is rethrown immediately on the very first
 /// attempt, never retried. `operation` is expected to run one complete,
