@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
+import { gmailSenderHeaders } from "../../testing/gmail-sender.fixture.js";
 import {
   FoxpostForeignMessageError,
   FoxpostGmailClient,
@@ -49,7 +50,7 @@ describe("FoxpostGmailClient", () => {
           payload: {
             headers: [
               { name: "Subject", value: "Foxpost elszámolás" },
-              { name: "From", value: "Foxpost <billing@example.test>" },
+              ...gmailSenderHeaders("noreply@billzone.eu"),
             ],
             parts: [
               {
@@ -84,6 +85,33 @@ describe("FoxpostGmailClient", () => {
       requested.filter((url) => url === "https://oauth.test/token").length,
       1,
     );
+  });
+
+  it("reads nothing from a mail whose sender Gmail did not verify", async () => {
+    const requested: string[] = [];
+    const fetcher: typeof fetch = async (input) => {
+      const url = String(input);
+      requested.push(url);
+      if (url === "https://oauth.test/token")
+        return Response.json({ access_token: "access", expires_in: 3600 });
+      return Response.json({
+        id: "message-1",
+        payload: {
+          headers: gmailSenderHeaders("noreply@billzone.eu", "fail"),
+          parts: ["FOXPOST_W0166840_26H31.xlsx", "FX01015386.pdf"].map(
+            (filename) => ({
+              filename,
+              body: { attachmentId: filename, size: 4 },
+            }),
+          ),
+        },
+      });
+    };
+    await assert.rejects(
+      new FoxpostGmailClient(fetcher).getMessage("message-1"),
+      /^FoxpostGmailError: FOXPOST_GMAIL_SENDER_DMARC_NOT_PASS$/,
+    );
+    assert.equal(requested.length, 2);
   });
 
   it("searches only Foxpost's own sender by default", async () => {

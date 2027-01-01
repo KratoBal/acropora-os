@@ -1,5 +1,7 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
 
+import { senderRefusal } from "../google/gmail-sender.js";
+
 const DEFAULT_GMAIL_API_URL = "https://gmail.googleapis.com/gmail/v1";
 const DEFAULT_GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 
@@ -12,6 +14,7 @@ const DEFAULT_GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
  */
 export const DEFAULT_FOXPOST_GMAIL_QUERY =
   "from:noreply@billzone.eu has:attachment filename:xlsx filename:pdf newer_than:90d";
+const SENDER_DOMAIN = "billzone.eu";
 const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -250,6 +253,8 @@ export class FoxpostGmailClient {
     // checked before anything is downloaded: a foreign mail is not read
     if (!isFoxpostAttachmentPair(xlsxFileName, pdfFileName))
       throw new FoxpostForeignMessageError(xlsxFileName, pdfFileName);
+    const refusal = senderRefusal(message.payload?.headers, SENDER_DOMAIN);
+    if (refusal) throw new FoxpostGmailError(`FOXPOST_GMAIL_SENDER_${refusal}`);
 
     const [xlsx, pdf] = await Promise.all([
       this.downloadPart(config, token, message.id, xlsxParts[0]!),

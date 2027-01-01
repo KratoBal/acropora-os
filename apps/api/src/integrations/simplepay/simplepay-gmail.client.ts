@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
 
+import { senderRefusal } from "../google/gmail-sender.js";
 import {
   DEFAULT_SIMPLEPAY_GMAIL_QUERY,
   simplePayGmailCredentials,
@@ -18,6 +19,7 @@ export const SIMPLEPAY_GMAIL_FETCH = Symbol("SIMPLEPAY_GMAIL_FETCH");
 
 const DEFAULT_GMAIL_API_URL = "https://gmail.googleapis.com/gmail/v1";
 const DEFAULT_GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+const SENDER_DOMAIN = "simplepay.hu";
 /** A weekly report is a few kilobytes. */
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -130,6 +132,10 @@ export class SimplePayGmailClient {
     }>(new URL(`${base}?format=full`), {
       headers: { Authorization: `Bearer ${token}` },
     });
+    // before anything is downloaded
+    const refusal = senderRefusal(message.payload?.headers, SENDER_DOMAIN);
+    if (refusal)
+      throw new SimplePayGmailError(`SIMPLEPAY_GMAIL_SENDER_${refusal}`);
     const header = (name: string) =>
       message.payload?.headers
         ?.find((item) => item.name?.toLowerCase() === name)

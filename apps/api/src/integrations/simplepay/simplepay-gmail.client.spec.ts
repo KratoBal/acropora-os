@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
+import { gmailSenderHeaders } from "../../testing/gmail-sender.fixture.js";
 import { SimplePayGmailClient } from "./simplepay-gmail.client.js";
 
 const saved = { ...process.env };
@@ -39,7 +40,7 @@ const REPORT_MAIL = {
   payload: {
     headers: [
       { name: "Subject", value: "SimplePay - Forgalmi kimutatás" },
-      { name: "From", value: "SimplePay <noreply@simplepay.hu>" },
+      ...gmailSenderHeaders("noreply@simplepay.hu"),
     ],
     mimeType: "multipart/mixed",
     parts: [
@@ -102,7 +103,7 @@ describe("SimplePayGmailClient", () => {
       [message.subject, message.sender, message.receivedAt?.toISOString()],
       [
         "SimplePay - Forgalmi kimutatás",
-        "SimplePay <noreply@simplepay.hu>",
+        "Sender <noreply@simplepay.hu>",
         "2026-09-30T04:59:09.312Z",
       ],
     );
@@ -113,6 +114,28 @@ describe("SimplePayGmailClient", () => {
     assert.match(message.body!, /2026\.09\.21 - 2026\.09\.27/);
     // the inline images are never downloaded
     assert.ok(!requested.some((path) => path.includes("img-1")));
+  });
+
+  it("reads nothing from a mail whose sender Gmail did not verify", async () => {
+    const requested: string[] = [];
+    const fetcher: typeof fetch = async (input) => {
+      const url = String(input);
+      requested.push(url);
+      if (url === "https://oauth.test/token")
+        return Response.json({ access_token: "access", expires_in: 3600 });
+      return Response.json({
+        ...REPORT_MAIL,
+        payload: {
+          ...REPORT_MAIL.payload,
+          headers: gmailSenderHeaders("noreply@simplepay.hu", "fail"),
+        },
+      });
+    };
+    await assert.rejects(
+      new SimplePayGmailClient(fetcher).getMessage("sp-1"),
+      /^SimplePayGmailError: SIMPLEPAY_GMAIL_SENDER_DMARC_NOT_PASS$/,
+    );
+    assert.equal(requested.length, 2);
   });
 
   it("names a refused key as an auth failure", async () => {
