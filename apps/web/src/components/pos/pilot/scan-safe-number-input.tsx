@@ -61,6 +61,8 @@ export function ScanSafeNumberInput<T extends string | number>({
           now.typed = "";
           if (code !== null) {
             event.preventDefault();
+            // letters in an empty number field leave it "empty" for React, and in sight for the person
+            if (now.before === "") event.currentTarget.value = "";
             onValue(now.before);
           }
           onEnter(code, () => event.preventDefault());
