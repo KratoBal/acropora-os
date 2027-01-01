@@ -1,4 +1,10 @@
 export interface SignOutDeps {
+  /**
+   * Nobody counts as signed in from here on. Before `logout`: the server revokes
+   * the session while the answer is still on its way, and a photo sent in that
+   * window must wait in the queue, not take a 401 for a refusal.
+   */
+  forgetSignedInUser(): void;
   logout(): Promise<void>;
   clearSession(): Promise<void>;
   /** Wired to `queryClient.clear()` in the real app — drops every
@@ -58,6 +64,7 @@ export async function endLocalSession(deps: EndSessionDeps): Promise<void> {
  *    same reason and with the same unconditionality.
  */
 export async function signOut(deps: SignOutDeps): Promise<void> {
+  deps.forgetSignedInUser();
   try {
     await deps.logout();
   } catch {
