@@ -2,9 +2,10 @@ import { inflateRawSync } from "node:zlib";
 import { SaxesParser } from "saxes";
 
 /**
- * A SMALL XLSX READER FOR THE GLS FILES: sheet name -> rows of cell values.
+ * A SMALL XLSX READER FOR THE SETTLEMENT FILES (GLS, Foxpost): sheet name ->
+ * rows of cell values.
  *
- * Why not exceljs, which the Foxpost reader uses: it loads none of the GLS
+ * Why not exceljs: it loads none of the GLS
  * files. Measured 2026-09-29 on all 84 of them (81 invoice attachments, 3
  * COD reports): "Cannot read properties of undefined (reading 'sheets')". GLS
  * writes the SpreadsheetML elements with a namespace prefix (`<x:workbook>`,
@@ -15,12 +16,40 @@ import { SaxesParser } from "saxes";
  * typed `str` (text), `n` (number, dates as serial numbers) and `d` (ISO
  * date text). Shared strings (`s`), inline strings and booleans are read too,
  * so a change on their side does not silently empty a column.
+ *
+ * THE FILE COMES FROM OUTSIDE, SO WHAT IT MAY COST IS BOUNDED HERE, before the
+ * memory is taken: the unpacked size, the number of XML elements, and the rows
+ * and cells a position in the sheet makes us fill up to it. Measured
+ * 2027-01-01 on 311 GLS and 29 Foxpost files: at most 95 kB unpacked, 3358
+ * elements, 53 rows and 43 columns. Each limit is at least a hundred times
+ * that, and each counts over the whole workbook, not per part or per sheet.
  */
 
 export type CellValue = string | number | boolean | null;
 export type SheetRows = CellValue[][];
 
-const MAX_ENTRY_BYTES = 20 * 1024 * 1024;
+/** What one workbook may cost; see the head of this file. */
+export const XLSX_LIMITS = {
+  /** unpacked bytes of the parts that are read */
+  bytes: 10 * 1024 * 1024,
+  elements: 400_000,
+  /** rows and cells together, the empty ones before a position included */
+  cells: 500_000,
+} as const;
+
+/** Counts one workbook's cost, and refuses it at the limit. */
+class Budget {
+  private readonly left: Record<keyof typeof XLSX_LIMITS, number> = {
+    ...XLSX_LIMITS,
+  };
+  get bytesLeft(): number {
+    return this.left.bytes;
+  }
+  take(what: keyof typeof XLSX_LIMITS, amount: number): void {
+    if (amount > this.left[what]) throw new XlsxReadError("XLSX_TOO_LARGE");
+    this.left[what] -= amount;
+  }
+}
 
 export class XlsxReadError extends Error {
   constructor(readonly code: string) {
@@ -29,9 +58,9 @@ export class XlsxReadError extends Error {
   }
 }
 
-/** The entries of a ZIP file, from its central directory. */
-function readZip(buffer: Buffer): Map<string, Buffer> {
-  const entries = new Map<string, Buffer>();
+/** The entries of a ZIP file, from its central directory; each is unpacked when it is asked for. */
+function readZip(buffer: Buffer, budget: Budget): Map<string, () => Buffer> {
+  const entries = new Map<string, () => Buffer>();
   // end of central directory: search back over a possible comment
   let end = -1;
   for (
@@ -51,7 +80,6 @@ function readZip(buffer: Buffer): Map<string, Buffer> {
       throw new XlsxReadError("XLSX_ZIP_DIRECTORY_INVALID");
     const method = buffer.readUInt16LE(offset + 10);
     const compressedSize = buffer.readUInt32LE(offset + 20);
-    const size = buffer.readUInt32LE(offset + 24);
     const nameLength = buffer.readUInt16LE(offset + 28);
     const extraLength = buffer.readUInt16LE(offset + 30);
     const commentLength = buffer.readUInt16LE(offset + 32);
@@ -60,7 +88,6 @@ function readZip(buffer: Buffer): Map<string, Buffer> {
       .subarray(offset + 46, offset + 46 + nameLength)
       .toString("utf8");
     offset += 46 + nameLength + extraLength + commentLength;
-    if (size > MAX_ENTRY_BYTES) throw new XlsxReadError("XLSX_ENTRY_TOO_LARGE");
     if (buffer.readUInt32LE(localOffset) !== 0x04034b50)
       throw new XlsxReadError("XLSX_ZIP_ENTRY_INVALID");
     const dataStart =
@@ -69,14 +96,28 @@ function readZip(buffer: Buffer): Map<string, Buffer> {
       buffer.readUInt16LE(localOffset + 26) +
       buffer.readUInt16LE(localOffset + 28);
     const data = buffer.subarray(dataStart, dataStart + compressedSize);
-    let bytes: Buffer;
-    if (method === 0) bytes = Buffer.from(data);
-    else if (method === 8)
-      bytes = inflateRawSync(data, { maxOutputLength: MAX_ENTRY_BYTES });
-    else throw new XlsxReadError("XLSX_ZIP_METHOD_UNSUPPORTED");
-    entries.set(name.replace(/^\//, ""), bytes);
+    if (method !== 0 && method !== 8)
+      throw new XlsxReadError("XLSX_ZIP_METHOD_UNSUPPORTED");
+    entries.set(name.replace(/^\//, ""), () => {
+      const bytes = method === 0 ? data : inflate(data, budget.bytesLeft);
+      budget.take("bytes", bytes.length);
+      return bytes;
+    });
   }
   return entries;
+}
+
+/** Unpacks at most `limit` bytes: the size the file states is not trusted. */
+function inflate(data: Buffer, limit: number): Buffer {
+  try {
+    return inflateRawSync(data, { maxOutputLength: Math.max(1, limit) });
+  } catch (error) {
+    throw new XlsxReadError(
+      (error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE"
+        ? "XLSX_TOO_LARGE"
+        : "XLSX_ZIP_ENTRY_INVALID",
+    );
+  }
 }
 
 interface XmlElement {
@@ -91,13 +132,14 @@ function localName(name: string): string {
   return colon < 0 ? name : name.slice(colon + 1);
 }
 
-function parseXml(xml: string): XmlElement {
+function parseXml(xml: string, budget: Budget): XmlElement {
   if (/<!DOCTYPE|<!ENTITY/i.test(xml))
     throw new XlsxReadError("XLSX_XML_INVALID");
   const root: XmlElement = { name: "", attributes: {}, children: [], text: "" };
   const stack: XmlElement[] = [root];
   const parser = new SaxesParser({ xmlns: false });
   parser.on("opentag", (tag) => {
+    budget.take("elements", 1);
     const element: XmlElement = {
       name: localName(tag.name),
       attributes: Object.fromEntries(
@@ -119,7 +161,8 @@ function parseXml(xml: string): XmlElement {
   });
   try {
     parser.write(xml.replace(/^﻿/, "")).close();
-  } catch {
+  } catch (error) {
+    if (error instanceof XlsxReadError) throw error;
     throw new XlsxReadError("XLSX_XML_INVALID");
   }
   const document = root.children[0];
@@ -170,48 +213,48 @@ function cellValue(cell: XmlElement, shared: readonly string[]): CellValue {
 
 /** Every sheet of the workbook, in workbook order, as rows of cell values. */
 export function readXlsxSheets(buffer: Buffer): Map<string, SheetRows> {
-  const entries = readZip(buffer);
-  const text = (name: string) => {
-    const bytes = entries.get(name);
+  const budget = new Budget();
+  const entries = readZip(buffer, budget);
+  const part = (name: string) => {
+    const bytes = entries.get(name)?.();
     if (!bytes) throw new XlsxReadError("XLSX_PART_MISSING");
-    return bytes.toString("utf8");
+    return parseXml(bytes.toString("utf8"), budget);
   };
   const shared = entries.has("xl/sharedStrings.xml")
-    ? descendants(parseXml(text("xl/sharedStrings.xml")), "si").map((si) =>
+    ? descendants(part("xl/sharedStrings.xml"), "si").map((si) =>
         descendants(si, "t")
           .map((t) => t.text)
           .join(""),
       )
     : [];
   const targets = new Map(
-    descendants(
-      parseXml(text("xl/_rels/workbook.xml.rels")),
-      "Relationship",
-    ).map((relationship) => [
-      relationship.attributes.Id ?? "",
-      relationship.attributes.Target ?? "",
-    ]),
+    descendants(part("xl/_rels/workbook.xml.rels"), "Relationship").map(
+      (relationship) => [
+        relationship.attributes.Id ?? "",
+        relationship.attributes.Target ?? "",
+      ],
+    ),
   );
   const sheets = new Map<string, SheetRows>();
-  for (const sheet of descendants(parseXml(text("xl/workbook.xml")), "sheet")) {
+  for (const sheet of descendants(part("xl/workbook.xml"), "sheet")) {
     const target = targets.get(attributeByLocalName(sheet, "id") ?? "");
     if (!target) throw new XlsxReadError("XLSX_SHEET_TARGET_MISSING");
     const path = target.replace(/^\//, "");
-    const worksheet = parseXml(
-      text(path.startsWith("xl/") ? path : `xl/${path}`),
-    );
+    const worksheet = part(path.startsWith("xl/") ? path : `xl/${path}`);
     const rows: SheetRows = [];
     for (const row of descendants(worksheet, "row")) {
       const values: CellValue[] = [];
       let next = 0;
       for (const cell of row.children.filter((child) => child.name === "c")) {
         const index = cell.attributes.r ? columnIndex(cell.attributes.r) : next;
+        budget.take("cells", Math.max(1, index + 1 - values.length));
         while (values.length < index) values.push(null);
         values[index] = cellValue(cell, shared);
         next = index + 1;
       }
       // rows keep their sheet position: an empty row stays an empty row
       const number = Number(row.attributes.r ?? rows.length + 1);
+      budget.take("cells", Math.max(1, (number || 1) - rows.length));
       while (rows.length < number - 1) rows.push([]);
       rows.push(values);
     }

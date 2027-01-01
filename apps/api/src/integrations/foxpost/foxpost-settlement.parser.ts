@@ -1,7 +1,12 @@
 import { Injectable } from "@nestjs/common";
-import ExcelJS from "exceljs";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { PDFJS_VERBOSITY_ERRORS_ONLY } from "../../documents/pdf/pdfjs-verbosity.js";
+import {
+  excelSerialDate,
+  readXlsxSheets,
+  type CellValue,
+  type SheetRows,
+} from "../gls/xlsx-rows.js";
 
 const MAX_SOURCE_FILE_BYTES = 15 * 1024 * 1024;
 
@@ -49,17 +54,13 @@ export interface ParsedFoxpostInvoicePdf {
   currency: string;
 }
 
-function textOf(value: ExcelJS.CellValue): string {
-  if (value === null || value === undefined) return "";
-  if (value instanceof Date) return value.toISOString();
-  if (typeof value === "object") {
-    if ("result" in value && value.result !== undefined)
-      return textOf(value.result as ExcelJS.CellValue);
-    if ("text" in value && typeof value.text === "string") return value.text;
-    if ("richText" in value && Array.isArray(value.richText))
-      return value.richText.map((part) => part.text).join("");
-  }
-  return String(value).trim();
+function textOf(value: CellValue | undefined): string {
+  return String(value ?? "").trim();
+}
+
+/** A cell by its column number, counted from 1 as in the file; null past the row's end. */
+function cellOf(row: SheetRows[number] | undefined, column: number): CellValue {
+  return row?.[column - 1] ?? null;
 }
 
 function normalized(value: string): string {
@@ -70,7 +71,7 @@ function normalized(value: string): string {
     .toLowerCase();
 }
 
-function numberOf(value: ExcelJS.CellValue, code: string): number {
+function numberOf(value: CellValue, code: string): number {
   const raw =
     typeof value === "number"
       ? value
@@ -94,9 +95,16 @@ function utcDate(year: number, month: number, day: number): Date {
   return date;
 }
 
-function dateOf(value: ExcelJS.CellValue, code: string): Date {
-  if (value instanceof Date)
-    return utcDate(value.getFullYear(), value.getMonth() + 1, value.getDate());
+function dateOf(value: CellValue, code: string): Date {
+  // a real date cell is a day count (36 526 = 2000-01-01, 73 050 = 2099-12-31)
+  if (typeof value === "number" && value >= 36_526 && value < 73_051) {
+    const day = excelSerialDate(Math.floor(value));
+    return utcDate(
+      day.getUTCFullYear(),
+      day.getUTCMonth() + 1,
+      day.getUTCDate(),
+    );
+  }
   const raw = textOf(value);
   const compact = /^(\d{4})(\d{2})(\d{2})$/.exec(raw);
   if (compact)
@@ -107,26 +115,23 @@ function dateOf(value: ExcelJS.CellValue, code: string): Date {
 }
 
 function findSheet(
-  workbook: ExcelJS.Workbook,
+  sheets: ReadonlyMap<string, SheetRows>,
   name: string,
-): ExcelJS.Worksheet {
-  const sheet = workbook.worksheets.find(
-    (candidate) => normalized(candidate.name) === normalized(name),
-  );
-  if (!sheet) throw new FoxpostParseError("FOXPOST_XLSX_SHEET_MISSING");
-  return sheet;
+): SheetRows {
+  for (const [title, rows] of sheets)
+    if (normalized(title) === normalized(name)) return rows;
+  throw new FoxpostParseError("FOXPOST_XLSX_SHEET_MISSING");
 }
 
 function findSummaryValue(
-  sheet: ExcelJS.Worksheet,
+  sheet: SheetRows,
   label: string,
   takeLast = false,
-): ExcelJS.CellValue {
-  const matches: ExcelJS.CellValue[] = [];
-  sheet.eachRow((row) => {
-    if (normalized(textOf(row.getCell(1).value)) === normalized(label))
-      matches.push(row.getCell(2).value);
-  });
+): CellValue {
+  const matches: CellValue[] = [];
+  for (const row of sheet)
+    if (normalized(textOf(cellOf(row, 1))) === normalized(label))
+      matches.push(cellOf(row, 2));
   const value = takeLast ? matches.at(-1) : matches[0];
   if (value === undefined)
     throw new FoxpostParseError("FOXPOST_XLSX_SUMMARY_FIELD_MISSING");
@@ -134,21 +139,14 @@ function findSummaryValue(
 }
 
 /** A summary number that older files may not carry at all: 0 then. */
-function findOptionalSummaryNumber(
-  sheet: ExcelJS.Worksheet,
-  label: string,
-): number {
-  let value: ExcelJS.CellValue | undefined;
-  sheet.eachRow((row) => {
-    if (
-      value === undefined &&
-      normalized(textOf(row.getCell(1).value)) === normalized(label)
-    )
-      value = row.getCell(2).value;
-  });
-  return value === undefined
-    ? 0
-    : numberOf(value, "FOXPOST_XLSX_PARTNER_PAYS_INVALID");
+function findOptionalSummaryNumber(sheet: SheetRows, label: string): number {
+  const row = sheet.find(
+    (candidate) =>
+      normalized(textOf(cellOf(candidate, 1))) === normalized(label),
+  );
+  return row
+    ? numberOf(cellOf(row, 2), "FOXPOST_XLSX_PARTNER_PAYS_INVALID")
+    : 0;
 }
 
 function moneyFromPdfToken(value: string): number | null {
@@ -296,33 +294,30 @@ export class FoxpostSettlementParser {
   async parseXlsx(buffer: Buffer): Promise<ParsedFoxpostSettlementXlsx> {
     if (buffer.length === 0 || buffer.length > MAX_SOURCE_FILE_BYTES)
       throw new FoxpostParseError("FOXPOST_XLSX_SIZE_INVALID");
-    const workbook = new ExcelJS.Workbook();
+    // the reader that bounds what a file may cost; exceljs has no such limit
+    let sheets: Map<string, SheetRows>;
     try {
-      await workbook.xlsx.load(buffer as unknown as ExcelJS.Buffer);
+      sheets = readXlsxSheets(buffer);
     } catch {
       throw new FoxpostParseError("FOXPOST_XLSX_INVALID");
     }
-    const summary = findSheet(workbook, "összesítés");
-    const cod = findSheet(workbook, "utánvétek");
-    const settlementCode = textOf(summary.getCell("A1").value).toUpperCase();
-    const partnerCode = textOf(summary.getCell("D1").value).toUpperCase();
+    const summary = findSheet(sheets, "összesítés");
+    const cod = findSheet(sheets, "utánvétek");
+    const settlementCode = textOf(cellOf(summary[0], 1)).toUpperCase();
+    const partnerCode = textOf(cellOf(summary[0], 4)).toUpperCase();
     if (!/^\d{2}H\d{2}$/.test(settlementCode) || !/^W\d{5,}$/.test(partnerCode))
       throw new FoxpostParseError("FOXPOST_XLSX_IDENTITY_INVALID");
 
     let periodStart: Date | null = null;
     let periodEnd: Date | null = null;
-    summary.eachRow((row) => {
+    for (const row of summary)
       if (
-        normalized(textOf(row.getCell(1).value)) ===
+        normalized(textOf(cellOf(row, 1))) ===
         normalized("Elszámolási időszak:")
       ) {
-        periodStart = dateOf(
-          row.getCell(2).value,
-          "FOXPOST_XLSX_PERIOD_INVALID",
-        );
-        periodEnd = dateOf(row.getCell(4).value, "FOXPOST_XLSX_PERIOD_INVALID");
+        periodStart = dateOf(cellOf(row, 2), "FOXPOST_XLSX_PERIOD_INVALID");
+        periodEnd = dateOf(cellOf(row, 4), "FOXPOST_XLSX_PERIOD_INVALID");
       }
-    });
     if (!periodStart || !periodEnd)
       throw new FoxpostParseError("FOXPOST_XLSX_PERIOD_MISSING");
 
@@ -330,13 +325,12 @@ export class FoxpostSettlementParser {
     const columnByLabel = new Map<string, number>();
     for (
       let rowNumber = 1;
-      rowNumber <= Math.min(cod.rowCount, 30);
+      rowNumber <= Math.min(cod.length, 30);
       rowNumber += 1
     ) {
-      const row = cod.getRow(rowNumber);
       const labels = new Map<string, number>();
-      row.eachCell((cell, columnNumber) => {
-        labels.set(normalized(textOf(cell.value)), columnNumber);
+      cod[rowNumber - 1]!.forEach((cell, index) => {
+        if (cell !== null) labels.set(normalized(textOf(cell)), index + 1);
       });
       if (
         labels.has(normalized("Referencia kód")) &&
@@ -365,14 +359,14 @@ export class FoxpostSettlementParser {
     const lines: ParsedFoxpostCodLine[] = [];
     for (
       let rowNumber = headerRow + 1;
-      rowNumber <= cod.rowCount;
+      rowNumber <= cod.length;
       rowNumber += 1
     ) {
-      const row = cod.getRow(rowNumber);
-      const referenceCode = textOf(row.getCell(referenceColumn).value);
+      const row = cod[rowNumber - 1];
+      const referenceCode = textOf(cellOf(row, referenceColumn));
       if (!referenceCode || normalized(referenceCode) === "osszesen:") continue;
       const collectedAmount = numberOf(
-        row.getCell(amountColumn).value,
+        cellOf(row, amountColumn),
         "FOXPOST_XLSX_COD_AMOUNT_INVALID",
       );
       if (collectedAmount < 0)
@@ -381,14 +375,14 @@ export class FoxpostSettlementParser {
         sourceRowNumber: rowNumber,
         referenceCode,
         transactionDate: dateOf(
-          row.getCell(dateColumn).value,
+          cellOf(row, dateColumn),
           "FOXPOST_XLSX_COD_DATE_INVALID",
         ),
         recipientName: recipientColumn
-          ? textOf(row.getCell(recipientColumn).value) || null
+          ? textOf(cellOf(row, recipientColumn)) || null
           : null,
         parcelBarcode: barcodeColumn
-          ? textOf(row.getCell(barcodeColumn).value) || null
+          ? textOf(cellOf(row, barcodeColumn)) || null
           : null,
         collectedAmount,
       });
