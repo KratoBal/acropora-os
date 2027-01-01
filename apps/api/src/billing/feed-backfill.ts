@@ -36,6 +36,11 @@ export function feedSeries(number: string): string | null {
   return match[1] ? `${match[1]}-${match[2]}` : match[2]!;
 }
 
+/** The year a series belongs to: `ACRW-2026` and `2026` are both of 2026. */
+export function ofYear(series: string, year: number): boolean {
+  return series.split("-").at(-1) === String(year);
+}
+
 export function feedGaps(
   stored: readonly StoredFeedNumber[],
   year: number,

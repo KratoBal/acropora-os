@@ -36,11 +36,13 @@ function setup(options: {
   const asked: string[] = [];
   let asks = 0;
   const store: FeedBackfillStore = {
-    storedNumbers: async () =>
-      options.stored.map((documentNumber) => ({
-        documentNumber,
-        kindCode: "SZ",
-      })),
+    storedNumbers: async (year) =>
+      options.stored
+        .filter((n) => n.includes(`${year}/`))
+        .map((documentNumber) => ({
+          documentNumber,
+          kindCode: "SZ",
+        })),
     checked: async () => [...checked.values()],
     clearForeign: async (series) => {
       let removed = 0;
@@ -604,5 +606,66 @@ describe("the feed backfill", () => {
     );
     release();
     await foreign.service.settled();
+  });
+
+  // January: the current year's series are empty or just begun, and last year's gaps are still open
+  const JANUARY = new Date("2027-01-02T09:00:00Z");
+  const twoYears = () =>
+    setup({
+      stored: ["ACRW-2026/00003", "ACRW-2027/00002"],
+      checked: [
+        {
+          number: "ACRW-2026/00001",
+          series: "ACRW-2026",
+          outcome: "WOULD_STORE",
+        },
+        {
+          number: "ACRW-2027/00001",
+          series: "ACRW-2027",
+          outcome: "WOULD_STORE",
+        },
+      ],
+      knows: {},
+    });
+
+  it("without a year it is this year's series and answers, with a year that one's", async () => {
+    const { service } = twoYears();
+    const now = await service.status(JANUARY);
+    assert.equal(now.year, 2027);
+    assert.deepEqual(now.series, [
+      { series: "ACRW-2027", highest: "ACRW-2027/00002", missing: 1 },
+    ]);
+    assert.deepEqual(now.checked, { "ACRW-2027": { WOULD_STORE: 1 } });
+    const last = await service.status(JANUARY, 2026);
+    assert.equal(last.year, 2026);
+    assert.deepEqual(last.series, [
+      { series: "ACRW-2026", highest: "ACRW-2026/00003", missing: 2 },
+    ]);
+    assert.deepEqual(last.checked, { "ACRW-2026": { WOULD_STORE: 1 } });
+  });
+
+  it("a check of last year asks last year's numbers, its first and its last control too", async () => {
+    const { service, asked } = twoYears();
+    assert.equal(
+      (await service.start(false, "u-1", JANUARY, 2026)).status,
+      "started",
+    );
+    await service.settled();
+    assert.deepEqual(asked, [
+      "dry ACRW-2026/00003",
+      "dry ACRW-2026/00002",
+      "dry ACRW-2026/00003",
+    ]);
+  });
+
+  it("a pull takes the known numbers of the year asked for, and no other year's", async () => {
+    const last = twoYears();
+    await last.service.start(true, "u-1", JANUARY, 2026);
+    await last.service.settled();
+    assert.deepEqual(last.asked, ["apply ACRW-2026/00001"]);
+    const current = twoYears();
+    await current.service.start(true, "u-1", JANUARY);
+    await current.service.settled();
+    assert.deepEqual(current.asked, ["apply ACRW-2027/00001"]);
   });
 });

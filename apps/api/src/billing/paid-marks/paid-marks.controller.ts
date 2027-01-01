@@ -6,6 +6,7 @@ import {
   HttpCode,
   Post,
   Put,
+  Query,
 } from "@nestjs/common";
 import { prisma } from "@acropora/database";
 import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
@@ -13,7 +14,10 @@ import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
 import { CurrentUser } from "../../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../../auth/decorators/require-permissions.decorator.js";
 import { AttentionClosureDto } from "./dto/attention-closure.dto.js";
-import { FeedBackfillDto } from "./dto/feed-backfill.dto.js";
+import {
+  FeedBackfillDto,
+  FeedBackfillQueryDto,
+} from "./dto/feed-backfill.dto.js";
 import { FeedBackfillRecheckDto } from "./dto/feed-backfill-recheck.dto.js";
 import { FeedPullDto } from "./dto/feed-pull.dto.js";
 import { RunNowDto } from "./dto/run-now.dto.js";
@@ -119,8 +123,8 @@ export class PaidMarksController {
    */
   @Get("feed-backfill")
   @RequirePermissions(PERMISSIONS.FINANCE_VIEW)
-  backfillStatus() {
-    return this.backfill.status();
+  backfillStatus(@Query() query: FeedBackfillQueryDto) {
+    return this.backfill.status(new Date(), query.year);
   }
 
   /**
@@ -135,7 +139,7 @@ export class PaidMarksController {
     @Body() input: FeedBackfillDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.backfill.start(input.apply, user.id);
+    return this.backfill.start(input.apply, user.id, new Date(), input.year);
   }
 
   /**
