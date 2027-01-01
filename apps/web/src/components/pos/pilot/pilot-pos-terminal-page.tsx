@@ -18,6 +18,7 @@ import {
   POS_MANUAL_LINE_SKU,
   POS_MANUAL_VAT_RATES,
   checkPosRedemption,
+  repairScannedText,
   maxPosRedeemablePoints,
   type CreatePosInternalUseInput,
   type CreatePosSaleInput,
@@ -261,17 +262,26 @@ function clampDiscount(value: number): number {
   return Math.min(100, Math.max(0, value));
 }
 
+/** As many digits in a row without a correction are a barcode, not a quantity, a price or a percent. */
+const SCANNED_DIGITS = 8;
+
 /**
  * A TERV SAJÁT `NumberInput` MIKRO-KOMPONENSE, PILOT-TOKENEKRE ÁTÜLTETVE.
  * A `PilotInput` `value`/`onChange`-e SZÖVEGET vár, a kosár-mezők viszont
  * SZÁMOT tárolnak -- ugyanaz a döntés, mint a `pilot-aquarium-water-
  * values.tsx` mérési mezőinél: nyers `<input type="number">`, a
  * `PilotInput` osztálykészletével, nem a komponensen keresztül.
+ *
+ * THE SCANNER TYPES WHERE THE FOCUS IS. After a quantity was corrected by hand, the next product's barcode landed in the
+ * quantity (and in the discount it became 100%). So the digits typed since the focus are remembered: when Enter closes a
+ * barcode, the field gets back the number it had, and the code goes to the search. Any other Enter gives the focus back to the
+ * search, for the next scan.
  */
 function NumberInput({
   label,
   value,
   onChange,
+  onEnter,
   min,
   ariaLabel,
   suffix,
@@ -279,10 +289,13 @@ function NumberInput({
   label: string;
   value: number;
   onChange: (value: number) => void;
+  /** the barcode that was scanned into the field, or null when Enter closed an ordinary number */
+  onEnter: (scannedCode: string | null) => void;
   min?: number;
   ariaLabel?: string;
   suffix?: string;
 }) {
+  const entry = useRef({ before: value, digits: "" });
   return (
     <label className="flex min-w-0 flex-col gap-1 text-[13px]">
       <span className="text-[13px] font-medium text-pilot-grey-500">
@@ -295,6 +308,23 @@ function NumberInput({
           step="any"
           value={value}
           aria-label={ariaLabel}
+          onFocus={() => {
+            entry.current = { before: value, digits: "" };
+          }}
+          onKeyDown={(event) => {
+            const { before, digits } = entry.current;
+            if (event.key === "Enter") {
+              event.preventDefault();
+              const scanned = digits.length >= SCANNED_DIGITS;
+              if (scanned) onChange(before);
+              entry.current.digits = "";
+              onEnter(scanned ? digits : null);
+              return;
+            }
+            // `ö` is the reader's 0 on a Hungarian computer
+            const typed = repairScannedText(event.key);
+            entry.current.digits = /^\d$/.test(typed) ? digits + typed : "";
+          }}
           onChange={(event) => onChange(Number(event.target.value))}
           className={`h-[38px] w-full min-w-0 rounded-lg bg-white px-3 py-2 text-right text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 ${
             suffix ? "pr-7" : ""
@@ -333,6 +363,8 @@ export function PilotPosTerminalPage() {
   );
 
   const [searchTerm, setSearchTerm] = useState("");
+  // a barcode was scanned into a number field of the cart: said under the search until the next product is added
+  const [fieldScan, setFieldScan] = useState(false);
   const [searchResults, setSearchResults] = useState<PosProductSearchResult[]>(
     [],
   );
@@ -491,6 +523,13 @@ export function PilotPosTerminalPage() {
     return () => clearTimeout(timer);
   }, [lastAdded]);
 
+  /** Enter in one of the cart's number fields (`NumberInput`). */
+  const closeNumberField = (scannedCode: string | null) => {
+    setFieldScan(scannedCode !== null);
+    if (scannedCode !== null) setSearchTerm(scannedCode);
+    searchInputRef.current?.focus();
+  };
+
   const addToCartRef = useRef<(product: PosProductSearchResult) => void>(
     () => undefined,
   );
@@ -510,6 +549,7 @@ export function PilotPosTerminalPage() {
       unit: product.unit,
     });
     searchInputRef.current?.focus();
+    setFieldScan(false);
     setCart((previous) => {
       const existing = previous.find(
         (line) => line.variantId === product.variantId,
@@ -1114,7 +1154,9 @@ export function PilotPosTerminalPage() {
                 <span className="truncate" title={lastAdded?.productName}>
                   {lastAdded
                     ? `Hozzáadva: ${lastAdded.productName}. A kosárban: ${lastAdded.quantity} ${lastAdded.unit}`
-                    : ""}
+                    : fieldScan
+                      ? "A vonalkód egy szám mezőjébe került, a szám visszaállt. Ha nincs találat, olvasd be újra."
+                      : ""}
                 </span>
               </p>
             </PilotCard>
@@ -1362,6 +1404,7 @@ export function PilotPosTerminalPage() {
                             suffix={line.unit}
                             value={line.quantity}
                             min={0.001}
+                            onEnter={closeNumberField}
                             onChange={(value) =>
                               updateQuantity(line.variantId, value)
                             }
@@ -1372,6 +1415,7 @@ export function PilotPosTerminalPage() {
                             suffix="Ft"
                             value={line.unitGross}
                             min={0}
+                            onEnter={closeNumberField}
                             onChange={(value) =>
                               updateUnitGross(line.variantId, value)
                             }
@@ -1382,6 +1426,7 @@ export function PilotPosTerminalPage() {
                             ariaLabel={`${line.productName} kedvezmény`}
                             value={line.discountPercent}
                             min={0}
+                            onEnter={closeNumberField}
                             onChange={(value) =>
                               updateLineDiscount(line.variantId, value)
                             }
@@ -1523,6 +1568,7 @@ export function PilotPosTerminalPage() {
                               suffix="pont"
                               value={redeemPoints}
                               min={0}
+                              onEnter={closeNumberField}
                               onChange={(value) => {
                                 setRedeemPoints(
                                   Number.isFinite(value) && value > 0
@@ -1584,6 +1630,7 @@ export function PilotPosTerminalPage() {
                       suffix="%"
                       value={discountPercent}
                       min={0}
+                      onEnter={closeNumberField}
                       onChange={(value) =>
                         setDiscountPercent(clampDiscount(value))
                       }

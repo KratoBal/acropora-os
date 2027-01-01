@@ -1,0 +1,137 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import type { PosProductSearchResult, Session } from "@acropora/types";
+import { createElement } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { PilotPosTerminalPage } from "./pilot-pos-terminal-page";
+
+/*
+  A BARCODE SCANNED INTO A NUMBER FIELD OF THE CART (the stock-count rehearsal, 2027-01-01: the same trap as on the count page). WHAT
+  TURNS IT RED: the code stays in the quantity, or makes the discount 100%; it does not reach the search; after an ordinary number the
+  focus stays in the field, so the next scan lands there.
+*/
+vi.mock("next/font/local", () => ({
+  default: () => ({ className: "pilot-inter-stub" }),
+}));
+const api = vi.hoisted(() => ({
+  searchProducts: vi.fn(),
+  lookupCustomer: vi.fn(),
+  createSale: vi.fn(),
+  listSales: vi.fn(),
+  getSale: vi.fn(),
+  createInternalUse: vi.fn(),
+  listInternalUses: vi.fn(),
+}));
+vi.mock("@/lib/api/pos", () => ({ posApi: api }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+const session: Session = {
+  id: "session-1",
+  token: "token-1",
+  expiresAt: "2099-01-01T00:00:00.000Z",
+  user: {
+    id: "user-1",
+    email: "pult@acropora.local",
+    displayName: "Teszt Felhasználó",
+    role: "OWNER",
+    customerId: null,
+    supplierId: null,
+  },
+};
+vi.mock("@/components/auth/auth-provider", () => ({
+  useAuth: () => ({ session, isLoading: false }),
+}));
+
+const product: PosProductSearchResult = {
+  productId: "product-1",
+  variantId: "variant-1",
+  sku: "RS-RM500",
+  productName: "Red Sea ReefMat 500",
+  unit: "db",
+  vatRate: "27",
+  grossPrice: "24900",
+  currentStock: "12",
+  isPackageProduct: false,
+  exactSku: true,
+};
+const empty = {
+  items: [],
+  pagination: { page: 1, pageSize: 10, totalItems: 0, totalPages: 0 },
+};
+const CODE = "4260119450486";
+
+beforeEach(() => {
+  api.searchProducts.mockReset().mockResolvedValueOnce([product]);
+  api.searchProducts.mockResolvedValue([]);
+  api.listSales.mockReset().mockResolvedValue(empty);
+  api.listInternalUses.mockReset().mockResolvedValue(empty);
+});
+
+const search = () =>
+  screen.getByRole<HTMLInputElement>("textbox", { name: "Termék keresése" });
+const field = (name: string) =>
+  screen.getByRole<HTMLInputElement>("spinbutton", { name });
+
+/** The keys as a browser gives them: a key, then the field's new value. */
+function keys(input: HTMLInputElement, text: string, selected = true) {
+  let value = selected ? "" : input.value;
+  for (const key of text) {
+    fireEvent.keyDown(input, { key });
+    if (/\d/.test(key)) value += key;
+    fireEvent.change(input, { target: { value } });
+  }
+  fireEvent.keyDown(input, { key: "Enter" });
+}
+
+async function cartWithOne() {
+  render(createElement(PilotPosTerminalPage));
+  fireEvent.change(search(), { target: { value: "RS-RM500" } });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  });
+  await screen.findByRole("spinbutton", { name: "Mennyiség (db)" });
+}
+
+describe("a number field of the till's cart and the scanner", () => {
+  it("an ordinary number stays, and Enter goes back to the search for the next scan", async () => {
+    await cartWithOne();
+    act(() => field("Mennyiség (db)").focus());
+    keys(field("Mennyiség (db)"), "12");
+    expect(field("Mennyiség (db)").value).toBe("12");
+    expect(document.activeElement).toBe(search());
+    expect(search().value).toBe("");
+  });
+
+  it.each([
+    ["Mennyiség (db)", "1", CODE],
+    ["Egységár (Ft, bruttó)", "24900", CODE],
+    // the discount would have been cut to 100%: everything for nothing
+    ["Red Sea ReefMat 500 kedvezmény", "0", CODE],
+    ["Végösszeg kedvezmény", "0", CODE],
+    // the reader's ö for 0 on a Hungarian computer
+    ["Mennyiség (db)", "1", "426ö11945ö486"],
+  ])(
+    "%s gets its number back, and the code is searched for",
+    async (name, before, typed) => {
+      await cartWithOne();
+      act(() => field(name).focus());
+      keys(field(name), typed, false);
+      expect(field(name).value).toBe(before);
+      expect(search().value).toBe(CODE);
+      expect(document.activeElement).toBe(search());
+      expect(screen.getByRole("status").textContent).toMatch(
+        /Hozzáadva|A vonalkód egy szám mezőjébe került/,
+      );
+    },
+  );
+
+  it("a number corrected again and again is not taken for a barcode", async () => {
+    await cartWithOne();
+    const price = field("Egységár (Ft, bruttó)");
+    act(() => price.focus());
+    for (const key of ["2", "4", "9", "0", "0", "Backspace", "5", "5", "5"])
+      fireEvent.keyDown(price, { key });
+    fireEvent.change(price, { target: { value: "2490555" } });
+    fireEvent.keyDown(price, { key: "Enter" });
+    expect(price.value).toBe("2490555");
+  });
+});
