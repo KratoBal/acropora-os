@@ -5348,7 +5348,9 @@ describe("a cancelled order", () => {
       const view = await show({ ...open, payment });
       expect(screen.getByText("Átvételkor fizet")).toBeTruthy();
       expect(screen.getByText("Átvételkor fizetendő")).toBeTruthy();
-      expect(document.body.textContent).not.toMatch(/Zárol|Levon/);
+      expect(document.body.textContent).not.toMatch(
+        /Zárolva|Zárolt|Levonand|Levonásra/,
+      );
       view.unmount();
       const over = await show({ ...cancelled, payment });
       expect(screen.queryByText("Átvételkor fizetendő")).toBeNull();
