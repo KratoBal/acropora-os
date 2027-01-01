@@ -44,6 +44,7 @@ import { saveOrQueue } from "@/lib/offline/save-or-queue";
 import { aquariumOperationId } from "@/lib/offline/sync-queue";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
 import type { ThemeTokens } from "@/lib/theme/tokens";
+import { saveStarter } from "@/lib/offline/queue-owner";
 
 /**
  * ÚJ AKVÁRIUM (VAGY TÓ) A HELYSZÍNRŐL.
@@ -116,6 +117,7 @@ export default function NewAquariumScreen() {
         { ok: true }
       >["payload"],
     ) => {
+      const startedBy = saveStarter();
       const startedAt = new Date().toISOString();
       const operationId = aquariumOperationId({
         ownershipType: payload.ownershipType,
@@ -127,6 +129,7 @@ export default function NewAquariumScreen() {
           createAquarium({ ...payload, clientOperationId: operationId }),
         enqueue: () =>
           enqueueAquariumCreate({
+            startedBy,
             id: operationId,
             payload,
             createdAt: startedAt,

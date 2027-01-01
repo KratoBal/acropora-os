@@ -38,6 +38,7 @@ import {
 } from "@/lib/worksheets/maintenance-steps";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
 import type { ThemeTokens } from "@/lib/theme/tokens";
+import { saveStarter } from "@/lib/offline/queue-owner";
 
 /**
  * KARBANTARTÁS A TELEFONON (kártya 593d8014, Balázs 2026-11-30 21:22 UTC): Előtte fotó, Kezdés, Közben és Cserélt alkatrész fotók, Utána
@@ -102,6 +103,7 @@ export function MaintenanceSteps({
     phase: WorksheetPhotoPhase,
     source: "camera" | "library",
   ) => {
+    const startedBy = saveStarter();
     if (busy) return;
     const choice = photoAssetChoice(worksheet.assets, chosenAsset);
     if (!choice.ok) {
@@ -146,6 +148,7 @@ export function MaintenanceSteps({
           enqueue: async (egy) =>
             (
               await enqueuePhoto({
+                startedBy,
                 id: operationId,
                 payload: {
                   uri: egy.uri,
@@ -195,6 +198,7 @@ export function MaintenanceSteps({
   };
 
   const lepes = async (step: WorksheetStep) => {
+    const startedBy = saveStarter();
     if (busy) return;
     setBusy(step);
     setNotice(null);
@@ -203,6 +207,7 @@ export function MaintenanceSteps({
     const label = worksheet.number ?? worksheet.currentVersion.subject;
     const sorba = async () => {
       const r = await enqueueWorksheetStep({
+        startedBy,
         id: worksheetStepOperationId(id, step),
         worksheetId: id,
         payload:

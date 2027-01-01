@@ -79,7 +79,7 @@ describe("a munkalap képernyője és az offline sor", () => {
     const generalasok = [...forras.matchAll(/worksheetLineId\(\{/g)];
     assert.equal(generalasok.length, 1, "az azonosító egyszer születik");
     assert.match(forras, /const lineId = worksheetLineId\(\{/);
-    assert.match(forras, /enqueueWorksheetLine\(\{\s*\n\s*id: lineId,/);
+    assert.match(forras, /enqueueWorksheetLine\(\{\s*startedBy,\s*id: lineId,/);
   });
 
   it("a GAZDA lap azonosítója rákerül a sorra", () => {

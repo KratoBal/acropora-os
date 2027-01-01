@@ -4,7 +4,12 @@ import {
   type QueuedAssetUpdate,
 } from "./asset-update-queue";
 import { offlineDatabase } from "./database";
-import { OWN_ROW_SQL, prepareEnqueue } from "./queue-owner";
+import {
+  OWN_ROW_SQL,
+  ownerValues,
+  prepareEnqueue,
+  type SaveStarter,
+} from "./queue-owner";
 import { readPhotoPayload, type PhotoPayload } from "./queue-order";
 import {
   summarizeQueuedGeneralMaintenance,
@@ -135,17 +140,22 @@ export async function discardQueueRow(
  * KIVANT viselkedes, nem egy elnyelt hiba.
  */
 export async function enqueueAssetCreate(
-  input: EnqueueInput,
+  input: EnqueueInput & { startedBy: SaveStarter },
 ): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await prepareEnqueue(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id, input.startedBy);
     if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
-         (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
-       VALUES (?, 'create', 'asset', NULL, ?, ?, 0, NULL, 'pending')`,
-      [input.id, JSON.stringify(input.payload), input.createdAt],
+         (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state, owner_user_id, owner_name)
+       VALUES (?, 'create', 'asset', NULL, ?, ?, 0, NULL, 'pending', ?, ?)`,
+      [
+        input.id,
+        JSON.stringify(input.payload),
+        input.createdAt,
+        ...ownerValues(input.startedBy),
+      ],
     );
     return { ok: true, operationId: input.id };
   } catch (error) {
@@ -180,6 +190,7 @@ export async function enqueueAssetCreate(
  * amirol tud, jobb, mint egy elveszett, amirol nem.
  */
 export async function enqueueAssetUpdate(input: {
+  startedBy: SaveStarter;
   /** A muvelet kulcsa: `assetUpdateOperationId`. */
   id: string;
   /** A MODOSITOTT eszkoz szerver-oldali azonositoja. Mar letezik. */
@@ -189,7 +200,7 @@ export async function enqueueAssetUpdate(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await prepareEnqueue(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id, input.startedBy);
     if (foreign) return { ok: false, error: foreign };
     const letezo = await db.getFirstAsync<{
       payload_json: string;
@@ -199,13 +210,14 @@ export async function enqueueAssetUpdate(input: {
     if (!letezo) {
       await db.runAsync(
         `INSERT INTO sync_queue
-           (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
-         VALUES (?, 'update', 'asset', ?, ?, ?, 0, NULL, 'pending')`,
+           (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state, owner_user_id, owner_name)
+         VALUES (?, 'update', 'asset', ?, ?, ?, 0, NULL, 'pending', ?, ?)`,
         [
           input.id,
           input.assetId,
           JSON.stringify(input.payload),
           input.createdAt,
+          ...ownerValues(input.startedBy),
         ],
       );
       return { ok: true, operationId: input.id };
@@ -260,6 +272,7 @@ export async function enqueueAssetUpdate(input: {
  * befejezés leírását a szerelő javíthatta); ha közben elindult, hibát adunk, ugyanazért, amiért az eszköz-módosításnál.
  */
 export async function enqueueWorksheetStep(input: {
+  startedBy: SaveStarter;
   id: string;
   worksheetId: string;
   payload: QueuedWorksheetStep;
@@ -267,7 +280,7 @@ export async function enqueueWorksheetStep(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await prepareEnqueue(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id, input.startedBy);
     if (foreign) return { ok: false, error: foreign };
     const letezo = await db.getFirstAsync<{ state: string }>(
       `SELECT state FROM sync_queue WHERE id = ?`,
@@ -276,13 +289,14 @@ export async function enqueueWorksheetStep(input: {
     if (!letezo) {
       await db.runAsync(
         `INSERT INTO sync_queue
-           (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
-         VALUES (?, 'update', 'worksheet', ?, ?, ?, 0, NULL, 'pending')`,
+           (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state, owner_user_id, owner_name)
+         VALUES (?, 'update', 'worksheet', ?, ?, ?, 0, NULL, 'pending', ?, ?)`,
         [
           input.id,
           input.worksheetId,
           JSON.stringify(input.payload),
           input.createdAt,
+          ...ownerValues(input.startedBy),
         ],
       );
       return { ok: true, operationId: input.id };
@@ -317,6 +331,7 @@ export async function enqueueWorksheetStep(input: {
  */
 export async function enqueueWorksheetCreate(
   input: EnqueueInput & {
+    startedBy: SaveStarter;
     /**
      * A JEGY, AMI ALA A LAP KERUL -- HA AZ MAGA IS A SORBAN ALL.
      *
@@ -335,14 +350,14 @@ export async function enqueueWorksheetCreate(
 ): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await prepareEnqueue(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id, input.startedBy);
     if (foreign) return { ok: false, error: foreign };
     const fuggoseg = input.dependsOnServiceJobOperationId?.trim() || null;
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
          (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state,
-          depends_on_operation_id, depends_on_target)
-       VALUES (?, 'create', 'worksheet', NULL, ?, ?, 0, NULL, 'pending', ?, ?)`,
+          depends_on_operation_id, depends_on_target, owner_user_id, owner_name)
+       VALUES (?, 'create', 'worksheet', NULL, ?, ?, 0, NULL, 'pending', ?, ?, ?, ?)`,
       [
         input.id,
         JSON.stringify(input.payload),
@@ -354,6 +369,7 @@ export async function enqueueWorksheetCreate(
          * `dependencyResolved` egy soha ki nem toltendo kulcsot nezne.
          */
         fuggoseg === null ? null : "serviceJobId",
+        ...ownerValues(input.startedBy),
       ],
     );
     return { ok: true, operationId: input.id };
@@ -394,19 +410,25 @@ export async function enqueueWorksheetCreate(
  * fognak (a fenykep es a munkalap a kovetkezo darabban).
  */
 export async function enqueueServiceJobCreate(input: {
+  startedBy: SaveStarter;
   id: string;
   payload: unknown;
   createdAt: string;
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await prepareEnqueue(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id, input.startedBy);
     if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
-         (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
-       VALUES (?, 'create', 'service-job', NULL, ?, ?, 0, NULL, 'pending')`,
-      [input.id, JSON.stringify(input.payload), input.createdAt],
+         (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state, owner_user_id, owner_name)
+       VALUES (?, 'create', 'service-job', NULL, ?, ?, 0, NULL, 'pending', ?, ?)`,
+      [
+        input.id,
+        JSON.stringify(input.payload),
+        input.createdAt,
+        ...ownerValues(input.startedBy),
+      ],
     );
     return { ok: true, operationId: input.id };
   } catch (error) {
@@ -428,19 +450,25 @@ export async function enqueueServiceJobCreate(input: {
  * hogy az akvarium sora a meg fel nem ment ugyfelre hivatkozna.
  */
 export async function enqueueAquariumCreate(input: {
+  startedBy: SaveStarter;
   id: string;
   payload: unknown;
   createdAt: string;
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await prepareEnqueue(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id, input.startedBy);
     if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
-         (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
-       VALUES (?, 'create', 'aquarium', NULL, ?, ?, 0, NULL, 'pending')`,
-      [input.id, JSON.stringify(input.payload), input.createdAt],
+         (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state, owner_user_id, owner_name)
+       VALUES (?, 'create', 'aquarium', NULL, ?, ?, 0, NULL, 'pending', ?, ?)`,
+      [
+        input.id,
+        JSON.stringify(input.payload),
+        input.createdAt,
+        ...ownerValues(input.startedBy),
+      ],
     );
     return { ok: true, operationId: input.id };
   } catch (error) {
@@ -460,6 +488,7 @@ export async function enqueueAquariumCreate(input: {
  * `entity_id` NULL, mert MAGA az akvárium még nem létezik.
  */
 export async function enqueueAquariumMeasurement(input: {
+  startedBy: SaveStarter;
   /** A mérési alkalom művelet-azonosítója, egyben a sor kulcsa. */
   id: string;
   /** A GAZDA akvárium szerver-oldali azonosítója. Már létezik. */
@@ -469,17 +498,18 @@ export async function enqueueAquariumMeasurement(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await prepareEnqueue(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id, input.startedBy);
     if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
-         (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
-       VALUES (?, 'create', 'aquarium-measurement', ?, ?, ?, 0, NULL, 'pending')`,
+         (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state, owner_user_id, owner_name)
+       VALUES (?, 'create', 'aquarium-measurement', ?, ?, ?, 0, NULL, 'pending', ?, ?)`,
       [
         input.id,
         input.aquariumId,
         JSON.stringify(input.payload),
         input.createdAt,
+        ...ownerValues(input.startedBy),
       ],
     );
     return { ok: true, operationId: input.id };
@@ -499,6 +529,7 @@ export async function enqueueAquariumMeasurement(input: {
  * szerver a törzsből olvassa.
  */
 export async function enqueueOperationsEntry(input: {
+  startedBy: SaveStarter;
   /** A bejegyzés művelet-azonosítója, egyben a sor kulcsa. */
   id: string;
   payload: unknown;
@@ -506,13 +537,18 @@ export async function enqueueOperationsEntry(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await prepareEnqueue(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id, input.startedBy);
     if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
-         (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
-       VALUES (?, 'create', 'operations-entry', NULL, ?, ?, 0, NULL, 'pending')`,
-      [input.id, JSON.stringify(input.payload), input.createdAt],
+         (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state, owner_user_id, owner_name)
+       VALUES (?, 'create', 'operations-entry', NULL, ?, ?, 0, NULL, 'pending', ?, ?)`,
+      [
+        input.id,
+        JSON.stringify(input.payload),
+        input.createdAt,
+        ...ownerValues(input.startedBy),
+      ],
     );
     return { ok: true, operationId: input.id };
   } catch (error) {
@@ -524,6 +560,7 @@ export async function enqueueOperationsEntry(input: {
 }
 
 export async function enqueueWorksheetLine(input: {
+  startedBy: SaveStarter;
   /** A tetel azonositoja, egyben a sor kulcsa. */
   id: string;
   /** A GAZDA lap szerver-oldali azonositoja. Mar letezik. */
@@ -533,17 +570,18 @@ export async function enqueueWorksheetLine(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await prepareEnqueue(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id, input.startedBy);
     if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
-         (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
-       VALUES (?, 'create', 'worksheet-line', ?, ?, ?, 0, NULL, 'pending')`,
+         (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state, owner_user_id, owner_name)
+       VALUES (?, 'create', 'worksheet-line', ?, ?, ?, 0, NULL, 'pending', ?, ?)`,
       [
         input.id,
         input.worksheetId,
         JSON.stringify(input.payload),
         input.createdAt,
+        ...ownerValues(input.startedBy),
       ],
     );
     return { ok: true, operationId: input.id };
@@ -567,6 +605,7 @@ export async function enqueueWorksheetLine(input: {
  * kepet nincs is HOVA felkuldeni.
  */
 export async function enqueuePhoto(input: {
+  startedBy: SaveStarter;
   id: string;
   payload: PhotoPayload;
   createdAt: string;
@@ -590,7 +629,7 @@ export async function enqueuePhoto(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await prepareEnqueue(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id, input.startedBy);
     if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       /**
@@ -606,8 +645,8 @@ export async function enqueuePhoto(input: {
        */
       `INSERT OR IGNORE INTO sync_queue
          (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state,
-          depends_on_operation_id, depends_on_target)
-       VALUES (?, 'upload-photo', ?, ?, ?, ?, 0, NULL, 'pending', ?, 'entityId')`,
+          depends_on_operation_id, depends_on_target, owner_user_id, owner_name)
+       VALUES (?, 'upload-photo', ?, ?, ?, ?, 0, NULL, 'pending', ?, 'entityId', ?, ?)`,
       [
         input.id,
         input.entityType,
@@ -624,6 +663,7 @@ export async function enqueuePhoto(input: {
          * ahol a gazda mar letezik, ott nincs rogzites-azonosito, es forditva.
          */
         input.payload.recordingOperationId ?? null,
+        ...ownerValues(input.startedBy),
       ],
     );
     return { ok: true, operationId: input.id };
@@ -899,6 +939,7 @@ export async function queueCounts(): Promise<{
  * az újabb megnyomás az időt cseréli; a szerver az ismétlést amúgy is no-opnak veszi.
  */
 export async function enqueueJobStep(input: {
+  startedBy: SaveStarter;
   id: string;
   jobId: string;
   payload: QueuedJobStep;
@@ -906,7 +947,7 @@ export async function enqueueJobStep(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
-    const foreign = await prepareEnqueue(db, input.id);
+    const foreign = await prepareEnqueue(db, input.id, input.startedBy);
     if (foreign) return { ok: false, error: foreign };
     const letezo = await db.getFirstAsync<{ state: string }>(
       `SELECT state FROM sync_queue WHERE id = ?`,
@@ -915,9 +956,15 @@ export async function enqueueJobStep(input: {
     if (!letezo) {
       await db.runAsync(
         `INSERT INTO sync_queue
-           (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
-         VALUES (?, 'update', 'service-job', ?, ?, ?, 0, NULL, 'pending')`,
-        [input.id, input.jobId, JSON.stringify(input.payload), input.createdAt],
+           (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state, owner_user_id, owner_name)
+         VALUES (?, 'update', 'service-job', ?, ?, ?, 0, NULL, 'pending', ?, ?)`,
+        [
+          input.id,
+          input.jobId,
+          JSON.stringify(input.payload),
+          input.createdAt,
+          ...ownerValues(input.startedBy),
+        ],
       );
       return { ok: true, operationId: input.id };
     }

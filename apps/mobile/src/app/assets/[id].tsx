@@ -77,6 +77,7 @@ import {
 } from "@/lib/offline/offline-notice";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
 import type { ThemeTokens } from "@/lib/theme/tokens";
+import { saveStarter } from "@/lib/offline/queue-owner";
 
 export default function AssetDetailScreen() {
   const router = useRouter();
@@ -176,6 +177,7 @@ export default function AssetDetailScreen() {
    * fel, ahol a webes felület már tud fájlt fogadni.
    */
   const uploadPicked = async (assets: ImagePicker.ImagePickerAsset[]) => {
+    const startedBy = saveStarter();
     // A VÁLASZTÁS EREDMÉNYÉT NEM KÜLDJÜK EL VAKON. A szerver a bejelentett
     // típust és a fájl első bájtjait együtt nézi, tehát egy formátum, amit nem
     // ismerünk fel, biztos elutasítás lenne - azt inkább itt hagyjuk ki, és
@@ -230,6 +232,7 @@ export default function AssetDetailScreen() {
         },
         enqueue: async (file) => {
           const r = await enqueuePhoto({
+            startedBy,
             id: ownerPhotoOperationId({
               entityType: "asset",
               ownerId: id,

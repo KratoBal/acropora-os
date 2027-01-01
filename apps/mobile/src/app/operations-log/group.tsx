@@ -58,6 +58,7 @@ import {
 import { selectableColleagues } from "@/lib/operations-log/participants";
 import { operationsPhotoClientKey } from "@/lib/operations-log/photo-key";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
+import { saveStarter } from "@/lib/offline/queue-owner";
 
 /**
  * AZ ÜZEMELTETÉSI NAPLÓ CSOPORTOS RÖGZÍTÉSE (kártya 1a35e8f3; Balázs, 2026-11-15): több azonos sablonú eszköz egy űrlapon. A közös rész
@@ -148,6 +149,7 @@ export default function RecordOperationsGroupScreen() {
 
   const mutation = useMutation({
     mutationFn: async () => {
+      const startedBy = saveStarter();
       if (!template) throw new Error("A sablon nem található.");
       const finishedAt = new Date();
       const built = buildGroupEntries({
@@ -173,6 +175,7 @@ export default function RecordOperationsGroupScreen() {
           },
           enqueue: () =>
             enqueueOperationsEntry({
+              startedBy,
               id: entry.operationId,
               payload: entry.payload,
               createdAt: input.startedAt,
@@ -204,7 +207,11 @@ export default function RecordOperationsGroupScreen() {
                 clientOperationId: operationsPhotoClientKey(rowId),
               }),
             enqueue: (item) =>
-              enqueuePhoto({ ...item, entityType: "operations-entry" }),
+              enqueuePhoto({
+                ...item,
+                entityType: "operations-entry",
+                startedBy,
+              }),
           },
         });
         results.push({ label: entry.assetLabel, outcome, photoMessage });

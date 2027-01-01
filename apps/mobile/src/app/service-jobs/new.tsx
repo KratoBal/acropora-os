@@ -60,6 +60,7 @@ import {
   karbantartasCime,
   type KarbantartasFajta,
 } from "@/lib/service-jobs/karbantartas-inditas";
+import { saveStarter, type SaveStarter } from "@/lib/offline/queue-owner";
 
 // below this many sites the list is short enough to read, a search box would only be noise
 const HELYSZIN_KERESO_MINIMUM = 8;
@@ -257,6 +258,7 @@ export default function NewServiceJobScreen() {
 
   const save = useMutation({
     mutationFn: async () => {
+      const startedBy = saveStarter();
       const openedAt = new Date().toISOString();
       /**
        * A TORZS ES A KULCS EGY HELYEN DOL EL, ket utra (gep elol, gep nelkul).
@@ -282,6 +284,7 @@ export default function NewServiceJobScreen() {
           createServiceJob({ ...payload, clientOperationId: operationId }),
         enqueue: () =>
           enqueueServiceJobCreate({
+            startedBy,
             id: operationId,
             payload,
             createdAt: openedAt,
@@ -309,7 +312,10 @@ export default function NewServiceJobScreen() {
        * `lib/assets/photo-after-record.ts`-ben all, mert ott MERHETO (nincs
        * benne halozat es adatbazis). Ide csak a VEGREHAJTAS kerul.
        */
-      return { outcome, photo: await kepeketElintez(outcome, openedAt) };
+      return {
+        outcome,
+        photo: await kepeketElintez(outcome, openedAt, startedBy),
+      };
     },
     onSuccess: async ({ outcome, photo }) => {
       /**
@@ -359,6 +365,7 @@ export default function NewServiceJobScreen() {
   const kepeketElintez = async (
     outcome: SaveOutcome,
     keszult: string,
+    startedBy: SaveStarter,
   ): Promise<{ maradjunk: boolean; message: string | null }> => {
     const terv = planPhotosAfterRecord(outcome, photos);
     if (terv.type === "none") return { maradjunk: false, message: null };
@@ -403,7 +410,7 @@ export default function NewServiceJobScreen() {
            * szetosztas kimerito, `never`-re futo agsal (`use-queue-drain.ts`).
            */
           enqueue: (input) =>
-            enqueuePhoto({ ...input, entityType: "service-job" }),
+            enqueuePhoto({ ...input, entityType: "service-job", startedBy }),
         }),
       ),
     };

@@ -135,6 +135,7 @@ import {
   worksheetStateText,
   worksheetStateTone,
 } from "@/lib/worksheets/worksheet-state";
+import { saveStarter } from "@/lib/offline/queue-owner";
 
 /**
  * MUNKALAP A HELYSZÍNEN.
@@ -556,6 +557,7 @@ export default function WorksheetDetailScreen() {
    * elvetni egy beirt tetelt kerdes nelkul.
    */
   const feltolt = async () => {
+    const startedBy = saveStarter();
     if (photos.length === 0 || uploading || !id) return;
     setPhotoNotice(null);
     setUploading(true);
@@ -576,6 +578,7 @@ export default function WorksheetDetailScreen() {
         },
         enqueue: async (file) => {
           const r = await enqueuePhoto({
+            startedBy,
             /**
              * A KULCS A TARTALOMBOL SZULETIK: a ketszer megnyomott gomb
              * ugyanazt a sort adja, nem kettot.
@@ -664,6 +667,7 @@ export default function WorksheetDetailScreen() {
    */
   const addLine = useMutation({
     mutationFn: async () => {
+      const startedBy = saveStarter();
       /**
        * AZ AZONOSITO EGYSZER SZULETIK, ES MIND A KET UTON UGYANAZ.
        *
@@ -707,6 +711,7 @@ export default function WorksheetDetailScreen() {
         },
         enqueue: () =>
           enqueueWorksheetLine({
+            startedBy,
             id: lineId,
             /** A GAZDA lap azonositoja: tetelt csak meglevo lapra lehet felvenni. */
             worksheetId: id,

@@ -36,6 +36,7 @@ import { saveOrQueue } from "@/lib/offline/save-or-queue";
 import { aquariumMeasurementOperationId } from "@/lib/offline/sync-queue";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
 import type { ThemeTokens } from "@/lib/theme/tokens";
+import { saveStarter } from "@/lib/offline/queue-owner";
 
 /**
  * ÚJ VÍZMÉRÉSI ALKALOM FELVITELE.
@@ -143,6 +144,7 @@ export default function NewAquariumMeasurementScreen() {
         { ok: true }
       >["payload"],
     ) => {
+      const startedBy = saveStarter();
       /**
        * ÉRINTETLENÜL A MENTÉS PILLANATA MEGY (`payload.measuredAt` ekkor
        * `undefined`, lásd `buildAquariumMeasurementPayload` fejlécét) --
@@ -164,6 +166,7 @@ export default function NewAquariumMeasurementScreen() {
           }),
         enqueue: () =>
           enqueueAquariumMeasurement({
+            startedBy,
             id: operationId,
             aquariumId: id,
             payload: { ...payload, measuredAt },
