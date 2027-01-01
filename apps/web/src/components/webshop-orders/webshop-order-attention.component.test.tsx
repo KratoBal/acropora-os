@@ -151,6 +151,80 @@ describe("WebshopOrderAttention", () => {
   });
 
   /*
+    WHAT THE OS COULD NOT READ OF ITS OWN (card d00ed502). RED when a failed read looks like "nothing to do", with or without other entries;
+    when a switched-off settlement or a good read is talked about.
+  */
+  it("says which of the OS's own entries could not be read, and stays silent when there is nothing to say", async () => {
+    const panel = (
+      own: WebshopOrderAttentionResponse["own"],
+      shop: Partial<WebshopOrderAttentionResponse> = {},
+    ) => {
+      api.attention.mockReset();
+      api.attention.mockResolvedValue({
+        available: true,
+        count: 0,
+        items: [],
+        ...shop,
+        own,
+      });
+      return render(<WebshopOrderAttention token="t" />);
+    };
+    const says = async (text: string, ...answer: Parameters<typeof panel>) => {
+      const view = panel(...answer);
+      await waitFor(() => expect(view.container.textContent).toBe(text));
+      view.unmount();
+    };
+    const NOT_NONE = "Ez nem azt jelenti, hogy nincs teendő.";
+    const STOCK =
+      "Most nem olvasható, melyik webshop-számla készlete nincs levonva vagy visszaírva.";
+    const PICKUPS =
+      "Most nem olvasható, melyik bolti átvételt zárták le pénz vagy számla nélkül.";
+    const SHOP = "A webshop listája most nem olvasható.";
+    const START =
+      "A készlet levonása be van kapcsolva, de a kezdő időpontja hiányzik vagy hibás, ezért az elmaradt levonások itt nem látszanak. Szólj a fejlesztőnek.";
+    const down = { available: false, reason: "error" } as const;
+    const unknown = { available: false, reason: "not_found" } as const;
+    await says(STOCK + NOT_NONE, { stock: "error", closedPickups: "read" });
+    await says(START + NOT_NONE, { stock: "no_start", closedPickups: "read" });
+    await says(
+      STOCK + PICKUPS + SHOP + NOT_NONE,
+      { stock: "error", closedPickups: "error" },
+      down,
+    );
+    await says(
+      PICKUPS + NOT_NONE,
+      { stock: "off", closedPickups: "error" },
+      unknown,
+    );
+
+    const beside = panel(
+      { stock: "error", closedPickups: "read" },
+      { count: RESPONSE.count, items: RESPONSE.items },
+    );
+    await waitFor(() =>
+      expect(beside.container.textContent).toContain("Figyelmet kér"),
+    );
+    expect(beside.container.textContent).toContain(STOCK);
+    beside.unmount();
+
+    for (const own of [
+      { stock: "off", closedPickups: "read" },
+      {
+        stock: "read",
+        stockSince: "2027-01-06T08:00:00.000Z",
+        closedPickups: "read",
+      },
+    ] as const) {
+      const view = panel(own);
+      await waitFor(() => expect(api.attention).toHaveBeenCalled());
+      // time to draw the answer: an empty page right after the call would prove nothing
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(view.container.textContent).toBe("");
+      view.unmount();
+    }
+  });
+
+  /*
     A LEÁLLÍTOTT PRÓBÁLKOZÁS NEM ZÁRJA A BEJEGYZÉST (acrobot, 2026-10-27 20:51
     UTC): a kártyán a zárolás még állhat, a feloldás emberi döntés. A sor ott
     marad, és kimondja a leállítást, az indokot és a napot.

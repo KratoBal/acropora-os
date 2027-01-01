@@ -1435,6 +1435,22 @@ export interface WebshopOrderAttentionItem {
   };
 }
 
+/** What the OS could read of its own entries on the attention list. */
+export interface WebshopOrderAttentionOwn {
+  /**
+   * The invoices whose stock did not get booked, settled or restored:
+   * - `read`: they were read, so none on the list means there is none since `stockSince`;
+   * - `off`: the settlement is switched off, nothing is followed;
+   * - `no_start`: it is switched on, but its start is missing or unreadable, so nothing is followed;
+   * - `error`: the read failed.
+   */
+  stock: "read" | "off" | "no_start" | "error";
+  /** `read`: from which moment the invoices are followed (ISO). */
+  stockSince?: string;
+  /** The store pickups closed without their money or invoice. */
+  closedPickups: "read" | "error";
+}
+
 export interface WebshopOrderAttentionResponse {
   /**
    * Hamis, ha a lista nem olvasható: ilyenkor üres, de NEM "nincs teendő".
@@ -1448,6 +1464,8 @@ export interface WebshopOrderAttentionResponse {
    *   kapcsolat: a lista nem olvasható, a panel kimondja.
    */
   reason?: "not_found" | "error";
+  /** Az OS saját tételei olvashatók voltak-e: enélkül egy nulla és egy elbukott olvasás ugyanúgy nézne ki. */
+  own?: WebshopOrderAttentionOwn;
   count: number;
   items: WebshopOrderAttentionItem[];
 }

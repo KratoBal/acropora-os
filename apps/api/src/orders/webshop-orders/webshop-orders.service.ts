@@ -42,6 +42,7 @@ import {
 } from "@acropora/types";
 import type {
   WebshopOrderAttentionItem,
+  WebshopOrderAttentionOwn,
   WebshopOrderAttentionResponse,
   WebshopOrderDetail,
   WebshopOrderListQuery,
@@ -207,7 +208,11 @@ export class WebshopOrdersService {
           (error: unknown) => ({ error }),
         ),
     ]);
-    const own = [...stock, ...closed];
+    const own = [...stock.items, ...(closed ?? [])];
+    const read: WebshopOrderAttentionOwn = {
+      ...stock.read,
+      closedPickups: closed ? "read" : "error",
+    };
     try {
       if ("error" in shop) throw shop.error;
       const { body } = shop;
@@ -245,6 +250,7 @@ export class WebshopOrdersService {
       );
       return {
         available: true,
+        own: read,
         count: items.length + own.length,
         items: [...own, ...items],
       };
@@ -261,18 +267,27 @@ export class WebshopOrdersService {
           error instanceof MedusaAdminHttpError && error.status === 404
             ? "not_found"
             : "error",
+        own: read,
         count: own.length,
         items: own,
       };
     }
   }
 
-  /** The OS's own entries: an invoice whose stock did not get booked, settled or restored (card 24a40d20). */
-  private async stockAttention(
-    now = new Date(),
-  ): Promise<WebshopOrderAttentionItem[]> {
+  /**
+   * The OS's own entries: an invoice whose stock did not get booked, settled or restored (card 24a40d20), and whether they could be read at
+   * all (card d00ed502): none found and a failed read are not the same, and the opening's go or no-go is decided on it.
+   */
+  private async stockAttention(now = new Date()): Promise<{
+    items: WebshopOrderAttentionItem[];
+    read: Omit<WebshopOrderAttentionOwn, "closedPickups">;
+  }> {
     const since = webshopStockSettleSince();
-    if (!since) return [];
+    if (!since)
+      return {
+        items: [],
+        read: { stock: webshopStockSettleEnabled() ? "no_start" : "off" },
+      };
     try {
       const pending = await this.repository.pendingInvoiceStock({
         since,
@@ -296,7 +311,7 @@ export class WebshopOrdersService {
         waiting: Math.floor((now.getTime() - at.getTime()) / 60_000),
         retryStopped: null,
       });
-      return [
+      const items = [
         ...pending.map((invoice) =>
           item(
             invoice.missing === "settle"
@@ -310,11 +325,15 @@ export class WebshopOrdersService {
           item("invoice_stock_unplaced", invoice.orderId, invoice.at),
         ),
       ];
+      return {
+        items,
+        read: { stock: "read", stockSince: since.toISOString() },
+      };
     } catch (error) {
       this.logger.warn(
         `stock attention unreadable: ${error instanceof Error ? error.message : String(error)}`,
       );
-      return [];
+      return { items: [], read: { stock: "error" } };
     }
   }
 
@@ -323,10 +342,11 @@ export class WebshopOrdersService {
    * and a closed order leaves the open list. Whether it is still so, is decided as the page decides it: the invoice and a transfer are in the
    * OS's own tables, a card is only in the shop. So the shop is asked for the ones the OS cannot settle, order by order; one that cannot be
    * read, is not found, or does not come in time stands as it was closed: only a cancellation or a settling by hand takes it off.
+   * `null`: the OS could not read them.
    */
   private async closedPickupAttention(
     now = new Date(),
-  ): Promise<WebshopOrderAttentionItem[]> {
+  ): Promise<WebshopOrderAttentionItem[] | null> {
     let timer: NodeJS.Timeout | undefined;
     try {
       const closed = await this.repository.pickupsClosedUnsettled();
@@ -434,7 +454,7 @@ export class WebshopOrdersService {
       this.logger.warn(
         `the pickups closed without money or invoice are unreadable: ${error instanceof Error ? error.message : String(error)}`,
       );
-      return [];
+      return null;
     } finally {
       clearTimeout(timer);
     }
