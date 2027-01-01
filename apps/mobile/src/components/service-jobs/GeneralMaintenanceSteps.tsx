@@ -34,7 +34,7 @@ import {
 } from "@/lib/service-jobs/general-maintenance";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
 import type { ThemeTokens } from "@/lib/theme/tokens";
-import { saveStarter } from "@/lib/offline/queue-owner";
+import { ownerStillSignedIn, saveStarter } from "@/lib/offline/queue-owner";
 
 /**
  * AZ ÁLTALÁNOS KARBANTARTÁS A KARBANTARTÁSI LAPON (kártya e8d15fd8; Balázs 2026-11-30 21:27-21:32 UTC): kiszerelés, szervizben, a külső
@@ -153,6 +153,7 @@ export function GeneralMaintenanceSteps({
       for (const file of files) {
         const eredmeny = await uploadOrQueuePhotos({
           connectivity: deviceConnectivity,
+          ownerGone: () => !ownerStillSignedIn(startedBy),
           files: [file],
           upload: async (egy) => {
             const created = await uploadServiceWorksheet(assetId, {

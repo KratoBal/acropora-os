@@ -135,7 +135,7 @@ import {
   worksheetStateText,
   worksheetStateTone,
 } from "@/lib/worksheets/worksheet-state";
-import { saveStarter } from "@/lib/offline/queue-owner";
+import { ownerStillSignedIn, saveStarter } from "@/lib/offline/queue-owner";
 
 /**
  * MUNKALAP A HELYSZÍNEN.
@@ -570,6 +570,7 @@ export default function WorksheetDetailScreen() {
        */
       const eredmeny = await uploadOrQueuePhotos({
         connectivity: deviceConnectivity,
+        ownerGone: () => !ownerStillSignedIn(startedBy),
         files: photos,
         upload: async (files) => {
           const created = await uploadWorksheetDocuments(id, { files });

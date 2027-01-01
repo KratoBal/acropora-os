@@ -67,6 +67,15 @@ export function saveStarter(): SaveStarter {
   return signedIn;
 }
 
+/**
+ * Is whoever started a save still the one signed in? What is still to be sent
+ * goes with the session of the moment, so photos of a record that just went up
+ * must not be uploaded once this is false: they wait in the queue instead.
+ */
+export function ownerStillSignedIn(startedBy: SaveStarter): boolean {
+  return startedBy === null || signedIn?.id === startedBy.id;
+}
+
 /** The two owner columns of a new row; the trigger fills them when unknown. */
 export function ownerValues(
   startedBy: SaveStarter,

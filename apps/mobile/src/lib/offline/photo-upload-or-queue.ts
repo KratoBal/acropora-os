@@ -35,7 +35,13 @@ export type PhotoSendOutcome =
    * A KET SZAM KULON ALL, mert a teendojuk mas: a sorba KERULT kep magatol
    * felmegy, a KIMARADT viszont elveszett, es ujra kell fenykepezni.
    */
-  | { type: "queued"; queued: number; failed: number }
+  | {
+      type: "queued";
+      queued: number;
+      failed: number;
+      /** Not the network: the one who took them is no longer signed in. */
+      ownerGone?: boolean;
+    }
   /** A szerver VALASZOLT es elutasitott. Nem sorbol valo. */
   | { type: "rejected"; message: string }
   /** Nem volt mit kuldeni. */
@@ -57,18 +63,26 @@ export interface PhotoSendDeps {
    * elakadt iOS-feltoltes ket percig porog, mielott a sorba kerulne.
    */
   connectivity?: SaveConnectivity;
+  /**
+   * `true`, ha aki a kepeket keszitette, mar nincs bejelentkezve: a feltoltes a
+   * PILLANATNYI munkamenettel menne, tehat a kepek a sorban varnak, az o neven.
+   */
+  ownerGone?(): boolean;
 }
 
 export async function uploadOrQueuePhotos(
   deps: PhotoSendDeps,
 ): Promise<PhotoSendOutcome> {
   if (deps.files.length === 0) return { type: "none" };
+  if (deps.ownerGone?.()) return sorba(deps);
   /** OFFLINE-BAN A SZERVERT MEG SEM PROBALJUK: egyenesen a sorba. */
   if (deps.connectivity?.offline()) return sorba(deps);
   try {
     const { count } = await deps.upload(deps.files);
     return { type: "uploaded", count };
   } catch (cause) {
+    // kozben valtott a felhasznalo: az elutasitas a munkamenete, nem a fajle
+    if (deps.ownerGone?.()) return sorba(deps);
     /**
      * A SZERVER VALASZOLT: NEM SORBOL VALO. Egy 413 (tul nagy fajl) vagy egy
      * 400 (rossz formatum) ugyanugy jonne a sorbol is, orokre.
@@ -93,7 +107,12 @@ async function sorba(deps: PhotoSendDeps): Promise<PhotoSendOutcome> {
     if (await deps.enqueue(file)) queued += 1;
     else failed += 1;
   }
-  return { type: "queued", queued, failed };
+  return {
+    type: "queued",
+    queued,
+    failed,
+    ...(deps.ownerGone?.() ? { ownerGone: true } : {}),
+  };
 }
 
 /**
@@ -124,6 +143,8 @@ export function describePhotoSend(
        * eset a legdragabb: az a kep SEHOL nincs meg, es csak ujrafenykepezessel
        * potolhato -- egy kozos mondat ezt elhallgatna.
        */
+      if (outcome.ownerGone && outcome.failed === 0)
+        return `Közben megváltozott a bejelentkezés: ${outcome.queued} kép a telefonon vár, és akkor megy fel, ha aki készítette, újra belép.${kimaradt}`;
       if (outcome.failed === 0)
         return `Nincs térerő: ${outcome.queued} kép a telefonon vár, és magától felmegy, amint visszajön a hálózat.${kimaradt}`;
       if (outcome.queued === 0)

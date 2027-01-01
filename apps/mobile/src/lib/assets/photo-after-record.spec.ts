@@ -5,6 +5,7 @@ import {
   describePhotoQueueing,
   planPhotosAfterRecord,
   queuePhotosForRecording,
+  sendAsRecorder,
 } from "./photo-after-record";
 import type { SaveOutcome } from "../offline/save-or-queue";
 
@@ -187,5 +188,82 @@ describe("a képek sorba tétele", () => {
     });
     assert.equal(hivas, 0);
     assert.deepEqual(r, { queued: 0, failed: 0 });
+  });
+});
+
+// What must fail: a batch sent after the recorder left, a refused batch lost, or a failure swallowed while the recorder is there.
+describe("sendAsRecorder", () => {
+  const files = ["a", "b", "c"].map((name) => ({
+    uri: `file:///${name}.jpg`,
+    name: `${name}.jpg`,
+    type: "image/jpeg",
+  }));
+  const run = (over: {
+    goneAfter?: number;
+    failAt?: number;
+    gone?: boolean;
+  }) => {
+    const sent: string[] = [];
+    const queued: { id: string; ownerId: string }[] = [];
+    let gone = over.gone ?? false;
+    const message = sendAsRecorder({
+      entityType: "asset",
+      ownerId: "asset-1",
+      createdAt: "2027-01-01T10:00:00.000Z",
+      batches: files.map((file) => [file]),
+      ownerGone: () => gone,
+      upload: async (batch) => {
+        if (sent.length === over.failAt) {
+          if (over.goneAfter !== undefined) gone = true;
+          throw new Error("elutasítva");
+        }
+        sent.push(batch[0]!.name);
+        if (sent.length === over.goneAfter) gone = true;
+        return batch.length;
+      },
+      enqueue: async (row) => {
+        queued.push({ id: row.id, ownerId: row.ownerId });
+        return { ok: true };
+      },
+    });
+    return { message, sent, queued };
+  };
+
+  it("sends everything while the recorder is signed in", async () => {
+    const r = run({});
+    assert.equal(await r.message, "3 fénykép feltöltve.");
+    assert.equal(r.queued.length, 0);
+  });
+
+  it("stops sending once the recorder is gone, and queues the rest under the record", async () => {
+    const r = run({ goneAfter: 1 });
+    assert.equal(
+      await r.message,
+      "1 fénykép feltöltve. 2 fénykép is vár feltöltésre a rögzítés mellett.",
+    );
+    assert.deepEqual(r.sent, ["a.jpg"]);
+    assert.deepEqual(r.queued, [
+      { id: "owner-photo:asset:asset-1:file:///b.jpg", ownerId: "asset-1" },
+      { id: "owner-photo:asset:asset-1:file:///c.jpg", ownerId: "asset-1" },
+    ]);
+  });
+
+  it("queues everything when the recorder left before the first upload", async () => {
+    const r = run({ gone: true });
+    await r.message;
+    assert.deepEqual(r.sent, []);
+    assert.equal(r.queued.length, 3);
+  });
+
+  it("queues the batch that was refused because the session changed under it", async () => {
+    const r = run({ failAt: 1, goneAfter: 99 });
+    await r.message;
+    assert.equal(r.queued.length, 2);
+  });
+
+  it("throws a failure while the recorder is still there", async () => {
+    const r = run({ failAt: 1 });
+    await assert.rejects(r.message, /elutasítva/);
+    assert.equal(r.queued.length, 0);
   });
 });
