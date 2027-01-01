@@ -249,6 +249,11 @@ export interface SyncQueueRow {
    * "var valakire, de nincs mit atvennie" eset kifejezhetetlen lenne.
    */
   dependsOnTarget: string | null;
+  /** Who recorded it; `null` on a row from before the owner was stored. */
+  ownerUserId?: string | null;
+  ownerName?: string | null;
+  /** Recorded by another user than the one now on the device: never sent. */
+  foreign?: boolean;
 }
 
 /**

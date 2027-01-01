@@ -223,7 +223,34 @@ describe("a csoportos kijelölés és a rögzítő képernyők fejléce (task t-
       );
   });
 
-  it("a kijelentkezés NEM törli a piszkozatot (a kényszerű újra-belépés után vissza kell jönnie)", () => {
-    assert.ok(!/Draft/.test(forget));
+  it("a magától lezáruló munkamenet NEM törli a friss piszkozatot (a kényszerű újra-belépés után vissza kell jönnie)", () => {
+    // the shared cleanup may only drop what is past its age limit anyway
+    assert.ok(
+      !/forgetDraftsOfUser|deleteOperationsDraft|DELETE FROM operations_entry_drafts/.test(
+        forget,
+      ),
+    );
+    // a chosen sign-out is the only caller, and it asks first
+    const provider = read("lib/auth/AuthProvider.tsx");
+    assert.equal(provider.match(/forgetDraftsOfUser\(/g)?.length, 1);
+    const signOut = provider.slice(provider.indexOf("const signOut ="));
+    assert.match(signOut, /await confirmDraftLoss\(userId\)\)\) return;/);
+    assert.match(signOut, /forgetDraftsOfUser\(/);
+  });
+});
+
+describe("a session that ends by itself is cleaned up like a sign-out", () => {
+  const provider = read("lib/auth/AuthProvider.tsx");
+
+  it("restore and resume both get the full end of session, not the token removal alone", () => {
+    assert.equal(provider.match(/clearSession: endSession,/g)?.length, 2);
+    assert.match(provider, /endLocalSession\(\{/);
+  });
+
+  it("signing in records the user and wipes another user's data", () => {
+    assert.match(
+      provider,
+      /establishDeviceUser: async \(user\) => \{\s*const \{ changed \} = await recordDeviceUser\(user\);\s*if \(!changed\) return;/,
+    );
   });
 });

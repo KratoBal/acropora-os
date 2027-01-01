@@ -4,6 +4,7 @@ import {
   type QueuedAssetUpdate,
 } from "./asset-update-queue";
 import { offlineDatabase } from "./database";
+import { OWN_ROW_SQL, prepareEnqueue } from "./queue-owner";
 import { readPhotoPayload, type PhotoPayload } from "./queue-order";
 import {
   summarizeQueuedGeneralMaintenance,
@@ -74,7 +75,7 @@ export async function applyQueueResend(
     const result = await db.runAsync(
       `UPDATE sync_queue
           SET payload_json = ?, state = 'pending', attempt_count = ?, last_error = NULL
-        WHERE id = ? AND state = 'conflict'`,
+        WHERE id = ? AND state = 'conflict' AND ${OWN_ROW_SQL}`,
       [patch.payloadJson, patch.attemptCount, id],
     );
     return { ok: true, changed: result.changes };
@@ -113,7 +114,7 @@ export async function discardQueueRow(
     const db = await offlineDatabase();
     const result = await db.runAsync(
       `UPDATE sync_queue SET state = 'discarded'
-        WHERE id = ? AND state = 'conflict'`,
+        WHERE id = ? AND state = 'conflict' AND ${OWN_ROW_SQL}`,
       [id],
     );
     return { ok: true, changed: result.changes };
@@ -138,6 +139,8 @@ export async function enqueueAssetCreate(
 ): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
+    const foreign = await prepareEnqueue(db, input.id);
+    if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
          (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
@@ -186,6 +189,8 @@ export async function enqueueAssetUpdate(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
+    const foreign = await prepareEnqueue(db, input.id);
+    if (foreign) return { ok: false, error: foreign };
     const letezo = await db.getFirstAsync<{
       payload_json: string;
       state: string;
@@ -262,6 +267,8 @@ export async function enqueueWorksheetStep(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
+    const foreign = await prepareEnqueue(db, input.id);
+    if (foreign) return { ok: false, error: foreign };
     const letezo = await db.getFirstAsync<{ state: string }>(
       `SELECT state FROM sync_queue WHERE id = ?`,
       [input.id],
@@ -328,6 +335,8 @@ export async function enqueueWorksheetCreate(
 ): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
+    const foreign = await prepareEnqueue(db, input.id);
+    if (foreign) return { ok: false, error: foreign };
     const fuggoseg = input.dependsOnServiceJobOperationId?.trim() || null;
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
@@ -391,6 +400,8 @@ export async function enqueueServiceJobCreate(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
+    const foreign = await prepareEnqueue(db, input.id);
+    if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
          (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
@@ -423,6 +434,8 @@ export async function enqueueAquariumCreate(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
+    const foreign = await prepareEnqueue(db, input.id);
+    if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
          (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
@@ -456,6 +469,8 @@ export async function enqueueAquariumMeasurement(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
+    const foreign = await prepareEnqueue(db, input.id);
+    if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
          (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
@@ -491,6 +506,8 @@ export async function enqueueOperationsEntry(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
+    const foreign = await prepareEnqueue(db, input.id);
+    if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
          (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
@@ -516,6 +533,8 @@ export async function enqueueWorksheetLine(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
+    const foreign = await prepareEnqueue(db, input.id);
+    if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_queue
          (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
@@ -571,6 +590,8 @@ export async function enqueuePhoto(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
+    const foreign = await prepareEnqueue(db, input.id);
+    if (foreign) return { ok: false, error: foreign };
     await db.runAsync(
       /**
        * A FUGGOSEG MOSTANTOL OSZLOPBAN ALL, NEM CSAK A PAYLOADBAN.
@@ -727,9 +748,11 @@ export async function pendingQueueRows(): Promise<SyncQueueRow[]> {
     state: string;
     depends_on_operation_id: string | null;
     depends_on_target: string | null;
+    owner_user_id: string | null;
+    owner_name: string | null;
   }>(
     `SELECT * FROM sync_queue
-      WHERE state IN (${KULDHETO.map(() => "?").join(", ")})
+      WHERE state IN (${KULDHETO.map(() => "?").join(", ")}) AND ${OWN_ROW_SQL}
       ORDER BY created_at ASC`,
     KULDHETO,
   );
@@ -752,6 +775,7 @@ export async function pendingQueueRows(): Promise<SyncQueueRow[]> {
      */
     dependsOnOperationId: r.depends_on_operation_id ?? null,
     dependsOnTarget: r.depends_on_target ?? null,
+    ownerUserId: r.owner_user_id ?? null,
   }));
 }
 
@@ -827,20 +851,25 @@ export async function queueCounts(): Promise<{
   stalled: number;
   recordings: number;
   photos: number;
+  /** Rows another user recorded on this phone: they wait for that user. */
+  foreign: number;
 }> {
   const db = await offlineDatabase();
   const rows = await db.getAllAsync<{
     state: string;
     operation: string;
+    own: number;
     db: number;
   }>(
-    `SELECT state, operation, COUNT(*) AS db FROM sync_queue
-      GROUP BY state, operation`,
+    `SELECT state, operation, ${OWN_ROW_SQL} AS own, COUNT(*) AS db
+       FROM sync_queue
+      GROUP BY state, operation, own`,
   );
   const szam = (allapotok: string[], muvelet?: string) =>
     rows
       .filter(
         (r) =>
+          r.own !== 0 &&
           allapotok.includes(r.state) &&
           (muvelet === undefined || r.operation === muvelet),
       )
@@ -859,6 +888,9 @@ export async function queueCounts(): Promise<{
     stalled: szam(["stalled"]),
     recordings: szam(varakozo, "create"),
     photos: szam(varakozo, "upload-photo"),
+    foreign: rows
+      .filter((r) => r.own === 0 && r.state !== "discarded")
+      .reduce((sum, r) => sum + r.db, 0),
   };
 }
 
@@ -874,6 +906,8 @@ export async function enqueueJobStep(input: {
 }): Promise<EnqueueResult> {
   try {
     const db = await offlineDatabase();
+    const foreign = await prepareEnqueue(db, input.id);
+    if (foreign) return { ok: false, error: foreign };
     const letezo = await db.getFirstAsync<{ state: string }>(
       `SELECT state FROM sync_queue WHERE id = ?`,
       [input.id],
@@ -915,13 +949,13 @@ export async function queuedGeneralMaintenanceState(jobId: string): Promise<{
   const db = await offlineDatabase();
   const stepRows = await db.getAllAsync<{ payload_json: string }>(
     `SELECT payload_json FROM sync_queue
-      WHERE entity_type = 'service-job' AND entity_id = ? AND operation = 'update' AND state <> 'discarded'`,
+      WHERE entity_type = 'service-job' AND entity_id = ? AND operation = 'update' AND state <> 'discarded' AND ${OWN_ROW_SQL}`,
     [jobId],
   );
   const worksheetRows = await db.getAllAsync<{ payload_json: string }>(
     `SELECT payload_json FROM sync_queue
       WHERE entity_type = 'asset' AND operation = 'upload-photo' AND state <> 'discarded'
-        AND payload_json LIKE '%SERVICE_WORKSHEET%'`,
+        AND payload_json LIKE '%SERVICE_WORKSHEET%' AND ${OWN_ROW_SQL}`,
   );
   return summarizeQueuedGeneralMaintenance(stepRows, worksheetRows, jobId);
 }
@@ -943,7 +977,7 @@ export async function queuedMaintenanceState(worksheetId: string): Promise<{
   }>(
     `SELECT operation, payload_json FROM sync_queue
       WHERE entity_type = 'worksheet' AND entity_id = ? AND state <> 'discarded'
-        AND operation IN ('upload-photo', 'update')`,
+        AND operation IN ('upload-photo', 'update') AND ${OWN_ROW_SQL}`,
     [worksheetId],
   );
   return summarizeQueuedMaintenance(rows);
@@ -964,7 +998,7 @@ export async function queuedWorksheetLineCount(
   const row = await db.getFirstAsync<{ db: number }>(
     `SELECT COUNT(*) AS db FROM sync_queue
       WHERE operation = 'create' AND entity_type = 'worksheet-line'
-        AND entity_id = ? AND state <> 'discarded'`,
+        AND entity_id = ? AND state <> 'discarded' AND ${OWN_ROW_SQL}`,
     [worksheetId],
   );
   return row?.db ?? 0;
@@ -1043,6 +1077,7 @@ export async function repeatedFailures(
   }>(
     `SELECT attempt_count, last_error FROM sync_queue
       WHERE state IN ('pending', 'failed', 'syncing') AND attempt_count >= ?
+        AND ${OWN_ROW_SQL}
       ORDER BY attempt_count DESC`,
     [threshold],
   );
@@ -1079,7 +1114,10 @@ export async function allQueueRows(): Promise<SyncQueueRow[]> {
     state: string;
     depends_on_operation_id: string | null;
     depends_on_target: string | null;
-  }>(`SELECT * FROM sync_queue ORDER BY created_at ASC`);
+    owner_user_id: string | null;
+    owner_name: string | null;
+    own: number;
+  }>(`SELECT *, ${OWN_ROW_SQL} AS own FROM sync_queue ORDER BY created_at ASC`);
   return rows.filter(ismertSor).map((r) => ({
     id: r.id,
     operation: r.operation as SyncQueueRow["operation"],
@@ -1099,6 +1137,9 @@ export async function allQueueRows(): Promise<SyncQueueRow[]> {
      */
     dependsOnOperationId: r.depends_on_operation_id ?? null,
     dependsOnTarget: r.depends_on_target ?? null,
+    ownerUserId: r.owner_user_id ?? null,
+    ownerName: r.owner_name ?? null,
+    foreign: r.own === 0,
   }));
 }
 
@@ -1120,7 +1161,7 @@ export async function retryQueueRow(id: string): Promise<void> {
   await db.runAsync(
     `UPDATE sync_queue
         SET state = 'pending', attempt_count = 0, last_attempt_at = NULL
-      WHERE id = ?`,
+      WHERE id = ? AND ${OWN_ROW_SQL}`,
     [id],
   );
 }

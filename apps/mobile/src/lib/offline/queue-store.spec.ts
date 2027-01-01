@@ -468,6 +468,9 @@ describe("a kézi újrapróbálás", () => {
       az elakadt tetel SEHOL nem latszana, es a kepernyo ures lenne, amikor a
       legnagyobb szukseg van ra.
     */
-    assert.match(forras, /SELECT \* FROM sync_queue ORDER BY created_at ASC/);
+    assert.match(
+      forras,
+      /SELECT \*, \$\{OWN_ROW_SQL\} AS own FROM sync_queue ORDER BY created_at ASC/,
+    );
   });
 });

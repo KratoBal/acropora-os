@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { signOut } from "./sign-out";
+import { endLocalSession, signOut } from "./sign-out";
 
 describe("signOut", () => {
   it("calls the server logout endpoint, then clears the local token", async () => {
@@ -108,5 +108,53 @@ describe("signOut és a helyszíni másolat", () => {
       },
     });
     assert.equal(forgotten, true);
+  });
+});
+
+describe("the local end of a session", () => {
+  const deps = (calls: string[]) => ({
+    clearSession: async () => {
+      calls.push("clearSession");
+    },
+    clearUserScopedQueries: () => {
+      calls.push("clearUserScopedQueries");
+    },
+    forgetOfflineData: async () => {
+      calls.push("forgetOfflineData");
+    },
+  });
+
+  it("drops the token, the query cache and the downloaded data", async () => {
+    const calls: string[] = [];
+    await endLocalSession(deps(calls));
+    assert.deepEqual(calls, [
+      "clearSession",
+      "clearUserScopedQueries",
+      "forgetOfflineData",
+    ]);
+  });
+
+  it("does not throw when the cleanup fails, so the app can still leave the session", async () => {
+    const calls: string[] = [];
+    await endLocalSession({
+      ...deps(calls),
+      forgetOfflineData: async () => {
+        throw new Error("database is locked");
+      },
+    });
+    assert.deepEqual(calls, ["clearSession", "clearUserScopedQueries"]);
+  });
+
+  it("a chosen sign-out drops the drafts before the files are swept", async () => {
+    const calls: string[] = [];
+    await signOut({
+      logout: async () => undefined,
+      ...deps(calls),
+      forgetDrafts: async () => {
+        calls.push("forgetDrafts");
+      },
+    });
+    assert.equal(calls[0], "forgetDrafts");
+    assert.equal(calls.at(-1), "forgetOfflineData");
   });
 });

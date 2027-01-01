@@ -233,7 +233,7 @@ describe("a kezdőlap tartalma az 1. fázis után", () => {
   });
 
   it("megmaradt: offline sávok, nulla-csempe kártya, helyszín-letöltő, verzió", () => {
-    assert.match(home, /useQueueDrain\(isOnline\)/);
+    assert.match(home, /useQueueDrain\(isOnline, user\?\.id \?\? null\)/);
     assert.match(home, /describeOfflineSession\(/);
     assert.match(home, /onPress=\{retryRestore\}/);
     assert.match(home, /<HelyszinLetolto \/>/);

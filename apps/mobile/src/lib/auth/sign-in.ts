@@ -6,6 +6,12 @@ export interface SignInDeps {
   /** Invalidates a token server-side by explicit value, used only when a
    * freshly issued session could not be persisted locally — see below. */
   invalidateToken(token: string): Promise<void>;
+  /**
+   * Records who is on the device, and drops the previous user's local data if
+   * it is another one. Runs before the session is saved: if it fails, nobody is
+   * signed in with the queue still attributed to someone else.
+   */
+  establishDeviceUser?(user: AuthenticatedUser): Promise<void>;
   /** Injektalhato a mereshez; alapertelmezesben a rendszerora. */
   now?: () => number;
 }
@@ -90,6 +96,7 @@ export async function signIn(
   }
 
   try {
+    await deps.establishDeviceUser?.(result.user);
     /**
      * A PROFIL ES AZ ELLENORZES IDEJE ITT SZULETIK, ES ENELKUL A 24 ORAS
      * OFFLINE KAPU SOSEM ENGEDNE.

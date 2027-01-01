@@ -417,3 +417,18 @@ describe("a megállt sorok a felületen", () => {
     assert.doesNotMatch(s ?? "", /megállt/);
   });
 });
+
+describe("another user's waiting rows in the banner", () => {
+  const none = { recordings: 0, photos: 0, conflict: 0, stalled: 0 };
+
+  it("says they are there and who has to sign in", () => {
+    assert.match(
+      describeQueueBacklog({ ...none, foreign: 2 }) ?? "",
+      /2 felvitel egy másik felhasználóé/,
+    );
+  });
+
+  it("says nothing when there are none", () => {
+    assert.equal(describeQueueBacklog({ ...none, foreign: 0 }), null);
+  });
+});
