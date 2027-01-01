@@ -68,7 +68,10 @@ import { nextQueueMessage } from "./queue-runner";
  * ezt reszben vedi (`syncing` nem kuldheto), de a vedelem ott az adatbazisban
  * van -- ket egyszerre indulo futas ugyanazt a sort olvashatna ki elotte.
  */
-export function useQueueDrain(isOnline: boolean): string | null {
+export function useQueueDrain(
+  isOnline: boolean,
+  userId: string | null,
+): string | null {
   const [uzenet, setUzenet] = useState<string | null>(null);
   const fut = useRef(false);
   /**
@@ -89,11 +92,12 @@ export function useQueueDrain(isOnline: boolean): string | null {
   );
 
   useEffect(() => {
-    if (!isOnline || fut.current) return;
+    if (!isOnline || !userId || fut.current) return;
     fut.current = true;
     void (async () => {
       try {
         const report = await drainOfflineQueue({
+          userId,
           send: async (row) => {
             if (row.operation === "upload-photo") return kepetKuld(row);
             if (row.operation === "update") return modositastKuld(row);
@@ -177,7 +181,7 @@ export function useQueueDrain(isOnline: boolean): string | null {
         fut.current = false;
       }
     })();
-  }, [isOnline, kor]);
+  }, [isOnline, kor, userId]);
 
   return uzenet;
 }

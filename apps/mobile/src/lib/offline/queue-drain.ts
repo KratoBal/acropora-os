@@ -185,7 +185,12 @@ export function describeQueueBacklog(counts: {
   photos: number;
   conflict: number;
   stalled?: number;
+  foreign?: number;
 }): string | null {
+  const idegen =
+    (counts.foreign ?? 0) > 0
+      ? `${counts.foreign} felvitel egy másik felhasználóé ezen a telefonon: akkor megy fel, ha ő jelentkezik be.`
+      : null;
   const varakozo = describePhotoBacklog({
     recordings: counts.recordings,
     photos: counts.photos,
@@ -198,7 +203,9 @@ export function describeQueueBacklog(counts: {
           stalled: counts.stalled ?? 0,
         })
       : null;
-  const reszek = [varakozo, elakadt].filter((r): r is string => r !== null);
+  const reszek = [varakozo, elakadt, idegen].filter(
+    (r): r is string => r !== null,
+  );
   return reszek.length > 0 ? reszek.join(" ") : null;
 }
 

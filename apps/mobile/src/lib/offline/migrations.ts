@@ -187,6 +187,39 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 7,
+    name: "a sync_queue sorai megjegyzik, ki rogzitette oket",
+    ...addColumns(
+      { table: "sync_queue", column: "owner_user_id", definition: "TEXT" },
+      { table: "sync_queue", column: "owner_name", definition: "TEXT" },
+    ),
+  },
+  {
+    version: 8,
+    name: "a keszulek felhasznaloja, es a sor gazdaja a beszuraskor",
+    /**
+     * A GAZDAT AZ ADATBAZIS IRJA RA A SORRA, NEM A HIVO: egy uj sorba teteli ut
+     * nem tudja elfelejteni. A regi (gazdatlan) sorokat az elso azonositott
+     * felhasznalo kapja meg (`establishDeviceUser`).
+     */
+    sql: `
+      CREATE TABLE IF NOT EXISTS device_user (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        user_id TEXT NOT NULL,
+        display_name TEXT NOT NULL
+      );
+      CREATE TRIGGER IF NOT EXISTS sync_queue_owner
+      AFTER INSERT ON sync_queue
+      WHEN NEW.owner_user_id IS NULL
+      BEGIN
+        UPDATE sync_queue
+           SET owner_user_id = (SELECT user_id FROM device_user WHERE id = 1),
+               owner_name = (SELECT display_name FROM device_user WHERE id = 1)
+         WHERE id = NEW.id;
+      END;
+    `,
+  },
 ];
 
 /** A legmagasabb sorszam, amire a mai kod szamit. */

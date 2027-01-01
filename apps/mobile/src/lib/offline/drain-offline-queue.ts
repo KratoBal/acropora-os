@@ -21,6 +21,11 @@ import type { SyncQueueRow } from "./sync-queue";
  */
 
 export interface DrainDeps {
+  /**
+   * A bejelentkezett felhasznalo: csak az o sorai mehetnek fel. A szerver a
+   * kuldo munkamenetet irja a felvitelre, tehat mas sora mas neven menne fel.
+   */
+  userId: string;
   /** A felvitel elkuldese a szervernek. Kivulrol jon: itt nincs API-kliens. */
   send(row: SyncQueueRow): Promise<{
     httpStatus: number | null;
@@ -100,8 +105,10 @@ function egyMenet(
        * halozat-valtasnal ujra.
        */
       const most = new Date();
-      const sorok = (await pendingQueueRows()).filter((row) =>
-        isDueForRetry(row, most),
+      const sorok = (await pendingQueueRows()).filter(
+        (row) =>
+          (row.ownerUserId == null || row.ownerUserId === deps.userId) &&
+          isDueForRetry(row, most),
       );
       return batchForPass(sorok, muvelet);
     },

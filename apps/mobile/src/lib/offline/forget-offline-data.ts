@@ -1,13 +1,18 @@
 import { forgetOfflineAssets } from "./asset-cache";
 import { forgetAssetFormCache } from "./asset-form-cache";
-import { forgetDownloadedFiles } from "./forget-downloaded-files";
+import { offlineDatabase } from "./database";
+import {
+  forgetDownloadedFiles,
+  forgetPickedFiles,
+} from "./forget-downloaded-files";
+import { forgetExpiredDrafts } from "./operations-draft-store";
 import { forgetOperationsLogCache } from "./operations-cache";
 import { forgetOfflineServiceJobs } from "./service-job-cache";
 import { forgetCachedWorksheets } from "./worksheet-cache";
 import { forgetWorksheetDepartments } from "./worksheet-department-cache";
 
 /**
- * KIJELENTKEZÉSKOR MINDEN HELYI MÁSOLAT MEGY, EGY HELYRŐL.
+ * A MUNKAMENET VÉGÉN (KIJELENTKEZÉS, LEJÁRAT, VISSZAVONÁS) ÉS FELHASZNÁLÓ-VÁLTÁSKOR MINDEN HELYI MÁSOLAT MEGY, EGY HELYRŐL.
  *
  * === MIÉRT KÜLÖN MODUL, ÉS MIÉRT NEM AZ ESZKÖZ-MÁSOLATBAN BŐVÍTVE ===
  *
@@ -24,9 +29,9 @@ import { forgetWorksheetDepartments } from "./worksheet-department-cache";
  *
  * A `sync_queue` NEM másolat, hanem a felvitel EGYETLEN létező példánya. Egy
  * kijelentkezés, ami törli, a szerelő rögzítését semmisítené meg -- azt, amit
- * a telefon még nem tudott felküldeni. Ha egyszer mégis kell rá szabály (idegen
- * kolléga veszi át a készüléket egy fel nem küldött lappal), az KÜLÖN döntés,
- * és nem ennek a függvénynek a csendes bővítése.
+ * a telefon még nem tudott felküldeni. Ha más veszi át a készüléket, a sor
+ * gazdája dönt arról, ki küldheti fel (`queue-owner.ts`), nem a törlés. A
+ * sorban álló képek fájljai ugyanezért maradnak.
  */
 export async function forgetOfflineData(): Promise<void> {
   // FIRST, not last (barracuda, #2088): it never throws, and a failing step below (an SQLite error) would otherwise leave the
@@ -38,4 +43,19 @@ export async function forgetOfflineData(): Promise<void> {
   await forgetWorksheetDepartments();
   await forgetAssetFormCache();
   await forgetOperationsLogCache();
+  await forgetPickedUploads();
+}
+
+/**
+ * The picked files are read against the queue and the unfinished forms. If
+ * those cannot be read, nothing is deleted: a queued photo exists only there.
+ */
+async function forgetPickedUploads(): Promise<void> {
+  const database = await offlineDatabase();
+  await forgetExpiredDrafts(database);
+  const rows = await database.getAllAsync<{ payload_json: string }>(
+    `SELECT payload_json FROM sync_queue
+     UNION ALL SELECT payload_json FROM operations_entry_drafts`,
+  );
+  forgetPickedFiles(rows.map((row) => row.payload_json));
 }

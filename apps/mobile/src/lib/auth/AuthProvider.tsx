@@ -8,6 +8,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { Alert } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { environment } from "@/config/env";
@@ -22,13 +23,68 @@ import { subscribeToAppState } from "./app-state";
 import { authReducer, initialAuthState, type AuthState } from "./auth-reducer";
 import { unlockWithBiometrics } from "./biometric-unlock";
 import { watchForegroundLock } from "./foreground-watcher";
+import { offlineDatabase } from "@/lib/offline/database";
 import { forgetOfflineData } from "@/lib/offline/forget-offline-data";
+import {
+  countUnfinishedDrafts,
+  forgetDraftsOfUser,
+} from "@/lib/offline/operations-draft-store";
+import { establishDeviceUser } from "@/lib/offline/queue-owner";
 
+import { personDisplayName } from "./person-name";
 import { restoreSession } from "./restore-session";
 import { resumeSession } from "./resume-session";
 import { signIn as signInFlow, type SignInOutcome } from "./sign-in";
-import { signOut as signOutFlow } from "./sign-out";
+import { endLocalSession, signOut as signOutFlow } from "./sign-out";
 import { authSessionStore } from "./token-store";
+import type { AuthenticatedUser } from "./types";
+
+/**
+ * Writes the queue owner. A database that does not even open has no queue to
+ * protect (nothing can be recorded or sent), so it does not block signing in; a
+ * database that opens but cannot be written does.
+ */
+async function recordDeviceUser(
+  user: AuthenticatedUser,
+): Promise<{ changed: boolean }> {
+  let database;
+  try {
+    database = await offlineDatabase();
+  } catch (error) {
+    console.warn("A helyi adatbázis nem nyílt meg.", error);
+    return { changed: true };
+  }
+  return establishDeviceUser(database, {
+    id: user.id,
+    name: personDisplayName(user),
+  });
+}
+
+/** Unfinished forms are lost on a chosen sign-out, so the user is asked. */
+async function confirmDraftLoss(userId: string): Promise<boolean> {
+  let count = 0;
+  try {
+    count = await countUnfinishedDrafts(await offlineDatabase(), userId);
+  } catch {
+    return true;
+  }
+  if (count === 0) return true;
+  return new Promise((resolve) => {
+    Alert.alert(
+      "Félbehagyott naplóbejegyzés",
+      "Van félbehagyott, még el nem mentett üzemeltetési naplóbejegyzése. Kijelentkezéskor törlődik.",
+      [
+        { text: "Mégsem", style: "cancel", onPress: () => resolve(false) },
+        {
+          text: "Kijelentkezem",
+          style: "destructive",
+          onPress: () => resolve(true),
+        },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    );
+  });
+}
 
 export interface AuthContextValue extends AuthState {
   /** Resolves once the attempt finishes; check the returned outcome (or
@@ -50,17 +106,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // (e.g. the user tapped "retry") has already started.
   const restoreAttemptId = useRef(0);
 
+  // a session that ends by itself is cleaned up the same way as a sign-out
+  const endSession = useCallback(
+    () =>
+      endLocalSession({
+        clearSession: () => authSessionStore.clearSession(),
+        clearUserScopedQueries: () => {
+          queryClient.clear();
+        },
+        forgetOfflineData,
+      }),
+    [queryClient],
+  );
+
   const runRestore = useCallback(async () => {
     const attemptId = ++restoreAttemptId.current;
     const outcome = await restoreSession({
       getSession: () => authSessionStore.getSession(),
-      clearSession: () => authSessionStore.clearSession(),
+      clearSession: endSession,
       getCurrentUser,
       unlock: unlockWithBiometrics,
       // A csuszo munkamenet helyi tukre (2026-09-24, mobil szal) -- lasd
       // `restoreSession` sajat jegyzeteben, MIERT kell a lemezre irni.
       saveSession: (session) => authSessionStore.saveSession(session),
     });
+
+    if (
+      outcome.type === "authenticated" ||
+      outcome.type === "authenticated-offline"
+    ) {
+      // the same person as before: nothing is wiped, the queue gets its owner
+      await recordDeviceUser(outcome.user).catch((error: unknown) => {
+        console.warn("A készülék felhasználója nem rögzíthető.", error);
+      });
+    }
 
     if (attemptId !== restoreAttemptId.current) return; // superseded
 
@@ -106,7 +185,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         dispatch({ type: "SESSION_LOCKED", reason: outcome.reason });
         break;
     }
-  }, []);
+  }, [endSession]);
 
   useEffect(() => {
     void runRestore();
@@ -145,7 +224,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const outcome = await resumeSession(
       {
         getSession: () => authSessionStore.getSession(),
-        clearSession: () => authSessionStore.clearSession(),
+        clearSession: endSession,
         unlock: unlockWithBiometrics,
       },
       user,
@@ -166,7 +245,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         dispatch({ type: "SESSION_LOCKED", reason: outcome.reason });
         break;
     }
-  }, [retryRestore]);
+  }, [retryRestore, endSession]);
 
   // One subscription for the life of the provider. The watcher itself
   // decides whether an absence was long enough to matter; see
@@ -194,32 +273,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const signIn = useCallback(async (email: string, password: string) => {
-    dispatch({ type: "SIGN_IN_START" });
-    const outcome = await signInFlow(
-      {
-        loginWithPassword,
-        saveSession: (session) => authSessionStore.saveSession(session),
-        invalidateToken,
-      },
-      email,
-      password,
-    );
+  const signIn = useCallback(
+    async (email: string, password: string) => {
+      dispatch({ type: "SIGN_IN_START" });
+      const outcome = await signInFlow(
+        {
+          loginWithPassword,
+          saveSession: (session) => authSessionStore.saveSession(session),
+          invalidateToken,
+          establishDeviceUser: async (user) => {
+            const { changed } = await recordDeviceUser(user);
+            if (!changed) return;
+            queryClient.clear();
+            await forgetOfflineData().catch((error: unknown) => {
+              console.warn("A helyi adatok törlése nem sikerült.", error);
+            });
+          },
+        },
+        email,
+        password,
+      );
 
-    if (outcome.type === "success") {
-      dispatch({
-        type: "SIGN_IN_SUCCESS",
-        user: outcome.user,
-        expiresAt: outcome.expiresAt,
-      });
-    } else {
-      dispatch({ type: "SIGN_IN_ERROR", message: outcome.message });
-    }
+      if (outcome.type === "success") {
+        dispatch({
+          type: "SIGN_IN_SUCCESS",
+          user: outcome.user,
+          expiresAt: outcome.expiresAt,
+        });
+      } else {
+        dispatch({ type: "SIGN_IN_ERROR", message: outcome.message });
+      }
 
-    return outcome;
-  }, []);
+      return outcome;
+    },
+    [queryClient],
+  );
 
   const signOut = useCallback(async () => {
+    const userId = currentUser.current?.id;
+    if (userId && !(await confirmDraftLoss(userId))) return;
     dispatch({ type: "SIGN_OUT_START" });
     await signOutFlow({
       logout: logoutRequest,
@@ -228,6 +320,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         queryClient.clear();
       },
       forgetOfflineData,
+      forgetDrafts: async () => {
+        if (userId) await forgetDraftsOfUser(await offlineDatabase(), userId);
+      },
     });
     dispatch({ type: "SIGN_OUT_DONE" });
   }, [queryClient]);

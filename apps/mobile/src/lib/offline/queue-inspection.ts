@@ -36,7 +36,8 @@ import {
  */
 
 /** A lista harom szakasza. A SORREND a teendo surgossege, nem az allapote. */
-export type QueueSection = "stalled" | "conflict" | "waiting" | "discarded";
+export type QueueSection =
+  "stalled" | "conflict" | "waiting" | "discarded" | "foreign";
 
 export interface QueueEntryView {
   id: string;
@@ -337,7 +338,12 @@ function leirasFelvitelrol(row: SyncQueueRow): {
 export function toQueueEntries(
   rows: readonly SyncQueueRow[],
 ): QueueEntryView[] {
-  return rows.map((row) => {
+  // another user's discarded row is nobody's task here
+  const lathato = rows.filter(
+    (row) => !(row.foreign && row.state === "discarded"),
+  );
+  return lathato.map((row) => {
+    if (row.foreign) return idegenSor(row);
     const { kind, title } = describeQueueEntry(row);
     const section = sectionOf(row.state);
     const javitas = queueResendEligibility(row);
@@ -378,6 +384,32 @@ export function toQueueEntries(
       fixHint: section === "conflict" && !javitas.ok ? javitas.message : null,
     };
   });
+}
+
+/**
+ * MAS ROGZITETTE EZEN A TELEFONON. Latszik, hogy ott van es kie, a tartalma
+ * nem (a belepett felhasznalo lehet, hogy nem is lathatna), es gomb nincs: sem
+ * elkuldeni, sem eldobni nem az o dolga.
+ */
+function idegenSor(row: SyncQueueRow): QueueEntryView {
+  return {
+    id: row.id,
+    section: "foreign",
+    operation: row.operation,
+    kind:
+      row.operation === "upload-photo" ? "Fénykép" : FAJTA_NEVE[row.entityType],
+    title: row.ownerName
+      ? `${row.ownerName} rögzítette`
+      : "másik felhasználó rögzítette",
+    createdAt: row.createdAt,
+    attemptCount: 0,
+    error: { message: null, raw: null },
+    canRetry: false,
+    canFix: false,
+    canDiscard: false,
+    canResolve: false,
+    fixHint: null,
+  };
 }
 
 function sectionOf(state: SyncQueueRow["state"]): QueueSection {
@@ -426,6 +458,11 @@ export const QUEUE_SECTIONS: {
     section: "discarded",
     title: "Elvetve",
     hint: "Ezeket te vetetted el: nem mennek fel, és nem is fognak. Azért látszanak, hogy ne tűnjenek el nyomtalanul.",
+  },
+  {
+    section: "foreign",
+    title: "Másik felhasználóé",
+    hint: "Ezeket más rögzítette ezen a telefonon. A te neveden nem küldjük fel: akkor mennek fel, ha az illető itt bejelentkezik. Addig a telefonon maradnak.",
   },
 ];
 

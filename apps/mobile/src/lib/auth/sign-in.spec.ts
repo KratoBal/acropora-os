@@ -188,3 +188,58 @@ describe("signIn", () => {
     assert.equal(saveSessionCalled, false);
   });
 });
+
+describe("signIn records who is on the device", () => {
+  const login = async (): Promise<LoginResult> => ({
+    token: "t-1",
+    expiresAt: "2027-01-01T20:00:00Z",
+    user: {
+      id: "u-2",
+      email: "b@example.invalid",
+      displayName: "B",
+    } as AuthenticatedUser,
+  });
+
+  it("does it before the session is saved", async () => {
+    const calls: string[] = [];
+    await signIn(
+      {
+        loginWithPassword: login,
+        saveSession: async () => {
+          calls.push("saveSession");
+        },
+        invalidateToken: async () => undefined,
+        establishDeviceUser: async (user) => {
+          calls.push(`establish ${user.id}`);
+        },
+      },
+      "b@example.invalid",
+      "pw",
+    );
+    assert.deepEqual(calls, ["establish u-2", "saveSession"]);
+  });
+
+  it("signs nobody in when it cannot be recorded", async () => {
+    let saved = false;
+    let invalidated = "";
+    const outcome = await signIn(
+      {
+        loginWithPassword: login,
+        saveSession: async () => {
+          saved = true;
+        },
+        invalidateToken: async (token) => {
+          invalidated = token;
+        },
+        establishDeviceUser: async () => {
+          throw new Error("disk full");
+        },
+      },
+      "b@example.invalid",
+      "pw",
+    );
+    assert.equal(outcome.type, "error");
+    assert.equal(saved, false);
+    assert.equal(invalidated, "t-1");
+  });
+});

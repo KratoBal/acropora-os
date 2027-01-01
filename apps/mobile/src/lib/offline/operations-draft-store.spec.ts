@@ -17,7 +17,10 @@ import {
 } from "../operations-log/entry-form";
 import { applyMigrations, type MigrationDatabase } from "./migrations";
 import {
+  countUnfinishedDrafts,
   deleteOperationsDraft,
+  forgetDraftsOfUser,
+  forgetExpiredDrafts,
   loadOperationsDraft,
   saveOperationsDraft,
   type DraftDatabase,
@@ -326,5 +329,35 @@ describe("a tiszta rész", () => {
       filledForm(),
     );
     assert.equal(KEY, "operations-entry:user-1:asset-1:template-1");
+  });
+});
+
+describe("the drafts at the end of a session", () => {
+  const OTHER = entryDraftKey("user-2", "asset-1", "template-1");
+  const LATER = new Date(NOW.getTime() + DRAFT_MAX_AGE_MS + 1);
+
+  it("counts and drops only the signing-out user's drafts", async () => {
+    const { draft } = await realDatabase();
+    await saveOperationsDraft(draft, KEY, filledForm(), NOW);
+    await saveOperationsDraft(draft, OTHER, filledForm(), NOW);
+    assert.equal(await countUnfinishedDrafts(draft, "user-1", NOW), 1);
+    await forgetDraftsOfUser(draft, "user-1");
+    assert.equal(await countUnfinishedDrafts(draft, "user-1", NOW), 0);
+    assert.equal(await countUnfinishedDrafts(draft, "user-2", NOW), 1);
+  });
+
+  it("does not ask about a draft that would never be restored", async () => {
+    const { draft } = await realDatabase();
+    await saveOperationsDraft(draft, KEY, filledForm(), NOW);
+    assert.equal(await countUnfinishedDrafts(draft, "user-1", LATER), 0);
+  });
+
+  it("the shared cleanup drops the expired drafts only", async () => {
+    const { draft } = await realDatabase();
+    await saveOperationsDraft(draft, KEY, filledForm(), NOW);
+    await saveOperationsDraft(draft, OTHER, filledForm(), LATER);
+    await forgetExpiredDrafts(draft, LATER);
+    assert.equal(await loadOperationsDraft(draft, KEY, NOW), null);
+    assert.notEqual(await loadOperationsDraft(draft, OTHER, LATER), null);
   });
 });

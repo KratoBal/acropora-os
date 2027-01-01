@@ -150,3 +150,12 @@ describe("a várakoztatás", () => {
     assert.match(forras, /markStalled: markQueueStalled/);
   });
 });
+
+describe("a küldés csak a belépett felhasználó sorait viszi", () => {
+  it("a más által rögzített sor kimarad a körből", () => {
+    assert.match(
+      forras,
+      /row\.ownerUserId == null \|\| row\.ownerUserId === deps\.userId/,
+    );
+  });
+});
