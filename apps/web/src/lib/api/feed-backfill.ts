@@ -26,6 +26,8 @@ export interface FeedBackfillStatus {
     phase: "dry" | "apply";
     finishedAt: string;
     done: number;
+    /** the year whose numbers the round asked */
+    year: number;
   } | null;
   /** a legutóbbi ellenőrző kör kontrollja; `null`, amíg nem futott */
   control: { checkedAt: string; results: FeedControlResult[] } | null;

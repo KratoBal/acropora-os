@@ -276,7 +276,11 @@ export function posSaleDraftProblem(
     return `A(z) ${sale.orderNumber} pénztári eladásból csak számla készíthető.`;
   // the goods were taken off and the points' lines stayed (card 3b24c63d): no document goes out with a negative sum
   if (Math.round(Number(draft.grossAmount?.toString() ?? 0)) < 0)
-    return `A számla végösszege negatív (${formatMoney(draft.grossAmount!.toString(), "HUF")}): a „Hűségpont” sor több, mint a tételek. Negatív számla nem állítható ki. ${BEGIN_AGAIN}`;
+    return `A számla végösszege negatív (${formatMoney(draft.grossAmount!.toString(), "HUF")})${
+      paidWithPoints(sale)
+        ? `: a „Hűségpont” sor több, mint a tételek. Negatív számla nem állítható ki. ${BEGIN_AGAIN}`
+        : ". Negatív számla nem állítható ki."
+    }`;
   const over = lineOverKept(sale, draft.lines);
   if (!over) return returnedStillAsked(sale, draft, true);
   const partlyReturned = sale.lines.some(

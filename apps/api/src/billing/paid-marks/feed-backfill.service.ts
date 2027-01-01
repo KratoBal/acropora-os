@@ -97,6 +97,8 @@ export interface FeedBackfillStatus {
     phase: "dry" | "apply";
     finishedAt: string;
     done: number;
+    /** the year whose numbers the round asked */
+    year: number;
   } | null;
   /** a legutóbbi száraz kör kontrollja (a feedben lévő legnagyobb számok); `null`, amíg nem futott (újraindulás után is) */
   control: { checkedAt: string; results: FeedControlResult[] } | null;
@@ -429,6 +431,7 @@ export class FeedBackfillService {
         phase,
         finishedAt: new Date().toISOString(),
         done,
+        year,
       };
     }
   }

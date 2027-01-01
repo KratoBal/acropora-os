@@ -629,6 +629,18 @@ describe("the invoice of a sale paid with points", () => {
     );
   });
 
+  it("a negative sum without points is refused in a sentence that speaks of no points", () => {
+    const said = problem(
+      { ...SALE, loyaltyRedeemedPoints: null, loyaltyRedeemedHuf: null },
+      "-500",
+    )!;
+    assert.match(
+      said,
+      /negatív \(.500\s?Ft\)\. Negatív számla nem állítható ki\.$/,
+    );
+    assert.doesNotMatch(said, /pont/i);
+  });
+
   it("nor be left alone, and it is in forints", () => {
     assert.match(problem(SALE, "-1001", { lines: [] })!, /negatív/);
     assert.match(problem(SALE, "5", { currency: "EUR" })!, /forintban/);

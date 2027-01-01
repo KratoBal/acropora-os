@@ -19,7 +19,7 @@ const api = vi.hoisted(() => ({
   closeAttention: vi.fn(),
 }));
 vi.mock("@/lib/api/paid-marks", () => ({ paidMarksApi: api }));
-// the backfill panel has its own test (feed-backfill-panel); here it has nothing to show
+// the backfill panel has its own test (feed-backfill-panel); here its year is empty
 vi.mock("@/lib/api/feed-backfill", () => ({
   feedBackfillApi: {
     status: vi.fn().mockResolvedValue({
