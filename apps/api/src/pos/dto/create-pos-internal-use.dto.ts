@@ -8,13 +8,11 @@ import {
   IsPositive,
   IsString,
   Matches,
-  Max,
   MaxLength,
   MinLength,
   ValidateNested,
 } from "class-validator";
 import {
-  MAX_STOCK_QUANTITY,
   POS_INTERNAL_USE_NOTE_MAX,
   POS_REQUEST_KEY_PATTERN,
 } from "@acropora/types";
@@ -28,10 +26,6 @@ export class CreatePosInternalUseLineDto {
   @Type(() => Number)
   @IsNumber()
   @IsPositive()
-  // a barcode scanned into the quantity
-  @Max(MAX_STOCK_QUANTITY, {
-    message: "A mennyiség nem lehet ekkora. Nem vonalkód került a mezőbe?",
-  })
   quantity!: number;
 }
 

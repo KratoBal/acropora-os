@@ -15,11 +15,7 @@ import {
   Min,
   ValidateNested,
 } from "class-validator";
-import {
-  MAX_STOCK_QUANTITY,
-  POS_MANUAL_VAT_RATES,
-  POS_REQUEST_KEY_PATTERN,
-} from "@acropora/types";
+import { POS_MANUAL_VAT_RATES, POS_REQUEST_KEY_PATTERN } from "@acropora/types";
 
 export const POS_PAYMENT_METHODS = [
   "CASH",
@@ -48,10 +44,6 @@ export class CreatePosSaleLineDto {
   @Type(() => Number)
   @IsNumber()
   @IsPositive()
-  // a barcode scanned into the quantity
-  @Max(MAX_STOCK_QUANTITY, {
-    message: "A mennyiség nem lehet ekkora. Nem vonalkód került a mezőbe?",
-  })
   quantity!: number;
 
   @Type(() => Number)

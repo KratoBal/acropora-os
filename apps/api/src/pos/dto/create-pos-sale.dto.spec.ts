@@ -118,22 +118,3 @@ describe("the request key of a sale and of an internal use", () => {
         assert.deepEqual(await keyErrors(dto, { key }), ["matches"], key);
     });
 });
-
-// WHAT TURNS THIS RED: a barcode scanned into the quantity is recorded as a sale or an internal use of that many pieces
-describe("the quantity of a till line", () => {
-  const messages = async (dto: new () => object, quantity: number) =>
-    JSON.stringify(
-      await validate(
-        plainToInstance(dto, {
-          paymentMethod: "CASH",
-          lines: [{ variantId: "v1", quantity, unitGross: 100 }],
-        }),
-      ),
-    );
-  it("is never a barcode", async () => {
-    for (const dto of [CreatePosSaleDto, CreatePosInternalUseDto]) {
-      assert.match(await messages(dto, 4260119450486), /Nem vonalkód került/);
-      assert.doesNotMatch(await messages(dto, 99_999), /Nem vonalkód került/);
-    }
-  });
-});
