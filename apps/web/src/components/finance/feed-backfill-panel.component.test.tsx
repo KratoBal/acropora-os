@@ -421,6 +421,43 @@ describe("FeedBackfillPanel", () => {
     );
   });
 
+  it("a year that cannot be read shows its own name and the reason, and nothing of the other year's", async () => {
+    api.status
+      .mockResolvedValueOnce(status())
+      .mockRejectedValueOnce(new Error("A szerver nem felelt."));
+    render(<FeedBackfillPanel token="t" canRun />);
+    await screen.findByTestId("feed-backfill-series-ACRW-2026");
+    fireEvent.change(screen.getByLabelText("Év"), {
+      target: { value: "2025" },
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Betöltés…");
+    expect(
+      await screen.findByText("A szerver nem felelt."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/visszatöltése 2025 elejéig/)).toBeInTheDocument();
+    expect(screen.queryByText("Betöltés…")).toBeNull();
+    expect(screen.queryByTestId("feed-backfill-series-ACRW-2026")).toBeNull();
+    for (const name of ["Ellenőrzés a Számlázz.hu-nál", "Behúzás"])
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+  });
+
+  it("the last round says which year it asked", async () => {
+    api.status.mockResolvedValue(
+      status({
+        last: {
+          phase: "dry",
+          finishedAt: "2027-01-01T09:00:00Z",
+          done: 42,
+          year: 2026,
+        },
+      }),
+    );
+    render(<FeedBackfillPanel token="t" canRun />);
+    expect(await screen.findByTestId("feed-backfill-last")).toHaveTextContent(
+      "Utolsó kör (2026, ellenőrzés)",
+    );
+  });
+
   it("a late answer of the year the page has left does not come back", async () => {
     let late: (value: FeedBackfillStatus) => void = () => undefined;
     api.status

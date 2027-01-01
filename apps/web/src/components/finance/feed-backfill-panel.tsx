@@ -185,6 +185,9 @@ export function FeedBackfillPanel({
     ]),
   ];
   const current = thisYear ?? status.year;
+  const chosen = year ?? current;
+  // the numbers on the page are another year's: the chosen one is on its way, or could not be read
+  const waiting = status.year !== chosen;
 
   return (
     <section
@@ -193,12 +196,12 @@ export function FeedBackfillPanel({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm font-semibold">
-          A Számlázz.hu feed visszatöltése {status.year} elejéig
+          A Számlázz.hu feed visszatöltése {chosen} elejéig
         </span>
         <PilotSelect
           chevron
           aria-label="Év"
-          value={String(year ?? current)}
+          value={String(chosen)}
           disabled={busy}
           onChange={(value) => {
             setNotice(null);
@@ -217,16 +220,20 @@ export function FeedBackfillPanel({
           <span className="inline-flex flex-wrap gap-2">
             <PilotButton
               variant="secondary"
-              disabled={busy || status.running !== null || missing === 0}
+              disabled={
+                busy || waiting || status.running !== null || missing === 0
+              }
               onClick={() => setConfirm("dry")}
             >
               Ellenőrzés a Számlázz.hu-nál
             </PilotButton>
             <PilotButton
-              disabled={busy || status.running !== null || known === 0}
+              disabled={
+                busy || waiting || status.running !== null || known === 0
+              }
               onClick={() => setConfirm("apply")}
             >
-              Behúzás ({known} számla)
+              {waiting ? "Behúzás" : `Behúzás (${known} számla)`}
             </PilotButton>
           </span>
         ) : null}
@@ -235,13 +242,19 @@ export function FeedBackfillPanel({
         A feed csak a bekötése óta hoz számlát. A Számlázz.hu egyszerre egy
         számot ad ki, ezért a kör számonként kérdez, lassítva.
       </p>
-      {series.length === 0 ? (
+      {waiting ? (
+        error ? null : (
+          <p className="text-sm text-pilot-grey-700" role="status">
+            Betöltés…
+          </p>
+        )
+      ) : series.length === 0 ? (
         <p className="text-sm text-pilot-grey-700">
           Ebben az évben ({status.year}) még nincs számla a feedben.
         </p>
       ) : null}
       <ul className="divide-y divide-pilot-grey-100 rounded-xl border border-pilot-grey-200 text-sm empty:hidden">
-        {series.map((name) => {
+        {(waiting ? [] : series).map((name) => {
           const gap = status.series.find((s) => s.series === name);
           const answers = status.checked[name];
           if (foreign.has(name))
@@ -302,7 +315,8 @@ export function FeedBackfillPanel({
           className="text-xs text-pilot-grey-600"
           data-testid="feed-backfill-last"
         >
-          Utolsó kör ({status.last.phase === "apply" ? "behúzás" : "ellenőrzés"}
+          Utolsó kör ({status.last.year},{" "}
+          {status.last.phase === "apply" ? "behúzás" : "ellenőrzés"}
           ): {formatDateTimeHu(status.last.finishedAt)}, {status.last.done} szám
         </p>
       ) : null}

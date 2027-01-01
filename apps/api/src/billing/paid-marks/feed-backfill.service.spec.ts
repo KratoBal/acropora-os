@@ -182,6 +182,7 @@ describe("the feed backfill", () => {
       phase: "apply",
       finishedAt: (await service.status(NOW)).last!.finishedAt,
       done: 1,
+      year: 2026,
     });
   });
 
@@ -663,6 +664,8 @@ describe("the feed backfill", () => {
     await last.service.start(true, "u-1", JANUARY, 2026);
     await last.service.settled();
     assert.deepEqual(last.asked, ["apply ACRW-2026/00001"]);
+    // whichever year is looked at, the round says its own
+    assert.equal((await last.service.status(JANUARY)).last?.year, 2026);
     const current = twoYears();
     await current.service.start(true, "u-1", JANUARY);
     await current.service.settled();
