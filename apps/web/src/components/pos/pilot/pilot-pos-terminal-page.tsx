@@ -264,6 +264,8 @@ function clampDiscount(value: number): number {
 
 /** As many digits in a row without a correction are a barcode, not a quantity, a price or a percent. */
 const SCANNED_DIGITS = 8;
+/** A reader never waits this long between two digits; a hand that puts the keyboard down for the reader always does. */
+const SCAN_PAUSE_MS = 200;
 
 /**
  * A TERV SAJÁT `NumberInput` MIKRO-KOMPONENSE, PILOT-TOKENEKRE ÁTÜLTETVE.
@@ -273,9 +275,9 @@ const SCANNED_DIGITS = 8;
  * `PilotInput` osztálykészletével, nem a komponensen keresztül.
  *
  * THE SCANNER TYPES WHERE THE FOCUS IS. After a quantity was corrected by hand, the next product's barcode landed in the
- * quantity (and in the discount it became 100%). So the digits typed since the focus are remembered: when Enter closes a
- * barcode, the field gets back the number it had, and the code goes to the search. Any other Enter gives the focus back to the
- * search, for the next scan.
+ * quantity (and in the discount it became 100%). So the digits typed without a pause are remembered: when Enter closes a
+ * barcode, the field gets back the number it had before the code (a correction typed just before the scan stays), and the code
+ * goes to the search. Any other Enter gives the focus back to the search, for the next scan.
  */
 function NumberInput({
   label,
@@ -295,7 +297,7 @@ function NumberInput({
   ariaLabel?: string;
   suffix?: string;
 }) {
-  const entry = useRef({ before: value, digits: "" });
+  const entry = useRef({ before: value, digits: "", at: 0 });
   return (
     <label className="flex min-w-0 flex-col gap-1 text-[13px]">
       <span className="text-[13px] font-medium text-pilot-grey-500">
@@ -309,9 +311,16 @@ function NumberInput({
           value={value}
           aria-label={ariaLabel}
           onFocus={() => {
-            entry.current = { before: value, digits: "" };
+            entry.current = { before: value, digits: "", at: 0 };
           }}
           onKeyDown={(event) => {
+            const paused = event.timeStamp - entry.current.at > SCAN_PAUSE_MS;
+            if (event.key !== "Enter" && paused) {
+              entry.current.digits = "";
+              // an emptied quantity is no number to go back to
+              if (value >= (min ?? 0)) entry.current.before = value;
+            }
+            entry.current.at = event.timeStamp;
             const { before, digits } = entry.current;
             if (event.key === "Enter") {
               event.preventDefault();
@@ -321,7 +330,7 @@ function NumberInput({
               onEnter(scanned ? digits : null);
               return;
             }
-            // `ö` is the reader's 0 on a Hungarian computer
+            // on a Hungarian computer the reader types `ö` for 0
             const typed = repairScannedText(event.key);
             entry.current.digits = /^\d$/.test(typed) ? digits + typed : "";
           }}

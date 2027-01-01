@@ -8,7 +8,7 @@ import { PilotPosTerminalPage } from "./pilot-pos-terminal-page";
 /*
   A BARCODE SCANNED INTO A NUMBER FIELD OF THE CART (the stock-count rehearsal, 2027-01-01: the same trap as on the count page). WHAT
   TURNS IT RED: the code stays in the quantity, or makes the discount 100%; it does not reach the search; after an ordinary number the
-  focus stays in the field, so the next scan lands there.
+  focus stays in the field, so the next scan lands there; a correction typed just before the scan is lost, or goes into the code.
 */
 vi.mock("next/font/local", () => ({
   default: () => ({ className: "pilot-inter-stub" }),
@@ -73,14 +73,22 @@ const field = (name: string) =>
 
 /** The keys as a browser gives them: a key, then the field's new value. */
 function keys(input: HTMLInputElement, text: string, selected = true) {
+  type(input, text, selected);
+  fireEvent.keyDown(input, { key: "Enter" });
+}
+function type(input: HTMLInputElement, text: string, selected = true) {
   let value = selected ? "" : input.value;
   for (const key of text) {
     fireEvent.keyDown(input, { key });
     if (/\d/.test(key)) value += key;
     fireEvent.change(input, { target: { value } });
   }
-  fireEvent.keyDown(input, { key: "Enter" });
 }
+/** The hand puts the keyboard down and takes the reader. */
+const pause = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 260));
+  });
 
 async function cartWithOne() {
   render(createElement(PilotPosTerminalPage));
@@ -123,6 +131,28 @@ describe("a number field of the till's cart and the scanner", () => {
       );
     },
   );
+
+  it("a number typed just before the scan stays, and is no part of the code", async () => {
+    await cartWithOne();
+    act(() => field("Mennyiség (db)").focus());
+    type(field("Mennyiség (db)"), "3");
+    await pause();
+    keys(field("Mennyiség (db)"), CODE, false);
+    expect(field("Mennyiség (db)").value).toBe("3");
+    expect(search().value).toBe(CODE);
+  });
+
+  it("an emptied quantity gets back the number it had", async () => {
+    await cartWithOne();
+    const quantity = field("Mennyiség (db)");
+    act(() => quantity.focus());
+    fireEvent.keyDown(quantity, { key: "Backspace" });
+    fireEvent.change(quantity, { target: { value: "" } });
+    await pause();
+    keys(quantity, CODE);
+    expect(field("Mennyiség (db)").value).toBe("1");
+    expect(search().value).toBe(CODE);
+  });
 
   it("a number corrected again and again is not taken for a barcode", async () => {
     await cartWithOne();
