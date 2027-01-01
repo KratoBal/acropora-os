@@ -143,7 +143,7 @@ export function restorableDrafts(
       const line = byId.get(lineId);
       return (
         line !== undefined &&
-        value.trim() !== "" &&
+        parseCount(value) !== null &&
         (line.countedQty === null ||
           Number(line.countedQty) !== parseCount(value))
       );
@@ -585,7 +585,6 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   const [missingNotice, setMissingNotice] = useState<string | null>(null);
   // the unsaved entries are kept in this browser only after the stored ones were read back (so the first render does not wipe them)
   const [draftsRestored, setDraftsRestored] = useState(false);
-  const [restoredCount, setRestoredCount] = useState(0);
   // the line order fixed at load (and at an upload); a save keeps it
   const [lineOrder, setLineOrder] = useState<string[] | null>(null);
   // os-leltar-s4: the scanner, the line it jumped to, an unknown code waiting for its line, and the barcodes typed on lines
@@ -620,7 +619,20 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
         setDetail(loaded);
         const restored = restorableDrafts(loaded, readStoredDrafts(countId));
         setLineDrafts((previous) => ({ ...restored, ...previous }));
-        setRestoredCount(Object.keys(restored).length);
+        // named by the scanner with the button that saves them: among two thousand lines nobody finds the field again
+        setUnsaved((previous) => ({
+          ...Object.fromEntries(
+            Object.entries(restored).map(([lineId, value]) => [
+              lineId,
+              {
+                value: parseCount(value)!,
+                message:
+                  "Ezt a lap előző megnyitásakor írtad be, és nem mentődött el.",
+              },
+            ]),
+          ),
+          ...previous,
+        }));
         setDraftsRestored(true);
         setLineOrder(loaded.lines.map((line) => line.id));
         // only the number: nothing is added until the button is clicked (acrobot 75670); its own chain, so a failed read only
@@ -1146,16 +1158,6 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                 />
               ) : null}
 
-              {restoredCount > 0 &&
-              Object.keys(lineDrafts).length > 0 &&
-              isEditableCount(detail.status) ? (
-                <Alert
-                  variant="info"
-                  title={`${restoredCount} tétel be nem mentett beírása visszaállt`}
-                  description="A korábbi megnyitáskor beírt, de el nem mentett számok a mezőkben állnak. Mentéshez lépj be a mezőbe, és nyomj Entert (vagy lépj ki belőle)."
-                />
-              ) : null}
-
               {keptRows.length > 0 ? (
                 <Alert
                   variant="info"
@@ -1365,7 +1367,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                   description={`${unsavedLines
                     .map(
                       ({ line, value }) =>
-                        `${line.productName} (${line.sku}): ${value.toLocaleString("hu-HU")}`,
+                        `${line.productName} (${line.sku}): ${value.toLocaleString("hu-HU")}${line.countedQty === null ? "" : ` (a leltárban most ${Number(line.countedQty).toLocaleString("hu-HU")})`}`,
                     )
                     .join(" · ")}. ${unsavedLines.at(-1)!.message}`}
                   action={
