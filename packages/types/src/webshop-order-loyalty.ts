@@ -41,6 +41,8 @@ export interface WebshopLoyaltyTakeBack {
   sentBack?: number;
   /** given back before the order was closed: the points were computed without it */
   refundedBeforeClosing: number;
+  /** of `refundedBeforeClosing`, what the bank sent back and nobody has put right yet */
+  sentBackBeforeClosing?: number;
   withdrawal: boolean;
   /** fewer than `due` may be taken: a withdrawal with no refund to compute a share from */
   adjustable: boolean;

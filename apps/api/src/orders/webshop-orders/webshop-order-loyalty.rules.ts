@@ -26,11 +26,22 @@ export interface DatedAmount {
  */
 export function withSentBack(
   refunds: DatedAmount[],
-  notes: readonly { refundId: string; settled?: { how: string } }[],
+  notes: readonly {
+    refundId: string;
+    settled?: { how: string };
+    /** settlements of an earlier state of the note; the money sent then stays sent */
+    settledBefore?: readonly { how: string }[];
+  }[],
 ): { refunds: DatedAmount[]; repeated: number } {
   const of = (row: DatedAmount) =>
     notes.find((note) => note.refundId === row.id);
-  const twice = refunds.filter((row) => of(row)?.settled?.how === "in_shop");
+  // refunded again in the shop, before or after the note turned: the second row stands for the same money
+  const twice = refunds.filter((row) => {
+    const note = of(row);
+    return [note?.settled, ...(note?.settledBefore ?? [])].some(
+      (settled) => settled?.how === "in_shop",
+    );
+  });
   return {
     refunds: refunds
       .filter((row) => !twice.includes(row))
@@ -183,15 +194,15 @@ export function takeBackOf(
   if (outstanding < 1) return null;
   const refunded = since ? since.amount : input.refunded;
   // of the refunds the figure above counts: all of them, or only those after the closing
-  const sentBack = input.refunds
-    .filter(
-      (refund) =>
-        refund.sentBack &&
-        (input.cancelled ||
-          !since ||
-          Date.parse(refund.created_at ?? "") > Date.parse(row.created_at)),
-    )
-    .reduce((sum, refund) => sum + Number(refund.amount), 0);
+  const counted = (refund: DatedAmount) =>
+    input.cancelled ||
+    !since ||
+    Date.parse(refund.created_at ?? "") > Date.parse(row.created_at);
+  const bounced = input.refunds.filter((refund) => refund.sentBack);
+  const sum = (rows: DatedAmount[]) =>
+    rows.reduce((total, refund) => total + Number(refund.amount), 0);
+  const sentBack = sum(bounced.filter(counted));
+  const sentBackBefore = sum(bounced.filter((refund) => !counted(refund)));
   return {
     earned,
     taken,
@@ -200,6 +211,9 @@ export function takeBackOf(
     refunded,
     ...(sentBack > 0 && { sentBack: Math.min(sentBack, refunded) }),
     refundedBeforeClosing: since?.before ?? 0,
+    ...(sentBackBefore > 0 && {
+      sentBackBeforeClosing: Math.min(sentBackBefore, since?.before ?? 0),
+    }),
     withdrawal: input.withdrawal,
     adjustable: !!since && !input.cancelled && !since.amount,
     undated: !since,

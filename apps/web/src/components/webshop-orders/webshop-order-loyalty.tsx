@@ -179,9 +179,11 @@ function TakeBackNotice({
       </p>
       {takeBack.refundedBeforeClosing > 0 ? (
         <p>
-          {takeBack.sentBack
-            ? `A lezárás előtti ${number(takeBack.refundedBeforeClosing)} Ft visszatérítéssel a pont már kevesebb.`
-            : `${number(takeBack.refundedBeforeClosing)} Ft már a lezárás előtt visszament, a pont ezzel kevesebb.`}
+          {takeBack.sentBackBeforeClosing
+            ? `A lezárás előtti ${number(takeBack.refundedBeforeClosing)} Ft visszatérítéssel a pont már kevesebb, de ebből ${number(takeBack.sentBackBeforeClosing)} Ft-ot a bank visszaküldött (még nincs rendezve).`
+            : takeBack.sentBack
+              ? `A lezárás előtti ${number(takeBack.refundedBeforeClosing)} Ft visszatérítéssel a pont már kevesebb.`
+              : `${number(takeBack.refundedBeforeClosing)} Ft már a lezárás előtt visszament, a pont ezzel kevesebb.`}
         </p>
       ) : null}
       {takeBack.undated ? (

@@ -255,6 +255,8 @@ describe("what is still to be taken back of an order's earned points", () => {
     });
     assert.equal(earlier?.refunded, 2_500);
     assert.equal(earlier?.sentBack, undefined);
+    assert.equal(earlier?.sentBackBeforeClosing, 1_000);
+    assert.equal(one?.sentBackBeforeClosing, undefined);
   });
 
   it("a bounced refund is marked until it is put right, and dropped where the shop refunded it again", () => {
@@ -276,6 +278,21 @@ describe("what is still to be taken back of an order's earned points", () => {
       ["ref_2"],
     );
     assert.equal(again.repeated, 2_500);
+    // the note turned after that: its settlement moved aside, the money stands in two rows all the same
+    for (const settled of [undefined, { how: "transferred" }]) {
+      const turned = withSentBack(refunds, [
+        {
+          refundId: "ref_1",
+          ...(settled && { settled }),
+          settledBefore: [{ how: "in_shop" }],
+        },
+      ]);
+      assert.deepEqual(
+        turned.refunds.map((one) => one.id),
+        ["ref_2"],
+      );
+      assert.equal(turned.repeated, 2_500);
+    }
     // put right another way, the row stands for money the customer did get
     for (const how of ["transferred", "at_stripe", "customer_has_it"]) {
       const settled = withSentBack(refunds, [
