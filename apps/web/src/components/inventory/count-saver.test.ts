@@ -133,8 +133,7 @@ describe("the saves of a count", () => {
     hooks.reload.mockRejectedValue(new Error("x"));
     saver().save({ lineId: "a", value: 5, seen: null });
     answers[0]!.reject(changed);
-    await settle();
-    expect(hooks.onFailed).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(hooks.onFailed).toHaveBeenCalledTimes(1));
     expect(hooks.onConflict).not.toHaveBeenCalled();
   });
 });

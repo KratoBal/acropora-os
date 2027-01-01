@@ -45,8 +45,13 @@ const session: Session = {
     supplierId: null,
   },
 };
+const signedIn = vi.hoisted(() => ({
+  role: "OWNER" as Session["user"]["role"],
+}));
 vi.mock("@/components/auth/auth-provider", () => ({
-  useAuth: () => ({ session }),
+  useAuth: () => ({
+    session: { ...session, user: { ...session.user, role: signedIn.role } },
+  }),
 }));
 
 const SALT = "4260119450486";
@@ -545,6 +550,40 @@ describe("a save whose answer never came", () => {
     press("Mégsem (marad 7)");
     await waitFor(() => expect(countField("SALT").value).toBe("7"));
     expect(screen.queryByText(/nincs elmentve/)).toBeNull();
+  });
+});
+
+describe("who may count", () => {
+  afterEach(() => {
+    signedIn.role = "OWNER";
+  });
+  const sentence = "Ezt a leltárt csak nézni tudod";
+
+  it("tells a salesperson that they can only look, and why the fields are missing", async () => {
+    signedIn.role = "SALES";
+    render(<InventoryCountDetailPage countId="count-1" />);
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Raktár vagy Admin szerepkörrel lehet/),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Leltározott mennyiség – SALT")).toBeNull();
+  });
+
+  it("does not say so to the one who counts", async () => {
+    signedIn.role = "WAREHOUSE";
+    await open();
+    expect(screen.queryByText(sentence)).toBeNull();
+  });
+
+  it("says nothing on a closed count", async () => {
+    signedIn.role = "SALES";
+    api.detail.mockImplementation(async () => ({
+      ...now(),
+      status: "CORRECTED",
+    }));
+    render(<InventoryCountDetailPage countId="count-1" />);
+    await screen.findByText("Korrigálva");
+    expect(screen.queryByText(sentence)).toBeNull();
   });
 });
 

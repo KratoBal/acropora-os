@@ -71,6 +71,8 @@ const detail: InventoryCountDetail = {
 };
 
 beforeEach(() => {
+  // a number left unsaved by another case would come back on the page
+  localStorage.clear();
   api.detail.mockReset().mockResolvedValue(detail);
   api.updateLineCount.mockReset().mockResolvedValue(detail);
 });

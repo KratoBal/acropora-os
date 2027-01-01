@@ -1399,6 +1399,14 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                 </div>
               ) : null}
 
+              {isEditableCount(detail.status) && !canManage ? (
+                <Alert
+                  variant="info"
+                  title="Ezt a leltárt csak nézni tudod"
+                  description="Számolni, feltölteni és lezárni Raktár vagy Admin szerepkörrel lehet. Ha számolnod kell, kérd meg egy admint, hogy állítsa át a szerepkörödet."
+                />
+              ) : null}
+
               {summedRows.length > 0 ? (
                 <Alert
                   variant="info"
