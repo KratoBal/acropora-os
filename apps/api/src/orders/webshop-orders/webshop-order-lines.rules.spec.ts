@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { lineEditRefusal } from "./webshop-order-lines.rules.js";
+import {
+  lineEditRefusal,
+  lineIncreaseRefusal,
+} from "./webshop-order-lines.rules.js";
 
 /*
   MIKOR MÓDOSÍTHATÓK A TÉTELEK. MI PIROSÍT: Kiszállítás után vagy lezárt
@@ -79,5 +82,44 @@ describe("lineEditRefusal", () => {
       }) ?? "",
       /csomag lemondása után/,
     );
+  });
+});
+
+/*
+  MAY THE ORDER COST MORE (card 551c792e). WHAT TURNS IT RED: an order whose money is in takes a dearer line nobody collects; one that
+  still waits for its money, or only holds it, does not take it.
+*/
+describe("lineIncreaseRefusal", () => {
+  const payment = {
+    method: "Stripe",
+    state: "AUTHORIZED" as const,
+    authorized: 5000,
+    toCapture: 5000,
+    captured: 0,
+    refunded: 0,
+    stripePaymentIntentId: null,
+  };
+  const waiting = { payment, transferReceipt: null, externalPaid: false };
+
+  it("the money is in: a transfer, a paid invoice, a captured card, or credits that cover it all", () => {
+    for (const [input, reason] of [
+      [{ ...waiting, transferReceipt: { amount: 5000 } }, /utalása/],
+      [{ ...waiting, externalPaid: true }, /utalása/],
+      [{ ...waiting, payment: { ...payment, captured: 5000 } }, /le van vonva/],
+      [{ ...waiting, payment: { ...payment, paidByCredits: 5000 } }, /pont/],
+    ] as const)
+      assert.match(lineIncreaseRefusal(input) ?? "", reason);
+  });
+
+  it("held, or to be paid on receipt or by transfer: it may", () => {
+    for (const input of [
+      waiting,
+      { ...waiting, payment: null },
+      {
+        ...waiting,
+        payment: { ...payment, state: "AWAITING" as const, authorized: 0 },
+      },
+    ])
+      assert.equal(lineIncreaseRefusal(input), null);
   });
 });

@@ -29,6 +29,7 @@ import {
 import { WebshopOrderStatusChangeDto } from "./dto/webshop-order-status-change.dto.js";
 import { WebshopOrderListQueryDto } from "./dto/webshop-order-list-query.dto.js";
 import {
+  WebshopOrderLineAddDto,
   WebshopOrderLineEditDto,
   lineEditOf,
 } from "./dto/webshop-order-line-edit.dto.js";
@@ -357,6 +358,18 @@ export class WebshopOrdersController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.lines.edit(id, itemId, lineEditOf(body), user);
+  }
+
+  /** One more product on the order, at the price the operator said (card 551c792e); before the Kiszállítás, as the other line operations. */
+  @Post(":id/lines")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  addLine(
+    @Param("id") id: string,
+    @Body() body: WebshopOrderLineAddDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.lines.add(id, body, user);
   }
 
   /** Termékváltozatok a tétel cseréjéhez (név vagy cikkszám). */

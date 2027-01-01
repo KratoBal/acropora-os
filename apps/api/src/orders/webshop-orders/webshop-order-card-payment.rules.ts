@@ -17,6 +17,10 @@ import type { MedusaOrderPayment } from "../../integrations/medusa/medusa-admin.
  */
 export const HOLD_WARNING_MS = 2 * 24 * 3_600_000;
 
+/** Whole forints in the words of the page: `1 234` (the Hungarian locale itself groups only from five digits on). */
+export const forints = (amount: number): string =>
+  String(Math.round(amount)).replace(/\B(?=(\d{3})+$)/g, "\u00a0");
+
 /** Ezekben az állapotokban a zárolás sorsa már eldőlt: levonás megy vagy ment. */
 const PAST_HOLD: readonly (WebshopOrderStatus | null)[] = [
   "out_for_delivery",
@@ -81,6 +85,18 @@ export function cardPaymentOf(
     canRelease: row.state === "hold" && RELEASABLE.includes(status),
     canSendLink: LINKABLE.includes(row.state) && !closed,
   };
+}
+
+/**
+ * THE ORDER COSTS MORE THAN THE CARD HOLDS (card 551c792e): a line added or a price raised after the order. The shop's own
+ * capture stops on it too, but only after the status call; here the step does not start, and no override or personal
+ * delivery carries it through: the money is missing, not a paper.
+ */
+export function unpaidDifferenceRefusal(
+  card: Pick<WebshopOrderCardPayment, "due"> | null,
+): string | null {
+  if (card?.due?.reason !== "difference" || !(card.due.amount > 0)) return null;
+  return `A rendelés ${forints(card.due.amount)} forinttal többe kerül, mint amennyi a kártyán zárolva van. Küldd el a fizetési linket a különbözetre; a Kiszállítás a kifizetése után indítható.`;
 }
 
 /**

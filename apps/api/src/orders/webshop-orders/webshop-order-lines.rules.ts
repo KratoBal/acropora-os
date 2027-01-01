@@ -1,5 +1,7 @@
 import type { WebshopOrderDetail, WebshopOrderStatus } from "@acropora/types";
 
+import { forints } from "./webshop-order-card-payment.rules.js";
+
 /**
  * A TÉTELMŰVELETEK SZABÁLYAI (Rendelések, 6. PR; a prompt 12. pontja: mennyiség,
  * csere, törlés soronként). A Kiszállítás előtt a tételművelet csak
@@ -36,6 +38,41 @@ export function lineEditRefusal(input: {
   if (input.parcel)
     return "A csomag már fel van adva: a tétel csak a csomag lemondása után módosítható.";
   return null;
+}
+
+/**
+ * WHY THE ORDER CANNOT COST MORE NOW; `null` if it can. Once the money is in there is nothing that would collect the rest:
+ * the shop refuses it for a captured card itself, but knows nothing of a transfer the OS recorded, and an order its credits
+ * paid in full has no payment that could take a new amount. A lower total stays allowed, as before.
+ */
+export function lineIncreaseRefusal(input: {
+  payment: WebshopOrderDetail["payment"];
+  transferReceipt: unknown;
+  externalPaid: boolean;
+}): string | null {
+  if (input.transferReceipt || input.externalPaid)
+    return "A rendelés utalása már megérkezett: a végösszeg nem nőhet. A többletre új rendelés kell.";
+  if (input.payment?.paidByCredits)
+    return "A rendelést ajándékkártya vagy hűségpont fizette ki, nincs fizetés, ami a többletet beszedné. A többletre új rendelés kell.";
+  if ((input.payment?.captured ?? 0) > 0)
+    return "A kártyás fizetés már le van vonva: a végösszeg nem nőhet. A többletre új rendelés kell.";
+  return null;
+}
+
+/** A hand-set price in the order's history: what, from what to what, who. */
+export function linePriceText(trace: {
+  kind: "price" | "add";
+  title: string;
+  quantity: number | null;
+  price: { from: number | null; to: number };
+  by: string | null;
+}): string {
+  const { from, to } = trace.price;
+  const what =
+    trace.kind === "price"
+      ? `Ár módosítva: ${trace.title}, ${from === null ? "" : `${forints(from)} Ft → `}${forints(to)} Ft`
+      : `Tétel hozzáadva: ${trace.title}, ${trace.quantity ?? "?"} db × ${forints(to)} Ft${from === null || from === to ? "" : ` (bolti ár: ${forints(from)} Ft)`}`;
+  return [what, trace.by].filter(Boolean).join(" · ");
 }
 
 /**

@@ -1,15 +1,18 @@
 "use client";
 import { Icon } from "@acropora/ui";
-import type {
-  WebshopOrderDetail,
-  WebshopOrderLine,
-  WebshopOrderLineEdit,
-  WebshopOrderSplitInput,
-  WebshopOrderSplitResult,
-  WebshopVariantOption,
+import {
+  WEBSHOP_LINE_PRICE_MAX,
+  WEBSHOP_LINE_PRICE_MIN,
+  type WebshopOrderDetail,
+  type WebshopOrderLine,
+  type WebshopOrderLineAdd,
+  type WebshopOrderLineEdit,
+  type WebshopOrderSplitInput,
+  type WebshopOrderSplitResult,
+  type WebshopVariantOption,
 } from "@acropora/types";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import {
   PilotButton,
   PilotDialog,
@@ -140,6 +143,8 @@ type Open =
   | { kind: "quantity"; line: WebshopOrderLine }
   | { kind: "replace"; line: WebshopOrderLine }
   | { kind: "remove"; line: WebshopOrderLine }
+  | { kind: "price"; line: WebshopOrderLine }
+  | { kind: "add" }
   | null;
 
 export function OrderLinesTable({
@@ -148,6 +153,7 @@ export function OrderLinesTable({
   canManage,
   selection,
   onEdit,
+  onAdd,
   onSearchVariants,
 }: {
   order: WebshopOrderDetail;
@@ -155,10 +161,16 @@ export function OrderLinesTable({
   canManage: boolean;
   selection: LineSelection;
   onEdit: (itemId: string, edit: WebshopOrderLineEdit) => Promise<void>;
+  onAdd: (line: WebshopOrderLineAdd) => Promise<void>;
   onSearchVariants: (query: string) => Promise<WebshopVariantOption[]>;
 }) {
   const [open, setOpen] = useState<Open>(null);
   const editable = canManage && order.lineEdit.allowed;
+  const addRefusal =
+    order.lineIncreaseRefusal ??
+    (order.lines.some((line) => line.giftCard)
+      ? "Ajándékkártyás rendeléshez más tétel nem adható."
+      : null);
   return (
     <>
       <div className="relative overflow-x-auto">
@@ -232,6 +244,14 @@ export function OrderLinesTable({
                           >
                             <Icon name="pencil" size={16} />
                           </RowAction>
+                          {line.giftCard ? null : (
+                            <RowAction
+                              label="Egységár módosítása"
+                              onClick={() => setOpen({ kind: "price", line })}
+                            >
+                              <span className="text-xs font-semibold">Ft</span>
+                            </RowAction>
+                          )}
                           <RowAction
                             label="Termék cseréje"
                             onClick={() => setOpen({ kind: "replace", line })}
@@ -259,6 +279,39 @@ export function OrderLinesTable({
         <p className="mt-2 text-xs text-pilot-grey-500">
           {order.lineEdit.reason}
         </p>
+      ) : null}
+      {editable ? (
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <PilotButton
+            size="regular"
+            variant="secondary"
+            disabled={addRefusal !== null}
+            onClick={() => setOpen({ kind: "add" })}
+          >
+            Tétel hozzáadása
+          </PilotButton>
+          {addRefusal ? (
+            <p className="text-xs text-pilot-grey-500">{addRefusal}</p>
+          ) : null}
+        </div>
+      ) : null}
+      {open?.kind === "add" ? (
+        <AddDialog
+          order={order}
+          money={money}
+          onClose={() => setOpen(null)}
+          onAdd={onAdd}
+          onSearch={onSearchVariants}
+        />
+      ) : null}
+      {open?.kind === "price" ? (
+        <PriceDialog
+          order={order}
+          line={open.line}
+          money={money}
+          onClose={() => setOpen(null)}
+          onEdit={onEdit}
+        />
       ) : null}
       {open?.kind === "quantity" ? (
         <QuantityDialog
@@ -369,6 +422,363 @@ function QuantityDialog({
   );
 }
 
+/** The shop's products by name or SKU, one to pick; with `money` the row also says what the shop charges. */
+function VariantSearch({
+  onSearch,
+  picked,
+  onPick,
+  money,
+}: {
+  onSearch: (query: string) => Promise<WebshopVariantOption[]>;
+  picked: string | null;
+  onPick: (option: WebshopVariantOption | null) => void;
+  money?: (value: number) => string;
+}) {
+  const name = useId();
+  const [query, setQuery] = useState("");
+  const [options, setOptions] = useState<WebshopVariantOption[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const search = async () => {
+    setError(null);
+    onPick(null);
+    try {
+      setOptions(await onSearch(query));
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "A keresés nem sikerült.",
+      );
+    }
+  };
+  return (
+    <>
+      <div className="flex gap-2">
+        <PilotInput
+          aria-label="Termék keresése"
+          placeholder="Név vagy cikkszám"
+          value={query}
+          onChange={setQuery}
+        />
+        <PilotButton
+          size="regular"
+          variant="secondary"
+          disabled={query.trim().length < 2}
+          onClick={() => void search()}
+        >
+          Keresés
+        </PilotButton>
+      </div>
+      {options ? (
+        options.length ? (
+          <ul
+            aria-label="Találatok"
+            className="max-h-48 space-y-1 overflow-y-auto"
+          >
+            {options.map((option) => (
+              <li key={option.variantId}>
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name={name}
+                    checked={picked === option.variantId}
+                    onChange={() => onPick(option)}
+                  />
+                  {option.title}
+                  {option.sku ? (
+                    <span className="text-xs text-pilot-grey-500">
+                      {option.sku}
+                    </span>
+                  ) : null}
+                  {money && option.price ? (
+                    <span className="ml-auto whitespace-nowrap text-xs text-pilot-grey-600">
+                      {money(option.price)}
+                    </span>
+                  ) : null}
+                </label>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-pilot-grey-500">Nincs találat.</p>
+        )
+      ) : null}
+      {error ? (
+        <p
+          role="alert"
+          className="rounded-lg bg-pilot-red-50 p-3 text-sm text-pilot-red-700"
+        >
+          {error}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+const goodPrice = (price: number) =>
+  Number.isInteger(price) &&
+  price >= WEBSHOP_LINE_PRICE_MIN &&
+  price <= WEBSHOP_LINE_PRICE_MAX;
+
+/**
+ * WHAT THE CHANGE DOES TO THE ORDER'S MONEY, said before it is saved (card 551c792e): the new total, the shipping fee that stays, and
+ * what has to be collected besides, by the way the order is paid.
+ */
+function NewTotal({
+  order,
+  difference,
+  money,
+  estimate = false,
+}: {
+  order: WebshopOrderDetail;
+  /** What the lines change by; `null`: not filled in yet. */
+  difference: number | null;
+  money: (value: number) => string;
+  /** The discount is counted again by the shop: the sum is known only after saving. */
+  estimate?: boolean;
+}) {
+  if (difference === null) return null;
+  const total = order.totals.total + difference;
+  const held =
+    order.payment?.state === "AUTHORIZED" &&
+    order.payment.stripePaymentIntentId !== null
+      ? order.payment.authorized
+      : null;
+  return (
+    <div
+      role="status"
+      className="space-y-1 rounded-lg bg-pilot-grey-50 p-3 text-sm text-pilot-grey-700"
+    >
+      <p>
+        Új végösszeg: {estimate ? "kb. " : ""}
+        <span className="font-semibold text-pilot-grey-900">
+          {money(total)}
+        </span>{" "}
+        (most {money(order.totals.total)})
+      </p>
+      {estimate ? (
+        <p className="text-xs">
+          A tétel kedvezménye az új árral arányosan változik, a pontos összeg
+          mentés után látszik.
+        </p>
+      ) : null}
+      <p className="text-xs">A szállítási díj nem változik.</p>
+      {held !== null && total > held ? (
+        <p className="text-xs font-medium text-pilot-amber-700">
+          A kártyán {money(held)} van zárolva. A {money(total - held)}{" "}
+          különbözetre fizetési linket kell küldeni, és a csomag csak a
+          kifizetése után adható fel.
+        </p>
+      ) : null}
+      {order.proforma ? (
+        <p className="text-xs font-medium text-pilot-amber-700">
+          A díjbekérő a régi összegről szól, azt külön kell rendezni.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function AddDialog({
+  order,
+  money,
+  onClose,
+  onAdd,
+  onSearch,
+}: {
+  order: WebshopOrderDetail;
+  money: (value: number) => string;
+  onClose: () => void;
+  onAdd: (line: WebshopOrderLineAdd) => Promise<void>;
+  onSearch: (query: string) => Promise<WebshopVariantOption[]>;
+}) {
+  const [picked, setPicked] = useState<WebshopVariantOption | null>(null);
+  const [count, setCount] = useState("1");
+  const [price, setPrice] = useState("");
+  const { busy, error, run } = useRun(onClose);
+  const quantity = Number(count);
+  const unitPrice = Number(price);
+  const valid =
+    picked !== null &&
+    Number.isInteger(quantity) &&
+    quantity >= 1 &&
+    goodPrice(unitPrice);
+  return (
+    <DialogShell
+      title="Tétel hozzáadása"
+      onClose={onClose}
+      busy={busy}
+      error={error}
+      footer={
+        <>
+          <PilotButton
+            size="regular"
+            variant="secondary"
+            disabled={busy}
+            onClick={onClose}
+          >
+            Mégse
+          </PilotButton>
+          <PilotButton
+            size="regular"
+            variant="primary"
+            disabled={busy || !valid}
+            onClick={() =>
+              void run(() =>
+                onAdd({
+                  variantId: picked!.variantId,
+                  quantity,
+                  unitPrice,
+                  version: order.version,
+                }),
+              )
+            }
+          >
+            Hozzáadás
+          </PilotButton>
+        </>
+      }
+    >
+      <VariantSearch
+        onSearch={onSearch}
+        picked={picked?.variantId ?? null}
+        onPick={(option) => {
+          setPicked(option);
+          setPrice(option?.price ? String(option.price) : "");
+        }}
+        money={money}
+      />
+      <div className="grid grid-cols-2 gap-3">
+        <label className="block text-xs text-pilot-grey-500">
+          Mennyiség
+          <PilotInput
+            aria-label="Mennyiség"
+            type="number"
+            min={1}
+            value={count}
+            onChange={setCount}
+            className="mt-1"
+          />
+        </label>
+        <label className="block text-xs text-pilot-grey-500">
+          Egységár, bruttó (Ft)
+          <PilotInput
+            aria-label="Egységár"
+            type="number"
+            min={WEBSHOP_LINE_PRICE_MIN}
+            value={price}
+            onChange={setPrice}
+            className="mt-1"
+          />
+        </label>
+      </div>
+      {picked && !picked.price ? (
+        <p className="text-xs text-pilot-grey-600">
+          Ennek a terméknek a bolti árát az OS nem ismeri, írd be az árat.
+        </p>
+      ) : null}
+      <NewTotal
+        order={order}
+        difference={valid ? quantity * unitPrice : null}
+        money={money}
+      />
+      {order.totals.discount > 0 ? (
+        <p className="text-xs text-pilot-grey-600">
+          A rendelés kuponja erre a tételre nem vonatkozik.
+        </p>
+      ) : null}
+    </DialogShell>
+  );
+}
+
+function PriceDialog({
+  order,
+  line,
+  money,
+  onClose,
+  onEdit,
+}: {
+  order: WebshopOrderDetail;
+  line: WebshopOrderLine;
+  money: (value: number) => string;
+  onClose: () => void;
+  onEdit: (itemId: string, edit: WebshopOrderLineEdit) => Promise<void>;
+}) {
+  const [value, setValue] = useState(String(line.unitPrice));
+  const { busy, error, run } = useRun(onClose);
+  const unitPrice = Number(value);
+  const gross = line.unitPrice * line.quantity;
+  const discounted = line.total !== gross;
+  const blocked =
+    unitPrice > line.unitPrice ? (order.lineIncreaseRefusal ?? null) : null;
+  const valid =
+    goodPrice(unitPrice) && unitPrice !== line.unitPrice && blocked === null;
+  return (
+    <DialogShell
+      title="Egységár módosítása"
+      onClose={onClose}
+      busy={busy}
+      error={error}
+      footer={
+        <>
+          <PilotButton
+            size="regular"
+            variant="secondary"
+            disabled={busy}
+            onClick={onClose}
+          >
+            Mégse
+          </PilotButton>
+          <PilotButton
+            size="regular"
+            variant="primary"
+            disabled={busy || !valid}
+            onClick={() =>
+              void run(() =>
+                onEdit(line.id, {
+                  kind: "price",
+                  unitPrice,
+                  version: order.version,
+                }),
+              )
+            }
+          >
+            Mentés
+          </PilotButton>
+        </>
+      }
+    >
+      <p className="text-sm text-pilot-grey-700">
+        {line.title}, {line.quantity} db. Most {money(line.unitPrice)} / db.
+      </p>
+      <label className="block text-xs text-pilot-grey-500">
+        Új egységár, bruttó (Ft)
+        <PilotInput
+          aria-label="Új egységár"
+          type="number"
+          min={WEBSHOP_LINE_PRICE_MIN}
+          value={value}
+          onChange={setValue}
+          className="mt-1"
+        />
+      </label>
+      {blocked ? <p className="text-xs text-pilot-red-700">{blocked}</p> : null}
+      <NewTotal
+        order={order}
+        difference={
+          valid
+            ? Math.round(
+                (unitPrice - line.unitPrice) *
+                  line.quantity *
+                  (gross > 0 ? line.total / gross : 1),
+              )
+            : null
+        }
+        money={money}
+        estimate={discounted}
+      />
+    </DialogShell>
+  );
+}
+
 function ReplaceDialog({
   line,
   onClose,
@@ -380,30 +790,16 @@ function ReplaceDialog({
   onEdit: (itemId: string, edit: WebshopOrderLineEdit) => Promise<void>;
   onSearch: (query: string) => Promise<WebshopVariantOption[]>;
 }) {
-  const [query, setQuery] = useState("");
-  const [options, setOptions] = useState<WebshopVariantOption[] | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [value, setValue] = useState(String(line.quantity));
   const { busy, error, run } = useRun(onClose);
-  const [searchError, setSearchError] = useState<string | null>(null);
   const quantity = Number(value);
-  const search = async () => {
-    setSearchError(null);
-    setPicked(null);
-    try {
-      setOptions(await onSearch(query));
-    } catch (cause) {
-      setSearchError(
-        cause instanceof Error ? cause.message : "A keresés nem sikerült.",
-      );
-    }
-  };
   return (
     <DialogShell
       title="Termék cseréje"
       onClose={onClose}
       busy={busy}
-      error={error ?? searchError}
+      error={error}
       footer={
         <>
           <PilotButton
@@ -436,51 +832,11 @@ function ReplaceDialog({
       }
     >
       <p className="text-sm text-pilot-grey-700">Helyette: {line.title}</p>
-      <div className="flex gap-2">
-        <PilotInput
-          aria-label="Termék keresése"
-          placeholder="Név vagy cikkszám"
-          value={query}
-          onChange={setQuery}
-        />
-        <PilotButton
-          size="regular"
-          variant="secondary"
-          disabled={query.trim().length < 2}
-          onClick={() => void search()}
-        >
-          Keresés
-        </PilotButton>
-      </div>
-      {options ? (
-        options.length ? (
-          <ul
-            aria-label="Találatok"
-            className="max-h-48 space-y-1 overflow-y-auto"
-          >
-            {options.map((option) => (
-              <li key={option.variantId}>
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="radio"
-                    name="replacement"
-                    checked={picked === option.variantId}
-                    onChange={() => setPicked(option.variantId)}
-                  />
-                  {option.title}
-                  {option.sku ? (
-                    <span className="text-xs text-pilot-grey-500">
-                      {option.sku}
-                    </span>
-                  ) : null}
-                </label>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-pilot-grey-500">Nincs találat.</p>
-        )
-      ) : null}
+      <VariantSearch
+        onSearch={onSearch}
+        picked={picked}
+        onPick={(option) => setPicked(option?.variantId ?? null)}
+      />
       <label className="block text-xs text-pilot-grey-500">
         Mennyiség
         <PilotInput

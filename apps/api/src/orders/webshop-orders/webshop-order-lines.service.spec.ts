@@ -19,15 +19,16 @@ import type { WebshopOrdersService } from "./webshop-orders.service.js";
   mondata; tiltott állapotban, vagy az utolsó tétel törlésénél a webshop
   hívódik; a művelet nem kerül auditba, vagy a bukott is auditba kerül.
 */
-const USER = { id: "user_1" } as AuthenticatedUser;
+const USER = { id: "user_1", displayName: "Luca" } as AuthenticatedUser;
 
 const DETAIL = {
   id: "order_38",
   lines: [
-    { id: "i1", title: "Reef Salt Pro 20 kg", quantity: 1 },
-    { id: "i2", title: "Coral Food · 100 ml", quantity: 2 },
+    { id: "i1", title: "Reef Salt Pro 20 kg", quantity: 1, unitPrice: 18900 },
+    { id: "i2", title: "Coral Food · 100 ml", quantity: 2, unitPrice: 3000 },
   ],
   lineEdit: { allowed: true, reason: null },
+  version: 4,
 } as unknown as WebshopOrderDetail;
 
 function setup(
@@ -35,6 +36,11 @@ function setup(
     detail?: Partial<WebshopOrderDetail>;
     failAt?: string;
     failWith?: MedusaAdminHttpError;
+    /** The order's version as the shop says it once the edit is open. */
+    openVersion?: number;
+    prices?: Map<string, number> | Error;
+    /** The page cannot be read after the change. */
+    unreadableAfter?: boolean;
   } = {},
 ) {
   const calls: string[] = [];
@@ -55,6 +61,7 @@ function setup(
         );
     };
   const client = {
+    order: async () => ({ version: over.openVersion ?? 4 }),
     beginOrderEdit: step("begin"),
     setOrderEditItemQuantity: step("quantity"),
     addOrderEditItem: step("add"),
@@ -74,14 +81,46 @@ function setup(
         sku: "CF-250",
         product: { title: "Coral Food" },
       },
+      {
+        id: "v3",
+        title: "Ajándékkártya",
+        sku: "GIFT",
+        product: { title: "Ajándékkártya", is_giftcard: true },
+      },
     ],
   } as unknown as MedusaAdminClient;
   const orders = {
-    detail: async () => ({ ...DETAIL, ...over.detail }),
+    detail: async () => {
+      const detail = { ...DETAIL, ...over.detail };
+      if (!calls.includes("confirm")) return detail;
+      if (over.unreadableAfter) throw new Error("unreadable");
+      const added = calls.some((call) => call.startsWith("add "));
+      return {
+        ...detail,
+        lines: [
+          ...detail.lines,
+          ...(added
+            ? [
+                {
+                  id: "i3",
+                  title: "Filter Wool",
+                  variantTitle: null,
+                  sku: "FW",
+                },
+              ]
+            : []),
+        ],
+      };
+    },
     adminClient: async () => client,
   } as unknown as WebshopOrdersService;
   const repository = {
     recordLineEdit: async (input: unknown) => void audited.push(input),
+    shopPricesBySku: async (skus: string[]) => {
+      const prices = over.prices ?? new Map([["FW", 990]]);
+      if (prices instanceof Error) throw prices;
+      return new Map([...prices].filter(([sku]) => skus.includes(sku)));
+    },
   } as unknown as WebshopOrdersRepository;
   return {
     calls,
@@ -211,11 +250,202 @@ describe("WebshopOrderLinesService", () => {
       assert.deepEqual(run.calls, []);
   });
 
-  it("variants read as product · variant, without the default variant's title", async () => {
-    assert.deepEqual(await setup().service.variants("re"), [
-      { variantId: "v1", title: "Reef Salt Pro 25 kg", sku: "RSP-25" },
-      { variantId: "v2", title: "Coral Food · 250 ml", sku: "CF-250" },
+  /*
+    A PRICE SET BY HAND AND ONE MORE LINE (card 551c792e). WHAT TURNS IT RED: the price does not reach the shop, or its trace lacks who, from
+    what or to what; the same edit runs twice after a double click; an order changed meanwhile is edited unseen; an open edit stays behind;
+    money that is already in is asked to cover more; a gift card's value is rewritten.
+  */
+  it("a price goes with the line's own quantity; the trace says from what to what", async () => {
+    const { calls, audited, service } = setup();
+    await service.edit(
+      "order_38",
+      "i2",
+      { kind: "price", unitPrice: 2500, version: 4 },
+      USER,
+    );
+    assert.deepEqual(calls, [
+      "begin OS: ár · Coral Food · 100 ml · 3000 -> 2500 Ft · Luca",
+      "quantity i2 2 2500",
+      "request",
+      "confirm",
     ]);
+    assert.deepEqual(audited, [
+      {
+        userId: "user_1",
+        orderId: "order_38",
+        itemId: "i2",
+        title: "Coral Food · 100 ml",
+        before: 2,
+        edit: { kind: "price", unitPrice: 2500, version: 4 },
+        price: { from: 3000, to: 2500 },
+      },
+    ]);
+  });
+
+  const ADD = { variantId: "v9", quantity: 2, unitPrice: 900, version: 4 };
+
+  it("a new line goes at the price that was said; the trace holds the shop's own price beside it", async () => {
+    const { calls, audited, service } = setup();
+    const fresh = await service.add("order_38", ADD, USER);
+    assert.equal(fresh.lines.length, 3);
+    assert.deepEqual(calls, [
+      "begin OS: új tétel · 2 db · 900 Ft · Luca",
+      "add v9 2 900",
+      "request",
+      "confirm",
+    ]);
+    assert.deepEqual(audited, [
+      {
+        userId: "user_1",
+        orderId: "order_38",
+        itemId: "i3",
+        title: "Filter Wool",
+        before: 0,
+        edit: { kind: "add", quantity: 2, variantId: "v9" },
+        price: { from: 990, to: 900 },
+      },
+    ]);
+  });
+
+  it("the trace is written even when the shop's price, or the fresh page, cannot be read", async () => {
+    const noPrice = setup({ prices: new Error("no prices") });
+    await noPrice.service.add("order_38", ADD, USER);
+    assert.deepEqual((noPrice.audited[0] as { price: unknown }).price, {
+      from: null,
+      to: 900,
+    });
+    const noPage = setup({ unreadableAfter: true });
+    await assert.rejects(
+      noPage.service.add("order_38", ADD, USER),
+      /unreadable/,
+    );
+    assert.equal((noPage.audited[0] as { itemId: string }).itemId, "v9");
+  });
+
+  it("an order changed since the page was read is not touched: before the edit, and inside it", async () => {
+    for (const run of [
+      (service: WebshopOrderLinesService, version: number) =>
+        service.add("order_38", { ...ADD, version }, USER),
+      (service: WebshopOrderLinesService, version: number) =>
+        service.edit(
+          "order_38",
+          "i1",
+          { kind: "price", unitPrice: 100, version },
+          USER,
+        ),
+    ]) {
+      const old = setup();
+      await assert.rejects(run(old.service, 3), { status: 409 });
+      assert.deepEqual(old.calls, []);
+      // the first click's edit was confirmed while the second one waited
+      const second = setup({ openVersion: 5 });
+      await assert.rejects(run(second.service, 4), {
+        status: 409,
+        message: /közben megváltozott/,
+      });
+      assert.deepEqual(second.calls.slice(1), ["cancel"]);
+      assert.deepEqual(second.audited, []);
+    }
+  });
+
+  it("an order whose money is in takes nothing that costs more; what costs less still goes", async () => {
+    const paid = { detail: { lineIncreaseRefusal: "Az utalás megjött." } };
+    for (const run of [
+      (service: WebshopOrderLinesService) => service.add("order_38", ADD, USER),
+      (service: WebshopOrderLinesService) =>
+        service.edit(
+          "order_38",
+          "i2",
+          { kind: "price", unitPrice: 3001, version: 4 },
+          USER,
+        ),
+      (service: WebshopOrderLinesService) =>
+        service.edit("order_38", "i2", { kind: "quantity", quantity: 3 }, USER),
+    ]) {
+      const { calls, service } = setup(paid);
+      await assert.rejects(run(service), { message: "Az utalás megjött." });
+      assert.deepEqual(calls, []);
+    }
+    const less = setup(paid);
+    await less.service.edit(
+      "order_38",
+      "i2",
+      { kind: "price", unitPrice: 2999, version: 4 },
+      USER,
+    );
+    await less.service.edit(
+      "order_38",
+      "i2",
+      { kind: "quantity", quantity: 1 },
+      USER,
+    );
+    assert.equal(less.calls.filter((call) => call === "confirm").length, 2);
+  });
+
+  it("a bad price, a gift card's price, goods beside a gift card, and the same price: the webshop is not called", async () => {
+    for (const unitPrice of [0, -5, 10.5, 2_000_001, Number.NaN]) {
+      const { calls, service } = setup();
+      await assert.rejects(
+        service.add("order_38", { ...ADD, unitPrice }, USER),
+        { status: 400 },
+      );
+      await assert.rejects(
+        service.edit(
+          "order_38",
+          "i1",
+          { kind: "price", unitPrice, version: 4 },
+          USER,
+        ),
+        { status: 400 },
+      );
+      assert.deepEqual(calls, []);
+    }
+    const card = setup({
+      detail: { lines: [{ ...DETAIL.lines[0]!, giftCard: true }] },
+    });
+    const same = setup();
+    await assert.rejects(
+      card.service.edit(
+        "order_38",
+        "i1",
+        { kind: "price", unitPrice: 5, version: 4 },
+        USER,
+      ),
+      /értéke/,
+    );
+    await assert.rejects(card.service.add("order_38", ADD, USER), {
+      status: 409,
+    });
+    await same.service.edit(
+      "order_38",
+      "i1",
+      { kind: "price", unitPrice: 18900, version: 4 },
+      USER,
+    );
+    assert.deepEqual([card.calls, same.calls], [[], []]);
+  });
+
+  it("variants read as product · variant, with the shop's price where the OS knows it; a gift card is not offered", async () => {
+    const found = (prices: Map<string, number> | Error) =>
+      setup({ prices }).service.variants("re");
+    assert.deepEqual(await found(new Map([["RSP-25", 21900]])), [
+      {
+        variantId: "v1",
+        title: "Reef Salt Pro 25 kg",
+        sku: "RSP-25",
+        price: 21900,
+      },
+      {
+        variantId: "v2",
+        title: "Coral Food · 250 ml",
+        sku: "CF-250",
+        price: null,
+      },
+    ]);
+    assert.deepEqual(
+      (await found(new Error("down"))).map((option) => option.price),
+      [null, null],
+    );
     assert.deepEqual(await setup().service.variants(" r "), []);
   });
 });

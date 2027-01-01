@@ -35,6 +35,7 @@ const api = vi.hoisted(() => ({
   changeStatus: vi.fn(),
   resendStatusMail: vi.fn(),
   editLine: vi.fn(),
+  addLine: vi.fn(),
   releaseHold: vi.fn(),
   switchToTransfer: vi.fn(),
   settleManualRefund: vi.fn(),
@@ -345,6 +346,7 @@ beforeEach(() => {
   api.changeStatus.mockReset();
   api.resendStatusMail.mockReset();
   api.editLine.mockReset();
+  api.addLine.mockReset();
   api.releaseHold.mockReset();
   api.switchToTransfer.mockReset();
   api.settleManualRefund.mockReset();
@@ -2973,6 +2975,178 @@ describe("WebshopOrderDetailPage", () => {
     );
   });
 
+  /*
+    ONE MORE LINE AND A PRICE SET BY HAND (card 551c792e). WHAT TURNS IT RED: the new total is not said before saving, or is wrong; a sum above
+    the card hold does not say that a payment link is needed; the coupon's or the shipping fee's fate is not said; a product without a known
+    price goes at 0; the order's version does not travel; an order whose money is in still offers a dearer line.
+  */
+  const openAdd = async (order: WebshopOrderDetail, price: number | null) => {
+    api.detail.mockResolvedValue(order);
+    api.replacementVariants.mockResolvedValue([
+      { variantId: "v1", title: "Filter Wool", sku: "FW", price },
+    ]);
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const items = await screen.findByRole("region", { name: "Tételek" });
+    fireEvent.click(
+      within(items).getByRole("button", { name: "Tétel hozzáadása" }),
+    );
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Tétel hozzáadása" }),
+    );
+    fireEvent.change(dialog.getByLabelText("Termék keresése"), {
+      target: { value: "wool" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "Keresés" }));
+    fireEvent.click(await dialog.findByRole("radio", { name: /Filter Wool/ }));
+    return dialog;
+  };
+  const plain = (text: string | null | undefined) =>
+    (text ?? "").replace(/\s+/g, " ");
+  const held = { ...twoLines, version: 4 };
+
+  it("adds a line at the shop's price or another one, and says the new total first", async () => {
+    api.addLine.mockResolvedValue(held);
+    const dialog = await openAdd(held, 990);
+    fireEvent.change(dialog.getByLabelText("Mennyiség"), {
+      target: { value: "2" },
+    });
+    const sum = () => plain(dialog.getByRole("status").textContent);
+    expect(sum()).toContain("Új végösszeg: 22 820 Ft (most 20 840 Ft)");
+    expect(sum()).toContain("A szállítási díj nem változik.");
+    expect(sum()).toMatch(
+      /A kártyán 20 840 Ft van zárolva. A 1 ?980 Ft különbözetre fizetési linket/,
+    );
+    expect(dialog.queryByText(/kuponja/)).toBeNull();
+    fireEvent.change(dialog.getByLabelText("Egységár"), {
+      target: { value: "900" },
+    });
+    expect(sum()).toContain("Új végösszeg: 22 640 Ft");
+    fireEvent.click(dialog.getByRole("button", { name: "Hozzáadás" }));
+    await vi.waitFor(() =>
+      expect(api.addLine).toHaveBeenCalledWith("token", "order_38", {
+        variantId: "v1",
+        quantity: 2,
+        unitPrice: 900,
+        version: 4,
+      }),
+    );
+  });
+
+  it("a product whose price the OS does not know waits for one; the coupon is said not to reach the new line", async () => {
+    const dialog = await openAdd(
+      {
+        ...held,
+        totals: { ...held.totals, discount: 1000 },
+        payment: {
+          ...held.payment!,
+          method: "Utánvét",
+          stripePaymentIntentId: null,
+        },
+      },
+      null,
+    );
+    const save = () =>
+      dialog.getByRole<HTMLButtonElement>("button", { name: "Hozzáadás" });
+    expect(dialog.getByText(/bolti árát az OS nem ismeri/)).toBeTruthy();
+    expect(dialog.queryByRole("status")).toBeNull();
+    for (const value of ["", "0", "-5", "10.5", "2000001"]) {
+      fireEvent.change(dialog.getByLabelText("Egységár"), {
+        target: { value },
+      });
+      expect(save().disabled, value).toBe(true);
+    }
+    fireEvent.change(dialog.getByLabelText("Egységár"), {
+      target: { value: "500" },
+    });
+    expect(save().disabled).toBe(false);
+    expect(
+      dialog.getByText(/kuponja erre a tételre nem vonatkozik/),
+    ).toBeTruthy();
+    // nothing is held for an order paid on receipt
+    expect(dialog.queryByText(/van zárolva/)).toBeNull();
+  });
+
+  it("sets a line's price; a discounted line's new total is only an estimate", async () => {
+    api.detail.mockResolvedValue({
+      ...held,
+      lines: [
+        { ...held.lines[0]!, unitPrice: 18900, quantity: 1, total: 17010 },
+      ],
+    });
+    api.editLine.mockResolvedValue(held);
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const items = await screen.findByRole("region", { name: "Tételek" });
+    fireEvent.click(
+      within(items).getByRole("button", { name: "Egységár módosítása" }),
+    );
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Egységár módosítása" }),
+    );
+    const save = () =>
+      dialog.getByRole<HTMLButtonElement>("button", { name: "Mentés" });
+    // the same price is no change
+    expect(save().disabled).toBe(true);
+    fireEvent.change(dialog.getByLabelText("Új egységár"), {
+      target: { value: "17900" },
+    });
+    const sum = plain(dialog.getByRole("status").textContent);
+    expect(sum).toContain("Új végösszeg: kb. 19 940 Ft (most 20 840 Ft)");
+    expect(sum).toContain("a pontos összeg mentés után látszik");
+    expect(sum).not.toContain("van zárolva");
+    fireEvent.click(save());
+    await vi.waitFor(() =>
+      expect(api.editLine).toHaveBeenCalledWith("token", "order_38", "i1", {
+        kind: "price",
+        unitPrice: 17900,
+        version: 4,
+      }),
+    );
+  });
+
+  it("an order whose money is in says why no line can be added, and lets a price only go down", async () => {
+    const reason = "A rendelés utalása már megérkezett.";
+    api.detail.mockResolvedValue({ ...held, lineIncreaseRefusal: reason });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const items = await screen.findByRole("region", { name: "Tételek" });
+    expect(
+      within(items).getByRole<HTMLButtonElement>("button", {
+        name: "Tétel hozzáadása",
+      }).disabled,
+    ).toBe(true);
+    expect(within(items).getByText(reason)).toBeTruthy();
+    fireEvent.click(
+      within(items).getAllByRole("button", { name: "Egységár módosítása" })[0]!,
+    );
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Egységár módosítása" }),
+    );
+    for (const [value, disabled] of [
+      ["18901", true],
+      ["18899", false],
+    ] as const) {
+      fireEvent.change(dialog.getByLabelText("Új egységár"), {
+        target: { value },
+      });
+      expect(
+        dialog.getByRole<HTMLButtonElement>("button", { name: "Mentés" })
+          .disabled,
+      ).toBe(disabled);
+    }
+  });
+
+  it("a gift card's line has no price to set, and nothing can be added beside it", async () => {
+    api.detail.mockResolvedValue({
+      ...held,
+      lines: [{ ...held.lines[0]!, giftCard: true }],
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const items = await screen.findByRole("region", { name: "Tételek" });
+    expect(
+      within(items).queryByRole("button", { name: "Egységár módosítása" }),
+    ).toBeNull();
+    expect(within(items).getByText(/Ajándékkártyás rendeléshez/)).toBeTruthy();
+  });
+
   it("when the lines cannot change, the icons go and the reason shows; selecting still works", async () => {
     api.detail.mockResolvedValue({
       ...twoLines,
@@ -2987,7 +3161,7 @@ describe("WebshopOrderDetailPage", () => {
     expect(within(items).getByText(/sztornója után/)).toBeTruthy();
     expect(
       within(items).queryByRole("button", {
-        name: /Mennyiség|cseréje|törlése/,
+        name: /Mennyiség|cseréje|törlése|Egységár|hozzáadása/,
       }),
     ).toBeNull();
     expect(within(items).getAllByRole("checkbox")).toHaveLength(2);
@@ -3219,7 +3393,7 @@ describe("WebshopOrderDetailPage", () => {
     expect(within(items).queryByRole("checkbox")).toBeNull();
     expect(
       within(items).queryByRole("button", {
-        name: /Mennyiség|cseréje|törlése/,
+        name: /Mennyiség|cseréje|törlése|Egységár|hozzáadása/,
       }),
     ).toBeNull();
   });

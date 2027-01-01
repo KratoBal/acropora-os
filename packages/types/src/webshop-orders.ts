@@ -438,6 +438,8 @@ export interface WebshopOrderLine {
   stockOnHand?: number | null;
   /** Igaz, ha a rendelt mennyiség meghaladja az OS készletét: a készlethiányt az ügyintéző még nem látta, amíg ezt ki nem teszi a felület. */
   exceedsStock?: boolean;
+  /** A bought gift card: its price is the card's value, so it cannot be set by hand. */
+  giftCard?: true;
 }
 
 /** A feldolgozási sáv egy lépése (a prompt 5. pontja). */
@@ -952,6 +954,13 @@ export interface WebshopOrderDetail {
    */
   lineEdit: { allowed: boolean; reason: string | null };
   /**
+   * Why the order cannot cost MORE now (a new line, a higher price or quantity), although its lines may change: its money
+   * is already in. Absent: it can.
+   */
+  lineIncreaseRefusal?: string;
+  /** The shop's version of the order: every line operation raises it, so an edit from an old page is told apart. */
+  version?: number;
+  /**
    * Átállítható-e most a rendelés előre utalásra (kártya d31a66a3; Balázs, 2026-11-25: a vevő bármivel rendel, előleget kérünk,
    * és MI állítjuk át, MI készítjük a díjbekérőt), és ha nem, miért.
    */
@@ -1120,13 +1129,30 @@ export function mplPointType(
 export type WebshopOrderLineEdit =
   | { kind: "quantity"; quantity: number }
   | { kind: "remove" }
-  | { kind: "replace"; variantId: string; quantity: number };
+  | { kind: "replace"; variantId: string; quantity: number }
+  /** A price set by hand for this order (card 551c792e); `version` is the order the operator was looking at. */
+  | { kind: "price"; unitPrice: number; version?: number };
 
-/** Egy termékváltozat a cseréhez. */
+/** One more product on an order already placed (card 551c792e), at the gross unit price the operator said on the phone. */
+export interface WebshopOrderLineAdd {
+  variantId: string;
+  quantity: number;
+  unitPrice: number;
+  /** The order the operator was looking at: on any other one the shop changes nothing (a double click, a lost answer). */
+  version?: number;
+}
+
+/** Whole forints, gross. The upper end is a guard against a slipped digit, not a business rule. */
+export const WEBSHOP_LINE_PRICE_MIN = 1;
+export const WEBSHOP_LINE_PRICE_MAX = 2_000_000;
+
+/** Egy termékváltozat a cseréhez és az új tételhez. */
 export interface WebshopVariantOption {
   variantId: string;
   title: string;
   sku: string | null;
+  /** What the shop charges for it now (gross, a running sale included); `null`: the OS does not know it. */
+  price?: number | null;
 }
 
 /**

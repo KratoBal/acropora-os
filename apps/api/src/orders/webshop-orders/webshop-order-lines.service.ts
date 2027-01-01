@@ -7,17 +7,22 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from "@nestjs/common";
-import type {
-  AuthenticatedUser,
-  WebshopOrderDetail,
-  WebshopOrderLineEdit,
-  WebshopVariantOption,
+import {
+  WEBSHOP_LINE_PRICE_MAX,
+  WEBSHOP_LINE_PRICE_MIN,
+  type AuthenticatedUser,
+  type WebshopOrderDetail,
+  type WebshopOrderLine,
+  type WebshopOrderLineAdd,
+  type WebshopOrderLineEdit,
+  type WebshopVariantOption,
 } from "@acropora/types";
 
 import {
   MedusaAdminHttpError,
   type MedusaAdminClient,
 } from "../../integrations/medusa/medusa-admin.client.js";
+import { forints } from "./webshop-order-card-payment.rules.js";
 import { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 import {
   WebshopOrdersService,
@@ -28,7 +33,37 @@ const KIND_LABEL: Record<WebshopOrderLineEdit["kind"], string> = {
   quantity: "mennyiség",
   remove: "törlés",
   replace: "csere",
+  price: "ár",
 };
+
+const titleOf = (line: WebshopOrderLine) =>
+  [line.title, line.variantTitle].filter(Boolean).join(" · ");
+
+function refuseBadPrice(unitPrice: number): void {
+  if (
+    !Number.isInteger(unitPrice) ||
+    unitPrice < WEBSHOP_LINE_PRICE_MIN ||
+    unitPrice > WEBSHOP_LINE_PRICE_MAX
+  )
+    throw new BadRequestException(
+      `Az egységár ${WEBSHOP_LINE_PRICE_MIN} és ${forints(WEBSHOP_LINE_PRICE_MAX)} Ft közötti egész szám.`,
+    );
+}
+
+function refuseOtherVersion(
+  current: number | undefined,
+  seen: number | undefined,
+): void {
+  if (current !== seen)
+    throw new ConflictException(
+      "A rendelés közben megváltozott, ezért most semmi nem módosult. Töltsd újra az oldalt, és nézd meg a tételeket, mielőtt újra mentesz.",
+    );
+}
+
+function refuseIncrease(detail: WebshopOrderDetail): void {
+  if (detail.lineIncreaseRefusal)
+    throw new ConflictException(detail.lineIncreaseRefusal);
+}
 
 /**
  * A TÉTELMŰVELETEK (Rendelések, 6. PR): mennyiség, csere, törlés, soronként.
@@ -57,55 +92,63 @@ export class WebshopOrderLinesService {
     user: AuthenticatedUser,
     now = new Date(),
   ): Promise<WebshopOrderDetail> {
-    const detail = await this.orders.detail(orderId, now);
-    if (!detail.lineEdit.allowed)
-      throw new ConflictException(detail.lineEdit.reason);
+    const detail = await this.editable(orderId, now);
     const line = detail.lines.find((candidate) => candidate.id === itemId);
     if (!line)
       throw new NotFoundException("A tétel nem található a rendelésen.");
 
     if (
-      edit.kind !== "remove" &&
+      (edit.kind === "quantity" || edit.kind === "replace") &&
       !(Number.isInteger(edit.quantity) && edit.quantity >= 1)
     )
       throw new BadRequestException("A mennyiség legalább 1 egész darab.");
+    if (edit.kind === "price") {
+      if (line.giftCard)
+        throw new ConflictException(
+          "Az ajándékkártya ára az értéke, kézzel nem írható át.",
+        );
+      refuseBadPrice(edit.unitPrice);
+      refuseOtherVersion(detail.version, edit.version);
+    }
     if (edit.kind === "quantity" && edit.quantity === line.quantity)
       return detail;
+    if (edit.kind === "price" && edit.unitPrice === line.unitPrice)
+      return detail;
+    if (
+      (edit.kind === "quantity" && edit.quantity > line.quantity) ||
+      (edit.kind === "price" && edit.unitPrice > line.unitPrice)
+    )
+      refuseIncrease(detail);
     if (edit.kind === "remove" && detail.lines.length === 1)
       throw new ConflictException(
         "Az utolsó tétel nem törölhető: ilyenkor a rendelést kell lezárni (Sikertelenül lezárt rendelés).",
       );
 
-    const client = await this.orders.adminClient();
-    try {
-      await client.beginOrderEdit(
-        orderId,
-        `OS: ${KIND_LABEL[edit.kind]} · ${line.title}`,
-      );
-    } catch (error) {
-      throw this.webshopError(
-        error,
-        "A tétel nem változott: a webshop nem nyitotta meg a szerkesztést",
-      );
-    }
-    try {
-      if (edit.kind === "quantity")
-        await client.setOrderEditItemQuantity(orderId, itemId, edit.quantity);
-      else if (edit.kind === "remove")
-        await client.setOrderEditItemQuantity(orderId, itemId, 0);
-      else {
-        await client.setOrderEditItemQuantity(orderId, itemId, 0);
-        await client.addOrderEditItem(orderId, edit.variantId, edit.quantity);
-      }
-      await client.requestOrderEdit(orderId);
-      await client.confirmOrderEdit(orderId);
-    } catch (error) {
-      await this.cancel(client, orderId);
-      throw this.webshopError(
-        error,
-        "A tétel nem változott. A webshop válasza",
-      );
-    }
+    await this.change(
+      orderId,
+      edit.kind === "price"
+        ? `OS: ár · ${line.title} · ${line.unitPrice} -> ${edit.unitPrice} Ft · ${user.displayName}`
+        : `OS: ${KIND_LABEL[edit.kind]} · ${line.title}`,
+      "A tétel nem változott",
+      edit.kind === "price" ? edit.version : undefined,
+      async (client) => {
+        if (edit.kind === "quantity")
+          await client.setOrderEditItemQuantity(orderId, itemId, edit.quantity);
+        else if (edit.kind === "price")
+          await client.setOrderEditItemQuantity(
+            orderId,
+            itemId,
+            line.quantity,
+            edit.unitPrice,
+          );
+        else if (edit.kind === "remove")
+          await client.setOrderEditItemQuantity(orderId, itemId, 0);
+        else {
+          await client.setOrderEditItemQuantity(orderId, itemId, 0);
+          await client.addOrderEditItem(orderId, edit.variantId, edit.quantity);
+        }
+      },
+    );
 
     await this.repository.recordLineEdit({
       userId: user.id,
@@ -114,17 +157,151 @@ export class WebshopOrderLinesService {
       title: line.title,
       before: line.quantity,
       edit,
+      ...(edit.kind === "price" && {
+        price: { from: line.unitPrice, to: edit.unitPrice },
+      }),
     });
     return this.orders.detail(orderId, now);
   }
 
-  /** Változatok a cseréhez, név vagy cikkszám szerint. */
-  async variants(query: string): Promise<WebshopVariantOption[]> {
+  /**
+   * ONE MORE PRODUCT ON AN ORDER ALREADY PLACED (card 551c792e; Balázs, 2027-01-01: the customer asks for it on the phone), at the
+   * price said there. The price always travels: the operator saw the new total computed from it, so the shop's own price
+   * must not decide it a moment later.
+   */
+  async add(
+    orderId: string,
+    input: WebshopOrderLineAdd,
+    user: AuthenticatedUser,
+    now = new Date(),
+  ): Promise<WebshopOrderDetail> {
+    const detail = await this.editable(orderId, now);
+    if (!(Number.isInteger(input.quantity) && input.quantity >= 1))
+      throw new BadRequestException("A mennyiség legalább 1 egész darab.");
+    refuseBadPrice(input.unitPrice);
+    refuseOtherVersion(detail.version, input.version);
+    refuseIncrease(detail);
+    // a gift card is invoiced in its own way: with goods beside it the order could not be invoiced at all
+    if (detail.lines.some((line) => line.giftCard))
+      throw new ConflictException(
+        "Ajándékkártyás rendeléshez más tétel nem adható: a kettő egy számlán nem állhat.",
+      );
+
+    await this.change(
+      orderId,
+      `OS: új tétel · ${input.quantity} db · ${input.unitPrice} Ft · ${user.displayName}`,
+      "A tétel nem került a rendelésre",
+      input.version,
+      (client) =>
+        client.addOrderEditItem(
+          orderId,
+          input.variantId,
+          input.quantity,
+          input.unitPrice,
+        ),
+    );
+
+    // the line is on the order by now: its trace is written even when the fresh page cannot be read
+    const fresh = await this.orders
+      .detail(orderId, now)
+      .catch((error: unknown) => ({ error }));
+    const added =
+      "error" in fresh
+        ? undefined
+        : fresh.lines.find(
+            (line) => !detail.lines.some((old) => old.id === line.id),
+          );
+    await this.repository.recordLineEdit({
+      userId: user.id,
+      orderId,
+      itemId: added?.id ?? input.variantId,
+      title: added ? titleOf(added) : input.variantId,
+      before: 0,
+      edit: {
+        kind: "add",
+        quantity: input.quantity,
+        variantId: input.variantId,
+      },
+      price: {
+        from: await this.shopPrice(added?.sku ?? null, now),
+        to: input.unitPrice,
+      },
+    });
+    if ("error" in fresh) throw fresh.error;
+    return this.orders.detail(orderId, now);
+  }
+
+  /** Only for the trace: what the shop charges for it; unknown or unreadable is `null`, and stops nothing. */
+  private async shopPrice(sku: string | null, now: Date) {
+    if (!sku) return null;
+    return this.repository
+      .shopPricesBySku([sku], now)
+      .then((prices) => prices.get(sku) ?? null)
+      .catch(() => null);
+  }
+
+  private async editable(orderId: string, now: Date) {
+    const detail = await this.orders.detail(orderId, now);
+    if (!detail.lineEdit.allowed)
+      throw new ConflictException(detail.lineEdit.reason);
+    return detail;
+  }
+
+  /**
+   * ONE CHANGE THROUGH THE SHOP'S OWN EDIT: open, change, request, confirm; whatever fails after the opening, the edit is withdrawn.
+   *
+   * THE VERSION IS READ AGAIN INSIDE THE OPEN EDIT: only one edit can be open on an order, so nobody else's fits between this read and
+   * the confirm. A second click, or a repeat after a lost answer, meets the version the first one raised and changes nothing.
+   */
+  private async change(
+    orderId: string,
+    description: string,
+    failed: string,
+    version: number | undefined,
+    work: (client: MedusaAdminClient) => Promise<void>,
+  ): Promise<void> {
+    const client = await this.orders.adminClient();
+    try {
+      await client.beginOrderEdit(orderId, description);
+    } catch (error) {
+      throw this.webshopError(
+        error,
+        `${failed}: a webshop nem nyitotta meg a szerkesztést`,
+      );
+    }
+    try {
+      if (version !== undefined) {
+        const open = await client.order(orderId);
+        refuseOtherVersion(open?.version ?? undefined, version);
+      }
+      await work(client);
+      await client.requestOrderEdit(orderId);
+      await client.confirmOrderEdit(orderId);
+    } catch (error) {
+      await this.cancel(client, orderId);
+      throw this.webshopError(error, `${failed}. A webshop válasza`);
+    }
+  }
+
+  /** Változatok a cseréhez és az új tételhez, név vagy cikkszám szerint. Ajándékkártya kézzel nem kerülhet rendelésre. */
+  async variants(
+    query: string,
+    now = new Date(),
+  ): Promise<WebshopVariantOption[]> {
     const trimmed = query.trim();
     if (trimmed.length < 2) return [];
     const client = await this.orders.adminClient();
     try {
-      const rows = await client.searchVariants(trimmed);
+      const rows = (await client.searchVariants(trimmed)).filter(
+        (row) => !row.product?.is_giftcard,
+      );
+      // without the prices the operator types one: the list still comes
+      const prices = await this.repository
+        .shopPricesBySku(
+          rows.flatMap((row) => row.sku ?? []),
+          now,
+        )
+        .catch(() => new Map<string, number>());
       return rows.map((row) => {
         const product = row.product?.title?.trim() || null;
         const variant =
@@ -135,6 +312,7 @@ export class WebshopOrderLinesService {
           variantId: row.id,
           title: [product, variant].filter(Boolean).join(" · ") || row.id,
           sku: row.sku,
+          price: (row.sku && prices.get(row.sku)) || null,
         };
       });
     } catch (error) {

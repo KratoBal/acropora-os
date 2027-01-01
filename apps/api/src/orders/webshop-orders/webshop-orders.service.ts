@@ -9,6 +9,11 @@ import {
 } from "./webshop-order-invoice.rules.js";
 import { withStockFlags } from "./webshop-order-stock.rules.js";
 import {
+  cardPaymentOf,
+  unpaidDifferenceRefusal,
+} from "./webshop-order-card-payment.rules.js";
+import { linePriceText } from "./webshop-order-lines.rules.js";
+import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
@@ -991,6 +996,7 @@ export class WebshopOrdersService {
       [invoices.get(id), finalInvoices.get(id)],
       cancelled,
     );
+    const priceTraces = await this.repository.linePriceTraces(id);
     const transferRefund = await this.transferRefundOf(
       client,
       order,
@@ -1065,18 +1071,24 @@ export class WebshopOrdersService {
         transferRefund,
       ),
       ...(transferRefund && { transferRefund }),
-      // the record is a history row too: it is not a status change, so the business history does not carry it
-      ...(transferRefund?.available &&
-        transferRefund.sent && {
-          history: [
-            ...detail.history,
-            {
-              at: transferRefund.sent.at,
-              text: `Visszautalás rögzítve · ${transferRefund.sent.by}`,
-              mail: null,
-            },
-          ].sort((a, b) => a.at.localeCompare(b.at)),
-        }),
+      // these are history rows too: none is a status change, so the business history does not carry them
+      history: [
+        ...detail.history,
+        ...priceTraces.map((trace) => ({
+          at: trace.at,
+          text: linePriceText(trace),
+          mail: null,
+        })),
+        ...(transferRefund?.available && transferRefund.sent
+          ? [
+              {
+                at: transferRefund.sent.at,
+                text: `Visszautalás rögzítve · ${transferRefund.sent.by}`,
+                mail: null,
+              },
+            ]
+          : []),
+      ].sort((a, b) => a.at.localeCompare(b.at)),
       // a canceled order ships nothing, so no line warns about stock (card cc4a8ccb)
       lines: withStockFlags(
         detail.lines,
@@ -1316,6 +1328,15 @@ export class WebshopOrdersService {
     */
     let override: ShippingOverrideTrace | null = null;
     if (to === "out_for_delivery") {
+      // unreadable is not "nothing due", but the shop's capture guards the same and says so itself
+      const unpaid = unpaidDifferenceRefusal(
+        cardPaymentOf(
+          await client.orderPayment(id).catch(() => null),
+          null,
+          now,
+        ),
+      );
+      if (unpaid) throw new ConflictException(unpaid);
       const decision = shippingGateDecision({
         to,
         facts: await this.shippingGateFacts(id),
