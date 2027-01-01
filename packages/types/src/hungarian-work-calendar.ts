@@ -2,11 +2,12 @@
  * THE HUNGARIAN WORK CALENDAR: public holidays and swapped working days (os-jelenleti-iv, S2; the approach agreed with
  * acrobot, 49721/49722). No dependency and no network: the holidays are computed, the swaps come from a small per-year table.
  *
- * PUBLIC HOLIDAYS: Mt. 102. § (1) lists eleven days: 1 January, 15 March, Good Friday, Easter Monday, 1 May, Whit
- * Monday, 20 August, 23 October, 1 November, 25 and 26 December (the start of the list read from net.jogtar.hu on
- * 2026-11-13). Easter Sunday and Whit Sunday are NOT on it; 102. § (4) applies the holiday's scheduling rules to them, so
+ * PUBLIC HOLIDAYS: Mt. 102. § (1) lists twelve days: 1 January, 15 March, Good Friday, Easter Monday, 1 May, Whit
+ * Monday, 20 August, 23 October, 1 November, 24, 25 and 26 December. 24 December came on the list with Act LXXII of 2026,
+ * in force from 14 November 2026 (Magyar Közlöny 2026/171, read on 2027-01-01); before 2026 it was not a holiday. Easter
+ * Sunday and Whit Sunday are NOT on it; 102. § (4) applies the holiday's scheduling rules to them, so
  * the sheet treats them as rest days too and they are in this map, by their own names (barracuda on #2502). The movable
- * days follow the Gregorian Easter date. 24 December is not a holiday: in 2026 it is a swapped rest day by decree (below).
+ * days follow the Gregorian Easter date.
  *
  * SWAPPED DAYS: each year the minister publishes which bridge days become rest days and which Saturdays are worked instead
  * (the decree under Mt. 102. § (5)). They cannot be computed. A year missing from the table has no decree on the
@@ -53,12 +54,16 @@ const FIXED_HOLIDAYS: readonly { monthDay: string; name: string }[] = [
   { monthDay: "12-26", name: "Karácsony" },
 ];
 
-/** The days the sheet rests on by law, day to name: the eleven of 102. § (1) and the two Sundays of 102. § (4). */
+/** The first year whose 24 December is a holiday (Act LXXII of 2026). */
+const CHRISTMAS_EVE_SINCE = 2026;
+
+/** The days the sheet rests on by law, day to name: those of 102. § (1) and the two Sundays of 102. § (4). */
 export function hungarianPublicHolidays(year: number): Map<string, string> {
   const easter = easterSunday(year);
   const days = new Map<string, string>(
     FIXED_HOLIDAYS.map(({ monthDay, name }) => [`${year}-${monthDay}`, name]),
   );
+  if (year >= CHRISTMAS_EVE_SINCE) days.set(isoDay(year, 12, 24), "Szenteste");
   days.set(addDays(easter, -2), "Nagypéntek");
   days.set(easter, "Húsvét");
   days.set(addDays(easter, 1), "Húsvéthétfő");
@@ -84,12 +89,13 @@ export const HUNGARIAN_WORKDAY_SWAPS: Readonly<
   Record<number, { decree: string; swaps: readonly WorkdaySwap[] }>
 > = {
   2026: {
-    // 10/2025. (IV. 30.) NGM rendelet, 2. §, read from net.jogtar.hu on 2026-11-13
+    // 10/2025. (IV. 30.) NGM rendelet, 2. §, read from net.jogtar.hu on 2026-11-13. Its point c), 24 December for Saturday
+    // 12 December, was repealed by 4/2026. (XI. 13.) SZCSM rendelet when 24 December became a holiday: that Saturday is a
+    // rest day, and whoever worked on it has the day marked one by one.
     decree: "10/2025. (IV. 30.) NGM rendelet",
     swaps: [
       { rest: "2026-01-02", work: "2026-01-10" },
       { rest: "2026-08-21", work: "2026-08-08" },
-      { rest: "2026-12-24", work: "2026-12-12" },
     ],
   },
 };
