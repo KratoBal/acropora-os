@@ -322,6 +322,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (userId && !(await confirmDraftLoss(userId))) return;
     dispatch({ type: "SIGN_OUT_START" });
     await signOutFlow({
+      forgetSignedInUser: () => rememberSignedInUser(null),
       logout: logoutRequest,
       clearSession: forgetSessionAndUser,
       clearUserScopedQueries: () => {

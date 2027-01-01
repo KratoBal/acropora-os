@@ -278,7 +278,7 @@ describe("every queued row names who started the save", () => {
         /ownerGone: \(\) => !ownerStillSignedIn\(startedBy\),/,
         path,
       );
-    // the end of a session forgets the user before it drops the token
+    // a chosen sign-out forgets the user before the server is asked, a session that ends by itself before the token goes
     const provider = code("lib/auth/AuthProvider.tsx");
     assert.match(
       provider,
@@ -287,6 +287,10 @@ describe("every queued row names who started the save", () => {
     assert.equal(
       provider.match(/clearSession: forgetSessionAndUser,/g)?.length,
       2,
+    );
+    assert.match(
+      provider,
+      /forgetSignedInUser: \(\) => rememberSignedInUser\(null\),/,
     );
   });
 });

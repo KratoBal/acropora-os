@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import {
+  ownerStillSignedIn,
+  rememberSignedInUser,
+  saveStarter,
+} from "../offline/queue-owner";
 import { endLocalSession, signOut } from "./sign-out";
 
 describe("signOut", () => {
   it("calls the server logout endpoint, then clears the local token", async () => {
     const calls: string[] = [];
     await signOut({
+      forgetSignedInUser: () => undefined,
       logout: async () => {
         calls.push("logout");
       },
@@ -28,9 +34,31 @@ describe("signOut", () => {
     ]);
   });
 
+  // what must fail: a photo sent while the logout is on its way still counts its taker as signed in
+  it("nobody counts as signed in while the server is being asked", async () => {
+    rememberSignedInUser({ id: "u-anna", name: "Anna" });
+    const startedBy = saveStarter();
+    let duringLogout: boolean | null = null;
+    try {
+      await signOut({
+        forgetSignedInUser: () => rememberSignedInUser(null),
+        logout: async () => {
+          duringLogout = ownerStillSignedIn(startedBy);
+        },
+        clearSession: async () => undefined,
+        clearUserScopedQueries: () => undefined,
+        forgetOfflineData: async () => undefined,
+      });
+    } finally {
+      rememberSignedInUser(null);
+    }
+    assert.equal(duringLogout, false);
+  });
+
   it("still clears the local token when the server call fails (network error or already-401)", async () => {
     let sessionCleared = false;
     await signOut({
+      forgetSignedInUser: () => undefined,
       logout: async () => {
         throw new Error("network unreachable");
       },
@@ -46,6 +74,7 @@ describe("signOut", () => {
   it("clears every user-scoped query from the cache", async () => {
     let queriesCleared = false;
     await signOut({
+      forgetSignedInUser: () => undefined,
       logout: async () => undefined,
       clearSession: async () => undefined,
       clearUserScopedQueries: () => {
@@ -59,6 +88,7 @@ describe("signOut", () => {
   it("clears user-scoped queries even when the server call fails", async () => {
     let queriesCleared = false;
     await signOut({
+      forgetSignedInUser: () => undefined,
       logout: async () => {
         throw new Error("network unreachable");
       },
@@ -81,6 +111,7 @@ describe("signOut és a helyszíni másolat", () => {
   it("drops the offline copy from the device", async () => {
     let forgotten = false;
     await signOut({
+      forgetSignedInUser: () => undefined,
       logout: async () => undefined,
       clearSession: async () => undefined,
       clearUserScopedQueries: () => undefined,
@@ -98,6 +129,7 @@ describe("signOut és a helyszíni másolat", () => {
   it("drops it even when the server call fails", async () => {
     let forgotten = false;
     await signOut({
+      forgetSignedInUser: () => undefined,
       logout: async () => {
         throw new Error("network unreachable");
       },
@@ -148,6 +180,7 @@ describe("the local end of a session", () => {
   it("a chosen sign-out drops the drafts before the files are swept", async () => {
     const calls: string[] = [];
     await signOut({
+      forgetSignedInUser: () => undefined,
       logout: async () => undefined,
       ...deps(calls),
       forgetDrafts: async () => {
