@@ -590,22 +590,28 @@ describe("BillingDocumentIssueService", () => {
   });
 
   // WHAT TURNS IT RED: the points' line was deleted from the draft, and the invoice asks for money that was paid with points
-  it("POS-SALE-POINTS: a draft without the points' line stops before the claim, and the window says it too", async () => {
-    const paid = (points: string) =>
+  it("POS-SALE-POINTS: a draft that is not the sum paid, either way, stops before the claim, and the window says it too", async () => {
+    // the draft's gross is 1270
+    const paidOf = (money: number) =>
       setup({
         over: posRow,
         posSale: {
           ...posSale,
-          totalGross: d("1000000"),
-          loyaltyRedeemedPoints: Number(points),
-          loyaltyRedeemedHuf: d(points),
+          totalGross: d(String(money + 500)),
+          loyaltyRedeemedPoints: 500,
+          loyaltyRedeemedHuf: d("500"),
         } as unknown as PosSaleRow,
       });
-    const wrong = paid("999999");
-    await assert.rejects(issue(wrong.service), /Hűségpont/);
-    await assert.rejects(wrong.service.summary("doc-1"), /Hűségpont/);
-    assert.deepEqual([wrong.calls.claim, wrong.calls.generate], [0, 0]);
-    assert.equal((await issue(paid("1").service)).status, "ISSUED");
+    for (const [money, said] of [
+      [770, /több, mint.*hűségponttal fizette/],
+      [1770, /kevesebb, mint.*hűségponttal fizette/],
+    ] as const) {
+      const wrong = paidOf(money);
+      await assert.rejects(issue(wrong.service), said);
+      await assert.rejects(wrong.service.summary("doc-1"), said);
+      assert.deepEqual([wrong.calls.claim, wrong.calls.generate], [0, 0]);
+    }
+    assert.equal((await issue(paidOf(1270).service)).status, "ISSUED");
   });
 
   /*

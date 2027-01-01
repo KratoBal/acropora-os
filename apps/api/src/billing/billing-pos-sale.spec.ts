@@ -577,9 +577,56 @@ describe("the invoice of a sale paid with points", () => {
 
   it("the points' line cannot be left off, with or without a return", () => {
     assert.equal(problem(SALE, "1999"), null);
-    assert.match(problem(SALE, "3000")!, /1\s?999 Ft.*Hűségpont/);
+    assert.match(
+      problem(SALE, "3000")!,
+      /több, mint.*1\s?999 Ft.*töröld ezt a vázlatot/,
+    );
     assert.equal(problem(RETURNED, "1332"), null);
-    assert.match(problem(RETURNED, "2000")!, /1\s?332 Ft.*Hűségpont/);
+    assert.match(
+      problem(RETURNED, "2000")!,
+      /több, mint.*1\s?332 Ft.*töröld ezt a vázlatot/,
+    );
+  });
+
+  it("goods taken off, or brought back since the draft began, leave points that pay for nothing: no smaller invoice goes out", () => {
+    // the draft began before the return, its salt was rewritten to one: 1000 + 1000 - 1001
+    assert.match(
+      problem(RETURNED, "999")!,
+      /999 Ft\) kevesebb.*1\s?332 Ft.*töröld ezt a vázlatot.*az eladás lapjáról/,
+    );
+    // no return, the book was deleted: 2000 - 1001
+    assert.match(problem(SALE, "999")!, /999 Ft\) kevesebb.*1\s?999 Ft/);
+    // the rounding of the form goes through, and not more
+    assert.equal(problem(SALE, "1998"), null);
+    assert.match(problem(SALE, "1997")!, /kevesebb/);
+  });
+
+  it("a draft with goods that came back says to begin again, not to rewrite the quantity", () => {
+    const two = [
+      {
+        kind: "ITEM",
+        productId: "p-1",
+        variantId: "v-1",
+        description: "Só",
+        quantity: "2",
+      },
+    ];
+    const typed = [{ ...two[0]!, productId: null, variantId: null }];
+    for (const lines of [two, typed]) {
+      const said = problem(RETURNED, "1332", { lines })!;
+      assert.match(said, /„Só”.*töröld ezt a vázlatot/);
+      assert.doesNotMatch(said, /írd át/i);
+    }
+  });
+
+  it("a sale paid without points keeps its freedom: fewer goods make a smaller invoice", () => {
+    assert.equal(
+      problem(
+        { ...SALE, loyaltyRedeemedPoints: null, loyaltyRedeemedHuf: null },
+        "999",
+      ),
+      null,
+    );
   });
 
   it("nor be left alone, and it is in forints", () => {
@@ -610,6 +657,8 @@ describe("the invoice of a sale paid with points", () => {
       ).invoice!.holdsReturned;
     assert.equal(holds("1999"), true);
     assert.equal(holds("1332"), false);
+    // a smaller one is not about goods that came back
+    assert.equal(holds("999"), false);
   });
 });
 

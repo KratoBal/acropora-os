@@ -156,27 +156,42 @@ function lineOverKept(
 const nameOf = (description: string) =>
   description.trim().replace(/\s+/g, " ").toLocaleLowerCase("hu");
 
+const paidWithPoints = (sale: PosSaleRow): boolean =>
+  sale.loyaltyRedeemedHuf?.gt(0) ?? false;
+
+/**
+ * THE WAY OUT OF A DRAFT THAT NO LONGER FITS A SALE PAID WITH POINTS: its points' lines were counted for the goods it began with, so
+ * rewriting a quantity does not put it right, and the sale's page offers a new invoice only when the draft is gone.
+ */
+const BEGIN_AGAIN =
+  "Ponttal fizetett eladásnál a számla tételeit nem lehet átírni: töröld ezt a vázlatot, és kezdj új számlát az eladás lapjáról.";
+
 /**
  * NO MORE MONEY THAN WAS PAID FOR WHAT WAS KEPT: on a sale with a return, and on one paid with points (card 3b24c63d), where the
  * points' negative lines have to stay on the invoice. Other sales are not asked: a changed price there is the person's decision.
+ *
+ * `exact`, for the draft of a sale paid with points: NOR LESS. The points' lines stay as they were when goods are taken off, or came
+ * back since the draft began, and the invoice would then take off points that no longer pay for anything on it (barracuda, #3855).
  */
-function moreThanWasPaid(
+function otherThanWasPaid(
   sale: PosSaleRow,
   draft: Pick<PosSaleDraftFacts, "currency" | "grossAmount" | "lines">,
+  exact: boolean,
 ): string | null {
   const returned = sale.lines.reduce(
     (sum, line) => sum.plus(returnedOf(line).gross),
     new Prisma.Decimal(0),
   );
   const anyReturned = sale.lines.some((line) => line.posReturnLines.length > 0);
-  const byPoints = sale.loyaltyRedeemedHuf?.gt(0) ?? false;
+  const byPoints = paidWithPoints(sale);
   if (!anyReturned && !byPoints) return null;
   if (draft.currency !== "HUF")
     return byPoints
       ? `A(z) ${sale.orderNumber} eladás egy részét hűségponttal fizették, ezért a számlája csak forintban készülhet: a pont értéke forintban áll.`
       : `A(z) ${sale.orderNumber} eladásból visszavettek, ezért a számlája csak forintban készülhet: abban fizettek, és abban kapták vissza a pénzt.`;
-  const points = keptLoyaltyOf(sale).huf;
-  const keptMoney = sale.totalGross.minus(returned).minus(points);
+  const keptMoney = sale.totalGross
+    .minus(returned)
+    .minus(keptLoyaltyOf(sale).huf);
   // a line is rounded to a whole forint, and a typed unit price holds two decimals
   const rounding = draft.lines
     .filter((line) => line.kind === "ITEM")
@@ -188,24 +203,27 @@ function moreThanWasPaid(
       new Prisma.Decimal(0),
     );
   const asked = new Prisma.Decimal(draft.grossAmount?.toString() ?? 0);
-  if (!asked.gt(keptMoney.plus(rounding))) return null;
-  const sums = `A számla végösszege (${formatMoney(asked.toString(), "HUF")}) több, mint amennyit a vevő a(z) ${sale.orderNumber} eladásért`;
+  const more = asked.gt(keptMoney.plus(rounding));
+  const less = exact && byPoints && asked.lt(keptMoney.minus(rounding));
+  if (!more && !less) return null;
+  const sums = `A számla végösszege (${formatMoney(asked.toString(), "HUF")}) ${more ? "több" : "kevesebb"}, mint amennyit a vevő a(z) ${sale.orderNumber} eladásért`;
   const paid = formatMoney(keptMoney.toString(), "HUF");
-  return points.gt(0)
-    ? `${sums} pénzben fizetett (${paid}), a többit hűségponttal fizette. A „Hűségpont” sornak a számlán kell maradnia; ha kitörölted, kezdj új számlát az eladás lapjáról.`
+  return byPoints
+    ? `${sums} pénzben fizetett (${paid}), a többit hűségponttal fizette. ${BEGIN_AGAIN}`
     : `${sums} a visszavétel után fizetett (${paid}). Vedd ki, amit visszahozott, vagy kezdj új számlát az eladás lapjáról.`;
 }
 
 /**
  * WHAT CAME BACK, ON A LINE WITHOUT A PRODUCT (barracuda, #3666): a typed line, or one whose product was cleared, has no product to
  * count by. Two limits: no more under the same name than was kept, and no more money than the customer paid less the refund
- * (`moreThanWasPaid`), which also holds a renamed line and a rewritten price. The draft's own content is read, not its
+ * (`otherThanWasPaid`), which also holds a renamed line and a rewritten price. The draft's own content is read, not its
  * time: the editor saves a draft right before it issues it, so an old draft is never older than the return. An issued invoice is read
  * by the same rule (`invoiceHoldsReturned`).
  */
 function returnedStillAsked(
   sale: PosSaleRow,
   draft: Pick<PosSaleDraftFacts, "currency" | "grossAmount" | "lines">,
+  exact: boolean,
 ): string | null {
   const returned = sale.lines.filter((line) => line.posReturnLines.length > 0);
   const items = draft.lines.filter((line) => line.kind === "ITEM");
@@ -226,9 +244,9 @@ function returnedStillAsked(
       new Prisma.Decimal(0),
     );
     if (onDraft.gt(kept))
-      return `A(z) „${typed[0]!.description}” tételből több van a számlán, mint amennyi a(z) ${sale.orderNumber} eladásból a vevőnél maradt: visszavették, vagy egy részét. Vedd ki a tételt, vagy írd át a mennyiséget.`;
+      return `A(z) „${typed[0]!.description}” tételből több van a számlán, mint amennyi a(z) ${sale.orderNumber} eladásból a vevőnél maradt: visszavették, vagy egy részét. ${paidWithPoints(sale) ? BEGIN_AGAIN : "Vedd ki a tételt, vagy írd át a mennyiséget."}`;
   }
-  return moreThanWasPaid(sale, draft);
+  return otherThanWasPaid(sale, draft, exact);
 }
 
 /**
@@ -242,12 +260,12 @@ const invoiceHoldsReturned = (
 ): boolean =>
   sale.lines.some((line) => line.posReturnLines.length > 0) &&
   (lineOverKept(sale, invoice.lines) !== null ||
-    returnedStillAsked(sale, invoice) !== null);
+    returnedStillAsked(sale, invoice, false) !== null);
 
 /**
  * THE INVOICE HOLDS NO MORE GOODS THAN THE SALE (card 159ffef1): the source switches the movement off for EVERY line, so a product
  * added in the editor would leave the shop without ever leaving the stock. Fewer goods, a changed text or price and a line without a
- * product are the person's decision. What was returned since is not on the sale any more (card 0beddccf). Only an invoice: the goods
+ * product are the person's decision, except on a sale paid with points, whose sum is given (`otherThanWasPaid`). What was returned since is not on the sale any more (card 0beddccf). Only an invoice: the goods
  * are handed over and paid, there is nothing to ask an advance for.
  */
 export function posSaleDraftProblem(
@@ -258,16 +276,16 @@ export function posSaleDraftProblem(
     return `A(z) ${sale.orderNumber} pénztári eladásból csak számla készíthető.`;
   // the goods were taken off and the points' lines stayed (card 3b24c63d): no document goes out with a negative sum
   if (Math.round(Number(draft.grossAmount?.toString() ?? 0)) < 0)
-    return `A számla végösszege negatív (${formatMoney(draft.grossAmount!.toString(), "HUF")}): a „Hűségpont” sor több, mint a tételek. Negatív számla nem állítható ki; kezdj újat a(z) ${sale.orderNumber} eladás lapjáról.`;
+    return `A számla végösszege negatív (${formatMoney(draft.grossAmount!.toString(), "HUF")}): a „Hűségpont” sor több, mint a tételek. Negatív számla nem állítható ki. ${BEGIN_AGAIN}`;
   const over = lineOverKept(sale, draft.lines);
-  if (!over) return returnedStillAsked(sale, draft);
+  if (!over) return returnedStillAsked(sale, draft, true);
   const partlyReturned = sale.lines.some(
     (sold) =>
       sold.variant?.productId === over.productId &&
       sold.posReturnLines.length > 0,
   );
   return partlyReturned
-    ? `A(z) „${over.description}” tételből több van a számlán, mint amennyi a(z) ${sale.orderNumber} eladásból a vevőnél maradt: egy részét visszavették. Írd át a mennyiséget, vagy kezdj új számlát az eladás lapjáról.`
+    ? `A(z) „${over.description}” tételből több van a számlán, mint amennyi a(z) ${sale.orderNumber} eladásból a vevőnél maradt: visszavették, vagy egy részét. ${paidWithPoints(sale) ? BEGIN_AGAIN : "Írd át a mennyiséget, vagy kezdj új számlát az eladás lapjáról."}`
     : `A(z) „${over.description}” tételből több van a számlán, mint amennyit a(z) ${sale.orderNumber} eladáson eladtak. Ez a számla nem von le készletet, mert az eladás már levonta: a többit külön számlázd.`;
 }
 
