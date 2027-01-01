@@ -3,7 +3,7 @@
 import { Alert, ConfirmDialog } from "@acropora/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { PilotButton } from "@/components/pilot/pilot-ui";
+import { PilotButton, PilotSelect } from "@/components/pilot/pilot-ui";
 import {
   feedBackfillApi,
   type FeedBackfillRecheck,
@@ -94,19 +94,27 @@ export function FeedBackfillPanel({
   const [confirmRecheck, setConfirmRecheck] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const poll = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // the year asked for; `null` is the server's current one, which its first answer names
+  const [year, setYear] = useState<number | null>(null);
+  const [thisYear, setThisYear] = useState<number | null>(null);
+  // an answer for a year the page has left since is dropped
+  const shown = useRef(year);
 
   const load = useCallback(async () => {
     try {
-      const next = await feedBackfillApi.status(token);
+      const next = await feedBackfillApi.status(token, year ?? undefined);
+      if (shown.current !== year) return;
       setStatus(next);
+      if (year === null) setThisYear(next.year);
       setError(null);
       if (next.running) poll.current = setTimeout(() => void load(), 3000);
     } catch (cause) {
-      setError(errorText(cause));
+      if (shown.current === year) setError(errorText(cause));
     }
-  }, [token]);
+  }, [token, year]);
 
   useEffect(() => {
+    shown.current = year;
     void load();
     return () => {
       if (poll.current) clearTimeout(poll.current);
@@ -117,7 +125,7 @@ export function FeedBackfillPanel({
     setBusy(true);
     setError(null);
     try {
-      const answer = await feedBackfillApi.start(token, apply);
+      const answer = await feedBackfillApi.start(token, apply, status?.year);
       setNotice(startText(answer));
       setControlFailure(
         answer.status === "control-failed" ? answer.control : null,
@@ -176,7 +184,7 @@ export function FeedBackfillPanel({
       ...Object.keys(status.checked),
     ]),
   ];
-  if (series.length === 0) return null;
+  const current = thisYear ?? status.year;
 
   return (
     <section
@@ -187,6 +195,24 @@ export function FeedBackfillPanel({
         <span className="text-sm font-semibold">
           A Számlázz.hu feed visszatöltése {status.year} elejéig
         </span>
+        <PilotSelect
+          chevron
+          aria-label="Év"
+          value={String(year ?? current)}
+          disabled={busy}
+          onChange={(value) => {
+            setNotice(null);
+            setControlFailure(null);
+            setYear(Number(value));
+          }}
+          className="w-[84px] flex-none [&_select]:h-10 [&_select]:pr-8"
+        >
+          {[current, current - 1].map((each) => (
+            <option key={each} value={each}>
+              {each}
+            </option>
+          ))}
+        </PilotSelect>
         {canRun ? (
           <span className="inline-flex flex-wrap gap-2">
             <PilotButton
@@ -209,7 +235,12 @@ export function FeedBackfillPanel({
         A feed csak a bekötése óta hoz számlát. A Számlázz.hu egyszerre egy
         számot ad ki, ezért a kör számonként kérdez, lassítva.
       </p>
-      <ul className="divide-y divide-pilot-grey-100 rounded-xl border border-pilot-grey-200 text-sm">
+      {series.length === 0 ? (
+        <p className="text-sm text-pilot-grey-700">
+          Ebben az évben ({status.year}) még nincs számla a feedben.
+        </p>
+      ) : null}
+      <ul className="divide-y divide-pilot-grey-100 rounded-xl border border-pilot-grey-200 text-sm empty:hidden">
         {series.map((name) => {
           const gap = status.series.find((s) => s.series === name);
           const answers = status.checked[name];

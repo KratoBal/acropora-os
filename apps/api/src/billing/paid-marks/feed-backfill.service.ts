@@ -7,6 +7,7 @@ import {
   feedSeries,
   foreignSeries,
   NOT_OUR_ACCOUNT,
+  ofYear,
   SETTLED_OUTCOMES,
   type FeedControlResult,
   type FeedGapSeries,
@@ -137,24 +138,29 @@ export class FeedBackfillService {
 
   constructor(private readonly feedPull: FeedPullService) {}
 
-  private async gaps(now: Date): Promise<FeedGapSeries[]> {
-    const year = now.getFullYear();
+  private async gaps(year: number): Promise<FeedGapSeries[]> {
     return feedGaps(await this.store.storedNumbers(year), year);
   }
 
-  async status(now = new Date()): Promise<FeedBackfillStatus> {
-    const gaps = await this.gaps(now);
+  /** One year's series and answers: this year's, unless the page asks for another (an invoice series starts again every January). */
+  async status(
+    now = new Date(),
+    year = now.getFullYear(),
+  ): Promise<FeedBackfillStatus> {
+    const gaps = await this.gaps(year);
     return {
       running: this.running,
       last: this.last,
       control: this.control,
-      year: now.getFullYear(),
+      year,
       series: gaps.map((g) => ({
         series: g.series,
         highest: g.highest,
         missing: g.missing.length,
       })),
-      checked: backfillSummary(await this.store.checked()),
+      checked: backfillSummary(
+        (await this.store.checked()).filter((c) => ofYear(c.series, year)),
+      ),
     };
   }
 
@@ -192,6 +198,8 @@ export class FeedBackfillService {
     apply: boolean,
     userId: string,
     now = new Date(),
+    /** the year whose series the round asks or pulls in, from its first question to its last control */
+    year = now.getFullYear(),
   ): Promise<FeedBackfillStart> {
     const phase = apply ? "apply" : "dry";
     if (this.running) return { status: "running" };
@@ -199,7 +207,7 @@ export class FeedBackfillService {
     this.running = { phase, startedAt: now.toISOString(), done: 0, total: 0 };
     let targets: string[];
     try {
-      targets = await this.targets(apply, now);
+      targets = await this.targets(apply, year);
     } catch (error) {
       this.running = null;
       throw error;
@@ -212,7 +220,7 @@ export class FeedBackfillService {
       // a check that cannot fail proves nothing: ask the numbers that EXIST first, and ask nothing else if they are not found
       let results: FeedControlResult[];
       try {
-        results = await this.controlRound(userId, now, true);
+        results = await this.controlRound(userId, year, true);
       } catch (error) {
         this.running = null;
         throw error;
@@ -224,7 +232,7 @@ export class FeedBackfillService {
       }
       if (results.some((r) => r.foreign)) {
         try {
-          targets = await this.targets(apply, now);
+          targets = await this.targets(apply, year);
         } catch (error) {
           this.running = null;
           throw error;
@@ -236,7 +244,7 @@ export class FeedBackfillService {
       }
     }
     this.running.total = targets.length;
-    this.current = this.loop(phase, targets, userId, now).catch(
+    this.current = this.loop(phase, targets, userId, year).catch(
       (error: unknown) =>
         this.logger.error(
           `Feed-visszatöltés (${phase}): váratlanul megállt (${error instanceof Error ? error.name : "UNKNOWN"})`,
@@ -246,8 +254,10 @@ export class FeedBackfillService {
   }
 
   /** dry: every gap not answered for good yet; apply: what Számlázz.hu said it has */
-  private async targets(apply: boolean, now: Date): Promise<string[]> {
-    const checked = await this.store.checked();
+  private async targets(apply: boolean, year: number): Promise<string[]> {
+    const checked = (await this.store.checked()).filter((c) =>
+      ofYear(c.series, year),
+    );
     const settled = new Set(
       checked
         .filter((c) => SETTLED_OUTCOMES.has(c.outcome))
@@ -256,7 +266,7 @@ export class FeedBackfillService {
     const foreign = foreignSeries(checked);
     return apply
       ? checked.filter((c) => c.outcome === "WOULD_STORE").map((c) => c.number)
-      : (await this.gaps(now))
+      : (await this.gaps(year))
           .filter((g) => !foreign.has(g.series))
           .flatMap((g) => g.missing)
           .filter((n) => !settled.has(n));
@@ -265,13 +275,13 @@ export class FeedBackfillService {
   /** One question per payable series: its highest stored number, which the feed holds, so Számlázz.hu has it. */
   private async controlRound(
     userId: string,
-    now: Date,
+    year: number,
     diagnose = false,
   ): Promise<FeedControlResult[]> {
     const results: FeedControlResult[] = [];
     // a series already judged to be outside our account is not asked again
     const foreign = foreignSeries(await this.store.checked());
-    const withGap = (await this.gaps(now)).filter(
+    const withGap = (await this.gaps(year)).filter(
       (g) => g.missing.length > 0 && !foreign.has(g.series),
     );
     for (const [i, gap] of withGap.entries()) {
@@ -360,8 +370,8 @@ export class FeedBackfillService {
     phase: "dry" | "apply",
     numbers: readonly string[],
     userId: string,
-    /** when the round began: the series are of its year, also when the round runs over the new year */
-    startedAt: Date,
+    /** the round's own year, also when the round runs over the new year */
+    year: number,
   ): Promise<void> {
     const outcomes: Record<string, number> = {};
     const noes: { number: string; series: string; detail: string }[] = [];
@@ -404,8 +414,7 @@ export class FeedBackfillService {
         outcomes[recorded.outcome] = (outcomes[recorded.outcome] ?? 0) + 1;
         this.running!.done = i + 1;
       }
-      if (noes.length > 0)
-        await this.revokeNoesIfBroken(noes, userId, startedAt);
+      if (noes.length > 0) await this.revokeNoesIfBroken(noes, userId, year);
       this.logger.log(
         `Feed-visszatöltés ${phase === "apply" ? "BEHÚZÁS" : "száraz"} (user ${userId}): ${numbers.length} szám, ${Object.entries(
           outcomes,
@@ -431,10 +440,10 @@ export class FeedBackfillService {
   private async revokeNoesIfBroken(
     noes: readonly { number: string; series: string; detail: string }[],
     userId: string,
-    startedAt: Date,
+    year: number,
   ): Promise<void> {
     // the control numbers of the round's own year: on January 1st the new year's empty series would pass without a question
-    const results = await this.controlRound(userId, startedAt);
+    const results = await this.controlRound(userId, year);
     if (results.every((r) => r.passed)) return;
     for (const no of noes)
       await this.store.record({

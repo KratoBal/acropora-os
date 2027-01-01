@@ -50,9 +50,11 @@ export type FeedBackfillRecheck =
 
 /** A tárolt Számlázz.hu feed visszatöltése az év elejéig (6fd8c574): állapot, száraz kör, behúzás. */
 export const feedBackfillApi = {
-  status(token: string) {
+  /** `year`: another year than the current one */
+  status(token: string, year?: number) {
+    const query = year ? `?year=${year}` : "";
     return apiRequest<FeedBackfillStatus>(
-      "/billing/paid-marks/feed-backfill",
+      `/billing/paid-marks/feed-backfill${query}`,
       token,
     );
   },
@@ -63,11 +65,11 @@ export const feedBackfillApi = {
       { method: "POST", body: JSON.stringify({ series }) },
     );
   },
-  start(token: string, apply: boolean) {
+  start(token: string, apply: boolean, year?: number) {
     return apiRequest<FeedBackfillStart>(
       "/billing/paid-marks/feed-backfill",
       token,
-      { method: "POST", body: JSON.stringify({ apply }) },
+      { method: "POST", body: JSON.stringify({ apply, year }) },
     );
   },
 };

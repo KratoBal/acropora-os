@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -243,7 +244,9 @@ describe("FeedBackfillPanel", () => {
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("302 számlát");
     fireEvent.click(within(dialog).getByRole("button", { name: "Behúzás" }));
-    await waitFor(() => expect(api.start).toHaveBeenCalledWith("t", true));
+    await waitFor(() =>
+      expect(api.start).toHaveBeenCalledWith("t", true, 2026),
+    );
   });
 
   it("the check asks the dry round", async () => {
@@ -255,7 +258,9 @@ describe("FeedBackfillPanel", () => {
     );
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Ellenőrzés" }));
-    await waitFor(() => expect(api.start).toHaveBeenCalledWith("t", false));
+    await waitFor(() =>
+      expect(api.start).toHaveBeenCalledWith("t", false, 2026),
+    );
   });
 
   it("without the issue right there is no button", async () => {
@@ -365,5 +370,76 @@ describe("FeedBackfillPanel", () => {
       await screen.findByTestId("feed-backfill-control-ok"),
     ).toHaveTextContent("2026/00090 megvan a Számlázz.hu-ban");
     expect(screen.queryByTestId("feed-backfill-control-failed")).toBeNull();
+  });
+
+  // in January the page opens on a year with no invoice yet, and last year's gaps are one choice away
+  const ofYear = (_token: string, year?: number) =>
+    Promise.resolve(
+      year === 2026
+        ? status()
+        : status({ year: 2027, series: [], checked: {} }),
+    );
+
+  it("a year with no invoice yet says so, and last year's gaps are checked as last year's", async () => {
+    api.status.mockImplementation(ofYear);
+    render(<FeedBackfillPanel token="t" canRun />);
+    const years = await screen.findByLabelText("Év");
+    expect(years).toHaveValue("2027");
+    expect(
+      within(years)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["2027", "2026"]);
+    expect(
+      screen.getByText("Ebben az évben (2027) még nincs számla a feedben."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Ellenőrzés a Számlázz.hu-nál" }),
+    ).toBeDisabled();
+
+    fireEvent.change(years, { target: { value: "2026" } });
+    expect(
+      await screen.findByTestId("feed-backfill-series-ACRW-2026"),
+    ).toHaveTextContent("A feedből hiányzik: 405");
+    expect(screen.queryByText(/még nincs számla a feedben/)).toBeNull();
+    // the choice stays: both years are still offered
+    expect(screen.getByLabelText("Év")).toHaveValue("2026");
+    expect(
+      within(screen.getByLabelText("Év")).getAllByRole("option"),
+    ).toHaveLength(2);
+    expect(screen.getByRole("option", { name: "2027" })).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Ellenőrzés a Számlázz.hu-nál" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Ellenőrzés",
+      }),
+    );
+    await waitFor(() =>
+      expect(api.start).toHaveBeenCalledWith("t", false, 2026),
+    );
+  });
+
+  it("a late answer of the year the page has left does not come back", async () => {
+    let late: (value: FeedBackfillStatus) => void = () => undefined;
+    api.status
+      .mockResolvedValueOnce(status({ year: 2027, series: [], checked: {} }))
+      .mockImplementationOnce(() => new Promise((resolve) => (late = resolve)))
+      .mockResolvedValueOnce(
+        status({
+          year: 2027,
+          series: [{ series: "2027", highest: "2027/00002", missing: 1 }],
+          checked: {},
+        }),
+      );
+    render(<FeedBackfillPanel token="t" canRun />);
+    const years = await screen.findByLabelText("Év");
+    fireEvent.change(years, { target: { value: "2026" } });
+    fireEvent.change(years, { target: { value: "2027" } });
+    await screen.findByTestId("feed-backfill-series-2027");
+    await act(async () => late(status()));
+    expect(screen.queryByTestId("feed-backfill-series-ACRW-2026")).toBeNull();
+    expect(screen.getByTestId("feed-backfill-series-2027")).toBeInTheDocument();
   });
 });
