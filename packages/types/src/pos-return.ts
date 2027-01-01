@@ -25,6 +25,17 @@ export interface CreatePosReturnInput {
   refundMethod: PosPaymentMethod;
   note?: string;
   lines: CreatePosReturnLineInput[];
+  /**
+   * What the till's screen said goes back. Required for a sale paid with points, and refused when it is not what the server counts: a
+   * page opened before the points existed, or before another till took something back, would hand out the wrong money.
+   */
+  shown?: PosReturnBack;
+}
+
+/** What goes back for a return: money in whole forints, and whole points. */
+export interface PosReturnBack {
+  money: number;
+  points: number;
 }
 
 export interface PosReturnLineView {
@@ -33,9 +44,25 @@ export interface PosReturnLineView {
   productName: string;
   quantity: string;
   unit: string;
-  /** The money given back for the line, whole forints. */
+  /** What the line is worth, whole forints; of a sale paid with points a part of it goes back in points (`PosReturnView.loyalty`). */
   gross: string;
   restock: boolean;
+}
+
+/** `RESOLVED`: a person put it right by hand. */
+export type PosReturnLoyaltyState =
+  "PENDING" | "DONE" | "DIVERGED" | "RESOLVED";
+
+/** Why the points did not go back and will not by themselves. */
+export type PosReturnLoyaltyReason = "NO_CUSTOMER" | "CONFLICT" | "GAVE_UP";
+
+/** The part of a return that goes back in points. */
+export interface PosReturnLoyalty {
+  points: number;
+  /** What the points were worth at the sale, whole forints. */
+  gross: string;
+  state: PosReturnLoyaltyState;
+  reason: PosReturnLoyaltyReason | null;
 }
 
 export interface PosReturnView {
@@ -44,7 +71,12 @@ export interface PosReturnView {
   saleId: string;
   orderNumber: string;
   refundMethod: PosPaymentMethod;
+  /** What the goods are worth. */
   totalGross: string;
+  /** The money given back: `totalGross` less what went back in points. */
+  refundGross: string;
+  /** `null`: nothing goes back in points. */
+  loyalty: PosReturnLoyalty | null;
   note: string | null;
   performedByName: string | null;
   occurredAt: string;
@@ -63,6 +95,35 @@ export interface PosSaleReturnableLine {
   returnableGross: string;
 }
 
+/** The points a sale was partly paid with, as `posReturnBack` counts with them. */
+export interface PosSaleReturnLoyalty {
+  /** What was paid for the sale's lines together, money and points, whole forints. */
+  paidGross: number;
+  redeemedPoints: number;
+  /** What one point was worth at the sale, whole forints. */
+  pointValueHuf: number;
+  /** What came back before. */
+  returnedGross: number;
+  returnedPoints: number;
+  /**
+   * `true`: the sale can only come back whole, at once. Only where a point was not worth 1 Ft: in parts, rounding would pay points out
+   * as money. Nothing to do with the stock (`PosSaleReturns.wholeOnly`): a damaged piece can still be kept off the shelf.
+   */
+  atOnce: boolean;
+}
+
+/** `GET /pos/returns/loyalty-issues`: returns whose points have not got back, for a person to look at. */
+export interface PosReturnLoyaltyIssue {
+  returnId: string;
+  number: string;
+  saleId: string;
+  orderNumber: string;
+  occurredAt: string;
+  points: number;
+  state: "PENDING" | "DIVERGED";
+  reason: PosReturnLoyaltyReason | null;
+}
+
 /** `GET /pos/sales/:id/returns` */
 export interface PosSaleReturns {
   /** Why nothing can be returned from this sale; `null`: it can. */
@@ -72,6 +133,8 @@ export interface PosSaleReturns {
    * everything that is left can come back, at once, and every piece of it to the stock.
    */
   wholeOnly: boolean;
+  /** `null`: the sale was paid with money only. */
+  loyalty: PosSaleReturnLoyalty | null;
   lines: PosSaleReturnableLine[];
   /** Oldest first. */
   returns: PosReturnView[];
@@ -106,4 +169,25 @@ export function posReturnLineGross(line: {
       ? line.paidGross
       : Math.round((line.paidGross * back) / line.soldQuantity);
   return Math.max(0, due - line.returnedGross);
+}
+
+/**
+ * WHAT OF A RETURN GOES BACK IN POINTS, AND WHAT IN MONEY (card 3b24c63d). The points' share of the goods' worth is the share they paid
+ * of the sale, rounded down to whole points and counted together with the earlier returns: the parts add up to exactly the points
+ * that were used, and money and points together are always what the goods are worth. The last piece brings back every point that is
+ * left, told by the pieces and not by the money: a free line may still be out.
+ */
+export function posReturnBack(
+  loyalty: PosSaleReturnLoyalty | null,
+  now: { gross: number; everythingBack: boolean },
+): PosReturnBack {
+  if (!loyalty) return { money: now.gross, points: 0 };
+  const due = now.everythingBack
+    ? loyalty.redeemedPoints
+    : Math.floor(
+        (loyalty.redeemedPoints * (loyalty.returnedGross + now.gross)) /
+          loyalty.paidGross,
+      );
+  const points = due - loyalty.returnedPoints;
+  return { money: now.gross - points * loyalty.pointValueHuf, points };
 }

@@ -25,6 +25,8 @@ import { MedusaPosLoyaltyShop } from "./pos-loyalty.shop.js";
 import { PosProductSearchRepository } from "./pos-product-search.repository.js";
 import { PosProductSearchService } from "./pos-product-search.service.js";
 import { PosReturnController } from "./pos-return.controller.js";
+import { PosReturnLoyaltyRepository } from "./pos-return-loyalty.repository.js";
+import { PosReturnLoyaltyService } from "./pos-return-loyalty.service.js";
 import { PosReturnRepository } from "./pos-return.repository.js";
 import { PosReturnService } from "./pos-return.service.js";
 import { PosSaleRepository } from "./pos-sale.repository.js";
@@ -63,6 +65,8 @@ import { PosSaleService } from "./pos-sale.service.js";
     PosInternalUseService,
     PosProductSearchRepository,
     PosProductSearchService,
+    PosReturnLoyaltyRepository,
+    PosReturnLoyaltyService,
     PosReturnRepository,
     PosReturnService,
     PosSaleRepository,

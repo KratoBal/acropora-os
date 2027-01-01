@@ -135,6 +135,7 @@ const saleInvoice = (over: Partial<BillingPosSale> = {}): BillingPosSale => ({
 const nothingReturned: PosSaleReturns = {
   refusal: null,
   wholeOnly: false,
+  loyalty: null,
   lines: [
     {
       lineId: "line-1",

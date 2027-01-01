@@ -7,6 +7,7 @@ import {
   PosLoyaltyUnasHealthRepository,
   summarizeLedger,
   summarizeRedemptions,
+  summarizeReturnCredits,
   type UnasPointsHealth,
 } from "./pos-loyalty-unas-health.js";
 import { posLoyaltyUnasConfig } from "./pos-loyalty-unas.rules.js";
@@ -32,11 +33,14 @@ export class PosLoyaltyUnasHealthController {
   async status(): Promise<UnasPointsHealth> {
     const now = new Date();
     const config = posLoyaltyUnasConfig(this.environment);
-    const [accruals, reversals, redemptions] = await Promise.all([
-      this.rows.accruals(now),
-      this.rows.reversals(now),
-      this.rows.redemptions(),
-    ]);
+    const [accruals, reversals, redemptions, returnCredits] = await Promise.all(
+      [
+        this.rows.accruals(now),
+        this.rows.reversals(now),
+        this.rows.redemptions(),
+        this.rows.returnCredits(),
+      ],
+    );
     return {
       generatedAt: now.toISOString(),
       switches: {
@@ -49,6 +53,7 @@ export class PosLoyaltyUnasHealthController {
       accruals: summarizeLedger(accruals, now),
       reversals: summarizeLedger(reversals, now),
       redemptions: summarizeRedemptions(redemptions, now),
+      returnCredits: summarizeReturnCredits(returnCredits, now),
     };
   }
 }

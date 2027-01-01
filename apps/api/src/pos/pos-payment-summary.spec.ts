@@ -169,10 +169,12 @@ describe("summarizePosPayments: the returns", () => {
       at: string,
       refundMethod: "CASH" | "CARD",
       gross: string,
+      points = "0",
     ) => ({
       occurredAt: new Date(at),
       refundMethod,
       totalGross: new Prisma.Decimal(gross),
+      loyaltyHuf: new Prisma.Decimal(points),
     });
     const result = summarizePosPayments(
       "2026-10-28",
@@ -180,7 +182,8 @@ describe("summarizePosPayments: the returns", () => {
       [row("2026-10-28T10:00:00Z", "CARD", "5000")],
       [
         back("2026-10-28T23:30:00Z", "CASH", "2000"), // 00:30 on the 29th
-        back("2026-10-29T10:00:00Z", "CASH", "500"),
+        back("2026-10-29T10:00:00Z", "CASH", "800", "300"), // 300 of it went back in points
+        back("2026-10-29T10:30:00Z", "CARD", "700", "700"), // points only: no drawer paid
         back("2026-10-29T11:00:00Z", "CARD", "100"),
         back("2026-10-30T11:00:00Z", "CARD", "999"), // the padded read
       ],

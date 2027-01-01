@@ -60,6 +60,7 @@ const line = (
 const state = (over: Partial<PosSaleReturns> = {}): PosSaleReturns => ({
   refusal: null,
   wholeOnly: false,
+  loyalty: null,
   // three for 1000 Ft, one of them back already for 333
   lines: [line("l1", 3, 1, 1000, 333), line("l2", 1, 0, 5000, 0)],
   returns: [],
@@ -70,6 +71,8 @@ const recorded = {
   id: "r1",
   number: "VISSZ-1",
   totalGross: "334",
+  refundGross: "334",
+  loyalty: null,
   refundMethod: "CARD",
   lines: [],
 };

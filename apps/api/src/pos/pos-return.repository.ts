@@ -2,7 +2,9 @@ import { ConflictException, Injectable } from "@nestjs/common";
 import { Prisma, Repository, prisma } from "@acropora/database";
 import type {
   PosPaymentMethod,
+  PosReturnBack,
   PosReturnListResponse,
+  PosReturnLoyaltyReason,
   PosReturnView,
 } from "@acropora/types";
 
@@ -20,7 +22,10 @@ import { isUnasMasteredVariant } from "../products/catalog-authority.js";
 import type { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
 import {
   planPosReturn,
+  returnedMoney,
+  shownRefusal,
   type EarlierReturn,
+  type ReturnRedemption,
   type ReturnRequestLine,
   type ReturnSale,
   type VariantQuantity,
@@ -52,6 +57,15 @@ const toView = (row: ReturnRow): PosReturnView => ({
   orderNumber: row.salesOrder.orderNumber,
   refundMethod: row.refundMethod,
   totalGross: row.totalGross.toFixed(0),
+  refundGross: returnedMoney(row).toFixed(0),
+  loyalty: row.loyaltyState
+    ? {
+        points: row.loyaltyPoints,
+        gross: row.loyaltyHuf.toFixed(0),
+        state: row.loyaltyState,
+        reason: row.loyaltyReason as PosReturnLoyaltyReason | null,
+      }
+    : null,
   note: row.note,
   performedByName: row.performedBy.displayName,
   occurredAt: row.occurredAt.toISOString(),
@@ -74,7 +88,17 @@ const SALE_SELECT = {
   warehouseId: true,
   discountPercent: true,
   totalGross: true,
+  loyaltyRedeemedPoints: true,
   loyaltyRedeemedHuf: true,
+  posLoyaltyRedemption: {
+    select: {
+      ledger: true,
+      state: true,
+      points: true,
+      pointValueHuf: true,
+      medusaCustomerId: true,
+    },
+  },
   lines: {
     orderBy: { id: "asc" },
     select: {
@@ -106,6 +130,7 @@ export interface PosReturnFacts {
   id: string;
   channel: string;
   status: string;
+  loyaltyRedeemedPoints: number | null;
   loyaltyRedeemedHuf: Prisma.Decimal | null;
   /** The warehouse the sale's movement took the goods from; `null` when it moved nothing. */
   movementWarehouseId: string | null;
@@ -120,6 +145,8 @@ export interface CreatePosReturnParams {
   refundMethod: PosPaymentMethod;
   note: string | null;
   lines: readonly ReturnRequestLine[];
+  /** What the till's screen said goes back (`shownRefusal`). */
+  shown?: PosReturnBack;
   /** The service's refusal, asked again under the lock. */
   refusal: (facts: PosReturnFacts) => string | null;
 }
@@ -154,6 +181,7 @@ export class PosReturnRepository extends Repository {
       where: { salesOrderId: saleId },
       orderBy: [{ occurredAt: "asc" }, { id: "asc" }],
       select: {
+        loyaltyPoints: true,
         lines: {
           select: { salesOrderLineId: true, quantity: true, gross: true },
         },
@@ -173,6 +201,7 @@ export class PosReturnRepository extends Repository {
       id: order.id,
       channel: order.channel,
       status: order.status,
+      loyaltyRedeemedPoints: order.loyaltyRedeemedPoints,
       loyaltyRedeemedHuf: order.loyaltyRedeemedHuf,
       movementWarehouseId:
         movements.find((movement) => movement.sourceWarehouseId)
@@ -197,6 +226,9 @@ export class PosReturnRepository extends Repository {
             : null,
         })),
         movement: movements.flatMap((movement) => movement.lines),
+        redemption: order.loyaltyRedeemedHuf?.gt(0)
+          ? (order.posLoyaltyRedemption satisfies ReturnRedemption | null)
+          : null,
       },
       earlier: earlier.map((row) => ({
         lines: row.lines.map((line) => ({
@@ -210,6 +242,7 @@ export class PosReturnRepository extends Repository {
           unit: part.unit,
           saleLineId: part.returnLine?.salesOrderLineId ?? null,
         })),
+        loyaltyPoints: row.loyaltyPoints,
       })),
     };
   }
@@ -302,6 +335,9 @@ export class PosReturnRepository extends Repository {
               request: params.lines,
             });
             if (!plan.ok) throw new ConflictException(plan.error);
+            // after the stored return: the same request sent again shows what was true before it was recorded
+            const other = shownRefusal(facts.sale, plan.back, params.shown);
+            if (other) throw new ConflictException(other);
 
             const now = new Date();
             const record = await tx.posReturn.create({
@@ -313,6 +349,13 @@ export class PosReturnRepository extends Repository {
                 occurredAt: now,
                 refundMethod: params.refundMethod,
                 totalGross: plan.totalGross,
+                ...(plan.back.points > 0
+                  ? {
+                      loyaltyPoints: plan.back.points,
+                      loyaltyHuf: plan.totalGross - plan.back.money,
+                      loyaltyState: "PENDING" as const,
+                    }
+                  : {}),
                 note: params.note,
                 lines: {
                   create: plan.lines.map((line) => ({
@@ -418,6 +461,15 @@ export class PosReturnRepository extends Repository {
         syncToUnas: isUnasMasteredVariant(variant),
       })),
     });
+  }
+
+  async one(id: string): Promise<PosReturnView> {
+    return toView(
+      await prisma.posReturn.findUniqueOrThrow({
+        where: { id },
+        include: VIEW_INCLUDE,
+      }),
+    );
   }
 
   async bySale(saleId: string): Promise<PosReturnView[]> {

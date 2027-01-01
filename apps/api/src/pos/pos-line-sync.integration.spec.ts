@@ -8,6 +8,7 @@ import { integrationDatabaseGate } from "../common/integration-database.js";
 import { nincsMaradek } from "../common/takaritas-leltar.js";
 import { ensureMainWarehouse } from "../common/warehouse.util.js";
 import { UnasStockSyncOutboxRepository } from "../inventory/unas-stock-sync-outbox.repository.js";
+import type { PosReturnLoyaltyService } from "./pos-return-loyalty.service.js";
 import { PosReturnRepository } from "./pos-return.repository.js";
 import { PosReturnService } from "./pos-return.service.js";
 import { PosSaleRepository } from "./pos-sale.repository.js";
@@ -32,7 +33,11 @@ describe(
     let userId = "";
     let warehousesBefore: string[] = [];
     const sales = new PosSaleService(new PosSaleRepository());
-    const returns = new PosReturnService(new PosReturnRepository());
+    const returns = new PosReturnService(
+      new PosReturnRepository(),
+      // no sale here is paid with points
+      undefined as unknown as PosReturnLoyaltyService,
+    );
 
     async function sell(
       ...lines: (Omit<CreatePosSaleLineInput, "variantId"> & {

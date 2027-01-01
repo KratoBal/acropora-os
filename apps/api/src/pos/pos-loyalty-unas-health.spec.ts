@@ -9,6 +9,7 @@ import { PosLoyaltyUnasHealthController } from "./pos-loyalty-unas-health.contro
 import {
   summarizeLedger,
   summarizeRedemptions,
+  summarizeReturnCredits,
   type LedgerFacts,
   type PosLoyaltyUnasHealthRepository,
   type RedemptionFacts,
@@ -127,12 +128,47 @@ describe("the UNAS redemption summary (e295215d)", () => {
   });
 });
 
+describe("the points a till return owes", () => {
+  it("are aged from the return, so one stuck for over an hour shows", () => {
+    const { pendingByAge } = summarizeReturnCredits(
+      {
+        states: [{ state: "PENDING", count: 2 }],
+        pendingSince: [minutesAgo(3), minutesAgo(90)],
+        diverged: [],
+      },
+      NOW,
+    );
+    assert.deepEqual(pendingByAge, {
+      under15m: 1,
+      under1h: 0,
+      under24h: 1,
+      over24h: 0,
+    });
+  });
+});
+
 describe("GET /health/pos-loyalty-unas", () => {
   const repository = {
     accruals: async () => facts(),
     reversals: async () =>
       facts({ states: [{ state: "DONE", count: 1 }], diverged: [] }),
     redemptions: async () => redemptionFacts,
+    returnCredits: async () => ({
+      states: [
+        { state: "DONE", count: 4 },
+        { state: "DIVERGED", count: 1 },
+        { state: "PENDING", count: 2 },
+      ],
+      pendingSince: [minutesAgo(3), minutesAgo(90)],
+      diverged: [
+        {
+          salesOrderId: "so_5",
+          orderNumber: "POS-5",
+          reason: "GAVE_UP",
+          updatedAt: minutesAgo(12),
+        },
+      ],
+    }),
   } as unknown as PosLoyaltyUnasHealthRepository;
 
   it("is behind orders.view (the fleet account has it, orders.manage it has not)", () => {
@@ -166,6 +202,24 @@ describe("GET /health/pos-loyalty-unas", () => {
     assert.equal(answer.accruals.diverged[0]?.orderNumber, "POS-9");
     assert.equal(answer.reversals.byState.DONE, 1);
     assert.equal(answer.redemptions.diverged[0]?.reason, "ACCOUNT_CHANGED");
+    // the points a till return owes the customer: the watcher reads them here (3b24c63d)
+    // (the ages count from the clock of the call, so only their sum is fixed here)
+    const { pendingByAge, ...credits } = answer.returnCredits;
+    assert.equal(
+      Object.values(pendingByAge).reduce((sum, n) => sum + n, 0),
+      2,
+    );
+    assert.deepEqual(credits, {
+      byState: { DONE: 4, DIVERGED: 1, PENDING: 2 },
+      diverged: [
+        {
+          salesOrderId: "so_5",
+          orderNumber: "POS-5",
+          reason: "GAVE_UP",
+          updatedAt: "2026-12-03T09:48:00.000Z",
+        },
+      ],
+    });
   });
 
   it("names the redemption switch: on only with the write and the approval", async () => {

@@ -93,6 +93,7 @@ describe("toPosSaleListItem", () => {
         ...row,
         posReturns: amounts.map((amount) => ({
           totalGross: new Prisma.Decimal(amount),
+          loyaltyHuf: new Prisma.Decimal(0),
         })),
       });
     assert.equal(back("100", "27").returnedGross, "127");

@@ -591,6 +591,46 @@ describe("PosLoyaltyScheduler.tick", () => {
     assert.equal(await scheduler.tick(), 2);
   });
 
+  it("the points of the till returns go back whatever the other rounds do, and their failure stops none of them (3b24c63d)", async () => {
+    let credits = 0;
+    const scheduler = new PosLoyaltyScheduler(
+      {
+        retryPending: async () => {
+          throw new Error("db down");
+        },
+      } as unknown as PosLoyaltyService,
+      {
+        retryUnfinished: async () => 0,
+      } as unknown as PosLoyaltyRedemptionService,
+      null,
+      null,
+      null,
+      {
+        retryPending: async () => {
+          credits += 1;
+          return 1;
+        },
+      },
+    );
+    await scheduler.tick();
+    assert.equal(credits, 1);
+    const failing = new PosLoyaltyScheduler(
+      { retryPending: async () => 2 } as unknown as PosLoyaltyService,
+      {
+        retryUnfinished: async () => 0,
+      } as unknown as PosLoyaltyRedemptionService,
+      null,
+      null,
+      null,
+      {
+        retryPending: async () => {
+          throw new Error("db down");
+        },
+      },
+    );
+    assert.equal(await failing.tick(), 2);
+  });
+
   it("an overlapping round is skipped", async () => {
     let release: () => void = () => undefined;
     const slow = new Promise<number>((resolve) => {

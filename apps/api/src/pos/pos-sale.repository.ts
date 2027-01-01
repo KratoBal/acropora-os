@@ -92,7 +92,7 @@ const OUTBOX_STATE_SELECT = {
 const listInclude = {
   customer: { select: { displayName: true } },
   soldBy: { select: { displayName: true } },
-  posReturns: { select: { totalGross: true } },
+  posReturns: { select: { totalGross: true, loyaltyHuf: true } },
   _count: { select: { lines: true } },
 } as const;
 
@@ -226,10 +226,15 @@ export interface PosPaymentRowsQuery {
   };
 }
 
-/// The returns' three columns for the same summary (card 0beddccf).
+/// The returns' columns for the same summary (card 0beddccf).
 export interface PosReturnRowsQuery {
   where: { occurredAt: { gte: Date; lt: Date } };
-  select: { occurredAt: true; refundMethod: true; totalGross: true };
+  select: {
+    occurredAt: true;
+    refundMethod: true;
+    totalGross: true;
+    loyaltyHuf: true;
+  };
 }
 
 export interface PosSaleDatabase extends WarehouseLookupDatabase {
@@ -687,7 +692,12 @@ export class PosSaleRepository extends Repository {
     });
     const returns = await this.saleDatabase.posReturn.findMany({
       where: { occurredAt: range },
-      select: { occurredAt: true, refundMethod: true, totalGross: true },
+      select: {
+        occurredAt: true,
+        refundMethod: true,
+        totalGross: true,
+        loyaltyHuf: true,
+      },
     });
     return summarizePosPayments(from, to, rows, returns);
   }

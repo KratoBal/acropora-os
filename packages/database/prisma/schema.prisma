@@ -11932,11 +11932,25 @@ model PosReturn {
   occurredAt    DateTime
   /// hogyan kapta vissza a pénzt; eltérhet az eladás fizetési módjától
   refundMethod  PosPaymentMethod
-  /// a visszaadott pénz, egész forint
+  /// a visszavett áru értéke, egész forint; a visszaadott pénz ebből `loyaltyHuf` híján (ponttal nem fizetett eladásnál a kettő egy)
   totalGross    Decimal          @db.Decimal(19, 4)
   /// szabad szöveg; „nem adható el” tételnél kötelező (a szolgáltatás őrzi)
   note          String?          @db.VarChar(500)
   createdAt     DateTime         @default(now())
+
+  /// PONTTAL FIZETETT ELADÁS (kártya 3b24c63d): az érték arányos része pontban jár vissza, a beváltáskori ponttértéken.
+  loyaltyPoints    Int                    @default(0)
+  loyaltyHuf       Decimal                @default(0) @db.Decimal(19, 4)
+  /// üres, ha pont nem jár vissza
+  loyaltyState     PosReturnLoyaltyState?
+  /// DIVERGED oka: NO_CUSTOMER, CONFLICT, GAVE_UP; RESOLVED-nél is ez marad
+  loyaltyReason    String?
+  /// a jóváírás sora a webshop főkönyvében (`pos-return:<id>` hivatkozással, tehát az ismétlés nem ír kétszer)
+  loyaltyEntryId   String?
+  loyaltyAttempts  Int                    @default(0)
+  /// az utolsó próba ideje: az ütemező a legrégebben próbált sorral kezdi
+  loyaltyTriedAt   DateTime?
+  loyaltyLastError String?
 
   salesOrder  SalesOrder       @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
   performedBy User             @relation("PosReturnPerformedBy", fields: [performedById], references: [id], onDelete: Restrict)
@@ -11946,6 +11960,18 @@ model PosReturn {
   @@index([salesOrderId])
   @@index([occurredAt])
   @@index([performedById])
+  @@index([loyaltyState, loyaltyTriedAt])
+}
+
+/// A visszavétellel visszajáró pont útja a webshop főkönyvébe (kártya 3b24c63d).
+enum PosReturnLoyaltyState {
+  /// a jóváírás még nem ment át; az ütemező pótolja
+  PENDING
+  DONE
+  /// nem ment át, és magától nem is fog: ember dönt (`loyaltyReason`)
+  DIVERGED
+  /// ember rendezte kézzel; a neve és a megjegyzése az audit-naplóban
+  RESOLVED
 }
 
 model PosReturnLine {
@@ -11953,7 +11979,7 @@ model PosReturnLine {
   returnId         String
   salesOrderLineId String
   quantity         Decimal @db.Decimal(19, 6)
-  /// a tételre visszaadott pénz, egész forint
+  /// a tétel értéke, egész forint (ponttal fizetett eladásnál ennek egy része pontban megy vissza)
   gross            Decimal @db.Decimal(19, 4)
   /// hamis: „nem adható el”, a készletre nem került vissza
   restock          Boolean

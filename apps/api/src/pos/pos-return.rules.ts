@@ -1,7 +1,11 @@
 import {
+  formatMoney,
+  posReturnBack,
   posReturnLineGross,
   posSalePaidLineGross,
+  type PosReturnBack,
   type PosSaleReturnableLine,
+  type PosSaleReturnLoyalty,
 } from "@acropora/types";
 import { Prisma } from "@acropora/database";
 
@@ -47,6 +51,8 @@ export interface ReturnSale {
   lines: readonly ReturnSaleLine[];
   /** What the sale's stock movement took, one row per variant. */
   movement: readonly VariantQuantity[];
+  /** The points it was partly paid with; `null`: money only. */
+  redemption: ReturnRedemption | null;
 }
 
 export interface EarlierReturn {
@@ -57,6 +63,18 @@ export interface EarlierReturn {
   }[];
   /** `saleLineId` is `null` where everything left came back at once and the pieces belong to no line. */
   stock: readonly (VariantQuantity & { saleLineId: string | null })[];
+  /** What of it went back in points. */
+  loyaltyPoints: number;
+}
+
+/** The points the sale was partly paid with, as they were taken off at the till (`PosLoyaltyRedemption`). */
+export interface ReturnRedemption {
+  ledger: "MEDUSA" | "UNAS";
+  state: string;
+  points: number;
+  pointValueHuf: number;
+  /** Whose points they were in the webshop's ledger: they go back to the same account. */
+  medusaCustomerId: string | null;
 }
 
 export interface ReturnRequestLine {
@@ -80,6 +98,8 @@ export type ReturnPlan =
       /** Comes back to the stock without belonging to a line (`wholeOnly`). */
       unassignedStock: VariantQuantity[];
       totalGross: number;
+      /** How the worth of the goods goes back. */
+      back: PosReturnBack;
     }
   | { ok: false; error: string };
 
@@ -318,28 +338,100 @@ export function planPosReturn(input: {
         "A visszavétel több árut tenne vissza a készletre, mint amennyit az eladás levont, ezért nem rögzíthető.",
       );
   }
-  return { ok: true, lines, unassignedStock, totalGross };
+  const everythingBack = [...states.values()].every((state) =>
+    state.left.eq(asked.get(state.line.id)?.quantity ?? ZERO),
+  );
+  const loyalty = returnLoyalty(sale, earlier);
+  if (loyalty?.atOnce && !everythingBack)
+    return refuse(
+      `A(z) ${sale.orderNumber} eladásnál egy pont ${formatMoney(String(loyalty.pointValueHuf), "HUF")} volt, ezért csak egyben, minden tételével együtt vehető vissza.`,
+    );
+  return {
+    ok: true,
+    lines,
+    unassignedStock,
+    totalGross,
+    back: posReturnBack(loyalty, { gross: totalGross, everythingBack }),
+  };
 }
+
+/** The points side of the sale, the earlier returns counted in; `null`: it was paid with money only. */
+export function returnLoyalty(
+  sale: ReturnSale,
+  earlier: readonly EarlierReturn[],
+): PosSaleReturnLoyalty | null {
+  if (!sale.redemption) return null;
+  const { points, pointValueHuf } = sale.redemption;
+  return {
+    // the lines' rounded sum: a receipt discount can leave the sale's own total on a fraction
+    paidGross: lineStates(sale, earlier).reduce(
+      (sum, state) => sum + state.paidGross,
+      0,
+    ),
+    redeemedPoints: points,
+    pointValueHuf,
+    returnedGross: earlier
+      .flatMap((row) => row.lines)
+      .reduce((sum, line) => sum + line.gross.toNumber(), 0),
+    returnedPoints: earlier.reduce((sum, row) => sum + row.loyaltyPoints, 0),
+    atOnce: pointValueHuf !== 1,
+  };
+}
+
+/**
+ * WHAT THE TILL SHOWED HAS TO BE WHAT GOES BACK. A page from before the points, or one left open while another till took something
+ * back, would hand out the full price in cash while the points go back as well.
+ */
+export function shownRefusal(
+  sale: ReturnSale,
+  back: PosReturnBack,
+  shown: PosReturnBack | undefined,
+): string | null {
+  if (!shown && !sale.redemption) return null;
+  if (shown?.money === back.money && shown.points === back.points) return null;
+  return `A képernyőn nem az áll, ami a vevőnek jár: ${formatMoney(String(back.money), "HUF")}${back.points > 0 ? ` és ${back.points} pont` : ""}. Frissítsd az eladás lapját, és rögzítsd újra; most semmi nem történt.`;
+}
+
+/** The money a return gave back: the goods' worth less what went back in points. */
+export const returnedMoney = (row: {
+  totalGross: Prisma.Decimal;
+  loyaltyHuf: Prisma.Decimal;
+}): Prisma.Decimal => row.totalGross.minus(row.loyaltyHuf);
 
 /** The money given back over a sale's returns, for the lists; `null`: nothing came back (a free line gives 0). */
 export const posReturnedGross = (
-  returns: readonly { totalGross: Prisma.Decimal }[],
+  returns: readonly {
+    totalGross: Prisma.Decimal;
+    loyaltyHuf: Prisma.Decimal;
+  }[],
 ): string | null =>
   returns.length === 0
     ? null
     : returns
-        .reduce((sum, row) => sum.plus(row.totalGross), new Prisma.Decimal(0))
+        .reduce((sum, row) => sum.plus(returnedMoney(row)), ZERO)
         .toString();
 
 /** Why nothing can be returned from this sale at all; `null`: it can. */
 export function posReturnRefusal(sale: {
   orderNumber: string;
   status: string;
+  loyaltyRedeemedPoints: number | null;
   loyaltyRedeemedHuf: Prisma.Decimal | null;
+  redemption: ReturnRedemption | null;
 }): string | null {
   if (sale.status !== "COMPLETED")
     return `A(z) ${sale.orderNumber} eladás nincs lezárva, ezért nem vehető vissza belőle semmi.`;
-  if (sale.loyaltyRedeemedHuf?.gt(0))
-    return `A(z) ${sale.orderNumber} eladás egy részét hűségponttal fizették. Ilyen eladás visszavétele itt még nem rögzíthető.`;
+  if (!sale.loyaltyRedeemedHuf?.gt(0)) return null;
+  const { redemption } = sale;
+  if (redemption?.ledger === "UNAS")
+    return `A(z) ${sale.orderNumber} eladás pontját a régi webshop egyenlegéből vonták le, oda a pénztár nem tud visszaírni. Ez a visszavétel itt nem rögzíthető.`;
+  // the points that go back are counted from this record: one that does not fit the sale would make or lose the customer's points
+  if (
+    !redemption?.medusaCustomerId ||
+    redemption.state !== "COMPLETED" ||
+    redemption.points !== sale.loyaltyRedeemedPoints ||
+    !sale.loyaltyRedeemedHuf.eq(redemption.points * redemption.pointValueHuf)
+  )
+    return `A(z) ${sale.orderNumber} eladás egy részét hűségponttal fizették, de a pont levonásának adata hiányzik vagy nem egyezik az eladással, ezért nem tudjuk, mennyi jár vissza. Ez a visszavétel itt nem rögzíthető.`;
   return null;
 }

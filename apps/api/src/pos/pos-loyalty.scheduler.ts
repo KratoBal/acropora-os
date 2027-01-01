@@ -12,6 +12,7 @@ import { PosLoyaltyService } from "./pos-loyalty.service.js";
 import { PosLoyaltyReversalService } from "./pos-loyalty-reversal.service.js";
 import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
 import { PosLoyaltyUnasRedemptionService } from "./pos-loyalty-unas-redemption.service.js";
+import { PosReturnLoyaltyService } from "./pos-return-loyalty.service.js";
 
 /** Az első kör az indulás után (a modulok és az adatbázis-kapcsolat előbb). */
 export const POS_LOYALTY_START_DELAY_MS = 2 * 60_000;
@@ -54,7 +55,28 @@ export class PosLoyaltyScheduler implements OnModuleInit, OnModuleDestroy {
       PosLoyaltyUnasRedemptionService,
       "retryUnfinished"
     > | null = null,
+    // the points a till return gives back (3b24c63d): the waiting credits ride the same tick; by token
+    @Optional()
+    @Inject(PosReturnLoyaltyService)
+    private readonly returnCredits: Pick<
+      PosReturnLoyaltyService,
+      "retryPending"
+    > | null = null,
   ) {}
+
+  /** The waiting credits of the till returns. Its own guard, and no switch: what was taken off goes back. */
+  private async retryReturnCredits(now: Date): Promise<void> {
+    if (!this.returnCredits) return;
+    try {
+      const done = await this.returnCredits.retryPending(now);
+      if (done > 0)
+        this.logger.log(`POS visszavétel: ${done} pont-jóváírás utólag átment`);
+    } catch (error) {
+      this.logger.warn(
+        `POS visszavétel: a pontok köre hibázott: ${error instanceof Error ? error.name : "ismeretlen hiba"}`,
+      );
+    }
+  }
 
   /** A UNAS-beváltás elveszett vagy félbemaradt visszaírásai (e295215d). Külön őr: a hibája a többi kört nem viszi el. */
   private async releaseUnasRedemptions(now: Date): Promise<void> {
@@ -130,6 +152,8 @@ export class PosLoyaltyScheduler implements OnModuleInit, OnModuleDestroy {
     if (this.running) return 0;
     this.running = true;
     try {
+      // first: what the customer is owed does not wait behind the accruals, whose failure ends the tick
+      await this.retryReturnCredits(now);
       const accrued = await this.loyalty.retryPending(now);
       if (accrued > 0)
         this.logger.log(`POS hűségpont: ${accrued} jóváírás utólag átment`);

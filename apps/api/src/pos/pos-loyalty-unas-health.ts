@@ -78,6 +78,22 @@ export interface UnasPointsHealth {
   accruals: UnasPointsLedgerSummary;
   reversals: UnasPointsLedgerSummary;
   redemptions: UnasRedemptionSummary;
+  /** A bolti visszavétellel visszajáró pont (3b24c63d): a webshop főkönyvébe megy, nem a UNAS-ba; ugyanaz az őr olvassa. */
+  returnCredits: ReturnCreditSummary;
+}
+
+export interface ReturnCreditSummary {
+  byState: Record<string, number>;
+  /** A várakozó sorok kora a visszavétel óta: egy órán túl a sor beragadt. */
+  pendingByAge: PendingAgeBuckets;
+  /** Emberi döntésre vár (legfeljebb 50), a legújabb elöl; az `updatedAt` az utolsó próba ideje. */
+  diverged: UnasPointsDivergedRow[];
+}
+
+export interface ReturnCreditFacts {
+  states: { state: string; count: number }[];
+  pendingSince: Date[];
+  diverged: LedgerFacts["diverged"];
 }
 
 /** Az összesítés nyers adatai egy táblából (jóváírás vagy visszavonás), ahogy a lekérdezések adják. */
@@ -160,6 +176,23 @@ export function summarizeRedemptions(
       redemptionId: row.id,
       reason: row.reason,
       points: row.points,
+      updatedAt: row.updatedAt.toISOString(),
+    })),
+  };
+}
+
+/** A visszajáró pontok összesítése (adatbázis nélkül mérhető). */
+export function summarizeReturnCredits(
+  facts: ReturnCreditFacts,
+  now: Date,
+): ReturnCreditSummary {
+  return {
+    byState: Object.fromEntries(
+      facts.states.map((row) => [row.state, row.count]),
+    ),
+    pendingByAge: ageBuckets(facts.pendingSince, now),
+    diverged: facts.diverged.map((row) => ({
+      ...row,
       updatedAt: row.updatedAt.toISOString(),
     })),
   };
@@ -260,6 +293,47 @@ export class PosLoyaltyUnasHealthRepository {
       })),
       openUpdatedAt: open.map((row) => row.updatedAt),
       diverged,
+    };
+  }
+
+  /** A bolti visszavétellel visszajáró pontok. */
+  async returnCredits(): Promise<ReturnCreditFacts> {
+    const [states, pending, diverged] = await Promise.all([
+      prisma.posReturn.groupBy({
+        by: ["loyaltyState"],
+        where: { loyaltyState: { not: null } },
+        _count: { _all: true },
+      }),
+      prisma.posReturn.findMany({
+        where: { loyaltyState: "PENDING" },
+        select: { occurredAt: true },
+      }),
+      prisma.posReturn.findMany({
+        where: { loyaltyState: "DIVERGED" },
+        orderBy: { occurredAt: "desc" },
+        take: DIVERGED_LIMIT,
+        select: {
+          salesOrderId: true,
+          loyaltyReason: true,
+          loyaltyTriedAt: true,
+          occurredAt: true,
+          salesOrder: { select: { orderNumber: true } },
+        },
+      }),
+    ]);
+    return {
+      states: states.flatMap((row) =>
+        row.loyaltyState
+          ? [{ state: row.loyaltyState, count: row._count._all }]
+          : [],
+      ),
+      pendingSince: pending.map((row) => row.occurredAt),
+      diverged: diverged.map((row) => ({
+        salesOrderId: row.salesOrderId,
+        orderNumber: row.salesOrder.orderNumber,
+        reason: row.loyaltyReason,
+        updatedAt: row.loyaltyTriedAt ?? row.occurredAt,
+      })),
     };
   }
 
