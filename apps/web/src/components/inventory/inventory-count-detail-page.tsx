@@ -788,8 +788,9 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   const scannable = Boolean(
     detail && canManage && isEditableCount(detail.status),
   );
-  // on a computer the reader can start at once; a phone would open its keyboard for nothing
-  useEffect(() => {
+  // on a computer the reader can start at once; a phone would open its keyboard for nothing. In the same step as the fields appear:
+  // a moment later it would take the focus back from a field somebody has already stepped into
+  useLayoutEffect(() => {
     if (scannable && hasFinePointer())
       scanForm.current?.querySelector("input")?.focus({ preventScroll: true });
   }, [scannable]);
