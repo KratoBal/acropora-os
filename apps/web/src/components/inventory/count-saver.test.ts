@@ -129,6 +129,33 @@ describe("the saves of a count", () => {
     expect(hooks.onConflict).toHaveBeenCalledTimes(2);
   });
 
+  it("knows the number it waited for, also when the page sends the key without a value", async () => {
+    const line = saver();
+    line.save({ lineId: "a", value: 5, seen: null, decidedOver: undefined });
+    line.save({ lineId: "a", value: 6, seen: null, decidedOver: undefined });
+    answers[0]!.reject(new ApiError("Nincs hálózat.", 0));
+    await settle();
+    expect(hooks.onFailed.mock.calls[0]![0]).toMatchObject({
+      value: 6,
+      decidedOver: 5,
+    });
+  });
+
+  it("asks about every number of the counter's that did not arrive, and only about the last when the others did", async () => {
+    const line = saver();
+    const sum = { value: 8, seen: null, decidedOver: 5, typed: 8, overOwn: 3 };
+    line.save({ lineId: "a", ...sum });
+    answers[0]!.reject(changed);
+    await vi.waitFor(() => expect(hooks.onConflict).toHaveBeenCalledTimes(1));
+    expect(hooks.onConflict.mock.calls[0]![0]).toMatchObject({ typed: 8 });
+    // the 5 had arrived after all: 8 goes over it, and a colleague's number after that is about the 3
+    standing = { value: 5, own: true };
+    line.save({ lineId: "a", ...sum });
+    answers[1]!.reject(changed);
+    await vi.waitFor(() => expect(calls).toHaveLength(3));
+    expect(calls[2]).toMatchObject({ value: 8, seen: 5, typed: 3 });
+  });
+
   it("without the fresh count the number is named as not saved", async () => {
     hooks.reload.mockRejectedValue(new Error("x"));
     saver().save({ lineId: "a", value: 5, seen: null });

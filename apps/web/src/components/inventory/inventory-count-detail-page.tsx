@@ -31,7 +31,13 @@ import {
   type InventoryCountDetail,
   type InventoryCountStatus,
 } from "@acropora/types";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { useReturnTo } from "@/components/navigation-history";
@@ -577,18 +583,26 @@ function without<Value>(
 /** A number the server did not take, with what a later save of it needs. */
 type UnsavedCount = Pick<
   CountSave,
-  "value" | "seen" | "decidedOver" | "typed"
+  "value" | "seen" | "decidedOver" | "typed" | "overOwn"
 > & { message: string };
 
 interface OpenChoice extends CountChoice {
-  id: number;
   seen: number | null;
-  decidedOver?: number;
+  /** the standing number is the counter's own and not saved: how much of it is theirs (`CountSave.typed`) */
+  ownTyped?: number;
   /** the colleague's number the server holds: "Mégsem" gives up the typed one */
   conflict: boolean;
   /** the product scanned right behind the number */
   jumpTo?: string;
 }
+
+/**
+ * A question that is not open yet. A server's refusal brings its numbers with it. A product scanned again has only the new number: what it
+ * is added to is read when the question opens, after the save of the number before it has ended one way or the other (acrobot 88708).
+ */
+type WaitingChoice = { id: number; lineId: string; typed: number } & (
+  { refused: OpenChoice } | { refused?: undefined; jumpTo?: string }
+);
 
 /** A mouse, so a computer: a field can take the focus without a phone keyboard opening. */
 function hasFinePointer(): boolean {
@@ -634,7 +648,11 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   // numbers the server did not take: the scanner's card names them until they are saved
   const [unsaved, setUnsaved] = useState<Record<string, UnsavedCount>>({});
   // the products that already have a number and got another one: asked one by one
-  const [choices, setChoices] = useState<OpenChoice[]>([]);
+  const [choices, setChoices] = useState<WaitingChoice[]>([]);
+  // the question on the screen: its numbers do not change under the finger
+  const [asking, setAsking] = useState<(OpenChoice & { id: number }) | null>(
+    null,
+  );
   const choiceId = useRef(0);
   // the line scanned again though it has a number: what is typed into it next is asked about
   const recountLine = useRef<string | null>(null);
@@ -747,8 +765,9 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       lineId,
       String(value),
     ]);
-    const typed = Object.entries(lineDrafts).filter(([, draft]) =>
-      draft.trim(),
+    // a number that was not saved is kept before what is being typed after it
+    const typed = Object.entries(lineDrafts).filter(
+      ([lineId, draft]) => draft.trim() && !(lineId in unsaved),
     );
     writeStoredDrafts(countId, Object.fromEntries([...kept, ...typed]));
     writeStoredUnsaved(countId, unsaved);
@@ -924,31 +943,34 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     // the next product's barcode landed in this field: it is a scan, and the number before it is this line's count
     const jumpTo = entry.kind === "scan" ? entry.line.id : undefined;
     const value = entry.kind === "scan" ? entry.count : entry.value;
+    const waits = again
+      ? undefined
+      : choices.find((row) => row.lineId === lineId && !row.refused);
     if (value === null) resetDraft(lineId);
-    else {
+    else if (waits) {
+      // the field holds the number of a question that has not opened yet: it is put right there
       setDraft(lineId, String(value));
-      const standing = again ? standingCount(lineId) : null;
-      const line = lineOf(lineId);
-      if (standing && line) {
+      setChoices((previous) =>
+        previous.map((row) =>
+          row.id === waits.id ? { ...row, typed: value } : row,
+        ),
+      );
+    } else {
+      setDraft(lineId, String(value));
+      if (again && standingCount(lineId)) {
+        const opens = saver.pending(lineId) === undefined;
         setChoices((previous) => [
           ...previous,
           {
             id: ++choiceId.current,
             lineId,
-            productName: line.productName,
-            sku: line.sku,
-            base: standing.value,
-            baseBy: standing.own ? "te, az imént" : countedByLabel(line),
             typed: value,
-            seen: seenOn(lineId),
-            decidedOver: standing.own ? standing.value : undefined,
-            conflict: false,
-            jumpTo,
+            jumpTo: opens ? jumpTo : undefined,
           },
         ]);
-        return;
-      }
-      storeLineCount(lineId, value, byEnter || jumpTo !== undefined);
+        // while the number before it is on its way the counting goes on
+        if (opens) return;
+      } else storeLineCount(lineId, value, byEnter || jumpTo !== undefined);
     }
     if (jumpTo) jumpToLine(jumpTo);
     else toScanner();
@@ -994,13 +1016,15 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   };
 
   const saveAgain = () => {
-    for (const { line, value, seen, decidedOver, typed } of unsavedLines) {
+    for (const row of unsavedLines) {
+      const { line, value, seen, decidedOver, typed, overOwn } = row;
       saver.save({
         lineId: line.id,
         value,
         seen,
         decidedOver,
         typed,
+        overOwn,
         repeat: true,
       });
       setUnsaved((previous) => without(previous, line.id));
@@ -1010,29 +1034,31 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
 
   const answerChoice = (choice: OpenChoice, answer: CountAnswer) => {
     const { lineId } = choice;
-    setChoices((previous) => previous.filter((row) => row.id !== choice.id));
+    setAsking(null);
     if (answer === "cancel") {
       if (choice.conflict) dropDraft(lineId);
       else resetDraft(lineId);
     } else {
-      const value =
-        answer === "add" ? addCounts(choice.base, choice.typed) : choice.typed;
+      const { base, typed, ownTyped } = choice;
+      const add = answer === "add";
+      const value = add ? addCounts(base, typed) : typed;
       setDraft(lineId, String(value));
       setLineErrors((previous) => without(previous, lineId));
-      // the earlier number was on its way when the question opened, and has arrived since
+      // the earlier number was not known to be saved when the question opened, and it turned out since that it is
       const line = lineOf(lineId);
       const arrived =
-        choice.decidedOver !== undefined &&
+        ownTyped !== undefined &&
         line?.countedQty != null &&
-        Number(line.countedQty) === choice.decidedOver &&
+        Number(line.countedQty) === base &&
         isOwn(line);
+      const overUnsaved = ownTyped !== undefined && !arrived;
       // the sum itself goes, over the number it was made from: sent twice it is the same number
       saver.save({
         lineId,
         value,
-        seen: arrived ? choice.decidedOver! : choice.seen,
-        decidedOver: choice.decidedOver,
-        typed: choice.typed,
+        seen: arrived ? base : choice.seen,
+        typed: add && overUnsaved ? addCounts(ownTyped, typed) : typed,
+        ...(overUnsaved ? { decidedOver: base, overOwn: typed } : {}),
       });
       setUnsaved((previous) => without(previous, lineId));
     }
@@ -1077,7 +1103,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       setUnsaved((previous) => without(previous, lineId));
       setBarcodeNotice(countedNotice(lineId, value));
     },
-    onFailed: ({ lineId, value, seen, decidedOver, typed }, cause) =>
+    onFailed: ({ lineId, value, seen, decidedOver, typed, overOwn }, cause) =>
       setUnsaved((previous) => ({
         ...previous,
         [lineId]: {
@@ -1085,6 +1111,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
           seen,
           decidedOver,
           typed,
+          overOwn,
           message:
             cause instanceof Error
               ? cause.message
@@ -1094,25 +1121,76 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     onConflict: ({ lineId, value, typed }, line, fresh, order) => {
       showDetail(fresh, order, lineId);
       const base = Number(line.countedQty);
-      // the window takes the keyboard: half a code must not stay in the scanner for the next scan to continue
-      setScanValue("");
+      const mine = typed ?? value;
       setChoices((previous) => [
         ...previous,
         {
           id: ++choiceId.current,
           lineId,
-          productName: line.productName,
-          sku: line.sku,
-          base,
-          baseBy: countedByLabel(line),
-          typed: typed ?? value,
-          seen: base,
-          conflict: true,
+          typed: mine,
+          refused: {
+            lineId,
+            productName: line.productName,
+            sku: line.sku,
+            base,
+            baseBy: countedByLabel(line),
+            typed: mine,
+            seen: base,
+            conflict: true,
+          },
         },
       ]);
     },
     onBusy: setSavingLineIds,
   };
+
+  /*
+    ONE QUESTION AT A TIME, THE REFUSED NUMBERS FIRST. A product scanned again is asked about only when no save of its line is on its way:
+    the number under the new one is then surely saved, or surely not, and the sum takes both (barracuda, #3875: 5 not saved, a colleague's
+    7, and 3 more end at 15, whichever answer comes first).
+  */
+  const nextChoice =
+    asking || inCountField
+      ? undefined
+      : (choices.find((row) => row.refused) ??
+        choices.find((row) => !savingLineIds.includes(row.lineId)));
+  const openNextChoice = () => {
+    if (!nextChoice) return;
+    const { id, lineId, typed } = nextChoice;
+    setChoices((previous) => previous.filter((row) => row.id !== id));
+    // the window takes the keyboard: half a code must not stay in the scanner for the next scan to continue
+    setScanValue("");
+    if (nextChoice.refused) {
+      setAsking({ id, ...nextChoice.refused });
+      return;
+    }
+    const line = lineOf(lineId);
+    const standing = standingCount(lineId);
+    if (!line || !standing) {
+      storeLineCount(lineId, typed, false);
+      return;
+    }
+    const notSaved = unsaved[lineId];
+    setAsking({
+      id,
+      lineId,
+      productName: line.productName,
+      sku: line.sku,
+      base: standing.value,
+      baseBy: notSaved ? "te, az imént" : countedByLabel(line),
+      typed,
+      seen: seenOn(lineId),
+      ownTyped: notSaved ? (notSaved.typed ?? notSaved.value) : undefined,
+      conflict: false,
+      jumpTo: nextChoice.jumpTo,
+    });
+  };
+  const nextChoiceId = nextChoice?.id;
+  useLayoutEffect(() => {
+    openNextChoice();
+    // once per question: what it shows is read when it opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nextChoiceId]);
 
   const jumpToLine = (lineId: string) => {
     if (!detail) return;
@@ -1275,7 +1353,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       ? "Egy szám mentése még fut, utána zárható le."
       : unsavedLines.length > 0
         ? "Van el nem mentett szám (a beolvasó mellett látod), előbb azt mentsd el."
-        : choices.length > 0
+        : asking || choices.length > 0
           ? "Egy számról még döntened kell, utána zárható le."
           : null;
   const uncounted = lines.filter((line) => line.countedQty === null).length;
@@ -1594,12 +1672,12 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                 />
               ) : null}
 
-              {choices[0] && !inCountField ? (
+              {asking ? (
                 <InventoryCountChoiceDialog
-                  key={choices[0].id}
-                  choice={choices[0]}
-                  waiting={choices.length - 1}
-                  onAnswer={(answer) => answerChoice(choices[0]!, answer)}
+                  key={asking.id}
+                  choice={asking}
+                  waiting={choices.length}
+                  onAnswer={(answer) => answerChoice(asking, answer)}
                 />
               ) : null}
             </div>
