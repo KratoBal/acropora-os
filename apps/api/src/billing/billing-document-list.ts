@@ -722,6 +722,8 @@ const isGiftCardMethod = (paymentMethod: string | null) =>
 
 export function externalPaymentFields(
   row: {
+    /** The feed's kind: a cancellation (`SS`) has no payment of its own. */
+    kindCode: string;
     grossAmount: Prisma.Decimal;
     paidAmount: Prisma.Decimal;
     lastPaymentDate: Date | null;
@@ -746,7 +748,8 @@ export function externalPaymentFields(
     lastPaymentDate: null,
     paymentSource: null,
   } as const;
-  if (row.cancelled) return none;
+  // the cancellation is not a debt either: it read „Kifizetve” or „Nincs fizetve” by the payment method it copies (card 84353e79)
+  if (row.cancelled || row.kindCode.toUpperCase() === "SS") return none;
   const decimals = row.currency.toUpperCase() === "HUF" ? 0 : 2;
   const recorded = (paymentsKnown: boolean) => ({
     paymentState: paymentStateOf({
