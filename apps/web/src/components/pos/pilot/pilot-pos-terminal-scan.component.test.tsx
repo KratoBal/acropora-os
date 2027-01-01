@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { PosProductSearchResult, Session } from "@acropora/types";
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -79,6 +79,8 @@ function keys(input: HTMLInputElement, text: string, selected = true) {
 function type(input: HTMLInputElement, text: string, selected = true) {
   let value = selected ? "" : input.value;
   for (const key of text) {
+    // the reader holds Shift before a capital
+    if (/\p{Lu}/u.test(key)) fireEvent.keyDown(input, { key: "Shift" });
     fireEvent.keyDown(input, { key });
     if (/\d/.test(key)) value += key;
     fireEvent.change(input, { target: { value } });
@@ -109,22 +111,30 @@ describe("a number field of the till's cart and the scanner", () => {
     expect(search().value).toBe("");
   });
 
-  it.each([
-    ["Mennyiség (db)", "1", CODE],
-    ["Egységár (Ft, bruttó)", "24900", CODE],
+  const FIELDS = [
+    ["Mennyiség (db)", "1"],
+    ["Egységár (Ft, bruttó)", "24900"],
     // the discount would have been cut to 100%: everything for nothing
-    ["Red Sea ReefMat 500 kedvezmény", "0", CODE],
-    ["Végösszeg kedvezmény", "0", CODE],
-    // the reader's ö for 0 on a Hungarian computer
-    ["Mennyiség (db)", "1", "426ö11945ö486"],
-  ])(
-    "%s gets its number back, and the code is searched for",
-    async (name, before, typed) => {
+    ["Red Sea ReefMat 500 kedvezmény", "0"],
+    ["Végösszeg kedvezmény", "0"],
+  ] as const;
+  it.each(
+    FIELDS.flatMap(([name, before]) => [
+      [name, before, CODE, CODE] as const,
+      // the shop's own label: the field takes its digits only (123), which could be a real number
+      [name, before, "ACR-L-000123", "ACR-L-000123"] as const,
+      // the reader's ö and ü for 0 and the dash on a Hungarian computer
+      [name, before, "426ö11945ö486", CODE] as const,
+      [name, before, "ACRüLüööö123", "ACR-L-000123"] as const,
+    ]),
+  )(
+    "%s (%s) gets its number back after %s, and the code is searched for",
+    async (name, before, typed, code) => {
       await cartWithOne();
       act(() => field(name).focus());
       keys(field(name), typed, false);
       expect(field(name).value).toBe(before);
-      expect(search().value).toBe(CODE);
+      expect(search().value).toBe(code);
       expect(document.activeElement).toBe(search());
       expect(screen.getByRole("status").textContent).toMatch(
         /Hozzáadva|A vonalkód egy szám mezőjébe került/,
@@ -153,6 +163,52 @@ describe("a number field of the till's cart and the scanner", () => {
     expect(field("Mennyiség (db)").value).toBe("1");
     expect(search().value).toBe(CODE);
   });
+
+  it("a slip of the hand and a paste are no code", async () => {
+    await cartWithOne();
+    const quantity = field("Mennyiség (db)");
+    act(() => quantity.focus());
+    keys(quantity, "12q");
+    expect(quantity.value).toBe("12");
+    expect(search().value).toBe("");
+    act(() => quantity.focus());
+    for (const key of ["a", "v", "a", "v", "a", "v"])
+      fireEvent.keyDown(quantity, { key, ctrlKey: true });
+    fireEvent.change(quantity, { target: { value: "14" } });
+    fireEvent.keyDown(quantity, { key: "Enter" });
+    expect(quantity.value).toBe("14");
+    expect(search().value).toBe("");
+  });
+
+  it.each([
+    ["Darabszám", "2"],
+    ["Bruttó egységár (Ft)", "1500"],
+  ])(
+    "the manual line's %s gives a scanned code to the search, and the form is not sent",
+    async (name, before) => {
+      await cartWithOne();
+      fireEvent.click(screen.getByRole("button", { name: "Kézi tétel" }));
+      const form = screen.getByRole("form", { name: "Kézi tétel" });
+      const sent = vi.fn();
+      form.addEventListener("submit", sent);
+      const input = within(form).getByLabelText<HTMLInputElement>(name);
+      act(() => input.focus());
+      fireEvent.change(input, { target: { value: before } });
+      await pause();
+      // jsdom does not send a form by itself: what the browser would do is read off the event
+      type(input, "ACR-L-000123", false);
+      expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(false);
+      expect(input.value).toBe(before);
+      expect(search().value).toBe("ACR-L-000123");
+      expect(document.activeElement).toBe(search());
+      // an ordinary Enter is left to the browser, which sends the form
+      act(() => input.focus());
+      type(input, "3");
+      expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(true);
+      expect(input.value).toBe("3");
+      expect(sent).not.toHaveBeenCalled();
+    },
+  );
 
   it("a number corrected again and again is not taken for a barcode", async () => {
     await cartWithOne();

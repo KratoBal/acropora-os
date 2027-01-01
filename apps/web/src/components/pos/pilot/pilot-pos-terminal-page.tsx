@@ -18,7 +18,6 @@ import {
   POS_MANUAL_LINE_SKU,
   POS_MANUAL_VAT_RATES,
   checkPosRedemption,
-  repairScannedText,
   maxPosRedeemablePoints,
   type CreatePosInternalUseInput,
   type CreatePosSaleInput,
@@ -55,6 +54,7 @@ import {
 
 import { scrollRowIntoContainer } from "./cart-scroll";
 import { newPosRequestKey } from "./pilot-pos-shared";
+import { ScanSafeNumberInput } from "./scan-safe-number-input";
 
 /** POS redesign: canonical Figma 434:41 and 434:419.
  * Sale calculations, permissions, API payload and cart-scroll are retained.
@@ -110,6 +110,9 @@ const EMPTY_MANUAL: ManualDraft = {
   unitGross: "",
   vatRatePercent: String(POS_MANUAL_VAT_RATES[0]),
 };
+
+const MANUAL_FIELD =
+  "h-[38px] w-full min-w-0 rounded-lg bg-white px-3 py-2 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500";
 
 /** Miért nem vehető még fel a kézi tétel; `null`, ha felvehető. */
 export function manualDraftProblem(draft: ManualDraft): string | null {
@@ -262,11 +265,6 @@ function clampDiscount(value: number): number {
   return Math.min(100, Math.max(0, value));
 }
 
-/** As many digits in a row without a correction are a barcode, not a quantity, a price or a percent. */
-const SCANNED_DIGITS = 8;
-/** A reader never waits this long between two digits; a hand that puts the keyboard down for the reader always does. */
-const SCAN_PAUSE_MS = 200;
-
 /**
  * A TERV SAJÁT `NumberInput` MIKRO-KOMPONENSE, PILOT-TOKENEKRE ÁTÜLTETVE.
  * A `PilotInput` `value`/`onChange`-e SZÖVEGET vár, a kosár-mezők viszont
@@ -274,10 +272,8 @@ const SCAN_PAUSE_MS = 200;
  * values.tsx` mérési mezőinél: nyers `<input type="number">`, a
  * `PilotInput` osztálykészletével, nem a komponensen keresztül.
  *
- * THE SCANNER TYPES WHERE THE FOCUS IS. After a quantity was corrected by hand, the next product's barcode landed in the
- * quantity (and in the discount it became 100%). So the digits typed without a pause are remembered: when Enter closes a
- * barcode, the field gets back the number it had before the code (a correction typed just before the scan stays), and the code
- * goes to the search. Any other Enter gives the focus back to the search, for the next scan.
+ * A barcode scanned into it goes to the search (`ScanSafeNumberInput`). Any other Enter gives the focus back to the search,
+ * for the next scan.
  */
 function NumberInput({
   label,
@@ -297,42 +293,22 @@ function NumberInput({
   ariaLabel?: string;
   suffix?: string;
 }) {
-  const entry = useRef({ before: value, digits: "", at: 0 });
   return (
     <label className="flex min-w-0 flex-col gap-1 text-[13px]">
       <span className="text-[13px] font-medium text-pilot-grey-500">
         {label}
       </span>
       <div className="relative">
-        <input
-          type="number"
+        <ScanSafeNumberInput
           min={min}
-          step="any"
           value={value}
           aria-label={ariaLabel}
-          onFocus={() => {
-            entry.current = { before: value, digits: "", at: 0 };
-          }}
-          onKeyDown={(event) => {
-            const paused = event.timeStamp - entry.current.at > SCAN_PAUSE_MS;
-            if (event.key !== "Enter" && paused) {
-              entry.current.digits = "";
-              // an emptied quantity is no number to go back to
-              if (value >= (min ?? 0)) entry.current.before = value;
-            }
-            entry.current.at = event.timeStamp;
-            const { before, digits } = entry.current;
-            if (event.key === "Enter") {
-              event.preventDefault();
-              const scanned = digits.length >= SCANNED_DIGITS;
-              if (scanned) onChange(before);
-              entry.current.digits = "";
-              onEnter(scanned ? digits : null);
-              return;
-            }
-            // on a Hungarian computer the reader types `ö` for 0
-            const typed = repairScannedText(event.key);
-            entry.current.digits = /^\d$/.test(typed) ? digits + typed : "";
+          onValue={onChange}
+          // an emptied quantity is no number to go back to
+          canReturnTo={(number) => number >= (min ?? 0)}
+          onEnter={(scannedCode, preventDefault) => {
+            preventDefault();
+            onEnter(scannedCode);
           }}
           onChange={(event) => onChange(Number(event.target.value))}
           className={`h-[38px] w-full min-w-0 rounded-lg bg-white px-3 py-2 text-right text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 ${
@@ -413,6 +389,10 @@ export function PilotPosTerminalPage() {
   /** A nyitott kézi-tétel űrlap, vagy `null`, ha zárva van. */
   const [manualDraft, setManualDraft] = useState<ManualDraft | null>(null);
   const [manualTried, setManualTried] = useState(false);
+  const setManualField = (field: keyof ManualDraft, value: string) =>
+    setManualDraft((current) =>
+      current ? { ...current, [field]: value } : current,
+    );
   const cartListRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   /** The text whose search has come back: anything else in the field (a scan just before the payment) is still to be looked up. */
@@ -1066,21 +1046,32 @@ export function PilotPosTerminalPage() {
                       <span className="text-[13px] font-medium text-pilot-grey-500">
                         {label}
                       </span>
-                      <input
-                        type={type}
-                        step={type === "number" ? "any" : undefined}
-                        min={type === "number" ? 0 : undefined}
-                        autoFocus={field === "description"}
-                        value={manualDraft[field]}
-                        onChange={(event) =>
-                          setManualDraft((current) =>
-                            current
-                              ? { ...current, [field]: event.target.value }
-                              : current,
-                          )
-                        }
-                        className="h-[38px] w-full min-w-0 rounded-lg bg-white px-3 py-2 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
-                      />
+                      {type === "number" ? (
+                        <ScanSafeNumberInput
+                          min={0}
+                          value={manualDraft[field]}
+                          onValue={(value) => setManualField(field, value)}
+                          onChange={(event) =>
+                            setManualField(field, event.target.value)
+                          }
+                          onEnter={(scannedCode) => {
+                            // an ordinary Enter sends the form, as in any other field of it
+                            if (scannedCode !== null)
+                              closeNumberField(scannedCode);
+                          }}
+                          className={MANUAL_FIELD}
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          autoFocus
+                          value={manualDraft[field]}
+                          onChange={(event) =>
+                            setManualField(field, event.target.value)
+                          }
+                          className={MANUAL_FIELD}
+                        />
+                      )}
                     </label>
                   ))}
                   <label className="flex min-w-0 flex-col gap-1 text-[13px]">
