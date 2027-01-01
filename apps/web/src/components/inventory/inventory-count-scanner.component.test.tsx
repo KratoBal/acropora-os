@@ -491,7 +491,10 @@ describe("a save whose answer never came", () => {
     await open();
     lostAnswer();
     await countByScan(SALT, "SALT", "5");
-    fireEvent.click(await screen.findByRole("button", { name: "Mentés újra" }));
+    const button = await screen.findByRole("button", { name: "Mentés újra" });
+    // a real click takes the focus to the button
+    act(() => button.focus());
+    fireEvent.click(button);
     expect(document.activeElement).toBe(scannerField());
     await screen.findByText("Megszámolva: Termék 1 – 5");
     noQuestion();
@@ -534,6 +537,114 @@ describe("a save whose answer never came", () => {
     await question();
     press("Összeadom (6 + 3 = 9)");
     await waitFor(() => expect(stored["line-1"]).toBe("9"));
+  });
+
+  /*
+    TWO NUMBERS OF THE COUNTER AND ONE OF A COLLEAGUE (barracuda, #3875): 5 here, a colleague's 7, and 3 on the next shelf are 15.
+    WHAT TURNS IT RED: the number that was not saved is left out of the sum, or is in it twice.
+  */
+  it("a number that was not saved stays in the sum when a colleague's turns up", async () => {
+    await open();
+    api.updateLineCount.mockRejectedValueOnce(
+      new ApiError("Nincs hálózat.", 0),
+    );
+    await countByScan(SALT, "SALT", "5");
+    await screen.findByRole("button", { name: "Mentés újra" });
+    colleague("line-1", 7);
+    await countByScan(SALT, "SALT", "3");
+    await question();
+    press("Összeadom (5 + 3 = 8)");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Összeadom (7 + 8 = 15)" }),
+    );
+    await waitFor(() => expect(stored["line-1"]).toBe("15"));
+    noQuestion();
+    expect(screen.queryByText(/nincs elmentve/)).toBeNull();
+  });
+
+  it("the same when the first save ends without an answer while the second number waits", async () => {
+    await open();
+    let breakOff: () => void = () => undefined;
+    api.updateLineCount.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          breakOff = () => reject(new ApiError("Nincs hálózat.", 0));
+        }),
+    );
+    await countByScan(SALT, "SALT", "5");
+    await countByScan(SALT, "SALT", "3");
+    colleague("line-1", 7);
+    await act(async () => breakOff());
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Összeadom (5 + 3 = 8)" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Összeadom (7 + 8 = 15)" }),
+    );
+    await waitFor(() => expect(stored["line-1"]).toBe("15"));
+    noQuestion();
+  });
+
+  it("a second number waits for the fate of the first, and is added to what came of it", async () => {
+    await open();
+    let refuse: () => void = () => undefined;
+    api.updateLineCount.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          refuse = () =>
+            reject(new ApiError("x", 409, INVENTORY_COUNT_LINE_CHANGED));
+        }),
+    );
+    await countByScan(SALT, "SALT", "5");
+    await countByScan(SALT, "SALT", "3");
+    // the first is on its way: no question yet, and the counting goes on
+    noQuestion();
+    await waitFor(() => expect(document.activeElement).toBe(scannerField()));
+    colleague("line-1", 7);
+    await act(async () => refuse());
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Összeadom (7 + 5 = 12)" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Összeadom (12 + 3 = 15)" }),
+    );
+    await waitFor(() => expect(stored["line-1"]).toBe("15"));
+    noQuestion();
+  });
+
+  it("the second number can be put right in its field while it waits", async () => {
+    await open();
+    let answer: () => void = () => undefined;
+    api.updateLineCount.mockImplementationOnce(
+      (_token, _count, lineId, input) =>
+        new Promise((resolve) => {
+          answer = () => resolve(serverWrite(lineId, input));
+        }),
+    );
+    await countByScan(SALT, "SALT", "5");
+    await countByScan(SALT, "SALT", "3");
+    act(() => countField("SALT").focus());
+    keys("4");
+    enter();
+    await act(async () => answer());
+    await question();
+    press("Összeadom (5 + 4 = 9)");
+    await waitFor(() => expect(stored["line-1"]).toBe("9"));
+  });
+
+  it("a reload in the middle of the second number keeps the one that was not saved", async () => {
+    const page = await open();
+    api.updateLineCount.mockRejectedValueOnce(
+      new ApiError("Nincs hálózat.", 0),
+    );
+    await countByScan(SALT, "SALT", "5");
+    await screen.findByRole("button", { name: "Mentés újra" });
+    await countByScan(SALT, "SALT", "3");
+    await question();
+    page.unmount();
+    await open();
+    fireEvent.click(await screen.findByRole("button", { name: "Mentés újra" }));
+    await waitFor(() => expect(stored["line-1"]).toBe("5"));
   });
 
   it("does not write over what a colleague counted since", async () => {

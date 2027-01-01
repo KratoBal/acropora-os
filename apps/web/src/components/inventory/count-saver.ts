@@ -19,8 +19,13 @@ export interface CountSave {
    * turns out to hold exactly that, they are not asked a second time (and nothing is added twice).
    */
   decidedOver?: number;
-  /** what was typed, when `value` is a sum made from it: a later question is about this, so the sum is not added once more */
+  /**
+   * What of `value` is this counter's, when it is a sum: a later question is about this, so nothing is added twice. It holds every
+   * number of theirs that is not known to be on the server, the ones before this one too, so none of them is left out either.
+   */
   typed?: number;
+  /** The same when `decidedOver` turns out to be on the server: only what was typed after it. */
+  overOwn?: number;
 }
 
 export interface CountSaverHooks {
@@ -64,7 +69,11 @@ export class CountSaver {
     if (!running) return this.run(save);
     // back to what is being written: nothing is left to send after it
     if (running.value === save.value) this.waiting.delete(save.lineId);
-    else this.waiting.set(save.lineId, { decidedOver: running.value, ...save });
+    else
+      this.waiting.set(save.lineId, {
+        ...save,
+        decidedOver: save.decidedOver ?? running.value,
+      });
   }
 
   private run(save: CountSave): void {
@@ -83,7 +92,7 @@ export class CountSaver {
               lineId,
               value: next.value,
               seen: save.value,
-              typed: next.typed,
+              typed: next.overOwn ?? next.typed,
             });
         },
         (cause: unknown) => this.refused(save, cause),
@@ -109,22 +118,20 @@ export class CountSaver {
           value: next.value,
           decidedOver: next.decidedOver,
           typed: next.typed,
+          overOwn: next.overOwn,
         }
       : save;
     const line = detail?.lines.find((row) => row.id === lineId);
     if (!detail || !line) return this.hooks().onFailed(last, cause);
     const stands = line.countedQty === null ? null : Number(line.countedQty);
+    const overOwn = stands === last.decidedOver && this.hooks().isOwn(line);
     // nothing to decide about: no number, a 0 where none was seen, or their own number they already decided over
-    if (
-      stands === null ||
-      (save.seen === null && stands === 0) ||
-      (stands === last.decidedOver && this.hooks().isOwn(line))
-    )
+    if (stands === null || (save.seen === null && stands === 0) || overOwn)
       return this.run({
         lineId,
         value: last.value,
         seen: stands,
-        typed: last.typed,
+        typed: overOwn ? (last.overOwn ?? last.typed) : last.typed,
       });
     this.hooks().onConflict(last, line, detail, order);
   }
