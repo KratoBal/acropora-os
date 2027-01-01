@@ -614,7 +614,10 @@ export class BillingDocumentsRepository {
         paymentMethod: true,
         discountPercent: true,
         totalGross: true,
+        loyaltyRedeemedPoints: true,
         loyaltyRedeemedHuf: true,
+        // the points that went back with the goods (card 3b24c63d)
+        posReturns: { select: { loyaltyPoints: true, loyaltyHuf: true } },
         createdAt: true,
         completedAt: true,
         lines: {

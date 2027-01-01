@@ -125,6 +125,7 @@ const saleInvoice = (over: Partial<BillingPosSale> = {}): BillingPosSale => ({
   soldOn: "2026-07-25",
   paymentMethod: "CASH",
   lines: [],
+  loyaltyLines: [],
   invoice: null,
   draft: null,
   refusal: null,

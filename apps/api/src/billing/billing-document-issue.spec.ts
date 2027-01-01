@@ -1608,7 +1608,7 @@ describe("a webshop order's final invoice against the balance (S4)", () => {
   });
 });
 
-describe("a webshop invoice that comes to nothing", () => {
+describe("an invoice that comes to nothing", () => {
   const free = [
     line({
       quantity: d("1"),
@@ -1629,6 +1629,10 @@ describe("a webshop invoice that comes to nothing", () => {
     assert.equal(marked({ ...webshop, lines: free }), true);
     assert.equal(marked(webshop), false);
     assert.equal(marked({ lines: free }), false);
+    // a till sale paid wholly with points (card 3b24c63d)
+    const till = { sourceType: "POS_TRANSACTION", sourceId: "sale-1" };
+    assert.equal(marked({ ...till, lines: free }), true);
+    assert.equal(marked(till), false);
     assert.equal(
       marked({ ...webshop, lines: free, documentType: "PROFORMA" }),
       false,

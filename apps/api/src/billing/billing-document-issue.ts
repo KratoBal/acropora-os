@@ -422,9 +422,9 @@ export function buildIssueInput(row: BillingDocumentRow): IssueInput {
       language: row.language,
       note: row.note,
       reference: row.reference,
-      // a teljesen fedezett webshop-rendelés számlája 0 Ft: rendezett (lásd `nothingToPay`)
+      // a teljesen fedezett webshop-rendelés és az egészen ponttal fizetett bolti eladás (3b24c63d) számlája 0 Ft: rendezett (lásd `nothingToPay`)
       ...(row.documentType === "INVOICE" &&
-      webshopOrderOf(row) &&
+      (webshopOrderOf(row) || row.sourceType === "POS_TRANSACTION") &&
       Math.abs(Number(sentTotals.grossAmount)) < 1
         ? { nothingToPay: true }
         : {}),

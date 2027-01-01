@@ -41,6 +41,7 @@ import {
   primaryPaymentCollection,
 } from "./webshop-orders.rules.js";
 import { variantNameOf } from "./webshop-line-variant.js";
+import { loyaltyInvoiceLines } from "../../billing/loyalty-invoice-lines.js";
 
 /**
  * A WEBSHOP RENDELÉS SZÁMLÁJA, hálózat nélkül: a Medusa rendelésből a
@@ -586,17 +587,6 @@ const giftCardDeductionDescription = (
     ? `Levont előleg: ${deduction.documentNumber} (ajándékkártya …${deduction.last4})`
     : `Ajándékkártyával fizetve: …${deduction.last4} (ÁFA az eladáskor elszámolva, ${deduction.documentNumber})`;
 
-/** A kedvezmény-sor neve: „Hűségpont kedvezmény” (a régi bolt „kedvezmény”-t írt); több ÁFA-kulcsnál a kulcs is áll rajta. */
-const discountDescription = (
-  points: number | null,
-  rate: number,
-  rateCount: number,
-) =>
-  `Hűségpont kedvezmény (${[points ? `${points} pont` : null, rateCount > 1 ? `${rate}% ÁFA` : null].filter(Boolean).join(", ")})`.replace(
-    / \(\)$/,
-    "",
-  );
-
 function creditLinesOf(
   order: MedusaOrderDetailRow,
   itemParts: { rate: number; gross: number }[],
@@ -669,60 +659,22 @@ function creditLinesOf(
       gross = Math.round((gross - Number(amounts.grossAmount)) * 100) / 100;
     } else if (credit.kind === "gift_card") {
       paymentLine("Ajándékkártyával kifizetve", credit.amount);
-    } else if (shape === "payment") {
-      paymentLine(
-        credit.points
-          ? `Hűségpontból kifizetve (${credit.points} pont)`
-          : "Hűségpontból kifizetve",
-        credit.amount,
-      );
     } else {
-      // ÁRENGEDMÉNY: kulcsonként, a tételek bruttójának arányában; az utolsó kulcs viszi a kerekítési maradékot
-      const byRate = new Map<number, number>();
-      for (const part of itemParts)
-        byRate.set(part.rate, (byRate.get(part.rate) ?? 0) + part.gross);
-      const rates = [...byRate.keys()].sort((a, b) => a - b);
-      const base = rates.reduce((sum, rate) => sum + byRate.get(rate)!, 0);
-      if (!(base > 0))
+      const loyalty = loyaltyInvoiceLines({
+        shape,
+        points: credit.points,
+        amount: credit.amount,
+        parts: itemParts,
+        currency,
+      });
+      if (!loyalty)
         return {
           ok: false,
           message:
             "A hűségpont árengedményét nincs mire felosztani: a rendelésnek nincs adóköteles tétele.",
         };
-      let left = credit.amount;
-      rates.forEach((rate, index) => {
-        const share =
-          index === rates.length - 1
-            ? left
-            : Math.round(((credit.amount * byRate.get(rate)!) / base) * 100) /
-              100;
-        left = Math.round((left - share) * 100) / 100;
-        if (!(share > 0)) return;
-        const amounts = rate
-          ? szamlazzUnitNetFromGross({
-              grossAmount: decimalText(share),
-              quantity: "1",
-              vatRatePercent: decimalText(rate),
-              currency,
-            })
-          : null;
-        const unitNet =
-          amounts && amounts.ok ? amounts.unitNet : decimalText(share);
-        const lineGross =
-          amounts && amounts.ok ? Number(amounts.grossAmount) : share;
-        lines.push({
-          productId: null,
-          description: discountDescription(credit.points, rate, rates.length),
-          quantity: "1",
-          // as above: "db", since the issue no longer fills an empty unit (L5, c37ea343)
-          unit: "db",
-          unitNet: `-${unitNet}`,
-          vatRatePercent: decimalText(rate),
-          discountPercent: null,
-          comment: null,
-        });
-        gross = Math.round((gross - lineGross) * 100) / 100;
-      });
+      lines.push(...loyalty.lines);
+      gross = Math.round((gross - loyalty.gross) * 100) / 100;
     }
   }
   return { ok: true, lines, gross };

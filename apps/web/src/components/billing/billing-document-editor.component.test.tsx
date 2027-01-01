@@ -580,6 +580,7 @@ describe("BillingDocumentEditor", () => {
         lineGross: "738",
       },
     ],
+    loyaltyLines: [],
     invoice: null,
     draft: null,
     refusal: null,
@@ -627,6 +628,42 @@ describe("BillingDocumentEditor", () => {
     });
     // paid at the counter: due today, not eight days after the sale
     expect(created.dueDate).toBe(today);
+  });
+
+  it("WEB-INVOICE-FROM-SALE: the points it was paid with are on the invoice as a negative line, and the sum is the money", async () => {
+    products.detail.mockResolvedValue({
+      variants: [
+        { id: "variant-1", sku: "RS-RM500", name: null, isActive: true },
+      ],
+    });
+    api.posSale.mockResolvedValue({
+      ...posSale,
+      loyaltyLines: [
+        {
+          description: "Hűségpont kedvezmény (6594 pont)",
+          unit: "db",
+          unitNet: "-5192.13",
+          vatRatePercent: "27",
+        },
+      ],
+    });
+    render(<BillingDocumentEditor posSaleId="sale-1" />);
+    await screen.findByText(/Adószám: 12345678-2-42/);
+    expect(within(summary()).getByText("Bruttó").nextSibling).toHaveTextContent(
+      /30\s000\sFt/,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Vázlat mentése|Mentés…/ }),
+    );
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    expect(api.create.mock.calls[0]![1].lines[2]).toMatchObject({
+      productId: null,
+      description: "Hűségpont kedvezmény (6594 pont)",
+      quantity: "1",
+      unit: "db",
+      unitNet: "-5192.13",
+      vatRatePercent: "27",
+    });
   });
 
   it("WEB-INVOICE-FROM-SALE: a refused or unreadable sale says why, leaves no lines and stays a till sale's draft", async () => {

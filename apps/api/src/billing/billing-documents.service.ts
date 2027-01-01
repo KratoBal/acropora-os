@@ -53,6 +53,7 @@ import {
   posSaleDraftProblem,
   posSaleRefusal,
 } from "./billing-pos-sale.js";
+import { loyaltyInvoiceShapeOf } from "../orders/webshop-orders/webshop-order-credits.rules.js";
 import type { BillingDocumentDraftDto } from "./dto/billing-document-draft.dto.js";
 
 /**
@@ -620,6 +621,7 @@ export class BillingDocumentsService {
       sale,
       await this.repository.posSaleInvoices(saleId, null),
       await this.repository.posSaleDraft(saleId),
+      loyaltyInvoiceShapeOf(),
     );
   }
 

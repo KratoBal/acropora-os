@@ -995,6 +995,27 @@ describe(
       assert.match(none.refusal!, /minden tételét visszavették/);
     });
 
+    it("the invoice of a sale paid with points takes off the points that still pay for the kept goods", async () => {
+      const billing = new BillingDocumentsService(
+        new BillingDocumentsRepository(),
+      );
+      const sale = await sell([{ key: "a", quantity: 3, unitGross: 1000 }]);
+      await paidWithPoints(sale, 1000);
+      const descriptions = async () =>
+        (await billing.posSale(sale.id)).loyaltyLines.map(
+          (line) => line.description,
+        );
+      assert.deepEqual(await descriptions(), [
+        "Hűségpont kedvezmény (1000 pont)",
+      ]);
+      await give(sale.id, [[sale.lineOf("a"), 1]], {
+        shown: { money: 667, points: 333 },
+      });
+      assert.deepEqual(await descriptions(), [
+        "Hűségpont kedvezmény (667 pont)",
+      ]);
+    });
+
     it("an invoice issued before the return says it still holds it; the one made after does not", async () => {
       const billing = new BillingDocumentsService(
         new BillingDocumentsRepository(),

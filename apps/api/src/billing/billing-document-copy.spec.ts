@@ -225,7 +225,9 @@ describe("copying an issued document into a new draft", () => {
       orderNumber: "POS-1",
       channel: "POS",
       status: "COMPLETED",
+      loyaltyRedeemedPoints: null,
       loyaltyRedeemedHuf: null,
+      posReturns: [],
       lines: [
         {
           variantId: "var-1",

@@ -45,20 +45,24 @@ export function withPosSale(
       : state.paymentMethod,
     // the till sells in forints
     currency: "HUF",
-    lines: sale.lines.map((line) =>
-      withLineGross(
-        emptyLine({
-          productId: line.productId,
-          variantId: line.variantId,
-          productLabel: line.productId ? `${line.sku} · termék` : null,
-          description: line.description,
-          quantity: line.quantity,
-          unit: line.unit,
-          vatRatePercent: line.vatRatePercent,
-        }),
-        line.lineGross,
-        "HUF",
+    lines: [
+      ...sale.lines.map((line) =>
+        withLineGross(
+          emptyLine({
+            productId: line.productId,
+            variantId: line.variantId,
+            productLabel: line.productId ? `${line.sku} · termék` : null,
+            description: line.description,
+            quantity: line.quantity,
+            unit: line.unit,
+            vatRatePercent: line.vatRatePercent,
+          }),
+          line.lineGross,
+          "HUF",
+        ),
       ),
-    ),
+      // the points it was paid with, as the server divided them over the VAT rates (card 3b24c63d)
+      ...sale.loyaltyLines.map((line) => emptyLine({ ...line, quantity: "1" })),
+    ],
   };
 }
