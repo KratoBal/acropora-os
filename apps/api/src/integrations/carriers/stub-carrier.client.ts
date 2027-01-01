@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 
-import type {
-  CarrierClient,
-  CarrierCode,
-  CreateParcelInput,
-  ParcelRef,
-  TrackingEvent,
+import {
+  requireSize,
+  type CarrierClient,
+  type CarrierCode,
+  type CreateParcelInput,
+  type ParcelRef,
+  type TrackingEvent,
 } from "./carrier.types.js";
 
 /**
@@ -30,6 +31,7 @@ export class StubCarrierClient implements CarrierClient {
   constructor(readonly carrier: CarrierCode) {}
 
   async createParcel(input: CreateParcelInput): Promise<ParcelRef> {
+    requireSize(this.carrier, input);
     const digest = createHash("sha256")
       .update(`${this.carrier}:${input.reference}`)
       .digest("hex")

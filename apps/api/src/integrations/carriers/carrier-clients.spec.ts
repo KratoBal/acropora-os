@@ -109,7 +109,7 @@ describe("FoxpostApiClient", () => {
     assert.deepEqual(parcel, { parcelNumber: "CLFOX000000000000001" });
     assert.equal(fetch.calls.length, 1);
     const { url, init } = fetch.calls[0]!;
-    // isWeb=false: the only form that is known to answer with a parcel number (6077cda9); the documented default is true
+    // the sandbox takes only isWeb=false
     assert.equal(url, "https://webapi-test.foxpost.hu/api/parcel?isWeb=false");
     assert.equal(init.method, "POST");
     const headers = init.headers as Record<string, string>;
@@ -131,11 +131,60 @@ describe("FoxpostApiClient", () => {
     ]);
   });
 
+  it("on the live system the parcel is asked to show on Foxpost's own page (2d34bba5)", async () => {
+    const fetch = fakeFetch(
+      json({ valid: true, parcels: [{ clFoxId: "CLFOX000000000000004" }] }),
+    );
+    await new FoxpostApiClient(
+      { ...FOXPOST, baseUrl: FOXPOST_API_URL.live },
+      fetch.impl,
+      silent,
+    ).createParcel({
+      size: "s",
+      reference: "1042",
+      recipient: RECIPIENT,
+      destination: POINT,
+    });
+    assert.equal(
+      fetch.calls[0]!.url,
+      "https://webapi.foxpost.hu/api/parcel?isWeb=true",
+    );
+  });
+
+  /*
+    NO SIZE, NO CALL (2027-01-01, card 2d34bba5): the field was left out, the live API refused the parcel, and the stand-in had taken it
+    at every trial. WHAT TURNS IT RED: a request without a size goes out, or the stand-in gives a number for one.
+  */
+  it("without a size neither the client nor its stand-in makes a parcel; GLS asks for none", async () => {
+    const input = {
+      reference: "1042",
+      recipient: RECIPIENT,
+      destination: POINT,
+    };
+    const fetch = fakeFetch();
+    for (const client of [
+      new FoxpostApiClient(FOXPOST, fetch.impl, silent),
+      new StubCarrierClient("foxpost"),
+      new StubCarrierClient("mpl"),
+    ])
+      await assert.rejects(client.createParcel(input), {
+        name: "CarrierError",
+        code: "INVALID_SIZE",
+      });
+    assert.equal(fetch.calls.length, 0);
+    assert.ok(
+      isStubParcelNumber(
+        (await new StubCarrierClient("gls").createParcel(input)).parcelNumber,
+      ),
+    );
+  });
+
   it("sends a home delivery as address fields, not as a destination", async () => {
     const fetch = fakeFetch(
       json({ valid: true, parcels: [{ barcode: "CLFOX000000000000002" }] }),
     );
     await new FoxpostApiClient(FOXPOST, fetch.impl, silent).createParcel({
+      size: "s",
       reference: "1043",
       recipient: RECIPIENT,
       destination: {
@@ -171,6 +220,7 @@ describe("FoxpostApiClient", () => {
         json({ valid: true, parcels: [{ barcode: "CLFOX000000000000003" }] }),
       );
       await new FoxpostApiClient(FOXPOST, fetch.impl, silent).createParcel({
+        size: "s",
         reference: "1044",
         recipient: RECIPIENT,
         destination,
@@ -200,6 +250,7 @@ describe("FoxpostApiClient", () => {
         fakeFetch(json({ valid: true, parcels: [element] }, 201)).impl,
         silent,
       ).createParcel({
+        size: "s" as const,
         reference: "1045",
         recipient: RECIPIENT,
         destination: POINT,
@@ -240,6 +291,7 @@ describe("FoxpostApiClient", () => {
 
     const error = await carrierError(
       client.createParcel({
+        size: "s" as const,
         reference: "1",
         recipient: RECIPIENT,
         destination: POINT,
@@ -320,6 +372,7 @@ describe("FoxpostApiClient", () => {
     );
     const error = await carrierError(
       new FoxpostApiClient(FOXPOST, fetch.impl, silent).createParcel({
+        size: "s",
         reference: "1",
         recipient: RECIPIENT,
         destination: POINT,
@@ -335,7 +388,12 @@ describe("FoxpostApiClient", () => {
   });
 
   it("maps HTTP failures: 401 not configured, 503 unavailable, 400 rejected, abort a timeout", async () => {
-    const input = { reference: "1", recipient: RECIPIENT, destination: POINT };
+    const input = {
+      size: "s" as const,
+      reference: "1",
+      recipient: RECIPIENT,
+      destination: POINT,
+    };
     const abort = Object.assign(new Error("aborted"), { name: "AbortError" });
     const fetch = fakeFetch(
       new Response("", { status: 401 }),
@@ -413,9 +471,8 @@ describe("FoxpostApiClient", () => {
       events.map((e) => [e.status, e.statusText]),
       [["CREATE", "A csomagot feladták"]],
     );
-    assert.ok(
-      events[0]!.at instanceof Date && !Number.isNaN(events[0]!.at.getTime()),
-    );
+    // a time without a zone is Budapest's: summer, two hours ahead of UTC (d5dbd4d0)
+    assert.equal(events[0]!.at?.toISOString(), "2026-10-05T08:00:00.000Z");
   });
 
   it("deletes by barcode", async () => {
@@ -434,6 +491,7 @@ describe("FoxpostApiClient", () => {
     const fetch = fakeFetch();
     const error = await carrierError(
       new FoxpostApiClient(null, fetch.impl, silent).createParcel({
+        size: "s" as const,
         reference: "1",
         recipient: RECIPIENT,
         destination: POINT,
@@ -462,6 +520,7 @@ describe("GlsApiClient", () => {
       }),
     );
     const parcel = await new GlsApiClient(GLS, fetch.impl).createParcel({
+      size: "s" as const,
       reference: "1042",
       recipient: RECIPIENT,
       destination: POINT,
@@ -503,6 +562,7 @@ describe("GlsApiClient", () => {
       }),
     );
     await new GlsApiClient(GLS, fetch.impl).createParcel({
+      size: "s" as const,
       reference: "1042",
       recipient: RECIPIENT,
       destination: POINT,
@@ -529,6 +589,7 @@ describe("GlsApiClient", () => {
       }),
     );
     await new GlsApiClient(GLS, fetch.impl).createParcel({
+      size: "s" as const,
       reference: "1044",
       recipient: RECIPIENT,
       destination: POINT,
@@ -551,6 +612,7 @@ describe("GlsApiClient", () => {
       }),
     );
     await new GlsApiClient(GLS, fetch.impl).createParcel({
+      size: "s" as const,
       reference: "1043",
       recipient: RECIPIENT,
       destination: {
@@ -674,6 +736,7 @@ describe("the stub and the switch", () => {
   it("gives a STUB- number, the same one for the same reference", async () => {
     const client = new StubCarrierClient("foxpost");
     const input = {
+      size: "s" as const,
       reference: "1042",
       recipient: RECIPIENT,
       destination: POINT,
@@ -714,6 +777,7 @@ describe("the stub and the switch", () => {
     assert.ok(client instanceof FoxpostApiClient);
     const error = await carrierError(
       client.createParcel({
+        size: "s" as const,
         reference: "1",
         recipient: RECIPIENT,
         destination: POINT,
@@ -738,6 +802,7 @@ describe("the stub and the switch", () => {
       fetch.impl,
     );
     await client.createParcel({
+      size: "s" as const,
       reference: "1",
       recipient: RECIPIENT,
       destination: POINT,
@@ -798,6 +863,7 @@ describe("the read-only live mode", () => {
     const client = carrierClientFor("foxpost", LIVE_READ, fetch.impl);
     const created = await carrierError(
       client.createParcel({
+        size: "s" as const,
         reference: "1",
         recipient: RECIPIENT,
         destination: POINT,
