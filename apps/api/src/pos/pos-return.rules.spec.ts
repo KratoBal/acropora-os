@@ -480,6 +480,11 @@ describe("posReturnRefusal", () => {
         /nem egyezik/,
         JSON.stringify(redemption),
       );
+    // the worth fits, the number of points on the sale does not
+    assert.match(
+      posReturnRefusal({ ...withPoints, loyaltyRedeemedPoints: 249 })!,
+      /nem egyezik/,
+    );
   });
 });
 
