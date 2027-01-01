@@ -26,6 +26,7 @@ import {
   INVENTORY_COUNT_ZEROED_NOT_CONFIRMED,
   isOpenInventoryCount,
   PERMISSIONS,
+  formatQuantity,
   type ApplyInventoryCountInput,
   type InventoryCountDetail,
   type InventoryCountStatus,
@@ -487,7 +488,7 @@ export function countLineColumns({
             {lineDrafts[line.id] === "" && Number(line.countedQty) > 0 ? (
               // scanned again: the field is empty for the second number, and the first one stands here
               <span className="text-[11px] font-semibold text-amber-700">
-                Már beírva: {line.countedQty}
+                Már beírva: {formatQuantity(line.countedQty)}
               </span>
             ) : null}
             {savingLineIds.includes(line.id) ? (

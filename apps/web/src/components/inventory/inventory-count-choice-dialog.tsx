@@ -1,7 +1,7 @@
 "use client";
 
 import { PilotButton } from "@acropora/ui";
-import { stockQuantityRefusal } from "@acropora/types";
+import { formatQuantity, stockQuantityRefusal } from "@acropora/types";
 import { useLayoutEffect, useRef, useState } from "react";
 
 /** A product that already has a number, and a new one typed for it. */
@@ -18,12 +18,9 @@ export interface CountChoice {
 
 export type CountAnswer = "add" | "replace" | "cancel";
 
-const quantity = (value: number) =>
-  value.toLocaleString("hu-HU", { maximumFractionDigits: 6 });
-
 /** Decimal places the database keeps, without the binary tail of 0.1 + 0.2. */
 export function addCounts(left: number, right: number): number {
-  return Number((left + right).toFixed(6));
+  return Math.round((left + right) * 1e6) / 1e6;
 }
 
 /*
@@ -89,9 +86,9 @@ export function InventoryCountChoiceDialog({
           {choice.productName} ({choice.sku})
         </p>
         <p className="text-sm text-dusk-700">
-          Már beírva: <strong>{quantity(choice.base)}</strong>
+          Már beírva: <strong>{formatQuantity(choice.base)}</strong>
           {choice.baseBy ? ` (${choice.baseBy})` : ""}. Te most ezt írtad:{" "}
-          <strong>{quantity(choice.typed)}</strong>.
+          <strong>{formatQuantity(choice.typed)}</strong>.
         </p>
         <p className="text-sm text-dusk-500">
           Ha máshol is áll belőle (polc és raktár), add össze. Ha az előző szám
@@ -102,19 +99,19 @@ export function InventoryCountChoiceDialog({
             onClick={(event) => answer("add", event.detail)}
             disabled={stockQuantityRefusal(sum) !== null}
           >
-            {`Összeadom (${quantity(choice.base)} + ${quantity(choice.typed)} = ${quantity(sum)})`}
+            {`Összeadom (${formatQuantity(choice.base)} + ${formatQuantity(choice.typed)} = ${formatQuantity(sum)})`}
           </PilotButton>
           <PilotButton
             variant="secondary"
             onClick={(event) => answer("replace", event.detail)}
           >
-            {`Lecserélem (${quantity(choice.typed)})`}
+            {`Lecserélem (${formatQuantity(choice.typed)})`}
           </PilotButton>
           <PilotButton
             variant="ghost"
             onClick={(event) => answer("cancel", event.detail)}
           >
-            {`Mégsem (marad ${quantity(choice.base)})`}
+            {`Mégsem (marad ${formatQuantity(choice.base)})`}
           </PilotButton>
         </div>
         {scanned ? (
@@ -124,7 +121,7 @@ export function InventoryCountChoiceDialog({
         ) : null}
         {waiting > 0 ? (
           <p className="text-xs text-dusk-500">
-            {`Utána még ${quantity(waiting)} ilyen kérdés jön.`}
+            {`Utána még ${formatQuantity(waiting)} ilyen kérdés jön.`}
           </p>
         ) : null}
       </div>
