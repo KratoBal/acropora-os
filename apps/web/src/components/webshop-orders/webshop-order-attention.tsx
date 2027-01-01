@@ -3,6 +3,7 @@ import Link from "next/link";
 import {
   formatMoney,
   type WebshopOrderAttentionItem,
+  type WebshopOrderAttentionOwn,
   type WebshopOrderAttentionResponse,
   type WebshopPickupUnpaid,
 } from "@acropora/types";
@@ -86,6 +87,24 @@ export function stoppedDateText(at: string): string {
       });
 }
 
+/** What the OS could not read of its own: each is said, because an empty list would look like "nothing to do". */
+function ownUnreadTexts(own: WebshopOrderAttentionOwn | undefined): string[] {
+  const texts: string[] = [];
+  if (own?.stock === "error")
+    texts.push(
+      "Most nem olvasható, melyik webshop-számla készlete nincs levonva vagy visszaírva.",
+    );
+  if (own?.stock === "no_start")
+    texts.push(
+      "A készlet levonása be van kapcsolva, de a kezdő időpontja hiányzik vagy hibás, ezért az elmaradt levonások itt nem látszanak. Szólj a fejlesztőnek.",
+    );
+  if (own?.closedPickups === "error")
+    texts.push(
+      "Most nem olvasható, melyik bolti átvételt zárták le pénz vagy számla nélkül.",
+    );
+  return texts;
+}
+
 export function WebshopOrderAttention({ token }: { token: string }) {
   const [data, setData] = useState<WebshopOrderAttentionResponse | null>(null);
 
@@ -104,6 +123,25 @@ export function WebshopOrderAttention({ token }: { token: string }) {
   }, [token]);
 
   if (!data) return null;
+
+  const unread = ownUnreadTexts(data.own);
+
+  if (data.count === 0 && unread.length > 0)
+    return (
+      <div
+        role="status"
+        data-testid="figyelem-nem-elerheto"
+        className="space-y-1 text-xs text-pilot-grey-500"
+      >
+        {unread.map((text) => (
+          <p key={text}>{text}</p>
+        ))}
+        {!data.available && data.reason !== "not_found" ? (
+          <p>A webshop listája most nem olvasható.</p>
+        ) : null}
+        <p>Ez nem azt jelenti, hogy nincs teendő.</p>
+      </div>
+    );
 
   if (!data.available && data.count === 0) {
     // 404: a webshop még nem ismeri a végpontot. A webshop éles telepítése
@@ -140,6 +178,11 @@ export function WebshopOrderAttention({ token }: { token: string }) {
           A webshop listája most nem olvasható.
         </p>
       ) : null}
+      {unread.map((text) => (
+        <p key={text} className="mt-1 text-xs text-pilot-grey-500">
+          {text}
+        </p>
+      ))}
       <ul className="mt-2 space-y-1 text-sm text-pilot-grey-700">
         {data.items.map((item) => (
           <li

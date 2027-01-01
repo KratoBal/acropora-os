@@ -2283,6 +2283,7 @@ export type {
   WebshopOrderAddress,
   WebshopOrderAttentionItem,
   WebshopOrderAttentionKind,
+  WebshopOrderAttentionOwn,
   WebshopOrderAttentionResponse,
   WebshopOrderCredit,
   WebshopOrderDetail,

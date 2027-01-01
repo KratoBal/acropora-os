@@ -52,6 +52,9 @@ const ATTENTION: MedusaOrderAttention = {
   ],
 };
 
+/** The OS's own entries with the stock settlement switched off, as in a plain test run. */
+const OWN = { stock: "off", closedPickups: "read" };
+
 type Closed = {
   rows: PickupClosedRow[] | Error;
   invoices?: Record<string, unknown>;
@@ -69,6 +72,8 @@ function service(options: {
   fail?: "http404" | "http502" | "credential";
   /** The pickups closed without money or invoice, and what the OS and the shop know of them. */
   closed?: Closed;
+  /** The invoices whose stock is not settled, or the error of reading them. */
+  stock?: { orderId: string; missing: "settle"; since: Date }[] | Error;
 }) {
   const closed = options.closed;
   const asked: string[] = [];
@@ -109,6 +114,11 @@ function service(options: {
       if (closed?.rows instanceof Error) throw closed.rows;
       return closed?.rows ?? [];
     },
+    pendingInvoiceStock: async () => {
+      if (options.stock instanceof Error) throw options.stock;
+      return options.stock ?? [];
+    },
+    unplacedInvoiceStock: async () => [],
     settlingInvoices: known(closed?.invoices),
     externalInvoices: known(closed?.externals),
     transferReceipts: known(closed?.receipts),
@@ -270,7 +280,12 @@ describe("WebshopOrdersService.attention", () => {
     const result = await service({
       body: { generated_at: "x", count: 0, items: [] },
     }).attention();
-    assert.deepEqual(result, { available: true, count: 0, items: [] });
+    assert.deepEqual(result, {
+      available: true,
+      own: OWN,
+      count: 0,
+      items: [],
+    });
   });
 
   it("a webshop that does not know the endpoint yet (404) is unavailable with the reason not_found: expected, the live webshop deploy is frozen", async () => {
@@ -278,6 +293,7 @@ describe("WebshopOrdersService.attention", () => {
     assert.deepEqual(result, {
       available: false,
       reason: "not_found",
+      own: OWN,
       count: 0,
       items: [],
     });
@@ -288,8 +304,82 @@ describe("WebshopOrdersService.attention", () => {
       const result = await service({ fail }).attention();
       assert.deepEqual(
         result,
-        { available: false, reason: "error", count: 0, items: [] },
+        { available: false, reason: "error", own: OWN, count: 0, items: [] },
         fail,
+      );
+    }
+  });
+});
+
+/*
+  WHAT THE OS COULD READ OF ITS OWN ENTRIES (card d00ed502). RED when: a failed read, a switched-off settlement, a missing start and a real
+  "none" cannot be told apart from the answer; the failure of one part takes the others off the list; the answer is lost with the shop's list.
+*/
+describe("whether the OS could read its own entries, on the attention list", () => {
+  const NONE = { generated_at: "x", count: 0, items: [] };
+  const SINCE = "2027-01-06T08:00:00.000Z";
+  const withSettle = async <T>(since: string, run: () => Promise<T>) => {
+    process.env["WEBSHOP_STOCK_SETTLE"] = "on";
+    process.env["WEBSHOP_STOCK_SETTLE_SINCE"] = since;
+    try {
+      return await run();
+    } finally {
+      delete process.env["WEBSHOP_STOCK_SETTLE"];
+      delete process.env["WEBSHOP_STOCK_SETTLE_SINCE"];
+    }
+  };
+  const pending = [
+    { orderId: "order_1", missing: "settle" as const, since: new Date(SINCE) },
+  ];
+
+  it("none found, a failed read, a missing start and a switched-off settlement are four answers", async () => {
+    const own = async (
+      since: string,
+      stock: Parameters<typeof service>[0]["stock"],
+    ) =>
+      withSettle(since, async () => {
+        const result = await service({ body: NONE, stock }).attention();
+        return [result.count, result.own];
+      });
+    assert.deepEqual(await own(SINCE, []), [
+      0,
+      { stock: "read", stockSince: SINCE, closedPickups: "read" },
+    ]);
+    assert.deepEqual(await own(SINCE, pending), [
+      1,
+      { stock: "read", stockSince: SINCE, closedPickups: "read" },
+    ]);
+    assert.deepEqual(await own(SINCE, new Error("timeout")), [
+      0,
+      { stock: "error", closedPickups: "read" },
+    ]);
+    for (const since of ["", "holnap"])
+      assert.deepEqual(
+        await own(since, pending),
+        [0, { stock: "no_start", closedPickups: "read" }],
+        since,
+      );
+    const off = await service({ body: NONE, stock: pending }).attention();
+    assert.deepEqual([off.count, off.own], [0, OWN]);
+  });
+
+  it("the pickups' failed read is said beside the stock's entries, with and without the shop's list", async () => {
+    for (const fail of [undefined, "http502", "http404"] as const) {
+      const result = await withSettle(SINCE, () =>
+        service({
+          body: NONE,
+          ...(fail && { fail }),
+          stock: pending,
+          closed: { rows: new Error("timeout") },
+        }).attention(),
+      );
+      assert.deepEqual(
+        [result.available, result.items.map((item) => item.kind), result.own],
+        [
+          fail === undefined,
+          ["invoice_stock_missing"],
+          { stock: "read", stockSince: SINCE, closedPickups: "error" },
+        ],
       );
     }
   });
