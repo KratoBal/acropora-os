@@ -14,7 +14,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api/client";
 
-import { closeSummary } from "./inventory-count-close-dialog";
+import { closeSummary, suspiciousLines } from "./inventory-count-close-dialog";
 import { InventoryCountDetailPage } from "./inventory-count-detail-page";
 
 /*
@@ -96,6 +96,10 @@ beforeEach(() => {
 const closeButton = () =>
   screen.getByRole<HTMLButtonElement>("button", { name: "Lezárás" });
 
+/** The typo in the lines is on the suspicious list: the window asks for its tick. */
+const tickSuspicious = () =>
+  fireEvent.click(screen.getByLabelText("Megnéztem ezeket, a számuk jó."));
+
 async function openCloseWindow() {
   render(<InventoryCountDetailPage countId="count-1" />);
   fireEvent.click(
@@ -122,7 +126,11 @@ describe("the close asks first, with the largest differences", () => {
     expect(first.textContent).toContain("SKU-0002");
     expect(first.textContent).toContain("50 → 5000 (+4950)");
 
-    await waitFor(() => expect(closeButton().disabled).toBe(false));
+    await waitFor(() =>
+      expect(screen.queryByText(/Megszámolom, hány tétel/)).toBeNull(),
+    );
+    tickSuspicious();
+    expect(closeButton().disabled).toBe(false);
     expect(screen.queryByTestId("close-zeroed")).toBeNull();
     fireEvent.click(closeButton());
     expect(api.apply).toHaveBeenCalledWith("token-1", "count-1", {});
@@ -130,6 +138,32 @@ describe("the close asks first, with the largest differences", () => {
       await screen.findByText("Korrekció mozgásszám: MOZG-1"),
     ).toBeTruthy();
     expect(screen.queryByText("Lezárod a leltárt?")).toBeNull();
+  });
+
+  it("lists the suspiciously large number apart, and does not close until it is ticked", async () => {
+    await openCloseWindow();
+    await waitFor(() => expect(api.closePreview).toHaveBeenCalled());
+    const box = screen.getByTestId("close-suspicious");
+    expect(within(box).getAllByRole("listitem")).toHaveLength(1);
+    expect(box.textContent).toContain("SKU-0002 Termék 2: 50 → 5000");
+    await waitFor(() =>
+      expect(screen.queryByText(/Megszámolom, hány tétel/)).toBeNull(),
+    );
+    expect(closeButton().disabled).toBe(true);
+    tickSuspicious();
+    expect(closeButton().disabled).toBe(false);
+  });
+
+  it("calls a number suspicious from 20 pieces and ten times the stock before", () => {
+    const picked = suspiciousLines([
+      line(1, "0", "19"),
+      line(2, "0", "20"),
+      line(3, "3", "30"),
+      line(4, "3", "29"),
+      line(5, "50", "400"),
+      line(6, "0", "2900202701027"),
+    ]);
+    expect(picked.map((row) => row.id)).toEqual(["line-6", "line-3", "line-2"]);
   });
 
   it("does not close on cancel", async () => {
@@ -160,6 +194,14 @@ describe("the close asks first, with the largest differences", () => {
   viszi el a számot, amire szólt; a szerver elutasítása után a régi szám és a régi pipa marad; szám nélkül is le lehet zárni.
 */
 describe("the close window says how many stocked lines become zero (ffe35453)", () => {
+  // no typo here: only the zeroed lines hold the window back
+  beforeEach(() => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      lines: [line(1, "10", "8"), line(2, "50", "52")],
+    });
+  });
+
   it("shows the server's number from the first one, and asks for no tick up to ten", async () => {
     api.closePreview.mockResolvedValue({ zeroedLines: 10 });
     await openCloseWindow();

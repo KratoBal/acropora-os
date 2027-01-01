@@ -1,6 +1,9 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import ExcelJS from "exceljs";
-import type { InventoryCountDetail } from "@acropora/types";
+import {
+  stockQuantityRefusal,
+  type InventoryCountDetail,
+} from "@acropora/types";
 
 import { eanCheckDigitValid } from "../products/barcode.util.js";
 
@@ -278,6 +281,11 @@ export class InventoryCountXlsx {
           `Érvénytelen sor (${rowNumber}. sor, ${sku}): a leltározott mennyiség nem lehet negatív.`,
         );
       }
+      const refusal = stockQuantityRefusal(countedQty);
+      if (refusal)
+        throw new BadRequestException(
+          `Érvénytelen sor (${rowNumber}. sor, ${sku}): ${refusal}`,
+        );
       const exported = exportedColumn
         ? cellNumber(source.getCell(exportedColumn).value)
         : null;

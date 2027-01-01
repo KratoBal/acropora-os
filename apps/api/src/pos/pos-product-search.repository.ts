@@ -1,6 +1,9 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { Prisma, Repository, prisma } from "@acropora/database";
-import type { PosProductSearchResult } from "@acropora/types";
+import {
+  huLayoutScanCandidate,
+  type PosProductSearchResult,
+} from "@acropora/types";
 
 import { everyWordIn, searchWords } from "../common/search-words.js";
 import {
@@ -9,7 +12,6 @@ import {
 } from "../common/warehouse.util.js";
 import { availableToSell } from "../inventory/available-to-sell.js";
 import type { MirrorPriceRow } from "../integrations/medusa/medusa-price-source.js";
-import { huLayoutScanCandidate } from "./pos-loyalty.rules.js";
 import {
   TILL_OWN_PRICE_SELECT,
   TILL_SEARCH_PRODUCTS,

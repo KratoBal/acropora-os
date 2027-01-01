@@ -28,6 +28,14 @@ describe("parseBarcode", () => {
     assert.equal(result.valid && result.code, "ACRX");
   });
 
+  it("reads the ö a reader types for 0 on a Hungarian computer", () => {
+    for (const raw of ["59982öö31öö1ö", "5998200310O10".replace("O", "Ö")])
+      assert.equal(
+        (parseBarcode(raw) as { code?: string }).code,
+        "5998200310010",
+      );
+  });
+
   it("rejects empty, too short and too long codes", () => {
     assert.equal(parseBarcode("   ").valid, false);
     assert.equal(parseBarcode("123").valid, false);

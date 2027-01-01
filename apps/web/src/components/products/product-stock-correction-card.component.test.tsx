@@ -241,6 +241,22 @@ describe("ProductStockCorrectionCard", () => {
     expect(screen.getByText(/Teszt Elek/)).toBeTruthy();
   });
 
+  it("refuses a barcode scanned into the new stock's field", async () => {
+    api.view.mockResolvedValue(view({ variants: [variant({})] }));
+    renderCard();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Készlet javítása/ }),
+    );
+    fireEvent.change(screen.getByLabelText(/Új készlet/), {
+      target: { value: "4260119450486" },
+    });
+    fireEvent.submit(screen.getByLabelText(/Új készlet/).closest("form")!);
+    expect(
+      await screen.findByText(/4260119450486 nem lehet darabszám/),
+    ).toBeTruthy();
+    expect(api.correct).not.toHaveBeenCalled();
+  });
+
   it("reads a typed number, comma or point, and refuses the rest", () => {
     expect(parseNewStock(" 2,5 ")).toBe("2.5");
     expect(parseNewStock("0")).toBe("0");

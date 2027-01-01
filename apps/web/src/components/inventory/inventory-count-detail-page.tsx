@@ -37,6 +37,12 @@ import { ApiError } from "@/lib/api/client";
 import { inventoryApi } from "@/lib/api/inventory";
 
 import { InventoryCountCloseDialog } from "./inventory-count-close-dialog";
+import {
+  findScannedLine,
+  parseCount,
+  readCountEntry,
+  repairScan,
+} from "./inventory-count-scan";
 
 const STATUS_LABEL: Record<InventoryCountStatus, string> = {
   DRAFT: "Piszkozat",
@@ -84,33 +90,6 @@ export function isEditableCount(status: InventoryCountStatus): boolean {
   meg nem számoltak" szűrő itt, a kliensen történik.
 */
 export const COUNT_LINE_PAGE_SIZE = 50;
-
-/*
-  A SZKENNER (os-leltar-s4): a billentyűzetként viselkedő USB- vagy Bluetooth-olvasó a kódot gépeli és Entert küld. A kód a
-  változat bármelyik vonalkódjára vagy a cikkszámra talál. Egy EAN/UPC alakú szám vezető nulla nélkül is ugyanaz a kód (a 12 jegyű
-  UPC-A a 13 jegyű EAN 0-val), ezért 14 jegyre kiegészítve hasonlít; a szerver ugyanígy véd az ütközés ellen.
-*/
-export function barcodeKey(raw: string): string {
-  const code = raw.replace(/[\s\u200b-\u200d\ufeff]/g, "").toUpperCase();
-  return /^\d+$/.test(code) && [8, 12, 13, 14].includes(code.length)
-    ? code.padStart(14, "0")
-    : code;
-}
-
-export function findScannedLine(
-  lines: readonly CountLine[],
-  raw: string,
-): CountLine | null {
-  const key = barcodeKey(raw);
-  if (!key) return null;
-  return (
-    lines.find((line) =>
-      (line.barcodes ?? []).some((code) => barcodeKey(code) === key),
-    ) ??
-    lines.find((line) => line.sku.toUpperCase() === raw.trim().toUpperCase()) ??
-    null
-  );
-}
 
 /*
   A BE NEM MENTETT BEÍRÁS NEM VÉSZ EL (leltár-átnézés 9. pont): a sor csak Enterre vagy a mező elhagyásakor mentődik, tehát egy
@@ -165,7 +144,8 @@ export function restorableDrafts(
       return (
         line !== undefined &&
         value.trim() !== "" &&
-        (line.countedQty === null || Number(line.countedQty) !== Number(value))
+        (line.countedQty === null ||
+          Number(line.countedQty) !== parseCount(value))
       );
     }),
   );
@@ -209,7 +189,7 @@ export function countLinesView(
   const needle = view.search.trim().toLowerCase();
   const matching = lines.filter(
     (line) =>
-      (!view.pendingOnly || isPendingLine(status, line)) &&
+      (!view.pendingOnly || line.countedQty === null) &&
       (needle === "" ||
         line.sku.toLowerCase().includes(needle) ||
         line.productName.toLowerCase().includes(needle) ||
@@ -244,10 +224,8 @@ export function lineDifference(
   editable: boolean,
 ): { label: string; value: number } {
   const draftNumber =
-    editable && draft !== undefined && draft.trim() !== ""
-      ? Number(draft)
-      : null;
-  if (draftNumber !== null && Number.isFinite(draftNumber)) {
+    editable && draft !== undefined ? parseCount(draft) : null;
+  if (draftNumber !== null) {
     const value = draftNumber - Number(line.expectedQty);
     return { label: String(value), value };
   }
@@ -313,7 +291,9 @@ export function countLineColumns({
   canManage,
   lineDrafts,
   savingLineId,
+  lineError,
   setDraft,
+  onCountEnter,
   saveLineCount,
   barcode,
 }: {
@@ -323,7 +303,11 @@ export function countLineColumns({
   canManage: boolean;
   lineDrafts: Record<string, string>;
   savingLineId: string | null;
+  /** why a line's number was not saved, shown under its field */
+  lineError?: { lineId: string; message: string } | null;
   setDraft: (lineId: string, value: string) => void;
+  /** Enter in the field, before it is left: a scanned line then gives the focus back to the scanner */
+  onCountEnter?: (lineId: string) => void;
   saveLineCount: (lineId: string, rawValue: string) => void;
   barcode?: CountLineBarcodeActions;
 }): PilotTableColumn<CountLine>[] {
@@ -438,22 +422,28 @@ export function countLineColumns({
         return (
           <div className="flex flex-col items-end gap-1">
             <input
-              type="number"
+              // text, not number: a barcode scanned in here has to be readable whole (`readCountEntry`)
+              type="text"
               inputMode="decimal"
-              step="any"
+              autoComplete="off"
               aria-label={`Leltározott mennyiség – ${line.sku}`}
               data-count-line={line.id}
               className="w-24 rounded border border-dusk-300 px-2 py-1 text-right text-sm"
               value={lineDrafts[line.id] ?? line.countedQty ?? ""}
-              disabled={savingLineId === line.id}
+              // not disabled while it saves: the same product scanned again has to get the focus
               onChange={(event) => setDraft(line.id, event.target.value)}
               onBlur={(event) => saveLineCount(line.id, event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.currentTarget.blur();
-                }
+                if (event.key !== "Enter") return;
+                onCountEnter?.(line.id);
+                event.currentTarget.blur();
               }}
             />
+            {lineError?.lineId === line.id ? (
+              <span role="alert" className="text-[11px] text-rose-600">
+                {lineError.message}
+              </span>
+            ) : null}
             {savingLineId === line.id ? (
               <span className="text-[11px] text-dusk-500">Mentés…</span>
             ) : countedBy ? (
@@ -527,6 +517,11 @@ export function countLineColumns({
   return columns;
 }
 
+/** A mouse, so a computer: a field can take the focus without a phone keyboard opening. */
+function hasFinePointer(): boolean {
+  return window.matchMedia?.("(pointer: fine)").matches ?? false;
+}
+
 export function InventoryCountDetailPage({ countId }: { countId: string }) {
   const { session } = useAuth();
   const backToList = useReturnTo("/raktar");
@@ -561,6 +556,19 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [lineDrafts, setLineDrafts] = useState<Record<string, string>>({});
   const [savingLineId, setSavingLineId] = useState<string | null>(null);
+  const [lineError, setLineError] = useState<{
+    lineId: string;
+    message: string;
+  } | null>(null);
+  // numbers the server did not take: they stay as drafts, and the scanner's card names them until they are saved
+  const [unsaved, setUnsaved] = useState<
+    Record<string, { value: number; message: string }>
+  >({});
+  // the answers come as whole counts: one overtaken by a later save must not put the later line back
+  const saveSequence = useRef({ sent: 0, shown: 0 });
+  // the line whose field is being left by Enter: read once by its save
+  const enteredLine = useRef<string | null>(null);
+  const scanForm = useRef<HTMLFormElement>(null);
   const [lineSearch, setLineSearch] = useState("");
   const [pendingOnly, setPendingOnly] = useState(false);
   const [linePage, setLinePage] = useState(1);
@@ -652,7 +660,16 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       input.focus();
       input.select();
     }
-  }, [focusLineId, focusRequest, linePage, detail]);
+  }, [focusLineId, focusRequest]);
+
+  const scannable = Boolean(
+    detail && canManage && isEditableCount(detail.status),
+  );
+  // on a computer the reader can start at once; a phone would open its keyboard for nothing
+  useEffect(() => {
+    if (scannable && hasFinePointer())
+      scanForm.current?.querySelector("input")?.focus({ preventScroll: true });
+  }, [scannable]);
 
   if (!canView) {
     return (
@@ -720,45 +737,134 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       .finally(() => setUploading(false));
   };
 
+  /** `saved`: only while the field still holds what was saved, so a number typed meanwhile is kept */
+  const dropDraft = (lineId: string, saved?: number) =>
+    setLineDrafts((previous) => {
+      const draft = previous[lineId];
+      if (
+        draft === undefined ||
+        (saved !== undefined && parseCount(draft) !== saved)
+      )
+        return previous;
+      const next = { ...previous };
+      delete next[lineId];
+      return next;
+    });
+
+  const focusLine = (lineId: string) => {
+    setFocusLineId(lineId);
+    setFocusRequest((previous) => previous + 1);
+  };
+
   const saveLineCount = (lineId: string, rawValue: string) => {
     // Only reachable from the input rendered under `isEditableCount(status) && canManage`.
     if (!canManage || !detail) return;
-    if (rawValue.trim() === "") return;
-    const value = Number(rawValue);
-    if (!Number.isFinite(value) || value < 0) {
-      setError("A leltározott mennyiség érvénytelen.");
+    const byEnter = enteredLine.current === lineId;
+    enteredLine.current = null;
+    setLineError(null);
+    // a line closed with Enter: the next thing is the next scan. A line found by hand keeps the list where it is, and opens no
+    // phone keyboard.
+    const toScanner = () => {
+      const scanned = lineId === focusLineId;
+      if (byEnter && (scanned || hasFinePointer()))
+        scanForm.current
+          ?.querySelector("input")
+          ?.focus({ preventScroll: !scanned });
+    };
+    if (rawValue.trim() === "") {
+      dropDraft(lineId);
+      toScanner();
       return;
     }
-    // leaving a counted line without a change writes nothing
-    const stored = detail.lines.find((line) => line.id === lineId)?.countedQty;
-    if (stored !== null && stored !== undefined && Number(stored) === value) {
-      setLineDrafts((previous) => {
-        const next = { ...previous };
-        delete next[lineId];
-        return next;
+    const entry = readCountEntry(rawValue, detail.lines);
+    if (entry.kind === "refused") {
+      dropDraft(lineId);
+      setLineError({
+        lineId,
+        message: `„${rawValue.trim()}” nem darabszám, nem mentettük. Ha vonalkód volt, olvasd be a lista feletti mezőbe.`,
       });
+      if (byEnter) focusLine(lineId);
       return;
     }
+    // the next product's barcode landed in this field: it is a scan, and the number before it is this line's count
+    if (entry.kind === "scan") {
+      if (entry.count === null) dropDraft(lineId);
+      else {
+        // the field holds the number and the code; the line keeps the number
+        setLineDrafts((previous) => ({
+          ...previous,
+          [lineId]: String(entry.count),
+        }));
+        storeLineCount(lineId, entry.count, true);
+      }
+      jumpToLine(entry.line.id);
+      return;
+    }
+    storeLineCount(lineId, entry.value, byEnter);
+    toScanner();
+  };
+
+  const forgetUnsaved = (lineId: string) =>
+    setUnsaved((previous) => {
+      if (!(lineId in previous)) return previous;
+      const next = { ...previous };
+      delete next[lineId];
+      return next;
+    });
+
+  const storeLineCount = (lineId: string, value: number, closed: boolean) => {
+    if (!detail) return;
+    const line = detail.lines.find((candidate) => candidate.id === lineId);
+    const stored = line?.countedQty;
+    const done = `Megszámolva: ${line?.productName ?? ""} – ${value.toLocaleString("hu-HU")}`;
+    // leaving a counted line without a change writes nothing
+    if (stored !== null && stored !== undefined && Number(stored) === value) {
+      dropDraft(lineId, value);
+      forgetUnsaved(lineId);
+      if (closed) setBarcodeNotice(done);
+      return;
+    }
+    setBarcodeNotice(null);
     setSavingLineId(lineId);
-    setError(null);
+    const sequence = ++saveSequence.current.sent;
     void inventoryApi
       .updateLineCount(token, detail.id, lineId, value)
       .then((updated) => {
-        setDetail(updated);
-        setLineDrafts((previous) => {
-          const next = { ...previous };
-          delete next[lineId];
-          return next;
-        });
+        if (sequence > saveSequence.current.shown) {
+          saveSequence.current.shown = sequence;
+          setDetail(updated);
+        } else {
+          const own = updated.lines.find((row) => row.id === lineId);
+          setDetail((previous) =>
+            previous && own
+              ? {
+                  ...previous,
+                  lines: previous.lines.map((row) =>
+                    row.id === lineId ? own : row,
+                  ),
+                }
+              : previous,
+          );
+        }
+        dropDraft(lineId, value);
+        forgetUnsaved(lineId);
+        setBarcodeNotice(done);
       })
       .catch((cause: unknown) =>
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : "A mennyiség mentése nem sikerült.",
-        ),
+        setUnsaved((previous) => ({
+          ...previous,
+          [lineId]: {
+            value,
+            message:
+              cause instanceof Error
+                ? cause.message
+                : "A mennyiség mentése nem sikerült.",
+          },
+        })),
       )
-      .finally(() => setSavingLineId(null));
+      .finally(() =>
+        setSavingLineId((current) => (current === lineId ? null : current)),
+      );
   };
 
   const jumpToLine = (lineId: string) => {
@@ -766,8 +872,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     setLineSearch("");
     setPendingOnly(false);
     setLinePage(pageOfLine(lines, lineId));
-    setFocusLineId(lineId);
-    setFocusRequest((previous) => previous + 1);
+    focusLine(lineId);
   };
 
   const scan = (raw: string) => {
@@ -781,16 +886,16 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       return;
     }
     setFocusLineId(null);
-    setPendingCode(
-      canManage && isEditableCount(detail.status) ? raw.trim() : null,
-    );
+    const code = repairScan(raw);
+    setPendingCode(canManage && isEditableCount(detail.status) ? code : null);
     if (!canManage || !isEditableCount(detail.status))
-      setBarcodeNotice(`A(z) ${raw.trim()} kód egyik tételnél sincs.`);
+      setBarcodeNotice(`A(z) ${code} kód egyik tételnél sincs.`);
   };
 
-  const addLineBarcode = (lineId: string, code: string) => {
+  const addLineBarcode = (lineId: string, typed: string) => {
     // Only reachable from the column rendered under `isEditableCount(status) && canManage`.
     if (!canManage || !detail || savingBarcodeLineId) return;
+    const code = repairScan(typed);
     setSavingBarcodeLineId(lineId);
     setError(null);
     void inventoryApi
@@ -804,9 +909,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
         });
         setPendingCode(null);
         const line = updated.lines.find((candidate) => candidate.id === lineId);
-        setBarcodeNotice(
-          `Vonalkód felvéve: ${code.trim()} – ${line?.sku ?? ""}`,
-        );
+        setBarcodeNotice(`Vonalkód felvéve: ${code} – ${line?.sku ?? ""}`);
         jumpToLine(lineId);
       })
       .catch((cause: unknown) =>
@@ -904,6 +1007,11 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       .finally(() => setApplying(false));
   };
 
+  const unsavedLines = lines.flatMap((line) => {
+    const failed = unsaved[line.id];
+    return failed ? [{ line, ...failed }] : [];
+  });
+  const uncounted = lines.filter((line) => line.countedQty === null).length;
   const lineView = countLinesView(detail?.status ?? "DRAFT", lines, {
     search: lineSearch,
     pendingOnly,
@@ -982,8 +1090,12 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                 <div className="flex flex-col gap-3 rounded-lg border border-dusk-200 bg-dusk-50 p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="space-y-1 text-xs text-dusk-700">
                     <p className="font-semibold text-dusk-900">
-                      1. Töltsd le az Excel sablont, majd írd be a leltározott
-                      mennyiségeket.
+                      Számolhatsz itt a lapon: lent olvasd be a vonalkódot, írd
+                      be a darabot, és nyomj Entert.
+                    </p>
+                    <p className="font-semibold text-dusk-900">
+                      Vagy Excelben: 1. Töltsd le a sablont, és írd be a
+                      leltározott mennyiségeket.
                     </p>
                     <p>
                       A leltározott oszlop 0-val indul: amit nem írsz át, az a
@@ -1153,6 +1265,12 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                 </div>
               ) : null}
 
+              {canManage && detail.status === "DRAFT" && uncounted > 0 ? (
+                <p className="text-right text-xs text-dusk-500">
+                  {`A „Korrekció indítása” gomb akkor jelenik meg, ha minden tételnek van száma. Még ${uncounted.toLocaleString("hu-HU")} hiányzik: a „Csak a meg nem számoltak” jelölés mutatja őket.`}
+                </p>
+              ) : null}
+
               {/* an abandoned open count blocks a new start (#3572): it can be discarded without a close (acrobot 75691) */}
               {canManage && isEditableCount(detail.status) ? (
                 <div className="flex justify-end">
@@ -1205,6 +1323,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
             />
             <div className="space-y-3 border-b border-pilot-grey-200 px-5 py-3">
               <form
+                ref={scanForm}
                 className="flex flex-col gap-2 sm:flex-row sm:items-center"
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -1225,6 +1344,44 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                   Ugrás
                 </PilotButton>
               </form>
+              {isEditableCount(detail.status) && canManage ? (
+                <details className="text-xs text-dusk-500">
+                  <summary className="cursor-pointer">
+                    Az olvasó beállítása
+                  </summary>
+                  <p className="mt-1">
+                    Ha az olvasó magyar billentyűzeten a 0 helyére ö betűt ír, a
+                    lap visszafordítja, nincs vele teendő. Az olvasó át is
+                    állítható: a Zebra kézikönyvében, a „Country Codes” résznél
+                    a „Hungarian” kódot kell beolvasni. Utána olvass be egy
+                    terméket, és nézd meg, hogy a lap megtalálja-e.
+                  </p>
+                </details>
+              ) : null}
+              {unsavedLines.length > 0 ? (
+                <Alert
+                  variant="danger"
+                  title={`${unsavedLines.length.toLocaleString("hu-HU")} tétel száma nincs elmentve`}
+                  description={`${unsavedLines
+                    .map(
+                      ({ line, value }) =>
+                        `${line.productName} (${line.sku}): ${value.toLocaleString("hu-HU")}`,
+                    )
+                    .join(" · ")}. ${unsavedLines.at(-1)!.message}`}
+                  action={
+                    <PilotButton
+                      variant="secondary"
+                      onClick={() =>
+                        unsavedLines.forEach(({ line, value }) =>
+                          storeLineCount(line.id, value, true),
+                        )
+                      }
+                    >
+                      Mentés újra
+                    </PilotButton>
+                  }
+                />
+              ) : null}
               {pendingCode ? (
                 <Alert
                   variant="info"
@@ -1245,6 +1402,11 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                   {barcodeNotice}
                 </p>
               ) : null}
+              {isEditableCount(detail.status) ? (
+                <p className="text-xs font-semibold text-dusk-700">
+                  {`Megszámolva ${(detail.lines.length - uncounted).toLocaleString("hu-HU")} tétel, még ${uncounted.toLocaleString("hu-HU")} hiányzik.`}
+                </p>
+              ) : null}
             </div>
             <div className="flex flex-col gap-3 border-b border-pilot-grey-200 px-5 py-3 sm:flex-row sm:items-center">
               <div className="min-w-0 flex-1">
@@ -1260,7 +1422,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                   className="h-10"
                 />
               </div>
-              {detail.status !== "DRAFT" ? (
+              {isEditableCount(detail.status) || uncounted > 0 ? (
                 <label className="flex items-center gap-2 text-sm text-pilot-grey-700">
                   <input
                     type="checkbox"
@@ -1288,6 +1450,10 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                 canManage,
                 lineDrafts,
                 savingLineId,
+                lineError,
+                onCountEnter: (lineId) => {
+                  enteredLine.current = lineId;
+                },
                 setDraft: (lineId, value) =>
                   setLineDrafts((previous) => ({
                     ...previous,

@@ -1212,6 +1212,12 @@ export {
   isOpenInventoryCount,
   needsZeroedTick,
 } from "./inventory-count.js";
+export {
+  huLayoutScanCandidate,
+  MAX_STOCK_QUANTITY,
+  repairScannedText,
+  stockQuantityRefusal,
+} from "./hand-scanner.js";
 export { IMPORT_ISSUE_SEVERITIES } from "./integrations/import-staging.js";
 export type {
   BrandResolutionCandidate,

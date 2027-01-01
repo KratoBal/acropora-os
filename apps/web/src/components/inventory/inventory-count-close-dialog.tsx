@@ -45,6 +45,26 @@ export function closeSummary(lines: readonly CountLine[]): {
 }
 
 /*
+  GYANÚSAN NAGY SZÁMOK (acrobot 88646): egy elírás vagy egy darabszámnak mentett kód a lezárás előtt külön listában áll, és pipát kér.
+  Gyanús, ami legalább 20, és a leltár előtti készlet legalább tízszerese (nulla készletnél egy darabbal számolva).
+*/
+const SUSPICIOUS_FROM = 20;
+const SUSPICIOUS_TIMES = 10;
+export const SUSPICIOUS_SHOWN = 20;
+
+export function suspiciousLines(lines: readonly CountLine[]): CountLine[] {
+  return lines
+    .filter((line) => {
+      const counted = Number(line.countedQty ?? 0);
+      return (
+        counted >= SUSPICIOUS_FROM &&
+        counted >= SUSPICIOUS_TIMES * Math.max(1, Number(line.expectedQty))
+      );
+    })
+    .sort((left, right) => Number(right.countedQty) - Number(left.countedQty));
+}
+
+/*
   HÁNY TÉTEL LESZ NULLA (kártya ffe35453): a letöltött lap minden sora 0-val indul, tehát egy kitöltött sorral visszatöltve az
   összes többi nullának számít, és a lezárás nem vonható vissza. Az ablak ezért megmondja, hány tételnek van most készlete, ami a
   lezárás után 0 lesz; sok ilyennél külön pipát kér. A szám a szervertől jön, a MOSTANI készletből: a lapon lévő várt mennyiség a
@@ -69,6 +89,7 @@ export function InventoryCountCloseDialog({
   const [zeroedLines, setZeroedLines] = useState<number | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
   const [ticked, setTicked] = useState(false);
+  const [suspiciousTicked, setSuspiciousTicked] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -86,6 +107,7 @@ export function InventoryCountCloseDialog({
   }, [token, detail.id]);
 
   const summary = closeSummary(detail.lines);
+  const suspicious = suspiciousLines(detail.lines);
   const quantity = (value: number) =>
     value.toLocaleString("hu-HU", { maximumFractionDigits: 3 });
   const tickNeeded = zeroedLines !== null && needsZeroedTick(zeroedLines);
@@ -102,7 +124,11 @@ export function InventoryCountCloseDialog({
       }`}
       confirmLabel="Lezárás"
       busy={busy}
-      confirmDisabled={zeroedLines === null || (tickNeeded && !ticked)}
+      confirmDisabled={
+        zeroedLines === null ||
+        (tickNeeded && !ticked) ||
+        (suspicious.length > 0 && !suspiciousTicked)
+      }
       beforeActions={
         <>
           {refusal ? (
@@ -146,6 +172,42 @@ export function InventoryCountCloseDialog({
                   </label>
                 </>
               ) : null}
+            </div>
+          ) : null}
+          {suspicious.length > 0 ? (
+            <div
+              className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-dusk-900"
+              data-testid="close-suspicious"
+            >
+              <p className="font-semibold">
+                {quantity(suspicious.length)} tétel száma gyanúsan nagy a leltár
+                előtti készlethez képest:
+              </p>
+              <ul className="space-y-0.5">
+                {suspicious.slice(0, SUSPICIOUS_SHOWN).map((line) => (
+                  <li key={line.id}>
+                    <span className="font-mono text-xs">{line.sku}</span>{" "}
+                    {line.productName}: {line.expectedQty} → {line.countedQty}
+                  </li>
+                ))}
+              </ul>
+              {suspicious.length > SUSPICIOUS_SHOWN ? (
+                <p>
+                  és még {quantity(suspicious.length - SUSPICIOUS_SHOWN)} tétel.
+                </p>
+              ) : null}
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={suspiciousTicked}
+                  disabled={busy}
+                  onChange={(event) =>
+                    setSuspiciousTicked(event.target.checked)
+                  }
+                />
+                Megnéztem ezeket, a számuk jó.
+              </label>
             </div>
           ) : null}
         </>

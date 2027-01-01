@@ -6,6 +6,7 @@ import {
 } from "@nestjs/common";
 import {
   isOpenInventoryCount,
+  stockQuantityRefusal,
   type InventoryCountApplyResult,
   type InventoryCountClosePreview,
   type InventoryCountDetail,
@@ -233,6 +234,9 @@ export class InventoryCountService {
     if (!Number.isFinite(countedQty) || countedQty < 0) {
       throw new BadRequestException("A leltározott mennyiség érvénytelen.");
     }
+    // a barcode scanned into the field, from a page opened before the page itself refused it
+    const refusal = stockQuantityRefusal(countedQty);
+    if (refusal) throw new BadRequestException(refusal);
     return this.counts.updateLineCount(
       id,
       lineId,
