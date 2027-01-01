@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { PurchaseInvoiceDetail } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/lib/api/client";
+
 import { PurchaseInvoiceCancelForm } from "./purchase-invoice-cancel-form";
 
 const api = vi.hoisted(() => ({ cancel: vi.fn() }));
@@ -75,5 +77,74 @@ describe("A rögzített számla sztornója (acrobot 28092)", () => {
       await screen.findByText("Kifizetett számla nem sztornózható."),
     ).toBeTruthy();
     expect(onCancelled).not.toHaveBeenCalled();
+  });
+
+  it("leltár után kérdez: előre választott válasz nincs, és a választ az okkal együtt küldi", async () => {
+    const question = "A számla felvétele óta leltár volt. Elment ez az áru?";
+    for (const [name, countedGoodsLeft] of [
+      ["Nem ment el, maradjon a készlet", false],
+      ["Elment, vonja le", true],
+    ] as const) {
+      api.cancel.mockReset();
+      api.cancel.mockRejectedValueOnce(
+        new ApiError(question, 409, "CANCEL_AFTER_COUNT_REQUIRED"),
+      );
+      const cancelled = { ...detail, status: "CANCELLED" as const };
+      api.cancel.mockResolvedValueOnce(cancelled);
+      const onCancelled = vi.fn();
+      const view = render(
+        <PurchaseInvoiceCancelForm
+          token="t"
+          detail={detail}
+          onCancelled={onCancelled}
+          onClose={vi.fn()}
+        />,
+      );
+      fireEvent.change(screen.getByLabelText("A sztornó oka"), {
+        target: { value: "Rossz számla" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Sztornózás" }));
+      expect(await screen.findByText(question)).toBeTruthy();
+      // one answer covers every product: what to do when only some of them left
+      expect(screen.getByText(/Ha csak egy részük ment el/)).toBeTruthy();
+      // a question, not a refusal, and the first button is gone
+      expect(screen.queryByText("Nem sztornózható")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Sztornózás" })).toBeNull();
+      expect(onCancelled).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name }));
+      await waitFor(() => expect(onCancelled).toHaveBeenCalledWith(cancelled));
+      expect(api.cancel).toHaveBeenLastCalledWith("t", "pi-1", {
+        reason: "Rossz számla",
+        countedGoodsLeft,
+      });
+      view.unmount();
+    }
+  });
+
+  it("ha a válasz után utasítja el a szerver, az okot írja ki, és elölről indul", async () => {
+    api.cancel.mockRejectedValueOnce(
+      new ApiError("Elment?", 409, "CANCEL_AFTER_COUNT_REQUIRED"),
+    );
+    api.cancel.mockRejectedValueOnce(
+      new ApiError("A készlete már kevesebb.", 409),
+    );
+    render(
+      <PurchaseInvoiceCancelForm
+        token="t"
+        detail={detail}
+        onCancelled={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("A sztornó oka"), {
+      target: { value: "Visszaküldtük" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Sztornózás" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Elment, vonja le" }),
+    );
+    expect(await screen.findByText("A készlete már kevesebb.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sztornózás" })).toBeTruthy();
   });
 });

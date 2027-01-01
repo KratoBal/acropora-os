@@ -11,6 +11,11 @@ import {
   postInventoryMovement,
   type InventoryMovementDatabase,
 } from "../common/inventory-movement-writer.js";
+import {
+  cancelQuantities,
+  cancelQuestion,
+  type InvoiceStockEffect,
+} from "./cancel-after-count.js";
 import { withdrawPurchaseRow } from "../billing/purchase-incoming.js";
 import { receiptKey, rekeyReceipt } from "./purchase-invoice-edit.service.js";
 import { CORRECTION_REFERENCE_TYPE } from "./purchase-invoice-correction.service.js";
@@ -38,12 +43,21 @@ import { releaseReservations } from "./project-reservation.service.js";
  * recognises those old ones by their `PURCHASE_INVOICE_CANCEL:` key). The receipt is marked REVERSED, and its
  * key, `PURCHASE_INVOICE:<supplier>:<number>`, is freed so the same number can
  * be recorded again (the number's uniqueness skips cancelled invoices).
+ *
+ * AFTER A STOCK COUNT the goods of an older invoice are in the stock because they were counted (`cancel-after-count.ts`): the cancel then asks
+ * whether they left the shop since, and if they did not, the counted stock stays as it is.
  */
 @Injectable()
 export class PurchaseInvoiceCancelService {
   private readonly database = prisma;
 
-  async cancel(id: string, reason: string, userId: string): Promise<void> {
+  async cancel(
+    id: string,
+    reason: string,
+    userId: string,
+    /** the answer to the count's question: the counted goods left the shop since (true), or stay as counted (false) */
+    countedGoodsLeft?: boolean,
+  ): Promise<void> {
     const why = reason.trim();
     if (why.length < 3)
       throw new BadRequestException("Add meg a sztornó okát.");
@@ -90,23 +104,21 @@ export class PurchaseInvoiceCancelService {
         select: {
           id: true,
           idempotencyKey: true,
+          createdAt: true,
           lines: { select: { variantId: true, quantity: true, unit: true } },
         },
       });
 
       // what arrived, per product, from the posted movement itself
-      const received = new Map<
-        string,
-        { quantity: Prisma.Decimal; unit: string }
-      >();
+      const effects: InvoiceStockEffect[] = [];
+      const unitOf = new Map<string, string>();
       for (const line of receipt?.lines ?? []) {
-        const seen = received.get(line.variantId);
-        received.set(line.variantId, {
-          quantity: (seen?.quantity ?? new Prisma.Decimal(0)).plus(
-            line.quantity,
-          ),
-          unit: line.unit,
+        effects.push({
+          variantId: line.variantId,
+          quantity: line.quantity,
+          postedAt: receipt!.createdAt,
         });
+        unitOf.set(line.variantId, unitOf.get(line.variantId) ?? line.unit);
       }
       // the corrections made after the recording (a line linked later, a quantity corrected) count too: more arrived as a receipt, less as a take-out; the sign is the type's,
       // a movement line stores the size only. What the cancel takes back is the NET of all of them.
@@ -119,29 +131,31 @@ export class PurchaseInvoiceCancelService {
         select: {
           id: true,
           type: true,
+          createdAt: true,
           lines: { select: { variantId: true, quantity: true, unit: true } },
         },
       });
       for (const movement of corrections)
         for (const line of movement.lines) {
-          const seen = received.get(line.variantId);
-          const signed =
-            movement.type === "RETURN_OUT"
-              ? line.quantity.negated()
-              : line.quantity;
-          received.set(line.variantId, {
-            quantity: (seen?.quantity ?? new Prisma.Decimal(0)).plus(signed),
-            unit: seen?.unit ?? line.unit,
+          effects.push({
+            variantId: line.variantId,
+            quantity:
+              movement.type === "RETURN_OUT"
+                ? line.quantity.negated()
+                : line.quantity,
+            postedAt: movement.createdAt,
           });
+          unitOf.set(line.variantId, unitOf.get(line.variantId) ?? line.unit);
         }
       // a product whose net is nothing (a line linked and its quantity taken out again) has nothing to take back
-      for (const [variantId, value] of [...received.entries()])
-        if (!value.quantity.greaterThan(0)) received.delete(variantId);
-      const variantIds = [...received.keys()].sort();
+      const arrivedIds = [...cancelQuantities(effects, new Map()).entries()]
+        .filter(([, value]) => value.net.greaterThan(0))
+        .map(([variantId]) => variantId)
+        .sort();
       const variants = new Map(
         (
           await tx.productVariant.findMany({
-            where: { id: { in: variantIds } },
+            where: { id: { in: arrivedIds } },
             select: {
               id: true,
               sku: true,
@@ -155,8 +169,59 @@ export class PurchaseInvoiceCancelService {
       // the holds and the stock rows are read under it (barracuda's #1630
       // review), so a release by hand or a project close cannot slip
       // between the read and the write
-      for (const variantId of variantIds)
+      for (const variantId of arrivedIds)
         await lockVariantWarehouse(tx, variantId, invoice.warehouseId);
+
+      // under the lock too: a count that is just closing takes the same one before it writes the counted number
+      const lastCountOf = new Map<string, Date>();
+      for (const line of arrivedIds.length
+        ? await tx.inventoryCountLine.findMany({
+            where: {
+              variantId: { in: arrivedIds },
+              countedQty: { not: null },
+              inventoryCount: {
+                warehouseId: invoice.warehouseId,
+                status: "CORRECTED",
+                correctedAt: { not: null },
+              },
+            },
+            select: {
+              variantId: true,
+              inventoryCount: { select: { correctedAt: true } },
+            },
+          })
+        : []) {
+        const at = line.inventoryCount.correctedAt!;
+        const seen = lastCountOf.get(line.variantId);
+        if (!seen || at > seen) lastCountOf.set(line.variantId, at);
+      }
+      const quantities = cancelQuantities(effects, lastCountOf);
+      const countedIds = arrivedIds.filter(
+        (variantId) => quantities.get(variantId)!.countedAt !== null,
+      );
+      if (countedIds.length > 0 && countedGoodsLeft === undefined)
+        throw cancelQuestion(
+          countedIds.map((variantId) => ({
+            name: variants.get(variantId)?.product.name ?? variantId,
+            countedAt: quantities.get(variantId)!.countedAt!,
+          })),
+        );
+      // what goes out: all of it, or, of the goods that stay as counted, only what was booked in after the count; a take-out made after the count
+      // was a person's own answer about the shelf, so it is not put back
+      const received = new Map<
+        string,
+        { quantity: Prisma.Decimal; unit: string }
+      >();
+      for (const variantId of arrivedIds) {
+        const value = quantities.get(variantId)!;
+        const quantity =
+          value.countedAt !== null && countedGoodsLeft === false
+            ? value.sinceCount
+            : value.net;
+        if (quantity.greaterThan(0))
+          received.set(variantId, { quantity, unit: unitOf.get(variantId)! });
+      }
+      const variantIds = [...received.keys()];
       const reservations = await tx.projectInventoryReservation.findMany({
         where: {
           purchaseInvoiceLineId: { in: invoice.lines.map((line) => line.id) },
@@ -307,6 +372,12 @@ export class PurchaseInvoiceCancelService {
             reason: why,
             receiptMovementId: receipt?.id ?? null,
             products: variantIds.length,
+            ...(countedIds.length > 0
+              ? {
+                  countedGoodsLeft: countedGoodsLeft === true,
+                  countedProducts: countedIds,
+                }
+              : {}),
             releasedReservations: reservations.map((r) => r.id),
             navUnlinked: navRows.map((row) => row.id),
             arrivalsReopened: arrivals.count,

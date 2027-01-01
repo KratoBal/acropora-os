@@ -149,6 +149,11 @@ export interface PurchaseInvoiceDetail extends PurchaseInvoiceSummary {
 /** Undoing a recorded invoice: why, in the person's words. */
 export interface CancelPurchaseInvoiceInput {
   reason: string;
+  /**
+   * The answer when a stock count already set the stock of the invoice's goods (409, `CANCEL_AFTER_COUNT_REQUIRED`): `true` when the goods
+   * left the shop since the count, `false` when the counted stock stays as it is.
+   */
+  countedGoodsLeft?: boolean;
 }
 
 /**
