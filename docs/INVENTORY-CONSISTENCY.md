@@ -1224,6 +1224,17 @@ esetén a rögzítés piszkozatként megy
 RÖGZÍTÉSE dönti el, nem a mai nap: egy a leltár óta álló piszkozat később is kérdez.
 A szabály egy helyen áll: `purchasing/arrival-after-count.ts`.
 
+**A leltár előtt bevételezett számla sztornója.** A lezárás a számolt mennyiségre
+állítja a készletet, tehát ami előtte érkezett, azt onnantól a leltár adja, nem a
+számla. Ha egy ilyen számlát utána sztornóznak, a szerver 409-et ad
+(`CANCEL_AFTER_COUNT_REQUIRED`), és semmi nem mozdul, amíg valaki meg nem mondja,
+elment-e az áru a leltár óta (`countedGoodsLeft`). „Nem ment el” esetén a megszámolt
+termékek készlete marad, és csak az megy ki, amit a számláról a leltár UTÁN
+vételeztek be; „elment” esetén a teljes mennyiség kimegy, mint eddig. A kérdés
+termékenként a mozgások idejéből jön, tehát napokhoz nem kötött: amit a leltár nem
+számolt meg, vagy ami utána érkezett, arról nem kérdez. A szabály egy helyen áll:
+`purchasing/cancel-after-count.ts`.
+
 ### Leltár, ami a régi (UNAS) boltba nem megy
 
 `STOCK_COUNT_NEW_SHOP_ONLY_FROM` (ISO időpont eltolással, például `2027-01-02T00:00:00Z`; üresen a mai működés). Az ettől az

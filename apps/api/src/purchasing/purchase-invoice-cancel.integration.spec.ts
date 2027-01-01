@@ -2,6 +2,7 @@ import "reflect-metadata";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, it } from "node:test";
+import { ConflictException } from "@nestjs/common";
 import { Prisma, prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
@@ -9,7 +10,9 @@ import {
   postInventoryMovement,
   type InventoryMovementDatabase,
 } from "../common/inventory-movement-writer.js";
+import { InventoryCountRepository } from "../inventory/inventory-count.repository.js";
 import { StockReconciliationRepository } from "../inventory/stock-reconciliation.repository.js";
+import { CANCEL_QUESTION_CODE } from "./cancel-after-count.js";
 import { PurchaseInvoiceCancelService } from "./purchase-invoice-cancel.service.js";
 import { ProjectReservationService } from "./project-reservation.service.js";
 import {
@@ -82,6 +85,8 @@ describe(
         note: null,
         navIncomingInvoiceId: extra.navIncomingInvoiceId,
         expectedArrivalId: extra.expectedArrivalId,
+        // the recording's own question after a count is another spec's (`arrival-after-count`)
+        arrivedAfterCount: true,
         actorUserId: userId,
         lines: lines.map((line): CreatePurchaseInvoiceLine => ({
           variantId: line.variantId,
@@ -497,6 +502,126 @@ describe(
       );
     });
 
+    /** A count of these products only, closed through the real close: the stock becomes the counted number; `null` is a line left empty. */
+    async function closedCount(counted: Record<string, number | null>) {
+      const count = await prisma.inventoryCount.create({
+        data: {
+          countNumber: `CANCEL-${suffix}-${randomUUID().slice(0, 8)}`,
+          warehouseId,
+          status: "UPLOADED",
+          lines: {
+            create: Object.entries(counted).map(([variantId, quantity]) => ({
+              variantId,
+              expectedQty: D(0),
+              countedQty: quantity === null ? null : D(quantity),
+            })),
+          },
+        },
+      });
+      await new InventoryCountRepository().applyCorrection(count.id, userId);
+    }
+
+    const asksAboutTheCount = (cancel: Promise<void>, name: RegExp) =>
+      assert.rejects(cancel, (error: unknown) => {
+        assert.ok(error instanceof ConflictException);
+        const body = error.getResponse() as { code: string; message: string };
+        assert.equal(body.code, CANCEL_QUESTION_CODE);
+        assert.match(body.message, name);
+        return true;
+      });
+
+    it("goods counted after the receipt are asked about, and stay as counted when they did not leave", async () => {
+      const counted = await variant("counted", "ACROPORA");
+      const uncounted = await variant("uncounted", "ACROPORA");
+      // an earlier count is not the one that matters: the last is
+      await closedCount({ [counted.id]: 1 });
+      const invoice = await record("count-stay", [
+        { variantId: counted.id, sku: counted.sku, quantity: 5, reserve: 1 },
+        { variantId: uncounted.id, sku: uncounted.sku, quantity: 2 },
+      ]);
+      // 4 of the 5 were on the shelf: fewer than arrived, so the old rule would even refuse
+      await closedCount({ [counted.id]: 4, [uncounted.id]: null });
+
+      await asksAboutTheCount(
+        cancels.cancel(invoice.id, "Rossz számla", userId),
+        /1 termékének készletét.*: CANCEL-\w+ counted\./,
+      );
+      assert.deepEqual(
+        [
+          await status(invoice.id),
+          (await stock(counted.id)).onHand.toString(),
+          (await stock(uncounted.id)).onHand.toString(),
+        ],
+        ["POSTED", "4", "2"],
+        "ASKED-NOTHING-MOVED",
+      );
+
+      await cancels.cancel(invoice.id, "Rossz számla", userId, false);
+      const item = await stock(counted.id);
+      assert.deepEqual(
+        [
+          await status(invoice.id),
+          item.onHand.toString(),
+          item.reserved.toString(),
+          (await stock(uncounted.id)).onHand.toString(),
+        ],
+        ["CANCELLED", "4", "0", "0"],
+        "COUNTED-STAYS",
+      );
+      const reconciled =
+        await new StockReconciliationRepository().reconcileByStockItemId(
+          item.id,
+        );
+      assert.equal(reconciled?.ledgerExpectedOnHand?.toString(), "4");
+      const log = await prisma.auditLog.findFirstOrThrow({
+        where: {
+          entityId: invoice.id,
+          action: "purchase_invoice.cancelled",
+        },
+      });
+      const metadata = log.metadata as {
+        countedGoodsLeft?: boolean;
+        countedProducts?: string[];
+      };
+      assert.deepEqual(
+        [metadata.countedGoodsLeft, metadata.countedProducts],
+        [false, [counted.id]],
+      );
+    });
+
+    it("counted goods that left the shop since go out, and cannot take more than there is", async () => {
+      const v = await variant("count-left", "ACROPORA");
+      const invoice = await record("count-left", [
+        { variantId: v.id, sku: v.sku, quantity: 3 },
+      ]);
+      await closedCount({ [v.id]: 3 });
+      await cancels.cancel(invoice.id, "Visszaküldtük", userId, true);
+      assert.equal((await stock(v.id)).onHand.toString(), "0");
+
+      const few = await variant("count-few", "ACROPORA");
+      const second = await record("count-few", [
+        { variantId: few.id, sku: few.sku, quantity: 3 },
+      ]);
+      await closedCount({ [few.id]: 2 });
+      await assert.rejects(
+        cancels.cancel(second.id, "Visszaküldtük", userId, true),
+        /készlete már kevesebb/,
+      );
+      assert.equal((await stock(few.id)).onHand.toString(), "2");
+    });
+
+    it("goods booked in after the count, and a count of another product, ask nothing", async () => {
+      const v = await variant("count-before", "ACROPORA");
+      const other = await variant("count-other", "ACROPORA");
+      await closedCount({ [v.id]: 1, [other.id]: 7 });
+      const invoice = await record("count-before", [
+        { variantId: v.id, sku: v.sku, quantity: 3 },
+      ]);
+      await closedCount({ [other.id]: 6 });
+      await cancels.cancel(invoice.id, "Rossz számla", userId);
+      assert.equal((await stock(v.id)).onHand.toString(), "1");
+    });
+
     after(async () => {
       if (gate.mode !== "run") return;
       const invoiceIds = (
@@ -513,7 +638,13 @@ describe(
       ).map((row) => row.id);
       const movementIds = (
         await prisma.stockMovement.findMany({
-          where: { referenceId: { in: invoiceIds } },
+          where: {
+            OR: [
+              { referenceId: { in: invoiceIds } },
+              // the counts' own movements
+              { performedById: userId, type: "ADJUSTMENT" },
+            ],
+          },
           select: { id: true },
         })
       ).map((row) => row.id);
@@ -551,6 +682,7 @@ describe(
         where: { purchaseInvoiceId: { in: invoiceIds } },
       });
       await prisma.purchaseInvoice.deleteMany({ where: { supplierId } });
+      await prisma.inventoryCount.deleteMany({ where: { warehouseId } });
       await prisma.stockItem.deleteMany({ where: { warehouseId } });
       await prisma.productVariant.deleteMany({
         where: { id: { in: variantIds } },

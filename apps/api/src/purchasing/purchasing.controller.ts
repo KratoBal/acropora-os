@@ -250,7 +250,12 @@ export class PurchasingController {
     @Body() input: CancelPurchaseInvoiceDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    await this.cancels.cancel(id, input.reason, user.id);
+    await this.cancels.cancel(
+      id,
+      input.reason,
+      user.id,
+      input.countedGoodsLeft,
+    );
     return this.service.getDetail(id);
   }
 
