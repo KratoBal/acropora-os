@@ -112,7 +112,7 @@ describe("PilotPosSummaryPage", () => {
     await waitFor(() =>
       expect(api.returnLoyaltyIssues).toHaveBeenCalledWith("token-owner"),
     );
-    expect(screen.queryByText(/pontja nem ment vissza/)).toBeNull();
+    expect(screen.queryByText(/nincs kész|nem ment vissza/)).toBeNull();
     quiet.unmount();
 
     const issue = {
@@ -131,7 +131,7 @@ describe("PilotPosSummaryPage", () => {
     ]);
     const owed = render(createElement(PilotPosSummaryPage));
     expect(
-      await screen.findByText("2 visszavétel pontja nem ment vissza a vevőnek"),
+      await screen.findByText("2 visszavétel pontjának visszaírása nincs kész"),
     ).toBeInTheDocument();
     const link = screen.getByRole("link", { name: "POS-0001" });
     expect(link).toHaveAttribute("href", "/pos/sale-1");

@@ -635,9 +635,7 @@ describe("PilotPosSaleReturn, a sale paid with points", () => {
   it("a stopped one says why, and is tried again", async () => {
     stopped();
     expect(
-      await screen.findByText(
-        /111 pont: nem ment vissza, mert a webshop sokadik/,
-      ),
+      await screen.findByText(/111 pont: elakadt, mert a webshop sokadik/),
     ).toBeInTheDocument();
     api.retryReturnLoyalty.mockResolvedValue(past());
     api.saleReturns.mockResolvedValue(
@@ -674,7 +672,7 @@ describe("PilotPosSaleReturn, a sale paid with points", () => {
 
   it("without orders.manage the stopped one is said, with no buttons", async () => {
     stopped(false);
-    expect(await screen.findByText(/nem ment vissza/)).toBeInTheDocument();
+    expect(await screen.findByText(/111 pont: elakadt/)).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();
   });
 });

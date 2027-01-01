@@ -20,13 +20,13 @@ const REASON: Record<PosReturnLoyaltyReason, string> = {
   NO_CUSTOMER:
     "a vevőnek nincs meg az a fiókja a webshopban, amelyikből fizetett",
   CONFLICT: "a webshopban ehhez a visszavételhez már más pontszám áll",
-  GAVE_UP: "a webshop sokadik próbára sem fogadta",
+  GAVE_UP: "a webshop sokadik próbára sem igazolta vissza",
 };
 
 const STATE: Record<PosReturnLoyaltyState, string> = {
   DONE: "visszaírva",
   PENDING: "a visszaírása folyamatban, magától megtörténik",
-  DIVERGED: "nem ment vissza",
+  DIVERGED: "elakadt",
   RESOLVED: "kézzel rendezve",
 };
 

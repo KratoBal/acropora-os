@@ -139,7 +139,7 @@ function ReturnLoyaltyIssues({ token }: { token: string }) {
       {issues ? (
         <Alert
           variant="danger"
-          title={`${issues.length} visszavétel pontja nem ment vissza a vevőnek`}
+          title={`${issues.length} visszavétel pontjának visszaírása nincs kész`}
         >
           <ul className="flex flex-col gap-1">
             {issues.map((issue) => (
