@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { posReturnBack, posReturnLineGross } from "./pos-return.js";
+import {
+  posReturnBack,
+  posReturnBackText,
+  posReturnLineGross,
+} from "./pos-return.js";
 
 /** WHAT TURNS IT RED: the parts of a line do not add up to what was paid for it; a refund goes below zero. */
 describe("posReturnLineGross", () => {
@@ -100,5 +104,17 @@ describe("posReturnBack", () => {
       ),
       { money: 401, points: 300 },
     );
+  });
+});
+
+describe("posReturnBackText", () => {
+  it("names what the customer got: money, points or both, and a free line as 0 Ft", () => {
+    assert.equal(posReturnBackText({ money: 667, points: 0 }), "667 Ft");
+    assert.equal(
+      posReturnBackText({ money: 667, points: 333 }),
+      "667 Ft és 333 pont",
+    );
+    assert.equal(posReturnBackText({ money: 0, points: 333 }), "333 pont");
+    assert.equal(posReturnBackText({ money: 0, points: 0 }), "0 Ft");
   });
 });

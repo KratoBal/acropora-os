@@ -733,10 +733,9 @@ describe(
         page: 1,
         pageSize: 100,
       });
-      assert.equal(
-        items.find((item) => item.id === sale.id)!.returnedGross,
-        "2000",
-      );
+      const listed = items.find((item) => item.id === sale.id)!;
+      assert.equal(listed.returnedGross, "2000");
+      assert.equal(listed.returnedPoints, 1000);
     });
 
     it("two tills at once on a sale paid with points: the second one's screen is old, it is refused", async () => {
@@ -1077,6 +1076,7 @@ describe(
         for (const items of [list.items, orders!.items]) {
           const of = (id: string) => items.find((item) => item.id === id)!;
           assert.equal(of(sale.id).returnedGross, "2000");
+          assert.equal(of(sale.id).returnedPoints, 0);
           assert.equal(Number(of(sale.id).totalGross), 3000);
           assert.equal(of(kept.id).returnedGross, null);
         }

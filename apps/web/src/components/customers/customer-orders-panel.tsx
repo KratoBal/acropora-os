@@ -2,6 +2,7 @@
 import { Alert, Card } from "@acropora/ui";
 import {
   formatMoney,
+  posReturnBackText,
   type CustomerOrderListItem,
   type CustomerOrderListResponse,
 } from "@acropora/types";
@@ -39,7 +40,7 @@ export const customerOrderState = (order: CustomerOrderListItem): string =>
     : order.channel === "POS"
       ? order.returnedGross == null
         ? "Eladva"
-        : `Eladva, visszavétel: ${formatMoney(order.returnedGross, order.currency)}`
+        : `Eladva, visszavétel: ${posReturnBackText({ money: Number(order.returnedGross), points: order.returnedPoints })}`
       : order.status;
 
 /**

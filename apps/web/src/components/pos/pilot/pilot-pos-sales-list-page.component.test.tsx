@@ -51,6 +51,7 @@ const sale = (over: Partial<PosSaleListItem> = {}): PosSaleListItem => ({
   soldByName: "Eladó",
   totalGross: "12500.00",
   returnedGross: null,
+  returnedPoints: 0,
   lineCount: 2,
   createdAt: "2026-12-15T10:20:00.000Z",
   ...over,
@@ -84,16 +85,21 @@ describe("PilotPosSalesListPage", () => {
       answer([
         sale({ returnedGross: "4500" }),
         sale({ id: "s2", orderNumber: "POS-0002" }),
+        sale({ id: "s3", returnedGross: "0", returnedPoints: 900 }),
+        sale({ id: "s4", returnedGross: "667", returnedPoints: 333 }),
       ]),
     );
     render(
       <PilotPosSalesListPage initialFrom="2026-12-14" initialTo="2026-12-15" />,
     );
-    await screen.findByText("POS-0001");
+    await screen.findByText("POS-0002");
     const rows = screen.getByTestId("pos-sales-list").querySelectorAll("a");
     expect(rows[0]!).toHaveTextContent("Visszavétel: 4500 Ft");
     expect(rows[0]!).toHaveTextContent("12 500 Ft");
     expect(rows[1]!).not.toHaveTextContent("Visszavétel");
+    // a return wholly in points names the points, not "0 Ft"
+    expect(rows[2]!).toHaveTextContent("Visszavétel: 900 pont");
+    expect(rows[3]!).toHaveTextContent("Visszavétel: 667 Ft és 333 pont");
   });
 
   it("lists the sales of the range with the Budapest day bounds, time, method, customer and total, each row linking to its sale", async () => {

@@ -411,6 +411,11 @@ export const posReturnedGross = (
         .reduce((sum, row) => sum.plus(returnedMoney(row)), ZERO)
         .toString();
 
+/** The points given back over a sale's returns, beside `posReturnedGross`. */
+export const posReturnedPoints = (
+  returns: readonly { loyaltyPoints: number }[],
+): number => returns.reduce((sum, row) => sum + row.loyaltyPoints, 0);
+
 /** Why nothing can be returned from this sale at all; `null`: it can. */
 export function posReturnRefusal(sale: {
   orderNumber: string;

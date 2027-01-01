@@ -71,6 +71,8 @@ export interface CustomerOrderListItem {
   totalGross: string;
   /** Bolti eladásnál a visszavételekkor visszaadott pénz; `null`: semmit nem hoztak vissza. A `totalGross` az eladás összege marad. */
   returnedGross: string | null;
+  /** A visszavételekkel visszajárt pont, ha az eladás egy részét ponttal fizették. */
+  returnedPoints: number;
   currency: string;
   /** A rendelés ideje (a UNAS rendelés kelte, különben a rögzítésé). */
   orderedAt: string;

@@ -1,3 +1,4 @@
+import { formatMoney } from "./number-format.js";
 import { POS_REQUEST_KEY_PATTERN, type PosPaymentMethod } from "./pos.js";
 
 /**
@@ -81,6 +82,16 @@ export interface PosReturnView {
   performedByName: string | null;
   occurredAt: string;
   lines: PosReturnLineView[];
+}
+
+/** What went back to the customer, in words: "667 Ft", "667 Ft és 333 pont", "333 pont"; a free line gives "0 Ft". */
+export function posReturnBackText({ money, points }: PosReturnBack): string {
+  return [
+    money > 0 || points === 0 ? formatMoney(String(money), "HUF") : null,
+    points > 0 ? `${points} pont` : null,
+  ]
+    .filter(Boolean)
+    .join(" és ");
 }
 
 /** One sold line, with what can still come back of it. */
