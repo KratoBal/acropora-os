@@ -380,6 +380,8 @@ export interface PurchaseProductSearchResult {
   lastPurchaseNetPrice?: string;
   lastPurchaseCurrency?: string;
   currentStock: string;
+  /** one of the product's barcodes IS the searched text (a scan), not only contains it */
+  exactBarcode?: boolean;
 }
 
 /**

@@ -19,6 +19,7 @@ export interface PurchaseProductSearchDatabase extends WarehouseLookupDatabase {
         name: string | null;
         unit: string;
         product: { name: string; origin: "UNAS" | "LOCAL" | null };
+        barcodes?: Array<{ code: string }>;
         extension: {
           lastPurchaseNetPrice: Prisma.Decimal | null;
           defaultPurchaseCurrency: string | null;
@@ -81,6 +82,7 @@ export class PurchaseProductSearchRepository extends Repository {
         name: true,
         unit: true,
         product: { select: { name: true, origin: true } },
+        barcodes: { select: { code: true } },
         extension: {
           select: {
             lastPurchaseNetPrice: true,
@@ -106,7 +108,11 @@ export class PurchaseProductSearchRepository extends Repository {
       stockItems.map((item) => [item.variantId, item.onHand]),
     );
 
+    const typed = query.trim();
     return variants.map((variant) => ({
+      ...(variant.barcodes?.some((barcode) => barcode.code === typed)
+        ? { exactBarcode: true }
+        : {}),
       variantId: variant.id,
       sku: variant.sku,
       productName: variant.name ?? variant.product.name,

@@ -30,9 +30,24 @@ import {
   type SupplierSummary,
   type ViesVatLookupResult,
   viesFill,
+  stockQuantityRefusal,
 } from "@acropora/types";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+
+import {
+  scannedCode,
+  unitDiffers,
+  unitUnconfirmed,
+  unlinkedLineCount,
+  unlinkedSentence,
+} from "./purchase-invoice-receiving";
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import {
@@ -101,6 +116,11 @@ interface InvoiceLineState {
   actualQuantity: number;
   unitNet: number;
   discountPercent: number | "";
+  /** the invoice's own unit and quantity, kept when linking overwrites `unit` (`purchase-invoice-receiving.ts`) */
+  documentUnit?: string;
+  documentQuantity?: number;
+  productUnit?: string;
+  confirmedQuantity?: number;
   projectAllocations: Array<{
     key: string;
     projectId: string;
@@ -274,6 +294,14 @@ export function PurchaseInvoiceEuEditorPage() {
   const [note, setNote] = useState("");
 
   const [productSearch, setProductSearch] = useState("");
+  /** what the last scan could not do */
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
+  const scanQueue = useRef<Promise<void>>(Promise.resolve());
+  const unitRequested = useRef(new Set<string>());
+  const topSearchRef = useRef<HTMLDivElement>(null);
+  const refocusSearch = useRef(false);
+  /** of the invoice just saved */
+  const [savedUnlinked, setSavedUnlinked] = useState(0);
   const [productSearchTargetKey, setProductSearchTargetKey] = useState<
     string | null
   >(null);
@@ -342,6 +370,8 @@ export function PurchaseInvoiceEuEditorPage() {
         sku: "",
         productName: "",
         unit: line.unit,
+        documentUnit: line.unit,
+        documentQuantity: line.quantity,
         sourceDescription: line.description,
         supplierSku: line.supplierSku,
         ean: line.ean,
@@ -452,6 +482,8 @@ export function PurchaseInvoiceEuEditorPage() {
               sku: "",
               productName: "",
               unit: line.unit,
+              documentUnit: line.unit,
+              documentQuantity: quantity,
               sourceDescription: line.description,
               // a NAV tétel saját (OWN) kódja és az érvényes EAN: a javaslat
               // ezekkel keres, ahogy a fájlból beolvasott számlán
@@ -644,25 +676,34 @@ export function PurchaseInvoiceEuEditorPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currency, invoiceDate, token, isDomestic]);
 
-  const addLine = (product: PurchaseProductSearchResult) => {
-    if (productSearchTargetKey) {
+  /**
+   * The found product as a line: linked to `targetKey`, or a new line. It does not touch the search field: while a scan is looked
+   * up, the next code is already being typed into it.
+   */
+  const placeProduct = (
+    product: PurchaseProductSearchResult,
+    targetKey: string | null,
+  ) => {
+    if (targetKey) {
       setLines((previous) =>
         previous.map((line) =>
-          line.key === productSearchTargetKey
+          line.key === targetKey
             ? {
                 ...line,
                 variantId: product.variantId,
                 createLocalProduct: null,
                 sku: product.sku,
                 productName: product.productName,
+                documentUnit: line.documentUnit ?? (line.unit || undefined),
+                documentQuantity: line.documentQuantity ?? line.actualQuantity,
                 unit: product.unit,
+                productUnit: product.unit,
+                confirmedQuantity: undefined,
               }
             : line,
         ),
       );
       setProductSearchTargetKey(null);
-      setProductSearch("");
-      setProductResults([]);
       return;
     }
     setLines((previous) => [
@@ -674,6 +715,7 @@ export function PurchaseInvoiceEuEditorPage() {
         sku: product.sku,
         productName: product.productName,
         unit: product.unit,
+        productUnit: product.unit,
         sourceDescription: "",
         navLineNumber: null,
         orderedQuantity: 1,
@@ -685,8 +727,61 @@ export function PurchaseInvoiceEuEditorPage() {
         projectAllocations: [],
       },
     ]);
+  };
+
+  const addLine = (product: PurchaseProductSearchResult) => {
+    placeProduct(product, productSearchTargetKey);
+    setScanNotice(null);
     setProductSearch("");
     setProductResults([]);
+  };
+
+  /**
+   * THE HAND SCANNER ENDS A CODE WITH ENTER. One exact barcode: the product goes in and the field is ready for the next scan.
+   * Anything else is said in a sentence, and the code comes back selected, so the next scan replaces it. Scans are answered in
+   * the order they were made.
+   */
+  const scanIntoSearch = (input: HTMLInputElement) => {
+    const code = scannedCode(input.value);
+    if (!code) return;
+    const targetKey = productSearchTargetKey;
+    setScanNotice(null);
+    setProductSearch("");
+    setProductResults([]);
+    const back = (notice: string) => {
+      setScanNotice(notice);
+      setProductSearch((current) => current || code);
+      setTimeout(() => {
+        if (input.value === code) input.select();
+      });
+    };
+    scanQueue.current = scanQueue.current.then(async () => {
+      let found: PurchaseProductSearchResult[];
+      try {
+        found = (await purchasingApi.searchProducts(token, code)) ?? [];
+      } catch {
+        back(`A(z) ${code} keresése nem sikerült, olvasd be újra.`);
+        return;
+      }
+      const exact = found.filter((product) => product.exactBarcode);
+      if (exact.length === 1) {
+        refocusSearch.current = !!targetKey;
+        placeProduct(exact[0]!, targetKey);
+        return;
+      }
+      back(
+        exact.length === 0
+          ? `A(z) ${code} vonalkód egy terméken sincs rajta: a sor nem került fel.`
+          : `A(z) ${code} vonalkód ${exact.length} terméken is rajta van: válassz a listából.`,
+      );
+    });
+  };
+
+  const searchKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Enter" || !(event.target instanceof HTMLInputElement))
+      return;
+    event.preventDefault();
+    scanIntoSearch(event.target);
   };
 
   const addManualLine = () => {
@@ -808,6 +903,56 @@ export function PurchaseInvoiceEuEditorPage() {
     panel.scrollIntoView?.({ block: "nearest" });
   }, [productSearchTargetKey]);
 
+  // after a scanned link the line's own search closes: the next code belongs to the search on the top
+  useEffect(() => {
+    if (productSearchTargetKey || !refocusSearch.current) return;
+    refocusSearch.current = false;
+    topSearchRef.current?.querySelector("input")?.focus();
+  }, [productSearchTargetKey]);
+
+  /** `""` when the search does not know the product: nothing to compare with. */
+  const productUnitOf = async (line: InvoiceLineState) =>
+    ((await purchasingApi.searchProducts(token, line.sku)) ?? []).find(
+      (product) => product.variantId === line.variantId,
+    )?.unit ?? "";
+
+  const unitUnknown = (line: InvoiceLineState) =>
+    !!line.variantId &&
+    !!line.sku &&
+    !line.createLocalProduct &&
+    line.productUnit === undefined;
+
+  const withProductUnits = (current: InvoiceLineState[]) =>
+    Promise.all(
+      current.map(async (line) => {
+        if (!unitUnknown(line)) return line;
+        const productUnit = await productUnitOf(line);
+        updateLine(line.key, { productUnit });
+        return { ...line, productUnit };
+      }),
+    );
+
+  useEffect(() => {
+    for (const line of lines.filter(unitUnknown)) {
+      const asked = `${line.key}:${line.variantId}`;
+      if (unitRequested.current.has(asked)) continue;
+      unitRequested.current.add(asked);
+      void productUnitOf(line)
+        .then((productUnit) =>
+          setLines((previous) =>
+            previous.map((other) =>
+              other.key === line.key && other.variantId === line.variantId
+                ? { ...other, productUnit }
+                : other,
+            ),
+          ),
+        )
+        // asked again before the save
+        .catch(() => unitRequested.current.delete(asked));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lines, token]);
+
   /**
    * #1199 P-026: a termék nélküli, nem díj-sorokhoz egyszer kér javaslatot,
    * amint a szállító ki van választva. A javaslat csak felajánl; a
@@ -853,13 +998,31 @@ export function PurchaseInvoiceEuEditorPage() {
   const acceptSuggestion = (key: string) => {
     const suggestion = lineSuggestions[key]?.suggestion;
     if (!suggestion) return;
-    updateLine(key, {
-      variantId: suggestion.variantId,
-      sku: suggestion.sku,
-      productName: suggestion.productName,
-      createLocalProduct: null,
-    });
+    linkKnownProduct(key, suggestion);
   };
+
+  /** A link that carries no unit (an accepted suggestion, a barcode's owner): the product's unit is looked up afterwards. */
+  const linkKnownProduct = (
+    key: string,
+    product: { variantId: string; sku: string; productName: string },
+  ) =>
+    setLines((previous) =>
+      previous.map((line) =>
+        line.key === key
+          ? {
+              ...line,
+              variantId: product.variantId,
+              sku: product.sku,
+              productName: product.productName,
+              createLocalProduct: null,
+              documentUnit: line.documentUnit ?? (line.unit || undefined),
+              documentQuantity: line.documentQuantity ?? line.actualQuantity,
+              productUnit: undefined,
+              confirmedQuantity: undefined,
+            }
+          : line,
+      ),
+    );
 
   const dismissSuggestion = (key: string) =>
     setLineSuggestions((current) => ({
@@ -923,14 +1086,29 @@ export function PurchaseInvoiceEuEditorPage() {
     key: string,
     owner: { variantId: string; sku: string; productName: string },
   ) => {
-    updateLine(key, {
-      variantId: owner.variantId,
-      sku: owner.sku,
-      productName: owner.productName,
-      createLocalProduct: null,
-    });
+    linkKnownProduct(key, owner);
     setProductConflicts(({ [key]: _gone, ...rest }) => rest);
   };
+
+  /**
+   * The user's word on a differing unit. The line is then saved in the product's unit; the invoice's own words stay on the
+   * page. An ordered quantity still equal to the invoice's follows the confirmed one: "2 karton" is not 2 of 24 pieces ordered.
+   */
+  const confirmUnit = (line: InvoiceLineState, confirmed: boolean) =>
+    updateLine(line.key, {
+      documentUnit: line.documentUnit ?? line.unit,
+      documentQuantity: line.documentQuantity ?? line.actualQuantity,
+      confirmedQuantity: confirmed ? line.actualQuantity : undefined,
+      ...(confirmed
+        ? {
+            unit: line.productUnit,
+            ...(line.orderedQuantity ===
+            (line.documentQuantity ?? line.actualQuantity)
+              ? { orderedQuantity: line.actualQuantity }
+              : {}),
+          }
+        : {}),
+    });
 
   const updateOrderedQuantity = (key: string, value: number) => {
     // A rendelt mennyiség beírásakor automatikusan a tényleges (átvett)
@@ -1113,6 +1291,14 @@ export function PurchaseInvoiceEuEditorPage() {
         setError("Az egység megadása minden tételnél kötelező.");
         return;
       }
+      // a barcode scanned into a quantity field would book billions of pieces
+      const refusal = [line.orderedQuantity, line.actualQuantity]
+        .map(stockQuantityRefusal)
+        .find(Boolean);
+      if (refusal) {
+        setError(`A(z) ${index + 1}. tétel: ${refusal}`);
+        return;
+      }
       if (line.createLocalProduct) {
         if (line.createLocalProduct.name.trim().length < 2) {
           setError("Az új helyi termék neve legalább 2 karakter legyen.");
@@ -1146,6 +1332,26 @@ export function PurchaseInvoiceEuEditorPage() {
         return;
       }
     }
+    // a unit still unknown is asked before anything is saved
+    let checked = lines;
+    try {
+      checked = await withProductUnits(lines);
+    } catch {
+      setError(
+        "A termékek egysége most nem ellenőrizhető. Próbáld újra a mentést.",
+      );
+      return;
+    }
+    const unconfirmed = checked.flatMap((line, index) =>
+      unitUnconfirmed(line) ? [index + 1] : [],
+    );
+    if (unconfirmed.length) {
+      setError(
+        `Más egység van a számlán, mint a terméknél: erősítsd meg a darabszámot a(z) ${unconfirmed.join(", ")}. tételnél.`,
+      );
+      return;
+    }
+    const unlinked = unlinkedLineCount(lines);
     setSubmitting(true);
     setLastResult(null);
     try {
@@ -1211,6 +1417,8 @@ export function PurchaseInvoiceEuEditorPage() {
       // purchase-invoice.repository.ts create()) - itt már nincs
       // szinkron siker/hiba, amit meg kellene jeleníteni.
       setLastResult(result);
+      setSavedUnlinked(unlinked);
+      setScanNotice(null);
       setLines([]);
       setImportSummary(null);
       setProductSearchTargetKey(null);
@@ -1448,7 +1656,7 @@ export function PurchaseInvoiceEuEditorPage() {
               ? `Piszkozat mentve: ${lastResult.detail.documentNumber}`
               : `Számla rögzítve: ${lastResult.detail.documentNumber}`
           }
-          description={
+          description={`${
             lastResult.detail.status === "DRAFT"
               ? "A számla és a tételei megvannak, de a készlet nem mozdult: a Bevételezés lezárása gombbal vételezhető be a számla oldalán."
               : `Készlet helyileg lekönyvelve ${lastResult.successCount} tételnél. Létrejött ${lastResult.localProductCreatedCount} helyi termék és ${lastResult.projectReservationCount} projektfoglalás; ${lastResult.unasQueuedCount} UNAS-termék szabad készletének szinkronja került sorba.${
@@ -1456,7 +1664,7 @@ export function PurchaseInvoiceEuEditorPage() {
                     ? ` ${lastResult.supplierCodesLearned} szállítói cikkszám a termékéhez kötve ennél a szállítónál.`
                     : ""
                 }`
-          }
+          }${savedUnlinked ? ` ${unlinkedSentence(savedUnlinked)}.` : ""}`}
           action={
             <PilotButton
               variant="secondary"
@@ -1500,7 +1708,19 @@ export function PurchaseInvoiceEuEditorPage() {
         />
       ) : null}
 
-      <form className="space-y-6" onSubmit={(event) => void submit(event)}>
+      {/* Enter saves nothing here: a hand scanner ends every code with it, wherever the cursor stands. The buttons save. */}
+      <form
+        className="space-y-6"
+        onSubmit={(event) => void submit(event)}
+        onKeyDown={(event) => {
+          if (
+            event.key === "Enter" &&
+            (event.target instanceof HTMLInputElement ||
+              event.target instanceof HTMLSelectElement)
+          )
+            event.preventDefault();
+        }}
+      >
         {/*
           A BESZÁLLÍTÓ ÉS A SZÁMLA ADATAI EGYMÁS MELLETT (Figma 302:64), közös
           kezdőponttal; szűkebb képernyőn egymás alá törnek.
@@ -1880,7 +2100,11 @@ export function PurchaseInvoiceEuEditorPage() {
             )}
             <div className="flex flex-wrap items-center gap-3">
               {productSearchTargetKey ? null : (
-                <div className="min-w-[240px] flex-1">
+                <div
+                  ref={topSearchRef}
+                  onKeyDown={searchKeyDown}
+                  className="min-w-[240px] flex-1"
+                >
                   <PilotInput
                     aria-label="Termék keresése"
                     value={productSearch}
@@ -1900,6 +2124,11 @@ export function PurchaseInvoiceEuEditorPage() {
                 Kézi tétel felvétele
               </PilotButton>
             </div>
+            {scanNotice ? (
+              <p role="status" className="mt-2 text-xs text-amber-800">
+                {scanNotice}
+              </p>
+            ) : null}
             {productSearchTargetKey ? null : productSearchResults}
           </div>
 
@@ -2060,6 +2289,31 @@ export function PurchaseInvoiceEuEditorPage() {
                         </PilotButton>
                       </div>
                     ) : null}
+                    {unitDiffers(line) ? (
+                      <div
+                        role="group"
+                        aria-label={`Eltérő egység – ${line.sku}`}
+                        className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900 ring-1 ring-amber-300"
+                      >
+                        <p className="font-semibold">
+                          {`A számlán ${line.documentQuantity ?? line.actualQuantity} ${line.documentUnit ?? line.unit}, a termék egysége ${line.productUnit}.`}
+                        </p>
+                        <p className="mt-1">
+                          {`Készletre ${line.actualQuantity} ${line.productUnit} kerül. Ha ez nem jó, írd át a Tényleges mennyiséget, és az egységárat is egy ${line.productUnit} árára. A sor összege most ${formatMoney(lineNet(line), effectiveCurrency)}: egyezzen a számláéval.`}
+                        </p>
+                        <label className="mt-2 flex items-start gap-2 font-semibold">
+                          <input
+                            type="checkbox"
+                            className="mt-0.5"
+                            checked={!unitUnconfirmed(line)}
+                            onChange={(event) =>
+                              confirmUnit(line, event.target.checked)
+                            }
+                          />
+                          {`Megnéztem: ${line.actualQuantity} ${line.productUnit} érkezett.`}
+                        </label>
+                      </div>
+                    ) : null}
                     {productSearchTargetKey === line.key ? (
                       <div
                         ref={inlineSearchRef}
@@ -2076,14 +2330,16 @@ export function PurchaseInvoiceEuEditorPage() {
                             Mégse
                           </button>
                         </div>
-                        <PilotInput
-                          aria-label="Termék keresése"
-                          value={productSearch}
-                          onChange={setProductSearch}
-                          placeholder="Cikkszám vagy terméknév…"
-                          leadingIcon={<Icon name="search" size={17} />}
-                          className="h-10"
-                        />
+                        <div onKeyDown={searchKeyDown}>
+                          <PilotInput
+                            aria-label="Termék keresése"
+                            value={productSearch}
+                            onChange={setProductSearch}
+                            placeholder="Cikkszám vagy terméknév…"
+                            leadingIcon={<Icon name="search" size={17} />}
+                            className="h-10"
+                          />
+                        </div>
                         {productSearchResults}
                       </div>
                     ) : null}
@@ -2543,6 +2799,11 @@ export function PurchaseInvoiceEuEditorPage() {
             <p className="text-sm font-semibold text-pilot-grey-900">
               {submitSummary(lines)}
             </p>
+            {unlinkedLineCount(lines) ? (
+              <p className="mt-1 text-xs font-semibold text-amber-800">
+                {unlinkedSentence(unlinkedLineCount(lines))}.
+              </p>
+            ) : null}
             <p className="mt-1 text-xs text-pilot-grey-500">
               Mentéskor készletre vétel és projektfoglalás; az UNAS
               készletszinkron háttérfolyamatból megy. Piszkozatként mentve a
