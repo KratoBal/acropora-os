@@ -388,6 +388,7 @@ describe("PilotPosSaleReturn", () => {
           {
             ...recorded,
             totalGross: "5000",
+            refundGross: "5000",
             refundMethod: "CASH_DESK",
             saleId: "sale-1",
             orderNumber: "POS-0001",

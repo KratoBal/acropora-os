@@ -197,19 +197,7 @@ export function PilotPosSaleReturn({
         (sum, { line, quantity }) => sum + grossOf(line, quantity),
         0,
       );
-  const back =
-    total > 0 || (chosen.length > 0 && !invalid)
-      ? posReturnBack(state.loyalty, {
-          gross: total,
-          everythingBack: open.every((line) =>
-            chosen.some(
-              (row) =>
-                row.line === line &&
-                row.quantity === Number(line.returnableQuantity),
-            ),
-          ),
-        })
-      : { money: 0, points: 0 };
+  const back = posReturnBack(state.loyalty, total);
   const onlyPoints = back.money === 0 && back.points > 0;
   const toStock = chosen.filter(({ restock }) => restock).length;
   const returnedTotal = state.returns.map(backOf).reduce(
