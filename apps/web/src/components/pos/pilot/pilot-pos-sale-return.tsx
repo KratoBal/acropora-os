@@ -4,9 +4,11 @@ import { Alert, ConfirmDialog } from "@acropora/ui";
 import {
   formatMoney,
   POS_RETURN_NOTE_MAX,
+  posReturnBack,
   posReturnLineGross,
   type CreatePosReturnInput,
   type PosPaymentMethod,
+  type PosReturnBack,
   type PosReturnView,
   type PosSaleDetail,
   type PosSaleReturnableLine,
@@ -26,12 +28,14 @@ import {
   PilotInput,
   PilotSelect,
 } from "@/components/pilot/pilot-ui";
+import { PilotPosReturnLoyalty } from "./pilot-pos-return-loyalty";
 import { newPosRequestKey, POS_PAYMENT_METHOD_LABEL } from "./pilot-pos-shared";
 
 /*
   THE TILL RETURN (card 0beddccf). Which lines come back, how many of each, whether they go back to the stock and how the money is given
   back. The sale does not change. The server decides what can come back and for how much; the amount here is the same shared rule
-  (`posReturnLineGross`), shown before it is sent. What has to be done outside the OS (the cash register, the card terminal, the
+  (`posReturnLineGross`), shown before it is sent. Of a sale paid with points a part goes back in points (`posReturnBack`, card
+  3b24c63d); there the shown money and points travel with the request, and the server refuses them when it counts something else. What has to be done outside the OS (the cash register, the card terminal, the
   invoice, the points) is written out, because nothing here does it.
 */
 
@@ -52,6 +56,20 @@ const grossOf = (line: PosSaleReturnableLine, quantity: number): number =>
     quantity,
   });
 
+/** What goes back, in words: "667 Ft", "667 Ft és 333 pont", "333 pont". */
+const backText = ({ money, points }: PosReturnBack): string =>
+  [
+    money > 0 || points === 0 ? forint(money) : null,
+    points > 0 ? `${points} pont` : null,
+  ]
+    .filter(Boolean)
+    .join(" és ");
+
+const backOf = (row: PosReturnView): PosReturnBack => ({
+  money: Number(row.refundGross),
+  points: row.loyalty?.points ?? 0,
+});
+
 /** What the person still has to do on the machines, by how the money goes back. */
 const METHOD_STEP: Record<PosPaymentMethod, string | null> = {
   CASH: null,
@@ -60,10 +78,10 @@ const METHOD_STEP: Record<PosPaymentMethod, string | null> = {
   CASH_DESK: null,
 };
 
-function outsideSteps(method: PosPaymentMethod, sale: PosSaleDetail): string[] {
+function outsideSteps(row: PosReturnView, sale: PosSaleDetail): string[] {
   return [
     "Ha az eladásról nyugta készült, a pénztárgépen is készítsd el a sztornó- vagy visszáru-bizonylatot.",
-    METHOD_STEP[method],
+    Number(row.refundGross) > 0 ? METHOD_STEP[row.refundMethod] : null,
     "Ha az eladásról már van számla, azt sztornózni kell, és a megmaradt tételekről újat készíteni.",
     sale.customerName
       ? "Ha a vevő pontot kapott, azt a lap alján, a „Hűségpont” kártyán vond vissza."
@@ -151,10 +169,19 @@ export function PilotPosSaleReturn({
   const open = state.lines.filter(
     (line) => Number(line.returnableQuantity) > 0,
   );
+  // its points were not worth 1 Ft: everything at once, but a damaged piece can still stay off the stock
+  const atOnce = state.loyalty?.atOnce ?? false;
+  const rowOf = (line: PosSaleReturnableLine): Row => {
+    const typed = rows[line.lineId] ?? EMPTY_ROW;
+    return state.wholeOnly || atOnce
+      ? {
+          quantity: line.returnableQuantity,
+          restock: state.wholeOnly || typed.restock,
+        }
+      : typed;
+  };
   const chosen = open.flatMap((line) => {
-    const row = state.wholeOnly
-      ? { quantity: line.returnableQuantity, restock: true }
-      : (rows[line.lineId] ?? EMPTY_ROW);
+    const row = rowOf(line);
     const quantity = Number(row.quantity || 0);
     return quantity === 0 ? [] : [{ line, quantity, restock: row.restock }];
   });
@@ -170,10 +197,15 @@ export function PilotPosSaleReturn({
         (sum, { line, quantity }) => sum + grossOf(line, quantity),
         0,
       );
+  const back = posReturnBack(state.loyalty, total);
+  const onlyPoints = back.money === 0 && back.points > 0;
   const toStock = chosen.filter(({ restock }) => restock).length;
-  const returnedTotal = state.returns.reduce(
-    (sum, row) => sum + Number(row.totalGross),
-    0,
+  const returnedTotal = state.returns.map(backOf).reduce(
+    (sum, row) => ({
+      money: sum.money + row.money,
+      points: sum.points + row.points,
+    }),
+    { money: 0, points: 0 },
   );
 
   const change = (lineId: string, over: Partial<Row>) =>
@@ -211,7 +243,9 @@ export function PilotPosSaleReturn({
   const confirm = () =>
     void send({
       key: newPosRequestKey("visszavetel"),
-      refundMethod: method,
+      // nothing goes back in money: the sale's own way stands on the record
+      refundMethod: onlyPoints ? (sale.paymentMethod ?? "CASH") : method,
+      ...(state.loyalty ? { shown: back } : {}),
       ...(note.trim() ? { note: note.trim() } : {}),
       lines: chosen.map(({ line, quantity, restock }) => ({
         lineId: line.lineId,
@@ -227,7 +261,7 @@ export function PilotPosSaleReturn({
         action={
           state.returns.length > 0 ? (
             <PilotBadge variant="amber">
-              {forint(returnedTotal)} visszaadva
+              {backText(returnedTotal)} visszaadva
             </PilotBadge>
           ) : undefined
         }
@@ -240,9 +274,9 @@ export function PilotPosSaleReturn({
           >
             <p className="font-semibold">
               A visszavétel rögzítve ({done.number}). Visszajár a vevőnek:{" "}
-              {forint(done.totalGross)}.
+              {backText(backOf(done))}.
             </p>
-            <Steps steps={outsideSteps(done.refundMethod, sale)} />
+            <Steps steps={outsideSteps(done, sale)} />
           </div>
         ) : null}
 
@@ -268,12 +302,17 @@ export function PilotPosSaleReturn({
             <p className="text-pilot-grey-600">
               {state.wholeOnly
                 ? "Ennél a régebbi eladásnál a készlet nem bontható tételekre, ezért csak minden megmaradt tétel egyszerre vehető vissza, és mind visszakerül a készletre. A sérült darabot utána a pénztár „Belső felhasználás” gombjával vezesd ki."
-                : "Válaszd ki, miből hány darab jön vissza. A vevő azt kapja vissza, amit fizetett érte. Cserénél az új terméket utána új eladásként rögzítsd."}
+                : atOnce
+                  ? "Ennél az eladásnál egy pont nem 1 Ft volt, ezért csak minden megmaradt tétel egyszerre vehető vissza."
+                  : "Válaszd ki, miből hány darab jön vissza. A vevő azt kapja vissza, amit fizetett érte. Cserénél az új terméket utána új eladásként rögzítsd."}
+              {state.loyalty
+                ? " Az eladás egy részét hűségponttal fizették: annak az arányos része pontban jár vissza."
+                : ""}
             </p>
             <ul className="flex flex-col divide-y divide-pilot-grey-100">
               {open.map((line) => {
                 const detail = names.get(line.lineId);
-                const row = rows[line.lineId] ?? EMPTY_ROW;
+                const row = rowOf(line);
                 return (
                   <li
                     key={line.lineId}
@@ -297,7 +336,7 @@ export function PilotPosSaleReturn({
                           max={Number(line.returnableQuantity)}
                           step="any"
                           placeholder="0"
-                          disabled={busy}
+                          disabled={busy || atOnce}
                           aria-label={`Visszavett darab: ${nameOf(line.lineId)}`}
                           value={row.quantity}
                           onChange={(quantity) =>
@@ -331,25 +370,31 @@ export function PilotPosSaleReturn({
               </p>
             )}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <PilotFormField
-                label="Hogyan kapja vissza a pénzt"
-                htmlFor="pos-return-method"
-              >
-                <PilotSelect
-                  id="pos-return-method"
-                  disabled={busy}
-                  value={method}
-                  onChange={(value) => setMethod(value as PosPaymentMethod)}
+              {onlyPoints ? (
+                <p className="self-center text-pilot-grey-700">
+                  Csak pont jár vissza, pénzt ne adj.
+                </p>
+              ) : (
+                <PilotFormField
+                  label="Hogyan kapja vissza a pénzt"
+                  htmlFor="pos-return-method"
                 >
-                  {Object.entries(POS_PAYMENT_METHOD_LABEL).map(
-                    ([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ),
-                  )}
-                </PilotSelect>
-              </PilotFormField>
+                  <PilotSelect
+                    id="pos-return-method"
+                    disabled={busy}
+                    value={method}
+                    onChange={(value) => setMethod(value as PosPaymentMethod)}
+                  >
+                    {Object.entries(POS_PAYMENT_METHOD_LABEL).map(
+                      ([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ),
+                    )}
+                  </PilotSelect>
+                </PilotFormField>
+              )}
               <PilotFormField
                 label="Megjegyzés"
                 htmlFor="pos-return-note"
@@ -378,10 +423,21 @@ export function PilotPosSaleReturn({
             ) : null}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm font-semibold tabular-nums text-pilot-grey-900">
-                Visszajár: {forint(total)}
+                {state.loyalty ? (
+                  <>
+                    <span className="block">
+                      Visszajár pénzben: {forint(back.money)}
+                    </span>
+                    <span className="block">
+                      Visszajár pontban: {back.points} pont
+                    </span>
+                  </>
+                ) : (
+                  <>Visszajár: {forint(back.money)}</>
+                )}
               </p>
               <div className="flex flex-wrap gap-2">
-                {state.wholeOnly ? null : (
+                {state.wholeOnly || atOnce ? null : (
                   <PilotButton
                     variant="secondary"
                     size="regular"
@@ -409,7 +465,7 @@ export function PilotPosSaleReturn({
                   type="submit"
                   disabled={busy || chosen.length === 0 || invalid || needsNote}
                 >
-                  {state.wholeOnly
+                  {state.wholeOnly || atOnce
                     ? "Minden megmaradt tétel visszavétele"
                     : "Visszavétel"}
                 </PilotButton>
@@ -466,8 +522,10 @@ export function PilotPosSaleReturn({
                     {new Date(row.occurredAt).toLocaleString("hu-HU")}
                   </span>
                   <span className="font-semibold tabular-nums">
-                    {forint(row.totalGross)} ·{" "}
-                    {POS_PAYMENT_METHOD_LABEL[row.refundMethod]}
+                    {backText(backOf(row))}
+                    {Number(row.refundGross) > 0 || !row.loyalty
+                      ? ` · ${POS_PAYMENT_METHOD_LABEL[row.refundMethod]}`
+                      : ""}
                   </span>
                 </span>
                 {row.lines.map((line) => (
@@ -476,6 +534,12 @@ export function PilotPosSaleReturn({
                     {line.restock ? "" : ", nem került vissza a készletre"}
                   </span>
                 ))}
+                <PilotPosReturnLoyalty
+                  row={row}
+                  token={token}
+                  canManage={canManage}
+                  onChanged={load}
+                />
                 <span className="text-pilot-grey-500">
                   {row.performedByName ?? "—"}
                   {row.note ? ` · ${row.note}` : ""}
@@ -488,7 +552,13 @@ export function PilotPosSaleReturn({
       <ConfirmDialog
         open={asking}
         title="Rögzíted a visszavételt?"
-        consequence={`${chosen.length} tétel jön vissza, ebből ${toStock} a készletre. A vevő ${forint(total)}-ot kap vissza (${POS_PAYMENT_METHOD_LABEL[method]}).`}
+        consequence={`${chosen.length} tétel jön vissza, ebből ${toStock} a készletre. ${
+          onlyPoints
+            ? `A vevő ${back.points} pontot kap vissza, pénzt nem.`
+            : back.points > 0
+              ? `A vevő ${forint(back.money)}-ot (${POS_PAYMENT_METHOD_LABEL[method]}) és ${back.points} pontot kap vissza.`
+              : `A vevő ${forint(back.money)}-ot kap vissza (${POS_PAYMENT_METHOD_LABEL[method]}).`
+        }`}
         recovery="Az OS-ben a visszavétel nem vonható vissza. Téves rögzítésnél a készletet külön kell javítani."
         confirmLabel="Visszavétel rögzítése"
         busy={busy}

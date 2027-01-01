@@ -22,6 +22,7 @@ import {
   type PosPaymentSummaryDay,
   type PosPaymentSummaryKey,
   type PosPaymentSummaryResponse,
+  type PosReturnLoyaltyIssue,
 } from "@acropora/types";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -109,6 +110,62 @@ function ReturnedCell({
         </span>
       ))}
     </>
+  );
+}
+
+/**
+ * RETURNS WHOSE POINTS HAVE NOT GOT BACK (card 3b24c63d): we owe them to the customer, so they stand here whatever days are chosen,
+ * until they are settled on the sale's page. An unreadable list says so: silence would read as "nothing is owed".
+ */
+function ReturnLoyaltyIssues({ token }: { token: string }) {
+  const [issues, setIssues] = useState<PosReturnLoyaltyIssue[] | null>([]);
+  useEffect(() => {
+    let current = true;
+    posApi
+      .returnLoyaltyIssues(token)
+      .then((next) => {
+        if (current) setIssues(next);
+      })
+      .catch(() => {
+        if (current) setIssues(null);
+      });
+    return () => {
+      current = false;
+    };
+  }, [token]);
+  if (issues?.length === 0) return null;
+  return (
+    <div className={`${PAGE_GUTTER_MX} mb-5`}>
+      {issues ? (
+        <Alert
+          variant="danger"
+          title={`${issues.length} visszavétel pontjának visszaírása nincs kész`}
+        >
+          <ul className="flex flex-col gap-1">
+            {issues.map((issue) => (
+              <li key={issue.returnId}>
+                <Link
+                  href={`/pos/${encodeURIComponent(issue.saleId)}`}
+                  className="font-semibold underline"
+                >
+                  {issue.orderNumber}
+                </Link>
+                : {issue.number}, {issue.points} pont,{" "}
+                {issue.state === "DIVERGED"
+                  ? "elakadt"
+                  : "több mint egy órája vár"}
+              </li>
+            ))}
+          </ul>
+        </Alert>
+      ) : (
+        <Alert
+          variant="danger"
+          title="Nem tudni, van-e visszavétel, amelynek a pontja nem ment vissza"
+          description="A lista most nem olvasható. Töltsd újra a lapot."
+        />
+      )}
+    </div>
   );
 }
 
@@ -203,6 +260,8 @@ export function PilotPosSummaryPage() {
           Eladások listája ebben az időszakban
         </Link>
       </div>
+
+      <ReturnLoyaltyIssues token={token} />
 
       <div className={`${PAGE_GUTTER_MX} mb-5 flex flex-wrap items-end gap-3`}>
         <div className="flex gap-2 text-xs font-semibold">

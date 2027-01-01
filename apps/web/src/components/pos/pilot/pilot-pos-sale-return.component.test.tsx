@@ -7,7 +7,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { PosSaleDetail, PosSaleReturns } from "@acropora/types";
+import type {
+  PosReturnLoyalty,
+  PosSaleDetail,
+  PosSaleReturnLoyalty,
+  PosSaleReturns,
+} from "@acropora/types";
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -26,7 +31,12 @@ vi.mock("next/font/local", () => ({
   default: () => ({ className: "pilot-inter-stub" }),
 }));
 
-const api = vi.hoisted(() => ({ saleReturns: vi.fn(), returnSale: vi.fn() }));
+const api = vi.hoisted(() => ({
+  saleReturns: vi.fn(),
+  returnSale: vi.fn(),
+  retryReturnLoyalty: vi.fn(),
+  resolveReturnLoyalty: vi.fn(),
+}));
 vi.mock("@/lib/api/pos", () => ({ posApi: api }));
 
 const sale = (over: Partial<PosSaleDetail> = {}) =>
@@ -99,6 +109,8 @@ beforeEach(() => {
   api.saleReturns.mockResolvedValue(state());
   api.returnSale.mockReset();
   api.returnSale.mockResolvedValue(recorded);
+  api.retryReturnLoyalty.mockReset();
+  api.resolveReturnLoyalty.mockReset();
   onReturned.mockReset();
 });
 
@@ -376,6 +388,7 @@ describe("PilotPosSaleReturn", () => {
           {
             ...recorded,
             totalGross: "5000",
+            refundGross: "5000",
             refundMethod: "CASH_DESK",
             saleId: "sale-1",
             orderNumber: "POS-0001",
@@ -458,5 +471,208 @@ describe("PilotPosSaleReturn", () => {
     api.saleReturns.mockRejectedValue(new Error("Nincs kapcsolat."));
     mount();
     expect(await screen.findByText("Nincs kapcsolat.")).toBeInTheDocument();
+  });
+});
+
+/*
+  A SALE PAID WITH POINTS (card 3b24c63d). WHAT TURNS IT RED: the screen shows or sends other money or points than the server will count;
+  the whole price is shown as money anywhere; money is asked about when none goes back; a sale that comes back only whole lets a part
+  be chosen; points that did not get back are not said, or can be closed by hand without a word.
+*/
+describe("PilotPosSaleReturn, a sale paid with points", () => {
+  /** 6000 Ft, 2000 of it in points; one piece for 333 Ft came back with 111 points. */
+  const loyalty = (
+    over: Partial<PosSaleReturnLoyalty> = {},
+  ): PosSaleReturnLoyalty => ({
+    paidGross: 6000,
+    redeemedPoints: 2000,
+    pointValueHuf: 1,
+    returnedGross: 333,
+    returnedPoints: 111,
+    atOnce: false,
+    ...over,
+  });
+  const past = (credit: Partial<PosReturnLoyalty> = {}) => ({
+    ...recorded,
+    totalGross: "333",
+    refundGross: "222",
+    loyalty: {
+      points: 111,
+      gross: "111",
+      state: "DONE" as const,
+      reason: null,
+      ...credit,
+    },
+    refundMethod: "CARD" as const,
+    saleId: "sale-1",
+    orderNumber: "POS-0001",
+    note: null,
+    performedByName: "Eladó Éva",
+    occurredAt: "2026-12-23T10:00:00.000Z",
+  });
+  const stopped = (canManage = true) => {
+    api.saleReturns.mockResolvedValue(
+      state({
+        loyalty: loyalty(),
+        returns: [past({ state: "DIVERGED", reason: "GAVE_UP" })],
+      }),
+    );
+    return mount(canManage);
+  };
+
+  it("shows the money and the points apart, asks with both, and sends what it showed", async () => {
+    api.saleReturns.mockResolvedValue(state({ loyalty: loyalty() }));
+    api.returnSale.mockResolvedValue({
+      ...past({ points: 111, state: "PENDING" }),
+      number: "VISSZ-2",
+      totalGross: "334",
+      refundGross: "223",
+    });
+    mount();
+    await screen.findByText("ReefMat 500");
+    type("Visszavett darab: ReefMat 500", "1");
+    // (333 + 334) * 2000 / 6000 = 222 points so far, 111 of them already back
+    expect(screen.getByText("Visszajár pénzben: 223 Ft")).toBeInTheDocument();
+    expect(screen.getByText("Visszajár pontban: 111 pont")).toBeInTheDocument();
+    fireEvent.click(submit());
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "A vevő 223 Ft-ot (Kártya) és 111 pontot kap vissza.",
+    );
+    press("Visszavétel rögzítése");
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Visszajár a vevőnek: 223 Ft és 111 pont.",
+    );
+    expect(sent().shown).toEqual({ money: 223, points: 111 });
+  });
+
+  it("everything that is left brings back every point that is left", async () => {
+    api.saleReturns.mockResolvedValue(
+      state({ loyalty: loyalty({ returnedPoints: 110 }) }),
+    );
+    mount();
+    await screen.findByText("ReefMat 500");
+    press("Minden tétel");
+    expect(
+      screen.getByText("Visszajár pontban: 1890 pont"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Visszajár pénzben: 3777 Ft")).toBeInTheDocument();
+  });
+
+  it("paid wholly with points: no money, no question how, no step on the card terminal", async () => {
+    api.saleReturns.mockResolvedValue(
+      state({
+        loyalty: loyalty({ redeemedPoints: 6000, returnedPoints: 333 }),
+      }),
+    );
+    api.returnSale.mockResolvedValue({
+      ...past({ points: 334 }),
+      refundGross: "0",
+    });
+    mount();
+    await screen.findByText("ReefMat 500");
+    type("Visszavett darab: ReefMat 500", "1");
+    expect(screen.getByText(/Csak pont jár vissza/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Hogyan kapja vissza a pénzt")).toBeNull();
+    fireEvent.click(submit());
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "A vevő 334 pontot kap vissza, pénzt nem.",
+    );
+    press("Visszavétel rögzítése");
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent("Visszajár a vevőnek: 334 pont.");
+    expect(status).not.toHaveTextContent(/terminál/);
+    expect(sent()).toMatchObject({
+      refundMethod: "CARD",
+      shown: { money: 0, points: 334 },
+    });
+  });
+
+  it("a point that was not worth 1 Ft: only everything at once, but a damaged piece stays off the stock", async () => {
+    api.saleReturns.mockResolvedValue(
+      state({
+        loyalty: loyalty({
+          redeemedPoints: 1000,
+          pointValueHuf: 2,
+          returnedGross: 0,
+          returnedPoints: 0,
+          atOnce: true,
+        }),
+        lines: [line("l1", 3, 0, 1000, 0), line("l2", 1, 0, 5000, 0)],
+      }),
+    );
+    mount();
+    await screen.findByText(/egy pont nem 1 Ft volt/);
+    expect(screen.getByLabelText("Visszavett darab: Só 20 kg")).toBeDisabled();
+    expect(screen.getByText("Visszajár pénzben: 4000 Ft")).toBeInTheDocument();
+    type("Hová kerül: Só 20 kg", "no");
+    type(/^Megjegyzés/, "kiszakadt");
+    press("Minden megmaradt tétel visszavétele");
+    press("Visszavétel rögzítése");
+    await screen.findByRole("status");
+    expect(sent()).toMatchObject({
+      shown: { money: 4000, points: 1000 },
+      lines: [
+        { lineId: "l1", quantity: 3, restock: true },
+        { lineId: "l2", quantity: 1, restock: false },
+      ],
+    });
+  });
+
+  it("an earlier return says the money and the points, and a waiting one that it goes by itself", async () => {
+    api.saleReturns.mockResolvedValue(
+      state({ loyalty: loyalty(), returns: [past({ state: "PENDING" })] }),
+    );
+    mount();
+    const row = await screen.findByRole("list", {
+      name: "Korábbi visszavételek",
+    });
+    expect(row).toHaveTextContent("222 Ft és 111 pont · Kártya");
+    expect(row).toHaveTextContent(/111 pont: .*magától megtörténik/);
+    expect(screen.getByText("222 Ft és 111 pont visszaadva")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Próbáld újra" })).toBeNull();
+  });
+
+  it("a stopped one says why, and is tried again", async () => {
+    stopped();
+    expect(
+      await screen.findByText(/111 pont: elakadt, mert a webshop sokadik/),
+    ).toBeInTheDocument();
+    api.retryReturnLoyalty.mockResolvedValue(past());
+    api.saleReturns.mockResolvedValue(
+      state({ loyalty: loyalty(), returns: [past()] }),
+    );
+    press("Próbáld újra");
+    expect(await screen.findByText("111 pont: visszaírva.")).toBeVisible();
+    expect(api.retryReturnLoyalty).toHaveBeenCalledWith("t", "r1");
+    expect(api.resolveReturnLoyalty).not.toHaveBeenCalled();
+  });
+
+  it("is closed by hand only with a note, after the warning; a refusal is shown and the state read again", async () => {
+    stopped();
+    await screen.findByRole("button", { name: "Próbáld újra" });
+    press("Kézzel rendezve");
+    expect(screen.getByText(/nézd meg a vevő pontmozgásait/)).toBeVisible();
+    type("Mit ellenőriztél vagy javítottál", "   rövid    ");
+    expect(screen.getByRole("button", { name: "Lezárás" })).toBeDisabled();
+    type("Mit ellenőriztél vagy javítottál", " jóváírtam a webshopban ");
+    api.resolveReturnLoyalty.mockRejectedValueOnce(
+      new ApiError("Ennek a pontja nem vár kézi döntésre.", 409),
+    );
+    press("Lezárás");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "nem vár kézi döntésre",
+    );
+    await waitFor(() => expect(api.saleReturns).toHaveBeenCalledTimes(2));
+    expect(api.resolveReturnLoyalty).toHaveBeenCalledWith(
+      "t",
+      "r1",
+      "jóváírtam a webshopban",
+    );
+  });
+
+  it("without orders.manage the stopped one is said, with no buttons", async () => {
+    stopped(false);
+    expect(await screen.findByText(/111 pont: elakadt/)).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });
