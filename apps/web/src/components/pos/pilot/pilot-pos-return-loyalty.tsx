@@ -115,7 +115,7 @@ export function PilotPosReturnLoyalty({
               </p>
               <PilotInput
                 aria-label="Mit ellenőriztél vagy javítottál"
-                placeholder="Mit ellenőriztél vagy javítottál (legalább 10 karakter)"
+                placeholder="Mit néztél meg? (min. 10 betű)"
                 maxLength={500}
                 disabled={busy}
                 value={note}
