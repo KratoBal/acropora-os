@@ -39,7 +39,14 @@ describe("receiving rules", () => {
     const carton = { ...line, documentUnit: "karton" };
     expect(unitDiffers({ ...carton, variantId: null })).toBe(false);
     expect(unitDiffers({ ...carton, createLocalProduct: {} })).toBe(false);
-    expect(unitDiffers({ ...carton, productUnit: "" })).toBe(false);
+    expect(unitDiffers({ ...carton, productUnit: undefined })).toBe(false);
+  });
+
+  // What must fail: a carton passing in silence because the search did not find the linked product.
+  it("trusts an unreadable product unit for pieces only", () => {
+    const unread = { ...line, productUnit: "" };
+    expect(unitDiffers({ ...unread, documentUnit: "karton" })).toBe(true);
+    expect(unitDiffers({ ...unread, documentUnit: "Stk" })).toBe(false);
   });
 
   it("counts the goods lines with no product, not the charges", () => {

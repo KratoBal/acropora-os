@@ -1099,7 +1099,8 @@ export function PurchaseInvoiceEuEditorPage() {
       documentUnit: line.documentUnit ?? line.unit,
       documentQuantity: line.documentQuantity ?? line.actualQuantity,
       confirmedQuantity: confirmed ? line.actualQuantity : undefined,
-      ...(confirmed
+      // an unreadable product unit leaves the invoice's unit and numbers as they are
+      ...(confirmed && line.productUnit
         ? {
             unit: line.productUnit,
             ...(line.orderedQuantity ===
@@ -1332,6 +1333,8 @@ export function PurchaseInvoiceEuEditorPage() {
         return;
       }
     }
+    // from here the buttons are off: a second click during the unit lookup would save twice
+    setSubmitting(true);
     // a unit still unknown is asked before anything is saved
     let checked = lines;
     try {
@@ -1340,6 +1343,7 @@ export function PurchaseInvoiceEuEditorPage() {
       setError(
         "A termékek egysége most nem ellenőrizhető. Próbáld újra a mentést.",
       );
+      setSubmitting(false);
       return;
     }
     const unconfirmed = checked.flatMap((line, index) =>
@@ -1349,10 +1353,10 @@ export function PurchaseInvoiceEuEditorPage() {
       setError(
         `Más egység van a számlán, mint a terméknél: erősítsd meg a darabszámot a(z) ${unconfirmed.join(", ")}. tételnél.`,
       );
+      setSubmitting(false);
       return;
     }
     const unlinked = unlinkedLineCount(lines);
-    setSubmitting(true);
     setLastResult(null);
     try {
       const result = await purchasingApi.create(token, {
@@ -2296,10 +2300,10 @@ export function PurchaseInvoiceEuEditorPage() {
                         className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900 ring-1 ring-amber-300"
                       >
                         <p className="font-semibold">
-                          {`A számlán ${line.documentQuantity ?? line.actualQuantity} ${line.documentUnit ?? line.unit}, a termék egysége ${line.productUnit}.`}
+                          {`A számlán ${line.documentQuantity ?? line.actualQuantity} ${line.documentUnit ?? line.unit}, ${line.productUnit ? `a termék egysége ${line.productUnit}` : "a termék egysége most nem olvasható ki"}.`}
                         </p>
                         <p className="mt-1">
-                          {`Készletre ${line.actualQuantity} ${line.productUnit} kerül. Ha ez nem jó, írd át a Tényleges mennyiséget, és az egységárat is egy ${line.productUnit} árára. A sor összege most ${formatMoney(lineNet(line), effectiveCurrency)}: egyezzen a számláéval.`}
+                          {`Készletre ${line.actualQuantity} ${line.productUnit ? `${line.productUnit} kerül` : "kerül a termék saját egységében"}. Ha ez nem jó, írd át a Tényleges mennyiséget, és az egységárat is ${line.productUnit ? `egy ${line.productUnit}` : "egy egység"} árára. A sor összege most ${formatMoney(lineNet(line), effectiveCurrency)}: egyezzen a számláéval.`}
                         </p>
                         <label className="mt-2 flex items-start gap-2 font-semibold">
                           <input
@@ -2310,7 +2314,7 @@ export function PurchaseInvoiceEuEditorPage() {
                               confirmUnit(line, event.target.checked)
                             }
                           />
-                          {`Megnéztem: ${line.actualQuantity} ${line.productUnit} érkezett.`}
+                          {`Megnéztem: ${line.actualQuantity} ${line.productUnit || "(a termék saját egységében)"} érkezett.`}
                         </label>
                       </div>
                     ) : null}

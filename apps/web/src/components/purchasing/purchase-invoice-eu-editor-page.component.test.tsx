@@ -2002,6 +2002,53 @@ describe("PurchaseInvoiceEuEditorPage receiving", () => {
     expect(purchasingApiMock.create).not.toHaveBeenCalled();
   });
 
+  const suggestOneProduct = () =>
+    purchasingApiMock.suggestLine.mockResolvedValue({
+      enabled: true,
+      decisionRunId: "run-1",
+      suggestion: {
+        source: "EAN",
+        variantId: "variant-1",
+        sku: "SKU-1",
+        productName: "Olvasott termék",
+        confidence: null,
+      },
+      conflict: false,
+      blocked: false,
+    });
+
+  it("asks for a word on cartons when the search does not find the linked product", async () => {
+    suggestOneProduct();
+    await cartons();
+    purchasingApiMock.searchProducts.mockResolvedValue([]);
+    fireEvent.click(await screen.findByRole("button", { name: "Elfogadom" }));
+    await waitFor(() => expect(group()).toBeInTheDocument());
+    expect(group()).toHaveTextContent("a termék egysége most nem olvasható ki");
+
+    fireEvent.click(confirmBox());
+    save();
+    await waitFor(() => expect(purchasingApiMock.create).toHaveBeenCalled());
+    // nothing to convert to: the invoice's own unit and quantity are saved
+    expect(purchasingApiMock.create.mock.calls[0]![1].lines[0]).toMatchObject({
+      unit: "karton",
+      actualQuantity: 2,
+      orderedQuantity: 2,
+    });
+  });
+
+  it("turns the save buttons off while the unit is looked up", async () => {
+    suggestOneProduct();
+    await cartons();
+    purchasingApiMock.searchProducts.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(await screen.findByRole("button", { name: "Elfogadom" }));
+    save();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Mentés piszkozatként" }),
+      ).toBeDisabled(),
+    );
+  });
+
   it("does not save when the linked product's unit cannot be read", async () => {
     purchasingApiMock.suggestLine.mockResolvedValue({
       enabled: true,

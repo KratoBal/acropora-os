@@ -40,17 +40,24 @@ export interface UnitCheckedLine {
   /** what the invoice itself said, kept when linking overwrites `unit` */
   documentUnit?: string;
   documentQuantity?: number;
-  /** the linked product's unit; `undefined` while not looked up, `""` when the search does not know it */
+  /** the linked product's unit; `undefined` while not looked up, `""` when the search does not find the product */
   productUnit?: string;
   /** the quantity the user confirmed for a differing unit */
   confirmedQuantity?: number;
 }
 
-/** The invoice counted this line in another unit than the product does: "2 karton" linked to a product sold by the piece. */
+/**
+ * The invoice counted this line in another unit than the product does: "2 karton" linked to a product sold by the piece. A product
+ * whose unit cannot be read (`""`: beyond the search's first page, inactive, a package) is trusted for pieces only.
+ */
 export function unitDiffers(line: UnitCheckedLine): boolean {
-  if (!line.variantId || line.createLocalProduct || !line.productUnit)
+  if (
+    !line.variantId ||
+    line.createLocalProduct ||
+    line.productUnit === undefined
+  )
     return false;
-  const product = unitKey(line.productUnit);
+  const product = line.productUnit ? unitKey(line.productUnit) : "db";
   return [line.unit, line.documentUnit].some(
     (unit) => !!unit?.trim() && unitKey(unit) !== product,
   );
