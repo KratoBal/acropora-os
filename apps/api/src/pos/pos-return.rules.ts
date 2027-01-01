@@ -351,7 +351,7 @@ export function planPosReturn(input: {
     lines,
     unassignedStock,
     totalGross,
-    back: posReturnBack(loyalty, { gross: totalGross, everythingBack }),
+    back: posReturnBack(loyalty, totalGross),
   };
 }
 

@@ -51,11 +51,8 @@ describe("posReturnBack", () => {
       grosses.reduce((sum, gross) => sum + gross, 0),
       redeemed,
     );
-    return grosses.map((gross, index) => {
-      const back = posReturnBack(state, {
-        gross,
-        everythingBack: index === grosses.length - 1,
-      });
+    return grosses.map((gross) => {
+      const back = posReturnBack(state, gross);
       state.returnedGross += gross;
       state.returnedPoints += back.points;
       return back;
@@ -63,20 +60,11 @@ describe("posReturnBack", () => {
   };
 
   it("the points' share of the goods goes back in points, the rest in money", () => {
-    assert.deepEqual(
-      posReturnBack(sale(30_000, 10_000), {
-        gross: 9_000,
-        everythingBack: false,
-      }),
-      { money: 6_000, points: 3_000 },
-    );
-    assert.deepEqual(
-      posReturnBack(null, { gross: 900, everythingBack: true }),
-      {
-        money: 900,
-        points: 0,
-      },
-    );
+    assert.deepEqual(posReturnBack(sale(30_000, 10_000), 9_000), {
+      money: 6_000,
+      points: 3_000,
+    });
+    assert.deepEqual(posReturnBack(null, 900), { money: 900, points: 0 });
     // paid with points only: no money in any part
     assert.deepEqual(parts(1_000, [333, 334, 333]), [
       { money: 0, points: 333 },
@@ -104,22 +92,11 @@ describe("posReturnBack", () => {
         }
   });
 
-  it("the last piece is told by the pieces: a free line still out keeps the rounding for itself", () => {
-    const state = { ...sale(3, 2), returnedGross: 0, returnedPoints: 0 };
-    assert.deepEqual(
-      posReturnBack(state, { gross: 1, everythingBack: false }),
-      {
-        money: 1,
-        points: 0,
-      },
-    );
-  });
-
   it("a point worth more than a forint: the whole sale at once gives back exactly what was paid", () => {
     assert.deepEqual(
       posReturnBack(
         { ...sale(1_001, 300), pointValueHuf: 2, atOnce: true },
-        { gross: 1_001, everythingBack: true },
+        1_001,
       ),
       { money: 401, points: 300 },
     );
