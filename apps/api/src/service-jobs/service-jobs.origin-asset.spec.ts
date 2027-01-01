@@ -67,7 +67,12 @@ describe("a jegy az eredet-eszközből veszi az elhelyezését", () => {
       placement: { customerId: "customer-1", departmentId: "dep-1" },
     });
 
-    await service.create(torzs({ originAssetId: "asset-1" }), BELSOS.id);
+    await service.create(
+      torzs({ originAssetId: "asset-1" }),
+      BELSOS.id,
+      // the number carries the year of the day it is made on
+      new Date("2026-09-16T10:00:00Z"),
+    );
 
     /**
      * TELJES OBJEKTUM-EGYEZES, NEM MEZONKENT: igy egy UJ mezo is pirosra

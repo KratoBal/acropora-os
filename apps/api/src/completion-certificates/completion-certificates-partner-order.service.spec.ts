@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
 import { Prisma } from "@acropora/database";
 import type { AuthenticatedUser } from "@acropora/types";
@@ -78,7 +78,7 @@ function snapshot(
     selectedOptionalItemIds: ["qi-opt"],
     currency: "HUF",
     certifiedLines: [],
-    lastNumberOfYear: async () => "TI-2026-007",
+    lastNumberOfYear: async (prefix) => `${prefix}007`,
     ...overrides,
   };
 }
@@ -102,6 +102,15 @@ function serviceWith(snap: PartnerOrderIssuanceSnapshot | null) {
 }
 
 describe("CompletionCertificatesService.issueForPartnerOrder", () => {
+  // the number carries the year of the day it is made on
+  beforeEach(() =>
+    mock.timers.enable({
+      apis: ["Date"],
+      now: new Date("2026-11-05T10:00:00Z"),
+    }),
+  );
+  afterEach(() => mock.timers.reset());
+
   it("kérés nélkül minden tétel a teljes mennyiséggel, egységgel és tétel-hivatkozással megy", async () => {
     const { service, prepared } = serviceWith(snapshot());
     const result = await service.issueForPartnerOrder("po-1", undefined, ACTOR);
