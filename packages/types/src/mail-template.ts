@@ -337,6 +337,10 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
   },
   { name: "szallitasi_mod", description: "A szállítási mód neve." },
   {
+    name: "atvetel_helye_mondat",
+    description: "A bolt címe és nyitvatartása, egy mondatban.",
+  },
+  {
     name: "szallito",
     description:
       "A szállító: Foxpost átvételi pont, GLS csomagpont vagy GLS házhozszállítás.",
@@ -916,6 +920,7 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "rendeles_datum",
       "rendeles_megtekintes_mondat",
       "szallitasi_mod",
+      "atvetel_helye_mondat",
       "osszesen",
       "fizetendo_doboz",
       "rendeles_tetelek",
