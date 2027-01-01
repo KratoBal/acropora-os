@@ -105,6 +105,8 @@ describe("A rögzített számla sztornója (acrobot 28092)", () => {
       });
       fireEvent.click(screen.getByRole("button", { name: "Sztornózás" }));
       expect(await screen.findByText(question)).toBeTruthy();
+      // one answer covers every product: what to do when only some of them left
+      expect(screen.getByText(/Ha csak egy részük ment el/)).toBeTruthy();
       // a question, not a refusal, and the first button is gone
       expect(screen.queryByText("Nem sztornózható")).toBeNull();
       expect(screen.queryByRole("button", { name: "Sztornózás" })).toBeNull();

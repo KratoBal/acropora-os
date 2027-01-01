@@ -206,7 +206,8 @@ export class PurchaseInvoiceCancelService {
             countedAt: quantities.get(variantId)!.countedAt!,
           })),
         );
-      // what goes out: all of it, or, of the goods that stay as counted, only what was booked in after the count
+      // what goes out: all of it, or, of the goods that stay as counted, only what was booked in after the count; a take-out made after the count
+      // was a person's own answer about the shelf, so it is not put back
       const received = new Map<
         string,
         { quantity: Prisma.Decimal; unit: string }

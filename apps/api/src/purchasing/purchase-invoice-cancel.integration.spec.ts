@@ -14,6 +14,7 @@ import { InventoryCountRepository } from "../inventory/inventory-count.repositor
 import { StockReconciliationRepository } from "../inventory/stock-reconciliation.repository.js";
 import { CANCEL_QUESTION_CODE } from "./cancel-after-count.js";
 import { PurchaseInvoiceCancelService } from "./purchase-invoice-cancel.service.js";
+import { PurchaseInvoiceCorrectionService } from "./purchase-invoice-correction.service.js";
 import { ProjectReservationService } from "./project-reservation.service.js";
 import {
   PurchaseInvoiceRepository,
@@ -608,6 +609,33 @@ describe(
         /készlete már kevesebb/,
       );
       assert.equal((await stock(few.id)).onHand.toString(), "2");
+    });
+
+    it("a quantity taken out by a correction after the count is not put back when the goods stay", async () => {
+      const v = await variant("count-less", "ACROPORA");
+      const invoice = await record("count-less", [
+        { variantId: v.id, sku: v.sku, quantity: 5 },
+      ]);
+      await closedCount({ [v.id]: 5 });
+      const detail = await prisma.purchaseInvoice.findUniqueOrThrow({
+        where: { id: invoice.id },
+        select: { updatedAt: true, lines: { select: { id: true } } },
+      });
+      await new PurchaseInvoiceCorrectionService().correct(
+        invoice.id,
+        {
+          expectedUpdatedAt: detail.updatedAt.toISOString(),
+          lines: [{ lineId: detail.lines[0]!.id, actualQuantity: 3 }],
+          arrivedAfterCount: true,
+        },
+        userId,
+      );
+      assert.equal((await stock(v.id)).onHand.toString(), "3");
+      await cancels.cancel(invoice.id, "Rossz számla", userId, false);
+      assert.deepEqual(
+        [await status(invoice.id), (await stock(v.id)).onHand.toString()],
+        ["CANCELLED", "3"],
+      );
     });
 
     it("goods booked in after the count, and a count of another product, ask nothing", async () => {

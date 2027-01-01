@@ -103,7 +103,9 @@ export function PurchaseInvoiceCancelForm({
             <p className="text-sm text-dusk-900">{question}</p>
             <p className="text-sm text-dusk-700">
               Ha nem ment el, csak a számla volt rossz, akkor a számolt készlet
-              marad. Ha elment, a sztornó levonja.
+              marad. Ha elment, a sztornó levonja. Ha csak egy részük ment el,
+              válaszd azt, hogy nem ment el, és az elment darabot a termék
+              lapján, a Készlet javításánál vedd le.
             </p>
             <div className="flex flex-wrap justify-end gap-2">
               <PilotButton variant="ghost" onClick={onClose}>
