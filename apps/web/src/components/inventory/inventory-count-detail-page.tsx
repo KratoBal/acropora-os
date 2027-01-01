@@ -602,7 +602,12 @@ interface OpenChoice extends CountChoice {
  * is added to is read when the question opens, after the save of the number before it has ended one way or the other (acrobot 88708).
  */
 type WaitingChoice = { id: number; lineId: string; typed: number } & (
-  { refused: OpenChoice } | { refused?: undefined; jumpTo?: string }
+  | {
+      refused: OpenChoice;
+      /** the refused number, as the field shows it: a sum, when `typed` is only the counter's part of it */
+      shown: number;
+    }
+  | { refused?: undefined; jumpTo?: string }
 );
 
 /** A mouse, so a computer: a field can take the focus without a phone keyboard opening. */
@@ -795,6 +800,20 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       scanForm.current?.querySelector("input")?.focus({ preventScroll: true });
   }, [scannable]);
 
+  /*
+    ONE QUESTION AT A TIME, THE REFUSED NUMBERS FIRST. A product scanned again is asked about only when no save of its line is on its way:
+    the number under the new one is then surely saved, or surely not, and the sum takes both (barracuda, #3875: 5 not saved, a colleague's
+    7, and 3 more end at 15, whichever answer comes first).
+  */
+  const nextChoice =
+    asking || inCountField
+      ? undefined
+      : (choices.find((row) => row.refused) ??
+        choices.find((row) => !savingLineIds.includes(row.lineId)));
+  const openChoice = useRef(() => undefined as void);
+  // once per question: what it shows is read when it opens
+  useLayoutEffect(() => openChoice.current(), [nextChoice?.id]);
+
   if (!canView) {
     return (
       <Alert
@@ -946,15 +965,24 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     const value = entry.kind === "scan" ? entry.count : entry.value;
     const waits = again
       ? undefined
-      : choices.find((row) => row.lineId === lineId && !row.refused);
+      : choices.filter((row) => row.lineId === lineId).at(-1);
     if (value === null) resetDraft(lineId);
     else if (waits) {
-      // the field holds the number of a question that has not opened yet: it is put right there
+      // the field holds the number of a question that has not opened yet: it is put right there, and nothing goes over the
+      // number the question is about
       setDraft(lineId, String(value));
       setChoices((previous) =>
-        previous.map((row) =>
-          row.id === waits.id ? { ...row, typed: value } : row,
-        ),
+        previous.map((row) => {
+          if (row.id !== waits.id) return row;
+          if (!row.refused) return { ...row, typed: value };
+          const typed = Math.max(0, addCounts(row.typed, value - row.shown));
+          return {
+            ...row,
+            typed,
+            shown: value,
+            refused: { ...row.refused, typed },
+          };
+        }),
       );
     } else {
       setDraft(lineId, String(value));
@@ -1129,6 +1157,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
           id: ++choiceId.current,
           lineId,
           typed: mine,
+          shown: value,
           refused: {
             lineId,
             productName: line.productName,
@@ -1145,16 +1174,6 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     onBusy: setSavingLineIds,
   };
 
-  /*
-    ONE QUESTION AT A TIME, THE REFUSED NUMBERS FIRST. A product scanned again is asked about only when no save of its line is on its way:
-    the number under the new one is then surely saved, or surely not, and the sum takes both (barracuda, #3875: 5 not saved, a colleague's
-    7, and 3 more end at 15, whichever answer comes first).
-  */
-  const nextChoice =
-    asking || inCountField
-      ? undefined
-      : (choices.find((row) => row.refused) ??
-        choices.find((row) => !savingLineIds.includes(row.lineId)));
   const openNextChoice = () => {
     if (!nextChoice) return;
     const { id, lineId, typed } = nextChoice;
@@ -1186,12 +1205,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       jumpTo: nextChoice.jumpTo,
     });
   };
-  const nextChoiceId = nextChoice?.id;
-  useLayoutEffect(() => {
-    openNextChoice();
-    // once per question: what it shows is read when it opens
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nextChoiceId]);
+  openChoice.current = openNextChoice;
 
   const jumpToLine = (lineId: string) => {
     if (!detail) return;

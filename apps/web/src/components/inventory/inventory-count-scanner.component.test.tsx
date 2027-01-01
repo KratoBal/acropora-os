@@ -632,6 +632,70 @@ describe("a save whose answer never came", () => {
     await waitFor(() => expect(stored["line-1"]).toBe("9"));
   });
 
+  it.each([
+    [undefined, "5", "6", "Összeadom (7 + 6 = 13)", "13"],
+    [undefined, "5", "6", "Mégsem (marad 7)", "7"],
+    // over a stored 4 the 3 is added: the field shows 7, and 8 instead of it is one more
+    ["4", "3", "8", "Összeadom (7 + 4 = 11)", "11"],
+  ])(
+    "a number put right while its refusal arrives goes over nothing (%s, %s, %s: %s)",
+    async (stands, first, second, button, ends) => {
+      if (stands) stored = { "line-1": stands };
+      await open();
+      let refuse: () => void = () => undefined;
+      api.updateLineCount.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            refuse = () =>
+              reject(new ApiError("x", 409, INVENTORY_COUNT_LINE_CHANGED));
+          }),
+      );
+      await countByScan(SALT, "SALT", first);
+      if (stands) {
+        await question();
+        press("Összeadom (4 + 3 = 7)");
+      }
+      await waitFor(() => expect(api.updateLineCount).toHaveBeenCalledTimes(1));
+      act(() => countField("SALT").focus());
+      keys(second);
+      colleague("line-1", 7);
+      await act(async () => refuse());
+      noQuestion();
+      enter();
+      await question();
+      expect(stored["line-1"]).toBe("7");
+      press(button);
+      await waitFor(() => expect(stored["line-1"]).toBe(ends));
+      await waitFor(() => expect(countField("SALT").value).toBe(ends));
+      noQuestion();
+    },
+  );
+
+  it("with two numbers waiting the field puts right the one it shows", async () => {
+    await open();
+    let answer: () => void = () => undefined;
+    api.updateLineCount.mockImplementationOnce(
+      (_token, _count, lineId, input) =>
+        new Promise((resolve) => {
+          answer = () => resolve(serverWrite(lineId, input));
+        }),
+    );
+    await countByScan(SALT, "SALT", "5");
+    await countByScan(SALT, "SALT", "3");
+    await countByScan(SALT, "SALT", "1");
+    act(() => countField("SALT").focus());
+    keys("2");
+    enter();
+    await act(async () => answer());
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Összeadom (5 + 3 = 8)" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Összeadom (8 + 2 = 10)" }),
+    );
+    await waitFor(() => expect(stored["line-1"]).toBe("10"));
+  });
+
   it("a reload in the middle of the second number keeps the one that was not saved", async () => {
     const page = await open();
     api.updateLineCount.mockRejectedValueOnce(
