@@ -1202,6 +1202,9 @@ export type {
   InventoryCountMissingLines,
   InventoryCountSortField,
   InventoryCountStatus,
+  InventoryCountMove,
+  InventoryCountMovedLine,
+  InventoryCountMoveKind,
   InventoryCountSuspiciousLine,
   InventoryCountUploadResult,
   UpdateInventoryCountLineInput,
@@ -1216,6 +1219,8 @@ export {
   isOpenInventoryCount,
   isSuspiciousCount,
   needsZeroedTick,
+  INVENTORY_COUNT_MOVED_NOT_CONFIRMED,
+  movedLineKey,
   suspiciousLineKey,
 } from "./inventory-count.js";
 export {

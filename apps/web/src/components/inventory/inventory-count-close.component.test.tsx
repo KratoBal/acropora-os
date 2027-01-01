@@ -9,6 +9,7 @@ import type {
   InventoryCountClosePreview,
   InventoryCountDetail,
   InventoryCountLineDetail,
+  InventoryCountMovedLine,
   Session,
 } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,6 +32,7 @@ const api = vi.hoisted(() => ({
   detail: vi.fn(),
   apply: vi.fn(),
   closePreview: vi.fn(),
+  updateLineCount: vi.fn(),
 }));
 vi.mock("@/lib/api/inventory", () => ({ inventoryApi: api }));
 
@@ -87,6 +89,7 @@ const detail: InventoryCountDetail = {
 const preview = (
   zeroedLines: number,
   suspicious: InventoryCountLineDetail[] = [],
+  moved: InventoryCountMovedLine[] = [],
 ): InventoryCountClosePreview => ({
   zeroedLines,
   suspiciousLines: suspicious.map((row) => ({
@@ -96,11 +99,17 @@ const preview = (
     expectedQty: row.expectedQty,
     countedQty: row.countedQty!,
   })),
+  movedLines: moved,
 });
 
 beforeEach(() => {
   api.detail.mockReset().mockResolvedValue(detail);
   api.closePreview.mockReset().mockResolvedValue(preview(0, [lines[1]!]));
+  localStorage.clear();
+  api.updateLineCount.mockReset().mockResolvedValue({
+    ...detail,
+    lines: [line(1, "10", "7"), lines[1]!, lines[2]!],
+  });
   api.apply.mockReset().mockResolvedValue({
     detail: { ...detail, status: "CORRECTED" },
     movementNumber: "MOZG-1",
@@ -222,6 +231,119 @@ describe("the close asks first, with the largest differences", () => {
     });
   });
 
+  /*
+    WHAT MOVED SINCE THE START (acrobot 88688). MI PIROSÍT: a mozgott termék nem látszik, pipa nélkül zár, a pipa nem viszi a számot és a
+    mozgásokat, az „Újraszámolom” nem a tétel mezőjébe visz, vagy egy közben jött eladás után a régi pipa megmarad.
+  */
+  const sold: InventoryCountMovedLine = {
+    lineId: "line-1",
+    sku: "SKU-0001",
+    productName: "Termék 1",
+    countedQty: "8",
+    countedAt: "2027-01-04T09:00:00.000Z",
+    countedByName: "Anna",
+    movedAfterCount: true,
+    moves: [
+      {
+        at: "2027-01-04T10:05:00.000Z",
+        quantity: "-1",
+        kind: "ORDER",
+        reference: "UNAS-1",
+      },
+    ],
+  };
+
+  it("lists what moved since the start, and closes only with its tick", async () => {
+    api.closePreview.mockResolvedValue(preview(0, [], [sold]));
+    await openCloseWindow();
+    const box = await screen.findByTestId("close-moved");
+    expect(box.textContent).toContain("1 termék készlete mozgott");
+    expect(box.textContent).toContain(
+      "Leltározva: 8 (2027. 01. 04. 10:00, Anna) Azóta is mozgott",
+    );
+    expect(box.textContent).toContain(
+      "2027. 01. 04. 11:05: -1, webshop-rendelés (UNAS-1)",
+    );
+    expect(closeButton().disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText(/a mostani polcot mutatja/));
+    fireEvent.click(closeButton());
+    expect(api.apply).toHaveBeenCalledWith("token-1", "count-1", {
+      confirmedMoved: ["line-1:8:1"],
+    });
+  });
+
+  it("goes to the line to count it again, and the new number replaces the old one without a question", async () => {
+    api.closePreview.mockResolvedValue(preview(0, [], [sold]));
+    await openCloseWindow();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Újraszámolom: Termék 1" }),
+    );
+    expect(screen.queryByText("Lezárod a leltárt?")).toBeNull();
+    const field = await screen.findByLabelText<HTMLInputElement>(
+      /Leltározott mennyiség.*SKU-0001/,
+    );
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(field.value).toBe("8");
+    fireEvent.change(field, { target: { value: "7" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.blur(field);
+    await waitFor(() =>
+      expect(api.updateLineCount).toHaveBeenCalledWith(
+        "token-1",
+        "count-1",
+        "line-1",
+        expect.objectContaining({ countedQty: 7, seenCountedQty: 8 }),
+      ),
+    );
+    expect(screen.queryByText(/már meg van számolva/)).toBeNull();
+  });
+
+  it("asks again when something moved after the window was opened", async () => {
+    api.closePreview
+      .mockResolvedValueOnce(preview(0, [], [sold]))
+      .mockResolvedValueOnce(
+        preview(
+          0,
+          [],
+          [
+            {
+              ...sold,
+              moves: [
+                ...sold.moves,
+                {
+                  at: "2027-01-04T10:30:00.000Z",
+                  quantity: "-2",
+                  kind: "POS_SALE",
+                  reference: "POS-7",
+                },
+              ],
+            },
+          ],
+        ),
+      );
+    api.apply.mockRejectedValueOnce(
+      new ApiError(
+        "A leltár nem zárult le: 1 termék készlete mozgott.",
+        409,
+        "INVENTORY_COUNT_MOVED_NOT_CONFIRMED",
+      ),
+    );
+    await openCloseWindow();
+    fireEvent.click(await screen.findByLabelText(/a mostani polcot mutatja/));
+    fireEvent.click(closeButton());
+    await waitFor(() =>
+      expect(screen.getByTestId("close-moved").textContent).toContain(
+        "-2, pénztári eladás (POS-7)",
+      ),
+    );
+    expect(closeButton().disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText(/a mostani polcot mutatja/));
+    fireEvent.click(closeButton());
+    expect(api.apply).toHaveBeenLastCalledWith("token-1", "count-1", {
+      confirmedMoved: ["line-1:8:2"],
+    });
+  });
+
   it("does not close on cancel", async () => {
     render(<InventoryCountDetailPage countId="count-1" />);
     fireEvent.click(
@@ -330,7 +452,7 @@ describe("the close window says how many stocked lines become zero (ffe35453)", 
     api.closePreview.mockRejectedValue(new Error("network"));
     await openCloseWindow();
     expect((await screen.findByRole("alert")).textContent).toContain(
-      "Nem sikerült megszámolni",
+      "Nem sikerült megnézni",
     );
     expect(closeButton().disabled).toBe(true);
   });

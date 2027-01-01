@@ -1277,6 +1277,17 @@ lezárás nem vonható vissza. Ezért (kártya ffe35453):
 
 A csomagtermék sora nem számít bele, mert annak a készletét a leltár nem írja.
 
+### Leltár lezárása: mi mozgott a leltár indítása óta
+
+A lezárás minden tételt a leltározott számra állít, tehát ami a számolás után mozgott, azt felülírja. A lezárás ablaka ezért
+felsorolja azokat a tételeket, amelyeknek a készlete a leltár indítása óta mozgott: mikor, mennyit, miből, és mikor ki számolta meg a
+sort. A listához pipa kell; az „Újraszámolom” a tétel sorára visz. A lista a `close-preview` válaszában jön (`movedLines`), és a lezárás
+tranzakciója újra kiolvassa: ha azóta új mozgás vagy új szám jött, 409 (`INVENTORY_COUNT_MOVED_NOT_CONFIRMED`), és semmi nem könyvelődik.
+A lezárt készlet továbbra is a leltározott szám.
+
+A mozgás ideje a `StockMovement.createdAt`, mert a bevételezés `occurredAt`-ja a számla kelte. A mérés kezdete a leltár indítása, nem a
+sor számolása: a feltöltött táblázat minden sora a feltöltés idejét kapja. A foglalás nem mozgatja a polcot, kimarad.
+
 ## Ismert korlátok (folyamatosan frissül)
 
 - Leltár, beszerzés, POS és UNAS webshoprendelés (import/módosítás/

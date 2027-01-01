@@ -186,16 +186,20 @@ describe("InventoryCountController delegation", () => {
     await controller.apply("count-1", await body(undefined), user);
     await controller.apply(
       "count-1",
-      await body({ confirmedSuspicious: ["line-1:500"] }),
+      await body({
+        confirmedSuspicious: ["line-1:500"],
+        confirmedMoved: ["line-2:9:1"],
+      }),
       user,
     );
     assert.deepEqual(captured, [
-      ["count-1", "user-7", 12, []],
-      ["count-1", "user-7", 0, []],
-      ["count-1", "user-7", 0, ["line-1:500"]],
+      ["count-1", "user-7", 12, [], []],
+      ["count-1", "user-7", 0, [], []],
+      ["count-1", "user-7", 0, ["line-1:500"], ["line-2:9:1"]],
     ]);
     await assert.rejects(body({ confirmedSuspicious: "line-1:500" }));
     await assert.rejects(body({ confirmedSuspicious: [5] }));
+    await assert.rejects(body({ confirmedMoved: "line-2:9:1" }));
     await assert.rejects(body({ confirmedZeroedLines: "sok" }));
     await assert.rejects(body({ confirmedZeroedLines: -1 }));
   });

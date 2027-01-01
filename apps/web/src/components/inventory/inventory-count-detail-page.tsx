@@ -22,6 +22,7 @@ import {
 } from "@acropora/ui";
 import {
   hasPermission,
+  INVENTORY_COUNT_MOVED_NOT_CONFIRMED,
   INVENTORY_COUNT_SUSPICIOUS_NOT_CONFIRMED,
   INVENTORY_COUNT_ZEROED_NOT_CONFIRMED,
   isOpenInventoryCount,
@@ -1243,7 +1244,8 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
         if (
           cause instanceof ApiError &&
           (cause.code === INVENTORY_COUNT_ZEROED_NOT_CONFIRMED ||
-            cause.code === INVENTORY_COUNT_SUSPICIOUS_NOT_CONFIRMED)
+            cause.code === INVENTORY_COUNT_SUSPICIOUS_NOT_CONFIRMED ||
+            cause.code === INVENTORY_COUNT_MOVED_NOT_CONFIRMED)
         ) {
           setCloseRefusal((previous) => ({
             attempt: (previous?.attempt ?? 0) + 1,
@@ -1589,6 +1591,12 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                   busy={applying}
                   refusal={closeRefusal?.message ?? null}
                   onFresh={setDetail}
+                  onRecount={(lineId) => {
+                    setConfirmingClose(false);
+                    // its own number stands in the field: what is typed over it replaces it, without the two-shelves question
+                    recountLine.current = null;
+                    focusLine(lineId);
+                  }}
                   onConfirm={applyCorrection}
                   onCancel={() => setConfirmingClose(false)}
                 />
