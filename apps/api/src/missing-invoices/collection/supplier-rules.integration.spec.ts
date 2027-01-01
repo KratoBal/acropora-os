@@ -79,6 +79,7 @@ describe("az ismert szállító szabályai", { skip: gate.mode === "skip" }, () 
       importResult: null,
       textReading: { invoiceNumber: key, supplierTaxNumber: "DE152405660" },
       payee: "COMPANY",
+      senderCheck: null,
       unassigned: true,
       reason: "NUMBER_NOT_KNOWN",
     });

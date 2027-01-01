@@ -23,6 +23,7 @@ import {
   CANDIDATE_READ_STATUSES,
 } from "../missing-invoices.repository.js";
 import { corroboratedBy } from "./invoice-corroboration.js";
+import { supplierSenderVerified } from "../../purchasing/expected-arrivals/supplier-mail-sender.js";
 import { authenticationVerdict } from "../../service-drafts/ticket-mail/ticket-mail-message.js";
 import {
   amountlessAccepted,
@@ -142,6 +143,8 @@ interface Found {
   receivedAt: Date | null;
   /** a levél `Authentication-Results` fejlécei (Gmail): a szállítói szabály csak hitelesített feladót fogad el; Drive-fájlnál nincs */
   authenticationResults?: readonly string[];
+  /** the mailbox sent the mail itself (Gmail's SENT label): one of us attached the file */
+  sentByMailbox?: boolean;
 }
 
 /**
@@ -556,6 +559,7 @@ export class InvoiceCollectionService {
           subject: message.subject,
           receivedAt: message.receivedAt,
           authenticationResults: message.authenticationResults,
+          sentByMailbox: message.sentByMailbox,
         });
       // egy PDF nélküli levél is látott: a következő futás ne kérje le újra
       if (!message.pdfs.length && !message.skippedTooLarge)
@@ -634,6 +638,21 @@ export class InvoiceCollectionService {
     // whether it ties NOW (a new feed row, a corrected rule); if it does, the
     // stored document is promoted instead of a second one being created
     const reassess = earlier?.id ?? null;
+    /*
+      WHO SENT IT (card 33bbcf40, acrobot 88789): a mail ties nothing by itself unless its sender is verified, by the rule of the supplier
+      mails (`supplierSenderVerified`), or the mailbox sent it itself. The `From` alone proves nothing: anybody can write it. A file in the
+      Drive folder was put there by one of us.
+    */
+    const senderCheck =
+      source === "DRIVE"
+        ? null
+        : found.sentByMailbox ||
+            supplierSenderVerified(
+              found.authenticationResults ?? [],
+              found.sender,
+            )
+          ? "VERIFIED"
+          : "NOT_VERIFIED";
     const persist = async (
       input: CollectedDocumentInput,
     ): Promise<string | null> =>
@@ -760,6 +779,7 @@ export class InvoiceCollectionService {
         importResult: null,
         textReading: reading,
         payee,
+        senderCheck,
       });
       if (!documentId) return skip("DUPLICATE", "SAME_CONTENT");
       await this.supplierRules.recordAccepted({
@@ -852,6 +872,7 @@ export class InvoiceCollectionService {
         ...(sorted ? { sorted } : {}),
         reason,
         ruleRefusal,
+        senderCheck,
       });
       counts.unmatchedCount++;
       return "UNMATCHED";
@@ -1024,6 +1045,7 @@ export class InvoiceCollectionService {
                 payee: payeeFromText(text),
                 suggestion,
                 ruleRefusal,
+                senderCheck,
               }))
             )
               return skip("DUPLICATE", "SAME_CONTENT");
@@ -1051,6 +1073,37 @@ export class InvoiceCollectionService {
     const proforma = importResult
       ? importResult.documentKind === "PROFORMA"
       : looksLikeProforma(text);
+    const document: CollectedDocumentInput = {
+      source,
+      externalId,
+      fileName: found.fileName,
+      sender: found.sender,
+      subject: found.subject,
+      receivedAt: found.receivedAt,
+      content: found.content,
+      sha256,
+      read: importResult !== null,
+      kind: proforma ? "PROFORMA" : "INVOICE",
+      importResult,
+      textReading,
+      payee: payeeFromText(text),
+      senderCheck,
+    };
+    if (senderCheck === "NOT_VERIFIED") {
+      // it would tie, so it is an invoice: always on the list of the suggested ones, never sorted away by its name
+      if (reassess || this.dry) {
+        if (reassess && !this.dry)
+          await this.repository.holdForSender(reassess, document);
+        return skip("UNMATCHED", "SENDER_NOT_VERIFIED");
+      }
+      await this.repository.store({
+        ...document,
+        unassigned: true,
+        reason: "SENDER_NOT_VERIFIED",
+      });
+      counts.unmatchedCount++;
+      return "UNMATCHED";
+    }
     if (this.dry) {
       const number = importResult?.invoiceNumber ?? textReading?.invoiceNumber;
       const sameNumber = number
@@ -1079,24 +1132,7 @@ export class InvoiceCollectionService {
       counts.storedCount++;
       return "STORED";
     }
-    if (
-      !(await persist({
-        source,
-        externalId,
-        fileName: found.fileName,
-        sender: found.sender,
-        subject: found.subject,
-        receivedAt: found.receivedAt,
-        content: found.content,
-        sha256,
-        read: importResult !== null,
-        kind: proforma ? "PROFORMA" : "INVOICE",
-        importResult,
-        textReading,
-        payee: payeeFromText(text),
-      }))
-    )
-      return skip("DUPLICATE", "SAME_CONTENT");
+    if (!(await persist(document))) return skip("DUPLICATE", "SAME_CONTENT");
     counts.storedCount++;
     return "STORED";
   }

@@ -74,6 +74,11 @@ export interface GmailPdfMessage {
    * ítélete (DKIM, SPF) igazolja. A hívó dolga, hogy csak a saját fogadójáét (`mx.google.com`) higgye el.
    */
   authenticationResults?: string[];
+  /**
+   * The mailbox sent this mail itself: Gmail's own SENT label, which nobody outside can put on a mail. Such a mail has no
+   * `Authentication-Results`, because it never arrived from anywhere.
+   */
+  sentByMailbox?: boolean;
 }
 
 export interface DrivePdfFile {
@@ -279,6 +284,7 @@ export class GoogleReadonlyClient {
     const message = await this.json<{
       id: string;
       internalDate?: string;
+      labelIds?: string[];
       payload?: GmailPart;
     }>(new URL(`${base}?format=full`));
     const header = (name: string) =>
@@ -321,6 +327,7 @@ export class GoogleReadonlyClient {
       authenticationResults: (message.payload?.headers ?? [])
         .filter((h) => h.name?.toLowerCase() === "authentication-results")
         .map((h) => h.value?.trim() ?? ""),
+      sentByMailbox: message.labelIds?.includes("SENT") ?? false,
       skippedTooLarge,
     };
   }
