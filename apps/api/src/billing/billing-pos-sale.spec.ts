@@ -3,7 +3,12 @@ import { describe, it } from "node:test";
 
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { Prisma } from "@acropora/database";
-import type { AuthenticatedUser } from "@acropora/types";
+import {
+  szamlazzDocumentTotals,
+  szamlazzLineAmounts,
+  szamlazzUnitNetFromGross,
+  type AuthenticatedUser,
+} from "@acropora/types";
 
 import {
   billingPosSaleOf,
@@ -13,11 +18,20 @@ import {
   type PosSaleInvoiceFact,
   type PosSaleRow,
 } from "./billing-pos-sale.js";
+import type { LoyaltyInvoiceShape } from "../orders/webshop-orders/webshop-order-credits.rules.js";
 import type { BillingDocumentsRepository } from "./billing-documents.repository.js";
 import { BillingDocumentsService } from "./billing-documents.service.js";
 import type { BillingDocumentDraftDto } from "./dto/billing-document-draft.dto.js";
 
 const d = (value: string) => new Prisma.Decimal(value);
+
+/** The start of the invoice with the points as a discount, the shape in use. */
+const startOf = (
+  row: PosSaleRow,
+  invoices: PosSaleInvoiceFact[],
+  draft: { id: string } | null,
+  shape: LoyaltyInvoiceShape = "discount",
+) => billingPosSaleOf(row, invoices, draft, shape);
 
 function sale(over: Partial<PosSaleRow> = {}): PosSaleRow {
   return {
@@ -29,7 +43,9 @@ function sale(over: Partial<PosSaleRow> = {}): PosSaleRow {
     paymentMethod: "CARD",
     discountPercent: d("10"),
     totalGross: d("10800"),
+    loyaltyRedeemedPoints: null,
     loyaltyRedeemedHuf: null,
+    posReturns: [],
     createdAt: new Date("2026-12-20T10:00:00Z"),
     // 23:30 UTC is the next day in Budapest
     completedAt: new Date("2026-12-20T23:30:00Z"),
@@ -72,8 +88,8 @@ const live: PosSaleInvoiceFact = {
 
 /**
  * THE INVOICE OF A TILL SALE (card 159ffef1): the source switches the stock movement off, so the server checks the sale. WHAT TURNS
- * IT RED: a sale that is missing, is not a till sale, is not completed, has a live invoice or was partly paid with points is let
- * through; a cancelled invoice still blocks.
+ * IT RED: a sale that is missing, is not a till sale, is not completed or has a live invoice is let through; a cancelled invoice
+ * still blocks.
  */
 describe("posSaleRefusal", () => {
   it("lets a completed till sale through, also after its invoice was cancelled", () => {
@@ -92,10 +108,6 @@ describe("posSaleRefusal", () => {
       /nincs lezárva/,
     );
     assert.match(posSaleRefusal(sale(), [live])!, /POS-1.*E-1/);
-    assert.match(
-      posSaleRefusal(sale({ loyaltyRedeemedHuf: d("500") }), [])!,
-      /hűségponttal/,
-    );
   });
 });
 
@@ -146,7 +158,7 @@ describe("posSaleDraftProblem", () => {
 
 describe("billingPosSaleOf", () => {
   it("gives the lines at the paid price, the Budapest day and the draft to continue", () => {
-    const start = billingPosSaleOf(sale(), [], { id: "draft-1" });
+    const start = startOf(sale(), [], { id: "draft-1" });
     assert.deepEqual(
       start.lines.map((line) => [
         line.productId,
@@ -168,7 +180,7 @@ describe("billingPosSaleOf", () => {
   });
 
   it("names the live invoice, and then offers no draft", () => {
-    const start = billingPosSaleOf(sale(), [live], { id: "draft-1" });
+    const start = startOf(sale(), [live], { id: "draft-1" });
     assert.deepEqual(start.invoice, {
       id: "inv-1",
       number: "E-1",
@@ -211,7 +223,7 @@ describe("the invoice after a till return", () => {
 
   it("starts from what was kept, at the paid price less the refund", () => {
     assert.deepEqual(
-      billingPosSaleOf(back("1", "4500"), [], null).lines.map((line) => [
+      startOf(back("1", "4500"), [], null).lines.map((line) => [
         line.sku,
         line.quantity,
         line.lineGross,
@@ -222,9 +234,7 @@ describe("the invoice after a till return", () => {
       ],
     );
     assert.deepEqual(
-      billingPosSaleOf(back("2", "9000"), [], null).lines.map(
-        (line) => line.sku,
-      ),
+      startOf(back("2", "9000"), [], null).lines.map((line) => line.sku),
       ["KÉZI"],
     );
   });
@@ -356,7 +366,7 @@ describe("the invoice after a till return", () => {
       ],
     });
     const holds = (gross: string, names: string[]) =>
-      billingPosSaleOf(
+      startOf(
         row,
         [
           {
@@ -388,7 +398,7 @@ describe("the invoice after a till return", () => {
 
   it("an invoice from before the return says it still holds what came back; a right one, made any time, does not", () => {
     const holds = (row: PosSaleRow, salt: string, gross: string | null) =>
-      billingPosSaleOf(
+      startOf(
         row,
         [
           {
@@ -410,6 +420,190 @@ describe("the invoice after a till return", () => {
     const hoseBack = back("1", "4500", "1");
     assert.equal(holds(hoseBack, "1", "6300"), true);
     assert.equal(holds(hoseBack, "1", "4500"), false);
+  });
+});
+
+/*
+  PAID WITH POINTS (card 3b24c63d): the points are a discount line at each VAT rate. WHAT TURNS IT RED: the invoice's sum is not the
+  money the customer paid for what they kept, to the forint; the points that went back with a return are still taken off; the line
+  can be deleted, or be left behind without the goods; a currency other than the forint passes.
+*/
+describe("the invoice of a sale paid with points", () => {
+  const SALE: PosSaleRow = (() => {
+    const base = sale();
+    return sale({
+      discountPercent: null,
+      totalGross: d("3000"),
+      loyaltyRedeemedPoints: 1001,
+      loyaltyRedeemedHuf: d("1001"),
+      lines: [
+        { ...base.lines[0]!, quantity: d("2"), lineGross: d("2000") },
+        {
+          ...base.lines[1]!,
+          quantity: d("1"),
+          lineGross: d("1000"),
+          taxRate: d("5"),
+        },
+      ],
+    });
+  })();
+  /** Salt came back for 1000 Ft: 333 points and 667 Ft. */
+  const RETURNED: PosSaleRow = {
+    ...SALE,
+    posReturns: [{ loyaltyPoints: 333, loyaltyHuf: d("333") }],
+    lines: [
+      {
+        ...SALE.lines[0]!,
+        posReturnLines: [{ quantity: d("1"), gross: d("1000") }],
+      },
+      SALE.lines[1]!,
+    ],
+  };
+  /** The sum Számlázz.hu prints for the invoice as it starts. */
+  const printed = (
+    row: PosSaleRow,
+    shape: LoyaltyInvoiceShape = "discount",
+  ) => {
+    const start = startOf(row, [], null, shape);
+    const amounts = [
+      ...start.lines.map((line) => {
+        const unit = szamlazzUnitNetFromGross({
+          grossAmount: line.lineGross,
+          quantity: line.quantity,
+          vatRatePercent: line.vatRatePercent,
+          currency: "HUF",
+        });
+        assert.ok(unit.ok);
+        return { ...line, unitNet: unit.unitNet };
+      }),
+      ...start.loyaltyLines.map((line) => ({ ...line, quantity: "1" })),
+    ].map((line) => {
+      const result = szamlazzLineAmounts({ ...line, currency: "HUF" });
+      assert.ok(result.ok);
+      return result;
+    });
+    return Number(szamlazzDocumentTotals(amounts, "HUF").grossAmount);
+  };
+  const problem = (
+    row: PosSaleRow,
+    grossAmount: string,
+    over: Partial<PosSaleDraftFacts> = {},
+  ) =>
+    posSaleDraftProblem(row, {
+      documentType: "INVOICE",
+      currency: "HUF",
+      grossAmount,
+      lines: [
+        {
+          kind: "ITEM",
+          productId: "p-1",
+          variantId: "v-1",
+          description: "Só",
+          quantity: "1",
+        },
+      ],
+      ...over,
+    });
+
+  it("can be made, the goods at their price and the points taken off at each rate", () => {
+    assert.equal(posSaleRefusal(SALE, []), null);
+    const start = startOf(SALE, [], null);
+    assert.deepEqual(
+      start.lines.map((line) => line.lineGross),
+      ["2000", "1000"],
+    );
+    assert.deepEqual(
+      start.loyaltyLines.map((line) => [
+        line.description,
+        line.unit,
+        line.vatRatePercent,
+      ]),
+      [
+        ["Hűségpont kedvezmény (1001 pont, 5% ÁFA)", "db", "5"],
+        ["Hűségpont kedvezmény (1001 pont, 27% ÁFA)", "db", "27"],
+      ],
+    );
+    assert.equal(printed(SALE), 1999);
+    assert.equal(start.paymentMethod, "CARD");
+    assert.deepEqual(startOf(sale(), [], null).loyaltyLines, []);
+  });
+
+  it("after a return only the points that still pay for the kept goods", () => {
+    assert.equal(printed(RETURNED), 2000 - 668);
+    assert.match(
+      startOf(RETURNED, [], null).loyaltyLines[0]!.description,
+      /668 pont/,
+    );
+  });
+
+  it("follows the webshop's switch: as a payment, one line without VAT", () => {
+    assert.deepEqual(startOf(SALE, [], null, "payment").loyaltyLines, [
+      {
+        description: "Hűségpontból kifizetve (1001 pont)",
+        unit: "db",
+        unitNet: "-1001",
+        vatRatePercent: "0",
+      },
+    ]);
+    assert.equal(printed(SALE, "payment"), 1999);
+  });
+
+  it("comes to the money paid at every number of points, also when they paid for everything", () => {
+    for (let points = 1; points <= 3000; points += 7)
+      assert.equal(
+        printed({
+          ...SALE,
+          loyaltyRedeemedPoints: points,
+          loyaltyRedeemedHuf: d(String(points)),
+        }),
+        3000 - points,
+        String(points),
+      );
+    const whole = {
+      ...SALE,
+      loyaltyRedeemedPoints: 3000,
+      loyaltyRedeemedHuf: d("3000"),
+    };
+    assert.equal(printed(whole), 0);
+    // nothing came through the card terminal
+    assert.equal(startOf(whole, [], null).paymentMethod, "CASH");
+  });
+
+  it("the points' line cannot be left off, with or without a return", () => {
+    assert.equal(problem(SALE, "1999"), null);
+    assert.match(problem(SALE, "3000")!, /1\s?999 Ft.*Hűségpont/);
+    assert.equal(problem(RETURNED, "1332"), null);
+    assert.match(problem(RETURNED, "2000")!, /1\s?332 Ft.*Hűségpont/);
+  });
+
+  it("nor be left alone, and it is in forints", () => {
+    assert.match(problem(SALE, "-1001", { lines: [] })!, /negatív/);
+    assert.match(problem(SALE, "5", { currency: "EUR" })!, /forintban/);
+  });
+
+  it("an invoice from before the return says it still holds what came back; one from after does not", () => {
+    const holds = (grossAmount: string) =>
+      startOf(
+        RETURNED,
+        [
+          {
+            ...live,
+            grossAmount: d(grossAmount),
+            lines: [
+              {
+                kind: "ITEM",
+                productId: "p-1",
+                variantId: "v-1",
+                description: "Só",
+                quantity: d("1"),
+              },
+            ],
+          },
+        ],
+        null,
+      ).invoice!.holdsReturned;
+    assert.equal(holds("1999"), true);
+    assert.equal(holds("1332"), false);
   });
 });
 

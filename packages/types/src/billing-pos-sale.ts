@@ -19,6 +19,18 @@ export interface BillingPosSaleLine {
   lineGross: string;
 }
 
+/**
+ * The points the sale was paid with, as the invoice's negative lines, ready to print (card 3b24c63d): the server divides them over
+ * the VAT rates, by the rule of the webshop order's invoice.
+ */
+export interface BillingPosSaleLoyaltyLine {
+  description: string;
+  unit: string;
+  /** Negative; the quantity is one. */
+  unitNet: string;
+  vatRatePercent: string;
+}
+
 /** `GET /billing/documents/pos-sale/:saleId`: what the new invoice form starts from, and whether an invoice can be made at all. */
 export interface BillingPosSale {
   saleId: string;
@@ -28,6 +40,8 @@ export interface BillingPosSale {
   soldOn: string;
   paymentMethod: PosPaymentMethod | null;
   lines: BillingPosSaleLine[];
+  /** What the points still pay for of the kept goods; empty: no points. */
+  loyaltyLines: BillingPosSaleLoyaltyLine[];
   /**
    * The sale's live invoice (issued, or being issued); a cancelled one is not live. `holdsReturned`: goods of it came back at the till
    * since, so it has to be cancelled and made again (card 0beddccf).

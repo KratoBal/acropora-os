@@ -480,7 +480,9 @@ describe("BillingDocumentIssueService", () => {
     orderNumber: "POS-1",
     channel: "POS",
     status: "COMPLETED",
+    loyaltyRedeemedPoints: null,
     loyaltyRedeemedHuf: null,
+    posReturns: [],
     lines: [
       {
         variantId: "v-1",
@@ -585,6 +587,25 @@ describe("BillingDocumentIssueService", () => {
     assert.deepEqual([back.calls.claim, back.calls.generate], [0, 0]);
     const kept = setupWith([]);
     assert.equal((await issue(kept.service)).status, "ISSUED");
+  });
+
+  // WHAT TURNS IT RED: the points' line was deleted from the draft, and the invoice asks for money that was paid with points
+  it("POS-SALE-POINTS: a draft without the points' line stops before the claim, and the window says it too", async () => {
+    const paid = (points: string) =>
+      setup({
+        over: posRow,
+        posSale: {
+          ...posSale,
+          totalGross: d("1000000"),
+          loyaltyRedeemedPoints: Number(points),
+          loyaltyRedeemedHuf: d(points),
+        } as unknown as PosSaleRow,
+      });
+    const wrong = paid("999999");
+    await assert.rejects(issue(wrong.service), /Hűségpont/);
+    await assert.rejects(wrong.service.summary("doc-1"), /Hűségpont/);
+    assert.deepEqual([wrong.calls.claim, wrong.calls.generate], [0, 0]);
+    assert.equal((await issue(paid("1").service)).status, "ISSUED");
   });
 
   /*
