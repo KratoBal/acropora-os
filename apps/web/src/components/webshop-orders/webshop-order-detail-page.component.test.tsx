@@ -2544,33 +2544,6 @@ describe("WebshopOrderDetailPage", () => {
     expect(within(ready).getByText("20 840 Ft")).toBeTruthy();
   });
 
-  it("a Foxpost parcel has S chosen in sight, and goes with it when nothing else is picked (2d34bba5)", async () => {
-    api.detail.mockResolvedValue(invoiced);
-    api.createParcel.mockResolvedValue({
-      order: withParcel({}),
-      notice: { sent: true },
-    });
-    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
-    const card = await screen.findByRole("region", { name: "Szállítás" });
-    const sizes = within(card).getByRole("combobox", {
-      name: "Csomagméret",
-    }) as HTMLSelectElement;
-    expect(sizes.value).toBe("s");
-    expect(Array.from(sizes.options).map((o) => o.value)).toEqual([
-      "xs",
-      "s",
-      "m",
-      "l",
-      "xl",
-    ]);
-    fireEvent.click(
-      within(card).getByRole("button", { name: "Csomag feladása" }),
-    );
-    await vi.waitFor(() =>
-      expect(api.createParcel).toHaveBeenCalledWith("token", "order_38", "s"),
-    );
-  });
-
   it("creates the Foxpost parcel without asking a size (2d34bba5), then shows its number, the mail and the label", async () => {
     api.detail.mockResolvedValue(invoiced);
     api.createParcel.mockResolvedValue({
