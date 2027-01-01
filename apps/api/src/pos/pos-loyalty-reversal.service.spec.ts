@@ -43,8 +43,13 @@ const D = (value: Prisma.Decimal.Value) => new Prisma.Decimal(value);
 
 /** l1: 2 pieces, 6000; l2: a sale item (no points, unless the webshop let it in), 4000. */
 function saleWith(accrual: {
-  local?: { state: string; points: number; basis?: number };
-  unas?: { state: string; points: number };
+  local?: {
+    state: string;
+    points: number;
+    basis?: number;
+    leftOut?: string[];
+  };
+  unas?: { state: string; points: number; leftOut?: string[] };
 }): ReversalSale {
   return {
     id: "sale-1",
@@ -62,6 +67,7 @@ function saleWith(accrual: {
           state: accrual.local.state,
           points: accrual.local.points,
           basisGross: D(accrual.local.basis ?? 10000),
+          leftOutLineIds: accrual.local.leftOut ?? null,
           customerId: "os-1",
           medusaCustomerId: "cus_1",
         }
@@ -70,6 +76,7 @@ function saleWith(accrual: {
       ? {
           state: accrual.unas.state,
           points: accrual.unas.points,
+          leftOutLineIds: accrual.unas.leftOut ?? null,
           customerId: "os-1",
           unasCustomerId: "4170",
         }
@@ -270,8 +277,11 @@ const local = (
   accrued = 300,
   locking = true,
   basis?: number,
+  leftOut?: string[],
 ) => {
-  const sale = saleWith({ local: { state: "DONE", points: accrued, basis } });
+  const sale = saleWith({
+    local: { state: "DONE", points: accrued, basis, leftOut },
+  });
   const reversals = memoryReversals(sale, locking);
   const shop = fakeShop(balance);
   const unas = fakeUnas(0);
@@ -290,8 +300,11 @@ const viaUnas = (
   env: NodeJS.ProcessEnv = ON,
   accrualState = "DONE",
   locking = true,
+  leftOut?: string[],
 ) => {
-  const sale = saleWith({ unas: { state: accrualState, points: 180 } });
+  const sale = saleWith({
+    unas: { state: accrualState, points: 180, leftOut },
+  });
   const reversals = memoryReversals(sale, locking);
   const unas = fakeUnas(balance);
   const shop = fakeShop(0);
@@ -435,6 +448,34 @@ describe("the webshop road (the ledger)", () => {
       service.request("sale-1", { key, lines: one(line) }, "u1");
     assert.equal((await ask("kulcs-0001", "l2")).points, 0);
     assert.equal((await ask("kulcs-0002", "l1")).points, 90);
+  });
+
+  it("the recorded lines decide, not today's prices: a sale that ended or began since changes nothing", async () => {
+    // l1 was on sale then and is not now; l2 is on sale now and was not then
+    const ask = async (road: ReturnType<typeof local>, line: string) =>
+      (
+        await road.service.request(
+          "sale-1",
+          { key: `kulcs-000${line}`, lines: one(line) },
+          "u1",
+        )
+      ).points;
+    const shop = local(1000, 120, true, 4000, ["l1"]);
+    assert.equal(await ask(shop, "l1"), 0);
+    assert.equal(await ask(shop, "l2"), 120);
+    const none = local(1000, 300, true, 10000, []);
+    assert.equal(await ask(none, "l2"), 120);
+    const unas = viaUnas(500, ON, "DONE", true, ["l1"]);
+    assert.equal(
+      (
+        await unas.service.request(
+          "sale-1",
+          { key: "kulcs-0009", lines: one("l2") },
+          null,
+        )
+      ).points,
+      180,
+    );
   });
 
   it("reverses a whole sale in parts to exactly the points accrued, then refuses more", async () => {

@@ -89,6 +89,7 @@ type Accrual =
       mode: "UNAS";
       points: number;
       customerId: string;
+      leftOutLineIds: Prisma.JsonValue;
       unasCustomerId: string;
       dryRun: boolean;
     }
@@ -96,8 +97,15 @@ type Accrual =
       mode: "LOCAL";
       points: number;
       customerId: string;
+      leftOutLineIds: Prisma.JsonValue;
       medusaCustomerId: string;
     };
+
+/** The lines that earned nothing, as the accrual recorded them; null on a row from before it did. */
+const recordedLeftOut = (value: Prisma.JsonValue): Set<string> | null =>
+  Array.isArray(value)
+    ? new Set(value.filter((id): id is string => typeof id === "string"))
+    : null;
 
 /** Whether the webshop's points were counted without the sale items: the base is less than the money paid. */
 const saleItemsLeftOut = (sale: ReversalSale): boolean =>
@@ -116,6 +124,7 @@ function accrualOf(sale: ReversalSale): Accrual | null {
       mode: "UNAS",
       points: unas.points,
       customerId: unas.customerId,
+      leftOutLineIds: unas.leftOutLineIds,
       unasCustomerId: unas.unasCustomerId,
       dryRun: unas.state === "DRY_RUN",
     };
@@ -125,6 +134,7 @@ function accrualOf(sale: ReversalSale): Accrual | null {
       mode: "LOCAL",
       points: local.points,
       customerId: local.customerId,
+      leftOutLineIds: local.leftOutLineIds,
       medusaCustomerId: local.medusaCustomerId,
     };
   return null;
@@ -169,9 +179,10 @@ export class PosLoyaltyReversalService {
   }
 
   /**
-   * A tételek súlya a jóváírás alapjában: az eladás IDŐPONTJÁBAN akciós tétel 0 (az akció ablaka a mai ár-adatokból), minden másé a
-   * bruttója. A webshop-úton az akciós tétel is számít, ha a jóváírás alapja a teljes fizetett pénz volt (`saleItemsLeftOut`). Ha az ár-adat azóta változott, az arány ettől más lehet, de a levonás összesen akkor sem
-   * több, mint a jóváírt pont.
+   * A tételek súlya a jóváírás alapjában: ami nem gyűjtött pontot (akciós volt), 0, minden másé a bruttója. Hogy melyik nem gyűjtött, a
+   * jóváírás sora mondja meg (`leftOutLineIds`). Egy annál régebbi sornál a mai ár-adatokból: az eladás IDŐPONTJÁBAN akciós-e, és a
+   * webshop-úton kihagyta-e egyáltalán az alap (`saleItemsLeftOut`); ott egy azóta törölt akció más arányt ad, de a levonás összesen
+   * akkor sem több, mint a jóváírt pont.
    */
   private async weights(
     sale: ReversalSale,
@@ -179,8 +190,9 @@ export class PosLoyaltyReversalService {
   ): Promise<
     { id: string; quantity: Prisma.Decimal; weight: Prisma.Decimal }[]
   > {
+    const recorded = recordedLeftOut(accrual.leftOutLineIds);
     const onSale =
-      accrual.mode === "UNAS" || saleItemsLeftOut(sale)
+      recorded === null && (accrual.mode === "UNAS" || saleItemsLeftOut(sale))
         ? await this.unasRows.variantsOnSale(
             sale.lines.flatMap((line) =>
               line.variantId ? [line.variantId] : [],
@@ -192,7 +204,8 @@ export class PosLoyaltyReversalService {
       id: line.id,
       quantity: line.quantity,
       weight:
-        line.variantId !== null && onSale.has(line.variantId)
+        recorded?.has(line.id) ||
+        (line.variantId !== null && onSale.has(line.variantId))
           ? new Prisma.Decimal(0)
           : line.lineGross,
     }));

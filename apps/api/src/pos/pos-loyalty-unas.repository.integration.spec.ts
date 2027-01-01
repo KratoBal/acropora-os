@@ -66,6 +66,7 @@ describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
       salesOrderId: sale.id,
       customerId,
       basisGross: "10000.50",
+      leftOutLineIds: ["sor-2"],
       percent: 3,
       points: 300,
     };
@@ -79,6 +80,7 @@ describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
     const again = await repository.ensureRow({ ...input, points: 999 });
     assert.equal(again.id, first.id);
     assert.equal(again.points, 300);
+    assert.deepEqual(again.leftOutLineIds, ["sor-2"]);
     assert.equal(Number(again.balanceAfter), 400);
     assert.equal(
       await prisma.posLoyaltyUnasAccrual.count({
@@ -93,6 +95,7 @@ describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
       salesOrderId: (await makeSale("P")).id,
       customerId,
       basisGross: "1000",
+      leftOutLineIds: [],
       percent: 3,
       points: 30,
     });
@@ -100,6 +103,7 @@ describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
       salesOrderId: (await makeSale("D")).id,
       customerId,
       basisGross: "1000",
+      leftOutLineIds: [],
       percent: 3,
       points: 30,
     });
@@ -111,6 +115,7 @@ describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
       salesOrderId: (await makeSale("R")).id,
       customerId,
       basisGross: "1000",
+      leftOutLineIds: [],
       percent: 3,
       points: 30,
     });

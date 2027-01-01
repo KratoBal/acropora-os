@@ -45,6 +45,7 @@ function memoryRows() {
       salesOrderId: string;
       customerId: string;
       basisGross: Prisma.Decimal.Value;
+      leftOutLineIds: string[];
     }) => {
       const existing = [...rows.values()].find(
         (r) => r.salesOrderId === input.salesOrderId,
@@ -56,6 +57,7 @@ function memoryRows() {
         salesOrderId: input.salesOrderId,
         customerId: input.customerId,
         basisGross: new Prisma.Decimal(input.basisGross),
+        leftOutLineIds: input.leftOutLineIds,
         percent: 0,
         points: 0,
         state: "PENDING",
@@ -182,9 +184,9 @@ const sale = {
   customerId: "os-cus-1",
   totalGross: "10000",
   lines: [
-    { variantId: "v1", lineGross: "6000" },
-    { variantId: "akcios-v2", lineGross: "4000" },
-    { variantId: null, lineGross: "0" },
+    { id: "l1", variantId: "v1", lineGross: "6000" },
+    { id: "l2", variantId: "akcios-v2", lineGross: "4000" },
+    { id: "l3", variantId: null, lineGross: "0" },
   ],
   orderDiscountPercent: null,
   paidShare: new Prisma.Decimal(1),
@@ -225,6 +227,7 @@ describe("PosLoyaltyService.accrueForSale (e295215d, 3rd slice)", () => {
     onSale.add("akcios-v2");
     await service.accrueForSale(sale);
     assert.equal(calls[0]!.points, 180);
+    assert.deepEqual([...rows.values()][0]!.leftOutLineIds, ["l2"]);
     await service.accrueForSale({
       ...sale,
       id: "sale-2",
@@ -250,6 +253,7 @@ describe("PosLoyaltyService.accrueForSale (e295215d, 3rd slice)", () => {
     await service.accrueForSale(sale);
     assert.equal(calls[0]!.points, 300);
     assert.equal(Number([...rows.values()][0]!.basisGross), 10000);
+    assert.deepEqual([...rows.values()][0]!.leftOutLineIds, []);
   });
 
   it("the row is there before the webshop is asked: a slow answer or a restart leaves it for the scheduler", async () => {
@@ -749,6 +753,7 @@ describe("LOYALTY_CARD off (the live default until the release, acrobot 65143)",
       salesOrderId: "sale-9",
       customerId: "os-cus-1",
       basisGross: "10000",
+      leftOutLineIds: [],
     });
     assert.equal(
       await service.retryPending(new Date(Date.now() + 86_400_000)),

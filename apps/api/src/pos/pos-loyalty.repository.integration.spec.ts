@@ -103,9 +103,11 @@ describe("a bolti hűségpont tárolása", { skip: gate.mode === "skip" }, () =>
       salesOrderId: sale.id,
       customerId,
       basisGross: "10000.50",
+      leftOutLineIds: ["sor-2"],
     });
     assert.equal(first.state, "PENDING");
     assert.equal(first.basisGross.toString(), "10000.5");
+    assert.deepEqual(first.leftOutLineIds, ["sor-2"]);
     await repository.update(first.id, {
       state: "DONE",
       points: 300,
@@ -115,6 +117,7 @@ describe("a bolti hűségpont tárolása", { skip: gate.mode === "skip" }, () =>
       salesOrderId: sale.id,
       customerId,
       basisGross: "99999",
+      leftOutLineIds: [],
     });
     assert.equal(again.id, first.id);
     assert.equal(again.state, "DONE", "a megoldott sor nem lesz újra PENDING");
@@ -136,16 +139,19 @@ describe("a bolti hűségpont tárolása", { skip: gate.mode === "skip" }, () =>
       salesOrderId: (await makeSale("B")).id,
       customerId,
       basisGross: 5000,
+      leftOutLineIds: [],
     });
     const newer = await repository.ensureRow({
       salesOrderId: (await makeSale("C")).id,
       customerId,
       basisGross: 5000,
+      leftOutLineIds: [],
     });
     const done = await repository.ensureRow({
       salesOrderId: (await makeSale("D")).id,
       customerId,
       basisGross: 5000,
+      leftOutLineIds: [],
     });
     const now = Date.now();
     // a kiírt `updatedAt` marad (a Prisma csak akkor állítja be, ha nincs megadva)

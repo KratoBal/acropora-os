@@ -17,6 +17,7 @@ import {
 import { LOYALTY_CARD_ENV } from "../loyalty-card/loyalty-card.switch.js";
 import {
   posLoyaltyUnasConfig,
+  leftOutLineIds,
   receiptAccrualBasis,
   unasAccrualPoints,
   unasRetryDecision,
@@ -120,6 +121,7 @@ export class PosLoyaltyUnasService {
     orderNumber: string;
     customerId: string;
     basisGross: Prisma.Decimal.Value;
+    leftOutLineIds: string[];
   }): Promise<PosLoyaltyUnasView | undefined> {
     const config = this.config;
     if (!config.enabled) return undefined;
@@ -128,6 +130,7 @@ export class PosLoyaltyUnasService {
       salesOrderId: sale.id,
       customerId: sale.customerId,
       basisGross: sale.basisGross,
+      leftOutLineIds: sale.leftOutLineIds,
       percent: config.percent,
       points,
     });
@@ -144,6 +147,7 @@ export class PosLoyaltyUnasService {
       orderNumber: string;
       customerId: string;
       lines: ReadonlyArray<{
+        id: string;
         variantId: string | null;
         lineGross: Prisma.Decimal.Value;
       }>;
@@ -164,6 +168,7 @@ export class PosLoyaltyUnasService {
       orderNumber: sale.orderNumber,
       customerId: sale.customerId,
       basisGross: receiptAccrualBasis(sale, onSale),
+      leftOutLineIds: leftOutLineIds(sale.lines, onSale),
     });
   }
 
