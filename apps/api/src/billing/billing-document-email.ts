@@ -41,6 +41,10 @@ const ENGLISH_DATE = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
 });
 
+/** A számla, az előleg- és a végszámla: nem díjbekérő, nem sztornó. */
+export const isInvoiceType = (documentType: string): boolean =>
+  ["INVOICE", "ADVANCE_INVOICE", "FINAL_INVOICE"].includes(documentType);
+
 /** Egy kiállított bizonylat változóinak értéke; `null`, ahol nincs érték. */
 export function billingEmailValues(
   row: BillingDocumentRow,
@@ -57,21 +61,19 @@ export function billingEmailValues(
         minimumFractionDigits: currency === "HUF" ? 0 : 2,
       }).format(Number(row.grossAmount))
     : null;
-  const isInvoice =
-    row.documentType === "INVOICE" ||
-    row.documentType === "ADVANCE_INVOICE" ||
-    row.documentType === "FINAL_INVOICE";
   return {
     customer_name: customerName,
     document_number: row.invoiceNumber,
     // csak számlánál és előlegszámlánál (szerződés): díjbekérőn nincs számlaszám
-    invoice_number: isInvoice ? row.invoiceNumber : null,
+    invoice_number: isInvoiceType(row.documentType) ? row.invoiceNumber : null,
     gross_total: gross,
     due_date: row.dueDate
       ? (language === "en" ? ENGLISH_DATE : HUNGARIAN_DATE).format(row.dueDate)
       : null,
     document_link: row.externalUrl,
-    order_number: row.reference?.trim() || null,
+    // "Webshop rendelés #38" on the document, "38" in the sentence
+    order_number:
+      row.reference?.trim().replace(/^Webshop rendelés #(?=\d+$)/, "") || null,
   };
 }
 
@@ -148,6 +150,18 @@ export function billingEmailRecipients(input: {
   return { ok: true, to, cc, bcc };
 }
 
+interface Source {
+  sourceType?: string | null;
+  sourceId?: string | null;
+}
+type WebshopBound = Source & { proformaInvoice?: Source | null };
+
+/** The webshop order behind a document, its own or its proforma's; null for every other document. */
+export const webshopSourceOf = (row: WebshopBound): Source | null =>
+  [row, row.proformaInvoice].find(
+    (source) => source?.sourceType === "WEBSHOP_ORDER",
+  ) ?? null;
+
 /**
  * A BIZONYLAT-LEVÉL FELADÓJA (acrobot 75812, Balázs 08:08 UTC képe): a levél a közös `ticket@` küldőn megy, és saját feladó nélkül
  * a hibajegy-kezelő nevét kapta ("Acropora Hibajegy kezelő", az 1827-es döntés a ticketre szól). A név: a webshop-rendeléshez kötött
@@ -159,16 +173,10 @@ export const BILLING_MAIL_FROM_NAME = "Acropora Kft.";
 export const BILLING_WEBSHOP_MAIL_FROM_NAME = "Acropora tengeri akvarisztika";
 
 export function billingDocumentMailFrom(
-  row: {
-    sourceType?: string | null;
-    proformaInvoice?: { sourceType?: string | null } | null;
-  },
+  row: WebshopBound,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  const webshop =
-    row.sourceType === "WEBSHOP_ORDER" ||
-    row.proformaInvoice?.sourceType === "WEBSHOP_ORDER";
-  const name = webshop
+  const name = webshopSourceOf(row)
     ? env.BILLING_DOCUMENT_WEBSHOP_MAIL_FROM_NAME?.trim() ||
       BILLING_WEBSHOP_MAIL_FROM_NAME
     : env.BILLING_DOCUMENT_MAIL_FROM_NAME?.trim() || BILLING_MAIL_FROM_NAME;

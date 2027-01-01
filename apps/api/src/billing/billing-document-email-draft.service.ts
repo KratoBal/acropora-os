@@ -12,10 +12,15 @@ import {
 import {
   BILLING_DOCUMENT_MANUAL,
   BILLING_DOCUMENT_MANUAL_EN,
+  BILLING_DOCUMENT_WEBSHOP_ORDER,
+  BILLING_DOCUMENT_WEBSHOP_ORDER_EN,
   DEFAULT_BILLING_DOCUMENT_MANUAL_EN_TEMPLATE,
   DEFAULT_BILLING_DOCUMENT_MANUAL_TEMPLATE,
+  DEFAULT_BILLING_DOCUMENT_WEBSHOP_ORDER_EN_TEMPLATE,
+  DEFAULT_BILLING_DOCUMENT_WEBSHOP_ORDER_TEMPLATE,
 } from "../notifications/mail/billing-document-mail.content.js";
 import { TicketMailRepository } from "../notifications/mail/ticket-mail.repository.js";
+import { isInvoiceType, webshopSourceOf } from "./billing-document-email.js";
 import { BillingDocumentLanguageService } from "./billing-document-language.service.js";
 import { BillingDocumentsRepository } from "./billing-documents.repository.js";
 
@@ -29,6 +34,29 @@ export interface BillingEmailDraft {
   bodyHtml: string | null;
   variables: readonly MailTemplateVariable[];
 }
+
+/** MANUAL: what is to be paid, by when. WEBSHOP_ORDER: the invoice of a webshop order, which has nothing left to transfer (71ec4c21). */
+export type BillingEmailText = "MANUAL" | "WEBSHOP_ORDER";
+
+const TEXTS = {
+  MANUAL: {
+    hu: [BILLING_DOCUMENT_MANUAL, DEFAULT_BILLING_DOCUMENT_MANUAL_TEMPLATE],
+    en: [
+      BILLING_DOCUMENT_MANUAL_EN,
+      DEFAULT_BILLING_DOCUMENT_MANUAL_EN_TEMPLATE,
+    ],
+  },
+  WEBSHOP_ORDER: {
+    hu: [
+      BILLING_DOCUMENT_WEBSHOP_ORDER,
+      DEFAULT_BILLING_DOCUMENT_WEBSHOP_ORDER_TEMPLATE,
+    ],
+    en: [
+      BILLING_DOCUMENT_WEBSHOP_ORDER_EN,
+      DEFAULT_BILLING_DOCUMENT_WEBSHOP_ORDER_EN_TEMPLATE,
+    ],
+  },
+} as const;
 
 /**
  * A KIKÜLDŐ FIÓK KIINDULÓ SZÖVEGE (acrobot, 2026-09-30): a Levelezés oldal
@@ -50,7 +78,12 @@ export class BillingDocumentEmailDraftService {
     const document = await this.documents.find(id);
     if (!document) throw new NotFoundException("A bizonylat nem található.");
     // a webshop-rendelés bizonylata a rendelés nyelvén nyílik (d5c6befd); minden más magyar
-    return this.templateDraft((await this.language?.of(document)) ?? "hu");
+    return this.templateDraft(
+      (await this.language?.of(document)) ?? "hu",
+      webshopSourceOf(document) && isInvoiceType(document.documentType)
+        ? "WEBSHOP_ORDER"
+        : "MANUAL",
+    );
   }
 
   /**
@@ -61,17 +94,13 @@ export class BillingDocumentEmailDraftService {
    */
   async templateDraft(
     language: "hu" | "en" = "hu",
+    text: BillingEmailText = "MANUAL",
   ): Promise<BillingEmailDraft> {
     /*
       A NYELV (d5c6befd, P4): az angol nyelvű oldalon rendelő vevő az angol ikerszöveget kapja (a tárolt, hiányában az
       angol alapszöveg). Magyarra NEM esik vissza csendben: az angol ikernek mindig van alapszövege.
     */
-    const key =
-      language === "en" ? BILLING_DOCUMENT_MANUAL_EN : BILLING_DOCUMENT_MANUAL;
-    const fallback =
-      language === "en"
-        ? DEFAULT_BILLING_DOCUMENT_MANUAL_EN_TEMPLATE
-        : DEFAULT_BILLING_DOCUMENT_MANUAL_TEMPLATE;
+    const [key, fallback] = TEXTS[text][language];
     const stored = await this.templates.template(key);
     return {
       source: stored ? "stored" : "default",

@@ -10,6 +10,7 @@ import {
 
 import {
   DEFAULT_BILLING_DOCUMENT_MANUAL_TEMPLATE,
+  DEFAULT_BILLING_DOCUMENT_WEBSHOP_ORDER_EN_TEMPLATE,
   DEFAULT_BILLING_DOCUMENT_WEBSHOP_ORDER_TEMPLATE,
 } from "./billing-document-mail.content.js";
 import type { TicketMailRepository } from "./ticket-mail.repository.js";
@@ -280,6 +281,10 @@ describe("MailTemplateController.save, formázott törzzsel", () => {
       [
         "BILLING_DOCUMENT_WEBSHOP_ORDER",
         DEFAULT_BILLING_DOCUMENT_WEBSHOP_ORDER_TEMPLATE,
+      ],
+      [
+        "BILLING_DOCUMENT_WEBSHOP_ORDER_EN",
+        DEFAULT_BILLING_DOCUMENT_WEBSHOP_ORDER_EN_TEMPLATE,
       ],
     ] as const) {
       const valasz = await new MailTemplateController(tarolo(null), KEPEK).read(
