@@ -1,7 +1,10 @@
 import type { PrismaClient } from "@acropora/database";
 
 import { isKnownCatalogAuthority } from "../integrations/medusa/medusa-publication.policy.js";
-import { resolvePriceSource } from "../integrations/medusa/medusa-price-source.js";
+import {
+  asTheOldShopSells,
+  resolvePriceSource,
+} from "../integrations/medusa/medusa-price-source.js";
 import {
   listPriceFromDecision,
   type CostingListPrice,
@@ -55,12 +58,13 @@ export async function loadVariantListPrices(
   return new Map(
     variants.map((v) => {
       const authority = v.product.catalogAuthority;
+      const mirror = mirrorByProduct.get(v.productId);
       const decision = resolvePriceSource({
         // an unknown owner is neither ours nor theirs (the pricing CLI's rule)
         authority: isKnownCatalogAuthority(authority)
           ? (authority as "UNAS" | "ACROPORA")
           : null,
-        mirror: mirrorByProduct.get(v.productId) ?? null,
+        mirror: mirror ? asTheOldShopSells(mirror) : null,
         own: {
           sellingGrossPrice: v.sellingGrossPrice,
           sellingPriceCurrency: v.sellingPriceCurrency,

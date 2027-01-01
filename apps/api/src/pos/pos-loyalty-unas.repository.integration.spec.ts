@@ -160,7 +160,11 @@ describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
     const make = async (
       key: string,
       own: { from: number; to: number } | null,
-      mirror: { from: number | null; to: number | null } | null,
+      mirror: {
+        from: number | null;
+        to: number | null;
+        price?: string;
+      } | null,
       catalogAuthority: "UNAS" | "ACROPORA" = "UNAS",
     ) => {
       const product = await prisma.product.create({
@@ -188,7 +192,7 @@ describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
             rawPayload: {},
             grossPrice: "10000",
             currency: "HUF",
-            saleGrossPrice: "8000",
+            saleGrossPrice: mirror.price ?? "8000",
             saleStartsAt:
               mirror.from === null
                 ? null
@@ -211,6 +215,12 @@ describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
       to: -20,
     });
     const mirrorOver = await make("mirror-over", null, { from: -72, to: -25 });
+    // a sale price of zero is no sale: the till charges the regular price, so the points are due
+    const mirrorZero = await make("mirror-zero", null, {
+      from: -1,
+      to: null,
+      price: "0",
+    });
     const plain = await make("plain", null, null);
     // átvett termék: a tükör befagyott, a benne álló vég nélküli akció nem akció
     const takenOver = await make(
@@ -227,6 +237,7 @@ describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
         mirrorLater,
         mirrorLastDay,
         mirrorOver,
+        mirrorZero,
         plain,
         takenOver,
         ownRunning,

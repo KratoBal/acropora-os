@@ -382,6 +382,26 @@ export function isSaleActive(mirror: MirrorPriceRow, now: Date): boolean {
   return true;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The mirror's sale as THE OLD SHOP RUNS IT, for those who charge or count by it (the till, the quotes, the points). Two things the stored
+ * row does not say: the sale holds through its LAST DAY, which is kept as a bare date, its midnight, so read as an instant it was over
+ * before the shop opened; and a sale price of zero is no sale.
+ *
+ * NOT for the projection to the shop: its scheduler computes from the stored end when a price is due to change, so the two may only be
+ * moved together.
+ */
+export function asTheOldShopSells<Row extends MirrorPriceRow>(
+  mirror: Row,
+): Row {
+  if (!mirror.saleGrossPrice?.greaterThan(0))
+    return { ...mirror, saleGrossPrice: null };
+  return mirror.saleEndsAt
+    ? { ...mirror, saleEndsAt: new Date(mirror.saleEndsAt.getTime() + DAY_MS) }
+    : mirror;
+}
+
 /**
  * A JELENTÉS SORA: HONNAN JÖTT AZ ÁR.
  *
