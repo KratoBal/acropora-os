@@ -13,6 +13,8 @@ const SALE_SELECT = {
   orderNumber: true,
   customerId: true,
   createdAt: true,
+  totalGross: true,
+  loyaltyRedeemedHuf: true,
   lines: {
     where: { unasRemovedAt: null },
     select: { id: true, variantId: true, quantity: true, lineGross: true },
@@ -22,6 +24,7 @@ const SALE_SELECT = {
     select: {
       state: true,
       points: true,
+      basisGross: true,
       customerId: true,
       medusaCustomerId: true,
     },

@@ -99,6 +99,13 @@ type Accrual =
       medusaCustomerId: string;
     };
 
+/** Whether the webshop's points were counted without the sale items: the base is less than the money paid. */
+const saleItemsLeftOut = (sale: ReversalSale): boolean =>
+  sale.posLoyaltyAccrual !== null &&
+  sale.posLoyaltyAccrual.basisGross.lt(
+    sale.totalGross.minus(sale.loyaltyRedeemedHuf ?? 0),
+  );
+
 function accrualOf(sale: ReversalSale): Accrual | null {
   const unas = sale.posLoyaltyUnasAccrual;
   if (
@@ -162,8 +169,8 @@ export class PosLoyaltyReversalService {
   }
 
   /**
-   * A tételek súlya a jóváírás alapjában: a UNAS-úton az eladás IDŐPONTJÁBAN akciós tétel 0 (a UNAS szabálya; az akció ablaka a mai
-   * ár-adatokból), a webshop-úton a bruttó. Ha az ár-adat azóta változott, az arány ettől más lehet, de a levonás összesen akkor sem
+   * A tételek súlya a jóváírás alapjában: az eladás IDŐPONTJÁBAN akciós tétel 0 (az akció ablaka a mai ár-adatokból), minden másé a
+   * bruttója. A webshop-úton az akciós tétel is számít, ha a jóváírás alapja a teljes fizetett pénz volt (`saleItemsLeftOut`). Ha az ár-adat azóta változott, az arány ettől más lehet, de a levonás összesen akkor sem
    * több, mint a jóváírt pont.
    */
   private async weights(
@@ -173,7 +180,7 @@ export class PosLoyaltyReversalService {
     { id: string; quantity: Prisma.Decimal; weight: Prisma.Decimal }[]
   > {
     const onSale =
-      accrual.mode === "UNAS"
+      accrual.mode === "UNAS" || saleItemsLeftOut(sale)
         ? await this.unasRows.variantsOnSale(
             sale.lines.flatMap((line) =>
               line.variantId ? [line.variantId] : [],

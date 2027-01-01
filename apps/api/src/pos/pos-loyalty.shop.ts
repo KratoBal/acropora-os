@@ -48,6 +48,7 @@ export class MedusaPosLoyaltyShop implements PosLoyaltyShop {
       return {
         accrualEnabled: accrual?.enabled === true,
         percent: typeof accrual?.percent === "number" ? accrual.percent : 0,
+        onSaleItems: accrual?.onSaleItems === true,
         pointValueHuf: typeof value === "number" && value >= 1 ? value : 1,
         redemption: {
           enabled: redemption?.enabled === true,

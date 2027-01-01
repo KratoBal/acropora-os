@@ -112,6 +112,7 @@ function build(
     settings: async () => ({
       accrualEnabled: true,
       percent: 3,
+      onSaleItems: false,
       pointValueHuf: 1,
       redemption: {
         enabled: options.redemptionEnabled ?? true,

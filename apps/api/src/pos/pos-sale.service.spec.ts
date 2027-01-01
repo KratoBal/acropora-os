@@ -768,6 +768,10 @@ describe("PosSaleService.createSale: the customer's loyalty points (e295215d, 3r
       orderNumber: (seen[0] as { orderNumber: string }).orderNumber,
       customerId: "os-cus-1",
       totalGross: "127",
+      // what tells a sale item from the others
+      lines: [{ variantId: "variant-1", lineGross: "127" }],
+      orderDiscountPercent: null,
+      paidShare: new Prisma.Decimal(1),
     });
   });
 
@@ -931,6 +935,12 @@ describe("PosSaleService.createSale: the points spent at the till (e295215d, 4th
       (accrued[0] as { totalGross: string }).totalGross,
       "11700",
       "a pontra fizetett rész nem gyűjt",
+    );
+    assert.equal(
+      Number(
+        (accrued[0] as { paidShare: Prisma.Decimal }).paidShare.times(127),
+      ),
+      117,
     );
     assert.deepEqual(released, [], "a sikeres eladásnál nincs visszaírás");
   });

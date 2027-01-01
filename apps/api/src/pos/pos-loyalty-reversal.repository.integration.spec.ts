@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 
-import { prisma } from "@acropora/database";
+import { Prisma, prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import { PosLoyaltyReversalRepository } from "./pos-loyalty-reversal.repository.js";
@@ -176,6 +176,7 @@ describe("the point reversal rows", { skip: gate.mode === "skip" }, () => {
     assert.deepEqual(read?.posLoyaltyAccrual, {
       state: "DONE",
       points: 30,
+      basisGross: new Prisma.Decimal(1000),
       customerId,
       medusaCustomerId: "cus_it",
     });

@@ -6,7 +6,7 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
-import type { PosLoyaltyAccrual } from "@acropora/database";
+import type { PosLoyaltyAccrual, Prisma } from "@acropora/database";
 import type {
   PosCustomerLookup,
   PosLoyaltySkipReason,
@@ -27,6 +27,7 @@ import {
   loyaltyCardOn,
 } from "../loyalty-card/loyalty-card.switch.js";
 import { PosLoyaltyRepository } from "./pos-loyalty.repository.js";
+import { receiptAccrualBasis } from "./pos-loyalty-unas.rules.js";
 import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
 import {
   huLayoutScanCandidate,
@@ -129,19 +130,51 @@ export class PosLoyaltyService {
     id: string;
     orderNumber: string;
     customerId: string;
+    /** The money paid: the receipt's total less what points paid. */
     totalGross: string;
+    lines: ReadonlyArray<{ variantId: string | null; lineGross: string }>;
+    orderDiscountPercent: string | null;
+    paidShare: Prisma.Decimal;
   }): Promise<PosSaleLoyalty | undefined> {
     if (!this.enabled) return undefined;
+    // one read for the base and for the first try; its failure is the try's to record
+    const settings = this.shop.settings();
     const row = await this.rows.ensureRow({
       salesOrderId: sale.id,
       customerId: sale.customerId,
-      basisGross: sale.totalGross,
+      basisGross: await this.basisOf(
+        sale,
+        // a shop that does not answer now: sale items are left out, as its default is
+        await settings.then(
+          (read) => read.onSaleItems,
+          () => false,
+        ),
+      ),
     });
-    return this.attempt(row.id, sale.orderNumber);
+    return this.attempt(row.id, sale.orderNumber, settings);
+  }
+
+  /** What earns points: the money paid, without the sale items unless the webshop's setting lets them in (the webshop's own rule). */
+  private async basisOf(
+    sale: Parameters<PosLoyaltyService["accrueForSale"]>[0],
+    onSaleItems: boolean,
+  ): Promise<Prisma.Decimal.Value> {
+    if (onSaleItems) return sale.totalGross;
+    const onSale = await this.rows.variantsOnSale(
+      sale.lines.flatMap((line) => (line.variantId ? [line.variantId] : [])),
+      new Date(),
+    );
+    return onSale.size === 0
+      ? sale.totalGross
+      : receiptAccrualBasis(sale, onSale);
   }
 
   /** Egy próba: a sor PENDING állapotából DONE, SKIPPED, vagy marad PENDING (egy hiba a sorban, nem kivétel). */
-  async attempt(rowId: string, orderNumber?: string): Promise<PosSaleLoyalty> {
+  async attempt(
+    rowId: string,
+    orderNumber?: string,
+    read?: ReturnType<PosLoyaltyShop["settings"]>,
+  ): Promise<PosSaleLoyalty> {
     const row = await this.rows.find(rowId);
     if (!row) throw new Error(`Nincs ilyen jóváírás-sor: ${rowId}`);
     if (row.state !== "PENDING") return loyaltyView(row);
@@ -149,7 +182,7 @@ export class PosLoyaltyService {
 
     let settings: Awaited<ReturnType<PosLoyaltyShop["settings"]>>;
     try {
-      settings = await this.shop.settings();
+      settings = await (read ?? this.shop.settings());
     } catch (error) {
       return this.later(row, attempts, error);
     }

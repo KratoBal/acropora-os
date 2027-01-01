@@ -5,10 +5,11 @@
 
 /** A webshop pontgyűjtési beállításai és főkönyve, annyi, amennyi a kasszának kell. */
 export interface PosLoyaltyShop {
-  /** A webshop által MOST használt pontgyűjtés: kapcsoló, százalék, ponttérték (Ft/pont). Hiba: átmeneti (`PosLoyaltyShopError`). */
+  /** A webshop által MOST használt pontgyűjtés: kapcsoló, százalék, akciós termék után jár-e, ponttérték (Ft/pont). Hiba: átmeneti (`PosLoyaltyShopError`). */
   settings(): Promise<{
     accrualEnabled: boolean;
     percent: number;
+    onSaleItems: boolean;
     pointValueHuf: number;
     /** A webshop beváltási szabályai (4. szelet): kapcsoló, minimumok, plafon. */
     redemption: {

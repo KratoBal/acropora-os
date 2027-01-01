@@ -17,7 +17,7 @@ import {
 import { LOYALTY_CARD_ENV } from "../loyalty-card/loyalty-card.switch.js";
 import {
   posLoyaltyUnasConfig,
-  unasAccrualBasis,
+  receiptAccrualBasis,
   unasAccrualPoints,
   unasRetryDecision,
   type PosLoyaltyUnasConfig,
@@ -159,27 +159,11 @@ export class PosLoyaltyUnasService {
       sale.lines.flatMap((line) => (line.variantId ? [line.variantId] : [])),
       now,
     );
-    const lineBasis = unasAccrualBasis(
-      sale.lines.map((line) => ({
-        gross: line.lineGross,
-        onSale: line.variantId !== null && onSale.has(line.variantId),
-      })),
-    );
-    // THE RECEIPT'S DISCOUNT (barracuda, the 2nd PR): a line's gross carries only its own discount; the receipt's discount lowers the
-    // total (`pos-sale.service.ts`, `orderDiscountFactor`), so the basis takes the same factor, or a 10 percent receipt would earn
-    // points on money not paid
-    const basisGross = lineBasis
-      .times(
-        new Prisma.Decimal(1).minus(
-          new Prisma.Decimal(sale.orderDiscountPercent ?? 0).dividedBy(100),
-        ),
-      )
-      .times(new Prisma.Decimal(sale.paidShare ?? 1));
     return this.accrueForSale({
       id: sale.id,
       orderNumber: sale.orderNumber,
       customerId: sale.customerId,
-      basisGross,
+      basisGross: receiptAccrualBasis(sale, onSale),
     });
   }
 

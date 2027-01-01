@@ -51,7 +51,7 @@ export function reversedQuantities(
 
 /**
  * A VISSZAVONÁS PONTJA, ARÁNYOSAN (d21d0594; acrobot 65293, a javaslatom). A tétel súlya a jóváírás alapjában ugyanaz a szabály, mint a
- * jóváírásnál (a hívó adja: a UNAS-úton az akciós tétel súlya 0, a webshop-úton minden tételé a bruttója; a nyugta kedvezménye és a
+ * jóváírásnál (a hívó adja: az akciós tétel súlya 0, ha a jóváírás is kihagyta, minden másé a bruttója; a nyugta kedvezménye és a
  * pontra fizetett rész minden tételt ugyanannyira csökkent, tehát az arányban kiesik). A pont az eladás ÖSSZES eddigi visszavonásával
  * EGYÜTT számolódik: `lefelé(jóváírt × visszavont arány) - eddig levont`. Így a részletekben visszavont teljes eladás pontosan a
  * jóváírt pontot adja (a kerekítés nem halmozódik), és az összes levonás soha nem több, mint a jóváírt pont.

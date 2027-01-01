@@ -117,7 +117,7 @@ export interface UnasBasisLine {
 
 /**
  * A PONT ALAPJA A UNAS MAI SZABÁLYA SZERINT: akciós termék után NEM jár pont (docs/husegpont-mai-szabalyok-unas.md, "Pont akciós
- * termék után: nem jár"). Ez eltér a mai Medusa-úttól, ahol az alap a teljes fizetendő; a doksi nyer (acrobot 65216).
+ * termék után: nem jár"). A webshop egyenlegén ugyanez, hacsak a webshop beállítása be nem engedi őket (`PosLoyaltyService`).
  */
 export function unasAccrualBasis(
   lines: readonly UnasBasisLine[],
@@ -129,6 +129,36 @@ export function unasAccrualBasis(
       new Prisma.Decimal(0),
     );
 }
+
+/**
+ * THE BASE OF A RECEIPT'S POINTS with its sale items left out. A line's gross carries only its own discount; the receipt's discount
+ * (barracuda, #3164) and the part paid with points (e295215d) lower every line alike, so the base takes both factors: money only.
+ */
+export const receiptAccrualBasis = (
+  sale: {
+    lines: readonly {
+      variantId: string | null;
+      lineGross: Prisma.Decimal.Value;
+    }[];
+    /** The whole receipt's discount (`PosSaleDetail.discountPercent`). */
+    orderDiscountPercent?: Prisma.Decimal.Value | null;
+    /** The share paid in money (0..1); absent: all of it. */
+    paidShare?: Prisma.Decimal.Value;
+  },
+  onSale: ReadonlySet<string>,
+): Prisma.Decimal =>
+  unasAccrualBasis(
+    sale.lines.map((line) => ({
+      gross: line.lineGross,
+      onSale: line.variantId !== null && onSale.has(line.variantId),
+    })),
+  )
+    .times(
+      new Prisma.Decimal(1).minus(
+        new Prisma.Decimal(sale.orderDiscountPercent ?? 0).dividedBy(100),
+      ),
+    )
+    .times(new Prisma.Decimal(sale.paidShare ?? 1));
 
 /** Egész pont: 1 pont = 1 Ft, lefelé kerekítve, ugyanazzal a számolással, mint a Medusa-út. */
 export const unasAccrualPoints = (
