@@ -33,6 +33,7 @@ import {
   describePhotoQueueing,
   planPhotosAfterRecord,
   queuePhotosForRecording,
+  sendAsRecorder,
 } from "@/lib/assets/photo-after-record";
 import { readCachedAsset } from "@/lib/offline/asset-cache";
 import {
@@ -60,7 +61,11 @@ import {
   karbantartasCime,
   type KarbantartasFajta,
 } from "@/lib/service-jobs/karbantartas-inditas";
-import { saveStarter, type SaveStarter } from "@/lib/offline/queue-owner";
+import {
+  ownerStillSignedIn,
+  saveStarter,
+  type SaveStarter,
+} from "@/lib/offline/queue-owner";
 
 // below this many sites the list is short enough to read, a search box would only be noise
 const HELYSZIN_KERESO_MINIMUM = 8;
@@ -374,13 +379,19 @@ export default function NewServiceJobScreen() {
 
     if (terv.type === "upload") {
       try {
-        const feltoltve = await uploadServiceJobPhotos(
-          terv.ownerId,
-          terv.files,
-        );
         return {
           maradjunk: false,
-          message: `${feltoltve.length} fénykép feltöltve.`,
+          message: await sendAsRecorder({
+            entityType: "service-job",
+            ownerId: terv.ownerId,
+            createdAt: keszult,
+            batches: [terv.files],
+            ownerGone: () => !ownerStillSignedIn(startedBy),
+            upload: async (files) =>
+              (await uploadServiceJobPhotos(terv.ownerId, files)).length,
+            enqueue: (row) =>
+              enqueuePhoto({ ...row, entityType: "service-job", startedBy }),
+          }),
         };
       } catch (cause) {
         /**

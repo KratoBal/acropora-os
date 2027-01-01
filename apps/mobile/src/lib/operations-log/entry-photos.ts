@@ -24,6 +24,8 @@ import type { OperationsEntryPhotoToSend } from "./entry-form";
  * KÜLÖN MODUL, mert a képernyőre nincs komponens-teszt, és a KIMARADT kép az, amiről hallgatni a legdrágább.
  */
 export interface EntryPhotoDeps {
+  /** `true`, ha a rögzítő már nincs bejelentkezve: a kép nem mehet a mostani munkamenettel, a sorba kerül az ő nevén. */
+  ownerGone?: () => boolean;
   /**
    * Egy kép feltöltése a már létező bejegyzéshez. Hibára dob. A `rowId` ugyanaz, amin a kép a sorba kerülne, ha a feltöltés
    * elbukik: a szerver-oldali kulcs ebből számolódik (`operationsPhotoClientKey`), így ha a kép MÁR felment, csak a válasz veszett
@@ -87,22 +89,24 @@ export async function handleEntryPhotos(input: {
         ownerId: outcome.id,
         uri: rowKeyPart(photo),
       });
-      try {
-        await deps.upload(outcome.id, photo, rowId);
-        uploaded += 1;
-        continue;
-      } catch {
-        // a bejegyzés fent van: a kép a sorba megy, és onnan magától felmegy
-        const result = await deps.enqueue({
-          id: rowId,
-          payload: payloadOf(photo),
-          createdAt,
-          ownerId: outcome.id,
-        });
-        if (result.ok) queued += 1;
-        else failed += 1;
-        continue;
+      if (!deps.ownerGone?.()) {
+        try {
+          await deps.upload(outcome.id, photo, rowId);
+          uploaded += 1;
+          continue;
+        } catch {
+          // a bejegyzés fent van: a kép a sorba megy, és onnan magától felmegy
+        }
       }
+      const result = await deps.enqueue({
+        id: rowId,
+        payload: payloadOf(photo),
+        createdAt,
+        ownerId: outcome.id,
+      });
+      if (result.ok) queued += 1;
+      else failed += 1;
+      continue;
     }
     const result = await deps.enqueue({
       id: photoOperationId({

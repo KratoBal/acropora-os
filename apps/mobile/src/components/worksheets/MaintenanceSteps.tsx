@@ -38,7 +38,7 @@ import {
 } from "@/lib/worksheets/maintenance-steps";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
 import type { ThemeTokens } from "@/lib/theme/tokens";
-import { saveStarter } from "@/lib/offline/queue-owner";
+import { ownerStillSignedIn, saveStarter } from "@/lib/offline/queue-owner";
 
 /**
  * KARBANTARTÁS A TELEFONON (kártya 593d8014, Balázs 2026-11-30 21:22 UTC): Előtte fotó, Kezdés, Közben és Cserélt alkatrész fotók, Utána
@@ -135,6 +135,7 @@ export function MaintenanceSteps({
         });
         const eredmeny = await uploadOrQueuePhotos({
           connectivity: deviceConnectivity,
+          ownerGone: () => !ownerStillSignedIn(startedBy),
           files: [file],
           upload: async (egy) => {
             const created = await uploadWorksheetDocuments(id, {

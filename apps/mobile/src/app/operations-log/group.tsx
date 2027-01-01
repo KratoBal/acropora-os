@@ -58,7 +58,7 @@ import {
 import { selectableColleagues } from "@/lib/operations-log/participants";
 import { operationsPhotoClientKey } from "@/lib/operations-log/photo-key";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
-import { saveStarter } from "@/lib/offline/queue-owner";
+import { ownerStillSignedIn, saveStarter } from "@/lib/offline/queue-owner";
 
 /**
  * AZ ÜZEMELTETÉSI NAPLÓ CSOPORTOS RÖGZÍTÉSE (kártya 1a35e8f3; Balázs, 2026-11-15): több azonos sablonú eszköz egy űrlapon. A közös rész
@@ -200,6 +200,7 @@ export default function RecordOperationsGroupScreen() {
           photos: entry.photos,
           createdAt: finishedAt.toISOString(),
           deps: {
+            ownerGone: () => !ownerStillSignedIn(startedBy),
             upload: (entryId, photo, rowId) =>
               uploadOperationsEntryPhoto(entryId, {
                 file: photo.file,

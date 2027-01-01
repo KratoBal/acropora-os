@@ -149,3 +149,43 @@ describe("describePhotoSend", () => {
       );
   });
 });
+
+// What must fail: a photo going up with the session of another user than the one who took it, or being dropped because that
+// session refused it.
+describe("uploadOrQueuePhotos when the one who took them is gone", () => {
+  it("sends nothing and queues, and says why", async () => {
+    let sent = 0;
+    const outcome = await uploadOrQueuePhotos({
+      ...alap,
+      files: [kep("a.jpg")],
+      ownerGone: () => true,
+      upload: async () => ({ count: (sent += 1) }),
+    });
+    assert.equal(sent, 0);
+    assert.deepEqual(outcome, {
+      type: "queued",
+      queued: 1,
+      failed: 0,
+      ownerGone: true,
+    });
+    assert.match(
+      describePhotoSend(outcome, []) ?? "",
+      /megváltozott a bejelentkezés: 1 kép a telefonon vár/,
+    );
+  });
+
+  it("queues what the new session refused while it was going", async () => {
+    let gone = false;
+    const outcome = await uploadOrQueuePhotos({
+      ...alap,
+      files: [kep("a.jpg")],
+      ownerGone: () => gone,
+      statusOf: () => 401,
+      upload: async () => {
+        gone = true;
+        throw new Error("401");
+      },
+    });
+    assert.equal(outcome.type, "queued");
+  });
+});

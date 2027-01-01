@@ -143,3 +143,22 @@ describe("a fénykép mezők képei a rögzítés után", () => {
     }
   });
 });
+
+describe("fénykép, amikor a rögzítő már nincs bejelentkezve", () => {
+  // what must fail: the photo of a saved entry uploaded with another user's session
+  it("nem tölti fel, hanem a bejegyzés alá teszi a sorba", async () => {
+    const d = deps();
+    const message = await handleEntryPhotos({
+      outcome: { type: "saved", id: "entry-1" },
+      photos: [{ fieldKey: "photo", file: A }],
+      createdAt: "2027-01-01T10:00:00.000Z",
+      deps: { ...d.value, ownerGone: () => true },
+    });
+    assert.equal(d.uploaded.length, 0);
+    assert.deepEqual(
+      d.queued.map((item) => item.ownerId),
+      ["entry-1"],
+    );
+    assert.match(message ?? "", /1 fénykép is vár feltöltésre/);
+  });
+});
