@@ -36,7 +36,7 @@ describe("Task ingest integration", { skip: gate.mode === "skip" }, () => {
   const suffix = Date.now();
   const tokens = new ServiceTokenRepository();
   const repository = new TaskIngestRepository();
-  const service = new TaskIngestService(repository, tokens);
+  const service = new TaskIngestService(repository);
   const email = `ingest-assignee-${suffix}@${TEST_EMAIL_DOMAIN}`;
   const slug = `${TEST_SLUG_PREFIX}polip-${suffix}`;
   const otherSlug = `${TEST_SLUG_PREFIX}korall-${suffix}`;

@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { Repository, prisma, type ServiceToken } from "@acropora/database";
 
 // Reused deliberately rather than reimplemented: service tokens and session
@@ -23,8 +23,13 @@ export interface ServiceTokenSummary {
   createdAt: string;
 }
 
+/** `lastUsedAt` is written at most this often, not on every call. */
+const LAST_USED_STEP_MS = 60_000;
+
 @Injectable()
 export class ServiceTokenRepository extends Repository {
+  private readonly logger = new Logger(ServiceTokenRepository.name);
+
   constructor() {
     super(prisma);
   }
@@ -34,20 +39,41 @@ export class ServiceTokenRepository extends Repository {
    * unknown or revoked. Revoked tokens are indistinguishable from unknown
    * ones to the caller, so a leaked-then-revoked token yields no signal
    * that it was ever valid.
+   *
+   * A live token's use is recorded here, so every guard records it.
    */
   async findActive(rawToken: string): Promise<ServiceToken | null> {
     const token = await this.database.serviceToken.findUnique({
       where: { tokenHash: hashSessionToken(rawToken) },
     });
     if (!token || token.revokedAt) return null;
+    await this.recordUse(token);
     return token;
   }
 
-  async touch(id: string): Promise<void> {
-    await this.database.serviceToken.update({
-      where: { id },
-      data: { lastUsedAt: new Date() },
-    });
+  /**
+   * `lastUsedAt` is operational bookkeeping, not part of the answer: a failure
+   * to record it must not turn a good call into an error for the caller.
+   */
+  private async recordUse(token: ServiceToken): Promise<void> {
+    const now = Date.now();
+    if (
+      token.lastUsedAt &&
+      now - token.lastUsedAt.getTime() < LAST_USED_STEP_MS
+    )
+      return;
+    try {
+      await this.database.serviceToken.update({
+        where: { id: token.id },
+        data: { lastUsedAt: new Date(now) },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Failed to record service token usage: ${
+          error instanceof Error ? error.message : "unknown error"
+        }`,
+      );
+    }
   }
 
   /**
