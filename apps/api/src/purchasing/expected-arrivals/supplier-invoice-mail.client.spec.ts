@@ -49,6 +49,10 @@ describe("the supplier invoice mail client", () => {
             headers: [
               { name: "From", value: "AQUARIOOM <Contact@Aquarioom.com>" },
               { name: "Subject", value: "Invoice N°FA00009139" },
+              {
+                name: "Authentication-Results",
+                value: "mx.google.com; dkim=pass header.i=@aquarioom.com",
+              },
             ],
             parts: [
               { mimeType: "text/plain", body: { data: base64Url("szia") } },
@@ -90,6 +94,7 @@ describe("the supplier invoice mail client", () => {
       "from:(contact@aquarioom.com) has:attachment",
     );
     assert.equal(message.sender, "contact@aquarioom.com");
+    assert.equal(message.senderVerified, true);
     assert.equal(message.subject, "Invoice N°FA00009139");
     assert.deepEqual(
       message.pdfs.map((pdf) => [pdf.fileName, pdf.buffer.toString()]),
@@ -104,6 +109,25 @@ describe("the supplier invoice mail client", () => {
       requested.filter((path) => path.includes("/attachments/")).length,
       1,
     );
+  });
+
+  it("a mail with two From headers, or with no result of Gmail's, is not verified", async () => {
+    const from = { name: "From", value: "Shop <contact@aquarioom.com>" };
+    const pass = {
+      name: "Authentication-Results",
+      value: "mx.google.com; dmarc=pass header.from=aquarioom.com",
+    };
+    const verified = async (headers: unknown[]) => {
+      const client = new SupplierInvoiceMailClient(async (input) =>
+        String(input) === "https://oauth.test/token"
+          ? Response.json({ access_token: "access", expires_in: 3600 })
+          : Response.json({ id: "m-1", payload: { headers } }),
+      );
+      return (await client.getMessage("m-1")).senderVerified;
+    };
+    assert.equal(await verified([from, pass]), true);
+    assert.equal(await verified([from]), false);
+    assert.equal(await verified([from, from, pass]), false);
   });
 
   it("reads the sender from a bracketed or a bare address", () => {

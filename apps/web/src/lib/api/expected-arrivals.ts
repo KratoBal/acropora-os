@@ -62,6 +62,14 @@ export const expectedArrivalsApi = {
       { method: "POST" },
     );
   },
+  /** A nem igazolt feladójú, döntésre váró változat elvetése: nem ír felül semmit; auditált. */
+  rejectDocument(token: string, documentId: string) {
+    return apiRequest<void>(
+      `/purchasing/expected-arrivals/documents/${encodeURIComponent(documentId)}/reject`,
+      token,
+      { method: "POST" },
+    );
+  },
   sync(token: string) {
     return apiRequest<SupplierInvoiceMailSyncRunSummary>(
       `/purchasing/expected-arrivals/sync`,

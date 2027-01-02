@@ -123,6 +123,12 @@ describe("loadRelatedDocuments", () => {
       expectedArrivalId: "arrival-1",
       id: { not: "doc-own" },
       reviewState: null,
+      // beside NOT_VERIFIED only the one in use; a NULL mark (before the check) stays in
+      OR: [
+        { senderCheck: null },
+        { senderCheck: { not: "NOT_VERIFIED" } },
+        { status: "READ" },
+      ],
     });
     assert.equal("content" in findMany[1].select, false);
   });

@@ -76,6 +76,14 @@ describe("collectedPdfIds", () => {
     ]);
   });
 
+  // MI PIROSÍT: egy nem igazolt feladójú levél fájlja egy számla PDF-jeként jön ki; vagy amit ember elfogadott, az kimarad.
+  it("leaves out a file whose sender nobody vouched for, until a person accepts it", () => {
+    const index = (senderCheck: string) =>
+      collectedPdfIds(bill, collectedPdfIndex([doc({ senderCheck })]));
+    assert.deepEqual(index("NOT_VERIFIED"), []);
+    assert.deepEqual(index("ACCEPTED"), ["col-1"]);
+  });
+
   /*
     A LEZÁRT MÁSOLAT (kártya 92b141d0) azé a soré, amit ember nevezett meg. MI PIROSÍT: ha a rosszul olvasott száma szerint egy másik számla
     PDF-je lenne; ha a sor saját PDF-je elé állna; ha magyar adószám nélküli számlánál nem találnánk.

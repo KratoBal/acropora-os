@@ -1,9 +1,11 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
 
+import { parseSingleAddress } from "../../service-drafts/ticket-mail/ticket-mail-message.js";
 import {
   supplierInvoiceMailCredentials,
   type SupplierInvoiceMailCredentials,
 } from "./supplier-invoice-mail.config.js";
+import { supplierSenderVerified } from "./supplier-mail-sender.js";
 
 /**
  * THE INFO@ MAILBOX, READ-ONLY, FOR SUPPLIER INVOICES (Várható beérkezések).
@@ -50,6 +52,8 @@ export interface SupplierInvoiceMail {
   subject: string | null;
   /** The sender's address, lower case; null when the header has none. */
   sender: string | null;
+  /** Whether Gmail vouches for that sender (`supplierSenderVerified`). */
+  senderVerified: boolean;
   pdfs: Array<{ fileName: string; buffer: Buffer }>;
   /** XML attachments: an e-invoice, when the supplier sends one. */
   xmls: Array<{ fileName: string; buffer: Buffer }>;
@@ -154,10 +158,11 @@ export class SupplierInvoiceMailClient {
     }>(new URL(`${base}?format=full`), {
       headers: { Authorization: `Bearer ${token}` },
     });
-    const header = (name: string) =>
-      message.payload?.headers
-        ?.find((h) => h.name?.toLowerCase() === name)
-        ?.value?.trim() || null;
+    const headers = (name: string) =>
+      (message.payload?.headers ?? []).flatMap((h) =>
+        h.name?.toLowerCase() === name ? [h.value ?? ""] : [],
+      );
+    const header = (name: string) => headers(name)[0]?.trim() || null;
     const pdfs: SupplierInvoiceMail["pdfs"] = [];
     const xmls: SupplierInvoiceMail["xmls"] = [];
     for (const part of allParts(message.payload).filter(
@@ -195,6 +200,12 @@ export class SupplierInvoiceMailClient {
       receivedAt: Number.isFinite(internalDate) ? new Date(internalDate) : null,
       subject: header("subject"),
       sender: senderAddress(header("from")),
+      senderVerified:
+        headers("from").length === 1 &&
+        supplierSenderVerified(
+          headers("authentication-results"),
+          parseSingleAddress(header("from")),
+        ),
       pdfs,
       xmls,
     };

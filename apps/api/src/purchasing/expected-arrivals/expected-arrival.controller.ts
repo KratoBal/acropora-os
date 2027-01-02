@@ -54,6 +54,17 @@ export class ExpectedArrivalController {
     return this.intake.reread(documentId, user.id);
   }
 
+  /** The other answer to a version that waits because its sender is not verified: it replaces nothing. */
+  @Post("documents/:documentId/reject")
+  @HttpCode(204)
+  @RequirePermissions(PERMISSIONS.PURCHASING_MANAGE)
+  reject(
+    @Param("documentId") documentId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.intake.reject(documentId, user.id);
+  }
+
   // After "sync": a literal route first, then the parameter.
   @Get(":id")
   @RequirePermissions(PERMISSIONS.PURCHASING_VIEW)

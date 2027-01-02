@@ -13,7 +13,10 @@ import {
   type SupplierInvoiceImportResult,
 } from "@acropora/types";
 
-import { supplierIdByTaxKey } from "./expected-arrival.intake.js";
+import {
+  SENDER_NOT_VERIFIED,
+  supplierIdByTaxKey,
+} from "./expected-arrival.intake.js";
 
 type StoredSuggestion = ExpectedArrivalDetail["lineSuggestions"][number];
 
@@ -40,7 +43,10 @@ export interface MailArrivalRow {
     createdAt: Date;
     importResult: unknown;
     lineSuggestions: unknown;
+    senderCheck: string | null;
   }>;
+  /** The documents that wait beside it because nobody vouched for the sender. */
+  _count: { documents: number };
 }
 
 /**
@@ -79,6 +85,8 @@ export function mailListItem(arrival: MailArrivalRow): ExpectedArrivalListItem {
     suggestedLineCount: invoice
       ? suggestedLineCount(invoice.lineSuggestions)
       : null,
+    senderNotVerified: shown.senderCheck === "NOT_VERIFIED",
+    waitingVersions: arrival._count.documents,
     editorPath: invoice
       ? `/beszerzes/uj?beerkezes=${encodeURIComponent(arrival.id)}`
       : null,
@@ -98,8 +106,18 @@ const MAIL_LIST_DOCUMENTS = {
     createdAt: true,
     importResult: true,
     lineSuggestions: true,
+    senderCheck: true,
   },
 };
+
+/** How many versions wait beside an arrival for a person's word. */
+const WAITING_COUNT = {
+  select: {
+    documents: {
+      where: { status: "FAILED", errorCode: SENDER_NOT_VERIFIED },
+    },
+  },
+} satisfies Prisma.ExpectedArrivalCountOutputTypeDefaultArgs;
 
 /** How many dismissed arrivals the list returns, to take back. */
 const DISMISSED_SHOWN = 50;
@@ -137,7 +155,7 @@ export class ExpectedArrivalService {
             },
           ],
         },
-        include: { documents: MAIL_LIST_DOCUMENTS },
+        include: { documents: MAIL_LIST_DOCUMENTS, _count: WAITING_COUNT },
         orderBy: { updatedAt: "desc" },
       }),
       prisma.navIncomingInvoice.findMany({
@@ -159,7 +177,7 @@ export class ExpectedArrivalService {
       }),
       prisma.expectedArrival.findMany({
         where: { status: "DISMISSED" },
-        include: { documents: MAIL_LIST_DOCUMENTS },
+        include: { documents: MAIL_LIST_DOCUMENTS, _count: WAITING_COUNT },
         orderBy: { updatedAt: "desc" },
         take: DISMISSED_SHOWN,
       }),
@@ -186,6 +204,8 @@ export class ExpectedArrivalService {
           : Number(invoice.invoiceNetAmount),
       lineCount: null,
       suggestedLineCount: null,
+      senderNotVerified: false,
+      waitingVersions: 0,
       editorPath: `/beszerzes/uj?navInvoiceId=${encodeURIComponent(invoice.id)}`,
     }));
 
