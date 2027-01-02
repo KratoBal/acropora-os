@@ -59,7 +59,7 @@ describe("az új hibajegy képernyője és a fényképek", () => {
     */
     assert.match(
       forras,
-      /enqueuePhoto\(\{ \.\.\.input, entityType: "service-job" \}\)/,
+      /enqueuePhoto\(\{\s*\.\.\.input,\s*entityType: "service-job",\s*startedBy,?\s*\}\)/,
     );
   });
 

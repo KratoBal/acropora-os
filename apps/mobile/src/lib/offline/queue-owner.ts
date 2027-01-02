@@ -11,8 +11,8 @@
  */
 
 export interface OwnerDatabase {
-  runAsync(sql: string, params: string[]): Promise<unknown>;
-  getFirstAsync<T>(sql: string, params: string[]): Promise<T | null>;
+  runAsync(sql: string, params: (string | null)[]): Promise<unknown>;
+  getFirstAsync<T>(sql: string, params: (string | null)[]): Promise<T | null>;
 }
 
 /** True for a row the user now on the device recorded. */
@@ -55,6 +55,25 @@ export async function establishDeviceUser(
 
 let signedIn: { id: string; name: string } | null = null;
 
+/** Who started a save, or `null` when nobody is known to be signed in. */
+export type SaveStarter = { id: string; name: string } | null;
+
+/**
+ * Read at the START of a save, before the first request. A save can outlive the
+ * sign-in it began in: a colleague may be signed in by the time it falls back
+ * to the queue, and the row must still carry whoever recorded it.
+ */
+export function saveStarter(): SaveStarter {
+  return signedIn;
+}
+
+/** The two owner columns of a new row; the trigger fills them when unknown. */
+export function ownerValues(
+  startedBy: SaveStarter,
+): [string | null, string | null] {
+  return [startedBy?.id ?? null, startedBy?.name ?? null];
+}
+
 /** Who is signed in, kept in memory for the enqueue path. */
 export function rememberSignedInUser(
   user: { id: string; name: string } | null,
@@ -70,9 +89,10 @@ export function rememberSignedInUser(
 export async function prepareEnqueue(
   database: OwnerDatabase,
   id: string,
+  startedBy: SaveStarter,
 ): Promise<string | null> {
   if (signedIn) await establishDeviceUser(database, signedIn);
-  return foreignRowError(database, id);
+  return foreignRowError(database, id, startedBy?.id);
 }
 
 /**
@@ -83,10 +103,14 @@ export async function prepareEnqueue(
 export async function foreignRowError(
   database: OwnerDatabase,
   id: string,
+  ownerId?: string,
 ): Promise<string | null> {
+  // measured against whoever records, who may no longer be the signed-in user
   const row = await database.getFirstAsync<{ id: string }>(
-    `SELECT id FROM sync_queue WHERE id = ? AND NOT ${OWN_ROW_SQL}`,
-    [id],
+    `SELECT id FROM sync_queue
+      WHERE id = ? AND owner_user_id IS NOT NULL
+        AND owner_user_id <> COALESCE(?, (SELECT user_id FROM device_user WHERE id = 1), '')`,
+    [id, ownerId ?? null],
   );
   return row ? FOREIGN_ROW_MESSAGE : null;
 }

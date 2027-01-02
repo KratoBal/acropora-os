@@ -34,6 +34,7 @@ import {
 } from "@/lib/service-jobs/general-maintenance";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
 import type { ThemeTokens } from "@/lib/theme/tokens";
+import { saveStarter } from "@/lib/offline/queue-owner";
 
 /**
  * AZ ÁLTALÁNOS KARBANTARTÁS A KARBANTARTÁSI LAPON (kártya e8d15fd8; Balázs 2026-11-30 21:27-21:32 UTC): kiszerelés, szervizben, a külső
@@ -82,12 +83,14 @@ export function GeneralMaintenanceSteps({
   };
 
   const lepes = async () => {
+    const startedBy = saveStarter();
     if (!next || busy) return;
     setBusy("step");
     setNotice(null);
     const at = new Date().toISOString();
     const sorba = async () => {
       const r = await enqueueJobStep({
+        startedBy,
         id: jobStepOperationId(id, next),
         jobId: id,
         payload: { step: next, at, label: job.jobNumber },
@@ -124,6 +127,7 @@ export function GeneralMaintenanceSteps({
   };
 
   const szervizMunkalap = async (source: "camera" | "library") => {
+    const startedBy = saveStarter();
     if (busy) return;
     if (!chosenAsset) {
       setNotice("Előbb válaszd ki, melyik eszköz szerviz-munkalapja.");
@@ -168,6 +172,7 @@ export function GeneralMaintenanceSteps({
           enqueue: async (egy) =>
             (
               await enqueuePhoto({
+                startedBy,
                 id: serviceWorksheetOperationId({
                   jobId: id,
                   assetId,

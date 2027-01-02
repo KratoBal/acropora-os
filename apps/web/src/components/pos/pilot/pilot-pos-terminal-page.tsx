@@ -54,6 +54,7 @@ import {
 
 import { scrollRowIntoContainer } from "./cart-scroll";
 import { newPosRequestKey } from "./pilot-pos-shared";
+import { ScanSafeNumberInput } from "./scan-safe-number-input";
 
 /** POS redesign: canonical Figma 434:41 and 434:419.
  * Sale calculations, permissions, API payload and cart-scroll are retained.
@@ -109,6 +110,9 @@ const EMPTY_MANUAL: ManualDraft = {
   unitGross: "",
   vatRatePercent: String(POS_MANUAL_VAT_RATES[0]),
 };
+
+const MANUAL_FIELD =
+  "h-[38px] w-full min-w-0 rounded-lg bg-white px-3 py-2 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500";
 
 /** Miért nem vehető még fel a kézi tétel; `null`, ha felvehető. */
 export function manualDraftProblem(draft: ManualDraft): string | null {
@@ -267,11 +271,15 @@ function clampDiscount(value: number): number {
  * SZÁMOT tárolnak -- ugyanaz a döntés, mint a `pilot-aquarium-water-
  * values.tsx` mérési mezőinél: nyers `<input type="number">`, a
  * `PilotInput` osztálykészletével, nem a komponensen keresztül.
+ *
+ * A barcode scanned into it goes to the search (`ScanSafeNumberInput`). Any other Enter gives the focus back to the search,
+ * for the next scan.
  */
 function NumberInput({
   label,
   value,
   onChange,
+  onEnter,
   min,
   ariaLabel,
   suffix,
@@ -279,6 +287,8 @@ function NumberInput({
   label: string;
   value: number;
   onChange: (value: number) => void;
+  /** the barcode that was scanned into the field, or null when Enter closed an ordinary number */
+  onEnter: (scannedCode: string | null) => void;
   min?: number;
   ariaLabel?: string;
   suffix?: string;
@@ -289,12 +299,17 @@ function NumberInput({
         {label}
       </span>
       <div className="relative">
-        <input
-          type="number"
+        <ScanSafeNumberInput
           min={min}
-          step="any"
           value={value}
           aria-label={ariaLabel}
+          onValue={onChange}
+          // an emptied quantity is no number to go back to
+          canReturnTo={(number) => number >= (min ?? 0)}
+          onEnter={(scannedCode, preventDefault) => {
+            preventDefault();
+            onEnter(scannedCode);
+          }}
           onChange={(event) => onChange(Number(event.target.value))}
           className={`h-[38px] w-full min-w-0 rounded-lg bg-white px-3 py-2 text-right text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 ${
             suffix ? "pr-7" : ""
@@ -333,6 +348,8 @@ export function PilotPosTerminalPage() {
   );
 
   const [searchTerm, setSearchTerm] = useState("");
+  // a barcode was scanned into a number field of the cart: said under the search until the next product is added
+  const [fieldScan, setFieldScan] = useState(false);
   const [searchResults, setSearchResults] = useState<PosProductSearchResult[]>(
     [],
   );
@@ -372,6 +389,10 @@ export function PilotPosTerminalPage() {
   /** A nyitott kézi-tétel űrlap, vagy `null`, ha zárva van. */
   const [manualDraft, setManualDraft] = useState<ManualDraft | null>(null);
   const [manualTried, setManualTried] = useState(false);
+  const setManualField = (field: keyof ManualDraft, value: string) =>
+    setManualDraft((current) =>
+      current ? { ...current, [field]: value } : current,
+    );
   const cartListRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   /** The text whose search has come back: anything else in the field (a scan just before the payment) is still to be looked up. */
@@ -491,6 +512,13 @@ export function PilotPosTerminalPage() {
     return () => clearTimeout(timer);
   }, [lastAdded]);
 
+  /** Enter in one of the cart's number fields (`NumberInput`). */
+  const closeNumberField = (scannedCode: string | null) => {
+    setFieldScan(scannedCode !== null);
+    if (scannedCode !== null) setSearchTerm(scannedCode);
+    searchInputRef.current?.focus();
+  };
+
   const addToCartRef = useRef<(product: PosProductSearchResult) => void>(
     () => undefined,
   );
@@ -510,6 +538,7 @@ export function PilotPosTerminalPage() {
       unit: product.unit,
     });
     searchInputRef.current?.focus();
+    setFieldScan(false);
     setCart((previous) => {
       const existing = previous.find(
         (line) => line.variantId === product.variantId,
@@ -1017,21 +1046,32 @@ export function PilotPosTerminalPage() {
                       <span className="text-[13px] font-medium text-pilot-grey-500">
                         {label}
                       </span>
-                      <input
-                        type={type}
-                        step={type === "number" ? "any" : undefined}
-                        min={type === "number" ? 0 : undefined}
-                        autoFocus={field === "description"}
-                        value={manualDraft[field]}
-                        onChange={(event) =>
-                          setManualDraft((current) =>
-                            current
-                              ? { ...current, [field]: event.target.value }
-                              : current,
-                          )
-                        }
-                        className="h-[38px] w-full min-w-0 rounded-lg bg-white px-3 py-2 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
-                      />
+                      {type === "number" ? (
+                        <ScanSafeNumberInput
+                          min={0}
+                          value={manualDraft[field]}
+                          onValue={(value) => setManualField(field, value)}
+                          onChange={(event) =>
+                            setManualField(field, event.target.value)
+                          }
+                          onEnter={(scannedCode) => {
+                            // an ordinary Enter sends the form, as in any other field of it
+                            if (scannedCode !== null)
+                              closeNumberField(scannedCode);
+                          }}
+                          className={MANUAL_FIELD}
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          autoFocus
+                          value={manualDraft[field]}
+                          onChange={(event) =>
+                            setManualField(field, event.target.value)
+                          }
+                          className={MANUAL_FIELD}
+                        />
+                      )}
                     </label>
                   ))}
                   <label className="flex min-w-0 flex-col gap-1 text-[13px]">
@@ -1114,7 +1154,9 @@ export function PilotPosTerminalPage() {
                 <span className="truncate" title={lastAdded?.productName}>
                   {lastAdded
                     ? `Hozzáadva: ${lastAdded.productName}. A kosárban: ${lastAdded.quantity} ${lastAdded.unit}`
-                    : ""}
+                    : fieldScan
+                      ? "A vonalkód egy szám mezőjébe került, a szám visszaállt. Ha nincs találat, olvasd be újra."
+                      : ""}
                 </span>
               </p>
             </PilotCard>
@@ -1362,6 +1404,7 @@ export function PilotPosTerminalPage() {
                             suffix={line.unit}
                             value={line.quantity}
                             min={0.001}
+                            onEnter={closeNumberField}
                             onChange={(value) =>
                               updateQuantity(line.variantId, value)
                             }
@@ -1372,6 +1415,7 @@ export function PilotPosTerminalPage() {
                             suffix="Ft"
                             value={line.unitGross}
                             min={0}
+                            onEnter={closeNumberField}
                             onChange={(value) =>
                               updateUnitGross(line.variantId, value)
                             }
@@ -1382,6 +1426,7 @@ export function PilotPosTerminalPage() {
                             ariaLabel={`${line.productName} kedvezmény`}
                             value={line.discountPercent}
                             min={0}
+                            onEnter={closeNumberField}
                             onChange={(value) =>
                               updateLineDiscount(line.variantId, value)
                             }
@@ -1523,6 +1568,7 @@ export function PilotPosTerminalPage() {
                               suffix="pont"
                               value={redeemPoints}
                               min={0}
+                              onEnter={closeNumberField}
                               onChange={(value) => {
                                 setRedeemPoints(
                                   Number.isFinite(value) && value > 0
@@ -1584,6 +1630,7 @@ export function PilotPosTerminalPage() {
                       suffix="%"
                       value={discountPercent}
                       min={0}
+                      onEnter={closeNumberField}
                       onChange={(value) =>
                         setDiscountPercent(clampDiscount(value))
                       }

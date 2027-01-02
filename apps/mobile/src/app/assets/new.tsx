@@ -96,6 +96,7 @@ import {
   assetUnitApplies,
 } from "@/lib/assets/asset-units";
 import { UnitFieldRow } from "@/components/assets/unit-field-row";
+import { saveStarter, type SaveStarter } from "@/lib/offline/queue-owner";
 
 export default function NewAssetScreen() {
   const router = useRouter();
@@ -524,6 +525,7 @@ export default function NewAssetScreen() {
    */
   const mutation = useMutation({
     mutationFn: async (payload: CreateAssetInput) => {
+      const startedBy = saveStarter();
       const gyorsitotar = await readCachedAssets();
       const beolvasas = new Date().toISOString();
       const dontes = decideOfflineRecord({
@@ -555,6 +557,7 @@ export default function NewAssetScreen() {
         save: () => createAsset(payload),
         enqueue: () =>
           enqueueAssetCreate({
+            startedBy,
             id: dontes.operationId,
             payload,
             createdAt: beolvasas,
@@ -572,7 +575,10 @@ export default function NewAssetScreen() {
        * `lib/assets/photo-after-record.ts`-ben all, mert ott MERHETO. Ide
        * csak a VEGREHAJTAS kerul.
        */
-      return { outcome, photo: await kepeketElintez(outcome, beolvasas) };
+      return {
+        outcome,
+        photo: await kepeketElintez(outcome, beolvasas, startedBy),
+      };
     },
     onSuccess: ({ outcome, photo }) => {
       /**
@@ -643,6 +649,7 @@ export default function NewAssetScreen() {
   const kepeketElintez = async (
     outcome: SaveOutcome,
     keszult: string,
+    startedBy: SaveStarter,
   ): Promise<{ maradjunk: boolean; message: string | null }> => {
     const terv = planPhotosAfterRecord(outcome, photos);
     if (terv.type === "none") return { maradjunk: false, message: null };
@@ -710,7 +717,8 @@ export default function NewAssetScreen() {
            * A KEP AZ ESZKOZHOZ TARTOZIK. A sor a gazdabol tudja, melyik
            * vegpontra kuldje: eszkoz-dokumentum vagy munkalap-dokumentum.
            */
-          enqueue: (input) => enqueuePhoto({ ...input, entityType: "asset" }),
+          enqueue: (input) =>
+            enqueuePhoto({ ...input, entityType: "asset", startedBy }),
         }),
       ),
     };

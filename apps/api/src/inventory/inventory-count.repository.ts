@@ -7,15 +7,18 @@ import {
 import { Prisma, Repository, prisma } from "@acropora/database";
 import {
   INVENTORY_COUNT_LINE_CHANGED,
+  INVENTORY_COUNT_MOVED_NOT_CONFIRMED,
   INVENTORY_COUNT_OPEN_STATUSES,
   INVENTORY_COUNT_SUSPICIOUS_NOT_CONFIRMED,
   INVENTORY_COUNT_ZEROED_NOT_CONFIRMED,
   isOpenInventoryCount,
   isSuspiciousCount,
+  movedLineKey,
   needsZeroedTick,
   suspiciousLineKey,
   type InventoryCountDetail,
   type InventoryCountListResponse,
+  type InventoryCountMovedLine,
   type UpdateInventoryCountLineInput,
 } from "@acropora/types";
 
@@ -41,6 +44,14 @@ import {
 import { listOrderBy } from "../common/list-sort.js";
 import type { InventoryCountListQueryDto } from "./dto/inventory-count-list-query.dto.js";
 import { INVENTORY_COUNT_SORT } from "./inventory-count-list-sort.js";
+import {
+  movedCountLines,
+  movedOrderIds,
+  movesOfLine,
+  readCountMoves,
+  type CountMoveDatabase,
+  type MovedOrder,
+} from "./inventory-count-moved-lines.js";
 import {
   toInventoryCountDetail,
   toInventoryCountListItem,
@@ -113,6 +124,7 @@ export interface InventoryCountApplyTransaction extends InventoryMovementDatabas
         variantId: string;
         expectedQty: Prisma.Decimal;
         countedQty: Prisma.Decimal | null;
+        addedAt: Date | null;
         variant: {
           sku: string;
           unit: string;
@@ -125,6 +137,9 @@ export interface InventoryCountApplyTransaction extends InventoryMovementDatabas
     >;
     update(args: unknown): Promise<unknown>;
   };
+  // what moved since the count started, read again at the close (acrobot 88688)
+  stockMovementLine: InventoryMovementDatabase["stockMovementLine"] &
+    CountMoveDatabase["stockMovementLine"];
   // Widened beyond InventoryMovementDatabase's stockItem (which only needs
   // findFirst/update/create): the count's start reads every variant's
   // stock in one findMany.
@@ -173,6 +188,10 @@ export interface InventoryCountDatabase {
     createMany(args: unknown): Promise<{ count: number }>;
     /** `Row` is what the caller's `select` asks for. */
     findMany<Row = { variantId: string }>(args: unknown): Promise<Row[]>;
+  };
+  stockMovementLine: CountMoveDatabase["stockMovementLine"];
+  salesOrder: {
+    findMany(args: unknown): Promise<Array<MovedOrder & { id: string }>>;
   };
   $transaction<T>(
     operation: (transaction: InventoryCountApplyTransaction) => Promise<T>,
@@ -715,6 +734,25 @@ export class InventoryCountRepository extends Repository {
     });
   }
 
+  /** The open count's lines whose stock moved since it started, for the closing window; read only. */
+  async movedLines(
+    count: InventoryCountDetail,
+  ): Promise<InventoryCountMovedLine[]> {
+    const moves = await readCountMoves(this.countDatabase, {
+      warehouseId: count.warehouseId,
+      createdAt: new Date(count.createdAt),
+    });
+    const orders = await this.countDatabase.salesOrder.findMany({
+      where: { id: { in: movedOrderIds(moves) } },
+      select: { id: true, orderNumber: true, channel: true },
+    });
+    return movedCountLines(
+      count.lines,
+      moves,
+      new Map(orders.map((order) => [order.id, order])),
+    );
+  }
+
   /// Egyetlen tranzakció: leltárállapot ellenőrzés, ADJUSTMENT-mozgás a
   /// közös postInventoryMovement-en át (StockMovement+StockMovementLine+
   /// StockItem+UnasStockSyncOutbox mind ugyanabban a DB tranzakcióban),
@@ -727,6 +765,7 @@ export class InventoryCountRepository extends Repository {
     actorUserId: string,
     confirmedZeroedLines = 0,
     confirmedSuspicious: readonly string[] = [],
+    confirmedMoved: readonly string[] = [],
   ): Promise<InventoryCountApplyResultRow> {
     const countBeforeApply = await this.countDatabase.inventoryCount.findUnique(
       {
@@ -830,10 +869,48 @@ export class InventoryCountRepository extends Repository {
                     message: `A leltár nem zárult le: ${unconfirmed.length} tétel száma gyanúsan nagy, és nincs bepipálva. Nézd meg őket a lezárás ablakában; ha ott nincs ilyen lista, frissítsd a lapot.`,
                   });
                 }
-                const inventoryLines = lines.filter(
-                  (line) =>
-                    !line.variant.product.unasSnapshot?.isPackageProduct,
+                /*
+                  WHAT MOVED SINCE THE START NEEDS ITS TICK TOO (acrobot 88688): read here, so a sale that came after the window
+                  opened does not get overwritten unseen. The numbers the close writes do not change by it.
+                */
+                const moves = await readCountMoves(
+                  transaction,
+                  countBeforeApply,
                 );
+                const confirmedMoves = new Set(confirmedMoved);
+                const unconfirmedMoves = lines.filter((line) => {
+                  const own = movesOfLine(moves, line);
+                  return (
+                    own.length > 0 &&
+                    !confirmedMoves.has(
+                      movedLineKey({
+                        lineId: line.id,
+                        countedQty: line.countedQty?.toString() ?? null,
+                        moves: own,
+                      }),
+                    )
+                  );
+                });
+                if (unconfirmedMoves.length > 0) {
+                  throw new ConflictException({
+                    code: INVENTORY_COUNT_MOVED_NOT_CONFIRMED,
+                    message: `A leltár nem zárult le: ${unconfirmedMoves.length} termék készlete mozgott a leltár indítása óta, és nincs bepipálva. Nézd meg őket a lezárás ablakában; ha ott nincs ilyen lista, frissítsd a lapot.`,
+                  });
+                }
+                // locked below in this order, the one every stock write uses (postInventoryMovement): two closes, or a close and an
+                // order that took its products in another order, would wait for each other, and the database stops one of them
+                const inventoryLines = lines
+                  .filter(
+                    (line) =>
+                      !line.variant.product.unasSnapshot?.isPackageProduct,
+                  )
+                  .sort((left, right) =>
+                    left.variantId < right.variantId
+                      ? -1
+                      : left.variantId > right.variantId
+                        ? 1
+                        : 0,
+                  );
 
                 /*
                 A LEZÁRÁS ABSZOLÚT (Balázs, 2026-12-16 17:40 UTC, Leltár szál; acrobot 75444): minden tétel végső készlete a

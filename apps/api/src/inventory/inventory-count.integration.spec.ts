@@ -1,5 +1,7 @@
 import "reflect-metadata";
 
+import { randomUUID } from "node:crypto";
+
 import { nincsMaradek } from "../common/takaritas-leltar.js";
 
 import assert from "node:assert/strict";
@@ -8,6 +10,7 @@ import { after, afterEach, before, describe, it } from "node:test";
 import ExcelJS from "exceljs";
 import { ConflictException, NotFoundException } from "@nestjs/common";
 import { Prisma, prisma } from "@acropora/database";
+import { movedLineKey } from "@acropora/types";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import { ensureMainWarehouse } from "../common/warehouse.util.js";
@@ -146,6 +149,12 @@ describe(
           referenceType: { in: ["InventoryCount", "Test"] },
           referenceId: { in: countIds },
         },
+      });
+      await prisma.stockMovement.deleteMany({
+        where: { movementNumber: { startsWith: `${PREFIX}-MOVED-` } },
+      });
+      await prisma.salesOrder.deleteMany({
+        where: { orderNumber: { startsWith: `${PREFIX}-` } },
       });
       await prisma.stockMovement.deleteMany({
         where: {
@@ -326,6 +335,7 @@ describe(
       assert.deepEqual(await service.closePreview(id), {
         zeroedLines: 0,
         suspiciousLines: [],
+        movedLines: [],
       });
     });
 
@@ -530,6 +540,130 @@ describe(
       });
     });
 
+    /*
+      MI MOZGOTT A LELTÁR INDÍTÁSA ÓTA (acrobot 88688; barracuda). MI PIROSÍT: az indítás előtti mozgás is a listán van; az indítás utáni
+      eladás nincs, vagy a feltöltött lap után eltűnik; egy régi keltű bevételezés kimarad; a foglalás felkerül; a szerver pipa nélkül, vagy
+      egy azóta jött eladás mellett a régi pipával zár; az elutasított lezárás bármit könyvel; a lezárt készlet nem a számolt szám.
+    */
+    it("lists what moved since the count started, and closes only when it was confirmed as it stands now", async () => {
+      const move = (
+        variant: { id: string; sku: string },
+        quantity: number,
+        over: Partial<Parameters<typeof postInventoryMovement>[1]> = {},
+      ) =>
+        prisma.$transaction((transaction) =>
+          postInventoryMovement(transaction, {
+            idempotencyKey: `${PREFIX}-MOVED-${randomUUID()}`,
+            movementNumber: `${PREFIX}-MOVED-${randomUUID()}`,
+            type: "SALE",
+            warehouseId,
+            referenceType: "Invoice",
+            referenceId: `${PREFIX}-MOVED`,
+            performedById: userId,
+            sourceProcess: "POS_SALE",
+            lines: [
+              {
+                variantId: variant.id,
+                sku: variant.sku,
+                unit: "db",
+                quantityDelta: new Prisma.Decimal(quantity),
+                syncToUnas: false,
+              },
+            ],
+            ...over,
+          }),
+        );
+      const sold = await product("MOZGOTT", 10);
+      const received = await product("ERKEZETT", 1);
+      const still = await product("ALLO", 4);
+      await move(sold, -1);
+      const id = await startedCount();
+      const mine = async () =>
+        (await service.closePreview(id)).movedLines.filter((line) =>
+          [sold.sku, received.sku, still.sku].includes(line.sku),
+        );
+      assert.deepEqual(await mine(), [], "a move before the start");
+
+      const order = await prisma.salesOrder.create({
+        data: { orderNumber: `${PREFIX}-${randomUUID()}`, channel: "UNAS" },
+        select: { id: true, orderNumber: true },
+      });
+      const line = await prisma.inventoryCountLine.findFirstOrThrow({
+        where: { inventoryCountId: id, variantId: sold.id },
+        select: { id: true },
+      });
+      await service.updateLineCount(id, line.id, 9, userId);
+      await move(sold, -2, {
+        referenceType: "SalesOrder",
+        referenceId: order.id,
+      });
+      // the receipt's own date is the supplier invoice's, a month earlier; it still moved during the count
+      await move(received, 3, {
+        type: "PURCHASE_RECEIPT",
+        referenceType: "PurchaseInvoice",
+        occurredAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000),
+      });
+      await move(still, 1, { type: "RESERVATION" });
+      const view = (rows: Awaited<ReturnType<typeof mine>>) =>
+        rows.map((row) => [
+          row.sku,
+          row.movedAfterCount,
+          row.moves.map((m) => [m.quantity, m.kind, m.reference]),
+        ]);
+      const orderMove = ["-2", "ORDER", order.orderNumber];
+      assert.deepEqual(view(await mine()), [
+        [sold.sku, true, [orderMove]],
+        [received.sku, false, [["3", "RECEIPT", null]]],
+      ]);
+
+      // the sheet stamps every line with the upload, and the sale before it is still on the list
+      await upload(id, {
+        [sold.sku]: 8,
+        [received.sku]: 4,
+        [still.sku]: 4,
+        [negative.sku]: 0,
+      });
+      const shown = (await service.closePreview(id)).movedLines;
+      assert.deepEqual(
+        view(await mine()).sort(),
+        [
+          [received.sku, false, [["3", "RECEIPT", null]]],
+          [sold.sku, false, [orderMove]],
+        ].sort(),
+      );
+
+      const refused = (error: unknown) => {
+        assert.ok(error instanceof ConflictException);
+        const body = error.getResponse() as Record<string, unknown>;
+        assert.equal(body.code, "INVENTORY_COUNT_MOVED_NOT_CONFIRMED");
+        return true;
+      };
+      const close = (lines: typeof shown) =>
+        service.applyCorrection(id, userId, 0, [], lines.map(movedLineKey));
+      // a page that does not know the list
+      await assert.rejects(service.applyCorrection(id, userId), refused);
+      // ticked, and sold again before the close
+      await move(sold, -1);
+      await assert.rejects(close(shown), refused);
+      // ticked, and another number written since
+      const again = (await service.closePreview(id)).movedLines;
+      await service.updateLineCount(id, line.id, 6, userId);
+      await assert.rejects(close(again), refused);
+      assert.equal(
+        await prisma.stockMovement.count({ where: { referenceId: id } }),
+        0,
+      );
+
+      await close((await service.closePreview(id)).movedLines);
+      const onHand = async (variantId: string) =>
+        (
+          await prisma.stockItem.findFirstOrThrow({ where: { variantId } })
+        ).onHand.toNumber();
+      // the counted number, whatever moved
+      assert.equal(await onHand(sold.id), 6);
+      assert.equal(await onHand(received.id), 4);
+    });
+
     it("ten stocked lines to zero close without a confirmation", async () => {
       const rows = [];
       for (let n = 0; n < 10; n += 1) rows.push(await product(`TIZ${n}`, 1));
@@ -729,7 +863,14 @@ describe(
         }),
       );
       await upload(id, { [positive.sku]: 9 });
-      await service.applyCorrection(id, userId);
+      const { movedLines } = await service.closePreview(id);
+      await service.applyCorrection(
+        id,
+        userId,
+        0,
+        [],
+        movedLines.map(movedLineKey),
+      );
 
       const stock = await prisma.stockItem.findFirstOrThrow({
         where: { variantId: positive.id, locationId: null, lotId: null },

@@ -56,6 +56,7 @@ import {
 import { selectableColleagues } from "@/lib/operations-log/participants";
 import { operationsPhotoClientKey } from "@/lib/operations-log/photo-key";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
+import { saveStarter } from "@/lib/offline/queue-owner";
 
 /**
  * ÜZEMELTETÉSI NAPLÓ BEJEGYZÉS RÖGZÍTÉSE (task os-uzemeltetesi-naplo, S2c).
@@ -113,6 +114,7 @@ export default function RecordOperationsEntryScreen() {
 
   const mutation = useMutation({
     mutationFn: async () => {
+      const startedBy = saveStarter();
       if (!template) throw new Error("A sablon nem található.");
       const finishedAt = new Date();
       const built = buildOperationsEntry({
@@ -133,6 +135,7 @@ export default function RecordOperationsEntryScreen() {
         },
         enqueue: () =>
           enqueueOperationsEntry({
+            startedBy,
             id: built.operationId,
             payload: built.payload,
             createdAt: input.startedAt,
@@ -163,7 +166,11 @@ export default function RecordOperationsEntryScreen() {
               clientOperationId: operationsPhotoClientKey(rowId),
             }),
           enqueue: (item) =>
-            enqueuePhoto({ ...item, entityType: "operations-entry" }),
+            enqueuePhoto({
+              ...item,
+              entityType: "operations-entry",
+              startedBy,
+            }),
         },
       });
       return { kind: "done", outcome, photoMessage } as const;

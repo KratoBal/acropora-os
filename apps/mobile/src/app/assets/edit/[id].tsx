@@ -80,6 +80,7 @@ import { useAuth } from "@/lib/auth/AuthProvider";
 import { getServiceCapabilities } from "@/lib/auth/webshop-authorization";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
 import type { ThemeTokens } from "@/lib/theme/tokens";
+import { saveStarter } from "@/lib/offline/queue-owner";
 
 /** A bekotes valasztoja: az "ures" is valasztas (nincs megadva). */
 const PHASE_CONNECTION_CHOICES: {
@@ -387,6 +388,7 @@ export default function AssetEditScreen() {
 
   const save = useMutation({
     mutationFn: async (): Promise<SaveOutcome> => {
+      const startedBy = saveStarter();
       if (!betoltott || !form) throw new Error("A szerkesztés nem áll készen.");
       /**
        * AZ ELOZO KOR UZENETE ELTUNIK, MIELOTT AZ UJ ELINDUL. E nelkul egy
@@ -447,6 +449,7 @@ export default function AssetEditScreen() {
         },
         enqueue: () =>
           enqueueAssetUpdate({
+            startedBy,
             id: assetUpdateOperationId({
               assetId: asset.id,
               expectedUpdatedAt: patch.expectedUpdatedAt,
