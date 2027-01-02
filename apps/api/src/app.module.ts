@@ -40,6 +40,7 @@ import { CustomersModule } from "./customers/customers.module.js";
 import { LoyaltyCardModule } from "./loyalty-card/loyalty-card.module.js";
 import { UnasCustomerSyncModule } from "./customers/unas-customer-sync/unas-customer-sync.module.js";
 import { WebshopOrdersModule } from "./orders/webshop-orders/webshop-orders.module.js";
+import { WebshopPhoneCartsModule } from "./orders/webshop-phone-carts/webshop-phone-carts.module.js";
 import { HealthModule } from "./health/health.module.js";
 import { UnasImportModule } from "./imports/unas/unas-import.module.js";
 import { AiChatModule } from "./integrations/ai-chat/ai-chat.module.js";
@@ -160,6 +161,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
     LoyaltyCardModule,
     UnasCustomerSyncModule,
     WebshopOrdersModule,
+    WebshopPhoneCartsModule,
     AiUserContextModule,
     AiProductSearchModule,
     NavigationCountersModule,
