@@ -855,7 +855,11 @@ export function PilotPosTerminalPage() {
       .then((found) => {
         setCustomer(found);
         resetRedemption();
-        setCustomerNumber("");
+        // only the number that was asked about leaves the field: a second card read meanwhile stays, and is asked next
+        setCustomerNumber((current) => {
+          const next = loyaltyCardNumber(current);
+          return next && next !== card ? current : "";
+        });
         backToProducts();
       })
       .catch((cause: unknown) => {
@@ -970,7 +974,6 @@ export function PilotPosTerminalPage() {
   const fieldCard = loyaltyCardNumber(customerNumber);
   const cardWaiting =
     loyaltyCard &&
-    !customer &&
     Boolean(
       (fieldCard && fieldCard !== askedCard) || loyaltyCardNumber(searchTerm),
     );

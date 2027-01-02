@@ -2301,7 +2301,7 @@ describe("PurchaseInvoiceEuEditorPage receiving", () => {
       expect(screen.queryByText("Teszt termék")).toBeNull();
       expect(
         screen.getByText(
-          /A mentés közben beolvasott sor még nincs mentve, és a már mentett számlához itt nem adható hozzá\./,
+          /Amit a mentés közben olvastál be, az még nincs mentve, és a már mentett számlához itt nem adható hozzá\./,
         ),
       ).toBeInTheDocument();
     });
@@ -2335,6 +2335,50 @@ describe("PurchaseInvoiceEuEditorPage receiving", () => {
       expect(screen.queryByText(/még nincs mentve/)).toBeNull();
     });
 
+    it("a waited code that is on no product stops the save too; saved again, it goes without it", async () => {
+      await loaded();
+      const answer = held();
+
+      scan("5901234123457");
+      await act(async () => {});
+      save();
+      await answer([]);
+
+      expect(
+        screen.getByText(
+          /nem lett belőle sor: 5901234123457 \(egy terméken sincs rajta\)/,
+        ),
+      ).toBeInTheDocument();
+      expect(purchasingApiMock.create).not.toHaveBeenCalled();
+      save();
+      await waitFor(() =>
+        expect(purchasingApiMock.create).toHaveBeenCalledTimes(1),
+      );
+    });
+
+    it("a code still being looked up when the save succeeds is said to be not saved", async () => {
+      await loaded();
+      let finish: () => void = () => {};
+      const saved = purchasingApiMock.create.getMockImplementation();
+      purchasingApiMock.create.mockImplementation(
+        (...args: unknown[]) =>
+          new Promise((resolve) => {
+            finish = () => resolve(saved!(...args));
+          }),
+      );
+      save();
+      await waitFor(() => expect(purchasingApiMock.create).toHaveBeenCalled());
+      const answer = held();
+      scan("5901234123457");
+      await act(async () => {});
+      await act(async () => finish());
+
+      await screen.findByText(
+        /Amit a mentés közben olvastál be, az még nincs mentve/,
+      );
+      await answer([product]);
+    });
+
     it("a lookup that never answers stops the save and names the code; saved again, it goes without it", async () => {
       await loaded();
       held();
@@ -2348,7 +2392,7 @@ describe("PurchaseInvoiceEuEditorPage receiving", () => {
         expect(purchasingApiMock.create).not.toHaveBeenCalled();
         expect(
           screen.getByText(
-            /A mentés nem indult el: a\(z\) 5901234123457 kód keresése nem jött vissza\./,
+            /A mentés nem indult el, mert nem lett belőle sor: 5901234123457 \(a keresése nem jött vissza\)\./,
           ),
         ).toBeInTheDocument();
       } finally {
