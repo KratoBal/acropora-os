@@ -102,6 +102,8 @@ export interface MedusaPhoneCartClient {
 export const PHONE_CART_TIMEOUT_MS = 45_000;
 /** The reading after a mailed link: what the link's answer leaves of the same 50 seconds. */
 export const PHONE_CART_READ_AFTER_LINK_MS = 4_000;
+/** The question whether the shop has telephone carts at all: the page waits with the form for this answer. */
+export const PHONE_CART_READY_MS = 5_000;
 
 const CUSTOMER_FIELDS =
   "id,email,first_name,last_name,company_name,has_account,*addresses";

@@ -26,6 +26,7 @@ import { MedusaConnectionError } from "../../integrations/medusa/medusa-connecti
 import { describeCredentialFailure } from "../../integrations/medusa/medusa-projection.credentials.js";
 import {
   PHONE_CART_READ_AFTER_LINK_MS,
+  PHONE_CART_READY_MS,
   type MedusaPhoneCart,
   type MedusaPhoneCartClient,
 } from "./webshop-phone-carts.client.js";
@@ -187,15 +188,21 @@ export class WebshopPhoneCartsService {
   }
 
   /**
-   * Asked before anything is typed: a shop without these endpoints answers the question itself with "Cannot GET". Every other answer
-   * (no such cart, not reachable now) is `true`: the form's own steps say what is wrong.
+   * Asked before anything is typed, with a short limit of its own: a shop without these endpoints answers the question itself with
+   * "Cannot GET". Any other answer (no such cart, a refusal) is `true`: the form's own steps say what is wrong. No answer at all (the
+   * limit, the network, a 5xx, no way to sign in) is `true` too, and said as `unanswered`.
    */
   async ready(): Promise<WebshopPhoneCartReady> {
-    return this.call((client) => client.get(READY_QUESTION)).then(
-      () => ({ ready: true }),
-      (error: unknown) => ({
-        ready: !(error instanceof ShopWithoutPhoneCarts),
-      }),
+    return this.call((client) =>
+      client.get(READY_QUESTION, PHONE_CART_READY_MS),
+    ).then(
+      (): WebshopPhoneCartReady => ({ ready: true }),
+      (error: unknown): WebshopPhoneCartReady => {
+        if (error instanceof ShopWithoutPhoneCarts) return { ready: false };
+        return error instanceof ServiceUnavailableException
+          ? { ready: true, unanswered: true }
+          : { ready: true };
+      },
     );
   }
 

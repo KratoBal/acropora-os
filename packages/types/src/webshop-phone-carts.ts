@@ -92,8 +92,11 @@ export type WebshopPhoneCartCustomer = {
   address: WebshopPhoneCartAddress | null;
 };
 
-/** `ready` false: the shop that runs now has no telephone carts yet, its next release brings them. */
-export type WebshopPhoneCartReady = { ready: boolean };
+/**
+ * `ready` false: the shop that runs now has no telephone carts yet, its next release brings them. `unanswered`: no answer came, so
+ * it is not known, and the form stays usable.
+ */
+export type WebshopPhoneCartReady = { ready: boolean; unanswered?: true };
 
 /** `sent` false: the mail did not go out and the earlier link is over too; `message` says so. */
 export type WebshopPhoneCartLinkResult = {
