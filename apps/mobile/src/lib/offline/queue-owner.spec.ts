@@ -9,8 +9,10 @@ import {
   establishDeviceUser,
   foreignRowError,
   OWN_ROW_SQL,
+  ownerValues,
   prepareEnqueue,
   rememberSignedInUser,
+  saveStarter,
   type OwnerDatabase,
 } from "./queue-owner";
 
@@ -37,7 +39,7 @@ async function database(before: (db: DatabaseSync) => void = () => undefined) {
   await applyMigrations(migrations);
   const owner: OwnerDatabase = {
     runAsync: async (sql, params) => db.prepare(sql).run(...params),
-    getFirstAsync: async <T>(sql: string, params: string[]) =>
+    getFirstAsync: async <T>(sql: string, params: (string | null)[]) =>
       (db.prepare(sql).get(...params) as T | undefined) ?? null,
   };
   const record = (id: string) =>
@@ -107,12 +109,41 @@ describe("the upload queue knows who recorded each row", () => {
     await establishDeviceUser(t.owner, ANNA);
     rememberSignedInUser(BELA);
     try {
-      assert.equal(await prepareEnqueue(t.owner, "b-1"), null);
+      assert.equal(await prepareEnqueue(t.owner, "b-1", null), null);
     } finally {
       rememberSignedInUser(null);
     }
     t.record("b-1");
     assert.equal(t.ownerOf("b-1"), BELA.id);
+  });
+
+  it("a save that began as Anna and falls back after Béla signed in stays Anna's", async () => {
+    const t = await database();
+    await establishDeviceUser(t.owner, ANNA);
+    rememberSignedInUser(ANNA);
+    const startedBy = saveStarter();
+    try {
+      // Anna signs out and Béla signs in while her request is still on its way
+      await establishDeviceUser(t.owner, BELA);
+      rememberSignedInUser(BELA);
+      assert.equal(await prepareEnqueue(t.owner, "a-late", startedBy), null);
+      await t.owner.runAsync(
+        `INSERT OR IGNORE INTO sync_queue
+           (id, operation, entity_type, payload_json, created_at, owner_user_id, owner_name)
+         VALUES ('a-late', 'create', 'asset', '{}', '2027-01-01T10:00:00Z', ?, ?)`,
+        ownerValues(startedBy),
+      );
+    } finally {
+      rememberSignedInUser(null);
+    }
+    assert.equal(t.ownerOf("a-late"), ANNA.id);
+    assert.deepEqual(t.ownIds(), []);
+    // her own pending row is not "another user's" for her late save
+    assert.equal(await foreignRowError(t.owner, "a-late", ANNA.id), null);
+    assert.match(
+      (await foreignRowError(t.owner, "a-late")) ?? "",
+      /másik felhasználó/,
+    );
   });
 
   it("refuses a key that another user's row already holds", async () => {
@@ -153,6 +184,62 @@ describe("the queue SQL runs on the migrated schema", () => {
     assert.ok(statements.length >= 20, `only ${statements.length} found`);
     for (const sql of statements) {
       assert.doesNotThrow(() => t.db.prepare(sql), sql);
+    }
+  });
+});
+
+/** Source with the comments removed, relative to `src/`. */
+const code = (path: string) =>
+  readFileSync(join(__dirname, "..", "..", "..", "src", path), "utf8").replace(
+    /\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm,
+    "",
+  );
+
+describe("every queued row names who started the save", () => {
+  it("each enqueue function checks and writes the starter", () => {
+    const bodies = code("lib/offline/queue-store.ts")
+      .split(/^export async function /m)
+      .filter((body) => body.startsWith("enqueue"));
+    assert.equal(bodies.length, 11);
+    for (const body of bodies) {
+      const name = body.slice(0, body.indexOf("("));
+      assert.match(
+        body,
+        /prepareEnqueue\(db, input\.id, input\.startedBy\)/,
+        name,
+      );
+      assert.match(body, /owner_user_id, owner_name\)\s*VALUES/, name);
+      assert.match(body, /\.\.\.ownerValues\(input\.startedBy\),?\s*\]/, name);
+    }
+  });
+
+  // the compiler makes every caller pass one; it cannot tell when it was read
+  it("no caller reads it at the moment of queueing", () => {
+    const callers = [
+      "app/aquariums/[id]/measurement.tsx",
+      "app/aquariums/new.tsx",
+      "app/assets/[id].tsx",
+      "app/assets/edit/[id].tsx",
+      "app/assets/new.tsx",
+      "app/operations-log/group.tsx",
+      "app/operations-log/record.tsx",
+      "app/service-jobs/new.tsx",
+      "app/worksheets/[id].tsx",
+      "app/worksheets/new.tsx",
+      "components/service-jobs/GeneralMaintenanceSteps.tsx",
+      "components/worksheets/MaintenanceSteps.tsx",
+    ];
+    for (const path of callers) {
+      const source = code(path);
+      assert.match(source, /const startedBy = saveStarter\(\);/, path);
+      assert.doesNotMatch(source, /startedBy: saveStarter\(\)/, path);
+      // every read of it is the first statement of a handler, before any await
+      for (const match of source.matchAll(/saveStarter\(\)/g))
+        assert.match(
+          source.slice(0, match.index),
+          /=> \{\s*const startedBy = $/,
+          path,
+        );
     }
   });
 });

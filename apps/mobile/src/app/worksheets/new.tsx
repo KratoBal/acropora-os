@@ -82,6 +82,7 @@ import {
 import { useAppTheme } from "@/lib/theme/useAppTheme";
 import type { ThemeTokens } from "@/lib/theme/tokens";
 import { WorksheetAssetPicker } from "@/components/worksheets/WorksheetAssetPicker";
+import { saveStarter, type SaveStarter } from "@/lib/offline/queue-owner";
 
 /**
  * ÚJ MUNKALAP A HELYSZÍNRŐL.
@@ -438,6 +439,7 @@ export default function NewWorksheetScreen() {
   const kepeketElintez = async (
     outcome: Awaited<ReturnType<typeof saveOrQueue>>,
     keszult: string,
+    startedBy: SaveStarter,
   ): Promise<{ maradjunk: boolean; message: string | null }> => {
     const terv = planPhotosAfterRecord(outcome, photos);
     if (terv.type === "none") return { maradjunk: false, message: null };
@@ -483,7 +485,7 @@ export default function NewWorksheetScreen() {
            * ala.
            */
           enqueue: (input) =>
-            enqueuePhoto({ ...input, entityType: "worksheet" }),
+            enqueuePhoto({ ...input, entityType: "worksheet", startedBy }),
         }),
       ),
     };
@@ -491,6 +493,7 @@ export default function NewWorksheetScreen() {
 
   const mutation = useMutation({
     mutationFn: async (payload: WorksheetCreatePayload) => {
+      const startedBy = saveStarter();
       const nyitas = new Date().toISOString();
       const outcome = await saveOrQueue({
         connectivity: deviceConnectivity,
@@ -508,6 +511,7 @@ export default function NewWorksheetScreen() {
           ),
         enqueue: () =>
           enqueueWorksheetCreate({
+            startedBy,
             /**
              * A FELMENT JEGY AZONOSITOJA A TORZSBE MEGY; a sorban alloe MEG NEM
              * LETEZIK, tehat ott a sor a jegy MUVELET-azonositojara var, es az
@@ -533,7 +537,10 @@ export default function NewWorksheetScreen() {
         statusOf: (cause) => (cause instanceof ApiError ? cause.status : null),
         describeWrite: describeWorksheetQueueWrite,
       });
-      return { outcome, photo: await kepeketElintez(outcome, nyitas) };
+      return {
+        outcome,
+        photo: await kepeketElintez(outcome, nyitas, startedBy),
+      };
     },
     onSuccess: ({ outcome, photo }) => {
       setPhotoNotice(photo.message);
