@@ -168,3 +168,15 @@ export const carrierMode = (value: string | undefined): CarrierMode =>
 /** The setting asks for the live system read-only: no shipment is created or cancelled. */
 export const carrierReadOnly = (value: string | undefined): boolean =>
   value === LIVE_READ_SETTING;
+
+/**
+ * NO PARCEL WITHOUT A SIZE, where the carrier has one (Foxpost, MPL): neither has a default, the live Foxpost refused the first parcel that
+ * went without it (2027-01-01, card 2d34bba5). The stand-in calls this too: it refuses what the real one refuses.
+ */
+export function requireSize(
+  carrier: CarrierCode,
+  input: CreateParcelInput,
+): void {
+  if (carrier !== "gls" && !input.size)
+    throw new CarrierError("INVALID_SIZE", carrier, "createParcel: no size");
+}

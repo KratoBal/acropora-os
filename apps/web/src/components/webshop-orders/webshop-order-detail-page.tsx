@@ -14,7 +14,6 @@ import {
   SHIPPING_OVERRIDE_REASON_MIN,
   WEBSHOP_ORDER_PAYMENT_STATE_LABELS,
   WEBSHOP_PROFORMA_DUE_DAYS,
-  WEBSHOP_PARCEL_SIZES,
   WEBSHOP_MPL_PARCEL_SIZES,
   WEBSHOP_MPL_WEIGHT_MAX_KG,
   WEBSHOP_MPL_WEIGHT_MIN_KG,
@@ -3447,24 +3446,6 @@ function ParcelSection({
                 />
               </label>
             </>
-          ) : order.shipping.carrier === "FOXPOST" ? (
-            <label className="text-xs text-pilot-grey-600">
-              Méret
-              <PilotSelect
-                chevron
-                aria-label="Csomagméret"
-                value={size}
-                onChange={setSize}
-                className="mt-1 [&_select]:h-10"
-              >
-                <option value="">Alapértelmezett</option>
-                {WEBSHOP_PARCEL_SIZES.map((option) => (
-                  <option key={option} value={option}>
-                    {option.toUpperCase()}
-                  </option>
-                ))}
-              </PilotSelect>
-            </label>
           ) : null}
           {codDue !== null ? (
             <p className="w-full text-sm text-pilot-grey-700">

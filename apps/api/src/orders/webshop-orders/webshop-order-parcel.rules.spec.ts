@@ -194,8 +194,9 @@ describe("what goes to the carrier", () => {
     assert.match(!noStreet.ok ? noStreet.message : "", /szállítási cím/);
   });
 
-  it("the size goes only to Foxpost", () => {
-    assert.equal(sizeFor("foxpost", "m"), "m");
+  it("Foxpost gets the fixed size whatever is picked, GLS none", () => {
+    assert.equal(sizeFor("foxpost", "m"), "s");
+    assert.equal(sizeFor("foxpost", undefined), "s");
     assert.equal(sizeFor("gls", "m"), undefined);
   });
 });
