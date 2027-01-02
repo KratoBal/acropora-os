@@ -311,6 +311,8 @@ describe(
       assert.deepEqual(metadata.lost, [PERMISSIONS.FINANCE_VIEW]);
       assert.deepEqual(metadata.gained, []);
 
+      // a later save of the partner's account has nothing to drop, and says nothing
+      await save(owner.id, colleague.id, { nickname: "Partner" });
       // and they do not come back with the colleague's role
       await save(owner.id, colleague.id, { role: "SERVICE", customerId: null });
       assert.deepEqual(await kept(), [`REVOKE ${PERMISSIONS.SERVICE_VIEW}`]);
