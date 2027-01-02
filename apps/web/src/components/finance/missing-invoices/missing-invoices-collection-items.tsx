@@ -44,6 +44,8 @@ export const REASON_LABELS: Record<InvoiceCollectionReason, string> = {
     "a szám nem ismert (nincs hozzá NAV-, feed- vagy beszerzés-sor, banki hivatkozás vagy kártyás fizetés)",
   NUMBER_NOT_CORROBORATED:
     "az ismert szám áll benne, de az összeg, a szállító neve és a feladó sem erősíti meg",
+  SENDER_NOT_VERIFIED:
+    "a számla megvan, de a levél feladóját semmi nem igazolja: a Javasolt számlák között vár",
   NOT_PDF_FILE: "a fájl nem PDF",
   PDF_TEXT_FAILED: "a PDF szövege nem olvasható",
   NO_INVOICE_WORDS: "nincs benne számla-szó",

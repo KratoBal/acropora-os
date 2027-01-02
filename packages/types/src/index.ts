@@ -1152,7 +1152,6 @@ export type {
   PosSaleStockWarning,
   SalesOrderLineSyncStatus,
   PosSaleLineSyncStatus,
-  PosWebshopOrders,
 } from "./pos.js";
 export type {
   CreatePosReturnInput,
@@ -2440,6 +2439,13 @@ export {
   permissionOverrideChangeProblem,
   permissionsWithOverrides,
 } from "./permission-overrides.js";
+export {
+  accountAccessProblem,
+  LAST_OWNER_PROBLEM,
+  OWN_ROLE_PROBLEM,
+  roleChangeProblem,
+  rolesGivenBy,
+} from "./user-admin-rules.js";
 export type {
   PermissionOverride,
   PermissionOverrideEffect,
@@ -3198,6 +3204,28 @@ export type {
   WebshopCustomerTextParse,
   WebshopCustomerTexts,
 } from "./webshop-customer-texts.js";
+export type {
+  WebshopPhoneCart,
+  WebshopPhoneCartAddress,
+  WebshopPhoneCartContactInput,
+  WebshopPhoneCartCreateInput,
+  WebshopPhoneCartCustomer,
+  WebshopPhoneCartItemInput,
+  WebshopPhoneCartLine,
+  WebshopPhoneCartLink,
+  WebshopPhoneCartLinkResult,
+  WebshopPhoneCartLinkState,
+  WebshopPhoneCartReady,
+  WebshopPhoneCartRow,
+} from "./webshop-phone-carts.js";
+export {
+  EMPTY_PHONE_CART_ADDRESS,
+  isPhoneCartQuantity,
+  isUsablePhoneNumber,
+  phoneCartContactErrors,
+  phoneCartOpens,
+  WEBSHOP_PHONE_CART_LIMITS,
+} from "./webshop-phone-carts.js";
 export {
   AI_GLOSSARY_LANGUAGES,
   AI_GLOSSARY_LIMITS,

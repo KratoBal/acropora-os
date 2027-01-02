@@ -17,7 +17,6 @@ import type {
   PosSaleLoyaltyReversals,
   PosSaleResult,
   PosSaleReturns,
-  PosWebshopOrders,
 } from "@acropora/types";
 
 import { apiRequest } from "./client";
@@ -43,9 +42,6 @@ export const POS_PRODUCT_SEARCH_TIMEOUT_MS = 8_000;
 
 /** The payment waits for this answer. The server waits 3 seconds for the shop, so a longer silence is a broken connection. */
 export const POS_CUSTOMER_LOOKUP_TIMEOUT_MS = 8_000;
-
-/** The server answers within 2 seconds whatever the shop does; a longer silence is a broken connection. */
-export const POS_WEBSHOP_ORDERS_TIMEOUT_MS = 5_000;
 
 export const posApi = {
   searchProducts(token: string, q: string) {
@@ -177,14 +173,6 @@ export const posApi = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
       },
-    );
-  },
-  /** How many pieces the webshop keeps for its orders; the server waits 2 seconds for the shop. */
-  webshopOrders(token: string, variantId: string) {
-    return apiRequest<PosWebshopOrders>(
-      `/pos/products/${encodeURIComponent(variantId)}/webshop-orders`,
-      token,
-      { signal: AbortSignal.timeout(POS_WEBSHOP_ORDERS_TIMEOUT_MS) },
     );
   },
 };

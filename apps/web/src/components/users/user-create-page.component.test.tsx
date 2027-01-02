@@ -45,11 +45,13 @@ vi.mock("@/components/service-jobs/partner-picker", () => ({
 }));
 vi.mock("./role-labels", () => ({
   ROLE_LABELS: {
+    OWNER: "Tulajdonos",
     VIEWER: "Megtekintő",
     SALES: "Értékesítő",
     PARTNER_SERVICE: "Partner szerviz",
   },
   ROLE_OPTIONS: [
+    { value: "OWNER", label: "Tulajdonos" },
     { value: "VIEWER", label: "Megtekintő" },
     { value: "SALES", label: "Értékesítő" },
     { value: "PARTNER_SERVICE", label: "Partner szerviz" },
@@ -139,7 +141,7 @@ describe("UserCreatePage", () => {
     render(<UserCreatePage />);
     const roleSelect = () =>
       screen.getByLabelText("Szerepkör") as HTMLSelectElement;
-    expect(roleSelect().options).toHaveLength(3);
+    expect(roleSelect().options).toHaveLength(4);
     fireEvent.click(screen.getByRole("button", { name: "Vevő kiválasztása" }));
     expect(roleSelect().value).toBe("PARTNER_SERVICE");
     expect([...roleSelect().options].map((option) => option.value)).toEqual([
@@ -150,7 +152,20 @@ describe("UserCreatePage", () => {
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Vevő törlése" }));
     expect(roleSelect().value).toBe("VIEWER");
-    expect(roleSelect().options).toHaveLength(3);
+    expect(roleSelect().options).toHaveLength(4);
+  });
+
+  it("offers the owner's role to an owner only", () => {
+    const roles = () =>
+      [
+        ...(screen.getByLabelText("Szerepkör") as HTMLSelectElement).options,
+      ].map((option) => option.value);
+    const { unmount } = render(<UserCreatePage />);
+    expect(roles()).toEqual(["OWNER", "VIEWER", "SALES", "PARTNER_SERVICE"]);
+    unmount();
+    auth.session = { ...session, user: { ...session.user, role: "ADMIN" } };
+    render(<UserCreatePage />);
+    expect(roles()).toEqual(["VIEWER", "SALES", "PARTNER_SERVICE"]);
   });
 
   it("a taken e-mail says so", async () => {

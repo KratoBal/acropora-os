@@ -60,7 +60,6 @@ const api = vi.hoisted(() => ({
   getSale: vi.fn(),
   createInternalUse: vi.fn(),
   listInternalUses: vi.fn(),
-  webshopOrders: vi.fn(),
 }));
 
 const auth = vi.hoisted(() => ({
@@ -149,9 +148,6 @@ beforeEach(() => {
   api.getSale.mockReset();
   api.createInternalUse.mockReset();
   api.listInternalUses.mockReset().mockResolvedValue(emptySalesResponse);
-  api.webshopOrders
-    .mockReset()
-    .mockResolvedValue({ state: "READ", ordered: 0 });
 });
 
 describe("PilotPosTerminalPage", () => {

@@ -1602,6 +1602,13 @@ describe("the order's money lines: gift card, coupon, points", () => {
     );
   });
 
+  it("money given back has its own row, so the rows add up to the total", () => {
+    assert.deepEqual(placed({ refunded: 2500, total: 84500 }).slice(2), [
+      "- Visszatérítve: -2 500 Ft",
+      "- Fizetendő: 84 500 Ft",
+    ]);
+  });
+
   it("a shop that sends none of them gets the lines as before; a junk value is as if not sent", () => {
     assert.deepEqual(placed({ gift_card: "38500", discount: -5 }), [
       "- Áramoltató × 1: 87 000 Ft",

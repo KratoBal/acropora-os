@@ -1031,6 +1031,17 @@ describe("the MPL day's close", () => {
     // the page is loaded (its row is there), and still no button
     await screen.findAllByText("Nagy Emese");
     expect(screen.queryByRole("button", { name: "MPL napi zárás" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Telefonos rendelés" }),
+    ).toBeNull();
+  });
+
+  it("the telephone order opens from the header", async () => {
+    render(createElement(WebshopOrdersListPage));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Telefonos rendelés" }),
+    );
+    expect(nav.push).toHaveBeenCalledWith("/webshop/telefonos-rendeles");
   });
 });
 

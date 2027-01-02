@@ -5,12 +5,17 @@ import { after, before, describe, it } from "node:test";
 import { Prisma, prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
-import { InvoiceCollectionRepository } from "../missing-invoices/collection/invoice-collection.repository.js";
+import { InvoiceCollectionSuggestionsRepository } from "../missing-invoices/collection/invoice-collection-suggestions.repository.js";
+import {
+  InvoiceCollectionRepository,
+  type CollectedDocumentInput,
+} from "../missing-invoices/collection/invoice-collection.repository.js";
 import { SzamlazzFeedsRepository } from "../missing-invoices/szamlazz-feeds.repository.js";
 import { PurchaseInvoiceCancelService } from "../purchasing/purchase-invoice-cancel.service.js";
 import { PurchaseInvoiceEditService } from "../purchasing/purchase-invoice-edit.service.js";
 import { incomingKey } from "./billing-duplicates.js";
 import { closeAsCopy, lockInvoice } from "./incoming-closed-copy.js";
+import { loadCollectedPdfIndex } from "./incoming-collected-pdf.js";
 import { IncomingReviewService } from "./foreign-invoice/incoming-review.service.js";
 import {
   incomingListItems,
@@ -300,7 +305,11 @@ describe(
       };
     }
 
-    const collected = (externalId: string, invoiceNumber: string) =>
+    const collected = (
+      externalId: string,
+      invoiceNumber: string,
+      rest: Partial<CollectedDocumentInput> = {},
+    ) =>
       new InvoiceCollectionRepository().store({
         source: "INFO_MAIL",
         externalId: `${suffix}-${externalId}`,
@@ -319,6 +328,8 @@ describe(
           supplierTaxNumber: tax,
         },
         payee: "COMPANY",
+        senderCheck: "VERIFIED",
+        ...rest,
       });
 
     before(async () => {
@@ -367,6 +378,175 @@ describe(
         ],
         [invoice.id, null, 2, true],
         "ARRIVAL-LINKED",
+      );
+    });
+
+    /*
+      AN UNVERIFIED SENDER'S FILE (card 33bbcf40, acrobot 88789). WHAT TURNS IT RED: it goes to the purchase, or counts as the invoice's PDF,
+      before a person took it; after that it does not; its row on the list stands without what the adapter read; a copy from an unverified
+      mail takes the mark or the purchase off a document that has one.
+    */
+    it("a held file goes to its purchase only when a person accepts it", async () => {
+      const invoice = await purchase("U");
+      const number = invoice.supplierInvoiceNumber;
+      const held = {
+        senderCheck: "NOT_VERIFIED",
+        unassigned: true,
+        reason: "SENDER_NOT_VERIFIED",
+      } as const;
+      const adapter = {
+        invoiceNumber: number,
+        supplier: { name: "Kitalált név az illesztőben", vatId: tax },
+        currency: "EUR",
+        lines: [],
+      };
+      const byText = await collected("held-text", number, held);
+      const byAdapter = await collected("held-adapter", number, {
+        ...held,
+        read: true,
+        importResult: adapter,
+        textReading: null,
+      });
+      const state = async (id: string) => {
+        const row = await prisma.incomingSupplierDocument.findUniqueOrThrow({
+          where: { id },
+          select: {
+            reviewState: true,
+            senderCheck: true,
+            purchaseInvoiceId: true,
+          },
+        });
+        return [row.reviewState, row.senderCheck, row.purchaseInvoiceId];
+      };
+      const isPdf = async (id: string) =>
+        [...(await loadCollectedPdfIndex(prisma)).values()].some((ids) =>
+          ids.includes(id),
+        );
+      const waiting = ["UNASSIGNED", "NOT_VERIFIED", null];
+      assert.deepEqual(
+        [await state(byText), await state(byAdapter)],
+        [waiting, waiting],
+        "HELD-NOT-LINKED",
+      );
+      assert.deepEqual(
+        [await isPdf(byText), await isPdf(byAdapter)],
+        [false, false],
+        "HELD-NO-PDF",
+      );
+      const suggestions = new InvoiceCollectionSuggestionsRepository();
+      const shown = (await suggestions.list()).find(
+        (row) => row.id === byAdapter,
+      );
+      assert.deepEqual(
+        [shown?.senderCheck, shown?.textReading],
+        [
+          "NOT_VERIFIED",
+          {
+            invoiceNumber: number,
+            supplierName: "Kitalált név az illesztőben",
+            supplierTaxNumber: tax,
+            currency: "EUR",
+          },
+        ],
+        "HELD-LISTED",
+      );
+      for (const id of [byText, byAdapter]) {
+        assert.equal(await suggestions.accept(id, userId), true);
+        assert.deepEqual(
+          [await state(id), await isPdf(id)],
+          [[null, "ACCEPTED", invoice.id], true],
+          "ACCEPTED-LINKED",
+        );
+      }
+    });
+
+    it("the same bytes from an unverified mail take nothing off a stored document; from a verified one they verify it", async () => {
+      const repository = new InvoiceCollectionRepository();
+      const invoice = await purchase("V");
+      const number = invoice.supplierInvoiceNumber;
+      const undecided = { unassigned: true, reason: "NUMBER_NOT_KNOWN" };
+      const input = (
+        externalId: string,
+        senderCheck: CollectedDocumentInput["senderCheck"],
+      ): CollectedDocumentInput => ({
+        source: "INFO_MAIL",
+        externalId: `${suffix}-${externalId}`,
+        fileName: `${externalId}.pdf`,
+        sender: "szamla@example.test",
+        subject: null,
+        receivedAt: null,
+        content: Buffer.from("%PDF-1.4"),
+        sha256: `${suffix}-mail-${externalId}`,
+        read: false,
+        kind: "INVOICE",
+        importResult: null,
+        textReading: {
+          invoiceNumber: number,
+          numberFrom: "NAV",
+          supplierTaxNumber: tax,
+        },
+        payee: "COMPANY",
+        senderCheck,
+      });
+      const row = async (id: string) => {
+        const found = await prisma.incomingSupplierDocument.findUniqueOrThrow({
+          where: { id },
+          select: {
+            reviewState: true,
+            senderCheck: true,
+            purchaseInvoiceId: true,
+            textReading: true,
+          },
+        });
+        return [
+          found.reviewState,
+          found.senderCheck,
+          found.purchaseInvoiceId,
+          (found.textReading as { numberFrom: string }).numberFrom,
+        ];
+      };
+      // stored before the senders were looked at: one with its purchase, one without
+      const linked = await collected("old-linked", number, {
+        ...undecided,
+        senderCheck: null,
+      });
+      const free = await collected("old-free", `MASIK-V-${suffix}`, {
+        ...undecided,
+        senderCheck: null,
+      });
+      const verified = await collected("old-verified", `MASIK-W-${suffix}`, {
+        ...undecided,
+        senderCheck: "VERIFIED",
+      });
+      for (const id of [linked, free, verified])
+        await repository.holdForSender(id, input("again", "NOT_VERIFIED"));
+      assert.deepEqual(
+        [await row(linked), await row(free), await row(verified)],
+        [
+          ["UNASSIGNED", null, invoice.id, "NAV"],
+          ["UNASSIGNED", "NOT_VERIFIED", null, "NAV"],
+          ["UNASSIGNED", "VERIFIED", null, "NAV"],
+        ],
+        "HOLD-TAKES-NOTHING",
+      );
+      assert.equal(
+        await repository.promote(free, input("again", "VERIFIED")),
+        free,
+      );
+      assert.deepEqual(
+        await row(free),
+        [null, "VERIFIED", invoice.id, "NAV"],
+        "PROMOTE-VERIFIES",
+      );
+      // decided since: a late hold writes nothing
+      await repository.holdForSender(free, {
+        ...input("again", "NOT_VERIFIED"),
+        textReading: { numberFrom: "LABEL" },
+      });
+      assert.deepEqual(
+        await row(free),
+        [null, "VERIFIED", invoice.id, "NAV"],
+        "HOLD-AFTER-DECISION",
       );
     });
 

@@ -96,6 +96,7 @@ export function toSuggestion(
     sender: row.sender,
     subject: row.subject,
     receivedAt: row.receivedAt?.toISOString() ?? null,
+    senderNotVerified: row.senderCheck === "NOT_VERIFIED",
     confidence:
       row.suggestionConfidence === null
         ? null
