@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
+
+import { Logger } from "@nestjs/common";
 
 import { HttpMedusaAdminClient } from "../integrations/medusa/medusa-admin.client.js";
 import { HttpMedusaPhoneCartClient } from "./webshop-phone-carts/webshop-phone-carts.client.js";
@@ -53,10 +55,22 @@ describe("findShopVariants: the products a colleague means", () => {
       await ask(["KRILL-A"], [{ sku: "KRILL-A", offered: false }]),
       { ...byText, calls: ["sku 1", "text krill"] },
     );
-    assert.deepEqual(await ask(new Error("no database"), []), {
-      ...byText,
-      calls: ["text krill"],
-    });
+  });
+
+  it("the catalog cannot be read: the same, and a line in the log without the error's own text", async () => {
+    const warn = mock.method(Logger.prototype, "warn", () => undefined);
+    try {
+      assert.deepEqual(await ask(new TypeError("secret at host"), []), {
+        skus: ["FISH-1"],
+        calls: ["text krill"],
+      });
+      assert.deepEqual(
+        warn.mock.calls.map((call) => call.arguments),
+        [["the catalog could not be searched: TypeError"]],
+      );
+    } finally {
+      warn.mock.restore();
+    }
   });
 
   it("a long list: twenty SKUs in a question, twenty products shown", async () => {
