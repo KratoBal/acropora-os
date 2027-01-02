@@ -2819,6 +2819,36 @@ describe("WebshopOrderDetailPage", () => {
     ).toBeNull();
   });
 
+  // RED WHEN: a delivered order offers to delete its old parcel, or an unsuccessful or called-off one does not; MPL has the day's close
+  it.each([
+    ["GLS", "closed", false, false],
+    ["FOXPOST", "closed", false, false],
+    ["GLS", "closed_unsuccessfully", false, true],
+    ["FOXPOST", "closed", true, true],
+    ["MPL", "closed", false, true],
+  ] as const)(
+    "a %s parcel of an order standing as %s (called off: %s) can be deleted: %s",
+    async (carrier, code, cancelled, offered) => {
+      const shown = withParcel({ carrier, parcelNumber: "5000000001" });
+      api.detail.mockResolvedValue({
+        ...shown,
+        status: { ...shown.status, code },
+        ...(cancelled ? { cancelled: true as const } : {}),
+      });
+      render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+      const card = await screen.findByRole("region", { name: "Szállítás" });
+      within(card).getByText("5000000001");
+      expect(
+        !!within(card).queryByRole("button", { name: "Csomag törlése" }),
+      ).toBe(offered);
+      expect(
+        !!within(card).queryByRole("button", {
+          name: "Már törölték a szállítónál",
+        }),
+      ).toBe(offered && carrier !== "MPL");
+    },
+  );
+
   /*
     A GLS OR FOXPOST PARCEL (card c66f0758). RED WHEN: it cannot be cancelled from here, the question speaks of the Posta, or the parcel
     deleted on the carrier's page is closed without the colleague saying that they looked.

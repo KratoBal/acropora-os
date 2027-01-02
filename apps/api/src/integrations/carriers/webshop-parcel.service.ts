@@ -199,7 +199,7 @@ export class WebshopParcelService {
     if (before?.at === "moved")
       throw new CarrierError("MOVED", client.carrier, before.said);
     if (before?.at === "unknown")
-      throw new CarrierError("STANDING_UNKNOWN", client.carrier, before.said);
+      throw new CarrierError("STANDING_UNDECIDED", client.carrier, before.said);
     if (before?.at === "gone")
       return this.markCancelled(parcel.id, client.carrier, {
         how: "already-gone",

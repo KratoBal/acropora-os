@@ -3290,6 +3290,8 @@ function ParcelSection({
   // the order is over: no new parcel is made for it, and none is promised
   const orderOver =
     !!order.cancelled || order.status.code === "closed_unsuccessfully";
+  // the customer has it: a GLS or Foxpost parcel is not cancelled any more (the server refuses it too)
+  const finished = !order.cancelled && order.status.code === "closed";
   const mpl = order.shipping.carrier === "MPL";
   const weightKg = Number(weight.replace(",", "."));
   const mplReady =
@@ -3376,7 +3378,7 @@ function ParcelSection({
               Az MPL napi zárása lezárta ({formatDateTimeHu(parcel.dayClosedAt)}
               ): már nem törölhető.
             </p>
-          ) : canManage ? (
+          ) : canManage && (parcel.carrier === "MPL" || !finished) ? (
             // MPL until the day's close (card 0588e52b), GLS and Foxpost until the parcel moves: the server asks the carrier (c66f0758)
             <div className="flex flex-wrap gap-2">
               <PilotButton

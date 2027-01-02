@@ -321,7 +321,7 @@ describe("WebshopParcelService", () => {
   it("asks where the parcel stands before the cancel, and calls nothing unless it is untouched", async () => {
     for (const [answer, code] of [
       ["moved", "MOVED"],
-      ["unknown", "STANDING_UNKNOWN"],
+      ["unknown", "STANDING_UNDECIDED"],
       [new CarrierError("TIMEOUT", "foxpost"), "STANDING_UNKNOWN"],
       [new CarrierError("NOT_CONFIGURED", "foxpost"), "NOT_CONFIGURED"],
     ] as const) {
@@ -438,6 +438,31 @@ describe("WebshopParcelService", () => {
       ),
       "STANDING_UNKNOWN",
     );
+  });
+
+  // GLS deleted it, the answer was lost: no status and no label is left, asking again never decides it, and the other button is the way out
+  it("a cancel that went through with its answer lost is finished by the colleague's word", async () => {
+    const { store, carrier, service, number } = await standingSetup(
+      "untouched",
+      "unknown",
+      "unknown",
+      "unknown",
+    );
+    carrier.failWith = new CarrierError("TIMEOUT", "gls");
+    assert.equal(
+      await codeOf(service.cancelParcel(ORDER.commerceOrderId, number)),
+      "TIMEOUT",
+    );
+    assert.equal(
+      await codeOf(service.cancelParcel(ORDER.commerceOrderId, number)),
+      "STANDING_UNDECIDED",
+    );
+    assert.equal(store.rows[0]!.status, "ACTIVE");
+    assert.equal(
+      (await service.markDeletedAtCarrier(ORDER.commerceOrderId, number)).how,
+      "by-hand",
+    );
+    assert.equal(store.rows[0]!.status, "CANCELLED");
   });
 
   // the test OS walks the same way: a stand-in that stands as moved, or without GLS's identifier, would refuse every cancel there

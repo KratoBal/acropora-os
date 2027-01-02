@@ -93,6 +93,7 @@ const HTTP_OF: Record<CarrierErrorCode, number> = {
   READ_ONLY: 409,
   MOVED: 409,
   STANDING_UNKNOWN: 503,
+  STANDING_UNDECIDED: 409,
   STILL_THERE: 409,
   PARCEL_CHANGED: 409,
 };
@@ -134,6 +135,7 @@ function cancelSentences(
     ...(known ? { NO_PARCEL: refused } : {}),
     SERVICE_UNAVAILABLE: `${who} rendszere hibát jelzett, vagy megszakadt a kapcsolat. A csomag nála már törölve lehet: nézd meg ${page}, mielőtt újra próbálod.`,
     UNEXPECTED_RESPONSE: `${who} válasza nem értelmezhető, a csomag nála már törölve lehet. Nézd meg ${page}, mielőtt újra próbálod.`,
+    STANDING_UNDECIDED: `${who} válaszolt, de nem derül ki belőle, törölhető-e a csomag, ezért nem történt semmi. Nézd meg ${page}: ha még él, ott töröld, és ha ott törölve van, a „Már törölték a szállítónál” gombbal jelezd.`,
     TIMEOUT: `${who} nem válaszolt időben, a csomag nála már törölve lehet. Nézd meg ${page}, mielőtt újra próbálod.`,
   };
 }
@@ -374,7 +376,8 @@ export class WebshopOrderParcelService {
         parcel.parcelNumber,
       );
       if (closedAt) throw new ConflictException(MPL_CLOSED);
-    }
+    } else if (parcel && parcel.carrier !== "mpl")
+      await this.refuseFinished(orderId);
     const done = await this.carrier(
       () =>
         this.parcels
@@ -422,10 +425,23 @@ export class WebshopOrderParcelService {
       throw new ConflictException(
         "MPL-csomagot itt a „Csomag törlése” gombbal lehet törölni, a napi zárásig.",
       );
+    await this.refuseFinished(orderId);
     const done = await this.carrier(() =>
       this.parcels.markDeletedAtCarrier(orderId, seen),
     );
     return this.afterCancel(orderId, user, parcel!, done, now);
+  }
+
+  /**
+   * The customer has the goods: an old parcel the carrier no longer knows would count as gone, and its number would leave the customer's
+   * page. An order called off, or closed unsuccessfully, keeps the way out.
+   */
+  private async refuseFinished(orderId: string): Promise<void> {
+    const { order, status } = await this.orders.source(orderId);
+    if (order.status !== "canceled" && statusOf(status?.status) === "closed")
+      throw new ConflictException(
+        "A rendelés lezárva, teljesült: a csomagja már nem törölhető.",
+      );
   }
 
   /** The order's parcel, if it is the one on the caller's page: another one, made since, is not touched. */

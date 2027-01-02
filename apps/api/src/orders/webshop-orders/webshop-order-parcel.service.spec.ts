@@ -77,6 +77,7 @@ function setup(
     releaseError?: CarrierError;
     orderPayment?: MedusaOrderPayment | null;
     order?: MedusaOrderDetailRow;
+    status?: string;
     tracking?: TrackingEvent[];
     trackingError?: CarrierError;
     /** a táblába írás hibája (az audit nem változtathatja meg a választ) */
@@ -105,7 +106,9 @@ function setup(
   const orders = {
     source: async () => ({
       order: over.order ?? ORDER,
-      status: { status: "stocking" } as MedusaOrderBusinessStatus,
+      status: {
+        status: over.status ?? "stocking",
+      } as MedusaOrderBusinessStatus,
     }),
     detail: async (id: string) => ({ id }) as WebshopOrderDetail,
     adminClient: async () => ({
@@ -740,7 +743,21 @@ describe("WebshopOrderParcelService, cancelling a GLS or Foxpost parcel", () => 
   it("says each refusal in the carrier's own name, and writes down only the uncertain ones", async () => {
     for (const [carrier, code, status, message, audited] of [
       ["gls", "MOVED", 409, /már elindult/, false],
-      ["gls", "STANDING_UNKNOWN", 503, /nem történt semmi/, false],
+      // not asked: later it may be; answered without deciding: never, so the other button is named
+      [
+        "gls",
+        "STANDING_UNKNOWN",
+        503,
+        /nem történt semmi. Próbáld újra/,
+        false,
+      ],
+      [
+        "gls",
+        "STANDING_UNDECIDED",
+        409,
+        /^A GLS válaszolt, de .* nem történt semmi. Nézd meg a GLS felületén: .*„Már törölték a szállítónál” gombbal jelezd\.$/,
+        false,
+      ],
       ["gls", "REJECTED", 422, /^A GLS nem törölte a csomagot/, false],
       ["gls", "TIMEOUT", 503, /a GLS felületén, mielőtt/, true],
       ["foxpost", "SERVICE_UNAVAILABLE", 503, /^A Foxpost rendszere/, true],
@@ -775,6 +792,42 @@ describe("WebshopOrderParcelService, cancelling a GLS or Foxpost parcel", () => 
       "audit cancel order_38 5000000001 gls by-hand (tracking: empty)",
       "forget order_38 5000000001",
     ]);
+  });
+
+  // RED WHEN: a delivered order's old parcel is asked for, so that a carrier that forgot it takes its number off the customer's page
+  it("a closed order's parcel stays; of a called-off or unsuccessful one it can go, and MPL is as before", async () => {
+    for (const [carrier, status, medusa, open] of [
+      ["gls", "closed", "pending", false],
+      ["foxpost", "closed", "completed", false],
+      ["foxpost", "closed_unsuccessfully", "canceled", true],
+      // the shop could not cancel it beside the unsuccessful close
+      ["foxpost", "closed_unsuccessfully", "pending", true],
+      ["gls", "closed", "canceled", true],
+      ["gls", "out_for_delivery", "pending", true],
+    ] as const) {
+      const over = {
+        active: { ...active, carrier },
+        status,
+        order: { ...ORDER, status: medusa } as MedusaOrderDetailRow,
+      };
+      for (const call of ["cancel", "cancelledAtCarrier"] as const) {
+        const { calls, service } = setup(over);
+        const done = service[call]("order_38", USER, seen);
+        if (open) await done;
+        else
+          await assert.rejects(done, {
+            status: 409,
+            message: /lezárva, teljesült/,
+          });
+        assert.equal(calls.length > 0, open, `${carrier} ${status} ${call}`);
+      }
+    }
+    const mpl = setup({
+      active: { ...active, carrier: "mpl" },
+      status: "closed",
+    });
+    await mpl.service.cancel("order_38", USER, seen);
+    assert.equal(mpl.calls[0], "cancel order_38");
   });
 
   it("refused, it is not written down; and never for MPL", async () => {

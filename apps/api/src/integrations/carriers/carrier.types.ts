@@ -123,6 +123,8 @@ export type CarrierErrorCode =
   | "MOVED"
   /** the carrier did not say where the parcel stands, before the cancel: nothing was called */
   | "STANDING_UNKNOWN"
+  /** the carrier answered, and the answer does not decide it: asking again helps nobody */
+  | "STANDING_UNDECIDED"
   /** marked as deleted at the carrier, and the carrier still has it */
   | "STILL_THERE"
   /** not the parcel the caller saw, or somebody else cancelled it in the meantime */
@@ -157,6 +159,8 @@ export const CARRIER_ERROR_MESSAGE: Record<CarrierErrorCode, string> = {
     "A csomag a szállítónál már elindult, innen nem törölhető. A szállítóval kell rendezni.",
   STANDING_UNKNOWN:
     "A szállító most nem mondta meg, hol tart a csomag, ezért nem történt semmi. Próbáld újra néhány perc múlva.",
+  STANDING_UNDECIDED:
+    "A szállító válaszolt, de nem derül ki belőle, törölhető-e a csomag, ezért nem történt semmi. Nézd meg a szállító felületén.",
   STILL_THERE:
     "A szállító szerint ez a csomag még megvan. Előbb a szállító felületén töröld.",
   PARCEL_CHANGED:
