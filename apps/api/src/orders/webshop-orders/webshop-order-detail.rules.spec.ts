@@ -1643,8 +1643,11 @@ describe("paymentOf with a difference paid on a second collection", () => {
       payments: [{ provider_id: "pp_stripe_stripe", data: { id: "pi_extra" } }],
       ...over,
     });
-  const read = (collections: unknown[]) =>
-    paymentOf(collections as MedusaOrderDetailRow["payment_collections"], 7100);
+  const read = (collections: unknown[], total = 7100) =>
+    paymentOf(
+      collections as MedusaOrderDetailRow["payment_collections"],
+      total,
+    );
 
   it("shows everything that was taken, and keeps the hold and the Stripe id of the first", () => {
     const payment = read([card(), extra()]);
@@ -1665,6 +1668,17 @@ describe("paymentOf with a difference paid on a second collection", () => {
     assert.equal(payment?.toCapture, 4700);
   });
 
+  it("a refund of the difference leaves the waiting hold as it is", () => {
+    const hold = card({ status: "authorized", captured_amount: 0 });
+    const all = read([hold, extra({ refunded_amount: 2400 })], 4700);
+    assert.equal(all?.state, "AUTHORIZED");
+    assert.equal(all?.toCapture, 4700);
+    assert.equal(all?.refunded, 2400);
+    const part = read([hold, extra({ refunded_amount: 400 })], 6700);
+    assert.equal(part?.state, "AUTHORIZED");
+    assert.equal(part?.toCapture, 4700);
+  });
+
   it("a refund on either collection is a part refund; the whole of both is a refund", () => {
     const second = read([card(), extra({ refunded_amount: 2400 })]);
     assert.equal(second?.state, "PARTIALLY_REFUNDED");
@@ -1678,11 +1692,17 @@ describe("paymentOf with a difference paid on a second collection", () => {
     assert.equal(both?.state, "REFUNDED");
   });
 
-  it("a called-off collection is not counted", () => {
-    const payment = read([
+  it("a canceled collection counts by its money only", () => {
+    const empty = read([
       card(),
       extra({ status: "canceled", captured_amount: 0 }),
     ]);
-    assert.equal(payment?.captured, 4700);
+    assert.equal(empty?.captured, 4700);
+    // a called-off order: every collection is canceled, the money still shows
+    const calledOff = read([
+      card({ status: "canceled" }),
+      extra({ status: "canceled" }),
+    ]);
+    assert.equal(calledOff?.captured, 7100);
   });
 });

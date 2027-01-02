@@ -212,18 +212,16 @@ export function paymentOf(
   /*
     A DIFFERENCE PAID BY LINK STANDS ON A SECOND COLLECTION: an order that got
     more expensive than its hold keeps the first collection, and the buyer pays
-    the rest on a new one. What was taken and what went back is the sum of the
-    live ones; the hold (state, authorized amount, Stripe id) stays the first
-    one's, because that is what the dispatch captures and the release lets go.
+    the rest on a new one. What was taken and what went back is the sum of all
+    of them (a canceled one without money adds nothing); the hold (authorized
+    amount, Stripe id, and the state while it waits) stays the first one's,
+    because that is what the dispatch captures and the release lets go.
   */
-  const others = (collections ?? []).filter(
-    (other) => other !== collection && other.status !== "canceled",
-  );
+  const others = (collections ?? []).filter((other) => other !== collection);
   const otherCaptured = sumOf(others.map((other) => other.captured_amount));
+  const otherRefunded = sumOf(others.map((other) => other.refunded_amount));
   const captured = sumOf([collection.captured_amount, otherCaptured]);
-  const refunded = sumOf(
-    [collection, ...others].map((each) => each.refunded_amount),
-  );
+  const refunded = sumOf([collection.refunded_amount, otherRefunded]);
   const firstState = paymentStateOf({
     provider_id: providerId,
     status: collection.status,
@@ -231,8 +229,9 @@ export function paymentOf(
     captured_amount: collection.captured_amount,
     refunded_amount: collection.refunded_amount,
   });
+  // while nothing was taken from the first one, a refund elsewhere does not end its hold
   const state =
-    refunded > 0
+    refunded > 0 && Number(collection.captured_amount ?? 0) > 0
       ? paymentStateOf({
           provider_id: providerId,
           status: collection.status,
@@ -250,8 +249,11 @@ export function paymentOf(
         : collection.amount != null
           ? Number(collection.amount)
           : null,
-    // while the hold waits, what was already paid on top is not taken again
-    toCapture: state === "AUTHORIZED" ? whole(total - otherCaptured) : total,
+    // while the hold waits, what was paid on top and stayed is not taken again (as the shop captures)
+    toCapture:
+      state === "AUTHORIZED"
+        ? whole(total - (otherCaptured - otherRefunded))
+        : total,
     captured,
     refunded,
     // CSAK az azonosító: a PaymentIntent többi mezője (a client_secret is) a szerveren marad
