@@ -328,7 +328,7 @@ describe("a scan into the search field", () => {
     expect(screen.queryByTestId("pos-unsold-scans")).toBeNull();
   });
 
-  it("a recorded sale takes the line with it", async () => {
+  it("a recorded sale takes the line with it, and its message names the codes that were left out", async () => {
     api.createSale.mockResolvedValue(sold);
     await cartWithOne();
     shop();
@@ -341,6 +341,43 @@ describe("a scan into the search field", () => {
     await recorded();
     expect(screen.queryByTestId("pos-unsold-scans")).toBeNull();
     expect(api.createSale).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByText(
+        new RegExp(`1 beolvasott kód nem került az eladásba: ${CODE}\\.`),
+      ),
+    ).toBeVisible();
+  });
+
+  it("a recorded internal use names them too, and a sale with nothing left out says nothing of it", async () => {
+    api.createSale.mockResolvedValue(sold);
+    api.createInternalUse.mockResolvedValue({
+      detail: { id: "use-1", number: "BF-0001" },
+      stockWarnings: [],
+    });
+    await cartWithOne();
+    fireEvent.click(pay());
+    await recorded();
+    expect(screen.queryByText(/beolvasott kód nem került/)).toBeNull();
+
+    shop();
+    over("SKU-1");
+    await pause();
+    over(CODE);
+    await pause();
+    fireEvent.click(screen.getByRole("button", { name: "Belső felhasználás" }));
+    fireEvent.change(screen.getByRole("textbox", { name: /Miért vették ki/ }), {
+      target: { value: "bemutató" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Belső felhasználás rögzítése" }),
+    );
+
+    await screen.findByText("Belső felhasználás rögzítve: BF-0001");
+    expect(
+      screen.getByText(
+        new RegExp(`1 beolvasott kód nem került a rögzítésbe: ${CODE}\\.`),
+      ),
+    ).toBeVisible();
   });
 
   it("the payment waits for a scan on its way, and what it brings is in the sale", async () => {
