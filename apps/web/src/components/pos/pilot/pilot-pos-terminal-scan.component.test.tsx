@@ -136,6 +136,11 @@ describe("a number field of the till's cart and the scanner", () => {
       expect(field(name).value).toBe(before);
       expect(search().value).toBe(code);
       expect(document.activeElement).toBe(search());
+      // selected, so the next scan replaces it
+      expect([search().selectionStart, search().selectionEnd]).toEqual([
+        0,
+        code.length,
+      ]);
       expect(screen.getByRole("status").textContent).toMatch(
         /Hozzáadva|A vonalkód egy szám mezőjébe került/,
       );

@@ -31,7 +31,14 @@ import {
   type PosSaleResult,
 } from "@acropora/types";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import {
@@ -547,7 +554,7 @@ export function PilotPosTerminalPage() {
   };
 
   // a code moved over from a number field is in the search field only after the render
-  useEffect(() => {
+  useLayoutEffect(() => {
     const input = searchInputRef.current;
     if (fromNumberField && input?.value === fromNumberField.code)
       input.select();
