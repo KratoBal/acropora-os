@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   getSale: vi.fn(),
   createInternalUse: vi.fn(),
   listInternalUses: vi.fn(),
+  webshopOrders: vi.fn(async () => ({ state: "READ", ordered: 0 })),
 }));
 vi.mock("@/lib/api/pos", () => ({ posApi: api }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
