@@ -286,7 +286,7 @@ describe(
         ),
       );
       // the other suites' rows in the shared database are counted at their own stock, so only these ten change
-      assert.deepEqual(await service.closePreview(id), { zeroedLines: 10 });
+      assert.equal((await service.closePreview(id)).zeroedLines, 10);
 
       // goods arrive after the window was opened: the eleventh
       await prisma.stockItem.updateMany({
@@ -318,12 +318,216 @@ describe(
         "UPLOADED",
       );
 
-      assert.deepEqual(await service.closePreview(id), { zeroedLines: 11 });
+      assert.equal((await service.closePreview(id)).zeroedLines, 11);
       await service.applyCorrection(id, userId, 11);
       assert.equal(await stockOf(stocked[0]!.id), 0);
       assert.equal(await stockOf(arrived.id), 0);
       // a closed count has nothing left to zero
-      assert.deepEqual(await service.closePreview(id), { zeroedLines: 0 });
+      assert.deepEqual(await service.closePreview(id), {
+        zeroedLines: 0,
+        suspiciousLines: [],
+      });
+    });
+
+    /*
+      KETTEN UGYANAZT A TERMÉKET (barracuda, #3875). MI PIROSÍT: a később érkező szám szó nélkül felülírja a másikét; két egyszerre
+      érkező mentés mindkettője beíródik; az elveszett válasz ismétlése ütközés; egy régi lap más számát írja felül.
+    */
+    describe("a line's number goes only over what the page saw", () => {
+      let other = "";
+      before(async () => {
+        other = (
+          await prisma.user.create({
+            data: {
+              email: `${PREFIX.toLowerCase()}-other@example.invalid`,
+              displayName: `${PREFIX} masik`,
+              role: "OWNER",
+            },
+            select: { id: true },
+          })
+        ).id;
+      });
+      const counted = async (lineId: string) => {
+        const row = await prisma.inventoryCountLine.findUniqueOrThrow({
+          where: { id: lineId },
+          select: { countedQty: true, countedById: true },
+        });
+        return [row.countedQty?.toNumber() ?? null, row.countedById];
+      };
+      const started = async () => {
+        const id = await startedCount();
+        const line = await prisma.inventoryCountLine.findFirstOrThrow({
+          where: { inventoryCountId: id, variantId: positive.id },
+          select: { id: true },
+        });
+        return { id, lineId: line.id };
+      };
+      const changed = (message: RegExp) => (error: unknown) => {
+        assert.ok(error instanceof ConflictException);
+        const body = error.getResponse() as Record<string, unknown>;
+        assert.equal(body.code, "INVENTORY_COUNT_LINE_CHANGED");
+        assert.match(String(body.message), message);
+        return true;
+      };
+
+      it("refuses a number over one the page did not see, naming who wrote it, and takes the sum over it", async () => {
+        const { id, lineId } = await started();
+        await service.updateLineCount(id, lineId, 5, other, {
+          seenCountedQty: null,
+        });
+        await assert.rejects(
+          service.updateLineCount(id, lineId, 3, userId, {
+            seenCountedQty: null,
+          }),
+          changed(/LELTARINT masik közben már beírt egy számot \(5\)/),
+        );
+        assert.deepEqual(await counted(lineId), [5, other]);
+        const sum = { seenCountedQty: 5 };
+        await service.updateLineCount(id, lineId, 8, userId, sum);
+        assert.deepEqual(await counted(lineId), [8, userId]);
+        // the same request once more (a double click): it is not added again
+        await assert.rejects(
+          service.updateLineCount(id, lineId, 8, userId, sum),
+          changed(/beírt egy számot \(8\)/),
+        );
+        await service.updateLineCount(id, lineId, 8, userId, {
+          ...sum,
+          repeat: true,
+        });
+        assert.deepEqual(await counted(lineId), [8, userId]);
+      });
+
+      it("takes a repeat for the same save only from the same person, and only when the page says it is one", async () => {
+        const { id, lineId } = await started();
+        const first = { seenCountedQty: null };
+        await service.updateLineCount(id, lineId, 5, userId, first);
+        // five more on the other shelf
+        await assert.rejects(
+          service.updateLineCount(id, lineId, 5, userId, first),
+          changed(/\(5\)/),
+        );
+        await assert.rejects(
+          service.updateLineCount(id, lineId, 5, other, {
+            ...first,
+            repeat: true,
+          }),
+          changed(/\(5\)/),
+        );
+        await service.updateLineCount(id, lineId, 5, userId, {
+          ...first,
+          repeat: true,
+        });
+        assert.deepEqual(await counted(lineId), [5, userId]);
+      });
+
+      it("of two saves at once one is written and the other is refused, every time", async () => {
+        const { id, lineId } = await started();
+        for (let round = 0; round < 10; round += 1) {
+          await prisma.inventoryCountLine.update({
+            where: { id: lineId },
+            data: { countedQty: null, countedById: null, countedAt: null },
+          });
+          const results = await Promise.allSettled([
+            service.updateLineCount(id, lineId, 11, userId, {
+              seenCountedQty: null,
+            }),
+            service.updateLineCount(id, lineId, 22, other, {
+              seenCountedQty: null,
+            }),
+          ]);
+          assert.deepEqual(results.map((row) => row.status).sort(), [
+            "fulfilled",
+            "rejected",
+          ]);
+          const won = results[0]!.status === "fulfilled";
+          assert.deepEqual(
+            await counted(lineId),
+            won ? [11, userId] : [22, other],
+          );
+        }
+      });
+
+      it("an older page corrects its own number and fills an empty or 0 line, but does not write over another's", async () => {
+        const { id, lineId } = await started();
+        await service.updateLineCount(id, lineId, 5, userId);
+        await service.updateLineCount(id, lineId, 6, userId);
+        await assert.rejects(
+          service.updateLineCount(id, lineId, 3, other),
+          changed(/Frissítsd a lapot/),
+        );
+        await service.updateLineCount(id, lineId, 0, userId);
+        await service.updateLineCount(id, lineId, 3, other);
+        assert.deepEqual(await counted(lineId), [3, other]);
+      });
+
+      it("writes nothing into a count closed between the check and the write", async () => {
+        const { id, lineId } = await started();
+        await prisma.inventoryCount.update({
+          where: { id },
+          data: { status: "CORRECTED" },
+        });
+        await assert.rejects(
+          new InventoryCountRepository().updateLineCount(
+            id,
+            lineId,
+            "5",
+            userId,
+            { seenCountedQty: null },
+          ),
+          /közben lezárták/,
+        );
+        assert.deepEqual(await counted(lineId), [null, null]);
+      });
+    });
+
+    /*
+      GYANÚSAN NAGY SZÁM (acrobot 88646; barracuda, #3875). MI PIROSÍT: a szerver pipa nélkül, a régi lap kérésére vagy egy másik
+      számra szóló pipával is lezár; az elutasított lezárás bármit könyvel.
+    */
+    it("does not close with a suspiciously large number that was not confirmed as it stands now", async () => {
+      const id = await countedCount({ [positive.sku]: 500 });
+      const mine = (await service.closePreview(id)).suspiciousLines.filter(
+        (line) => line.sku === positive.sku,
+      );
+      assert.deepEqual(
+        mine.map((line) => [line.expectedQty, line.countedQty]),
+        [["10", "500"]],
+      );
+      const key = `${mine[0]!.lineId}:500`;
+      const refused = (error: unknown) => {
+        assert.ok(error instanceof ConflictException);
+        const body = error.getResponse() as Record<string, unknown>;
+        assert.equal(body.code, "INVENTORY_COUNT_SUSPICIOUS_NOT_CONFIRMED");
+        return true;
+      };
+      // a page that does not know the list
+      await assert.rejects(service.applyCorrection(id, userId), refused);
+      // ticked at 500, and 5000 by the close
+      await prisma.inventoryCountLine.update({
+        where: { id: mine[0]!.lineId },
+        data: { countedQty: 5000 },
+      });
+      await assert.rejects(
+        service.applyCorrection(id, userId, 0, [key]),
+        refused,
+      );
+      assert.equal(
+        await prisma.stockMovement.count({ where: { referenceId: id } }),
+        0,
+      );
+      await prisma.inventoryCountLine.update({
+        where: { id: mine[0]!.lineId },
+        data: { countedQty: 500 },
+      });
+      await service.applyCorrection(id, userId, 0, [key]);
+      const stock = await prisma.stockItem.findFirstOrThrow({
+        where: { variantId: positive.id },
+      });
+      assert.equal(stock.onHand.toNumber(), 500);
+      await prisma.stockItem.updateMany({
+        where: { variantId: positive.id },
+        data: { onHand: 10 },
+      });
     });
 
     it("ten stocked lines to zero close without a confirmation", async () => {
@@ -332,7 +536,7 @@ describe(
       const id = await countedCount(
         Object.fromEntries(rows.map((row) => [row.sku, 0])),
       );
-      assert.deepEqual(await service.closePreview(id), { zeroedLines: 10 });
+      assert.equal((await service.closePreview(id)).zeroedLines, 10);
       await service.applyCorrection(id, userId);
       assert.equal(
         (await prisma.inventoryCount.findUniqueOrThrow({ where: { id } }))

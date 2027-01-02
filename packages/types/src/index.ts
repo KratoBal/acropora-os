@@ -1202,16 +1202,28 @@ export type {
   InventoryCountMissingLines,
   InventoryCountSortField,
   InventoryCountStatus,
+  InventoryCountSuspiciousLine,
   InventoryCountUploadResult,
+  UpdateInventoryCountLineInput,
 } from "./inventory-count.js";
 export {
+  INVENTORY_COUNT_LINE_CHANGED,
   INVENTORY_COUNT_OPEN_STATUSES,
   INVENTORY_COUNT_SORT_FIELDS,
+  INVENTORY_COUNT_SUSPICIOUS_NOT_CONFIRMED,
   INVENTORY_COUNT_ZEROED_NOT_CONFIRMED,
   INVENTORY_COUNT_ZEROED_WITHOUT_TICK,
   isOpenInventoryCount,
+  isSuspiciousCount,
   needsZeroedTick,
+  suspiciousLineKey,
 } from "./inventory-count.js";
+export {
+  huLayoutScanCandidate,
+  MAX_STOCK_QUANTITY,
+  repairScannedText,
+  stockQuantityRefusal,
+} from "./hand-scanner.js";
 export { IMPORT_ISSUE_SEVERITIES } from "./integrations/import-staging.js";
 export type {
   BrandResolutionCandidate,

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Inject,
   Injectable,
@@ -6,6 +7,7 @@ import {
   Optional,
 } from "@nestjs/common";
 import { Prisma, prisma } from "@acropora/database";
+import { stockQuantityRefusal } from "@acropora/types";
 
 import {
   ensureMainWarehouse,
@@ -62,6 +64,9 @@ export class StockCorrectionService {
     body: StockCorrectionRequestDto,
     actorUserId: string,
   ): Promise<StockCorrectionResult> {
+    // a barcode scanned into the new stock's field
+    const refusal = stockQuantityRefusal(Number(body.onHand));
+    if (refusal) throw new BadRequestException(refusal);
     try {
       return await this.database.$transaction(async (tx) =>
         postStockCorrection(tx, {

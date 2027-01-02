@@ -62,7 +62,7 @@ function renderTable({
         newShopOnly,
         canManage,
         lineDrafts,
-        savingLineId: null,
+        savingLineIds: [],
         setDraft,
         saveLineCount,
       })}
@@ -184,7 +184,7 @@ describe("countLineColumns", () => {
         status,
         canManage: true,
         lineDrafts: {},
-        savingLineId: null,
+        savingLineIds: [],
         setDraft: vi.fn(),
         saveLineCount: vi.fn(),
       })

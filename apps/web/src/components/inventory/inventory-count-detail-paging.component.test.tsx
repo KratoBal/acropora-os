@@ -76,7 +76,7 @@ beforeEach(() => {
 
 describe("countLinesView", () => {
   it("pages, searches the SKU and the name, and keeps only the uncounted on request", () => {
-    const first = countLinesView("UPLOADED", lines, {
+    const first = countLinesView(lines, {
       search: "",
       pendingOnly: false,
       page: 1,
@@ -84,27 +84,27 @@ describe("countLinesView", () => {
     expect(first.rows).toHaveLength(COUNT_LINE_PAGE_SIZE);
     expect(first.totalPages).toBe(3);
     expect(
-      countLinesView("UPLOADED", lines, {
+      countLinesView(lines, {
         search: "",
         pendingOnly: false,
         page: 3,
       }).rows,
     ).toHaveLength(20);
     expect(
-      countLinesView("UPLOADED", lines, {
+      countLinesView(lines, {
         search: "korallsó",
         pendingOnly: false,
         page: 1,
       }).rows.map((row) => row.id),
     ).toEqual(["line-77"]);
     expect(
-      countLinesView("UPLOADED", lines, {
+      countLinesView(lines, {
         search: "sku-0012",
         pendingOnly: false,
         page: 1,
       }).rows.map((row) => row.id),
     ).toEqual(["line-12"]);
-    const pending = countLinesView("UPLOADED", lines, {
+    const pending = countLinesView(lines, {
       search: "",
       pendingOnly: true,
       page: 1,
@@ -114,7 +114,7 @@ describe("countLinesView", () => {
   });
 
   it("a page past the end shows the last one there is", () => {
-    const view = countLinesView("UPLOADED", lines, {
+    const view = countLinesView(lines, {
       search: "",
       pendingOnly: true,
       page: 3,
