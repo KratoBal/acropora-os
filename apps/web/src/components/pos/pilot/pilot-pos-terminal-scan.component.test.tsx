@@ -358,7 +358,7 @@ describe("a scan into the search field", () => {
     expect(screen.queryByText(/beolvasott kód nem került/)).toBeNull();
 
     shop();
-    over("RS-RM500");
+    over("SKU-1");
     await pause();
     over(CODE);
     await pause();

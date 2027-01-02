@@ -2235,7 +2235,10 @@ describe("PurchaseInvoiceEuEditorPage receiving", () => {
       await screen.findByText("Teszt termék");
       fireEvent.click(await screen.findByText(supplier.name));
       scan(UNKNOWN);
-      await screen.findByRole("status");
+      // the prefill has a status of its own: the entry itself is what must be there before the save
+      await waitFor(() =>
+        expect(line()).toContain(`Nem került fel: ${UNKNOWN}`),
+      );
     };
 
     it("goes with the saved invoice, and the message of the save names it", async () => {
