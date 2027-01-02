@@ -2233,7 +2233,8 @@ describe("PilotPosTerminalPage: a loyalty card read at the till", () => {
     expect(productField().value).toBe("");
   });
 
-  const pay = () => screen.getByRole("button", { name: /^(Fizetés|Vevő keresése)/ });
+  const pay = () =>
+    screen.getByRole("button", { name: /^(Fizetés|Vevő keresése)/ });
   const putInCart = async () => {
     api.searchProducts.mockResolvedValue([{ ...searchResult, exactSku: true }]);
     read(productField(), searchResult.sku);
