@@ -5,9 +5,11 @@ import { retryOnSerializationConflict } from "./transaction-retry.util.js";
 
 class FakePrismaKnownRequestError extends Error {
   code: string;
-  constructor(code: string, message = "fake prisma error") {
+  meta?: unknown;
+  constructor(code: string, message = "fake prisma error", meta?: unknown) {
     super(message);
     this.code = code;
+    this.meta = meta;
   }
 }
 
@@ -58,6 +60,38 @@ describe("retryOnSerializationConflict", () => {
         error instanceof FakePrismaKnownRequestError && error.code === "P2002",
     );
     assert.equal(calls, 1);
+  });
+
+  it("retries a serialization failure and a deadlock Prisma does not name, and no other unnamed error", async () => {
+    const callsFor = async (error: unknown) => {
+      let calls = 0;
+      await retryOnSerializationConflict(async () => {
+        calls += 1;
+        if (calls === 1) throw error;
+      }).catch(() => undefined);
+      return calls;
+    };
+    const unknown = (text: string, name = "PrismaClientUnknownRequestError") =>
+      Object.assign(new Error(text), { name });
+    const DEADLOCK =
+      'PostgresError { code: "40P01", message: "deadlock detected", severity: "ERROR" }';
+    const raw = (meta?: unknown, code = "P2010") =>
+      new FakePrismaKnownRequestError(code, "x", meta);
+    assert.deepEqual(
+      [
+        await callsFor(raw({ code: "40001" })),
+        await callsFor(raw({ code: "40P01" })),
+        // a broken constraint, a raw error without its state, and the state on another Prisma error
+        await callsFor(raw({ code: "23505" })),
+        await callsFor(raw()),
+        await callsFor(raw({ code: "40P01" }, "P2002")),
+        // a model write's deadlock has no Prisma code, only its text
+        await callsFor(unknown(DEADLOCK)),
+        await callsFor(unknown(DEADLOCK.replace("40P01", "23505"))),
+        await callsFor(unknown(DEADLOCK, "Error")),
+      ],
+      [2, 2, 1, 1, 1, 2, 1, 1],
+    );
   });
 
   it("gives up and rethrows the P2034 error after exhausting maxAttempts, never exceeding the cap", async () => {
