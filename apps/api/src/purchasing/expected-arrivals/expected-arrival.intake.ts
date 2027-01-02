@@ -148,10 +148,18 @@ export function placeDocument(
       sameFile(document) ||
       (sameNumber(document) && document.content === incoming.content),
   );
-  // a vouched document is no copy of an unvouched one: it stands in its place, though a person set that one aside
+  // a vouched document is no copy of an unvouched one: it stands in its place, though a person set that one aside.
+  // Unless a vouched version came after that one: then it is the original sent again, and the correction stays.
+  const corrected = (copy: PlacedDocument) =>
+    existing.some(
+      (document) =>
+        document.trusted &&
+        sameNumber(document) &&
+        document.receivedAt.getTime() > copy.receivedAt.getTime(),
+    );
   const standing =
     arrivalOpen && incoming.trusted
-      ? copies.filter((document) => document.trusted)
+      ? copies.filter((document) => document.trusted || corrected(document))
       : copies;
   if (standing.length > 0) return { status: "DUPLICATE" };
 
