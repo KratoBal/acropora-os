@@ -23,6 +23,7 @@ import {
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const PAYMENT_STATES: WebshopOrderPaymentState[] = [
   "AWAITING",
+  "ON_RECEIPT",
   "AUTHORIZED",
   "CAPTURED",
   "PARTIALLY_CAPTURED",
