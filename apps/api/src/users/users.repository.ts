@@ -20,6 +20,7 @@ import { hashPassword } from "./password.util.js";
 import { retryOnSerializationConflict } from "../common/transaction-retry.util.js";
 import { revokeUserSessions } from "./session-revocation.js";
 import { DEFAULT_SIGNING_CODE } from "../worksheets/worksheet-signing-code.js";
+import { actorRoleOf } from "./user-actor.js";
 import { isAdminRole, userAuditMetadata } from "./user-audit.js";
 import { USER_LIST_SORT } from "./user-list-sort.js";
 import { recordPermissionChange } from "./user-permissions.repository.js";
@@ -43,22 +44,6 @@ type AccountRow = {
 
 const isActiveOwner = (row: AccountRow) =>
   row.role === "OWNER" && row.isActive && !row.isServiceAccount;
-
-/**
- * THE RULES ARE ASKED INSIDE THE WRITING TRANSACTION, from the rows as they
- * stand then: both the person's role and the account's may have changed since
- * the page was opened. An unknown person has the least right there is.
- */
-async function actorRoleOf(
-  tx: Prisma.TransactionClient,
-  actorId: string,
-): Promise<UserRole> {
-  const actor = await tx.user.findUnique({
-    where: { id: actorId },
-    select: { role: true },
-  });
-  return actor?.role ?? "VIEWER";
-}
 
 function refuse(problem: string | null): void {
   if (problem) throw new ForbiddenException(problem);
