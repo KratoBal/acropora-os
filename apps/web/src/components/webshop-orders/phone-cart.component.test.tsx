@@ -238,10 +238,28 @@ describe("a new telephone cart", () => {
     expect(api.list).not.toHaveBeenCalled();
   });
 
-  it("an unanswered question about it does not stand in the way", async () => {
-    api.ready.mockRejectedValue(new Error("most nem"));
+  it.each([
+    [
+      "the shop",
+      () => api.ready.mockResolvedValue({ ready: true, unanswered: true }),
+    ],
+    [
+      "our own server",
+      () => api.ready.mockRejectedValue(new Error("most nem")),
+    ],
+  ])(
+    "an unanswered question about it does not stand in the way, and the page says it (%s)",
+    async (_who, answer) => {
+      answer();
+      await openNew();
+      expect(button("Kosár összerakása")).toBeVisible();
+      expect(screen.getByText(/A webshop most nem felelt/)).toBeVisible();
+    },
+  );
+
+  it("an answered question adds no warning", async () => {
     await openNew();
-    expect(button("Kosár összerakása")).toBeVisible();
+    expect(screen.queryByText(/A webshop most nem felelt/)).toBeNull();
   });
 
   it("the last carts: where each stands, and one the shop did not give back", async () => {

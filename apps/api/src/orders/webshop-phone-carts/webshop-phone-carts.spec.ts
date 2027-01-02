@@ -463,9 +463,27 @@ describe("what the service asks from the shop", () => {
       await ready(refused(404, { message: "Nincs ilyen telefonos kosár." })),
       { ready: true },
     );
-    assert.deepEqual(await ready(new TypeError("fetch failed")), {
-      ready: true,
+    for (const failure of [
+      new TypeError("fetch failed"),
+      new DOMException("The operation timed out.", "TimeoutError"),
+      refused(502, "Bad gateway"),
+    ])
+      assert.deepEqual(await ready(failure), {
+        ready: true,
+        unanswered: true,
+      });
+  });
+
+  it("asks that question with a five second limit of its own", async () => {
+    const limits: (number | undefined)[] = [];
+    const { service } = setup({
+      get: async (_id, timeoutMs) => {
+        limits.push(timeoutMs);
+        return shopCart();
+      },
     });
+    assert.deepEqual(await service.ready(), { ready: true });
+    assert.deepEqual(limits, [5_000]);
   });
 
   it("our sentence comes before the web proxy's 50 seconds, the reading after a link included", async () => {

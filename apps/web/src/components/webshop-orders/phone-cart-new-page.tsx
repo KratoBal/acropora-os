@@ -9,6 +9,7 @@ import {
   WEBSHOP_PHONE_CART_LIMITS,
   type WebshopPhoneCartCustomer,
   type WebshopPhoneCartItemInput,
+  type WebshopPhoneCartReady,
   type WebshopPhoneCartRow,
 } from "@acropora/types";
 import { PilotPageHeader, Skeleton } from "@acropora/ui";
@@ -75,21 +76,24 @@ export function PhoneCartNewPage() {
   );
 }
 
-/** While the running shop has no telephone carts, nobody fills the form in for nothing. An unanswered question does not stand in the way. */
+/**
+ * While the running shop has no telephone carts, nobody fills the form in for nothing. An unanswered question does not stand in the way,
+ * and the page says that it was not answered.
+ */
 function Ready({ token, children }: { token: string; children: ReactNode }) {
-  const [ready, setReady] = useState<boolean | null>(null);
+  const [answer, setAnswer] = useState<WebshopPhoneCartReady | null>(null);
   useEffect(() => {
     let live = true;
     webshopPhoneCartsApi.ready(token).then(
-      (answer) => live && setReady(answer.ready),
-      () => live && setReady(true),
+      (got) => live && setAnswer(got),
+      () => live && setAnswer({ ready: true, unanswered: true }),
     );
     return () => {
       live = false;
     };
   }, [token]);
-  if (ready === null) return <Skeleton className="h-48" />;
-  if (!ready)
+  if (answer === null) return <Skeleton className="h-48" />;
+  if (!answer.ready)
     return (
       <p
         role="status"
@@ -99,7 +103,21 @@ function Ready({ token, children }: { token: string; children: ReactNode }) {
         tudsz kosarat összerakni.
       </p>
     );
-  return children;
+  return (
+    <>
+      {answer.unanswered ? (
+        <p
+          role="status"
+          className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-300"
+        >
+          A webshop most nem felelt, ezért nem tudjuk, fel tudja-e venni a
+          telefonos rendelést. Az űrlapot kitöltheted, de a kosár csak akkor jön
+          létre, ha a bolt újra felel.
+        </p>
+      ) : null}
+      {children}
+    </>
+  );
 }
 
 function NewCart({ token }: { token: string }) {
