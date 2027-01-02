@@ -20,6 +20,7 @@ import {
   stockDeltasOf,
   type CorrectionVariant,
 } from "./purchase-invoice-correction.plan.js";
+import { reopenPurchaseReview } from "../billing/purchase-incoming.js";
 
 /** The movements a correction posts are tied to the invoice by this reference, apart from the recording's own (`PurchaseInvoice`): the cancel reads both. */
 export const CORRECTION_REFERENCE_TYPE = "PurchaseInvoiceCorrection";
@@ -228,6 +229,15 @@ export class PurchaseInvoiceCorrectionService {
           });
         }
       }
+      // a draft's amounts in the incoming review come from its lines; linking a product alone does not change them
+      const amountsChanged =
+        isDraft &&
+        planned.some(
+          (change) => change.quantityAfter !== change.quantityBefore,
+        );
+      const { withdrawnRowId } = amountsChanged
+        ? await reopenPurchaseReview(tx, id, userId)
+        : { withdrawnRowId: null };
       // the invoice's own state moves, so the next editor sees it changed
       await tx.purchaseInvoice.update({
         where: { id },
@@ -244,6 +254,7 @@ export class PurchaseInvoiceCorrectionService {
           metadata: {
             note: input.note?.trim() || null,
             movementIds,
+            ...(withdrawnRowId ? { incomingWithdrawn: withdrawnRowId } : {}),
             changes: planned.map((change) => ({
               lineId: change.lineId,
               sku: change.sku,

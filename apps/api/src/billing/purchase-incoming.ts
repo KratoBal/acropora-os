@@ -1087,9 +1087,9 @@ export async function followPurchaseEdit(
   return { id: row.id, superseded: false };
 }
 
-/** What the review page says when a typed amount stayed while the invoice got another line. */
-export const LINE_ADDED_WARNING =
-  "Tétel került a beszerzési számlához: a kézzel beírt vagy a dokumentumból olvasott összeget vesd össze a számlával.";
+/** What the review page says when a typed amount stayed while the invoice's lines changed. */
+export const LINES_CHANGED_WARNING =
+  "A beszerzési számla tételei módosultak: a kézzel beírt vagy a dokumentumból olvasott összeget vesd össze a számlával.";
 
 const AMOUNT_FIELDS = ["netAmount", "vatAmount", "grossAmount"] as const;
 
@@ -1097,7 +1097,7 @@ const AMOUNT_FIELDS = ["netAmount", "vatAmount", "grossAmount"] as const;
  * A DRAFT'S LINES CHANGED, ITS REVIEW STARTS AGAIN (card 174331a5, barracuda #3916). An approved row of the purchase goes back to
  * review, and the stored reading's amounts that came from the lines (source PURCHASE) follow the lines as they are now: the review
  * page offers the stored values, so without this the old sum would be approved again. An amount a person typed, or one read from
- * the document, stays, and the reading says a line was added.
+ * the document, stays, and the reading says the lines changed.
  *
  * A row marked „Nem könyvelendő” or „Papíron megvan” is refused: a withdrawn row would lose the mark without a word, and the invoice
  * or its PDF could go to the accountant again.
@@ -1139,7 +1139,7 @@ export async function reopenPurchaseReview(
     >`SELECT "notBookable", "paperOriginalAt" FROM "IncomingBillingDocument" WHERE "id" = ${row.id} FOR UPDATE`;
     if (marks?.notBookable || marks?.paperOriginalAt)
       throw new ConflictException(
-        "A számla a bejövő számlák között „Nem könyvelendő” vagy „Papíron megvan” jelölést visel, és ez a sor hozzáadásával elveszne. Vedd le ott a jelölést, add hozzá a sort, majd az újbóli jóváhagyás után jelöld meg ismét.",
+        "A számla a bejövő számlák között „Nem könyvelendő” vagy „Papíron megvan” jelölést visel, és ez a tételek módosításával elveszne. Vedd le ott a jelölést, módosítsd a tételeket, majd az újbóli jóváhagyás után jelöld meg ismét.",
       );
   }
   const withdrawnRowId = await withdrawPurchaseRow(
@@ -1193,8 +1193,8 @@ export async function reopenPurchaseReview(
         ...Object.fromEntries(
           fromLines.map((field) => [field, amounts[field]]),
         ),
-        ...(kept && !warnings.includes(LINE_ADDED_WARNING)
-          ? { warnings: [...warnings, LINE_ADDED_WARNING] }
+        ...(kept && !warnings.includes(LINES_CHANGED_WARNING)
+          ? { warnings: [...warnings, LINES_CHANGED_WARNING] }
           : {}),
       },
     });

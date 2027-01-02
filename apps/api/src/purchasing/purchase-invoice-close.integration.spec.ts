@@ -7,7 +7,7 @@ import { Prisma, prisma } from "@acropora/database";
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import { IncomingReviewService } from "../billing/foreign-invoice/incoming-review.service.js";
 import {
-  LINE_ADDED_WARNING,
+  LINES_CHANGED_WARNING,
   loadPurchaseSubjects,
 } from "../billing/purchase-incoming.js";
 import { InvoiceCollectionRepository } from "../missing-invoices/collection/invoice-collection.repository.js";
@@ -735,7 +735,7 @@ describe(
         );
       });
 
-      it("a typed amount stays, and the reading says a line was added", async () => {
+      it("a typed amount stays, and the reading says the lines changed", async () => {
         const { item, add, readingOf } = await seen("rev-typed");
         const { values } = await reviews.review(item);
         await reviews.save(
@@ -754,8 +754,38 @@ describe(
             reading.grossAmount?.toFixed(2),
             reading.warnings,
           ],
-          ["4000.00", "100.00", "2100.00", [LINE_ADDED_WARNING]],
+          ["4000.00", "100.00", "2100.00", [LINES_CHANGED_WARNING]],
         );
+      });
+
+      it("a quantity corrected on the draft reopens the review; linking a product alone does not", async () => {
+        const { item, draft, rowOf, readingOf } = await seen("rev-corrected");
+        await reviews.approve(item, null, userId);
+        const [line] = await prisma.purchaseInvoiceLine.findMany({
+          where: { purchaseInvoiceId: draft.id },
+        });
+        const other = await variant("rev-corrected-c", "ACROPORA");
+
+        await corrections.correct(
+          draft.id,
+          {
+            expectedUpdatedAt: await fresh(draft.id),
+            lines: [{ lineId: line!.id, variantId: other.id }],
+          },
+          userId,
+        );
+        assert.ok(await rowOf(), "KEPT-ON-LINK");
+
+        await corrections.correct(
+          draft.id,
+          {
+            expectedUpdatedAt: await fresh(draft.id),
+            lines: [{ lineId: line!.id, actualQuantity: 3 }],
+          },
+          userId,
+        );
+        assert.equal(await rowOf(), null, "WITHDRAWN");
+        assert.equal((await readingOf()).netAmount?.toFixed(2), "3000.00");
       });
 
       it("a marked row refuses the line, and nothing changes", async () => {
