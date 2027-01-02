@@ -3263,6 +3263,79 @@ describe("WebshopOrderDetailPage", () => {
     expect(last.queryByText(/egységárát igazítsd/)).toBeNull();
   });
 
+  // a swap is not refused for its sum (acrobot 89548): the window says what to do about money that already came in
+  describe("a swap on money that has come in", () => {
+    const over = "Ennél több nem lehet.";
+    const full = {
+      max: 20840,
+      over,
+      min: 20840,
+      under: "A számla nem állítható ki.",
+    };
+    const swapTo = async (
+      price: number | null,
+      lineTotalLimits: WebshopOrderDetail["lineTotalLimits"],
+    ) => {
+      api.replacementVariants.mockResolvedValue([
+        { variantId: "v9", title: "Másik só", sku: "MS-1", price },
+      ]);
+      const { open } = await openPrice({ ...held, lineTotalLimits });
+      const swap = open("Termék cseréje");
+      fireEvent.change(swap.getByLabelText("Termék keresése"), {
+        target: { value: "só" },
+      });
+      fireEvent.click(swap.getByRole("button", { name: "Keresés" }));
+      fireEvent.click(await swap.findByRole("radio", { name: /Másik só/ }));
+      return swap;
+    };
+    const said = (swap: Awaited<ReturnType<typeof swapTo>>) =>
+      plain(swap.queryByRole("status")?.textContent);
+    const NEEDS_MATCH =
+      "Számla csak a beérkezett összeggel egyező végösszegről állítható ki.";
+
+    it("a dearer product: the customer has to pay the difference", async () => {
+      const text = said(await swapTo(19900, full));
+      expect(text).toContain("Az új végösszeg 21 840 Ft (most 20 840 Ft).");
+      expect(text).toMatch(
+        /A 1 ?000 Ft különbözetet a vevőnek még be kell fizetnie\./,
+      );
+      expect(text).toContain(NEEDS_MATCH);
+    });
+
+    it("a cheaper product: the difference goes back", async () => {
+      const text = said(await swapTo(17900, full));
+      expect(text).toMatch(/1 ?000 Ft visszajár a vevőnek, vissza kell adni/);
+      expect(text).toContain(NEEDS_MATCH);
+    });
+
+    it("the same price says nothing", async () => {
+      expect(said(await swapTo(18900, full))).toBe("");
+    });
+
+    it("an unknown price says both ways", async () => {
+      const text = said(await swapTo(null, full));
+      expect(text).toContain("árát itt nem látom");
+      expect(text).toContain("be kell fizetnie, ha kisebb, az visszajár");
+    });
+
+    it("an advance: what is still to be paid, and back only below the advance", async () => {
+      const advance = { max: null, over, paid: 10000 };
+      expect(said(await swapTo(17900, advance))).toMatch(
+        /a még fizetendő rész 9 ?840 Ft lesz\./,
+      );
+    });
+
+    it("the card's money is taken: the same two sentences, without the transfer's invoice", async () => {
+      const text = said(await swapTo(19900, { max: 20840, over, paid: 20840 }));
+      expect(text).toContain("különbözetet a vevőnek még be kell fizetnie.");
+      expect(text).not.toContain("Számla");
+    });
+
+    it("nothing has come in: nothing to say", async () => {
+      expect(said(await swapTo(19900, undefined))).toBe("");
+    });
+  });
+
   it("a captured card: what goes back to the customer is said, and the old price may come back", async () => {
     const limits = { max: 20840, over: "Ennél több nem lehet.", paid: 20840 };
     const { open } = await openPrice({ ...held, lineTotalLimits: limits });

@@ -335,7 +335,8 @@ export function OrderLinesTable({
       ) : null}
       {open?.kind === "replace" ? (
         <ReplaceDialog
-          limits={order.lineTotalLimits}
+          order={order}
+          money={money}
           line={open.line}
           onClose={() => setOpen(null)}
           onEdit={onEdit}
@@ -868,21 +869,90 @@ function PriceDialog({
   );
 }
 
+/**
+ * WHAT A SWAP DOES TO MONEY THAT HAS ALREADY COME IN (acrobot 89542, 89548). A swap is never refused for its sum, so once a product is
+ * picked the window says what to do about the difference; a swap that does not move the total says nothing.
+ */
+function SwapMoney({
+  order,
+  line,
+  option,
+  quantity,
+  money,
+}: {
+  order: WebshopOrderDetail;
+  line: WebshopOrderLine;
+  option: WebshopVariantOption | null;
+  quantity: number;
+  money: (value: number) => string;
+}) {
+  const limits = order.lineTotalLimits;
+  // what the order has already been given: a transfer in full, an advance, or the card's money
+  const came = limits?.min ?? limits?.paid;
+  if (!limits || came === undefined) return null;
+  const transfer = limits.min !== undefined;
+  const advance = !transfer && limits.max === null;
+  const say = (text: string) => (
+    <p role="status" className="text-xs font-medium text-pilot-amber-700">
+      {text}
+    </p>
+  );
+  // the invoice of a transfer: either settled already, or only ever issued for what came in
+  const invoice = !transfer
+    ? ""
+    : limits.max === null
+      ? " A számlája már ki van egyenlítve, az a régi összegről szól."
+      : " Számla csak a beérkezett összeggel egyező végösszegről állítható ki.";
+
+  if (!option || !(Number.isInteger(quantity) && quantity >= 1)) {
+    if (!transfer) return null;
+    return say(
+      limits.max === null
+        ? "A rendelés ki van fizetve, a számlája ki van egyenlítve. Csak pontosan ugyanannyiba kerülő termékre cseréld: ha a végösszeg eltér, az itt utólag nem javítható."
+        : "A csere után nézd meg a végösszeget: a számla csak pontosan a beérkezett összegről állítható ki. Eltérésnél a tétel egységárát igazítsd hozzá.",
+    );
+  }
+  if (!option.price)
+    return say(
+      `Ennek a terméknek az árát itt nem látom. Ha a csere után a végösszeg nagyobb, a különbözetet a vevőnek be kell fizetnie, ha kisebb, az visszajár neki.${invoice}`,
+    );
+
+  const { difference, estimate } = webshopLineChange(line, {
+    unitPrice: option.price,
+    quantity,
+  });
+  const total = order.totals.total + difference;
+  const back = came - total;
+  // nothing to do: the total stays, or lands on what came in
+  if (difference === 0 || (!advance && back === 0)) return null;
+  const about = estimate ? "kb. " : "";
+  const what =
+    back > 0
+      ? `${about}${money(back)} visszajár a vevőnek, vissza kell adni: a rendszer magától nem utalja vissza.`
+      : advance
+        ? `Az előleg (${money(came)}) megérkezett, a még fizetendő rész ${about}${money(-back)} lesz.`
+        : `A ${about}${money(-back)} különbözetet a vevőnek még be kell fizetnie.`;
+  return say(
+    `Az új végösszeg ${about}${money(total)} (most ${money(order.totals.total)}). ${what}${invoice}`,
+  );
+}
+
 function ReplaceDialog({
-  limits,
+  order,
+  money,
   line,
   onClose,
   onEdit,
   onSearch,
 }: {
-  /** With a `min` the order is paid in full and the swap's new total is known only afterwards; without a `max` not even the price can follow it. */
-  limits: WebshopOrderDetail["lineTotalLimits"];
+  order: WebshopOrderDetail;
+  money: (value: number) => string;
   line: WebshopOrderLine;
   onClose: () => void;
   onEdit: (itemId: string, edit: WebshopOrderLineEdit) => Promise<void>;
   onSearch: (query: string) => Promise<WebshopVariantOption[]>;
 }) {
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<WebshopVariantOption | null>(null);
   const [value, setValue] = useState(String(line.quantity));
   const { busy, error, run } = useRun(onClose);
   const quantity = Number(value);
@@ -912,7 +982,7 @@ function ReplaceDialog({
               void run(() =>
                 onEdit(line.id, {
                   kind: "replace",
-                  variantId: picked!,
+                  variantId: picked!.variantId,
                   quantity,
                 }),
               )
@@ -926,8 +996,9 @@ function ReplaceDialog({
       <p className="text-sm text-pilot-grey-700">Helyette: {line.title}</p>
       <VariantSearch
         onSearch={onSearch}
-        picked={picked}
-        onPick={(option) => setPicked(option?.variantId ?? null)}
+        picked={picked?.variantId ?? null}
+        onPick={setPicked}
+        money={money}
       />
       <label className="block text-xs text-pilot-grey-500">
         Mennyiség
@@ -940,13 +1011,13 @@ function ReplaceDialog({
           className="mt-1"
         />
       </label>
-      {limits?.min !== undefined ? (
-        <p className="text-xs font-medium text-pilot-amber-700">
-          {limits.max === null
-            ? "A rendelés ki van fizetve, a számlája ki van egyenlítve. Csak pontosan ugyanannyiba kerülő termékre cseréld: ha a végösszeg eltér, az itt utólag nem javítható."
-            : "A csere után nézd meg a végösszeget: a számla csak pontosan a beérkezett összegről állítható ki. Eltérésnél a tétel egységárát igazítsd hozzá."}
-        </p>
-      ) : null}
+      <SwapMoney
+        order={order}
+        line={line}
+        option={picked}
+        quantity={quantity}
+        money={money}
+      />
     </DialogShell>
   );
 }
