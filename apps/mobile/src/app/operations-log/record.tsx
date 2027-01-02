@@ -56,7 +56,7 @@ import {
 import { selectableColleagues } from "@/lib/operations-log/participants";
 import { operationsPhotoClientKey } from "@/lib/operations-log/photo-key";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
-import { saveStarter } from "@/lib/offline/queue-owner";
+import { ownerStillSignedIn, saveStarter } from "@/lib/offline/queue-owner";
 
 /**
  * ÜZEMELTETÉSI NAPLÓ BEJEGYZÉS RÖGZÍTÉSE (task os-uzemeltetesi-naplo, S2c).
@@ -159,6 +159,7 @@ export default function RecordOperationsEntryScreen() {
         photos: built.photos,
         createdAt: finishedAt.toISOString(),
         deps: {
+          ownerGone: () => !ownerStillSignedIn(startedBy),
           upload: (entryId, photo, rowId) =>
             uploadOperationsEntryPhoto(entryId, {
               file: photo.file,

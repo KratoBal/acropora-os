@@ -40,6 +40,7 @@ import {
   describePhotoQueueing,
   planPhotosAfterRecord,
   queuePhotosForRecording,
+  sendAsRecorder,
 } from "@/lib/assets/photo-after-record";
 import {
   enqueuePhoto,
@@ -82,7 +83,11 @@ import {
 import { useAppTheme } from "@/lib/theme/useAppTheme";
 import type { ThemeTokens } from "@/lib/theme/tokens";
 import { WorksheetAssetPicker } from "@/components/worksheets/WorksheetAssetPicker";
-import { saveStarter, type SaveStarter } from "@/lib/offline/queue-owner";
+import {
+  ownerStillSignedIn,
+  saveStarter,
+  type SaveStarter,
+} from "@/lib/offline/queue-owner";
 
 /**
  * ÚJ MUNKALAP A HELYSZÍNRŐL.
@@ -448,12 +453,19 @@ export default function NewWorksheetScreen() {
 
     if (terv.type === "upload") {
       try {
-        const feltoltve = await uploadWorksheetDocuments(terv.ownerId, {
-          files: terv.files,
-        });
         return {
           maradjunk: false,
-          message: `${feltoltve.length} fénykép feltöltve.`,
+          message: await sendAsRecorder({
+            entityType: "worksheet",
+            ownerId: terv.ownerId,
+            createdAt: keszult,
+            batches: [terv.files],
+            ownerGone: () => !ownerStillSignedIn(startedBy),
+            upload: async (files) =>
+              (await uploadWorksheetDocuments(terv.ownerId, { files })).length,
+            enqueue: (row) =>
+              enqueuePhoto({ ...row, entityType: "worksheet", startedBy }),
+          }),
         };
       } catch (cause) {
         /**

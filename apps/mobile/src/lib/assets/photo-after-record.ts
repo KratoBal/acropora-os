@@ -2,7 +2,11 @@
 // (`tsconfig.test.json`-ban nincs `paths`), es a feloldasa behuzna az Expo
 // futasi kornyezetet.
 import type { PickedFile } from "../api/picked-image";
-import { photoOperationId, type PhotoPayload } from "../offline/queue-order";
+import {
+  ownerPhotoOperationId,
+  photoOperationId,
+  type PhotoPayload,
+} from "../offline/queue-order";
 import type { SaveOutcome } from "../offline/save-or-queue";
 
 /**
@@ -92,6 +96,66 @@ export function describePhotoQueueing(counts: {
     `${counts.queued} fénykép vár feltöltésre, ` +
     `${counts.failed} viszont NEM került a sorba: azokat fényképezd újra.`
   );
+}
+
+/**
+ * THE PHOTOS OF A RECORD THE SERVER ALREADY HAS, sent only as the one who recorded it.
+ *
+ * An upload takes the session of the moment. When the recorder is no longer signed in, also when that happens while a batch is
+ * going (the refusal is then the session's, not the file's), what is left waits in the queue under the recorder's name. A failure
+ * with the recorder still there is thrown: the screen keeps the photos and says so, as before.
+ */
+export async function sendAsRecorder(input: {
+  /** What the waiting rows hang on. */
+  entityType: string;
+  ownerId: string;
+  createdAt: string;
+  /** One request each. */
+  batches: readonly (readonly PickedFile[])[];
+  ownerGone: () => boolean;
+  /** How many the server took. */
+  upload: (files: PickedFile[]) => Promise<number>;
+  enqueue: (row: {
+    id: string;
+    payload: PhotoPayload;
+    createdAt: string;
+    ownerId: string;
+  }) => Promise<{ ok: true } | { ok: false; error: string }>;
+}): Promise<string> {
+  let uploaded = 0;
+  let waiting: PickedFile[] = [];
+  for (let index = 0; index < input.batches.length; index += 1) {
+    if (!input.ownerGone()) {
+      try {
+        uploaded += await input.upload([...input.batches[index]!]);
+        continue;
+      } catch (cause) {
+        if (!input.ownerGone()) throw cause;
+      }
+    }
+    waiting = input.batches.slice(index).flat();
+    break;
+  }
+
+  let queued = 0;
+  let failed = 0;
+  for (const file of waiting) {
+    const result = await input.enqueue({
+      id: ownerPhotoOperationId({
+        entityType: input.entityType,
+        ownerId: input.ownerId,
+        uri: file.uri,
+      }),
+      payload: { uri: file.uri, name: file.name, type: file.type },
+      createdAt: input.createdAt,
+      ownerId: input.ownerId,
+    });
+    if (result.ok) queued += 1;
+    else failed += 1;
+  }
+  const queueing = describePhotoQueueing({ queued, failed });
+  if (queueing === null) return `${uploaded} fénykép feltöltve.`;
+  return uploaded > 0 ? `${uploaded} fénykép feltöltve. ${queueing}` : queueing;
 }
 
 /** Amit a sorba tetel vissza tud adni. Kivulrol jon: itt nincs adatbazis. */

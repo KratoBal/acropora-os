@@ -31,6 +31,7 @@ import {
   describePhotoQueueing,
   planPhotosAfterRecord,
   queuePhotosForRecording,
+  sendAsRecorder,
 } from "@/lib/assets/photo-after-record";
 import { listPartnerUnits, type PartnerUnit } from "@/lib/api/partners";
 import { partnerUnitsEmptyText } from "@/lib/partners/units-empty-text";
@@ -96,7 +97,11 @@ import {
   assetUnitApplies,
 } from "@/lib/assets/asset-units";
 import { UnitFieldRow } from "@/components/assets/unit-field-row";
-import { saveStarter, type SaveStarter } from "@/lib/offline/queue-owner";
+import {
+  ownerStillSignedIn,
+  saveStarter,
+  type SaveStarter,
+} from "@/lib/offline/queue-owner";
 
 export default function NewAssetScreen() {
   const router = useRouter();
@@ -664,23 +669,30 @@ export default function NewAssetScreen() {
         // helyszini fenykep PHOTO-t kapjon -- a partner pedig a PHOTO-t latja,
         // az OTHER-t nem.
         // fájlonként, kulccsal (barracuda 63979): a kézi újrapróbálás a már fent lévő képet nem tölti fel másodszor
-        const feltoltve = [];
-        for (const kep of terv.files)
-          feltoltve.push(
-            ...(await uploadAssetDocuments(terv.ownerId, {
-              files: [kep],
-              clientOperationId: assetPhotoClientKey(
-                ownerPhotoOperationId({
-                  entityType: "asset",
-                  ownerId: terv.ownerId,
-                  uri: kep.uri,
-                }),
-              ),
-            })),
-          );
         return {
           maradjunk: false,
-          message: `${feltoltve.length} fénykép feltöltve.`,
+          message: await sendAsRecorder({
+            entityType: "asset",
+            ownerId: terv.ownerId,
+            createdAt: keszult,
+            batches: terv.files.map((kep) => [kep]),
+            ownerGone: () => !ownerStillSignedIn(startedBy),
+            upload: async ([kep]) =>
+              (
+                await uploadAssetDocuments(terv.ownerId, {
+                  files: [kep!],
+                  clientOperationId: assetPhotoClientKey(
+                    ownerPhotoOperationId({
+                      entityType: "asset",
+                      ownerId: terv.ownerId,
+                      uri: kep!.uri,
+                    }),
+                  ),
+                })
+              ).length,
+            enqueue: (row) =>
+              enqueuePhoto({ ...row, entityType: "asset", startedBy }),
+          }),
         };
       } catch (cause) {
         /**

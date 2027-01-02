@@ -11,6 +11,7 @@ import {
   OWN_ROW_SQL,
   ownerValues,
   prepareEnqueue,
+  ownerStillSignedIn,
   rememberSignedInUser,
   saveStarter,
   type OwnerDatabase,
@@ -146,6 +147,22 @@ describe("the upload queue knows who recorded each row", () => {
     );
   });
 
+  it("knows whether the one who started a save is still signed in", () => {
+    rememberSignedInUser(ANNA);
+    const startedBy = saveStarter();
+    try {
+      assert.equal(ownerStillSignedIn(startedBy), true);
+      rememberSignedInUser(null);
+      assert.equal(ownerStillSignedIn(startedBy), false);
+      rememberSignedInUser(BELA);
+      assert.equal(ownerStillSignedIn(startedBy), false);
+      // nobody was known at the start: nothing to compare with
+      assert.equal(ownerStillSignedIn(null), true);
+    } finally {
+      rememberSignedInUser(null);
+    }
+  });
+
   it("refuses a key that another user's row already holds", async () => {
     const t = await database();
     await establishDeviceUser(t.owner, ANNA);
@@ -241,5 +258,39 @@ describe("every queued row names who started the save", () => {
           path,
         );
     }
+  });
+
+  // the screens have no component test: each place that sends the photos of a fresh record has to ask who is signed in
+  it("every photo send after a save asks whether the recorder is still there", () => {
+    for (const path of [
+      "app/assets/[id].tsx",
+      "app/assets/new.tsx",
+      "app/operations-log/group.tsx",
+      "app/operations-log/record.tsx",
+      "app/service-jobs/new.tsx",
+      "app/worksheets/[id].tsx",
+      "app/worksheets/new.tsx",
+      "components/service-jobs/GeneralMaintenanceSteps.tsx",
+      "components/worksheets/MaintenanceSteps.tsx",
+    ])
+      assert.match(
+        code(path),
+        /ownerGone: \(\) => !ownerStillSignedIn\(startedBy\),/,
+        path,
+      );
+    // a chosen sign-out forgets the user before the server is asked, a session that ends by itself before the token goes
+    const provider = code("lib/auth/AuthProvider.tsx");
+    assert.match(
+      provider,
+      /rememberSignedInUser\(null\);\s*return authSessionStore\.clearSession\(\);/,
+    );
+    assert.equal(
+      provider.match(/clearSession: forgetSessionAndUser,/g)?.length,
+      2,
+    );
+    assert.match(
+      provider,
+      /forgetSignedInUser: \(\) => rememberSignedInUser\(null\),/,
+    );
   });
 });

@@ -62,6 +62,12 @@ async function recordDeviceUser(
   return establishDeviceUser(database, deviceUser);
 }
 
+/** The end of a session: nobody is signed in, and then the token is gone. */
+function forgetSessionAndUser(): Promise<void> {
+  rememberSignedInUser(null);
+  return authSessionStore.clearSession();
+}
+
 /** Unfinished forms are lost on a chosen sign-out, so the user is asked. */
 async function confirmDraftLoss(userId: string): Promise<boolean> {
   let count = 0;
@@ -112,7 +118,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const endSession = useCallback(
     () =>
       endLocalSession({
-        clearSession: () => authSessionStore.clearSession(),
+        clearSession: forgetSessionAndUser,
         clearUserScopedQueries: () => {
           queryClient.clear();
         },
@@ -316,8 +322,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (userId && !(await confirmDraftLoss(userId))) return;
     dispatch({ type: "SIGN_OUT_START" });
     await signOutFlow({
+      forgetSignedInUser: () => rememberSignedInUser(null),
       logout: logoutRequest,
-      clearSession: () => authSessionStore.clearSession(),
+      clearSession: forgetSessionAndUser,
       clearUserScopedQueries: () => {
         queryClient.clear();
       },

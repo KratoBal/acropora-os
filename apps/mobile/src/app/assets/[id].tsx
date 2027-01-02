@@ -77,7 +77,7 @@ import {
 } from "@/lib/offline/offline-notice";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
 import type { ThemeTokens } from "@/lib/theme/tokens";
-import { saveStarter } from "@/lib/offline/queue-owner";
+import { ownerStillSignedIn, saveStarter } from "@/lib/offline/queue-owner";
 
 export default function AssetDetailScreen() {
   const router = useRouter();
@@ -208,6 +208,7 @@ export default function AssetDetailScreen() {
       */
       const eredmeny = await uploadOrQueuePhotos({
         connectivity: deviceConnectivity,
+        ownerGone: () => !ownerStillSignedIn(startedBy),
         files,
         /*
           FÁJLONKÉNT, A SOR-AZONOSÍTÓBÓL KÉPZETT KULCCSAL (barracuda 63979): ha a köteg közepén szakad meg a hálózat, a sorba tett, de már
