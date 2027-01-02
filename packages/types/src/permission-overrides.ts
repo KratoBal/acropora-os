@@ -6,6 +6,7 @@ import {
   type Permission,
   type UserRole,
 } from "./auth.js";
+import { accountAccessProblem } from "./user-admin-rules.js";
 
 /**
  * FELHASZNÁLÓNKÉNTI JOG-ELTÉRÉS A SZEREPKÖR SABLONJÁTÓL (Balázs döntése,
@@ -134,7 +135,9 @@ export interface PermissionOverrideTarget {
  * vagy `null`. Balázs 2026-10-06-i döntése és a két alapértelmezés:
  *
  * - gépi fiók jogai nem módosíthatók (a jogkörük a feladatuk, nem személyes);
- * - tulajdonos jogait csak tulajdonos módosítja;
+ * - tulajdonos jogait csak tulajdonos módosítja, adminisztrátorét csak
+ *   adminisztrátor vagy tulajdonos (`accountAccessProblem`, ugyanaz a sorrend,
+ *   mint a fiók többi adatánál);
  * - partner-fiók egyénileg sem kaphat jogot (elvenni lehet tőle);
  * - csak-tulajdonosi jogot (`OWNER_GRANTED_PERMISSIONS`) csak tulajdonos ad;
  * - nem tulajdonos a SAJÁT fiókjának nem ad jogot (elvenni magától lehet);
@@ -166,8 +169,10 @@ export function permissionOverrideChangeProblem(input: {
   );
   if (changed.length === 0) return null;
   if (isMachineRole(target.role)) return "Gépi fiók jogai nem módosíthatók.";
-  if (target.role === "OWNER" && actorRole !== "OWNER")
-    return "Tulajdonos jogait csak tulajdonos módosíthatja.";
+  if (accountAccessProblem(actorRole, target.role))
+    return target.role === "OWNER"
+      ? "Tulajdonos jogait csak tulajdonos módosíthatja."
+      : "Adminisztrátor jogait csak tulajdonos vagy adminisztrátor módosíthatja.";
   const partner =
     target.role === "PARTNER_SERVICE" ||
     partnerMembership(target).kind !== "internal";

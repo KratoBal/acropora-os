@@ -68,44 +68,41 @@ export class UserPermissionsService {
     requested: readonly PermissionOverride[],
     actor: AuthenticatedUser,
   ): Promise<UserPermissionOverview> {
-    const row = await this.repository.target(id);
-    if (!row) throw new NotFoundException(USER_NOT_FOUND);
     for (const override of requested)
       if (!isPermission(override.permission))
         throw new BadRequestException(
           `Ismeretlen jog: ${String(override.permission)}`,
         );
 
-    const before = storedOverrides(row);
-    const after = normalizePermissionOverrides(row.role, requested);
-    const problem = permissionOverrideChangeProblem({
-      actorRole: actor.role,
-      self: actor.id === row.id,
-      target: row,
-      before,
-      after,
-    });
-    if (problem) throw new ForbiddenException(problem);
-
-    const had = new Set(permissionsWithOverrides(row.role, before));
-    const has = new Set(permissionsWithOverrides(row.role, after));
-    const gained = [...has].filter((permission) => !had.has(permission));
-    const lost = [...had].filter((permission) => !has.has(permission));
-    // sorrendtől független összevetés: a tárolt sorok sorrendje nem jelentés
-    const key = (list: readonly PermissionOverride[]) =>
-      list
-        .map((o) => `${o.permission}:${o.effect}`)
-        .sort()
-        .join(",");
-    if (key(before) !== key(after))
-      await this.repository.replace({
-        userId: id,
-        actorId: actor.id,
+    await this.repository.replace(id, actor.id, (row, actorRole) => {
+      if (!row) throw new NotFoundException(USER_NOT_FOUND);
+      const before = storedOverrides(row);
+      const after = normalizePermissionOverrides(row.role, requested);
+      const problem = permissionOverrideChangeProblem({
+        actorRole,
+        self: actor.id === row.id,
+        target: row,
         before,
         after,
-        gained,
-        lost,
       });
+      if (problem) throw new ForbiddenException(problem);
+
+      // sorrendtől független összevetés: a tárolt sorok sorrendje nem jelentés
+      const key = (list: readonly PermissionOverride[]) =>
+        list
+          .map((o) => `${o.permission}:${o.effect}`)
+          .sort()
+          .join(",");
+      if (key(before) === key(after)) return null;
+      const had = new Set(permissionsWithOverrides(row.role, before));
+      const has = new Set(permissionsWithOverrides(row.role, after));
+      return {
+        before,
+        after,
+        gained: [...has].filter((permission) => !had.has(permission)),
+        lost: [...had].filter((permission) => !has.has(permission)),
+      };
+    });
     return this.overview(id);
   }
 }

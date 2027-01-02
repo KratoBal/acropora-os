@@ -26,7 +26,8 @@ import { UserPermissionsService } from "./user-permissions.service.js";
  * felesleges eltérés (a sablonban meglévő jog megadása) eltárolódna.
  */
 
-function setup(row: PermissionTargetRow | null) {
+/** `actorRole`: the role the person has when the change is written. */
+function setup(row: PermissionTargetRow | null, actorRole: UserRole) {
   const writes: Array<{
     before: PermissionOverride[];
     after: PermissionOverride[];
@@ -37,8 +38,15 @@ function setup(row: PermissionTargetRow | null) {
   let current = row;
   const repository = {
     target: async () => current,
-    replace: async (input: (typeof writes)[number] & { userId: string }) => {
-      writes.push(input);
+    replace: async (
+      ...[userId, actorId, decide]: Parameters<
+        UserPermissionsRepository["replace"]
+      >
+    ) => {
+      assert.equal(userId, current?.id ?? userId);
+      const input = decide(current, actorRole);
+      if (!input) return;
+      writes.push({ ...input, actorId });
       if (current)
         current = { ...current, permissionOverrides: [...input.after] };
     },
@@ -68,7 +76,7 @@ const target = (
 
 describe("UserPermissionsService", () => {
   it("nem létező felhasználóra 404", async () => {
-    const { service } = setup(null);
+    const { service } = setup(null, "OWNER");
     await assert.rejects(service.overview("x"), NotFoundException);
     await assert.rejects(
       service.replace("x", [], actor("OWNER")),
@@ -84,6 +92,7 @@ describe("UserPermissionsService", () => {
           { permission: "kivezetett.jog", effect: "GRANT" },
         ],
       }),
+      "OWNER",
     );
     const view = await service.overview("u1");
     assert.ok(view.template.includes(PERMISSIONS.SERVICE_MANAGE));
@@ -94,7 +103,7 @@ describe("UserPermissionsService", () => {
   });
 
   it("ment, és a napló a nyert és elvesztett jogokat is viszi", async () => {
-    const { service, writes } = setup(target());
+    const { service, writes } = setup(target(), "ADMIN");
     const view = await service.replace(
       "u1",
       [
@@ -121,13 +130,16 @@ describe("UserPermissionsService", () => {
       { permission: PERMISSIONS.SERVICE_MANAGE, effect: "REVOKE" },
       { permission: PERMISSIONS.FINANCE_VIEW, effect: "GRANT" },
     ];
-    const { service, writes } = setup(target({ permissionOverrides: stored }));
+    const { service, writes } = setup(
+      target({ permissionOverrides: stored }),
+      "ADMIN",
+    );
     await service.replace("u1", [...stored].reverse(), actor("ADMIN"));
     assert.equal(writes.length, 0);
   });
 
   it("a szabály-sértés 403, és nem ír", async () => {
-    const { service, writes } = setup(target());
+    const { service, writes } = setup(target(), "ADMIN");
     await assert.rejects(
       service.replace(
         "u1",
@@ -141,6 +153,19 @@ describe("UserPermissionsService", () => {
     assert.equal(writes.length, 0);
   });
 
+  it("a módosító szerepe a tárolt sorból jön", async () => {
+    const { service, writes } = setup(target(), "ADMIN");
+    await assert.rejects(
+      service.replace(
+        "u1",
+        [{ permission: PERMISSIONS.USERS_MANAGE, effect: "GRANT" }],
+        actor("OWNER"),
+      ),
+      ForbiddenException,
+    );
+    assert.equal(writes.length, 0);
+  });
+
   it("a saját fiók bővítése 403 és nem ír; ugyanez más fiókján megy", async () => {
     const sajat = setup(
       target({
@@ -150,6 +175,7 @@ describe("UserPermissionsService", () => {
           { permission: PERMISSIONS.SERVICE_VIEW, effect: "REVOKE" },
         ],
       }),
+      "ADMIN",
     );
     await assert.rejects(
       sajat.service.replace("actor", [], actor("ADMIN")),
@@ -167,6 +193,7 @@ describe("UserPermissionsService", () => {
           { permission: PERMISSIONS.SERVICE_VIEW, effect: "REVOKE" },
         ],
       }),
+      "ADMIN",
     );
     await masik.service.replace("u1", [], actor("ADMIN"));
     assert.equal(masik.writes.length, 1);
@@ -175,6 +202,7 @@ describe("UserPermissionsService", () => {
   it("partner-fiók egyéni megadása 403", async () => {
     const { service } = setup(
       target({ role: "PARTNER_SERVICE", customerId: "c1" }),
+      "OWNER",
     );
     await assert.rejects(
       service.replace(
@@ -187,7 +215,7 @@ describe("UserPermissionsService", () => {
   });
 
   it("ismeretlen jog 400 (a DTO mögött is)", async () => {
-    const { service } = setup(target());
+    const { service } = setup(target(), "OWNER");
     await assert.rejects(
       service.replace(
         "u1",

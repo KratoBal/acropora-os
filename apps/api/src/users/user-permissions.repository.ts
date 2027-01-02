@@ -1,12 +1,23 @@
 import { randomUUID } from "node:crypto";
 
 import { Injectable } from "@nestjs/common";
-import { prisma, type Prisma } from "@acropora/database";
+import { Prisma, prisma } from "@acropora/database";
 import type {
   PermissionOverride,
   PermissionOverrideEffect,
   UserRole,
 } from "@acropora/types";
+
+import { retryOnSerializationConflict } from "../common/transaction-retry.util.js";
+import { actorRoleOf } from "./user-actor.js";
+
+const TARGET = {
+  id: true,
+  role: true,
+  customerId: true,
+  supplierId: true,
+  permissionOverrides: { select: { permission: true, effect: true } },
+} satisfies Prisma.UserSelect;
 
 export interface PermissionTargetRow {
   id: string;
@@ -76,32 +87,47 @@ export class UserPermissionsRepository {
   target(id: string): Promise<PermissionTargetRow | null> {
     return this.database.user.findUnique({
       where: { id },
-      select: {
-        id: true,
-        role: true,
-        customerId: true,
-        supplierId: true,
-        permissionOverrides: { select: { permission: true, effect: true } },
-      },
+      select: TARGET,
     });
   }
 
-  /** A TELJES LISTA CSERÉJE, NAPLÓVAL, EGY TRANZAKCIÓBAN. */
-  async replace(input: PermissionChange): Promise<void> {
-    await this.database.$transaction(async (tx) => {
-      await tx.userPermissionOverride.deleteMany({
-        where: { userId: input.userId },
-      });
-      if (input.after.length)
+  /**
+   * A TELJES LISTA CSERÉJE, NAPLÓVAL, EGY TRANZAKCIÓBAN. A `decide` ugyanebben
+   * a tranzakcióban kapja a fiókot és a módosító szerepét, a mentés
+   * pillanatában olvasva. `null`: nincs mit írni; amit dob, az a hívóé, és
+   * semmi nem íródik.
+   */
+  async replace(
+    userId: string,
+    actorId: string,
+    decide: (
+      row: PermissionTargetRow | null,
+      actorRole: UserRole,
+    ) => Omit<PermissionChange, "userId" | "actorId"> | null,
+  ): Promise<void> {
+    const write = async (tx: Prisma.TransactionClient) => {
+      const change = decide(
+        await tx.user.findUnique({ where: { id: userId }, select: TARGET }),
+        await actorRoleOf(tx, actorId),
+      );
+      if (!change) return;
+      const { after } = change;
+      await tx.userPermissionOverride.deleteMany({ where: { userId } });
+      if (after.length)
         await tx.userPermissionOverride.createMany({
-          data: input.after.map((override) => ({
-            userId: input.userId,
+          data: after.map((override) => ({
+            userId,
             permission: override.permission,
             effect: override.effect,
-            setById: input.actorId,
+            setById: actorId,
           })),
         });
-      await recordPermissionChange(tx, input);
-    });
+      await recordPermissionChange(tx, { ...change, userId, actorId });
+    };
+    await retryOnSerializationConflict(() =>
+      this.database.$transaction(write, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      }),
+    );
   }
 }

@@ -254,6 +254,24 @@ describe("permissionOverrideChangeProblem", () => {
     );
   });
 
+  it("adminisztrátorét más nem veheti el, adminisztrátor és tulajdonos igen", () => {
+    const taken = (actorRole: "MANAGER" | "ADMIN" | "OWNER") =>
+      permissionOverrideChangeProblem({
+        actorRole,
+        self: false,
+        target: { role: "ADMIN", ...internal },
+        before: [],
+        // a megtekintés csak a kezeléssel együtt vehető el
+        after: [
+          revoke(PERMISSIONS.SERVICE_VIEW),
+          revoke(PERMISSIONS.SERVICE_MANAGE),
+        ],
+      });
+    assert.match(taken("MANAGER") ?? "", /^Adminisztrátor jogait/);
+    assert.equal(taken("ADMIN"), null);
+    assert.equal(taken("OWNER"), null);
+  });
+
   it("nem tulajdonos a saját fiókjának nem ad jogot, elvenni magától lehet", () => {
     // az ADMIN sablonja minden jogot tartalmaz: nála a saját elvétel TÖRLÉSE
     // az egyetlen út a bővítéshez, és az is adás
