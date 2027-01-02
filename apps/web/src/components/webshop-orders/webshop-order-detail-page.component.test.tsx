@@ -3346,6 +3346,12 @@ describe("WebshopOrderDetailPage", () => {
       expect(text).not.toContain("Számla");
     });
 
+    it("a card partly given back, a cheaper product still above what was kept: it does not say both to pay and to give back", async () => {
+      expect(said(await swapTo(17900, { max: 19000, over, paid: 19000 }))).toBe(
+        "",
+      );
+    });
+
     it("paid by credits: a dearer product says there is nothing to collect the rest with", async () => {
       expect(said(await swapTo(19900, { max: null, over }))).toContain(over);
     });

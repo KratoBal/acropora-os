@@ -883,13 +883,14 @@ export function PilotPosTerminalPage() {
       setCustomerNumber(card);
       return;
     }
-    if (locked || askedCard === card) return;
+    // one lookup at a time: a card read while one is on its way is asked when that one is answered
+    if (locked || lookingUpCustomer || askedCard === card) return;
     const timer = setTimeout(
       () => lookupCustomerRef.current(card),
       CARD_PAUSE_MS,
     );
     return () => clearTimeout(timer);
-  }, [askedCard, customerNumber, locked]);
+  }, [askedCard, customerNumber, locked, lookingUpCustomer]);
 
   /** A loyalty card read into the product field: the customer comes in, as if it had been read into its own field. */
   const takeCard = (card: string) => {

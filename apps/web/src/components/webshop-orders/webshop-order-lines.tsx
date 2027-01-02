@@ -957,10 +957,13 @@ function SwapMoney({
     back > 0
       ? `${about}${money(back)} visszajár${transfer ? "na" : ""} a vevőnek`
       : `A ${about}${money(-back)} különbözetet a vevőnek még be kell${transfer ? "ene" : ""} fizetnie`;
+  // the card's money: only what goes back is said; a total above it that is not refused has nothing to be done with here
   if (!transfer)
-    return say(
-      `${head} ${what}, vissza kell adni: a rendszer magától nem utalja vissza.`,
-    );
+    return back > 0
+      ? say(
+          `${head} ${what}, vissza kell adni: a rendszer magától nem utalja vissza.`,
+        )
+      : null;
   return say(
     settled
       ? `${head} ${what}, de a számla már ki van egyenlítve a régi összegről, és az eltérés itt utólag nem javítható: csak pontosan ugyanannyiba kerülő termékre cseréld.`
