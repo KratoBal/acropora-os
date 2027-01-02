@@ -594,8 +594,8 @@ export function PilotPosTerminalPage() {
         variantIds: (found ?? []).map((result) => result.variantId),
       };
       setUnsold((list) => [...forget(list), entry]);
-      // a failed lookup is not an answered one: the code stays in the field, also after a sale
-      if (found !== null) searchedTerm.current = code;
+      // the line says what happened, so a recorded sale may clear the field with it, failed lookup or not
+      searchedTerm.current = code;
       if (searchInputRef.current?.value === code) setSearchResults(found ?? []);
     });
   };
@@ -1327,7 +1327,7 @@ export function PilotPosTerminalPage() {
                   </PilotBadge>
                 }
               />
-              {searching ? (
+              {searching || (pendingScans > 0 && searchResults.length === 0) ? (
                 <div className="p-5" aria-label="Keresés folyamatban">
                   <Skeleton className="h-4 w-1/2" />
                 </div>

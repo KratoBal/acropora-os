@@ -505,6 +505,38 @@ describe("the till's reader (QR sheet)", () => {
     assert.ok(shared.every((item) => item.exactSku === undefined));
   });
 
+  // a UNAS-mastered product without a price has no reason to show, and would go into the cart for 0 Ft
+  it("does not mark a product without a price, read by its item number or its barcode", async () => {
+    const database: PosProductSearchDatabase = {
+      warehouse: {
+        findFirst: async () => ({ id: "main", name: "Fő raktár" }),
+        create: async () => ({ id: "main", name: "Fő raktár" }),
+      },
+      productVariant: {
+        findMany: async () => [
+          {
+            ...variant("UNAS-1", 1),
+            sellingGrossPrice: null,
+            barcodes: [{ code: "5901234123457" }],
+            product: {
+              name: "Ár nélküli",
+              catalogAuthority: "UNAS" as const,
+              stockTracked: true,
+              unasSnapshot: null,
+            },
+          },
+        ],
+      },
+      stockItem: { findMany: async () => [] },
+    };
+    const repository = new PosProductSearchRepository(database);
+    for (const typed of ["UNAS-1", "5901234123457"]) {
+      const [hit] = await repository.search(typed);
+      assert.equal(hit!.grossPrice, null);
+      assert.equal(hit!.exactSku, undefined, typed);
+    }
+  });
+
   it("does not take a longer sku for the exact one: the single hit must equal the typed text", async () => {
     const { repository } = setup(["ACR-L-000123"]);
     const result = await repository.search("ACR-L-0001");

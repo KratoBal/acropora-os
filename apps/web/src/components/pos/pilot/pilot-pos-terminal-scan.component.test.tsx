@@ -399,6 +399,35 @@ describe("a scan into the search field", () => {
     expect(screen.queryByText("Nincs találat.")).toBeNull();
   });
 
+  it("a sale after a failed lookup takes the code with the line: nothing is left for the next customer", async () => {
+    api.createSale.mockResolvedValue({
+      detail: { id: "sale-1", orderNumber: "POS-0001", totalGross: "24900" },
+    });
+    await cartWithOne();
+    api.searchProducts.mockReset().mockRejectedValue(new Error("network"));
+    over(CODE);
+    await pause();
+    expect(search().value).toBe(CODE);
+
+    fireEvent.click(pay());
+
+    await waitFor(() => expect(search().value).toBe(""));
+    expect(screen.queryByTestId("pos-unsold-scans")).toBeNull();
+    expect(screen.queryByText("Nincs találat.")).toBeNull();
+  });
+
+  it("while a read code is on its way, the list does not say there is no such product", async () => {
+    const answer = held();
+    render(createElement(PilotPosTerminalPage));
+
+    over(CODE);
+
+    expect(screen.queryByText("Nincs találat.")).toBeNull();
+    expect(screen.getByLabelText("Keresés folyamatban")).toBeInTheDocument();
+    await answer([]);
+    expect(screen.getByText("Nincs találat.")).toBeInTheDocument();
+  });
+
   it("a held or twice pressed Enter is one scan, a second read of the same code is two", async () => {
     await cartWithOne();
     const answer = held();

@@ -24,7 +24,7 @@ const SEARCH_RESULT_LIMIT = 20;
 
 /**
  * Az egyetlen találat `exactSku`, ha a keresett szöveg pontosan a cikkszáma vagy az egyik vonalkódja (kis-nagybetű nélkül). Több találatnál sosem, akkor sem, ha ugyanaz a vonalkód
- * több változaton áll: a felület nem találgat, melyiket tegye a kosárba (kártya c25099cd).
+ * több változaton áll: a felület nem találgat, melyiket tegye a kosárba (kártya c25099cd). Ár nélküli (vagy 0 forintos) tétel sem megy a kosárba magától.
  */
 function markExactSku(
   results: PosProductSearchResult[],
@@ -38,7 +38,9 @@ function markExactSku(
     ![results[0]!.sku, ...barcodes].some(
       (code) => code.toLowerCase() === wanted,
     ) ||
-    results[0]!.unsellableReason
+    results[0]!.unsellableReason ||
+    // no price is not 0 Ft: only an Acropora-mastered one says why, a UNAS-mastered one just has none
+    !Number(results[0]!.grossPrice)
   )
     return results;
   return [{ ...results[0]!, exactSku: true }];
