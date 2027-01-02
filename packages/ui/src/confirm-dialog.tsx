@@ -36,6 +36,11 @@ export interface ConfirmDialogProps {
    * tone-t, tehát pirosak maradnak: az alapérték a veszélyes irány, és az `accent`-et kimondva kell kérni.
    */
   tone?: "danger" | "accent";
+  /**
+   * Where the focus stands when the window opens. `cancel` where a stray Enter must not confirm: a barcode reader types the code and
+   * an Enter into whatever is open.
+   */
+  initialFocus?: "confirm" | "cancel";
   onConfirm(): void;
   onCancel(): void;
   /**
@@ -77,6 +82,7 @@ export function ConfirmDialog({
   confirmDisabled = false,
   beforeActions,
   tone = "danger",
+  initialFocus = "confirm",
   onConfirm,
   onCancel,
   children,
@@ -118,14 +124,19 @@ export function ConfirmDialog({
         {beforeActions}
         <div className="flex gap-2">
           <Button
-            autoFocus
+            autoFocus={initialFocus === "confirm"}
             variant={tone === "danger" ? "danger" : "primary"}
             onClick={onConfirm}
             disabled={busy || confirmDisabled}
           >
             {confirmLabel}
           </Button>
-          <Button variant="secondary" onClick={onCancel} disabled={busy}>
+          <Button
+            autoFocus={initialFocus === "cancel"}
+            variant="secondary"
+            onClick={onCancel}
+            disabled={busy}
+          >
             Mégsem
           </Button>
         </div>

@@ -122,7 +122,11 @@ describe("kijelentkezéskor a másolat MEGY", () => {
       `gyanúsan kevés takarítót találtam: ${takaritok.join(", ")}`,
     );
 
-    const hianyzo = takaritok.filter((nev) => !forget.includes(`${nev}()`));
+    // `forgetDraftsOfUser` deliberately runs only on a chosen sign-out
+    // (`AuthProvider`, measured in `operations-log-wiring.spec.ts`)
+    const hianyzo = takaritok
+      .filter((nev) => nev !== "forgetDraftsOfUser")
+      .filter((nev) => !forget.includes(`${nev}(`));
     assert.deepEqual(
       hianyzo,
       [],

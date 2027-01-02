@@ -13,6 +13,33 @@ export interface SignOutDeps {
    * logout request never reached the server.
    */
   forgetOfflineData(): Promise<void>;
+  /**
+   * The signing-out user's unfinished forms. Only on a sign-out the user asked
+   * for: a session that ends by itself keeps them.
+   */
+  forgetDrafts?(): Promise<void>;
+}
+
+export type EndSessionDeps = Pick<
+  SignOutDeps,
+  "clearSession" | "clearUserScopedQueries" | "forgetOfflineData"
+>;
+
+/**
+ * The local end of a session, whatever ended it: signing out, an expired token
+ * or a server that no longer accepts it. The next person to hold the phone must
+ * find nothing of this one's downloaded data. The upload queue is not part of
+ * it: a row is the only copy of a recording.
+ */
+export async function endLocalSession(deps: EndSessionDeps): Promise<void> {
+  await deps.clearSession();
+  deps.clearUserScopedQueries();
+  try {
+    await deps.forgetOfflineData();
+  } catch (error) {
+    // a failed cleanup must not leave the app stuck between two states
+    console.warn("A helyi adatok törlése nem sikerült.", error);
+  }
 }
 
 /**
@@ -37,8 +64,8 @@ export async function signOut(deps: SignOutDeps): Promise<void> {
     // Intentionally swallowed — see the trade-off note above. The local
     // token is cleared unconditionally in `finally` below.
   } finally {
-    await deps.clearSession();
-    deps.clearUserScopedQueries();
-    await deps.forgetOfflineData();
+    // before the cleanup, so that the files only a draft names go with it
+    await deps.forgetDrafts?.().catch(() => undefined);
+    await endLocalSession(deps);
   }
 }

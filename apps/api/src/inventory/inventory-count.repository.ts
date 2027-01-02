@@ -6,11 +6,17 @@ import {
 } from "@nestjs/common";
 import { Prisma, Repository, prisma } from "@acropora/database";
 import {
+  INVENTORY_COUNT_LINE_CHANGED,
   INVENTORY_COUNT_OPEN_STATUSES,
+  INVENTORY_COUNT_SUSPICIOUS_NOT_CONFIRMED,
   INVENTORY_COUNT_ZEROED_NOT_CONFIRMED,
+  isOpenInventoryCount,
+  isSuspiciousCount,
   needsZeroedTick,
+  suspiciousLineKey,
   type InventoryCountDetail,
   type InventoryCountListResponse,
+  type UpdateInventoryCountLineInput,
 } from "@acropora/types";
 
 import { retryOnSerializationConflict } from "../common/transaction-retry.util.js";
@@ -162,7 +168,7 @@ export interface InventoryCountDatabase {
     count(args: unknown): Promise<number>;
   };
   inventoryCountLine: {
-    updateMany(args: unknown): Promise<unknown>;
+    updateMany(args: unknown): Promise<{ count: number }>;
     update(args: unknown): Promise<unknown>;
     createMany(args: unknown): Promise<{ count: number }>;
     /** `Row` is what the caller's `select` asks for. */
@@ -648,21 +654,65 @@ export class InventoryCountRepository extends Repository {
     }
   }
 
+  /**
+   * ONE LINE'S NUMBER, ONLY OVER WHAT THE PAGE SAW (barracuda, #3875): two people count the same product on two shelves, and the last
+   * write won without a word. The condition is part of the write, so of two saves at once only one goes through. It writes when
+   *   - the line holds what the page saw (or is still uncounted or 0 where the page saw no number);
+   *   - or the page says it sends a save again whose answer was lost, and the same person's same number is there.
+   * An older page does not say what it saw: it may fill an empty line and correct its own number, not someone else's.
+   * The count has to be open at the write too, not only at the check before it.
+   */
   async updateLineCount(
     inventoryCountId: string,
     lineId: string,
     countedQty: string,
     actorUserId: string,
+    {
+      seenCountedQty,
+      repeat,
+    }: Omit<UpdateInventoryCountLineInput, "countedQty"> = {},
   ): Promise<InventoryCountDetail> {
-    await this.countDatabase.inventoryCountLine.update({
-      where: { id: lineId },
+    const writable: object[] = [];
+    if (repeat) writable.push({ countedQty, countedById: actorUserId });
+    if (seenCountedQty === undefined)
+      writable.push(
+        { countedQty: null },
+        { countedQty: 0 },
+        { countedById: actorUserId },
+      );
+    else if (seenCountedQty === null)
+      writable.push({ countedQty: null }, { countedQty: 0 });
+    else writable.push({ countedQty: String(seenCountedQty) });
+    const { count } = await this.countDatabase.inventoryCountLine.updateMany({
+      where: {
+        id: lineId,
+        inventoryCount: {
+          id: inventoryCountId,
+          status: { in: [...INVENTORY_COUNT_OPEN_STATUSES] },
+        },
+        OR: writable,
+      },
       data: { countedQty, countedById: actorUserId, countedAt: new Date() },
     });
-    const updated = await this.countDatabase.inventoryCount.findUnique({
+    const found = await this.countDatabase.inventoryCount.findUnique({
       where: { id: inventoryCountId },
       include: detailInclude,
     });
-    return toInventoryCountDetail(updated!);
+    if (!found)
+      throw new ConflictException(
+        "A leltárt közben elvetették, a szám nem mentődött el.",
+      );
+    const detail = toInventoryCountDetail(found);
+    if (count > 0) return detail;
+    if (!isOpenInventoryCount(detail.status))
+      throw new ConflictException(
+        "A leltárt közben lezárták, a szám nem mentődött el.",
+      );
+    const line = detail.lines.find((candidate) => candidate.id === lineId);
+    throw new ConflictException({
+      code: INVENTORY_COUNT_LINE_CHANGED,
+      message: `Ehhez a termékhez ${line?.countedByName ?? "valaki"} közben már beírt egy számot (${line?.countedQty ?? "nincs"}), ezért a tiéd nem mentődött el. Frissítsd a lapot.`,
+    });
   }
 
   /// Egyetlen tranzakció: leltárállapot ellenőrzés, ADJUSTMENT-mozgás a
@@ -676,6 +726,7 @@ export class InventoryCountRepository extends Repository {
     id: string,
     actorUserId: string,
     confirmedZeroedLines = 0,
+    confirmedSuspicious: readonly string[] = [],
   ): Promise<InventoryCountApplyResultRow> {
     const countBeforeApply = await this.countDatabase.inventoryCount.findUnique(
       {
@@ -754,6 +805,31 @@ export class InventoryCountRepository extends Repository {
                     },
                   },
                 });
+                /*
+                  THE SUSPICIOUSLY LARGE NUMBERS NEED THEIR TICK (acrobot 88646; barracuda, #3875): read here, so a number the other
+                  counter wrote after the window opened, or an older page that never showed the list, does not get through.
+                */
+                const confirmed = new Set(confirmedSuspicious);
+                const unconfirmed = lines.filter(
+                  (line) =>
+                    line.countedQty !== null &&
+                    isSuspiciousCount(
+                      Number(line.countedQty),
+                      Number(line.expectedQty),
+                    ) &&
+                    !confirmed.has(
+                      suspiciousLineKey({
+                        lineId: line.id,
+                        countedQty: line.countedQty.toString(),
+                      }),
+                    ),
+                );
+                if (unconfirmed.length > 0) {
+                  throw new ConflictException({
+                    code: INVENTORY_COUNT_SUSPICIOUS_NOT_CONFIRMED,
+                    message: `A leltár nem zárult le: ${unconfirmed.length} tétel száma gyanúsan nagy, és nincs bepipálva. Nézd meg őket a lezárás ablakában; ha ott nincs ilyen lista, frissítsd a lapot.`,
+                  });
+                }
                 const inventoryLines = lines.filter(
                   (line) =>
                     !line.variant.product.unasSnapshot?.isPackageProduct,

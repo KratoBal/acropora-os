@@ -10,6 +10,7 @@ import type {
   InventoryCountUploadResult,
   StockItemReconciliationPage,
   StockItemReconciliationSummary,
+  UpdateInventoryCountLineInput,
 } from "@acropora/types";
 
 import { ApiError, apiAuthHeaders, apiRequest } from "./client";
@@ -101,7 +102,7 @@ export const inventoryApi = {
     token: string,
     id: string,
     lineId: string,
-    countedQty: number,
+    input: UpdateInventoryCountLineInput,
   ) {
     return apiRequest<InventoryCountDetail>(
       `/inventory/counts/${encodeURIComponent(id)}/lines/${encodeURIComponent(lineId)}`,
@@ -109,7 +110,7 @@ export const inventoryApi = {
       {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ countedQty }),
+        body: JSON.stringify(input),
       },
     );
   },

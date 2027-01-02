@@ -19,7 +19,8 @@ function crc32(bytes: Buffer): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function zip(entries: Array<[string, string]>): Buffer {
+/** Name and text of each part, packed: for a file the sheets below cannot describe. */
+export function zip(entries: Array<[string, string]>): Buffer {
   const locals: Buffer[] = [];
   const directory: Buffer[] = [];
   let offset = 0;

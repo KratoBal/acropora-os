@@ -89,7 +89,18 @@ describe("discarding a count", () => {
     expect(api.discard).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Leltár elvetése" }));
-    fireEvent.click(screen.getByRole("button", { name: "Elvetés" }));
+    // a reader's Enter over the open window lands on the way back; the discard itself needs its tick
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Mégsem" }),
+    );
+    const discard = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Elvetés",
+    });
+    expect(discard.disabled).toBe(true);
+    fireEvent.click(
+      screen.getByLabelText("Tudom, hogy a beírt számok végleg elvesznek."),
+    );
+    fireEvent.click(discard);
     await waitFor(() =>
       expect(api.discard).toHaveBeenCalledWith("token-1", "count-1"),
     );

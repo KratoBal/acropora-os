@@ -208,6 +208,14 @@ describe("InventoryCountXlsx", () => {
     );
   });
 
+  it("rejects a barcode in the counted column, naming the row", async () => {
+    await assert.rejects(
+      async () =>
+        new InventoryCountXlsx().parseUpload(await uploadWith(4260119450486)),
+      /^BadRequestException: Érvénytelen sor \(3\. sor, REEF-SALT-01\): A\(z\) 4260119450486 nem lehet darabszám/,
+    );
+  });
+
   it("still accepts zero (the boundary)", async () => {
     const xlsx = new InventoryCountXlsx();
     const { rows } = await xlsx.parseUpload(await uploadWith(0));

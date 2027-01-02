@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import ExcelJS from "exceljs";
 
+import { zip } from "../../testing/gls-xlsx.fixture.js";
 import {
   FoxpostParseError,
   FoxpostSettlementParser,
@@ -250,5 +251,47 @@ describe("FoxpostSettlementParser", () => {
       await sampleXlsx(),
     );
     assert.equal(parsed.partnerPaysAmount, 0);
+  });
+
+  it("reads the period from real date cells too", async () => {
+    const before = await new FoxpostSettlementParser().parseXlsx(
+      await sampleXlsx(),
+    );
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load((await sampleXlsx()) as unknown as ExcelJS.Buffer);
+    let changed = 0;
+    workbook.getWorksheet("összesítés")!.eachRow((row) => {
+      if (row.getCell(1).value !== "Elszámolási időszak:") return;
+      row.getCell(2).value = before.periodStart;
+      row.getCell(4).value = before.periodEnd;
+      changed++;
+    });
+    assert.equal(changed, 1);
+    const parsed = await new FoxpostSettlementParser().parseXlsx(
+      Buffer.from(await workbook.xlsx.writeBuffer()),
+    );
+    assert.deepEqual(
+      [parsed.periodStart, parsed.periodEnd],
+      [before.periodStart, before.periodEnd],
+    );
+  });
+
+  it("refuses a file whose sheet claims a row far away", async () => {
+    await assert.rejects(
+      new FoxpostSettlementParser().parseXlsx(
+        zip([
+          [
+            "xl/workbook.xml",
+            '<workbook><sheets><sheet name="összesítés" id="R1"/></sheets></workbook>',
+          ],
+          [
+            "xl/_rels/workbook.xml.rels",
+            '<Relationships><Relationship Id="R1" Target="sheet.xml"/></Relationships>',
+          ],
+          ["xl/sheet.xml", '<worksheet><row r="2000000000"/></worksheet>'],
+        ]),
+      ),
+      /FOXPOST_XLSX_INVALID/,
+    );
   });
 });

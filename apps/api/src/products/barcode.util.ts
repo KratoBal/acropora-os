@@ -14,13 +14,21 @@ export type BarcodeParseResult =
  * are stripped, and the rest is required to be plain alphanumerics: the store
  * uses EAN codes plus its own internal ones, and neither contains punctuation.
  *
+ * A reader set to the American layout types `ö` for `0` on a computer with the
+ * Hungarian one (the shop's case; the till turns it back too). No code has an
+ * `ö`, so it is read as the 0 it stands for.
+ *
  * The EAN check digit is *reported*, never enforced. Rejecting a code because
  * its check digit fails would refuse the shop's own internal numbering, which
  * is not EAN and never claimed to be. The caller decides what to do with a
  * failing digit; the import path records it, the UI warns.
  */
 export function parseBarcode(raw: string): BarcodeParseResult {
-  const code = raw.replace(/[\s ​-‍﻿]/g, "").toUpperCase();
+  const code = raw
+    .normalize("NFC")
+    .replace(/[\s ​-‍﻿]/g, "")
+    .replace(/[öÖíÍ]/g, "0")
+    .toUpperCase();
 
   if (!code) return { valid: false, reason: "A vonalkód nem lehet üres." };
   if (code.length < BARCODE_MIN_LENGTH)

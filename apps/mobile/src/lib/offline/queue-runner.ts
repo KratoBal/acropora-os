@@ -167,6 +167,20 @@ export interface QueueRunnerDeps {
     attemptCount: number,
     lastError: string,
   ): Promise<void>;
+  /**
+   * False once the session the run started with is over. A run reads its rows
+   * once, while every request takes the token of the moment it is sent, so
+   * without this the rest of the run would go out under the next user's name.
+   */
+  mayContinue?(): Promise<boolean>;
+}
+
+/** A `mayContinue` that holds only while the token is the one read now. */
+export async function pinSession(
+  readToken: () => Promise<string | null>,
+): Promise<() => Promise<boolean>> {
+  const started = await readToken();
+  return async () => started !== null && (await readToken()) === started;
 }
 
 export async function drainQueue(
@@ -174,7 +188,7 @@ export async function drainQueue(
 ): Promise<QueueRunReport> {
   const rows = await deps.pendingRows();
   const report: QueueRunReport = {
-    attempted: rows.length,
+    attempted: 0,
     done: 0,
     retried: 0,
     conflicted: 0,
@@ -183,9 +197,14 @@ export async function drainQueue(
     answeredFailed: 0,
   };
 
+  const stillAllowed = async () => (await deps.mayContinue?.()) ?? true;
   for (const row of rows) {
+    if (!(await stillAllowed())) break;
     const { httpStatus, error, entityId } = await deps.send(row);
     const outcome = decideDrain({ row, httpStatus, errorMessage: error });
+    // a failure that came back after the session ended says nothing about the row
+    if (outcome.type !== "done" && !(await stillAllowed())) break;
+    report.attempted += 1;
     switch (outcome.type) {
       case "done":
         /**

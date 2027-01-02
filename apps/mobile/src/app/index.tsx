@@ -77,7 +77,7 @@ export default function HomeScreen() {
    * szerint minden renderelesben ugyanabban a sorrendben kell lefutniuk, es a
    * `status !== "authenticated"` ag kulonben kihagyna.
    */
-  const queueMessage = useQueueDrain(isOnline);
+  const queueMessage = useQueueDrain(isOnline, user?.id ?? null);
   /**
    * ES AMI A FUTAS UTAN IS MARAD. A fenti uzenet egy FUTASROL szol, es eltunik;
    * ez az ALLAPOTROL, es epp akkor a legfontosabb, amikor nincs halozat, tehat

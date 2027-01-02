@@ -6,11 +6,8 @@ import type {
 } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  barcodeKey,
-  findScannedLine,
-  InventoryCountDetailPage,
-} from "./inventory-count-detail-page";
+import { InventoryCountDetailPage } from "./inventory-count-detail-page";
+import { barcodeKey, findScannedLine } from "./inventory-count-scan";
 
 /*
   VONALKÓD A LELTÁR LAPJÁN (os-leltar-s4, acrobot 75490). MI PIROSÍT: a beolvasott kód nem a tételre ugrik, vagy nem a számolás

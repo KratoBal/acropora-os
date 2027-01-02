@@ -7,6 +7,7 @@ import { PERMISSIONS } from "@acropora/types";
 
 import { REQUIRED_PERMISSIONS_KEY } from "../auth/decorators/require-permissions.decorator.js";
 import { ApplyInventoryCountDto } from "./dto/apply-inventory-count.dto.js";
+import { UpdateInventoryCountLineDto } from "./dto/update-inventory-count-line.dto.js";
 import { InventoryCountController } from "./inventory-count.controller.js";
 import type { InventoryCountService } from "./inventory-count.service.js";
 
@@ -117,11 +118,43 @@ describe("InventoryCountController delegation", () => {
       },
     } as unknown as InventoryCountService);
 
-    await controller.updateLine("count-1", "line-1", { countedQty: 9 }, {
-      id: "user-7",
-    } as never);
+    await controller.updateLine(
+      "count-1",
+      "line-1",
+      { countedQty: 9, seenCountedQty: null, repeat: true },
+      { id: "user-7" } as never,
+    );
 
-    assert.deepEqual(captured, ["count-1", "line-1", 9, "user-7"]);
+    assert.deepEqual(captured, [
+      "count-1",
+      "line-1",
+      9,
+      "user-7",
+      { seenCountedQty: null, repeat: true },
+    ]);
+  });
+
+  // null says "the page saw no number", a missing field "the page is an old one": turned into each other the wrong write goes through
+  it("keeps the difference between a line seen empty and a page that does not say", async () => {
+    const pipe = new ValidationPipe({
+      transform: true,
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    });
+    const body = (value: unknown) =>
+      pipe.transform(value, {
+        type: "body",
+        metatype: UpdateInventoryCountLineDto,
+      }) as Promise<UpdateInventoryCountLineDto>;
+    const empty = await body({ countedQty: 5, seenCountedQty: null });
+    assert.equal(empty.seenCountedQty, null);
+    assert.equal((await body({ countedQty: 5 })).seenCountedQty, undefined);
+    assert.equal(
+      (await body({ countedQty: 5, seenCountedQty: 0 })).seenCountedQty,
+      0,
+    );
+    await assert.rejects(body({ countedQty: 5, seenCountedQty: "5" }));
+    await assert.rejects(body({ countedQty: 5, repeat: "igen" }));
   });
 
   // ffe35453: the confirmed number reaches the close; a page loaded before the field existed sends no body, which confirms nothing
@@ -151,10 +184,18 @@ describe("InventoryCountController delegation", () => {
       user,
     );
     await controller.apply("count-1", await body(undefined), user);
+    await controller.apply(
+      "count-1",
+      await body({ confirmedSuspicious: ["line-1:500"] }),
+      user,
+    );
     assert.deepEqual(captured, [
-      ["count-1", "user-7", 12],
-      ["count-1", "user-7", 0],
+      ["count-1", "user-7", 12, []],
+      ["count-1", "user-7", 0, []],
+      ["count-1", "user-7", 0, ["line-1:500"]],
     ]);
+    await assert.rejects(body({ confirmedSuspicious: "line-1:500" }));
+    await assert.rejects(body({ confirmedSuspicious: [5] }));
     await assert.rejects(body({ confirmedZeroedLines: "sok" }));
     await assert.rejects(body({ confirmedZeroedLines: -1 }));
   });

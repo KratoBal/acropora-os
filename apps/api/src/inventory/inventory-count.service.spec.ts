@@ -196,6 +196,32 @@ describe("InventoryCountService.updateLineCount", () => {
     );
   });
 
+  it("refuses a barcode scanned into the count, with a sentence, and writes nothing", async () => {
+    let written = false;
+    const service = buildService({
+      detail: baseDetail(),
+      updateLineCount: async () => {
+        written = true;
+        return baseDetail();
+      },
+    });
+    await assert.rejects(
+      () =>
+        service.updateLineCount("count-1", "line-1", 2900202701027, "user-1"),
+      (error: Error & { status?: number }) => {
+        assert.equal(error.status, 400);
+        assert.match(
+          error.message,
+          /^A\(z\) 2900202701027 nem lehet darabszám/,
+        );
+        return true;
+      },
+    );
+    assert.equal(written, false);
+    await service.updateLineCount("count-1", "line-1", 99_999, "user-1");
+    assert.equal(written, true);
+  });
+
   it("persists the new counted quantity for the matching line", async () => {
     let captured: [string, string, string, string] | undefined;
     const service = buildService({

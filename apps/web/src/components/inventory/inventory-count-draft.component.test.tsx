@@ -87,17 +87,17 @@ describe("an unsaved entry survives a reload", () => {
       "Leltározott mennyiség – SKU-0002",
     )) as HTMLInputElement;
     expect(input.value).toBe("7");
-    expect(
-      screen.getByText("1 tétel be nem mentett beírása visszaállt"),
-    ).toBeTruthy();
+    expect(screen.getByText("1 tétel száma nincs elmentve")).toBeTruthy();
+    // named, so it is found among two thousand lines
+    expect(screen.getByText(/\(SKU-0002\): 7/)).toBeTruthy();
     // saving it clears it from the store
-    fireEvent.blur(input, { target: { value: "7" } });
+    fireEvent.click(screen.getByRole("button", { name: "Mentés újra" }));
     await waitFor(() =>
       expect(api.updateLineCount).toHaveBeenCalledWith(
         "token-1",
         "count-1",
         "line-2",
-        7,
+        { countedQty: 7, seenCountedQty: null, repeat: true },
       ),
     );
     await waitFor(() => expect(localStorage.getItem(KEY)).toBeNull());
@@ -120,6 +120,8 @@ describe("an unsaved entry survives a reload", () => {
     expect(
       restorableDrafts(detail, { "line-1": "5", "line-2": "8", "line-9": "3" }),
     ).toEqual({ "line-2": "8" });
+    // what is not a count is not offered for saving
+    expect(restorableDrafts(detail, { "line-2": "4260119450486" })).toEqual({});
     expect(
       restorableDrafts({ ...detail, status: "CORRECTED" }, { "line-2": "8" }),
     ).toEqual({});
