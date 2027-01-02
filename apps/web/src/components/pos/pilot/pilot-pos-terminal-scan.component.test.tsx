@@ -3,7 +3,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react";
 import type { PosProductSearchResult, Session } from "@acropora/types";
@@ -255,6 +254,12 @@ describe("a scan into the search field", () => {
   const line = () =>
     screen.queryByTestId("pos-unsold-scans")?.textContent ?? "";
   const quantity = () => field("Mennyiség (db)").value;
+  const sold = {
+    detail: { id: "sale-1", orderNumber: "POS-0001", totalGross: "24900" },
+    stockWarnings: [],
+  };
+  // the page is still there and says the sale: "no line" alone would also be true of a crashed page
+  const recorded = () => screen.findByText("Eladás rögzítve: POS-0001");
   const pay = () =>
     screen.getByRole<HTMLButtonElement>("button", {
       name: /^(Fizetés ·|Beolvasás)/,
@@ -329,9 +334,7 @@ describe("a scan into the search field", () => {
   });
 
   it("a recorded sale takes the line with it", async () => {
-    api.createSale.mockResolvedValue({
-      detail: { id: "sale-1", orderNumber: "POS-0001", totalGross: "24900" },
-    });
+    api.createSale.mockResolvedValue(sold);
     await cartWithOne();
     shop();
     over(CODE);
@@ -340,9 +343,8 @@ describe("a scan into the search field", () => {
 
     fireEvent.click(pay());
 
-    await waitFor(() =>
-      expect(screen.queryByTestId("pos-unsold-scans")).toBeNull(),
-    );
+    await recorded();
+    expect(screen.queryByTestId("pos-unsold-scans")).toBeNull();
     expect(api.createSale).toHaveBeenCalledTimes(1);
   });
 
@@ -400,9 +402,7 @@ describe("a scan into the search field", () => {
   });
 
   it("a sale after a failed lookup takes the code with the line: nothing is left for the next customer", async () => {
-    api.createSale.mockResolvedValue({
-      detail: { id: "sale-1", orderNumber: "POS-0001", totalGross: "24900" },
-    });
+    api.createSale.mockResolvedValue(sold);
     await cartWithOne();
     api.searchProducts.mockReset().mockRejectedValue(new Error("network"));
     over(CODE);
@@ -411,7 +411,8 @@ describe("a scan into the search field", () => {
 
     fireEvent.click(pay());
 
-    await waitFor(() => expect(search().value).toBe(""));
+    await recorded();
+    expect(search().value).toBe("");
     expect(screen.queryByTestId("pos-unsold-scans")).toBeNull();
     expect(screen.queryByText("Nincs találat.")).toBeNull();
   });
