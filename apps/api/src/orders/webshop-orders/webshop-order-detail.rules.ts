@@ -209,24 +209,51 @@ export function paymentOf(
   // a függő fizetésnek csak munkamenete van (lásd orderPaymentProviderId)
   const providerId = orderPaymentProviderId(collection);
   const intent = payment?.data?.id;
+  /*
+    A DIFFERENCE PAID BY LINK STANDS ON A SECOND COLLECTION: an order that got
+    more expensive than its hold keeps the first collection, and the buyer pays
+    the rest on a new one. What was taken and what went back is the sum of the
+    live ones; the hold (state, authorized amount, Stripe id) stays the first
+    one's, because that is what the dispatch captures and the release lets go.
+  */
+  const others = (collections ?? []).filter(
+    (other) => other !== collection && other.status !== "canceled",
+  );
+  const otherCaptured = sumOf(others.map((other) => other.captured_amount));
+  const captured = sumOf([collection.captured_amount, otherCaptured]);
+  const refunded = sumOf(
+    [collection, ...others].map((each) => each.refunded_amount),
+  );
+  const firstState = paymentStateOf({
+    provider_id: providerId,
+    status: collection.status,
+    amount: collection.amount,
+    captured_amount: collection.captured_amount,
+    refunded_amount: collection.refunded_amount,
+  });
+  const state =
+    refunded > 0
+      ? paymentStateOf({
+          provider_id: providerId,
+          status: collection.status,
+          amount: collection.amount,
+          captured_amount: captured,
+          refunded_amount: refunded,
+        })
+      : firstState;
   return {
     method: paymentMethodLabel(providerId),
-    state: paymentStateOf({
-      provider_id: providerId,
-      status: collection.status,
-      amount: collection.amount,
-      captured_amount: collection.captured_amount,
-      refunded_amount: collection.refunded_amount,
-    }),
+    state,
     authorized:
       collection.authorized_amount != null
         ? Number(collection.authorized_amount)
         : collection.amount != null
           ? Number(collection.amount)
           : null,
-    toCapture: total,
-    captured: Number(collection.captured_amount ?? 0),
-    refunded: Number(collection.refunded_amount ?? 0),
+    // while the hold waits, what was already paid on top is not taken again
+    toCapture: state === "AUTHORIZED" ? whole(total - otherCaptured) : total,
+    captured,
+    refunded,
     // CSAK az azonosító: a PaymentIntent többi mezője (a client_secret is) a szerveren marad
     stripePaymentIntentId:
       providerId === "pp_stripe_stripe" &&
@@ -238,6 +265,8 @@ export function paymentOf(
 }
 
 const whole = (value: number) => Math.round(value * 100) / 100;
+const sumOf = (amounts: readonly (number | null | undefined)[]) =>
+  whole(amounts.reduce<number>((sum, each) => sum + Number(each ?? 0), 0));
 
 /**
  * AZ ÖSSZESÍTŐ SOROK A KEDVEZMÉNY ELŐTTI RÉSZÖSSZEGTŐL ADJÁK KI A VÉGÖSSZEGET (kártya 50df4bfe; mérve a teszten a #330-on: 8 000 Ft,
