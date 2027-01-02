@@ -3202,6 +3202,7 @@ export type {
   WebshopPhoneCartLink,
   WebshopPhoneCartLinkResult,
   WebshopPhoneCartLinkState,
+  WebshopPhoneCartReady,
   WebshopPhoneCartRow,
 } from "./webshop-phone-carts.js";
 export {

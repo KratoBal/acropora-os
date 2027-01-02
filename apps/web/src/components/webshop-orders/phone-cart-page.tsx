@@ -9,6 +9,7 @@ import {
   phoneCartOpens,
   WEBSHOP_PHONE_CART_LIMITS,
   type WebshopPhoneCart,
+  type WebshopPhoneCartAddress,
   type WebshopPhoneCartContactInput,
   type WebshopPhoneCartLine,
 } from "@acropora/types";
@@ -30,6 +31,7 @@ import { formatDateTimeHu } from "@/lib/format/date";
 import {
   ErrorNote,
   phoneCartError,
+  phoneCartWriteError,
   PhoneCartContactFields,
   PhoneCartProductPicker,
 } from "./phone-cart-fields";
@@ -71,6 +73,7 @@ function CartEditor({ token, id }: { token: string; id: string }) {
   // what is typed and not saved yet: while there is any, no link goes out with the old data
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [contactTyped, setContactTyped] = useState(false);
+  const [saves, setSaves] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -100,7 +103,10 @@ function CartEditor({ token, id }: { token: string; id: string }) {
     EVERY CHANGE THAT FAILED IS FOLLOWED BY A READING: the shop may have done it and only its answer got lost, and then pressing the
     button again would add the piece twice (barracuda 89225). The sentence stays, and the cart under it is the shop's.
   */
-  const change = async (step: () => Promise<WebshopPhoneCart>) => {
+  const change = async (
+    step: () => Promise<WebshopPhoneCart>,
+    unsure = "Megszakadt a kapcsolat, ezért nem tudjuk, megtörtént-e a változás. Nézd meg a kosarat, mielőtt újra próbálod.",
+  ) => {
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -108,7 +114,11 @@ function CartEditor({ token, id }: { token: string; id: string }) {
       setCart(await step());
       return true;
     } catch (cause) {
-      const sentence = phoneCartError(cause, "A változás nem sikerült.");
+      const sentence = phoneCartWriteError(
+        cause,
+        "A változás nem sikerült.",
+        unsure,
+      );
       try {
         setCart(await webshopPhoneCartsApi.get(token, id));
         setError(sentence);
@@ -135,7 +145,7 @@ function CartEditor({ token, id }: { token: string; id: string }) {
         );
       setNotice("A link elment a vevőnek.");
       return result.cart;
-    });
+    }, "Megszakadt a kapcsolat, ezért nem tudjuk, elment-e a levél. Kérdezd meg a vevőt. Ha új linket küldesz, a korábbi megszűnik.");
   };
 
   if (!cart)
@@ -250,15 +260,18 @@ function CartEditor({ token, id }: { token: string; id: string }) {
           A vevő adatai
         </h2>
         <Contact
-          // the fields start again when the shop's values changed; a refused change keeps what was typed
-          key={JSON.stringify([cart.email, cart.address])}
+          // the fields start again when the shop's values changed, and after every save: the shop may keep a typed value its own way
+          // ("Vác " as "Vác"), and then only the save tells that nothing waits any more. A refused change keeps what was typed.
+          key={JSON.stringify([saves, cart.email, cart.address])}
           cart={cart}
           disabled={busy || locked}
           onTyped={setContactTyped}
           onSave={(input) =>
             void change(() =>
               webshopPhoneCartsApi.changeContact(token, id, input),
-            )
+            ).then((saved) => {
+              if (saved) setSaves((count) => count + 1);
+            })
           }
         />
       </PilotCard>
@@ -379,6 +392,9 @@ function LineRow({
   );
 }
 
+const trimmed = (address: WebshopPhoneCartAddress) =>
+  Object.entries(address).map(([name, value]) => [name, value.trim()]);
+
 function Contact({
   cart,
   disabled,
@@ -395,9 +411,10 @@ function Contact({
   const [errors, setErrors] = useState<
     ReturnType<typeof phoneCartContactErrors>
   >({});
+  // spaces at the ends and the e-mail's capitals are not kept: saving them would only end the customer's link
   const changed =
-    email !== (cart.email ?? "") ||
-    JSON.stringify(address) !== JSON.stringify(cart.address);
+    email.trim().toLowerCase() !== (cart.email ?? "").toLowerCase() ||
+    JSON.stringify(trimmed(address)) !== JSON.stringify(trimmed(cart.address));
   useEffect(() => {
     onTyped(changed);
   }, [changed, onTyped]);

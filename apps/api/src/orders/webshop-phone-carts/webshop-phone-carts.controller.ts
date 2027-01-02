@@ -31,7 +31,12 @@ export class WebshopPhoneCartsController {
     return this.carts.list();
   }
 
-  // the two searches stand before `:id`, so that it does not take their names for a cart
+  // these three stand before `:id`, so that it does not take their names for a cart
+  @Get("ready")
+  ready() {
+    return this.carts.ready();
+  }
+
   @Get("customers")
   customers(@Query("q") q = "") {
     return this.carts.searchCustomers(q);

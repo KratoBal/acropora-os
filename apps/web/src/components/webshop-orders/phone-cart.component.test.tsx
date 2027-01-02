@@ -12,6 +12,8 @@ import {
 } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/lib/api/client";
+
 import { PhoneCartNewPage } from "./phone-cart-new-page";
 import { PhoneCartPage } from "./phone-cart-page";
 
@@ -21,6 +23,7 @@ import { PhoneCartPage } from "./phone-cart-page";
   second cart; a cart that is an order can still be changed.
 */
 const api = vi.hoisted(() => ({
+  ready: vi.fn(),
   list: vi.fn(),
   searchCustomers: vi.fn(),
   searchVariants: vi.fn(),
@@ -93,6 +96,7 @@ const type = (label: string, value: string) =>
 beforeEach(() => {
   vi.resetAllMocks();
   auth.session = session("OWNER");
+  api.ready.mockResolvedValue({ ready: true });
   api.list.mockResolvedValue([]);
   api.searchVariants.mockResolvedValue([
     { variantId: "v1", title: "Só 20 kg", sku: "SO-20" },
@@ -106,6 +110,10 @@ const openCart = async (value: WebshopPhoneCart) => {
 };
 
 describe("a new telephone cart", () => {
+  const openNew = async () => {
+    render(<PhoneCartNewPage />);
+    await screen.findByText("1. Vevő");
+  };
   const addProduct = async () => {
     type("Termék keresése", "só");
     press("Keresés");
@@ -117,7 +125,7 @@ describe("a new telephone cart", () => {
 
   it("a guest: the typed data go to the API once, and the cart's own page opens", async () => {
     api.create.mockResolvedValue(cart());
-    render(<PhoneCartNewPage />);
+    await openNew();
     expect(button("Kosár összerakása")).toBeDisabled();
     type("E-mail cím", "vevo@pelda.hu");
     type("Irányítószám", "2600");
@@ -139,11 +147,11 @@ describe("a new telephone cart", () => {
   });
 
   it("without an e-mail or anything to open the link with, nothing is sent and both are named", async () => {
-    render(<PhoneCartNewPage />);
+    await openNew();
     await addProduct();
     press("Kosár összerakása");
     expect(
-      await screen.findByText("Írj be egy érvényes e-mail címet."),
+      await screen.findByText(/^Írj be egy érvényes e-mail címet/),
     ).toBeVisible();
     expect(
       screen.getByText(/^Az irányítószám vagy a telefonszám kell/),
@@ -165,7 +173,7 @@ describe("a new telephone cart", () => {
       },
     ]);
     api.create.mockResolvedValue(cart());
-    render(<PhoneCartNewPage />);
+    await openNew();
     type("E-mail cím", "mas@pelda.hu");
     type("Vevő keresése", "eva");
     press("Vevő keresése");
@@ -184,7 +192,7 @@ describe("a new telephone cart", () => {
   });
 
   it("the same product twice adds up in one row", async () => {
-    render(<PhoneCartNewPage />);
+    await openNew();
     await addProduct();
     type("Darab", "3");
     press("Hozzáadás: Só 20 kg");
@@ -198,7 +206,7 @@ describe("a new telephone cart", () => {
 
   it("a refused cart says why, and can be tried again", async () => {
     api.create.mockRejectedValue(new Error("Ennek a terméknek nincs ára."));
-    render(<PhoneCartNewPage />);
+    await openNew();
     type("E-mail cím", "vevo@pelda.hu");
     type("Irányítószám", "2600");
     await addProduct();
@@ -206,6 +214,34 @@ describe("a new telephone cart", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("nincs ára");
     expect(button("Kosár összerakása")).toBeEnabled();
     expect(push).not.toHaveBeenCalled();
+  });
+
+  it("the connection broke while the cart was being made: nobody says it was not made", async () => {
+    api.create.mockRejectedValue(new ApiError("A szerver nem érhető el.", 0));
+    await openNew();
+    type("E-mail cím", "vevo@pelda.hu");
+    type("Irányítószám", "2600");
+    await addProduct();
+    press("Kosár összerakása");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /nem tudjuk, létrejött-e a kosár.*utolsó kosarak között/,
+    );
+  });
+
+  it("a shop that has no telephone carts yet says so, and there is no form to fill in for nothing", async () => {
+    api.ready.mockResolvedValue({ ready: false });
+    render(<PhoneCartNewPage />);
+    expect(
+      await screen.findByText(/a webshop következő kiadásával indul/),
+    ).toBeVisible();
+    expect(screen.queryByLabelText("E-mail cím")).toBeNull();
+    expect(api.list).not.toHaveBeenCalled();
+  });
+
+  it("an unanswered question about it does not stand in the way", async () => {
+    api.ready.mockRejectedValue(new Error("most nem"));
+    await openNew();
+    expect(button("Kosár összerakása")).toBeVisible();
   });
 
   it("the last carts: where each stands, and one the shop did not give back", async () => {
@@ -217,7 +253,7 @@ describe("a new telephone cart", () => {
       { ...row, id: "cart_1", cart: cart({ link: { ...link } }) },
       { ...row, id: "cart_2", cart: null },
     ]);
-    render(<PhoneCartNewPage />);
+    await openNew();
     expect(await screen.findByText(/A link kint van a vevőnél/)).toBeVisible();
     expect(screen.getByRole("link", { name: "Minta" })).toHaveAttribute(
       "href",
@@ -231,6 +267,7 @@ describe("a new telephone cart", () => {
     render(<PhoneCartNewPage />);
     expect(screen.getByText(/Nincs hozzáférésed/)).toBeVisible();
     expect(api.list).not.toHaveBeenCalled();
+    expect(api.ready).not.toHaveBeenCalled();
   });
 });
 
@@ -288,6 +325,35 @@ describe("one telephone cart", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Küldés" }));
     expect(await screen.findByText("A link elment a vevőnek.")).toBeVisible();
     expect(button("Új link küldése")).toBeEnabled();
+  });
+
+  it("a space at the end or a capital in the e-mail is no change: saving it would only end the customer's link", async () => {
+    await openCart(cart({ link: { ...link } }));
+    type("Irányítószám", "2600 ");
+    type("E-mail cím", "Vevo@pelda.hu");
+    expect(screen.queryByRole("button", { name: "Adatok mentése" })).toBeNull();
+    expect(button("Új link küldése")).toBeEnabled();
+  });
+
+  it("what the shop keeps its own way counts as saved: the link can go", async () => {
+    await openCart(cart());
+    type("Város", "vác");
+    expect(button("Link küldése")).toBeDisabled();
+    // the same values come back as before
+    api.changeContact.mockResolvedValue(cart());
+    press("Adatok mentése");
+    await waitFor(() => expect(button("Link küldése")).toBeEnabled());
+    expect(screen.getByLabelText("Város")).toHaveValue("");
+  });
+
+  it("the connection broke while the link was going out: nobody says it did not", async () => {
+    await openCart(cart());
+    api.sendLink.mockRejectedValue(new ApiError("A szerver nem érhető el.", 0));
+    press("Link küldése");
+    press("Küldés");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "nem tudjuk, elment-e a levél",
+    );
   });
 
   it("a mail that did not go out is an error, never a success", async () => {

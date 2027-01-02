@@ -5,6 +5,7 @@ import type {
   WebshopPhoneCartCustomer,
   WebshopPhoneCartItemInput,
   WebshopPhoneCartLinkResult,
+  WebshopPhoneCartReady,
   WebshopPhoneCartRow,
   WebshopVariantOption,
 } from "@acropora/types";
@@ -20,6 +21,12 @@ const json = (method: "POST" | "PUT", body?: unknown) => ({
 export const webshopPhoneCartsApi = {
   list(token: string) {
     return apiRequest<WebshopPhoneCartRow[]>("/webshop-phone-carts", token);
+  },
+  ready(token: string) {
+    return apiRequest<WebshopPhoneCartReady>(
+      "/webshop-phone-carts/ready",
+      token,
+    );
   },
   searchCustomers(token: string, query: string) {
     return apiRequest<WebshopPhoneCartCustomer[]>(

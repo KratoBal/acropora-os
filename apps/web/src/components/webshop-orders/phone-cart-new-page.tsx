@@ -14,7 +14,7 @@ import {
 import { PilotPageHeader, Skeleton } from "@acropora/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { PilotBackLink } from "@/components/pilot/pilot-back-link";
@@ -30,6 +30,7 @@ import { formatDateTimeHu } from "@/lib/format/date";
 import {
   ErrorNote,
   phoneCartError,
+  phoneCartWriteError,
   PhoneCartContactFields,
   PhoneCartProductPicker,
 } from "./phone-cart-fields";
@@ -61,10 +62,10 @@ export function PhoneCartNewPage() {
         description="Rakd össze a vevő kosarát, és küldd el neki a linkjét. A vevő a pénztárban fejezi be: ő választ szállítást, ő fogadja el az ÁSZF-et, és ő fizet."
       />
       {canManage && token ? (
-        <>
+        <Ready token={token}>
           <NewCart token={token} />
           <LastCarts token={token} />
-        </>
+        </Ready>
       ) : (
         <p role="status" className="text-sm text-pilot-grey-700">
           Nincs hozzáférésed a rendelések kezeléséhez.
@@ -72,6 +73,33 @@ export function PhoneCartNewPage() {
       )}
     </PilotThemeRoot>
   );
+}
+
+/** While the running shop has no telephone carts, nobody fills the form in for nothing. An unanswered question does not stand in the way. */
+function Ready({ token, children }: { token: string; children: ReactNode }) {
+  const [ready, setReady] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    webshopPhoneCartsApi.ready(token).then(
+      (answer) => live && setReady(answer.ready),
+      () => live && setReady(true),
+    );
+    return () => {
+      live = false;
+    };
+  }, [token]);
+  if (ready === null) return <Skeleton className="h-48" />;
+  if (!ready)
+    return (
+      <p
+        role="status"
+        className="rounded-lg bg-pilot-blue-50 p-3 text-sm text-pilot-blue-700"
+      >
+        A telefonos rendelés a webshop következő kiadásával indul. Addig itt nem
+        tudsz kosarat összerakni.
+      </p>
+    );
+  return children;
 }
 
 function NewCart({ token }: { token: string }) {
@@ -109,7 +137,13 @@ function NewCart({ token }: { token: string }) {
       // stays busy: the page is on its way out, a second press would make a second cart
       router.push(`${PHONE_CARTS_PATH}/${encodeURIComponent(cart.id)}`);
     } catch (cause) {
-      setError(phoneCartError(cause, "A kosár nem jött létre."));
+      setError(
+        phoneCartWriteError(
+          cause,
+          "A kosár nem jött létre.",
+          "Megszakadt a kapcsolat, ezért nem tudjuk, létrejött-e a kosár. Link még nem ment ki. Töltsd újra az oldalt, és nézd meg lent az utolsó kosarak között, mielőtt újra próbálod.",
+        ),
+      );
       setBusy(false);
     }
   };

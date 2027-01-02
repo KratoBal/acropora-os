@@ -15,6 +15,7 @@ import { validate } from "class-validator";
 import { MedusaAdminHttpError } from "../../integrations/medusa/medusa-admin.client.js";
 import {
   HttpMedusaPhoneCartClient,
+  PHONE_CART_TIMEOUT_MS,
   type MedusaPhoneCart,
   type MedusaPhoneCartClient,
 } from "./webshop-phone-carts.client.js";
@@ -412,6 +413,40 @@ describe("what the service asks from the shop", () => {
     }
   });
 
+  it("before anything is typed: only a shop without the endpoints is not ready; no such cart, or no answer, is not that", async () => {
+    const ready = (failure: Error) =>
+      setup({
+        get: async () => {
+          throw failure;
+        },
+      }).service.ready();
+    assert.deepEqual(
+      await ready(refused(404, "<pre>Cannot GET /admin/staff-carts/x</pre>")),
+      { ready: false },
+    );
+    assert.deepEqual(
+      await ready(refused(404, { message: "Nincs ilyen telefonos kosár." })),
+      { ready: true },
+    );
+    assert.deepEqual(await ready(new TypeError("fetch failed")), {
+      ready: true,
+    });
+  });
+
+  it("our sentence comes before the web proxy's 50 seconds, the reading after a link included", async () => {
+    const limits: number[] = [];
+    const { service } = setup({
+      sendLink: async () => ({ sent: true, message: null }),
+      get: async (_id, timeoutMs) => {
+        limits.push(timeoutMs ?? PHONE_CART_TIMEOUT_MS);
+        return shopCart();
+      },
+    });
+    await service.sendLink("cart_1", user);
+    assert.equal(limits.length, 1);
+    assert.ok(PHONE_CART_TIMEOUT_MS + limits[0]! < 50_000, String(limits));
+  });
+
   it("a shop without the feature, and a cart that is not there, are two sentences", async () => {
     const without = setup({
       create: async () => {
@@ -577,6 +612,13 @@ describe("the contact's rule, shared by the form and the API", () => {
       "phone",
     ]);
     assert.deepEqual(errors("a@b", { postalCode: "2600" }), ["email"]);
+    // the shop refuses these with an English 400, so they are named at the field
+    for (const email of ["évi@pelda.hu", "vevo@példa.hu", "a..b@pelda.hu"])
+      assert.deepEqual(errors(email, { postalCode: "2600" }), ["email"], email);
+    assert.deepEqual(
+      errors("o'Ne+il.x@al.pelda.hu", { phone: "+36301234567" }),
+      [],
+    );
     assert.deepEqual(errors(null, { postalCode: "2600" }), []);
   });
 });

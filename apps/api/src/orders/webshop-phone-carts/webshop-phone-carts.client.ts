@@ -69,7 +69,7 @@ export interface MedusaPhoneCartClient {
     shipping_address: MedusaPhoneCartAddress;
     items: Item[];
   }): Promise<MedusaPhoneCart>;
-  get(id: string): Promise<MedusaPhoneCart>;
+  get(id: string, timeoutMs?: number): Promise<MedusaPhoneCart>;
   addItem(id: string, item: Item): Promise<MedusaPhoneCart>;
   /** 0 removes the line. */
   setLine(
@@ -94,8 +94,13 @@ export interface MedusaPhoneCartClient {
   searchVariants(q: string): Promise<MedusaPhoneCartVariant[]>;
 }
 
-/** An added piece can wait for the shop's own locks; past this the answer is not coming. */
-export const PHONE_CART_TIMEOUT_MS = 60_000;
+/**
+ * An added piece can wait for the shop's own locks; past this the answer is not coming. Under the web proxy's 50 seconds
+ * (`proxyTimeout` in apps/web/next.config), so that our own sentence reaches the page and not the proxy's.
+ */
+export const PHONE_CART_TIMEOUT_MS = 45_000;
+/** The reading after a mailed link: what the link's answer leaves of the same 50 seconds. */
+export const PHONE_CART_READ_AFTER_LINK_MS = 4_000;
 
 const CUSTOMER_FIELDS =
   "id,email,first_name,last_name,company_name,has_account,*addresses";
@@ -107,20 +112,29 @@ export class HttpMedusaPhoneCartClient implements MedusaPhoneCartClient {
     private readonly timeoutMs: number = PHONE_CART_TIMEOUT_MS,
   ) {}
 
-  private request<T>(path: string, body?: unknown): Promise<T> {
+  private request<T>(
+    path: string,
+    body?: unknown,
+    timeoutMs = this.timeoutMs,
+  ): Promise<T> {
     return medusaAdminRequest<T>(this.config, this.fetchImpl, path, {
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: AbortSignal.timeout(timeoutMs),
       ...(body === undefined
         ? {}
         : { method: "POST", body: JSON.stringify(body) }),
     });
   }
 
-  private async cart(path: string, body?: unknown): Promise<MedusaPhoneCart> {
+  private async cart(
+    path: string,
+    body?: unknown,
+    timeoutMs?: number,
+  ): Promise<MedusaPhoneCart> {
     return (
       await this.request<{ cart: MedusaPhoneCart }>(
         `/admin/staff-carts${path}`,
         body,
+        timeoutMs,
       )
     ).cart;
   }
@@ -129,8 +143,8 @@ export class HttpMedusaPhoneCartClient implements MedusaPhoneCartClient {
     return this.cart("", body);
   }
 
-  get(id: string) {
-    return this.cart(`/${encodeURIComponent(id)}`);
+  get(id: string, timeoutMs?: number) {
+    return this.cart(`/${encodeURIComponent(id)}`, undefined, timeoutMs);
   }
 
   addItem(id: string, item: Item) {

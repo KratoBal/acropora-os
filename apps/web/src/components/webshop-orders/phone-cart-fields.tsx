@@ -10,9 +10,20 @@ import {
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { PilotButton, PilotInput } from "@/components/pilot/pilot-ui";
+import { ApiError } from "@/lib/api/client";
 
 export const phoneCartError = (cause: unknown, fallback: string) =>
   cause instanceof Error ? cause.message : fallback;
+
+/** A WRITE whose answer never reached this computer (`ApiError` 0) may have happened: `unsure` says so, not that it failed. */
+export const phoneCartWriteError = (
+  cause: unknown,
+  fallback: string,
+  unsure: string,
+) =>
+  cause instanceof ApiError && cause.status === 0
+    ? unsure
+    : phoneCartError(cause, fallback);
 
 export function ErrorNote({ children }: { children: ReactNode }) {
   return (

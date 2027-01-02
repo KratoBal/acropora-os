@@ -92,6 +92,9 @@ export type WebshopPhoneCartCustomer = {
   address: WebshopPhoneCartAddress | null;
 };
 
+/** `ready` false: the shop that runs now has no telephone carts yet, its next release brings them. */
+export type WebshopPhoneCartReady = { ready: boolean };
+
 /** `sent` false: the mail did not go out and the earlier link is over too; `message` says so. */
 export type WebshopPhoneCartLinkResult = {
   /** null: the link's own answer came, but the cart could not be read after it */
@@ -121,6 +124,13 @@ export const isPhoneCartQuantity = (value: number): boolean =>
   value >= 1 &&
   value <= WEBSHOP_PHONE_CART_LIMITS.quantityMax;
 
+/** As the shop reads an e-mail address (zod's `email()`, 254 characters): no accented letter, no dot at either end or two in a row. */
+const isShopEmail = (value: string): boolean =>
+  value.length <= 254 &&
+  /^(?!\.)(?!.*\.\.)[a-z0-9_'+\-.]*[a-z0-9_+-]@([a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$/i.test(
+    value,
+  );
+
 /** One rule for the form and the API: what stops the contact from being saved, by field. */
 export function phoneCartContactErrors(contact: {
   /** null: an account's own address, or not asked for */
@@ -128,11 +138,9 @@ export function phoneCartContactErrors(contact: {
   address: WebshopPhoneCartAddress;
 }): Partial<Record<"email" | "phone" | "address", string>> {
   const errors: Partial<Record<"email" | "phone" | "address", string>> = {};
-  if (
-    contact.email !== null &&
-    !/^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(contact.email.trim())
-  )
-    errors.email = "Írj be egy érvényes e-mail címet.";
+  if (contact.email !== null && !isShopEmail(contact.email.trim()))
+    errors.email =
+      "Írj be egy érvényes e-mail címet (ékezet és szóköz nem lehet benne).";
   if (
     contact.address.phone.trim() &&
     !isUsablePhoneNumber(contact.address.phone)

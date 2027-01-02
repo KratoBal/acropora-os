@@ -16,6 +16,7 @@ import {
   type WebshopPhoneCartCustomer,
   type WebshopPhoneCartItemInput,
   type WebshopPhoneCartLinkResult,
+  type WebshopPhoneCartReady,
   type WebshopPhoneCartRow,
   type WebshopVariantOption,
 } from "@acropora/types";
@@ -23,9 +24,10 @@ import {
 import { MedusaAdminHttpError } from "../../integrations/medusa/medusa-admin.client.js";
 import { MedusaConnectionError } from "../../integrations/medusa/medusa-connection.types.js";
 import { describeCredentialFailure } from "../../integrations/medusa/medusa-projection.credentials.js";
-import type {
-  MedusaPhoneCart,
-  MedusaPhoneCartClient,
+import {
+  PHONE_CART_READ_AFTER_LINK_MS,
+  type MedusaPhoneCart,
+  type MedusaPhoneCartClient,
 } from "./webshop-phone-carts.client.js";
 import {
   WebshopPhoneCartsRepository,
@@ -55,6 +57,17 @@ const UNSURE = {
     "A webshop nem adott választ, ezért nem tudjuk, megtörtént-e a változás. Nézd meg a kosarat, mielőtt újra próbálod.",
   link: "A webshop nem adott választ, ezért nem tudjuk, elment-e a levél. Kérdezd meg a vevőt. Ha új linket küldesz, a korábbi megszűnik.",
 } as const;
+
+/** The id of no cart. */
+const READY_QUESTION = "cart_none";
+
+class ShopWithoutPhoneCarts extends ServiceUnavailableException {
+  constructor() {
+    super(
+      "A webshop ezt még nem tudja: a telefonos rendelés a bolt következő kiadásával jön.",
+    );
+  }
+}
 
 /**
  * TELEPHONE ORDERS (card 551c792e, part 3): the OS side of the shop's staff cart. Every check of the shop runs in the shop; here
@@ -103,9 +116,7 @@ export class WebshopPhoneCartsService {
     const sentence = refusalSentence(error.body);
     if (error.status === 404) {
       if (/Cannot (GET|POST) /.test(error.body))
-        return new ServiceUnavailableException(
-          "A webshop ezt még nem tudja: a telefonos rendelés a bolt következő kiadásával jön.",
-        );
+        return new ShopWithoutPhoneCarts();
       return new NotFoundException(
         sentence ?? "Ez a webshopban már nem található.",
       );
@@ -172,6 +183,19 @@ export class WebshopPhoneCartsService {
         };
       });
     });
+  }
+
+  /**
+   * Asked before anything is typed: a shop without these endpoints answers the question itself with "Cannot GET". Every other answer
+   * (no such cart, not reachable now) is `true`: the form's own steps say what is wrong.
+   */
+  async ready(): Promise<WebshopPhoneCartReady> {
+    return this.call((client) => client.get(READY_QUESTION)).then(
+      () => ({ ready: true }),
+      (error: unknown) => ({
+        ready: !(error instanceof ShopWithoutPhoneCarts),
+      }),
+    );
   }
 
   async get(id: string): Promise<WebshopPhoneCart> {
@@ -296,6 +320,11 @@ export class WebshopPhoneCartsService {
     );
     await this.record(user.id, id, { action: "link-sent", sent });
     // the mail is out (or not) by now: a cart that cannot be read must not hide which
-    return { cart: await this.get(id).catch(() => null), sent, message };
+    const cart = await this.call((client) =>
+      client.get(id, PHONE_CART_READ_AFTER_LINK_MS),
+    )
+      .then((found) => this.view(found))
+      .catch(() => null);
+    return { cart, sent, message };
   }
 }
