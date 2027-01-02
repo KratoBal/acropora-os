@@ -30,7 +30,10 @@ import type {
   WebshopGiftCardSaleService,
 } from "../../billing/webshop-gift-card-sale.service.js";
 import type { SignalSettlementRow } from "./webshop-order-signals.rules.js";
-import type { WebshopOrdersRepository } from "./webshop-orders.repository.js";
+import type {
+  LinePriceTrace,
+  WebshopOrdersRepository,
+} from "./webshop-orders.repository.js";
 import {
   STORE_PICKUP_METHOD,
   type ConfirmationTrace,
@@ -120,6 +123,7 @@ const NO_AUDIT = {
     return shortagesNow.map;
   },
   stockOnHandBySku: async () => stockNow.map,
+  linePriceTraces: async () => [],
 } as unknown as WebshopOrdersRepository;
 /** No called-off order here sold a gift card, so nobody may ask. */
 const NO_GIFT_CARDS = {
@@ -1677,6 +1681,9 @@ describe("WebshopOrdersService.changeStatus", () => {
       pickupClosed?: object;
       /** The order's payment; by default none is on it. */
       payment?: object;
+      /** The shop's answer on the card payment's path. */
+      cardPath?: object;
+      priceTraces?: LinePriceTrace[];
       /** The other order of a mixed cart. */
       parent?: string;
       issuing?: boolean;
@@ -1781,7 +1788,7 @@ describe("WebshopOrdersService.changeStatus", () => {
         sent.push({ id, resend: true });
         return { sent: true };
       },
-      orderPayment: async () => null,
+      orderPayment: async () => options.cardPath ?? null,
       countCustomerOrders: async () => 0,
     } as unknown as MedusaAdminClient;
     const credentials = {
@@ -1822,6 +1829,7 @@ describe("WebshopOrdersService.changeStatus", () => {
       recordStatusMailResent: async (input: unknown) =>
         void audited.push(input),
       stockOnHandBySku: async () => new Map<string, number>(),
+      linePriceTraces: async () => options.priceTraces ?? [],
       mplDayClosedAt: async (parcelNumber: string) => {
         assert.equal(parcelNumber, "3400000001");
         return options.dayClosedAt ?? null;
@@ -2309,6 +2317,77 @@ describe("WebshopOrdersService.changeStatus", () => {
         to: "out_for_delivery",
       },
     ]);
+  });
+
+  /*
+    THE ORDER COSTS MORE THAN THE CARD HOLDS (card 551c792e; measured on the test shop 2027-01-01: a line added to a held order, the hold
+    stays 33 490, the shop says a difference of 2 000 is due). WHAT TURNS IT RED: the dispatch starts and with it the capture; an override
+    or a personal delivery carries it through; a held order without a difference stops.
+  */
+  it("an unpaid difference above the card hold stops the dispatch, whatever else was chosen", async () => {
+    const difference = {
+      state: "awaiting_payment",
+      hold: null,
+      link: null,
+      paid_at: null,
+      due: { amount: 2000, reason: "difference" },
+    };
+    for (const choice of [
+      {},
+      { personalDelivery: true },
+      { overrideReason: "A csomagot kézzel adtuk fel", canOverride: true },
+    ]) {
+      const { orders, sent, audited } = statusService({ cardPath: difference });
+      await assert.rejects(
+        orders.changeStatus(
+          "order_38",
+          "out_for_delivery",
+          "user_1",
+          true,
+          NOW,
+          choice,
+        ),
+        (error: Error) => {
+          assert.equal(error.constructor.name, "ConflictException");
+          assert.match(error.message, /2\s?000 forinttal többe kerül/);
+          return true;
+        },
+      );
+      assert.deepEqual([sent, audited], [[], []]);
+    }
+    for (const cardPath of [
+      { ...difference, state: "hold", due: null },
+      { ...difference, state: "paid", due: null },
+      { ...difference, due: { amount: 5000, reason: "released" } },
+    ]) {
+      const { orders, sent } = statusService({ cardPath });
+      await orders.changeStatus("order_38", "out_for_delivery", "u", true, NOW);
+      assert.equal(sent.length, 1, JSON.stringify(cardPath));
+    }
+  });
+
+  it("the prices set by hand stand in the order's history, with who and from what", async () => {
+    const trace = {
+      at: "2026-10-05T11:00:00.000Z",
+      by: "Luca",
+      title: "Filter Wool",
+      quantity: 2,
+    };
+    const { orders } = statusService({
+      priceTraces: [
+        { ...trace, kind: "add", price: { from: 1500, to: 1200 } },
+        { ...trace, kind: "price", price: { from: 1200, to: 1100 }, by: null },
+      ],
+    });
+    assert.deepEqual(
+      (await orders.detail("order_38", NOW)).history.map((row) =>
+        row.text.replace(/\s/g, " "),
+      ),
+      [
+        "Tétel hozzáadva: Filter Wool, 2 db × 1 200 Ft (bolti ár: 1 500 Ft) · Luca",
+        "Ár módosítva: Filter Wool, 1 200 Ft → 1 100 Ft",
+      ],
+    );
   });
 
   /*
