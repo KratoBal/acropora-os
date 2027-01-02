@@ -2160,6 +2160,83 @@ describe("PurchaseInvoiceEuEditorPage receiving", () => {
     },
   );
 
+  describe("a read code that did not become a line", () => {
+    const UNKNOWN = "4006381333931";
+    const OTHER = "4006381333948";
+    const line = () => screen.queryByRole("status")?.textContent ?? "";
+    const second = { ...product, variantId: "variant-2", sku: "SKU-2" };
+
+    it("stays on the screen after the next ones, until the screen is told otherwise", async () => {
+      purchasingApiMock.searchProducts
+        .mockResolvedValueOnce([])
+        .mockRejectedValueOnce(new Error("network"))
+        .mockResolvedValue([product]);
+      render(createElement(PurchaseInvoiceEuEditorPage));
+
+      scan(UNKNOWN);
+      scan(OTHER);
+      scan("5901234123457");
+      await screen.findByText("Olvasott termék");
+
+      expect(line()).toContain(
+        `Nem került fel: ${UNKNOWN} (egy terméken sincs rajta).`,
+      );
+      expect(line()).toContain(
+        `A keresés nem sikerült, nem került fel: ${OTHER}.`,
+      );
+      expect(line()).not.toContain("5901234123457");
+
+      fireEvent.click(screen.getByRole("button", { name: "Bezárás" }));
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(searchField()).toHaveFocus();
+    });
+
+    it("goes when the same code finds its product after all", async () => {
+      purchasingApiMock.searchProducts
+        .mockRejectedValueOnce(new Error("network"))
+        .mockResolvedValue([product]);
+      render(createElement(PurchaseInvoiceEuEditorPage));
+
+      scan(UNKNOWN);
+      await screen.findByRole("status");
+      scan(UNKNOWN);
+      await screen.findByText("Olvasott termék");
+
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+
+    it("goes when one of the products it was listed with goes in", async () => {
+      purchasingApiMock.searchProducts
+        .mockResolvedValueOnce([product, second])
+        .mockResolvedValue([second]);
+      render(createElement(PurchaseInvoiceEuEditorPage));
+
+      scan(UNKNOWN);
+      await screen.findByRole("status");
+      expect(line()).toContain("(2 terméken is rajta van)");
+      scan("5901234123457");
+      await screen.findByText("Olvasott termék");
+
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+
+    it("goes with the saved invoice", async () => {
+      navigation.params = new URLSearchParams("navInvoiceId=nav-invoice-1");
+      navApi.detail.mockResolvedValue(navDetail);
+      purchasingApiMock.searchProducts.mockResolvedValue([]);
+      render(createElement(PurchaseInvoiceEuEditorPage));
+      await screen.findByText("Teszt termék");
+      fireEvent.click(await screen.findByText(supplier.name));
+      scan(UNKNOWN);
+      await screen.findByRole("status");
+
+      save();
+
+      await waitFor(() => expect(purchasingApiMock.create).toHaveBeenCalled());
+      await waitFor(() => expect(line()).not.toContain(UNKNOWN));
+    });
+  });
+
   it("does not book a barcode scanned into a quantity field", async () => {
     await cartons();
     fireEvent.change(actual(), { target: { value: "4006381333931" } });
