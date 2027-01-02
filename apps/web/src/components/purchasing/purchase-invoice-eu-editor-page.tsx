@@ -295,8 +295,19 @@ export function PurchaseInvoiceEuEditorPage() {
   const [note, setNote] = useState("");
 
   const [productSearch, setProductSearch] = useState("");
-  /** what the last scan could not do */
-  const [scanNotice, setScanNotice] = useState<string | null>(null);
+  /**
+   * THE READ CODES THAT DID NOT BECOME A LINE. Kept until the product goes in, the line is closed, or the invoice is saved: a
+   * sentence the next scan wipes out would let a piece of the delivery disappear without a trace.
+   */
+  const [unsold, setUnsold] = useState<
+    {
+      code: string;
+      /** `null`: the lookup itself failed, nothing is known about the code */
+      why: string | null;
+      /** what the lookup listed: any of them going in answers the entry */
+      variantIds: string[];
+    }[]
+  >([]);
   // the code that came back to the search field, selected once the render has put it there
   const [returnedScan, setReturnedScan] = useState<{
     input: HTMLInputElement;
@@ -694,6 +705,13 @@ export function PurchaseInvoiceEuEditorPage() {
     product: PurchaseProductSearchResult,
     targetKey: string | null,
   ) => {
+    setUnsold((list) =>
+      list.filter(
+        (entry) =>
+          entry.code !== product.sku &&
+          !entry.variantIds.includes(product.variantId),
+      ),
+    );
     if (targetKey) {
       setLines((previous) =>
         previous.map((line) =>
@@ -741,25 +759,25 @@ export function PurchaseInvoiceEuEditorPage() {
 
   const addLine = (product: PurchaseProductSearchResult) => {
     placeProduct(product, productSearchTargetKey);
-    setScanNotice(null);
     setProductSearch("");
     setProductResults([]);
   };
 
   /**
    * THE HAND SCANNER ENDS A CODE WITH ENTER. One exact barcode: the product goes in and the field is ready for the next scan.
-   * Anything else is said in a sentence, and the code comes back selected, so the next scan replaces it. Scans are answered in
-   * the order they were made.
+   * Anything else stays listed under the field, and the code comes back selected, so the next scan replaces it. Scans are answered
+   * in the order they were made.
    */
   const scanIntoSearch = (input: HTMLInputElement) => {
     const code = scannedCode(input.value);
     if (!code) return;
     const targetKey = productSearchTargetKey;
-    setScanNotice(null);
     setProductSearch("");
     setProductResults([]);
-    const back = (notice: string) => {
-      setScanNotice(notice);
+    const others = (list: typeof unsold) =>
+      list.filter((entry) => entry.code !== code);
+    const back = (why: string | null, variantIds: string[]) => {
+      setUnsold((list) => [...others(list), { code, why, variantIds }]);
       setProductSearch((current) => current || code);
       // not a timer: in the browser it ran before the render, on an empty field (8 of 8), and the next scan was typed after it
       setReturnedScan({ input, code });
@@ -769,19 +787,21 @@ export function PurchaseInvoiceEuEditorPage() {
       try {
         found = (await purchasingApi.searchProducts(token, code)) ?? [];
       } catch {
-        back(`A(z) ${code} keresése nem sikerült, olvasd be újra.`);
+        back(null, []);
         return;
       }
       const exact = found.filter((product) => product.exactBarcode);
       if (exact.length === 1) {
         refocusSearch.current = !!targetKey;
+        setUnsold(others);
         placeProduct(exact[0]!, targetKey);
         return;
       }
       back(
         exact.length === 0
-          ? `A(z) ${code} vonalkód egy terméken sincs rajta: a sor nem került fel.`
-          : `A(z) ${code} vonalkód ${exact.length} terméken is rajta van: válassz a listából.`,
+          ? "egy terméken sincs rajta"
+          : `${exact.length} terméken is rajta van`,
+        (exact.length === 0 ? found : exact).map((hit) => hit.variantId),
       );
     });
   };
@@ -1436,7 +1456,7 @@ export function PurchaseInvoiceEuEditorPage() {
       // szinkron siker/hiba, amit meg kellene jeleníteni.
       setLastResult(result);
       setSavedUnlinked(unlinked);
-      setScanNotice(null);
+      setUnsold([]);
       setLines([]);
       setImportSummary(null);
       setProductSearchTargetKey(null);
@@ -2142,10 +2162,48 @@ export function PurchaseInvoiceEuEditorPage() {
                 Kézi tétel felvétele
               </PilotButton>
             </div>
-            {scanNotice ? (
-              <p role="status" className="mt-2 text-xs text-amber-800">
-                {scanNotice}
-              </p>
+            {unsold.length > 0 ? (
+              <div
+                role="status"
+                className="mt-2 flex items-start justify-between gap-3 rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-900 ring-1 ring-amber-300"
+              >
+                <div className="min-w-0 break-words">
+                  {unsold.some((entry) => entry.why !== null) ? (
+                    <p>
+                      {"Nem került fel: "}
+                      <strong>
+                        {unsold
+                          .filter((entry) => entry.why !== null)
+                          .map((entry) => `${entry.code} (${entry.why})`)
+                          .join(", ")}
+                      </strong>
+                      {". Válassz a listából, vagy olvasd be újra."}
+                    </p>
+                  ) : null}
+                  {unsold.some((entry) => entry.why === null) ? (
+                    <p>
+                      {"A keresés nem sikerült, nem került fel: "}
+                      <strong>
+                        {unsold
+                          .filter((entry) => entry.why === null)
+                          .map((entry) => entry.code)
+                          .join(", ")}
+                      </strong>
+                      {". Olvasd be újra."}
+                    </p>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  className="shrink-0 cursor-pointer font-semibold underline"
+                  onClick={() => {
+                    setUnsold([]);
+                    topSearchRef.current?.querySelector("input")?.focus();
+                  }}
+                >
+                  Bezárás
+                </button>
+              </div>
             ) : null}
             {productSearchTargetKey ? null : productSearchResults}
           </div>
