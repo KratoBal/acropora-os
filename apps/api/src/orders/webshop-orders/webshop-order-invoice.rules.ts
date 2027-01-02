@@ -37,6 +37,7 @@ import {
 } from "../../dashboard/budapest-day.js";
 import {
   COD_PROVIDER_ID,
+  PAY_AT_STORE_PROVIDER_ID,
   orderPaymentProviderId,
   primaryPaymentCollection,
 } from "./webshop-orders.rules.js";
@@ -384,7 +385,7 @@ const GIFT_CARD_PAYMENT_METHOD = "Ajándékkártya";
  * mód alapból „Készpénz”, kiállításkor „Bankkártya”-ra átírható. Eddig az ilyen rendelés a minden más ágra esett, és a számlán
  * „Átutalás” állt (a teszt próbavásárlása mérte, f3d9e083). A bolt „Fizetés átvételkor” módja a `pp_system_default` (`webshop-orders.rules.ts`).
  */
-export const PAY_AT_STORE_PROVIDER_ID = "pp_system_default";
+export { PAY_AT_STORE_PROVIDER_ID };
 export const PAY_AT_STORE_PAYMENT_METHODS = ["Készpénz", "Bankkártya"] as const;
 
 /** A választható fizetési módok a rendelés számláján; `null`: nincs választás, a rendelés módja áll. */
