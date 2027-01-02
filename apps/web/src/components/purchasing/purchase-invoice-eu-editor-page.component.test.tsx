@@ -2219,7 +2219,7 @@ describe("PurchaseInvoiceEuEditorPage receiving", () => {
       scan(UNKNOWN);
       await screen.findByRole("status");
       expect(line()).toContain(
-        "(2 terméken is rajta van). Válassz a listából.",
+        "(2 terméken is rajta van). Válassz a listából, vagy olvasd be újra.",
       );
       scan("5901234123457");
       await screen.findByText("Olvasott termék");
@@ -2274,6 +2274,31 @@ describe("PurchaseInvoiceEuEditorPage receiving", () => {
       );
       expect(line()).toContain(`Nem került fel: ${OTHER}`);
       expect(line()).not.toContain(`Nem került fel: ${UNKNOWN}`);
+    });
+
+    it("a product read while the save is on its way keeps its line, the saved ones go", async () => {
+      await loaded();
+      let answer: () => void = () => {};
+      const saved = purchasingApiMock.create.getMockImplementation();
+      purchasingApiMock.create.mockImplementation(
+        (...args: unknown[]) =>
+          new Promise((resolve) => {
+            answer = () => resolve(saved!(...args));
+          }),
+      );
+
+      save();
+      await waitFor(() => expect(purchasingApiMock.create).toHaveBeenCalled());
+      purchasingApiMock.searchProducts.mockResolvedValue([product]);
+      scan("5901234123457");
+      await screen.findByText("Olvasott termék");
+      await act(async () => answer());
+
+      await screen.findByText(
+        new RegExp(`1 beolvasott kód nem került fel: ${UNKNOWN}\\.`),
+      );
+      expect(screen.getByText("Olvasott termék")).toBeInTheDocument();
+      expect(screen.queryByText("Teszt termék")).toBeNull();
     });
   });
 
