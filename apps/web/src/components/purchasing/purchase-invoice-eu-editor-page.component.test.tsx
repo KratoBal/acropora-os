@@ -2138,6 +2138,28 @@ describe("PurchaseInvoiceEuEditorPage receiving", () => {
     expect(screen.getByText(new RegExp(sentence))).toBeInTheDocument();
   });
 
+  it.each(["", "2027. 01. 0"])(
+    "says in Hungarian that the invoice date is missing or wrong (%j), and saves nothing",
+    async (typed) => {
+      purchasingApiMock.searchProducts.mockResolvedValue([product]);
+      render(createElement(PurchaseInvoiceEuEditorPage));
+      fireEvent.change(screen.getByLabelText("Számlaszám"), {
+        target: { value: "SZ-1" },
+      });
+      fireEvent.change(screen.getByLabelText("Számla kelte"), {
+        target: { value: typed },
+      });
+
+      save();
+
+      expect(
+        await screen.findByText("A számla kelte hiányzik vagy hibás."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Invalid time value/)).toBeNull();
+      expect(purchasingApiMock.create).not.toHaveBeenCalled();
+    },
+  );
+
   it("does not book a barcode scanned into a quantity field", async () => {
     await cartons();
     fireEvent.change(actual(), { target: { value: "4006381333931" } });
