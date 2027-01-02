@@ -29,6 +29,8 @@ import { describe, it } from "node:test";
  */
 
 const CONTROLLERS = [
+  // What the webshop has already sold of a product in the till's cart (2027-01-02): read only, orders.view like the till's search.
+  "src/pos/pos-webshop-orders.controller.ts",
   // The Live Studio's draw keys (task os-sorsolas-studio-kulcs-20261222): users.manage. The studio routes themselves are
   // behind their own key guard, not a permission (game-studio.http.spec.ts).
   "src/game/game-studio-key.controller.ts",
