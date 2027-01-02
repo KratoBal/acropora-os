@@ -54,13 +54,26 @@ describe("orderedInShop: the pieces the shop keeps for its orders", () => {
     );
   });
 
-  it("a level without the number and a cut list are not a zero", () => {
+  const ask = (...rows: MedusaVariantRow[]) =>
+    orderedInShop(found(rows), "195-WYSIWYG");
+
+  it("no live variant with this SKU is not a zero: its order may live on under another one", () => {
+    assert.equal(ask(), null);
+    assert.equal(ask(row({ sku: "renamed" })), null);
+    assert.equal(ask(row({ deleted_at: "2026-12-01" })), null);
+    assert.equal(orderedInShop(found([], true), "195-WYSIWYG"), null);
+  });
+
+  it("a missing part of the stock chain is not a zero, a truly empty list is", () => {
+    assert.equal(ask(row({ reserved: [undefined] })), null);
+    assert.equal(ask(row({ inventory_items: undefined })), null);
+    assert.equal(ask(row({ inventory_items: [{}] })), null);
     assert.equal(
-      orderedInShop(found([row({ reserved: [undefined] })]), "195-WYSIWYG"),
+      ask(row({ inventory_items: [{ inventory: { id: "iitem_1" } }] })),
       null,
     );
-    assert.equal(orderedInShop(found([], true), "195-WYSIWYG"), null);
-    assert.equal(orderedInShop(found([]), "195-WYSIWYG"), 0);
+    assert.equal(ask(row({ reserved: [] })), 0);
+    assert.equal(ask(row({ inventory_items: [] })), 0);
   });
 });
 

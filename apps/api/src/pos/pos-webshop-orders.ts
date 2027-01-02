@@ -25,22 +25,27 @@ export interface PosWebshopOrdersPorts {
 }
 
 /**
- * How many pieces of one SKU the shop keeps for its orders; `null` when the answer does not tell (a cut list, or a
- * level without the number). A deleted variant may carry the same SKU, and its reservations are not this product's.
+ * How many pieces of one SKU the shop keeps for its orders; `null` when the answer does not tell: no live variant
+ * with this SKU (renamed on one side, or deleted while its order lives), or a part of the stock chain missing. A missing
+ * list is not an empty one. A deleted variant may carry the same SKU, and its reservations are not this product's.
  */
 export function orderedInShop(
   found: MedusaVariantLookupResult,
   sku: string,
 ): number | null {
   const live = found.rows.filter((row) => row.sku === sku && !row.deleted_at);
-  if (!live.length) return found.truncated ? null : 0;
+  if (!live.length) return null;
   let ordered = 0;
-  for (const row of live)
-    for (const item of row.inventory_items ?? [])
-      for (const level of item.inventory?.location_levels ?? []) {
+  for (const row of live) {
+    if (!row.inventory_items) return null;
+    for (const item of row.inventory_items) {
+      if (!item.inventory?.location_levels) return null;
+      for (const level of item.inventory.location_levels) {
         if (typeof level.reserved_quantity !== "number") return null;
         ordered += level.reserved_quantity;
       }
+    }
+  }
   return ordered;
 }
 
