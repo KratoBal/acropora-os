@@ -1802,3 +1802,306 @@ describe("the editor's line state and summary", () => {
     ).toBe("2 számlasor · 1 helyi termék · 1 projektfoglalás");
   });
 });
+
+// Receiving with a hand scanner (card 9ce4affc). What must fail: Enter saving a half-filled invoice; a scanned barcode not becoming a
+// line; a carton booked as a piece without a word; an unlinked line saved in silence.
+describe("PurchaseInvoiceEuEditorPage receiving", () => {
+  const product = {
+    variantId: "variant-1",
+    sku: "SKU-1",
+    productName: "Olvasott termék",
+    unit: "db",
+    currentStock: "3",
+    origin: "LOCAL",
+    exactBarcode: true,
+  };
+
+  beforeEach(() => {
+    navigation.params = new URLSearchParams();
+  });
+
+  const searchField = () => screen.getByLabelText("Termék keresése");
+
+  /** A scanner types into the field and presses Enter; `false`: the page kept the browser from saving. */
+  const scan = (code: string, field: HTMLElement = searchField()) => {
+    field.focus();
+    fireEvent.change(field, { target: { value: code } });
+    return fireEvent.keyDown(field, { key: "Enter" });
+  };
+
+  const save = () =>
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Számla rögzítése és készlet frissítése",
+      }),
+    );
+
+  it("adds the product of the one exact barcode, saves nothing, and is ready for the next scan", async () => {
+    purchasingApiMock.searchProducts.mockResolvedValue([product]);
+    render(createElement(PurchaseInvoiceEuEditorPage));
+
+    expect(scan("4006381333931")).toBe(false);
+
+    await screen.findByText("Olvasott termék");
+    expect(purchasingApiMock.searchProducts).toHaveBeenCalledWith(
+      "token-owner",
+      "4006381333931",
+    );
+    expect(searchField()).toHaveValue("");
+    expect(searchField()).toHaveFocus();
+    expect(purchasingApiMock.create).not.toHaveBeenCalled();
+  });
+
+  it("does not erase the next code while the previous one is looked up", async () => {
+    let answer: (found: unknown) => void = () => {};
+    purchasingApiMock.searchProducts.mockReturnValueOnce(
+      new Promise((resolve) => (answer = resolve)),
+    );
+    render(createElement(PurchaseInvoiceEuEditorPage));
+    scan("4006381333931");
+    await waitFor(() =>
+      expect(purchasingApiMock.searchProducts).toHaveBeenCalled(),
+    );
+    fireEvent.change(searchField(), { target: { value: "590123" } });
+    answer([product]);
+    await screen.findByText("Olvasott termék");
+    expect(searchField()).toHaveValue("590123");
+  });
+
+  it("reads a code typed by a reader set to another keyboard layout", async () => {
+    purchasingApiMock.searchProducts.mockResolvedValue([product]);
+    render(createElement(PurchaseInvoiceEuEditorPage));
+    scan("4öö6381333931");
+    await screen.findByText("Olvasott termék");
+    expect(purchasingApiMock.searchProducts).toHaveBeenCalledWith(
+      "token-owner",
+      "4006381333931",
+    );
+  });
+
+  it.each([
+    [[{ ...product, exactBarcode: undefined }], "egy terméken sincs rajta"],
+    [
+      [product, { ...product, variantId: "variant-2", sku: "SKU-2" }],
+      "2 terméken is rajta van",
+    ],
+  ])(
+    "adds nothing when the barcode is not one product's (%#)",
+    async (found, sentence) => {
+      purchasingApiMock.searchProducts.mockResolvedValue(found);
+      render(createElement(PurchaseInvoiceEuEditorPage));
+      scan("4006381333931");
+      expect(await screen.findByRole("status")).toHaveTextContent(sentence);
+      expect(screen.getByText(/Még nincs felvett tétel/)).toBeInTheDocument();
+      // the code is back in the field, for a look or to be replaced by the next scan
+      expect(searchField()).toHaveValue("4006381333931");
+    },
+  );
+
+  it("does not look up a typed name on Enter, and still saves nothing", () => {
+    render(createElement(PurchaseInvoiceEuEditorPage));
+    expect(scan("só")).toBe(false);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(searchField()).toHaveValue("só");
+  });
+
+  it("keeps Enter from saving in every field, and leaves it to the buttons", () => {
+    render(createElement(PurchaseInvoiceEuEditorPage));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Kézi tétel felvétele" }),
+    );
+    for (const field of [
+      screen.getByRole("textbox", { name: "Számlaszám" }),
+      screen.getByRole("spinbutton", { name: /Tényleges/ }),
+    ])
+      expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(false);
+    expect(
+      fireEvent.keyDown(
+        screen.getByRole("button", { name: "Mentés piszkozatként" }),
+        { key: "Enter" },
+      ),
+    ).toBe(true);
+  });
+
+  /** The NAV invoice counts two cartons; the product it is linked to is sold by the piece. */
+  const cartons = async () => {
+    navigation.params = new URLSearchParams("navInvoiceId=nav-invoice-1");
+    navApi.detail.mockResolvedValue({
+      ...navDetail,
+      lines: [{ ...navDetail.lines[0]!, quantity: "2", unit: "karton" }],
+    });
+    purchasingApiMock.searchProducts.mockResolvedValue([product]);
+    render(createElement(PurchaseInvoiceEuEditorPage));
+    await screen.findByText("Teszt termék");
+    fireEvent.click(await screen.findByText(supplier.name));
+  };
+
+  const group = () => screen.getByRole("group", { name: /Eltérő egység/ });
+  const confirmBox = () => within(group()).getByRole("checkbox");
+  const actual = () => screen.getByRole("spinbutton", { name: /Tényleges/ });
+
+  it("warns about cartons linked to a product sold by the piece, and saves only after the quantity is confirmed", async () => {
+    await cartons();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Kapcsolás meglévő termékhez" }),
+    );
+    scan("4006381333931");
+    await waitFor(() => expect(group()).toBeInTheDocument());
+    expect(group()).toHaveTextContent(
+      "A számlán 2 karton, a termék egysége db.",
+    );
+    expect(searchField()).toHaveFocus();
+
+    save();
+    await screen.findByText(/erősítsd meg a darabszámot a\(z\) 1\. tételnél/);
+    expect(purchasingApiMock.create).not.toHaveBeenCalled();
+
+    fireEvent.change(actual(), { target: { value: "24" } });
+    fireEvent.click(confirmBox());
+    // the invoice's own words stay on the page
+    expect(group()).toHaveTextContent("A számlán 2 karton");
+    // another quantity asks again
+    fireEvent.change(actual(), { target: { value: "23" } });
+    expect(confirmBox()).not.toBeChecked();
+    fireEvent.change(actual(), { target: { value: "24" } });
+    expect(confirmBox()).toBeChecked();
+
+    save();
+    await waitFor(() => expect(purchasingApiMock.create).toHaveBeenCalled());
+    expect(purchasingApiMock.create.mock.calls[0]![1].lines[0]).toMatchObject({
+      variantId: "variant-1",
+      unit: "db",
+      actualQuantity: 24,
+      orderedQuantity: 24,
+    });
+  });
+
+  it("asks for the unit of a product linked from a suggestion, and warns the same way", async () => {
+    purchasingApiMock.suggestLine.mockResolvedValue({
+      enabled: true,
+      decisionRunId: "run-1",
+      suggestion: {
+        source: "EAN",
+        variantId: "variant-1",
+        sku: "SKU-1",
+        productName: "Olvasott termék",
+        confidence: null,
+      },
+      conflict: false,
+      blocked: false,
+    });
+    await cartons();
+    fireEvent.click(await screen.findByRole("button", { name: "Elfogadom" }));
+    await waitFor(() => expect(group()).toBeInTheDocument());
+    expect(purchasingApiMock.searchProducts).toHaveBeenCalledWith(
+      "token-owner",
+      "SKU-1",
+    );
+    save();
+    await screen.findByText(/erősítsd meg a darabszámot/);
+    expect(purchasingApiMock.create).not.toHaveBeenCalled();
+  });
+
+  const suggestOneProduct = () =>
+    purchasingApiMock.suggestLine.mockResolvedValue({
+      enabled: true,
+      decisionRunId: "run-1",
+      suggestion: {
+        source: "EAN",
+        variantId: "variant-1",
+        sku: "SKU-1",
+        productName: "Olvasott termék",
+        confidence: null,
+      },
+      conflict: false,
+      blocked: false,
+    });
+
+  it("asks for a word on cartons when the search does not find the linked product", async () => {
+    suggestOneProduct();
+    await cartons();
+    purchasingApiMock.searchProducts.mockResolvedValue([]);
+    fireEvent.click(await screen.findByRole("button", { name: "Elfogadom" }));
+    await waitFor(() => expect(group()).toBeInTheDocument());
+    expect(group()).toHaveTextContent("a termék egysége most nem olvasható ki");
+
+    fireEvent.click(confirmBox());
+    save();
+    await waitFor(() => expect(purchasingApiMock.create).toHaveBeenCalled());
+    // nothing to convert to: the invoice's own unit and quantity are saved
+    expect(purchasingApiMock.create.mock.calls[0]![1].lines[0]).toMatchObject({
+      unit: "karton",
+      actualQuantity: 2,
+      orderedQuantity: 2,
+    });
+  });
+
+  it("turns the save buttons off while the unit is looked up", async () => {
+    suggestOneProduct();
+    await cartons();
+    purchasingApiMock.searchProducts.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(await screen.findByRole("button", { name: "Elfogadom" }));
+    save();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Mentés piszkozatként" }),
+      ).toBeDisabled(),
+    );
+  });
+
+  it("does not save when the linked product's unit cannot be read", async () => {
+    purchasingApiMock.suggestLine.mockResolvedValue({
+      enabled: true,
+      decisionRunId: "run-1",
+      suggestion: {
+        source: "EAN",
+        variantId: "variant-1",
+        sku: "SKU-1",
+        productName: "Olvasott termék",
+        confidence: null,
+      },
+      conflict: false,
+      blocked: false,
+    });
+    await cartons();
+    purchasingApiMock.searchProducts.mockRejectedValue(new Error("offline"));
+    fireEvent.click(await screen.findByRole("button", { name: "Elfogadom" }));
+    save();
+    await screen.findByText(/egysége most nem ellenőrizhető/);
+    expect(purchasingApiMock.create).not.toHaveBeenCalled();
+  });
+
+  it("says before and after the save how many goods lines will not reach the stock", async () => {
+    navigation.params = new URLSearchParams("navInvoiceId=nav-invoice-1");
+    navApi.detail.mockResolvedValue({
+      ...navDetail,
+      lines: [
+        navDetail.lines[0]!,
+        {
+          ...navDetail.lines[0]!,
+          lineNumber: 2,
+          description: "Szállítási díj",
+          isCharge: true,
+        },
+      ],
+    });
+    render(createElement(PurchaseInvoiceEuEditorPage));
+    await screen.findByText("Szállítási díj");
+    fireEvent.click(await screen.findByText(supplier.name));
+    // the charge is on the invoice and was never meant for the shelf
+    const sentence = "1 sor nincs termékhez kötve, ezek nem kerülnek készletre";
+    expect(screen.getByText(`${sentence}.`)).toBeInTheDocument();
+
+    save();
+    await screen.findByText(/Számla rögzítve/);
+    expect(screen.getByText(new RegExp(sentence))).toBeInTheDocument();
+  });
+
+  it("does not book a barcode scanned into a quantity field", async () => {
+    await cartons();
+    fireEvent.change(actual(), { target: { value: "4006381333931" } });
+    save();
+    await screen.findByText(/nem lehet darabszám/);
+    expect(purchasingApiMock.create).not.toHaveBeenCalled();
+  });
+});
