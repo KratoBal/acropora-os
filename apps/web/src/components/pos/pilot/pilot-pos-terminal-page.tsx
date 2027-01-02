@@ -397,6 +397,12 @@ export function PilotPosTerminalPage() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   /** The text whose search has come back: anything else in the field (a scan just before the payment) is still to be looked up. */
   const searchedTerm = useRef("");
+  // the codes closed with Enter, answered in the order they came in, and the one the debounced search must not ask again
+  const scanQueue = useRef<Promise<void>>(Promise.resolve());
+  const scannedTerm = useRef<string | null>(null);
+  const [fromNumberField, setFromNumberField] = useState<{
+    code: string;
+  } | null>(null);
 
   const loadRecentSales = useCallback(() => {
     // Gate on the permission, not on having a client-readable token: in
@@ -469,13 +475,17 @@ export function PilotPosTerminalPage() {
     }
     // a scan must not write into what was sent: it waits in the field, and is looked up when the lock is off
     if (locked) return;
+    // Enter has asked for this one already (`scanInTill`): asking twice would sell it twice
+    if (scannedTerm.current === searchTerm) return;
+    scannedTerm.current = null;
     let stopped = false;
     const debouncer = createDebouncer((value: string) => {
+      if (scannedTerm.current === value) return;
       setSearching(true);
       void posApi
         .searchProducts(token, value)
         .then((results) => {
-          if (stopped) return;
+          if (stopped || scannedTerm.current === value) return;
           searchedTerm.current = value;
           // A PÉNZTÁRI OLVASÓ (QR-lap, Balázs 2026-12-12): ha a beírt (vagy a magyar kiosztásból visszafordított) szöveg PONTOSAN egy cikkszám, a szerver ezt az egy találatot `exactSku`-nak jelöli: a csippantás
           // egy sor a kosárban, nem kell keresni és kattintani. Minden más találat a listában marad, a kosárba tétel az eladó kattintása.
@@ -512,10 +522,47 @@ export function PilotPosTerminalPage() {
     return () => clearTimeout(timer);
   }, [lastAdded]);
 
+  /**
+   * THE HAND SCANNER ENDS A CODE WITH ENTER. The caller leaves it selected in the search field, so the next scan replaces it
+   * instead of being typed after it; the lookup is the code's own, so a second scan before the answer loses neither. One exact
+   * item number goes into the cart, anything else stays listed.
+   */
+  const scanInTill = (code: string) => {
+    scannedTerm.current = code;
+    scanQueue.current = scanQueue.current.then(async () => {
+      let found: PosProductSearchResult[] = [];
+      try {
+        found = (await posApi.searchProducts(token, code)) ?? [];
+      } catch {
+        found = [];
+      }
+      if (found.length === 1 && found[0]!.exactSku) {
+        addToCartRef.current(found[0]!);
+        setSearchTerm((current) => (current === code ? "" : current));
+        return;
+      }
+      searchedTerm.current = code;
+      if (searchInputRef.current?.value === code) setSearchResults(found);
+    });
+  };
+
+  // a code moved over from a number field is in the search field only after the render
+  useEffect(() => {
+    const input = searchInputRef.current;
+    if (fromNumberField && input?.value === fromNumberField.code)
+      input.select();
+  }, [fromNumberField]);
+
   /** Enter in one of the cart's number fields (`NumberInput`). */
   const closeNumberField = (scannedCode: string | null) => {
     setFieldScan(scannedCode !== null);
-    if (scannedCode !== null) setSearchTerm(scannedCode);
+    if (scannedCode !== null) {
+      setSearchTerm(scannedCode);
+      if (!locked) {
+        scanInTill(scannedCode);
+        setFromNumberField({ code: scannedCode });
+      }
+    }
     searchInputRef.current?.focus();
   };
 
@@ -1134,6 +1181,14 @@ export function PilotPosTerminalPage() {
                   autoFocus
                   value={searchTerm}
                   onChange={(event) => setSearchTerm(event.target.value)}
+                  onKeyDown={(event) => {
+                    const typed = event.currentTarget.value;
+                    if (event.key !== "Enter" || locked || !typed.trim())
+                      return;
+                    event.preventDefault();
+                    event.currentTarget.select();
+                    scanInTill(typed);
+                  }}
                   placeholder="Cikkszám, terméknév vagy vonalkód…"
                   aria-label="Termék keresése"
                   className="h-[50px] w-full min-w-0 rounded-lg bg-white pl-10 pr-3 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"

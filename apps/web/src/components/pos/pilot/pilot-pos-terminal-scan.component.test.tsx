@@ -221,3 +221,83 @@ describe("a number field of the till's cart and the scanner", () => {
     expect(price.value).toBe("2490555");
   });
 });
+
+/*
+  THE SEARCH FIELD ITSELF (release rehearsal, 2027-01-02): what a code left behind stayed unselected, so the next scan was typed
+  after it and nothing was found until somebody cleared the field. WHAT TURNS IT RED: the returned code is not selected; the next
+  scan lands behind it; a second scan before the first answer loses one of the two lines.
+*/
+describe("a scan into the search field", () => {
+  const over = (text: string) => {
+    const input = search();
+    const { value, selectionStart, selectionEnd } = input;
+    fireEvent.change(input, {
+      target: {
+        value: `${value.slice(0, selectionStart!)}${text}${value.slice(selectionEnd!)}`,
+      },
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+
+  it.each([
+    ["an unknown code", []],
+    [
+      "a barcode, listed but not sold by itself",
+      [{ ...product, exactSku: undefined }],
+    ],
+  ])(
+    "%s comes back selected, and the next scan replaces it",
+    async (_name, found) => {
+      api.searchProducts.mockReset().mockResolvedValue(found);
+      render(createElement(PilotPosTerminalPage));
+      await pause();
+
+      over(CODE);
+      await pause();
+
+      expect(search().value).toBe(CODE);
+      expect(search()).toHaveFocus();
+      expect([search().selectionStart, search().selectionEnd]).toEqual([
+        0,
+        CODE.length,
+      ]);
+
+      over("5901234123457");
+      await pause();
+
+      expect(search().value).toBe("5901234123457");
+      expect(api.searchProducts).toHaveBeenLastCalledWith(
+        "token-1",
+        "5901234123457",
+      );
+    },
+  );
+
+  it("two scans before the first answer put both products into the cart", async () => {
+    let answer: (found: PosProductSearchResult[]) => void = () => {};
+    const second = {
+      ...product,
+      variantId: "variant-2",
+      productId: "product-2",
+      sku: "SKU-2",
+      productName: "Második termék",
+    };
+    api.searchProducts
+      .mockReset()
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+      .mockResolvedValue([second]);
+    render(createElement(PilotPosTerminalPage));
+    await pause();
+
+    over("RS-RM500");
+    over("SKU-2");
+    await act(async () => answer([product]));
+    await pause();
+
+    expect(screen.getAllByText("Red Sea ReefMat 500").length).toBeGreaterThan(
+      0,
+    );
+    expect(screen.getAllByText("Második termék").length).toBeGreaterThan(0);
+    expect(search().value).toBe("");
+  });
+});
