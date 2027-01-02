@@ -62,11 +62,13 @@ export interface WebshopMailOrder {
   readonly payment: WebshopPaymentRole | null;
   /*
     What stands between the lines and the total, each sent only when there is one: a coupon's gross discount, what a gift
-    card paid, what points paid. OPTIONAL (`facts_version` stays 1): a shop that does not send them gets the lines as before.
+    card paid, what points paid, what was given back. OPTIONAL (`facts_version` stays 1): a shop that does not send them gets the lines as before.
   */
   readonly discount?: number;
   readonly gift_card?: number;
   readonly points_credit?: number;
+  /** money given back on an order that stands: the total is already without it */
+  readonly refunded?: number;
   /**
    * Gift cards only: they go by e-mail, nothing is packed or sent. OPTIONAL and
    * tolerant, like `livestock_kinds`: without it the mail is what it was.
@@ -880,6 +882,7 @@ export interface WebshopMailText {
   readonly discount: string;
   readonly giftCard: string;
   readonly points: string;
+  readonly refunded: string;
   readonly paymentLabel: Record<WebshopPaymentRole, string>;
   /** The card sentence names the amount held on the card (card cdb171a9: Balázs 2026-12-17, the hold mail); the others are fixed texts. */
   readonly paymentSentence: Record<
@@ -988,6 +991,7 @@ const HU_TEXT: WebshopMailText = {
   discount: "Kedvezmény",
   giftCard: "Ajándékkártya",
   points: "Hűségpont",
+  refunded: "Visszatérítve",
   paymentLabel: {
     ONLINE_CARD: "Bankkártya",
     COD: "Utánvét",
@@ -1133,6 +1137,7 @@ const EN_TEXT: WebshopMailText = {
   discount: "Discount",
   giftCard: "Gift card",
   points: "Loyalty points",
+  refunded: "Refunded",
   paymentLabel: {
     ONLINE_CARD: "Card payment",
     COD: "Cash on delivery",
@@ -1314,6 +1319,7 @@ const priced = (order: WebshopMailOrder, t: WebshopMailText) => {
     ...off(t.discount, order.discount),
     ...off(t.giftCard, order.gift_card),
     ...off(t.points, order.points_credit),
+    ...off(t.refunded, order.refunded),
   ];
 };
 
@@ -2490,6 +2496,7 @@ function order(v: unknown, path: string): WebshopMailOrder {
     ...optionalAmount(o, "discount"),
     ...optionalAmount(o, "gift_card"),
     ...optionalAmount(o, "points_credit"),
+    ...optionalAmount(o, "refunded"),
   };
 }
 
