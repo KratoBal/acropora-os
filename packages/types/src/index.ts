@@ -2281,6 +2281,8 @@ export {
   WEBSHOP_PARCEL_SIZES,
   WEBSHOP_MPL_PARCEL_SIZES,
   WEBSHOP_MPL_WEIGHT_MIN_KG,
+  WEBSHOP_LINE_PRICE_MAX,
+  WEBSHOP_LINE_PRICE_MIN,
   WEBSHOP_MPL_WEIGHT_MAX_KG,
   mplPointType,
   WEBSHOP_CARD_PAYMENT_STATES,
@@ -2295,6 +2297,8 @@ export {
   WEBSHOP_CARRIER_NOTE_MAX,
   WEBSHOP_CUSTOMER_NOTE_MAX,
   WEBSHOP_MANUAL_REFUND_NOTE_MAX,
+  webshopLineChange,
+  webshopLineTotalRefusal,
 } from "./webshop-orders.js";
 export type {
   WebshopOrderAddress,
@@ -2341,6 +2345,7 @@ export type {
   WebshopOrderParcelCancelResult,
   WebshopOrderParcelResult,
   WebshopOrderMailState,
+  WebshopOrderLineAdd,
   WebshopOrderLineEdit,
   WebshopCardPaymentState,
   WebshopHoldWarning,
@@ -2369,6 +2374,7 @@ export type {
   WebshopStatusMailOutcome,
   WebshopParcelSize,
   WebshopShippingNoticeOutcome,
+  WebshopLineTotalLimits,
 } from "./webshop-orders.js";
 export {
   NAVIGATION_COUNTER_IDS,

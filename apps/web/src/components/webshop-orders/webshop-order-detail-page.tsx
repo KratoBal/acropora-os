@@ -22,6 +22,7 @@ import {
   type WebshopOrderAddress,
   type WebshopOrderDetail,
   type WebshopOrderHistoryEntry,
+  type WebshopOrderLineAdd,
   type WebshopOrderLineEdit,
   type WebshopOrderCardPayment,
   type WebshopOrderAddressInput,
@@ -821,6 +822,10 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     setOrder(await webshopOrdersApi.editLine(token, id, itemId, edit));
     setNow(Date.now());
   };
+  const addLine = async (line: WebshopOrderLineAdd) => {
+    setOrder(await webshopOrdersApi.addLine(token, id, line));
+    setNow(Date.now());
+  };
   const updateAddress = async (input: WebshopOrderAddressInput) => {
     setOrder(await webshopOrdersApi.updateAddress(token, id, input));
     setNow(Date.now());
@@ -1060,6 +1065,7 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           onReleaseParcel={releaseParcel}
           onParcelTracking={parcelTracking}
           onEditLine={editLine}
+          onAddLine={addLine}
           onSearchVariants={searchVariants}
           onReleaseHold={releaseHold}
           onSettleManualRefund={settleManualRefund}
@@ -3530,6 +3536,7 @@ function OrderBody({
   onReleaseParcel,
   onParcelTracking,
   onEditLine,
+  onAddLine,
   onSearchVariants,
   onReleaseHold,
   onSettleManualRefund,
@@ -3609,6 +3616,7 @@ function OrderBody({
   onReleaseParcel: () => Promise<void>;
   onParcelTracking: () => Promise<WebshopParcelTracking>;
   onEditLine: (itemId: string, edit: WebshopOrderLineEdit) => Promise<void>;
+  onAddLine: (line: WebshopOrderLineAdd) => Promise<void>;
   onSearchVariants: (query: string) => Promise<WebshopVariantOption[]>;
   onReleaseHold: (notifyCustomer: boolean) => Promise<string>;
   /** „Visszatérítve” (kártya abf3f8f4): a kézi kártya-visszatérítés rendezése; a „ki” a szerveren a bejelentkezett felhasználó. */
@@ -4115,6 +4123,7 @@ function OrderBody({
               canManage={canManage}
               selection={selection}
               onEdit={onEditLine}
+              onAdd={onAddLine}
               onSearchVariants={onSearchVariants}
             />
             {splitOpen ? (
