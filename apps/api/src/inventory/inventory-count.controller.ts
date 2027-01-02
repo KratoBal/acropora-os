@@ -156,6 +156,7 @@ export class InventoryCountController {
       user.id,
       dto.confirmedZeroedLines ?? 0,
       dto.confirmedSuspicious ?? [],
+      dto.confirmedMoved ?? [],
     );
   }
 }

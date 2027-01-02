@@ -493,6 +493,15 @@ export interface SupplierDocumentUnread {
   receivedAt: string | null;
   /** Miért nem sikerült (pl. PDF_LAYOUT_UNKNOWN, NO_ARRIVAL_KEY). */
   errorCode: string | null;
+  /**
+   * SENDER_NOT_VERIFIED: a fájl olvasható, de a levél feladóját semmi nem igazolja, és ennek a tételnek már van ilyen dokumentuma.
+   * Emellett vár, amíg ember el nem fogadja (Újraolvasás) vagy el nem veti. Más kódnál null.
+   */
+  waitsBeside: {
+    supplierName: string;
+    orderReference: string | null;
+    invoiceNumber: string | null;
+  } | null;
 }
 
 /** Az Újraolvasás eredménye: READ, DUPLICATE, SUPERSEDED, LATE_CORRECTION, vagy az új hibakód (a sor olvasatlan marad). */
@@ -529,6 +538,10 @@ export interface ExpectedArrivalListItem {
   lineCount: number | null;
   /** Hány sorra van termék-javaslat (csak a levélből jött számlánál). */
   suggestedLineCount: number | null;
+  /** A mutatott dokumentum levelének feladóját semmi nem igazolja. */
+  senderNotVerified: boolean;
+  /** Hány nem igazolt feladójú változat vár mellette emberi döntésre. */
+  waitingVersions: number;
   /** A szerkesztő címe, ha bevételezhető; proformánál null. */
   editorPath: string | null;
 }

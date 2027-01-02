@@ -237,6 +237,8 @@ export async function loadPurchaseSubjects(
       SELECT d.id FROM "IncomingSupplierDocument" d
       LEFT JOIN "IncomingDocumentReading" r ON r."documentId" = d.id
       WHERE d."purchaseInvoiceId" IS NULL
+        -- an unverified sender's file is no proof that the invoice came
+        AND d."senderCheck" IS DISTINCT FROM 'NOT_VERIFIED'
         AND (
           upper(regexp_replace(d."importResult"->>'invoiceNumber', '\\s', '', 'g')) = ANY(${numbers})
           OR upper(regexp_replace(d."textReading"->>'invoiceNumber', '\\s', '', 'g')) = ANY(${numbers})

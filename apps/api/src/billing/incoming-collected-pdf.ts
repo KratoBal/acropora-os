@@ -48,6 +48,8 @@ export interface CollectedDocument {
   mainDocumentId?: string | null;
   /** A levél feladója; egy felszólítás-feladó (`dunning@`) fájlja nem kerül az indexbe. */
   sender?: string | null;
+  /** `NOT_VERIFIED`: a levél feladóját semmi nem igazolja, és ember sem fogadta el; az ilyen fájl nem kerül az indexbe. */
+  senderCheck?: string | null;
 }
 
 /** A számla, amihez a PDF-et keressük. */
@@ -126,6 +128,8 @@ export function collectedPdfIndex(
     .filter(
       (doc) => !reminderFileName(doc.fileName) && !reminderSender(doc.sender),
     )
+    // innen olvas a kifizetéshez használt számlaszám pótlása is: nem igazolt feladó fájlja nem lehet egy számla PDF-je
+    .filter((doc) => doc.senderCheck !== "NOT_VERIFIED")
     .sort(
       (a, b) =>
         Number(Boolean(b.purchaseInvoiceId)) -
@@ -175,6 +179,7 @@ export interface CollectedPdfSource {
         reviewReason: true;
         mainDocumentId: true;
         sender: true;
+        senderCheck: true;
       };
     }): Promise<CollectedDocument[]>;
   };
@@ -202,6 +207,7 @@ export async function loadCollectedPdfIndex(
         reviewReason: true,
         mainDocumentId: true,
         sender: true,
+        senderCheck: true,
       },
     }),
   );

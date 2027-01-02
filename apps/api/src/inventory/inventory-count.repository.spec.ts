@@ -186,11 +186,16 @@ class FakeDb {
       });
       return {};
     },
+    // nothing moved while the count was open; the database suite covers the moves
+    findMany: async () => [],
   };
 
   unasStockSyncOutbox = createOutboxDouble(this.outbox, nextId);
 
-  async $executeRaw() {
+  /// the advisory locks, in the order they were asked for
+  locks: string[] = [];
+  async $executeRaw(_sql: TemplateStringsArray, ...values: unknown[]) {
+    this.locks.push(String(values[0]));
     return 1;
   }
 
@@ -271,6 +276,43 @@ describe("InventoryCountRepository.applyCorrection", () => {
       },
       "the correction query must load catalogAuthority before deciding whether to sync to UNAS",
     );
+  });
+
+  /*
+    MI PIROSÍT: a lezárás a sorok adatbázisbeli sorrendjében zár. A közös készletíró variáns szerint zár, tehát egy közben jött
+    rendeléssel (vagy egy második lezárással) egymásra várnának, és az adatbázis az egyiket elbuktatja.
+  */
+  it("locks the products in the order every stock write uses", async () => {
+    const db = new FakeDb();
+    for (const key of ["c", "a", "b"])
+      db.lines.push({
+        id: `line-${key}`,
+        variantId: `variant-${key}`,
+        expectedQty: new Prisma.Decimal("10"),
+        countedQty: new Prisma.Decimal("10"),
+        syncStatus: "PENDING",
+        syncError: null,
+        countedAt: null,
+        countedBy: null,
+        addedAt: null,
+        addedBy: null,
+        variant: {
+          sku: `sku-${key}`,
+          unit: "db",
+          barcodes: [],
+          product: {
+            name: key,
+            catalogAuthority: "ACROPORA",
+            unasSnapshot: null,
+          },
+        },
+      });
+    await repositoryWith(db).applyCorrection("count-1", "user-1");
+    assert.deepEqual(db.locks.slice(0, 3), [
+      "variant-a:wh-1",
+      "variant-b:wh-1",
+      "variant-c:wh-1",
+    ]);
   });
 
   it("never applies an independent inventory correction to a package product", async () => {

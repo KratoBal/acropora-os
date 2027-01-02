@@ -22,4 +22,11 @@ export class ApplyInventoryCountDto implements ApplyInventoryCountInput {
   @IsString({ each: true })
   @MaxLength(80, { each: true })
   confirmedSuspicious?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20_000)
+  @IsString({ each: true })
+  @MaxLength(120, { each: true })
+  confirmedMoved?: string[];
 }

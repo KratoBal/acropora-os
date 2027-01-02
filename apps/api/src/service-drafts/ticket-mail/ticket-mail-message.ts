@@ -168,7 +168,7 @@ function dkimSigningDomain(props: Map<string, string>): string | null {
  * EXACTLY the From domain (no subdomain, no parent, no relaxed alignment), and no other DKIM result for that domain says anything but pass.
  * SPF is never a witness here: at a shared sending provider an aligned SPF pass vouches for the provider, not for the sender.
  */
-function dkimAlignedVerdict(
+export function dkimAlignedVerdict(
   results: ReadonlyArray<{
     method: string;
     result: string;

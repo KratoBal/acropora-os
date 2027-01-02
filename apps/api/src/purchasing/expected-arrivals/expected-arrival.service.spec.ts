@@ -45,6 +45,7 @@ describe("a mail arrival's list row", () => {
     orderReference: "18319",
     invoiceNumber: "32600434",
     documents,
+    _count: { documents: 0 },
   });
   const document = (
     status: string,
@@ -57,6 +58,7 @@ describe("a mail arrival's list row", () => {
     createdAt: new Date(Date.UTC(2026, 5, 18, 12, minute)),
     importResult: reading(netTotal),
     lineSuggestions: [],
+    senderCheck: "VERIFIED",
   });
 
   it("an open arrival shows its invoice, bookable", () => {

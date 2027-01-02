@@ -39,6 +39,8 @@ const item = (
   netTotal: null,
   lineCount: null,
   suggestedLineCount: null,
+  senderNotVerified: false,
+  waitingVersions: 0,
   editorPath: null,
 });
 const FULL: ExpectedArrivalListResponse = {

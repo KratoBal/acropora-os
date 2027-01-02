@@ -65,6 +65,12 @@ export async function loadRelatedDocuments(
       // dokumentum nem része a kapcsolatnak, akkor sem, ha egyszer egy beérkezésre
       // kerülne (barracuda #1831: ma csak az írási utak miatt nem kerülhet ide)
       reviewState: null,
+      // an unverified sender's file is shown only while it is the one the arrival uses (not waiting, not set aside)
+      OR: [
+        { senderCheck: null },
+        { senderCheck: { not: "NOT_VERIFIED" } },
+        { status: "READ" },
+      ],
     },
     orderBy: [{ receivedAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     select: {

@@ -1800,6 +1800,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
     sha256: "identifier",
     content: "fileContent",
     errorCode: "business",
+    senderCheck: "business",
     importResult: "json",
     textReading: "json",
     lineSuggestions: "json",

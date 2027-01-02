@@ -92,6 +92,23 @@ const UNREAD_REASONS: Record<string, string> = {
   PDF_INVALID: "a PDF nem olvasható",
 };
 
+/** Egy olvasható melléklet, ami egy meglévő mellett vár, mert a levél feladóját semmi nem igazolja. */
+const waits = (document: SupplierDocumentUnread) =>
+  document.errorCode === "SENDER_NOT_VERIFIED";
+
+/** Mi mellett vár a változat: beszállító, rendelés, számlaszám. */
+function waitsBesideText(document: SupplierDocumentUnread): string {
+  const arrival = document.waitsBeside;
+  if (!arrival) return "—";
+  return [
+    arrival.supplierName,
+    arrival.orderReference ? `rendelés ${arrival.orderReference}` : null,
+    arrival.invoiceNumber ? `számla ${arrival.invoiceNumber}` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
 /** Az Újraolvasás eredménye egy mondatban: hová került, vagy miért maradt olvasatlan. */
 export function rereadSentence(outcome: string): string {
   switch (outcome) {
@@ -102,6 +119,8 @@ export function rereadSentence(outcome: string): string {
     case "SUPERSEDED":
     case "LATE_CORRECTION":
       return "A melléklet beolvasva: a rendelés egy korábbi vagy utólag javított változata, a rendeléséhez került.";
+    case "SENDER_NOT_VERIFIED":
+      return "A melléklet beolvasva, de a feladója nem igazolt, és a rendelésnek már van ilyen dokumentuma: mellette vár a döntésedre.";
     default:
       return `A melléklet most sem olvasható (${UNREAD_REASONS[outcome] ?? outcome}); olvasatlan maradt.`;
   }
@@ -255,6 +274,24 @@ export function ExpectedArrivalListPage() {
     }
   };
 
+  /** Egy váró változat elvetése: marad a meglévő. */
+  const handleReject = async (documentId: string) => {
+    setBusyId(documentId);
+    setError(null);
+    setSyncNotice(null);
+    try {
+      await expectedArrivalsApi.rejectDocument(token, documentId);
+      setSyncNotice("A változat elvetve: a meglévő dokumentum marad.");
+      await load();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Az elvetés nem sikerült.",
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   if (!canView)
     return (
       <Alert
@@ -270,6 +307,7 @@ export function ExpectedArrivalListPage() {
       dismissed={dismissed}
       unread={unread}
       onReread={(id) => void handleReread(id)}
+      onReject={(id) => void handleReject(id)}
       loading={loading}
       error={error}
       syncing={syncing}
@@ -333,6 +371,7 @@ function ExpectedArrivalView(props: {
   dismissed: ExpectedArrivalListItem[];
   unread: SupplierDocumentUnread[] | null;
   onReread: (documentId: string) => void;
+  onReject: (documentId: string) => void;
   loading: boolean;
   error: string | null;
   syncing: boolean;
@@ -444,9 +483,19 @@ function ExpectedArrivalView(props: {
       header: "Állapot",
       width: "18%",
       cell: (item) => (
-        <PilotBadge variant={STAGE_BADGE[item.stage]}>
-          {STAGE_LABEL[item.stage]}
-        </PilotBadge>
+        <div className="flex flex-col items-start gap-1">
+          <PilotBadge variant={STAGE_BADGE[item.stage]}>
+            {STAGE_LABEL[item.stage]}
+          </PilotBadge>
+          {item.senderNotVerified ? (
+            <PilotBadge variant="amber">A feladó nem igazolt</PilotBadge>
+          ) : null}
+          {item.waitingVersions ? (
+            <PilotBadge variant="danger">
+              {item.waitingVersions} változat vár döntésre
+            </PilotBadge>
+          ) : null}
+        </div>
       ),
     },
     {
@@ -492,6 +541,9 @@ function ExpectedArrivalView(props: {
         ]
       : []),
   ];
+
+  const waiting = (props.unread ?? []).filter(waits);
+  const unreadable = (props.unread ?? []).filter((row) => !waits(row));
 
   return (
     <PilotThemeRoot className="space-y-6">
@@ -638,11 +690,61 @@ function ExpectedArrivalView(props: {
         >
           Az olvasatlan levélmellékletek listája most nem tölthető be.
         </p>
-      ) : props.unread.length ? (
+      ) : null}
+      {waiting.length ? (
+        <section className="rounded-2xl border border-pilot-grey-200 bg-white p-5">
+          <h2 className="text-sm font-semibold text-pilot-grey-900">
+            Döntésre váró változatok ({waiting.length})
+          </h2>
+          <p className="mt-2 text-xs text-pilot-grey-600">
+            Ezeket a fájlokat be tudtuk olvasni, de a levél feladója nem
+            igazolt, és a rendelésnek már van ilyen dokumentuma. Ellenőrizd a
+            beszállítónál; amíg nem döntesz, a meglévő marad érvényben.
+          </p>
+          <ul className="mt-3 space-y-2 text-sm">
+            {waiting.map((document) => (
+              <li
+                key={document.id}
+                data-testid="varo-valtozat"
+                className="flex flex-wrap items-center justify-between gap-2"
+              >
+                <span>
+                  <span className="font-semibold text-pilot-grey-900">
+                    {document.fileName}
+                  </span>{" "}
+                  <span className="text-xs text-pilot-grey-600">
+                    {document.sender ?? "—"} · {formatDate(document.receivedAt)}{" "}
+                    · {waitsBesideText(document)}
+                  </span>
+                </span>
+                {canManage ? (
+                  <span className="flex gap-2">
+                    <PilotButton
+                      variant="secondary"
+                      disabled={busyId === document.id}
+                      onClick={() => props.onReread(document.id)}
+                    >
+                      Elfogadom
+                    </PilotButton>
+                    <PilotButton
+                      variant="ghost"
+                      disabled={busyId === document.id}
+                      onClick={() => props.onReject(document.id)}
+                    >
+                      Elvetem
+                    </PilotButton>
+                  </span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {unreadable.length ? (
         <section className="rounded-2xl border border-pilot-grey-200 bg-white p-5">
           <details data-testid="olvasatlan-mellekletek" open>
             <summary className="cursor-pointer text-sm font-semibold text-pilot-grey-900">
-              Olvasatlan levélmellékletek ({props.unread.length})
+              Olvasatlan levélmellékletek ({unreadable.length})
             </summary>
             <p className="mt-2 text-xs text-pilot-grey-600">
               Ezeket a PDF-eket egyik beszállítói illesztő sem tudta beolvasni.
@@ -650,7 +752,7 @@ function ExpectedArrivalView(props: {
               ahová egy friss beolvasás tenné.
             </p>
             <ul className="mt-3 space-y-2 text-sm">
-              {props.unread.map((document) => (
+              {unreadable.map((document) => (
                 <li
                   key={document.id}
                   data-testid="olvasatlan-sor"
