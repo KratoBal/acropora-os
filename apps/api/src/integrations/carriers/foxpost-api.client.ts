@@ -1,3 +1,4 @@
+import { parseBudapestTime } from "../../dashboard/budapest-day.js";
 import {
   type CarrierClient,
   CarrierError,
@@ -6,6 +7,7 @@ import {
   type CreateParcelInput,
   type ParcelRef,
   type TrackingEvent,
+  requireSize,
 } from "./carrier.types.js";
 
 /**
@@ -14,7 +16,7 @@ import {
  * https://webapi-test.foxpost.hu/v3/api-docs, letoltve 2026-10-05).
  *
  * A HASZNALT HIVASOK, a leiras szerint:
- *   POST   /api/parcel?isWeb=false CreateParcelRequest[] -> CreateResponse (201)
+ *   POST   /api/parcel?isWeb=<elesben true> CreateParcelRequest[] -> CreateResponse (201)
  *   POST   /api/label/{A6}        ["<barcode>"]          -> application/pdf
  *   GET    /api/tracking/{barcode}                       -> Tracking
  *   DELETE /api/parcel/{barcode}                         -> 200 / 204
@@ -38,8 +40,12 @@ export const FOXPOST_API_URL: Record<Exclude<CarrierMode, "stub">, string> = {
 
 const REQUEST_TIMEOUT_MS = 20_000;
 
-/** The create call in the form that returned a parcel number on the live system (2026-12-17); see `foxpostParcelNumber`. */
-const FOXPOST_CREATE_PATH = "/api/parcel?isWeb=false";
+/**
+ * `isWeb`, by Foxpost's own guide: whether the parcel shows on foxpost.hu under „Csomagjaim”; the sandbox takes only `false`. Sent as
+ * false to the live system too, the first trial order's parcel existed there and the shop could not see it (2027-01-01, card 2d34bba5).
+ */
+const createPath = (baseUrl: string): string =>
+  `/api/parcel?isWeb=${baseUrl === FOXPOST_API_URL.live}`;
 
 export interface FoxpostApiConfig {
   baseUrl: string;
@@ -124,9 +130,9 @@ export function foxpostAnswerKeys(body: unknown): string {
  * THE PARCEL NUMBER IN THE CREATE ANSWER (card 6077cda9). The documentation describes no key, so two live creations decide:
  * on 2026-10-06 the answer had no usable `barcode`, and on 2026-12-17 the number stood under `clFoxId`, and the DELETE with that
  * number was accepted (204, the parcel was gone). `barcode` stays first, because the read-only endpoints call the number that.
- * THE 12-17 CALL WAS MADE WITH `isWeb=false`; the first one most likely without it, and the documentation's default is true. What the
- * flag switches is not described, so the client sends the measured form (`FOXPOST_CREATE_PATH`) and not the default.
- * NOT MEASURED: a label asked with the `clFoxId` value; the first live trial order shows it.
+ * THE 12-17 CALL WAS MADE WITH `isWeb=false`, the live system now gets true (`createPath`). NOT MEASURED: whether the answer to that one
+ * has the number under the same key; the first live parcel after the change shows it, and a missing number is a loud error with the keys.
+ * The label asked with the `clFoxId` value is good (first live trial order, 2027-01-01).
  */
 export function foxpostParcelNumber(
   parcel: Record<string, unknown> | undefined,
@@ -204,12 +210,13 @@ export class FoxpostApiClient implements CarrierClient {
   }
 
   async createParcel(input: CreateParcelInput): Promise<ParcelRef> {
+    requireSize("foxpost", input);
     const request: Record<string, unknown> = {
       recipientName: input.recipient.name,
       recipientPhone: input.recipient.phone,
       recipientEmail: input.recipient.email,
       refCode: input.reference,
-      ...(input.size ? { size: input.size } : {}),
+      size: input.size,
       ...(input.codHuf ? { cod: Math.round(input.codHuf) } : {}),
       ...(input.destination.kind === "point"
         ? { destination: input.destination.pointId }
@@ -228,11 +235,14 @@ export class FoxpostApiClient implements CarrierClient {
           }),
     };
 
-    const response = await this.request(FOXPOST_CREATE_PATH, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify([request]),
-    });
+    const response = await this.request(
+      createPath(this.requireConfig().baseUrl),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify([request]),
+      },
+    );
     if (!response.ok) throw await this.failure(response, "createParcel");
 
     const body = (await response.json().catch(() => null)) as {
@@ -317,7 +327,8 @@ export class FoxpostApiClient implements CarrierClient {
     return (body?.traces ?? []).map((trace) => ({
       status: trace.status ?? "",
       statusText: trace.longName || trace.shortName || trace.status || "",
-      at: trace.statusDate ? new Date(trace.statusDate) : null,
+      // Foxpost writes its own local time without a zone (card d5dbd4d0)
+      at: trace.statusDate ? parseBudapestTime(trace.statusDate) : null,
     }));
   }
 
