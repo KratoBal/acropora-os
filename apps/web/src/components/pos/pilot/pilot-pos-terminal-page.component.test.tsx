@@ -2091,3 +2091,145 @@ describe("PilotPosTerminalPage: a lost answer", () => {
     expect(second).toEqual(first);
   });
 });
+
+/*
+ * THE CARD AT THE TILL, AS THE STORE'S READER SENDS IT (Balázs, 2027-01-02: the customer is found, but no Enter comes and the button
+ * has to be pressed; card 2f75a0ff). One key at a time; on the shop's Mac 0 comes out as `ö` and the dash as `ü`.
+ * WHAT TURNS IT RED: a whole card that waits for a hand, a second lookup, a half typed number looked up, or a card taken for a product.
+ */
+describe("PilotPosTerminalPage: a loyalty card read at the till", () => {
+  const CARD = "VEVO-20270102-101530-0A3F";
+  const AS_READ = CARD.replaceAll("0", "ö").replaceAll("-", "ü");
+  const found: PosCustomerLookup = {
+    id: "os-cus-1",
+    customerNumber: CARD,
+    name: "Teszt Vevő",
+    email: "teszt@example.com",
+    loyaltyBalance: 120,
+    redemption: null,
+  };
+
+  beforeEach(() => {
+    auth.session = {
+      ...sessionWithRole("OWNER"),
+      navigation: [{ id: "pos-loyalty", surfaces: ["web"] }],
+    };
+    api.lookupCustomer.mockReset().mockResolvedValue(found);
+    api.searchProducts.mockReset().mockResolvedValue([]);
+  });
+
+  const cardField = () =>
+    screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Vevőszám vagy QR",
+    });
+  const productField = () =>
+    screen.getByRole<HTMLInputElement>("textbox", { name: "Termék keresése" });
+  const read = (field: HTMLInputElement, text: string) => {
+    for (let n = 1; n <= text.length; n += 1)
+      fireEvent.change(field, { target: { value: text.slice(0, n) } });
+  };
+  const pause = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 450));
+    });
+  const open = async () => {
+    render(createElement(PilotPosTerminalPage));
+    await waitFor(() => expect(api.listSales).toHaveBeenCalledTimes(1));
+  };
+  const chosen = () => screen.getByTestId("pos-customer-chosen").textContent;
+
+  it("without an Enter the whole card looks the customer up by itself, once", async () => {
+    await open();
+
+    read(cardField(), AS_READ);
+    await pause();
+
+    expect(api.lookupCustomer).toHaveBeenCalledTimes(1);
+    expect(api.lookupCustomer).toHaveBeenCalledWith("token-OWNER", CARD);
+    expect(chosen()).toContain("Teszt Vevő");
+  });
+
+  it.each([
+    ["Enter", { key: "Enter" }],
+    ["Tab", { key: "Tab" }],
+    ["a line feed", { key: "j", ctrlKey: true }],
+  ])(
+    "closed with %s it is asked at once, and not a second time",
+    async (_n, key) => {
+      await open();
+      read(cardField(), AS_READ);
+
+      expect(fireEvent.keyDown(cardField(), key)).toBe(false);
+      expect(api.lookupCustomer).toHaveBeenCalledTimes(1);
+      await pause();
+
+      expect(api.lookupCustomer).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("a card the server does not know stays in the field as the card says it, and is not asked again by itself", async () => {
+    api.lookupCustomer.mockRejectedValue(new Error("Nincs ilyen vevőszám."));
+    await open();
+
+    read(cardField(), AS_READ);
+    await pause();
+    await pause();
+
+    expect(cardField().value).toBe(CARD);
+    expect(api.lookupCustomer).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("pos-customer-error")).toHaveTextContent(
+      "Nincs ilyen vevőszám.",
+    );
+  });
+
+  it("a number that is not whole starts nothing, and what is typed stays as typed", async () => {
+    await open();
+
+    read(cardField(), "VEVOü2ö27ö1ö2ü1ö153ö");
+    await pause();
+
+    expect(api.lookupCustomer).not.toHaveBeenCalled();
+    expect(cardField().value).toBe("VEVOü2ö27ö1ö2ü1ö153ö");
+  });
+
+  it.each([
+    ["without an Enter", false],
+    ["with Enter", true],
+  ])(
+    "read into the product field %s, it brings the customer and is no product",
+    async (_n, enter) => {
+      await open();
+
+      read(productField(), AS_READ);
+      if (enter) fireEvent.keyDown(productField(), { key: "Enter" });
+      await pause();
+
+      expect(api.lookupCustomer).toHaveBeenCalledTimes(1);
+      expect(api.lookupCustomer).toHaveBeenCalledWith("token-OWNER", CARD);
+      expect(api.searchProducts).not.toHaveBeenCalledWith(
+        "token-OWNER",
+        AS_READ,
+      );
+      expect(productField().value).toBe("");
+      expect(screen.queryByTestId("pos-unsold-scans")).toBeNull();
+      expect(chosen()).toContain("Teszt Vevő");
+    },
+  );
+
+  it("where there is no customer to take on, the product field says it is a card", async () => {
+    auth.session = sessionWithRole("OWNER");
+    await open();
+
+    read(productField(), AS_READ);
+    await pause();
+
+    expect(
+      screen.getByText(
+        new RegExp(`Ez vevőszám \\(hűségkártya\\), nem termék: ${CARD}`),
+      ),
+    ).toBeVisible();
+    expect(api.lookupCustomer).not.toHaveBeenCalled();
+    expect(api.searchProducts).not.toHaveBeenCalled();
+    expect(productField().value).toBe("");
+  });
+});
