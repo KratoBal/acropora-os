@@ -45,6 +45,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -301,7 +302,7 @@ export function PurchaseInvoiceEuEditorPage() {
     input: HTMLInputElement;
     code: string;
   } | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (returnedScan && returnedScan.input.value === returnedScan.code)
       returnedScan.input.select();
   }, [returnedScan]);
