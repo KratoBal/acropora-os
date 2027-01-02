@@ -321,11 +321,11 @@ describe("a scan into the search field", () => {
   });
 
   it("a recorded sale takes the line with it", async () => {
-    shop();
     api.createSale.mockResolvedValue({
       detail: { id: "sale-1", orderNumber: "POS-0001", totalGross: "24900" },
     });
     await cartWithOne();
+    shop();
     over(CODE);
     await pause();
     expect(line()).toContain(CODE);
@@ -362,14 +362,11 @@ describe("a scan into the search field", () => {
   ])("%s waits for it too", async (option, action) => {
     await cartWithOne();
     fireEvent.click(screen.getByRole("button", { name: option }));
-    fireEvent.change(screen.queryByLabelText(/Megjegyzés/) ?? search(), {
-      target: { value: "próba" },
-    });
+    const note = screen.queryByRole("textbox", { name: /Miért vették ki/ });
+    if (note) fireEvent.change(note, { target: { value: "bemutató" } });
     const button = () =>
       screen.getByRole<HTMLButtonElement>("button", { name: action });
     const answer = held();
-    // the note field, where there is one, took the change above: the search is empty
-    fireEvent.change(search(), { target: { value: "" } });
     over("RS-RM500");
     expect(button()).toBeDisabled();
 
