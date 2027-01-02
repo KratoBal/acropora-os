@@ -1251,9 +1251,9 @@ export function PilotPosTerminalPage() {
                   }}
                   onKeyDown={(event) => {
                     const typed = event.currentTarget.value;
-                    // a code has a digit and no space: a typed name stays as it is, unselected
+                    // no item number or barcode has a space (311 of the item numbers have no digit): a name of words stays as it is
                     if (event.key !== "Enter" || locked) return;
-                    if (!/^\S*\d\S*$/.test(typed.trim())) return;
+                    if (!/^\S+$/.test(typed.trim())) return;
                     event.preventDefault();
                     // a held or twice-pressed Enter is not a second scan: that one types the code again
                     if (event.repeat || pendingEnter.current === typed) return;

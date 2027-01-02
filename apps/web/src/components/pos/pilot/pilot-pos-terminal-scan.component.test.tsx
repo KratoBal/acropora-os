@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type { PosProductSearchResult, Session } from "@acropora/types";
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -62,6 +69,7 @@ const CODE = "4260119450486";
 beforeEach(() => {
   api.searchProducts.mockReset().mockResolvedValueOnce([product]);
   api.searchProducts.mockResolvedValue([]);
+  api.createSale.mockReset();
   api.listSales.mockReset().mockResolvedValue(empty);
   api.listInternalUses.mockReset().mockResolvedValue(empty);
 });
@@ -330,11 +338,12 @@ describe("a scan into the search field", () => {
     await pause();
     expect(line()).toContain(CODE);
 
-    await act(async () => {
-      fireEvent.click(pay());
-    });
+    fireEvent.click(pay());
 
-    expect(screen.queryByTestId("pos-unsold-scans")).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByTestId("pos-unsold-scans")).toBeNull(),
+    );
+    expect(api.createSale).toHaveBeenCalledTimes(1);
   });
 
   it("the payment waits for a scan on its way, and what it brings is in the sale", async () => {
@@ -446,6 +455,17 @@ describe("a scan into the search field", () => {
     });
 
     expect(quantity()).toBe("3");
+  });
+
+  it("an item number without a digit is a read code too", async () => {
+    api.searchProducts.mockReset().mockResolvedValue([]);
+    render(createElement(PilotPosTerminalPage));
+
+    over("abfoszfat");
+    await pause();
+
+    expect([search().selectionStart, search().selectionEnd]).toEqual([0, 9]);
+    expect(line()).toContain("abfoszfat");
   });
 
   it("a typed name is not selected and is not called unsold", async () => {
