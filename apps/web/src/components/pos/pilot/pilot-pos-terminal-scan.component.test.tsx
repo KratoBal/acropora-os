@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   getSale: vi.fn(),
   createInternalUse: vi.fn(),
   listInternalUses: vi.fn(),
+  webshopOrders: vi.fn(async () => ({ state: "READ", ordered: 0 })),
 }));
 vi.mock("@/lib/api/pos", () => ({ posApi: api }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -62,6 +63,7 @@ const CODE = "4260119450486";
 beforeEach(() => {
   api.searchProducts.mockReset().mockResolvedValueOnce([product]);
   api.searchProducts.mockResolvedValue([]);
+  api.createSale.mockReset();
   api.listSales.mockReset().mockResolvedValue(empty);
   api.listInternalUses.mockReset().mockResolvedValue(empty);
 });
@@ -136,6 +138,11 @@ describe("a number field of the till's cart and the scanner", () => {
       expect(field(name).value).toBe(before);
       expect(search().value).toBe(code);
       expect(document.activeElement).toBe(search());
+      // selected, so the next scan replaces it
+      expect([search().selectionStart, search().selectionEnd]).toEqual([
+        0,
+        code.length,
+      ]);
       expect(screen.getByRole("status").textContent).toMatch(
         /Hozzáadva|A vonalkód egy szám mezőjébe került/,
       );
@@ -219,5 +226,295 @@ describe("a number field of the till's cart and the scanner", () => {
     fireEvent.change(price, { target: { value: "2490555" } });
     fireEvent.keyDown(price, { key: "Enter" });
     expect(price.value).toBe("2490555");
+  });
+});
+
+/*
+  THE SEARCH FIELD ITSELF (release rehearsal, 2027-01-02, and barracuda on #3893 and #3895). THE RULE: what the cashier has read is
+  either in the cart, or it says on the screen that it is not. WHAT TURNS IT RED: the code left in the field is not selected, so
+  the next scan lands behind it; a code that did not go in leaves no trace once the next one is read; the sale is sent while a
+  scan is still being looked up; a failed lookup looks like an unknown product; one scan is counted twice; a second is lost.
+*/
+describe("a scan into the search field", () => {
+  const over = (text: string) => {
+    const input = search();
+    const { value, selectionStart, selectionEnd } = input;
+    fireEvent.change(input, {
+      target: {
+        value: `${value.slice(0, selectionStart!)}${text}${value.slice(selectionEnd!)}`,
+      },
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+  const line = () =>
+    screen.queryByTestId("pos-unsold-scans")?.textContent ?? "";
+  const quantity = () => field("Mennyiség (db)").value;
+  const sold = {
+    detail: { id: "sale-1", orderNumber: "POS-0001", totalGross: "24900" },
+    stockWarnings: [],
+  };
+  // the page is still there and says the sale: "no line" alone would also be true of a crashed page
+  const recorded = () => screen.findByText("Eladás rögzítve: POS-0001");
+  const pay = () =>
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: /^(Fizetés ·|Beolvasás)/,
+    });
+  const listed = { ...product, exactSku: undefined };
+  /** every lookup answered by what it asked: `SKU-1` is a product to sell, anything else is not found */
+  const shop = () =>
+    api.searchProducts
+      .mockReset()
+      .mockImplementation(async (_token: string, q: string) =>
+        q === "SKU-1" ? [product] : [],
+      );
+  const held = () => {
+    let answer: (found: PosProductSearchResult[]) => void = () => {};
+    api.searchProducts
+      .mockReset()
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+      .mockResolvedValue([]);
+    return (found: PosProductSearchResult[]) => act(async () => answer(found));
+  };
+
+  it.each([
+    ["an unknown code", []],
+    ["a barcode listed but not sold by itself", [listed]],
+  ])(
+    "%s is selected at once, said on the screen, and replaced by the next scan",
+    async (_name, found) => {
+      api.searchProducts.mockReset().mockResolvedValue(found);
+      render(createElement(PilotPosTerminalPage));
+
+      over(CODE);
+      expect([search().selectionStart, search().selectionEnd]).toEqual([
+        0,
+        CODE.length,
+      ]);
+      await pause();
+      expect(line()).toContain(`Nem került a kosárba: ${CODE}.`);
+
+      over("5901234123457");
+      await pause();
+      expect(search().value).toBe("5901234123457");
+      expect(line()).toContain(`${CODE}, 5901234123457`);
+    },
+  );
+
+  it("an unknown code stays on the screen after the next product goes into the cart", async () => {
+    shop();
+    render(createElement(PilotPosTerminalPage));
+    over(CODE);
+    await pause();
+    over("SKU-1");
+    await pause();
+
+    expect(quantity()).toBe("1");
+    expect(line()).toContain(CODE);
+    expect(line()).not.toContain("SKU-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Bezárás" }));
+    expect(screen.queryByTestId("pos-unsold-scans")).toBeNull();
+  });
+
+  it("the line of a listed product goes once that product is in the cart", async () => {
+    api.searchProducts.mockReset().mockResolvedValue([listed]);
+    render(createElement(PilotPosTerminalPage));
+    over(CODE);
+    await pause();
+    expect(line()).toContain(CODE);
+
+    fireEvent.click(screen.getByText(product.productName));
+
+    expect(screen.queryByTestId("pos-unsold-scans")).toBeNull();
+  });
+
+  it("a recorded sale takes the line with it", async () => {
+    api.createSale.mockResolvedValue(sold);
+    await cartWithOne();
+    shop();
+    over(CODE);
+    await pause();
+    expect(line()).toContain(CODE);
+
+    fireEvent.click(pay());
+
+    await recorded();
+    expect(screen.queryByTestId("pos-unsold-scans")).toBeNull();
+    expect(api.createSale).toHaveBeenCalledTimes(1);
+  });
+
+  it("the payment waits for a scan on its way, and what it brings is in the sale", async () => {
+    await cartWithOne();
+    const answer = held();
+    api.createSale.mockReturnValue(new Promise(() => undefined));
+
+    over("RS-RM500");
+    expect(pay()).toBeDisabled();
+    expect(pay().textContent).toBe("Beolvasás…");
+    fireEvent.click(pay());
+    expect(api.createSale).not.toHaveBeenCalled();
+
+    await answer([product]);
+    expect(quantity()).toBe("2");
+    fireEvent.click(pay());
+    expect(api.createSale.mock.calls[0]![1].lines).toEqual([
+      expect.objectContaining({ variantId: "variant-1", quantity: 2 }),
+    ]);
+  });
+
+  it.each([
+    ["Belső felhasználás", "Belső felhasználás rögzítése"],
+    ["Számlázás", /^Tovább a számlához/],
+  ])("%s waits for it too", async (option, action) => {
+    await cartWithOne();
+    fireEvent.click(screen.getByRole("button", { name: option }));
+    const note = screen.queryByRole("textbox", { name: /Miért vették ki/ });
+    if (note) fireEvent.change(note, { target: { value: "bemutató" } });
+    const button = () =>
+      screen.getByRole<HTMLButtonElement>("button", { name: action });
+    const answer = held();
+    over("RS-RM500");
+    expect(button()).toBeDisabled();
+
+    await answer([product]);
+    expect(quantity()).toBe("2");
+    expect(button()).toBeEnabled();
+  });
+
+  it("a lookup that failed is said so, and the code stays", async () => {
+    api.searchProducts.mockReset().mockRejectedValue(new Error("network"));
+    render(createElement(PilotPosTerminalPage));
+
+    over(CODE);
+    await pause();
+
+    expect(search().value).toBe(CODE);
+    expect(line()).toContain(
+      `A keresés nem sikerült, nem került a kosárba: ${CODE}.`,
+    );
+    expect(screen.getByText("A keresés nem sikerült.")).toBeVisible();
+    expect(screen.queryByText("Nincs találat.")).toBeNull();
+  });
+
+  it("a sale after a failed lookup takes the code with the line: nothing is left for the next customer", async () => {
+    api.createSale.mockResolvedValue(sold);
+    await cartWithOne();
+    api.searchProducts.mockReset().mockRejectedValue(new Error("network"));
+    over(CODE);
+    await pause();
+    expect(search().value).toBe(CODE);
+
+    fireEvent.click(pay());
+
+    await recorded();
+    expect(search().value).toBe("");
+    expect(screen.queryByTestId("pos-unsold-scans")).toBeNull();
+    expect(screen.queryByText("Nincs találat.")).toBeNull();
+  });
+
+  it("while a read code is on its way, the list does not say there is no such product", async () => {
+    const answer = held();
+    render(createElement(PilotPosTerminalPage));
+
+    over(CODE);
+
+    expect(screen.queryByText("Nincs találat.")).toBeNull();
+    expect(screen.getByLabelText("Keresés folyamatban")).toBeInTheDocument();
+    await answer([]);
+    expect(screen.getByText("Nincs találat.")).toBeInTheDocument();
+  });
+
+  it("a held or twice pressed Enter is one scan, a second read of the same code is two", async () => {
+    await cartWithOne();
+    const answer = held();
+    api.searchProducts.mockResolvedValue([product]);
+
+    over("RS-RM500");
+    fireEvent.keyDown(search(), { key: "Enter", repeat: true });
+    fireEvent.keyDown(search(), { key: "Enter" });
+    await answer([product]);
+    await pause();
+    expect(quantity()).toBe("2");
+
+    over("RS-RM500");
+    await pause();
+    expect(quantity()).toBe("3");
+  });
+
+  it("two scans before the first answer put both products into the cart", async () => {
+    await cartWithOne();
+    const second = {
+      ...product,
+      variantId: "variant-2",
+      productId: "product-2",
+      sku: "SKU-2",
+      productName: "Második termék",
+    };
+    const answer = held();
+    api.searchProducts.mockResolvedValue([second]);
+
+    over("RS-RM500");
+    over("SKU-2");
+    await answer([product]);
+    await pause();
+
+    expect(
+      screen
+        .getAllByRole("spinbutton", { name: "Mennyiség (db)" })
+        .map((e) => (e as HTMLInputElement).value),
+    ).toEqual(["2", "1"]);
+    expect(screen.queryByTestId("pos-unsold-scans")).toBeNull();
+  });
+
+  it("the item number pasted again, without Enter, is looked up again", async () => {
+    await cartWithOne();
+    api.searchProducts.mockReset().mockResolvedValue([product]);
+    over("RS-RM500");
+    await pause();
+    expect(quantity()).toBe("2");
+    expect(search().value).toBe("");
+
+    fireEvent.change(search(), { target: { value: "RS-RM500" } });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+
+    expect(quantity()).toBe("3");
+  });
+
+  it("an item number without a digit is a read code too", async () => {
+    api.searchProducts.mockReset().mockResolvedValue([]);
+    render(createElement(PilotPosTerminalPage));
+
+    over("abfoszfat");
+    await pause();
+
+    expect([search().selectionStart, search().selectionEnd]).toEqual([0, 9]);
+    expect(line()).toContain("abfoszfat");
+  });
+
+  it("a typed name is not selected and is not called unsold", async () => {
+    api.searchProducts.mockReset().mockResolvedValue([listed]);
+    render(createElement(PilotPosTerminalPage));
+
+    over("red sea");
+    await pause();
+
+    expect(search().selectionStart).toBe("red sea".length);
+    expect(screen.queryByTestId("pos-unsold-scans")).toBeNull();
+  });
+
+  it("a code moved over from a number field is selected and accounted for", async () => {
+    await cartWithOne();
+    act(() => field("Mennyiség (db)").focus());
+    keys(field("Mennyiség (db)"), CODE, false);
+    await pause();
+
+    expect(search().value).toBe(CODE);
+    expect([search().selectionStart, search().selectionEnd]).toEqual([
+      0,
+      CODE.length,
+    ]);
+    expect(line()).toContain(CODE);
   });
 });

@@ -8,6 +8,8 @@ import { NotFoundException } from "@nestjs/common";
 import {
   DEFAULT_BILLING_DOCUMENT_MANUAL_EN_TEMPLATE,
   DEFAULT_BILLING_DOCUMENT_MANUAL_TEMPLATE,
+  DEFAULT_BILLING_DOCUMENT_WEBSHOP_ORDER_EN_TEMPLATE,
+  DEFAULT_BILLING_DOCUMENT_WEBSHOP_ORDER_TEMPLATE,
 } from "../notifications/mail/billing-document-mail.content.js";
 import type { TicketMailRepository } from "../notifications/mail/ticket-mail.repository.js";
 import { BillingDocumentEmailDraftService } from "./billing-document-email-draft.service.js";
@@ -17,10 +19,11 @@ function service(
   stored: { subject: string; body: string; bodyHtml: string | null } | null,
   exists = true,
   language?: "hu" | "en",
+  document: object = {},
 ) {
   const asked: string[] = [];
   const documents = {
-    find: async () => (exists ? { id: "doc-1" } : null),
+    find: async () => (exists ? { id: "doc-1", ...document } : null),
   } as unknown as BillingDocumentsRepository;
   const templates = {
     template: async (id: string) => {
@@ -146,6 +149,63 @@ describe("BillingDocumentEmailDraftService", () => {
     const plain = service(null);
     await plain.drafts.draft("doc-1");
     assert.deepEqual(plain.asked, ["BILLING_DOCUMENT_MANUAL"]);
+  });
+
+  /*
+    THE INVOICE OF A WEBSHOP ORDER HAS ITS OWN TEXT (card 71ec4c21). WHAT TURNS IT RED: it opens with the amount due and the deadline
+    again; a proforma, or a document outside the webshop, loses them; an invoice made from the webshop's proforma is not recognised.
+  */
+  it("a webshop order's invoice opens with the webshop text, its proforma and any other document with the manual one", async () => {
+    const order = { sourceType: "WEBSHOP_ORDER", sourceId: "order_1" };
+    const none = { sourceType: null, sourceId: null };
+    const keyOf = async (document: object, language: "hu" | "en" = "hu") => {
+      const { drafts, asked } = service(null, true, language, document);
+      await drafts.draft("doc-1");
+      return asked[0];
+    };
+    assert.deepEqual(
+      [
+        await keyOf({ documentType: "INVOICE", ...order }),
+        await keyOf({ documentType: "INVOICE", ...order }, "en"),
+        await keyOf({
+          documentType: "FINAL_INVOICE",
+          ...none,
+          proformaInvoice: order,
+        }),
+        await keyOf({ documentType: "PROFORMA", ...order }),
+        await keyOf({ documentType: "STORNO", ...order }),
+        await keyOf({
+          documentType: "INVOICE",
+          ...none,
+          proformaInvoice: none,
+        }),
+      ],
+      [
+        "BILLING_DOCUMENT_WEBSHOP_ORDER",
+        "BILLING_DOCUMENT_WEBSHOP_ORDER_EN",
+        "BILLING_DOCUMENT_WEBSHOP_ORDER",
+        "BILLING_DOCUMENT_MANUAL",
+        "BILLING_DOCUMENT_MANUAL",
+        "BILLING_DOCUMENT_MANUAL",
+      ],
+    );
+  });
+
+  it("the webshop text asks for no payment and names no deadline, in either language", async () => {
+    const hu = await service(null).drafts.templateDraft("hu", "WEBSHOP_ORDER");
+    const en = await service(null).drafts.templateDraft("en", "WEBSHOP_ORDER");
+    assert.equal(hu.body, DEFAULT_BILLING_DOCUMENT_WEBSHOP_ORDER_TEMPLATE.body);
+    assert.equal(
+      en.body,
+      DEFAULT_BILLING_DOCUMENT_WEBSHOP_ORDER_EN_TEMPLATE.body,
+    );
+    for (const { subject, body } of [hu, en]) {
+      assert.match(body, /\{\{order_number\}\}/);
+      assert.doesNotMatch(
+        subject + body,
+        /gross_total|due_date|fizetend|határid|amount due|deadline/i,
+      );
+    }
   });
 
   it("a missing document is still a 404, before any language is asked", async () => {

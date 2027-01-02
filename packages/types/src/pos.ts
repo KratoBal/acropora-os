@@ -35,7 +35,7 @@ export interface PosProductSearchResult {
    */
   unsellableReason?: string;
   /**
-   * `true`: a beírt (vagy a magyar kiosztásból visszafordított) szöveg PONTOSAN ennek a változatnak a cikkszáma, vagyis a pénztár olvasója (QR-lap, vonalkód) találta el, nem a keresés tippje.
+   * `true`: a beírt (vagy a magyar kiosztásból visszafordított) szöveg PONTOSAN ennek a változatnak a cikkszáma vagy vonalkódja, vagyis a pénztár olvasója (QR-lap, vonalkód) találta el, nem a keresés tippje.
    * A felület az egyetlen ilyen találatot rögtön a kosárba teszi.
    */
   exactSku?: boolean;
@@ -436,3 +436,10 @@ export interface PosLoyaltyReversalIssue extends PosLoyaltyReversalView {
   balanceRead: number | null;
   updatedAt: string;
 }
+
+/**
+ * How many pieces of a product the webshop keeps for its own orders (`GET /pos/products/:variantId/webshop-orders`).
+ * `UNKNOWN`: the shop did not answer in time; the till says so, silence would read as "nobody ordered it".
+ */
+export type PosWebshopOrders =
+  { state: "READ"; ordered: number } | { state: "UNKNOWN"; ordered: null };

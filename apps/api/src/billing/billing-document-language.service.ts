@@ -6,12 +6,13 @@ import {
 } from "../integrations/medusa/medusa-admin.client.js";
 import { MedusaCredentialProvider } from "../integrations/medusa/medusa-credential.provider.js";
 import { orderLanguageOf } from "../orders/webshop-orders/webshop-order-invoice.rules.js";
+import { webshopSourceOf } from "./billing-document-email.js";
 
 export type DocumentLanguage = "hu" | "en";
 
 /**
  * THE LANGUAGE OF A BILLING DOCUMENT'S MAIL (card d5c6befd, P4 follow-up). A document made for a webshop order
- * (`sourceType` WEBSHOP_ORDER, `sourceId` the Medusa order id) speaks the language the customer ordered in
+ * (`sourceType` WEBSHOP_ORDER, `sourceId` the Medusa order id; its own or its proforma's) speaks the language the customer ordered in
  * (`storefront_locale` on the order, written by the shop for an order paid on the English storefront). Every other
  * document, and every doubt, is Hungarian.
  *
@@ -35,14 +36,18 @@ export class BillingDocumentLanguageService {
     id?: string;
     sourceType?: string | null;
     sourceId?: string | null;
+    proformaInvoice?: {
+      sourceType?: string | null;
+      sourceId?: string | null;
+    } | null;
   }): Promise<DocumentLanguage> {
-    if (document.sourceType !== "WEBSHOP_ORDER" || !document.sourceId)
-      return "hu";
+    const orderId = webshopSourceOf(document)?.sourceId;
+    if (!orderId) return "hu";
     try {
       const client = this.clientFactory(
         (await this.credentials.resolve()).apiKey,
       );
-      const order = await client.order(document.sourceId);
+      const order = await client.order(orderId);
       return orderLanguageOf(order?.metadata);
     } catch (error) {
       this.logger.warn(

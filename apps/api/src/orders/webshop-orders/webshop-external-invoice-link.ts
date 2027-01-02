@@ -14,10 +14,12 @@
  *   BUYER_AMOUNT     GYENGE: ugyanaz a vevő és ugyanaz a bruttó összeg.
  *
  * Mindegyik úton csak a díjbekérő napján vagy utána kelt, nem sztornózott és
- * nem sztornó (SS) számla jön szóba. Ha egy úton több jelölt van, vagy egy
+ * nem jóváíró fajtájú (sztornó, helyesbítő, jóváíró: `CREDIT_KINDS`) számla jön szóba. Ha egy úton több jelölt van, vagy egy
  * számla két rendeléshez is kötődne, az az út nem köt: két rendelés ugyanazzal
  * a számlával hamisan feladhatónak látszana.
  */
+
+import { CREDIT_KINDS } from "../../billing/due-invoices.js";
 
 export type ExternalInvoiceLink =
   "ORDER_NUMBER" | "PROFORMA_NUMBER" | "BUYER_AMOUNT";
@@ -76,7 +78,7 @@ const cents = (value: string) => {
 
 const usable = (proforma: LinkProforma, candidate: LinkCandidate) =>
   !candidate.cancelled &&
-  candidate.kindCode.toUpperCase() !== "SS" &&
+  !CREDIT_KINDS.has(candidate.kindCode.toUpperCase()) &&
   candidate.documentNumber !== proforma.number &&
   candidate.issueDate >= proforma.issuedOn;
 

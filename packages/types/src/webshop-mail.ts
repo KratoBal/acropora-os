@@ -20,6 +20,7 @@
  * The wording is today's commerce wording, measured at commerce `origin/main`
  * 089a1e2, so the defaults say what customers get today.
  */
+import { ACROPORA_COMPANY } from "./company.js";
 import type { MailBlock, MailBlocks } from "./mail-blocks.js";
 import {
   isWebshopLivestockKind,
@@ -931,6 +932,8 @@ export interface WebshopMailText {
   /** Added to `nextShipped` when only SOME of the shipped orders are paid by advance bank transfer. */
   readonly nextShippedTransferNote: string;
   readonly nextPickup: string;
+  /** Where and when: beside every sentence that sends the buyer to the shop (Luca, 2027-01-01, card 370f702d). */
+  readonly pickupPlace: string;
   /** A gift-card order's "what happens next": it goes by e-mail. */
   readonly nextDigital: string;
   /** What the confirmed status mail says comes next: goods are made up, a gift card goes by e-mail. */
@@ -1072,6 +1075,7 @@ const HU_TEXT: WebshopMailText = {
   nextShippedTransferNote:
     "Az előre utalással fizetett rendelést a befizetés beérkezése után állítjuk össze.",
   nextPickup: "Az élő állatos rendelést a boltban veszed át.",
+  pickupPlace: `Az átvétel helye: ${ACROPORA_COMPANY.address}. Nyitvatartás: ${ACROPORA_COMPANY.openingHours.hu}.`,
   nextDigital:
     "Az ajándékkártyát e-mailben küldjük el: azonnal, vagy a választott időpontban.",
   processing: " és hamarosan elkezdjük a termékek összekészítését",
@@ -1217,6 +1221,7 @@ const EN_TEXT: WebshopMailText = {
   nextShippedTransferNote:
     "The order paid by bank transfer is made ready once the payment has arrived.",
   nextPickup: "You pick up the live-animal order at the store.",
+  pickupPlace: `Collection point: ${ACROPORA_COMPANY.address}. Opening hours: ${ACROPORA_COMPANY.openingHours.en}.`,
   nextDigital:
     "We send the gift card by e-mail: right away, or at the time you chose.",
   processing: ", and we will soon start preparing your products",
@@ -1531,7 +1536,7 @@ function templateContent(
       const next = [
         ...(digital ? [t.nextDigital] : []),
         ...nextShipped,
-        ...nextPickedUp,
+        ...nextPickedUp.map((sentence) => `${sentence} ${t.pickupPlace}`),
       ].join("\n");
       return {
         values: {
@@ -1599,6 +1604,9 @@ function templateContent(
                   ? t.confirmedDigital
                   : t.confirmedPacking,
               }
+            : {}),
+          ...(facts.template === "order-status-ready_for_pickup"
+            ? { atvetel_helye_mondat: t.pickupPlace }
             : {}),
         },
         blocks: {

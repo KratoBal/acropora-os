@@ -168,6 +168,22 @@ describe("renderBillingEmail, a Levelezés sablonjainak alakjával", () => {
     });
   });
 
+  it("a webshop document's reference gives the bare order number, any other reference stays as written", () => {
+    const number = (reference: string | null) =>
+      billingEmailValues({ ...row(), reference }, "Partner Kft.").order_number;
+    assert.deepEqual(
+      [
+        number("Webshop rendelés #38"),
+        number(" Webshop rendelés #1 "),
+        number("Webshop rendelés #38 és 39"),
+        number("PO-2026/7"),
+        number("  "),
+        number(null),
+      ],
+      ["38", "1", "Webshop rendelés #38 és 39", "PO-2026/7", null, null],
+    );
+  });
+
   it("renders both default templates completely for an issued invoice", () => {
     for (const template of [
       DEFAULT_BILLING_DOCUMENT_MANUAL_TEMPLATE,

@@ -107,6 +107,9 @@ describe("linking the Számlázz.hu invoice to the order", () => {
     for (const over of [
       { cancelled: true },
       { kindCode: "SS" },
+      // the OS issued the invoice itself: only its correction comes from Számlázz.hu, with the order's number on it
+      { kindCode: "HS" },
+      { kindCode: "JS" },
       { issueDate: "2026-10-05" },
       { documentNumber: "D-55" },
     ]) {
@@ -116,6 +119,29 @@ describe("linking the Számlázz.hu invoice to the order", () => {
       );
       assert.equal(result.has("order_55"), false, JSON.stringify(over));
     }
+  });
+});
+
+// WHAT TURNS IT RED: a correction carrying the order's number takes the invoice's place, or makes two candidates of one.
+describe("a correction beside the order's invoice", () => {
+  it("the invoice stays the order's, by its sure link", () => {
+    const reference = "Webshop rendelés #55";
+    const result = linkExternalInvoices(
+      [proforma(55)],
+      [
+        invoice("a", { orderNumber: reference }),
+        invoice("b", {
+          orderNumber: reference,
+          kindCode: "hs",
+          grossAmount: "-1270.0000",
+          documentNumber: "E-9",
+        }),
+      ],
+    );
+    assert.deepEqual(
+      [result.get("order_55")?.id, result.get("order_55")?.link],
+      ["a", "ORDER_NUMBER"],
+    );
   });
 });
 
