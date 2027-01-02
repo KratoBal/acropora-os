@@ -220,6 +220,25 @@ function useNumberFieldText(value: number | "") {
 /** Why a read code did not become a line, when no product has it. */
 const UNKNOWN_CODE = "egy terméken sincs rajta";
 
+/** How long a read code's lookup may take, as the till's customer lookup: after that it counts as not answered. */
+const SCAN_LOOKUP_MS = 8_000;
+
+function withinLimit<T>(answer: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("no answer in time")), ms);
+    answer.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (cause: unknown) => {
+        clearTimeout(timer);
+        reject(cause);
+      },
+    );
+  });
+}
+
 export function PurchaseInvoiceEuEditorPage() {
   const { session } = useAuth();
   const router = useRouter();
@@ -322,6 +341,16 @@ export function PurchaseInvoiceEuEditorPage() {
       returnedScan.input.select();
   }, [returnedScan]);
   const scanQueue = useRef<Promise<void>>(Promise.resolve());
+  /** the codes still being looked up: a save waits for them */
+  const [scanning, setScanning] = useState<string[]>([]);
+  /** a save pressed while codes were being looked up, waiting to start */
+  const [waitingSave, setWaitingSave] = useState<{
+    arrivedAfterCount?: true;
+  } | null>(null);
+  /** the codes whose lookup did not answer while a save was waiting: that save stops and names them */
+  const unanswered = useRef<string[]>([]);
+  /** lines that were read while the last save was on its way: on the screen, not on the saved invoice */
+  const [savedLeft, setSavedLeft] = useState(0);
   const unitRequested = useRef(new Set<string>());
   const topSearchRef = useRef<HTMLDivElement>(null);
   const refocusSearch = useRef(false);
@@ -787,14 +816,28 @@ export function PurchaseInvoiceEuEditorPage() {
       // not a timer: in the browser it ran before the render, on an empty field (8 of 8), and the next scan was typed after it
       setReturnedScan({ input, code });
     };
+    setScanning((list) => [...list, code]);
+    const answered = () =>
+      setScanning((list) => {
+        const at = list.indexOf(code);
+        return at < 0 ? list : list.filter((_, index) => index !== at);
+      });
     scanQueue.current = scanQueue.current.then(async () => {
       let found: PurchaseProductSearchResult[];
       try {
-        found = (await purchasingApi.searchProducts(token, code)) ?? [];
+        // bounded: a lookup that never answers would hold back every scan after it, and the save
+        found =
+          (await withinLimit(
+            purchasingApi.searchProducts(token, code),
+            SCAN_LOOKUP_MS,
+          )) ?? [];
       } catch {
+        unanswered.current.push(code);
         back(null, []);
+        answered();
         return;
       }
+      answered();
       const exact = found.filter((product) => product.exactBarcode);
       if (exact.length === 1) {
         refocusSearch.current = !!targetKey;
@@ -1287,6 +1330,12 @@ export function PurchaseInvoiceEuEditorPage() {
     event?.preventDefault();
     setArrivalQuestion(null);
     setError(null);
+    // a code still being looked up belongs to this invoice: the save starts when its answer is here
+    if (scanning.length > 0) {
+      unanswered.current = [];
+      setWaitingSave(arrivedAfterCount ? { arrivedAfterCount } : {});
+      return;
+    }
     if (!supplierInvoiceNumber.trim()) {
       setSupplierInvoiceNumberError(true);
       supplierInvoiceNumberFieldRef.current?.querySelector("input")?.focus();
@@ -1467,6 +1516,9 @@ export function PurchaseInvoiceEuEditorPage() {
       // only the lines that were sent leave: a product read while the save was on its way starts the next invoice
       const sent = new Set(lines.map((line) => line.key));
       setLines((previous) => previous.filter((line) => !sent.has(line.key)));
+      setSavedLeft(
+        linesNow.current.filter((line) => !sent.has(line.key)).length,
+      );
       setImportSummary(null);
       setProductSearchTargetKey(null);
       setProductSearch("");
@@ -1484,6 +1536,23 @@ export function PurchaseInvoiceEuEditorPage() {
       setSubmitting(false);
     }
   };
+
+  const linesNow = useRef(lines);
+  linesNow.current = lines;
+  const submitNow = useRef(submit);
+  submitNow.current = submit;
+  useEffect(() => {
+    if (!waitingSave || scanning.length > 0) return;
+    setWaitingSave(null);
+    const codes = unanswered.current;
+    if (codes.length > 0) {
+      setError(
+        `A mentés nem indult el: a(z) ${codes.join(", ")} kód keresése nem jött vissza. A kód a termékkereső alatt maradt: olvasd be újra, vagy ments nélküle.`,
+      );
+      return;
+    }
+    void submitNow.current(undefined, waitingSave.arrivedAfterCount);
+  }, [waitingSave, scanning]);
 
   if (!canManage) {
     return (
@@ -1711,7 +1780,7 @@ export function PurchaseInvoiceEuEditorPage() {
                     ? ` ${lastResult.supplierCodesLearned} szállítói cikkszám a termékéhez kötve ennél a szállítónál.`
                     : ""
                 }`
-          }${savedUnlinked ? ` ${unlinkedSentence(savedUnlinked)}.` : ""}${savedWithout.length ? ` ${savedWithout.length} beolvasott kód nem került fel: ${savedWithout.join(", ")}.` : ""}`}
+          }${savedUnlinked ? ` ${unlinkedSentence(savedUnlinked)}.` : ""}${savedWithout.length ? ` ${savedWithout.length} beolvasott kód nem került fel: ${savedWithout.join(", ")}.` : ""}${savedLeft ? ` A mentés közben beolvasott ${savedLeft === 1 ? "sor" : `${savedLeft} sor`} még nincs mentve, és a már mentett számlához itt nem adható hozzá.` : ""}`}
           action={
             <PilotButton
               variant="secondary"
@@ -2917,7 +2986,7 @@ export function PurchaseInvoiceEuEditorPage() {
               type="submit"
               size="regular"
               variant="secondary"
-              disabled={submitting}
+              disabled={submitting || Boolean(waitingSave)}
               onClick={() => {
                 saveAsDraft.current = true;
               }}
@@ -2927,14 +2996,16 @@ export function PurchaseInvoiceEuEditorPage() {
             <PilotButton
               type="submit"
               size="regular"
-              disabled={submitting}
+              disabled={submitting || Boolean(waitingSave)}
               onClick={() => {
                 saveAsDraft.current = false;
               }}
             >
-              {submitting
-                ? "Mentés…"
-                : "Számla rögzítése és készlet frissítése"}
+              {waitingSave
+                ? "Várok a beolvasásra…"
+                : submitting
+                  ? "Mentés…"
+                  : "Számla rögzítése és készlet frissítése"}
             </PilotButton>
           </div>
         </section>
