@@ -2232,4 +2232,92 @@ describe("PilotPosTerminalPage: a loyalty card read at the till", () => {
     expect(api.searchProducts).not.toHaveBeenCalled();
     expect(productField().value).toBe("");
   });
+
+  const pay = () => screen.getByRole("button", { name: /^(Fizetés|Vevő keresése)/ });
+  const putInCart = async () => {
+    api.searchProducts.mockResolvedValue([{ ...searchResult, exactSku: true }]);
+    read(productField(), searchResult.sku);
+    await pause();
+  };
+
+  it("the sale waits while a card that was read is not asked about yet", async () => {
+    await open();
+    await putInCart();
+    expect(pay()).toBeEnabled();
+
+    for (const field of [cardField, productField]) {
+      read(field(), AS_READ);
+      expect(pay()).toBeDisabled();
+      expect(pay()).toHaveTextContent("Vevő keresése…");
+      expect(api.createSale).not.toHaveBeenCalled();
+      await pause();
+      expect(pay()).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: "Vevő levétele" }));
+    }
+  });
+
+  it("the focus goes to the product field as soon as the card is asked, so the next product is not typed after it", async () => {
+    let answer!: (found: PosCustomerLookup) => void;
+    api.lookupCustomer.mockReturnValue(
+      new Promise<PosCustomerLookup>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    await open();
+    cardField().focus();
+
+    read(cardField(), AS_READ);
+    await pause();
+
+    expect(document.activeElement).toBe(productField());
+    await act(async () => answer(found));
+    expect(chosen()).toContain("Teszt Vevő");
+    expect(document.activeElement).toBe(productField());
+  });
+
+  it("a typed number that finds the customer leaves the focus on the product field", async () => {
+    await open();
+    cardField().focus();
+
+    fireEvent.change(cardField(), { target: { value: "VEVO-0001" } });
+    fireEvent.keyDown(cardField(), { key: "Enter" });
+    await waitFor(() => expect(chosen()).toContain("Teszt Vevő"));
+
+    expect(document.activeElement).toBe(productField());
+  });
+
+  it("does not pull the focus away from where the cashier already is", async () => {
+    let answer!: (found: PosCustomerLookup) => void;
+    api.lookupCustomer.mockReturnValue(
+      new Promise<PosCustomerLookup>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    await open();
+    await putInCart();
+    read(cardField(), AS_READ);
+    await pause();
+    const quantity = screen.getByRole("spinbutton", { name: /^Mennyiség/ });
+    quantity.focus();
+
+    await act(async () => answer(found));
+
+    expect(document.activeElement).toBe(quantity);
+  });
+
+  it("after a card nobody knows, Tab leaves the field and the next reading replaces it", async () => {
+    api.lookupCustomer.mockRejectedValue(new Error("Nincs ilyen vevőszám."));
+    await open();
+    read(cardField(), AS_READ);
+    await pause();
+
+    expect(fireEvent.keyDown(cardField(), { key: "Tab" })).toBe(true);
+    expect(api.lookupCustomer).toHaveBeenCalledTimes(1);
+    cardField().blur();
+    cardField().focus();
+    expect([cardField().selectionStart, cardField().selectionEnd]).toEqual([
+      0,
+      CARD.length,
+    ]);
+  });
 });
