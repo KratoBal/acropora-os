@@ -473,6 +473,70 @@ describe("the till's reader (QR sheet)", () => {
     );
   });
 
+  // kártya c25099cd: a scanned barcode is one cart line too, but only when it is one variant's whole code
+  const byBarcode = (codes: string[][]) => {
+    const database: PosProductSearchDatabase = {
+      warehouse: {
+        findFirst: async () => ({ id: "main", name: "Fő raktár" }),
+        create: async () => ({ id: "main", name: "Fő raktár" }),
+      },
+      productVariant: {
+        findMany: async () =>
+          codes.map((barcodes, index) => ({
+            ...variant(`ACR-L-00000${index}`, index),
+            barcodes: barcodes.map((code) => ({ code })),
+          })),
+      },
+      stockItem: { findMany: async () => [] },
+    };
+    return new PosProductSearchRepository(database).search("5901234123457");
+  };
+
+  it("marks the single hit whose whole barcode was read", async () => {
+    const [hit] = await byBarcode([["4006381333931", "5901234123457"]]);
+    assert.equal(hit!.exactSku, true);
+  });
+
+  it("does not mark part of a barcode, nor one code on two variants", async () => {
+    const [part] = await byBarcode([["59012341234570"]]);
+    assert.equal(part!.exactSku, undefined);
+    const shared = await byBarcode([["5901234123457"], ["5901234123457"]]);
+    assert.equal(shared.length, 2);
+    assert.ok(shared.every((item) => item.exactSku === undefined));
+  });
+
+  // a UNAS-mastered product without a price has no reason to show, and would go into the cart for 0 Ft
+  it("does not mark a product without a price, read by its item number or its barcode", async () => {
+    const database: PosProductSearchDatabase = {
+      warehouse: {
+        findFirst: async () => ({ id: "main", name: "Fő raktár" }),
+        create: async () => ({ id: "main", name: "Fő raktár" }),
+      },
+      productVariant: {
+        findMany: async () => [
+          {
+            ...variant("UNAS-1", 1),
+            sellingGrossPrice: null,
+            barcodes: [{ code: "5901234123457" }],
+            product: {
+              name: "Ár nélküli",
+              catalogAuthority: "UNAS" as const,
+              stockTracked: true,
+              unasSnapshot: null,
+            },
+          },
+        ],
+      },
+      stockItem: { findMany: async () => [] },
+    };
+    const repository = new PosProductSearchRepository(database);
+    for (const typed of ["UNAS-1", "5901234123457"]) {
+      const [hit] = await repository.search(typed);
+      assert.equal(hit!.grossPrice, null);
+      assert.equal(hit!.exactSku, undefined, typed);
+    }
+  });
+
   it("does not take a longer sku for the exact one: the single hit must equal the typed text", async () => {
     const { repository } = setup(["ACR-L-000123"]);
     const result = await repository.search("ACR-L-0001");

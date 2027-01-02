@@ -31,7 +31,14 @@ import {
   type PosSaleResult,
 } from "@acropora/types";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import {
@@ -325,6 +332,33 @@ function NumberInput({
   );
 }
 
+interface UnsoldScan {
+  code: string;
+  /** the lookup itself failed: nothing is known about the code */
+  failed: boolean;
+  /** what the lookup listed: any of them going into the cart answers the entry */
+  variantIds: string[];
+}
+
+function UnsoldLine({
+  codes,
+  before,
+  after,
+}: {
+  codes: UnsoldScan[];
+  before: string;
+  after: string;
+}) {
+  if (codes.length === 0) return null;
+  return (
+    <p>
+      {`${before} `}
+      <strong>{codes.map((entry) => entry.code).join(", ")}</strong>
+      {`. ${after}`}
+    </p>
+  );
+}
+
 export function PilotPosTerminalPage() {
   const { session } = useAuth();
   const router = useRouter();
@@ -397,6 +431,18 @@ export function PilotPosTerminalPage() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   /** The text whose search has come back: anything else in the field (a scan just before the payment) is still to be looked up. */
   const searchedTerm = useRef("");
+  // the codes closed with Enter, answered in the order they came in, and the one the debounced search must not ask again
+  const scanQueue = useRef<Promise<void>>(Promise.resolve());
+  const scannedTerm = useRef<string | null>(null);
+  // an Enter whose answer is still on its way, until the field is typed into again: pressing it twice is one scan
+  const pendingEnter = useRef<string | null>(null);
+  // codes asked and not yet answered: nothing is paid, recorded or invoiced while one is on its way
+  const [pendingScans, setPendingScans] = useState(0);
+  // what was read and did not go into the cart stays on the screen until it does, or the cashier closes the line
+  const [unsold, setUnsold] = useState<UnsoldScan[]>([]);
+  const [fromNumberField, setFromNumberField] = useState<{
+    code: string;
+  } | null>(null);
 
   const loadRecentSales = useCallback(() => {
     // Gate on the permission, not on having a client-readable token: in
@@ -464,20 +510,25 @@ export function PilotPosTerminalPage() {
     if (!searchTerm.trim()) {
       // the next text is a new question, even if it is the same item number again (2bb45fc8)
       searchedTerm.current = "";
+      scannedTerm.current = null;
       setSearchResults([]);
       return;
     }
     // a scan must not write into what was sent: it waits in the field, and is looked up when the lock is off
     if (locked) return;
+    // Enter has asked for this one already (`scanInTill`): asking twice would sell it twice
+    if (scannedTerm.current === searchTerm) return;
+    scannedTerm.current = null;
     let stopped = false;
     const debouncer = createDebouncer((value: string) => {
+      if (scannedTerm.current === value) return;
       setSearching(true);
       void posApi
         .searchProducts(token, value)
         .then((results) => {
-          if (stopped) return;
+          if (stopped || scannedTerm.current === value) return;
           searchedTerm.current = value;
-          // A PÉNZTÁRI OLVASÓ (QR-lap, Balázs 2026-12-12): ha a beírt (vagy a magyar kiosztásból visszafordított) szöveg PONTOSAN egy cikkszám, a szerver ezt az egy találatot `exactSku`-nak jelöli: a csippantás
+          // A PÉNZTÁRI OLVASÓ (QR-lap, Balázs 2026-12-12): ha a beírt (vagy a magyar kiosztásból visszafordított) szöveg PONTOSAN egy cikkszám vagy vonalkód, a szerver ezt az egy találatot `exactSku`-nak jelöli: a csippantás
           // egy sor a kosárban, nem kell keresni és kattintani. Minden más találat a listában marad, a kosárba tétel az eladó kattintása.
           if (results.length === 1 && results[0]!.exactSku) {
             addToCartRef.current(results[0]!);
@@ -512,10 +563,60 @@ export function PilotPosTerminalPage() {
     return () => clearTimeout(timer);
   }, [lastAdded]);
 
+  /**
+   * THE HAND SCANNER ENDS A CODE WITH ENTER. The caller leaves it selected in the search field, so the next scan replaces it
+   * instead of being typed after it; the lookup is the code's own, so a second scan before the answer loses neither. One exact
+   * item number goes into the cart, anything else stays listed.
+   */
+  const scanInTill = (code: string) => {
+    scannedTerm.current = code;
+    setPendingScans((count) => count + 1);
+    const forget = (list: UnsoldScan[]) =>
+      list.filter((entry) => entry.code !== code);
+    setUnsold(forget);
+    scanQueue.current = scanQueue.current.then(async () => {
+      let found: PosProductSearchResult[] | null;
+      try {
+        found = (await posApi.searchProducts(token, code)) ?? [];
+      } catch {
+        found = null;
+      }
+      setPendingScans((count) => count - 1);
+      if (pendingEnter.current === code) pendingEnter.current = null;
+      if (found?.length === 1 && found[0]!.exactSku) {
+        addToCartRef.current(found[0]!);
+        setSearchTerm((current) => (current === code ? "" : current));
+        return;
+      }
+      const entry = {
+        code,
+        failed: found === null,
+        variantIds: (found ?? []).map((result) => result.variantId),
+      };
+      setUnsold((list) => [...forget(list), entry]);
+      // the line says what happened, so a recorded sale may clear the field with it, failed lookup or not
+      searchedTerm.current = code;
+      if (searchInputRef.current?.value === code) setSearchResults(found ?? []);
+    });
+  };
+
+  // a code moved over from a number field is in the search field only after the render
+  useLayoutEffect(() => {
+    const input = searchInputRef.current;
+    if (fromNumberField && input?.value === fromNumberField.code)
+      input.select();
+  }, [fromNumberField]);
+
   /** Enter in one of the cart's number fields (`NumberInput`). */
   const closeNumberField = (scannedCode: string | null) => {
     setFieldScan(scannedCode !== null);
-    if (scannedCode !== null) setSearchTerm(scannedCode);
+    if (scannedCode !== null) {
+      setSearchTerm(scannedCode);
+      if (!locked) {
+        scanInTill(scannedCode);
+        setFromNumberField({ code: scannedCode });
+      }
+    }
     searchInputRef.current?.focus();
   };
 
@@ -539,6 +640,13 @@ export function PilotPosTerminalPage() {
     });
     searchInputRef.current?.focus();
     setFieldScan(false);
+    setUnsold((list) =>
+      list.filter(
+        (entry) =>
+          entry.code !== product.sku &&
+          !entry.variantIds.includes(product.variantId),
+      ),
+    );
     setCart((previous) => {
       const existing = previous.find(
         (line) => line.variantId === product.variantId,
@@ -738,6 +846,7 @@ export function PilotPosTerminalPage() {
         setUnanswered(null);
         setStockUnknown(repeated);
         setLastAdded(null);
+        setUnsold([]);
         setCart([]);
         setDiscountPercent(0);
         // a scan that was not looked up yet is no part of what was recorded: it stays, and opens the next cart
@@ -773,6 +882,7 @@ export function PilotPosTerminalPage() {
       cart.length === 0 ||
       checkingOut ||
       lookingUpCustomer ||
+      pendingScans > 0 ||
       missingVat.length > 0 ||
       redemptionRefused
     )
@@ -827,6 +937,7 @@ export function PilotPosTerminalPage() {
       !canManage ||
       cart.length === 0 ||
       checkingOut ||
+      pendingScans > 0 ||
       internalNoteMissing ||
       internalUseManualLines.length > 0
     )
@@ -846,7 +957,8 @@ export function PilotPosTerminalPage() {
   };
 
   const sendToInvoice = () => {
-    if (!canInvoice || cart.length === 0 || missingVat.length > 0) return;
+    if (!canInvoice || pendingScans > 0) return;
+    if (cart.length === 0 || missingVat.length > 0) return;
     const key = writePosInvoiceHandoff(
       () => window.sessionStorage,
       invoiceLines,
@@ -1133,7 +1245,22 @@ export function PilotPosTerminalPage() {
                   type="text"
                   autoFocus
                   value={searchTerm}
-                  onChange={(event) => setSearchTerm(event.target.value)}
+                  onChange={(event) => {
+                    pendingEnter.current = null;
+                    setSearchTerm(event.target.value);
+                  }}
+                  onKeyDown={(event) => {
+                    const typed = event.currentTarget.value;
+                    // no item number or barcode has a space (311 of the item numbers have no digit): a name of words stays as it is
+                    if (event.key !== "Enter" || locked) return;
+                    if (!/^\S+$/.test(typed.trim())) return;
+                    event.preventDefault();
+                    // a held or twice-pressed Enter is not a second scan: that one types the code again
+                    if (event.repeat || pendingEnter.current === typed) return;
+                    pendingEnter.current = typed;
+                    event.currentTarget.select();
+                    scanInTill(typed);
+                  }}
                   placeholder="Cikkszám, terméknév vagy vonalkód…"
                   aria-label="Termék keresése"
                   className="h-[50px] w-full min-w-0 rounded-lg bg-white pl-10 pr-3 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
@@ -1159,6 +1286,36 @@ export function PilotPosTerminalPage() {
                       : ""}
                 </span>
               </p>
+              {unsold.length > 0 ? (
+                <div
+                  aria-live="assertive"
+                  data-testid="pos-unsold-scans"
+                  className="mt-2 flex items-start justify-between gap-3 rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-900 ring-1 ring-amber-300"
+                >
+                  <div className="min-w-0 break-all">
+                    <UnsoldLine
+                      codes={unsold.filter((entry) => !entry.failed)}
+                      before="Nem került a kosárba:"
+                      after="Válassz a listából, vagy olvasd be újra."
+                    />
+                    <UnsoldLine
+                      codes={unsold.filter((entry) => entry.failed)}
+                      before="A keresés nem sikerült, nem került a kosárba:"
+                      after="Olvasd be újra."
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="shrink-0 cursor-pointer font-semibold underline"
+                    onClick={() => {
+                      setUnsold([]);
+                      searchInputRef.current?.focus();
+                    }}
+                  >
+                    Bezárás
+                  </button>
+                </div>
+              ) : null}
             </PilotCard>
 
             <PilotCard className="overflow-hidden">
@@ -1170,7 +1327,7 @@ export function PilotPosTerminalPage() {
                   </PilotBadge>
                 }
               />
-              {searching ? (
+              {searching || (pendingScans > 0 && searchResults.length === 0) ? (
                 <div className="p-5" aria-label="Keresés folyamatban">
                   <Skeleton className="h-4 w-1/2" />
                 </div>
@@ -1178,7 +1335,11 @@ export function PilotPosTerminalPage() {
                 /* an empty card is one line, not a tall box (Picasso 3.19, acrobot 62633; the same below for the day's sales and internal uses) */
                 <p className="px-5 py-3 text-[13px] text-pilot-grey-500">
                   {searchTerm.trim()
-                    ? "Nincs találat."
+                    ? unsold.some(
+                        (entry) => entry.failed && entry.code === searchTerm,
+                      )
+                      ? "A keresés nem sikerült."
+                      : "Nincs találat."
                     : "Keress cikkszám, terméknév vagy vonalkód alapján."}
                 </p>
               ) : (
@@ -1764,6 +1925,7 @@ export function PilotPosTerminalPage() {
                         onClick={sendToInvoice}
                         disabled={
                           cart.length === 0 ||
+                          pendingScans > 0 ||
                           missingVat.length > 0 ||
                           unsellableLines.length > 0
                         }
@@ -1782,6 +1944,7 @@ export function PilotPosTerminalPage() {
                           cart.length === 0 ||
                           checkingOut ||
                           lookingUpCustomer ||
+                          pendingScans > 0 ||
                           internalNoteMissing ||
                           internalUseManualLines.length > 0
                         }
@@ -1802,6 +1965,7 @@ export function PilotPosTerminalPage() {
                           cart.length === 0 ||
                           checkingOut ||
                           lookingUpCustomer ||
+                          pendingScans > 0 ||
                           missingVat.length > 0 ||
                           unsellableLines.length > 0 ||
                           redemptionRefused
@@ -1811,7 +1975,9 @@ export function PilotPosTerminalPage() {
                           ? "Fizetés folyamatban…"
                           : lookingUpCustomer
                             ? "Vevő keresése…"
-                            : `Fizetés · ${formatMoney(totalGross - redeemedHuf, "HUF", { fractionDigits: 2 })}`}
+                            : pendingScans > 0
+                              ? "Beolvasás…"
+                              : `Fizetés · ${formatMoney(totalGross - redeemedHuf, "HUF", { fractionDigits: 2 })}`}
                       </PilotButton>
                     </div>
                   ) : null}
