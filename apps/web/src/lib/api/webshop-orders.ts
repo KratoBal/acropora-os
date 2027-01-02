@@ -14,6 +14,7 @@ import type {
   WebshopOrderParcelResult,
   WebshopOrderStatus,
   WebshopOrderStatusChangeResult,
+  WebshopOrderCustomLineAdd,
   WebshopOrderLineAdd,
   WebshopOrderLineEdit,
   WebshopLoyaltyAdjustmentInput,
@@ -154,6 +155,14 @@ export const webshopOrdersApi = {
   addLine(token: string, id: string, line: WebshopOrderLineAdd) {
     return apiRequest<WebshopOrderDetail>(
       `/webshop-orders/${encodeURIComponent(id)}/lines`,
+      token,
+      { method: "POST", body: JSON.stringify(line) },
+    );
+  },
+  /** A line named by hand; the same `requestId` never gives a second one. */
+  addCustomLine(token: string, id: string, line: WebshopOrderCustomLineAdd) {
+    return apiRequest<WebshopOrderDetail>(
+      `/webshop-orders/${encodeURIComponent(id)}/custom-lines`,
       token,
       { method: "POST", body: JSON.stringify(line) },
     );

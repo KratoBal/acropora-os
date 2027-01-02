@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { webshopLineChange, webshopLineTotalRefusal } from "@acropora/types";
 
 import {
+  customLineVatRateOf,
   lineEditRefusal,
   lineTotalLimits,
 } from "./webshop-order-lines.rules.js";
@@ -226,5 +227,18 @@ describe("webshopLineChange", () => {
     assert.equal(by(101, true), null);
     assert.equal(by(102, true), "x");
     assert.equal(by(101, false), "x");
+  });
+});
+
+describe("customLineVatRateOf", () => {
+  // WHAT TURNS IT RED: a mixed order, or one whose rates are not known, names a rate.
+  it("the goods' one rate; two rates or none is not guessed", () => {
+    const at = (...rates: number[]) => ({
+      tax_lines: rates.map((rate) => ({ rate })),
+    });
+    assert.equal(customLineVatRateOf([at(27), at(27), {}]), 27);
+    assert.equal(customLineVatRateOf([at(27), at(5)]), undefined);
+    assert.equal(customLineVatRateOf([{ tax_lines: null }]), undefined);
+    assert.equal(customLineVatRateOf([]), undefined);
   });
 });

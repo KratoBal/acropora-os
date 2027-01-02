@@ -1,10 +1,13 @@
 "use client";
 import { Icon } from "@acropora/ui";
 import {
+  WEBSHOP_CUSTOM_LINE_QUANTITY_MAX,
+  WEBSHOP_CUSTOM_LINE_TITLE_MAX,
   WEBSHOP_LINE_PRICE_MAX,
   WEBSHOP_LINE_PRICE_MIN,
   webshopLineChange,
   webshopLineTotalRefusal,
+  type WebshopOrderCustomLineAdd,
   type WebshopOrderDetail,
   type WebshopOrderLine,
   type WebshopOrderLineAdd,
@@ -19,6 +22,7 @@ import {
   PilotButton,
   PilotDialog,
   PilotInput,
+  PilotSegmentedControl,
 } from "@/components/pilot/pilot-ui";
 import type { LineSelection } from "./line-selection";
 
@@ -156,6 +160,7 @@ export function OrderLinesTable({
   selection,
   onEdit,
   onAdd,
+  onAddCustom,
   onSearchVariants,
 }: {
   order: WebshopOrderDetail;
@@ -164,6 +169,7 @@ export function OrderLinesTable({
   selection: LineSelection;
   onEdit: (itemId: string, edit: WebshopOrderLineEdit) => Promise<void>;
   onAdd: (line: WebshopOrderLineAdd) => Promise<void>;
+  onAddCustom: (line: WebshopOrderCustomLineAdd) => Promise<void>;
   onSearchVariants: (query: string) => Promise<WebshopVariantOption[]>;
 }) {
   const [open, setOpen] = useState<Open>(null);
@@ -211,7 +217,7 @@ export function OrderLinesTable({
                   ) : null}
                 </td>
                 <td className="whitespace-nowrap py-3 pr-3 text-xs text-pilot-grey-600">
-                  {line.sku ?? "—"}
+                  {line.custom ? "Egyedi tétel" : (line.sku ?? "—")}
                 </td>
                 <td className="whitespace-nowrap py-3 pr-3 text-right">
                   {line.quantity}
@@ -305,6 +311,7 @@ export function OrderLinesTable({
           money={money}
           onClose={() => setOpen(null)}
           onAdd={onAdd}
+          onAddCustom={onAddCustom}
           onSearch={onSearchVariants}
         />
       ) : null}
@@ -328,6 +335,7 @@ export function OrderLinesTable({
       ) : null}
       {open?.kind === "replace" ? (
         <ReplaceDialog
+          limits={order.lineTotalLimits}
           line={open.line}
           onClose={() => setOpen(null)}
           onEdit={onEdit}
@@ -631,14 +639,20 @@ function AddDialog({
   money,
   onClose,
   onAdd,
+  onAddCustom,
   onSearch,
 }: {
   order: WebshopOrderDetail;
   money: (value: number) => string;
   onClose: () => void;
   onAdd: (line: WebshopOrderLineAdd) => Promise<void>;
+  onAddCustom: (line: WebshopOrderCustomLineAdd) => Promise<void>;
   onSearch: (query: string) => Promise<WebshopVariantOption[]>;
 }) {
+  const [custom, setCustom] = useState(false);
+  const [title, setTitle] = useState("");
+  // one for the window's life: a repeat after a lost answer is the same request to the shop
+  const [requestId] = useState(() => crypto.randomUUID());
   const [picked, setPicked] = useState<WebshopVariantOption | null>(null);
   const [count, setCount] = useState("1");
   const [price, setPrice] = useState("");
@@ -646,7 +660,9 @@ function AddDialog({
   const quantity = Number(count);
   const unitPrice = Number(price);
   const filled =
-    picked !== null &&
+    (custom
+      ? title.trim() !== "" && quantity <= WEBSHOP_CUSTOM_LINE_QUANTITY_MAX
+      : picked !== null) &&
     Number.isInteger(quantity) &&
     quantity >= 1 &&
     goodPrice(unitPrice);
@@ -675,12 +691,20 @@ function AddDialog({
             disabled={busy || !valid}
             onClick={() =>
               void run(() =>
-                onAdd({
-                  variantId: picked!.variantId,
-                  quantity,
-                  unitPrice,
-                  version: order.version,
-                }),
+                custom
+                  ? onAddCustom({
+                      requestId,
+                      title: title.trim(),
+                      quantity,
+                      unitPrice,
+                      expectedTotal: order.totals.total,
+                    })
+                  : onAdd({
+                      variantId: picked!.variantId,
+                      quantity,
+                      unitPrice,
+                      version: order.version,
+                    }),
               )
             }
           >
@@ -689,15 +713,37 @@ function AddDialog({
         </>
       }
     >
-      <VariantSearch
-        onSearch={onSearch}
-        picked={picked?.variantId ?? null}
-        onPick={(option) => {
-          setPicked(option);
-          setPrice(option?.price ? String(option.price) : "");
+      <PilotSegmentedControl
+        options={["Termék", "Egyedi tétel"]}
+        value={custom ? "Egyedi tétel" : "Termék"}
+        onChange={(value) => {
+          setCustom(value === "Egyedi tétel");
+          setPicked(null);
+          setPrice("");
         }}
-        money={money}
       />
+      {custom ? (
+        <label className="block text-xs text-pilot-grey-500">
+          Megnevezés (így áll a számlán)
+          <PilotInput
+            aria-label="Megnevezés"
+            value={title}
+            maxLength={WEBSHOP_CUSTOM_LINE_TITLE_MAX}
+            onChange={setTitle}
+            className="mt-1"
+          />
+        </label>
+      ) : (
+        <VariantSearch
+          onSearch={onSearch}
+          picked={picked?.variantId ?? null}
+          onPick={(option) => {
+            setPicked(option);
+            setPrice(option?.price ? String(option.price) : "");
+          }}
+          money={money}
+        />
+      )}
       <div className="grid grid-cols-2 gap-3">
         <label className="block text-xs text-pilot-grey-500">
           Mennyiség
@@ -725,6 +771,15 @@ function AddDialog({
       {picked && !picked.price ? (
         <p className="text-xs text-pilot-grey-600">
           Ennek a terméknek a bolti árát az OS nem ismeri, írd be az árat.
+        </p>
+      ) : null}
+      {custom ? (
+        <p className="text-xs text-pilot-grey-600">
+          {order.customLineVatRate === undefined
+            ? "ÁFA: a bolt alapkulcsa szerint."
+            : `ÁFA: ${order.customLineVatRate}%, a bolt alapkulcsa.`}{" "}
+          Készletet nem érint. A bolt nem tudja róla, hogy nehéz, fagyasztott
+          vagy élő áru: nézd meg, hogy a rendelés szállítási módja megfelel-e.
         </p>
       ) : null}
       {blocked ? <p className="text-xs text-pilot-red-700">{blocked}</p> : null}
@@ -814,11 +869,14 @@ function PriceDialog({
 }
 
 function ReplaceDialog({
+  limits,
   line,
   onClose,
   onEdit,
   onSearch,
 }: {
+  /** With a `min` the order is paid in full and the swap's new total is known only afterwards; without a `max` not even the price can follow it. */
+  limits: WebshopOrderDetail["lineTotalLimits"];
   line: WebshopOrderLine;
   onClose: () => void;
   onEdit: (itemId: string, edit: WebshopOrderLineEdit) => Promise<void>;
@@ -882,6 +940,13 @@ function ReplaceDialog({
           className="mt-1"
         />
       </label>
+      {limits?.min !== undefined ? (
+        <p className="text-xs font-medium text-pilot-amber-700">
+          {limits.max === null
+            ? "A rendelés ki van fizetve, a számlája ki van egyenlítve. Csak pontosan ugyanannyiba kerülő termékre cseréld: ha a végösszeg eltér, az itt utólag nem javítható."
+            : "A csere után nézd meg a végösszeget: a számla csak pontosan a beérkezett összegről állítható ki. Eltérésnél a tétel egységárát igazítsd hozzá."}
+        </p>
+      ) : null}
     </DialogShell>
   );
 }

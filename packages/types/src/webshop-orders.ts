@@ -443,6 +443,8 @@ export interface WebshopOrderLine {
   exceedsStock?: boolean;
   /** A bought gift card: its price is the card's value, so it cannot be set by hand. */
   giftCard?: true;
+  /** A line named by hand: no product behind it. */
+  custom?: true;
 }
 
 /** A feldolgozási sáv egy lépése (a prompt 5. pontja). */
@@ -958,6 +960,8 @@ export interface WebshopOrderDetail {
   lineEdit: { allowed: boolean; reason: string | null };
   /** What the money already in lets the total become, although the lines may change. Absent: it decides nothing. */
   lineTotalLimits?: WebshopLineTotalLimits;
+  /** The VAT rate the shop puts on a line named by hand, read off this order's goods; absent where they do not agree. */
+  customLineVatRate?: number;
   /** The shop's version of the order: every line operation raises it, so an edit from an old page is told apart. */
   version?: number;
   /**
@@ -1141,6 +1145,24 @@ export interface WebshopOrderLineAdd {
   /** The order the operator was looking at: on any other one the shop changes nothing (a double click, a lost answer). */
   version?: number;
 }
+
+/**
+ * A LINE WITH A NAME OF OUR OWN (card 551c792e, 2): something that is no product in the shop. No stock, no product page, the shop's
+ * default VAT rate, and no coupon reaches it.
+ */
+export interface WebshopOrderCustomLineAdd {
+  /** One per opened window: pressing again after a lost answer gives the same line, not a second one. */
+  requestId: string;
+  title: string;
+  quantity: number;
+  unitPrice: number;
+  /** The order's total the operator was looking at; on any other one the shop changes nothing. */
+  expectedTotal: number;
+}
+
+/** The name goes on the invoice's line, the shop itself takes 200. */
+export const WEBSHOP_CUSTOM_LINE_TITLE_MAX = 120;
+export const WEBSHOP_CUSTOM_LINE_QUANTITY_MAX = 999;
 
 /** Whole forints, gross. The upper end is a guard against a slipped digit, not a business rule. */
 export const WEBSHOP_LINE_PRICE_MIN = 1;

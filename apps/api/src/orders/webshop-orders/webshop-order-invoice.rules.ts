@@ -80,6 +80,8 @@ export const siteStornoStockWarning = (number: string | null) =>
  * card lines; a mix is refused here too, since it is not known which document it would get.
  */
 export const GIFT_CARD_LINE_KIND = "gift_card";
+/** A line named by hand in the OS (card 551c792e, 2): the shop writes this kind on it. */
+export const CUSTOM_LINE_KIND = "custom";
 
 export type GiftCardSale = "none" | "sale" | "mixed";
 
@@ -482,15 +484,19 @@ interface SourceLine {
 }
 
 /**
- * THE ORDER'S GOODS, AS THE STOCK SEES THEM (card 24a40d20): no fee line, and nothing for a gift card sale (a card is
- * not stock).
+ * THE ORDER'S GOODS, AS THE STOCK SEES THEM (card 24a40d20): no fee line, no line named by hand (no product stands behind it, so there is
+ * nothing to warn about), and nothing for a gift card sale (a card is not stock).
  */
 export function goodsOf(
   order: MedusaOrderDetailRow,
 ): { title: string; sku: string | null; quantity: number }[] {
   if (giftCardSaleOf(order) === "sale") return [];
   return (order.items ?? [])
-    .filter((item) => item.metadata?.acropora_line_item_kind !== "fee")
+    .filter(
+      ({ metadata }) =>
+        metadata?.acropora_line_item_kind !== "fee" &&
+        metadata?.acropora_line_item_kind !== CUSTOM_LINE_KIND,
+    )
     .map((item) => ({
       title: item.product_title || item.title,
       sku: item.variant_sku ?? null,

@@ -54,6 +54,9 @@ function setup(
     prices?: Map<string, number> | Error;
     /** The page cannot be read after the change. */
     unreadableAfter?: boolean;
+    /** What the shop answers to a line named by hand. */
+    custom?: { vat_rate: number } | Error;
+    traced?: boolean;
   } = {},
 ) {
   const calls: string[] = [];
@@ -78,6 +81,11 @@ function setup(
     beginOrderEdit: step("begin"),
     setOrderEditItemQuantity: step("quantity"),
     addOrderEditItem: step("add"),
+    addCustomOrderLine: async (orderId: string, line: unknown) => {
+      calls.push(`custom ${orderId} ${JSON.stringify(line)}`);
+      if (over.custom instanceof Error) throw over.custom;
+      return { item_id: "i9", order_total: 0, vat_rate: 27, ...over.custom };
+    },
     requestOrderEdit: step("request"),
     confirmOrderEdit: step("confirm"),
     cancelOrderEdit: step("cancel"),
@@ -129,6 +137,7 @@ function setup(
   } as unknown as WebshopOrdersService;
   const repository = {
     recordLineEdit: async (input: unknown) => void audited.push(input),
+    lineAddTraced: async () => over.traced ?? false,
     shopPricesBySku: async (skus: string[]) => {
       const prices = over.prices ?? new Map([["FW", 990]]);
       if (prices instanceof Error) throw prices;
@@ -474,6 +483,114 @@ describe("WebshopOrderLinesService", () => {
       USER,
     );
     assert.deepEqual([card.calls, same.calls], [[], []]);
+  });
+
+  /*
+    A LINE NAMED BY HAND (card 551c792e, 2). WHAT TURNS IT RED: a repeat is a new request to the shop, or a second trace; the total the
+    operator saw does not travel; a lost answer reads as a refusal; an older shop answers a bare 404.
+  */
+  const CUSTOM = {
+    requestId: "7d6f2f0e-7f5e-4f59-8f2f-0d2f3f6a1b11",
+    title: "  Egyedi üvegvágás ",
+    quantity: 2,
+    unitPrice: 2500,
+    expectedTotal: 26840,
+  };
+
+  it("a line named by hand goes in one call, with the request, the total seen and who asked; traced once", async () => {
+    const { calls, audited, service } = setup();
+    await service.addCustom("order_38", CUSTOM, USER);
+    assert.deepEqual(calls, [
+      `custom order_38 ${JSON.stringify({
+        request_id: CUSTOM.requestId,
+        title: "Egyedi üvegvágás",
+        quantity: 2,
+        unit_price: 2500,
+        expected_total: 26840,
+        actor: "user_1",
+      })}`,
+    ]);
+    assert.deepEqual(audited, [
+      {
+        userId: "user_1",
+        orderId: "order_38",
+        itemId: "i9",
+        title: "Egyedi üvegvágás",
+        before: 0,
+        edit: { kind: "add", quantity: 2 },
+        price: { from: null, to: 2500 },
+      },
+    ]);
+    const repeat = setup({ traced: true });
+    await repeat.service.addCustom("order_38", CUSTOM, USER);
+    assert.deepEqual(repeat.audited, []);
+  });
+
+  it("the shop's refusals are said, a lost answer is not a refusal, and nothing is traced", async () => {
+    const answer = (status: number, body: unknown) =>
+      new MedusaAdminHttpError(status, JSON.stringify(body));
+    for (const [custom, status, text] of [
+      [
+        answer(409, { code: "order_changed", message: "x" }),
+        409,
+        /közben megváltozott/,
+      ],
+      [
+        answer(409, { code: "request_mismatch", message: "x" }),
+        409,
+        /^Az előző gombnyomás tétele már a rendelésen van, a mostani módosítás nem\./,
+      ],
+      [
+        answer(409, { code: "busy", message: "Most fizetnek rajta." }),
+        422,
+        /nem került a rendelésre: Most fizetnek rajta\./,
+      ],
+      [answer(404, {}), 409, /még nem tud.*Ez a gombnyomás semmit nem írt/],
+      [answer(502, {}), 503, /nem tudjuk.*kétszer nem kerül rá/],
+      [new Error("timeout"), 503, /nem tudjuk.*kétszer nem kerül rá/],
+    ] as const) {
+      const { audited, service } = setup({ custom });
+      await assert.rejects(
+        service.addCustom("order_38", CUSTOM, USER),
+        (error: unknown) => {
+          assert.equal((error as { status: number }).status, status);
+          assert.match((error as Error).message, text);
+          return true;
+        },
+      );
+      assert.deepEqual(audited, []);
+    }
+  });
+
+  it("a bad name, count or price, a paid order and a gift card's order: the webshop is not called", async () => {
+    for (const [over, detail] of [
+      [{ title: "   " }],
+      [{ title: "a".repeat(121) }],
+      [{ title: "két\nsor" }],
+      [{ quantity: 0 }],
+      [{ quantity: 1000 }],
+      [{ unitPrice: 0 }],
+      [{}, { lineTotalLimits: { max: 31839, over: "Több." } }],
+      [{}, { lines: [{ id: "g", giftCard: true }] }],
+      [{}, { lineEdit: { allowed: false, reason: "Számla van." } }],
+    ] as [Partial<typeof CUSTOM>, Partial<WebshopOrderDetail>?][]) {
+      const { calls, service } = setup({ detail });
+      await assert.rejects(
+        service.addCustom("order_38", { ...CUSTOM, ...over }, USER),
+      );
+      assert.deepEqual(calls, []);
+    }
+  });
+
+  it("the limit is counted from the total the page showed: a repeat is not stopped by its own line", async () => {
+    const { calls, service } = setup({
+      detail: {
+        totals: { total: 31840 } as WebshopOrderDetail["totals"],
+        lineTotalLimits: { max: 31840, over: "Több." },
+      },
+    });
+    await service.addCustom("order_38", CUSTOM, USER);
+    assert.equal(calls.length, 1);
   });
 
   it("variants read as product · variant, with the shop's price where the OS knows it; a gift card is not offered", async () => {

@@ -22,6 +22,7 @@ import {
   type WebshopOrderAddress,
   type WebshopOrderDetail,
   type WebshopOrderHistoryEntry,
+  type WebshopOrderCustomLineAdd,
   type WebshopOrderLineAdd,
   type WebshopOrderLineEdit,
   type WebshopOrderCardPayment,
@@ -826,6 +827,10 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     setOrder(await webshopOrdersApi.addLine(token, id, line));
     setNow(Date.now());
   };
+  const addCustomLine = async (line: WebshopOrderCustomLineAdd) => {
+    setOrder(await webshopOrdersApi.addCustomLine(token, id, line));
+    setNow(Date.now());
+  };
   const updateAddress = async (input: WebshopOrderAddressInput) => {
     setOrder(await webshopOrdersApi.updateAddress(token, id, input));
     setNow(Date.now());
@@ -1066,6 +1071,7 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           onParcelTracking={parcelTracking}
           onEditLine={editLine}
           onAddLine={addLine}
+          onAddCustomLine={addCustomLine}
           onSearchVariants={searchVariants}
           onReleaseHold={releaseHold}
           onSettleManualRefund={settleManualRefund}
@@ -3537,6 +3543,7 @@ function OrderBody({
   onParcelTracking,
   onEditLine,
   onAddLine,
+  onAddCustomLine,
   onSearchVariants,
   onReleaseHold,
   onSettleManualRefund,
@@ -3617,6 +3624,7 @@ function OrderBody({
   onParcelTracking: () => Promise<WebshopParcelTracking>;
   onEditLine: (itemId: string, edit: WebshopOrderLineEdit) => Promise<void>;
   onAddLine: (line: WebshopOrderLineAdd) => Promise<void>;
+  onAddCustomLine: (line: WebshopOrderCustomLineAdd) => Promise<void>;
   onSearchVariants: (query: string) => Promise<WebshopVariantOption[]>;
   onReleaseHold: (notifyCustomer: boolean) => Promise<string>;
   /** „Visszatérítve” (kártya abf3f8f4): a kézi kártya-visszatérítés rendezése; a „ki” a szerveren a bejelentkezett felhasználó. */
@@ -4124,6 +4132,7 @@ function OrderBody({
               selection={selection}
               onEdit={onEditLine}
               onAdd={onAddLine}
+              onAddCustom={onAddCustomLine}
               onSearchVariants={onSearchVariants}
             />
             {splitOpen ? (

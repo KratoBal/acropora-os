@@ -101,6 +101,19 @@ export function lineTotalLimits(input: {
   return undefined;
 }
 
+/**
+ * THE RATE A LINE NAMED BY HAND WILL GET (card 551c792e, 2): the shop puts its default rate on it, and the goods of the order carry that.
+ * Where they do not agree the page does not guess.
+ */
+export function customLineVatRateOf(
+  items: readonly { tax_lines?: { rate: number }[] | null }[],
+): number | undefined {
+  const rates = new Set(
+    items.flatMap((item) => (item.tax_lines ?? []).map((line) => line.rate)),
+  );
+  return rates.size === 1 ? [...rates][0] : undefined;
+}
+
 /** A hand-set price in the order's history: what, from what to what, who. */
 export function linePriceText(trace: {
   kind: "price" | "add";

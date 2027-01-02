@@ -29,6 +29,7 @@ import {
 import { WebshopOrderStatusChangeDto } from "./dto/webshop-order-status-change.dto.js";
 import { WebshopOrderListQueryDto } from "./dto/webshop-order-list-query.dto.js";
 import {
+  WebshopOrderCustomLineAddDto,
   WebshopOrderLineAddDto,
   WebshopOrderLineEditDto,
   lineEditOf,
@@ -370,6 +371,18 @@ export class WebshopOrdersController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.lines.add(id, body, user);
+  }
+
+  /** A line named by hand, no product behind it (card 551c792e, 2). */
+  @Post(":id/custom-lines")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  addCustomLine(
+    @Param("id") id: string,
+    @Body() body: WebshopOrderCustomLineAddDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.lines.addCustom(id, body, user);
   }
 
   /** Termékváltozatok a tétel cseréjéhez (név vagy cikkszám). */
