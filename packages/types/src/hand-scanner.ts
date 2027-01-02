@@ -15,6 +15,15 @@ export function repairScannedText(typed: string): string {
 }
 
 /**
+ * THE LOYALTY CARD'S QR IS THE CUSTOMER NUMBER AS IT IS (the mail, the Apple and the Google pass alike). The whole number only, with
+ * a wrong layout turned back: a half read or half typed one is `null`.
+ */
+export function loyaltyCardNumber(typed: string): string | null {
+  const code = repairScannedText(typed.trim()).toUpperCase();
+  return /^(VEVO|PARTNER)-\d{8}-\d{6}-[0-9A-F]{4}$/.test(code) ? code : null;
+}
+
+/**
  * For a search over names too: the caller looks for the typed text first, and for this only when that found nothing. `null`: there is
  * nothing to turn back. It does not swap `y` and `z`: neither stands in a barcode or a customer number.
  */

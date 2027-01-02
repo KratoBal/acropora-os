@@ -19,6 +19,7 @@ import {
   POS_MANUAL_VAT_RATES,
   checkPosRedemption,
   maxPosRedeemablePoints,
+  loyaltyCardNumber,
   type CreatePosInternalUseInput,
   type CreatePosSaleInput,
   type PosInternalUseListItem,
@@ -210,6 +211,18 @@ const INTERNAL_USE_OPTION: { label: string; value: CheckoutChoice } = {
   value: "INTERNAL_USE",
 };
 
+/** How long a whole card number stands still before it is looked up by itself: a reader may send no Enter at all. */
+const CARD_PAUSE_MS = 300;
+
+/** The keys a reader may close a code with: Enter (CR), Tab, or a line feed (Ctrl+J in a keyboard wedge). */
+function endsScan(event: { key: string; ctrlKey: boolean }): boolean {
+  return (
+    event.key === "Enter" ||
+    event.key === "Tab" ||
+    (event.ctrlKey && event.key.toLowerCase() === "j")
+  );
+}
+
 /**
  * A VEVŐ HŰSÉGPONTJA az eladás után (e295215d, 3. szelet): mit mond a kassza az eladónak. A jóváírás sosem akasztja meg az eladást, ezért ez
  * tájékoztatás; ha a pont NEM írható jóvá, az eladó előtt kimondja az okot (a vevő ott áll).
@@ -399,10 +412,15 @@ export function PilotPosTerminalPage() {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<CheckoutChoice>("CASH");
   const [discountPercent, setDiscountPercent] = useState(0);
-  // A VEVŐ-MEZŐ (e295215d, 3. szelet): vevőszám beírva vagy a QR beolvasva (a szkenner billentyűzetként ír, Enterrel zár)
+  // A VEVŐ-MEZŐ (e295215d, 3. szelet): vevőszám beírva vagy a QR beolvasva. Az olvasó nem biztos, hogy Entert küld a végén (Balázs,
+  // éles pénztár, 2027-01-02), ezért egy TELJES kártyakód egy rövid szünet után magától keres.
   const [customerNumber, setCustomerNumber] = useState("");
   const [customer, setCustomer] = useState<PosCustomerLookup | null>(null);
   const [customerError, setCustomerError] = useState<string | null>(null);
+  /** the card number that was already looked up: a late Enter, or the pause, does not ask for it again */
+  const cardAsked = useRef<string | null>(null);
+  /** a card read into the product field where no customer can be taken on */
+  const [cardNotice, setCardNotice] = useState<string | null>(null);
   /** The payment waits for the customer (8 seconds at most, `posApi.lookupCustomer`): one found later would miss this sale, or get on the next one. */
   const [lookingUpCustomer, setLookingUpCustomer] = useState(false);
   // a pontból fizetett rész (4. szelet)
@@ -529,6 +547,11 @@ export function PilotPosTerminalPage() {
     // Enter has asked for this one already (`scanInTill`): asking twice would sell it twice
     if (scannedTerm.current === searchTerm) return;
     scannedTerm.current = null;
+    const card = loyaltyCardNumber(searchTerm);
+    if (card) {
+      const timer = setTimeout(() => takeCardRef.current(card), CARD_PAUSE_MS);
+      return () => clearTimeout(timer);
+    }
     let stopped = false;
     const debouncer = createDebouncer((value: string) => {
       if (scannedTerm.current === value) return;
@@ -579,6 +602,12 @@ export function PilotPosTerminalPage() {
    * item number goes into the cart, anything else stays listed.
    */
   const scanInTill = (code: string) => {
+    const card = loyaltyCardNumber(code);
+    if (card) {
+      takeCard(card);
+      return;
+    }
+    setCardNotice(null);
     scannedTerm.current = code;
     setPendingScans((count) => count + 1);
     const forget = (list: UnsoldScan[]) =>
@@ -805,9 +834,9 @@ export function PilotPosTerminalPage() {
   const stockWarnings = useMemo(() => getCartStockWarnings(cart), [cart]);
   const missingVat = cart.filter((line) => line.vatRate === null);
 
-  const lookupCustomer = () => {
-    const number = customerNumber.trim();
+  const lookupCustomer = (number = customerNumber.trim()) => {
     if (!number || lookingUpCustomer) return;
+    cardAsked.current = loyaltyCardNumber(number);
     setLookingUpCustomer(true);
     setCustomerError(null);
     void posApi
@@ -828,6 +857,45 @@ export function PilotPosTerminalPage() {
       })
       .finally(() => setLookingUpCustomer(false));
   };
+
+  const lookupCustomerRef = useRef(lookupCustomer);
+  lookupCustomerRef.current = lookupCustomer;
+  useEffect(() => {
+    const card = loyaltyCardNumber(customerNumber);
+    if (!card) {
+      cardAsked.current = null;
+      return;
+    }
+    // what was read is shown as the card says it
+    if (card !== customerNumber) {
+      setCustomerNumber(card);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (cardAsked.current !== card) lookupCustomerRef.current(card);
+    }, CARD_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [customerNumber]);
+
+  /** A loyalty card read into the product field: the customer comes in, as if it had been read into its own field. */
+  const takeCard = (card: string) => {
+    scannedTerm.current = null;
+    setSearchTerm((current) =>
+      loyaltyCardNumber(current) === card ? "" : current,
+    );
+    setSearchResults([]);
+    if (!loyaltyCard) {
+      setCardNotice(
+        `Ez vevőszám (hűségkártya), nem termék: ${card}. Itt most nem lehet vevőt az eladáshoz venni.`,
+      );
+      return;
+    }
+    setCardNotice(null);
+    setCustomerNumber(card);
+    lookupCustomer(card);
+  };
+  const takeCardRef = useRef(takeCard);
+  takeCardRef.current = takeCard;
 
   /** Records the cart, for the first time or again with the same request. */
   const send = (request: TillRequest) => {
@@ -1265,12 +1333,20 @@ export function PilotPosTerminalPage() {
                   value={searchTerm}
                   onChange={(event) => {
                     pendingEnter.current = null;
+                    setCardNotice(null);
                     setSearchTerm(event.target.value);
                   }}
                   onKeyDown={(event) => {
                     const typed = event.currentTarget.value;
                     // no item number or barcode has a space (311 of the item numbers have no digit): a name of words stays as it is
-                    if (event.key !== "Enter" || locked) return;
+                    // a card may also be closed with Tab or a line feed; anything else only with Enter
+                    if (
+                      locked ||
+                      !(loyaltyCardNumber(typed)
+                        ? endsScan(event)
+                        : event.key === "Enter")
+                    )
+                      return;
                     if (!/^\S+$/.test(typed.trim())) return;
                     event.preventDefault();
                     // a held or twice-pressed Enter is not a second scan: that one types the code again
@@ -1304,6 +1380,14 @@ export function PilotPosTerminalPage() {
                       : ""}
                 </span>
               </p>
+              {cardNotice ? (
+                <p
+                  role="status"
+                  className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-900 ring-1 ring-amber-300"
+                >
+                  {cardNotice}
+                </p>
+              ) : null}
               {unsold.length > 0 ? (
                 <div
                   aria-live="assertive"
@@ -1711,7 +1795,11 @@ export function PilotPosTerminalPage() {
                               setCustomerNumber(event.target.value)
                             }
                             onKeyDown={(event) => {
-                              if (event.key === "Enter") {
+                              if (
+                                event.key === "Enter" ||
+                                (loyaltyCardNumber(customerNumber) &&
+                                  endsScan(event))
+                              ) {
                                 event.preventDefault();
                                 lookupCustomer();
                               }
@@ -1723,7 +1811,7 @@ export function PilotPosTerminalPage() {
                           />
                           <button
                             type="button"
-                            onClick={lookupCustomer}
+                            onClick={() => lookupCustomer()}
                             disabled={
                               !customerNumber.trim() || lookingUpCustomer
                             }

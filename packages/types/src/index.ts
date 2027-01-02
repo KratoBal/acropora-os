@@ -1226,6 +1226,7 @@ export {
 } from "./inventory-count.js";
 export {
   huLayoutScanCandidate,
+  loyaltyCardNumber,
   MAX_STOCK_QUANTITY,
   repairScannedText,
   stockQuantityRefusal,
