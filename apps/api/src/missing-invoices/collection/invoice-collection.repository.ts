@@ -96,6 +96,11 @@ export interface CollectedDocumentInput {
   reason?: string;
   /** A szállítói szabály, ami illeszkedett, de emberre hagyta (kártya e09190c8); a dokumentumra kerül. */
   ruleRefusal?: RuleRefusalRecord | null;
+  /**
+   * Is the mail's sender vouched for? A file of a sender nobody vouches for is not put with a purchase here: that is a person's decision
+   * too (`accept`). Null: no mail (Drive).
+   */
+  senderCheck: "VERIFIED" | "NOT_VERIFIED" | null;
 }
 
 /** Miért nem fogadta el egy illeszkedő szállítói szabály, és melyik szabály volt az. */
@@ -561,11 +566,14 @@ export class InvoiceCollectionRepository {
   async store(input: CollectedDocumentInput): Promise<string> {
     return this.database.$transaction(async (transaction) => {
       // the same invoice recorded as a purchase: this copy is its document
-      const purchaseInvoiceId = await postedPurchaseForArrival(transaction, {
-        importResult: input.importResult,
-        textReading: input.textReading,
-        kind: input.kind,
-      });
+      const purchaseInvoiceId =
+        input.senderCheck === "NOT_VERIFIED"
+          ? null
+          : await postedPurchaseForArrival(transaction, {
+              importResult: input.importResult,
+              textReading: input.textReading,
+              kind: input.kind,
+            });
       const document = await transaction.incomingSupplierDocument.create({
         data: {
           purchaseInvoiceId,
@@ -588,6 +596,7 @@ export class InvoiceCollectionRepository {
               ? Prisma.DbNull
               : (input.textReading as Prisma.InputJsonValue),
           payeeCheck: input.payee,
+          senderCheck: input.senderCheck,
           origin:
             input.source === "DRIVE" ? "COLLECTED_DRIVE" : "COLLECTED_MAIL",
           ...ruleRefusalData(input.ruleRefusal),
@@ -720,11 +729,15 @@ export class InvoiceCollectionRepository {
     input: CollectedDocumentInput,
   ): Promise<string | null> {
     return this.database.$transaction(async (transaction) => {
-      const purchaseInvoiceId = await postedPurchaseForArrival(transaction, {
-        importResult: input.importResult,
-        textReading: input.textReading,
-        kind: input.kind,
-      });
+      // undefined leaves the column as it is: an unverified mail neither ties the document to a purchase nor takes it off one
+      const purchaseInvoiceId =
+        input.senderCheck === "NOT_VERIFIED"
+          ? undefined
+          : await postedPurchaseForArrival(transaction, {
+              importResult: input.importResult,
+              textReading: input.textReading,
+              kind: input.kind,
+            });
       const { count } = await transaction.incomingSupplierDocument.updateMany({
         where: { id, reviewState: UNASSIGNED },
         data: {
@@ -747,6 +760,7 @@ export class InvoiceCollectionRepository {
         },
       });
       if (count === 0) return null;
+      await this.markSender(transaction, id, input.senderCheck);
       if (input.suggestion)
         await transaction.decisionRun.updateMany({
           where: { id: input.suggestion.decisionRunId },
@@ -760,6 +774,53 @@ export class InvoiceCollectionRepository {
         },
       });
       return id;
+    });
+  }
+
+  /**
+   * A STORED, UNDECIDED COPY THAT WOULD TIE NOW, BUT ITS MAIL'S SENDER IS NOT VOUCHED FOR: today's reading goes on the document, and it
+   * stays undecided (`UNASSIGNED`). What a person marked on it, and the purchase it already belongs to, stay.
+   */
+  async holdForSender(
+    id: string,
+    input: CollectedDocumentInput,
+  ): Promise<void> {
+    await this.database.$transaction(async (transaction) => {
+      const { count } = await transaction.incomingSupplierDocument.updateMany({
+        where: { id, reviewState: UNASSIGNED },
+        data: {
+          status: input.read ? "READ" : "FAILED",
+          kind: input.kind,
+          importResult:
+            input.importResult === null
+              ? Prisma.DbNull
+              : (input.importResult as Prisma.InputJsonValue),
+          textReading:
+            input.textReading === null
+              ? Prisma.DbNull
+              : (input.textReading as Prisma.InputJsonValue),
+        },
+      });
+      if (count > 0) await this.markSender(transaction, id, input.senderCheck);
+    });
+  }
+
+  /**
+   * The sender's mark on a document stored earlier. The same bytes from a verified sender verify it; from an unverified one they take
+   * nothing away: not an earlier mark, and not the purchase it belongs to (a marked file is nobody's PDF, `collectedPdfIndex`).
+   */
+  private async markSender(
+    transaction: Prisma.TransactionClient,
+    id: string,
+    senderCheck: CollectedDocumentInput["senderCheck"],
+  ): Promise<void> {
+    if (senderCheck === null) return;
+    await transaction.incomingSupplierDocument.updateMany({
+      where:
+        senderCheck === "VERIFIED"
+          ? { id }
+          : { id, senderCheck: null, purchaseInvoiceId: null },
+      data: { senderCheck },
     });
   }
 

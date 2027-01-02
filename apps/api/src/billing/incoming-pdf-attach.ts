@@ -259,6 +259,7 @@ export async function assignDocumentToIncomingRow(
       fileName: true,
       sha256: true,
       gmailMessageId: true,
+      senderCheck: true,
       content: true,
     },
   });
@@ -291,6 +292,10 @@ export async function assignDocumentToIncomingRow(
         reviewedAt: new Date(),
         reviewedByUserId: input.userId,
         kind: row.kindCode.toUpperCase() === "D" ? "PROFORMA" : "INVOICE",
+        // a person put it with this invoice: whoever sent it, from here it is the invoice's PDF
+        ...(document.senderCheck === "NOT_VERIFIED"
+          ? { senderCheck: "ACCEPTED" }
+          : {}),
         textReading: {
           invoiceNumber: row.documentNumber,
           numberFrom: null,

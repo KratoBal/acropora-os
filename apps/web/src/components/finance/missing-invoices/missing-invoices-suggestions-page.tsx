@@ -444,6 +444,11 @@ export function MissingInvoicesSuggestionsPage() {
               {staleAfterDays} napnál régebben vár
             </span>
           ) : null}
+          {item.senderNotVerified ? (
+            <span className="text-xs font-medium text-pilot-amber-700">
+              A feladót semmi nem igazolja, nézd meg, tényleg tőle jött-e
+            </span>
+          ) : null}
           {item.ruleRefusal ? (
             <span className="text-xs text-pilot-grey-600">
               {ruleRefusalLine(item.ruleRefusal)}

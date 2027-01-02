@@ -676,6 +676,8 @@ export interface InvoiceCollectionSuggestion {
    * tárolja. A Jev javaslata nem lehet régi ebben az értelemben.
    */
   stale: boolean;
+  /** A levél feladóját semmi nem igazolja: elfogadás előtt a feladót is nézze meg, aki dönt. */
+  senderNotVerified: boolean;
   /** A Jev bizonyossága, 0..1, két tizedesre kerekítve. */
   confidence: number | null;
   decisionRunId: string | null;
@@ -963,6 +965,7 @@ export type InvoiceCollectionItemSource =
  *   NO_NUMBER_READ          a szövegből nem olvasható ki számlaszám
  *   NUMBER_NOT_KNOWN        van olvasott szám, de nem ismert (NAV, Számlázz.hu feed, beszerzés), és nincs banki hivatkozás vagy kártyás fizetés
  *   NUMBER_NOT_CORROBORATED az ismert szám áll a szövegben, de a második jel (összeg, szállító neve, feladó) hiányzik
+ *   SENDER_NOT_VERIFIED     magától kötődne, de a levél feladóját semmi nem igazolja: ember dönt (Javasolt számlák)
  * Más ítéletek mellett:
  *   NOT_PDF_FILE, PDF_TEXT_FAILED                  (UNREADABLE)
  *   NO_INVOICE_WORDS, REMINDER, OTHER_DOCUMENT     (NOT_INVOICE)
@@ -974,6 +977,7 @@ export const INVOICE_COLLECTION_REASONS = [
   "NO_NUMBER_READ",
   "NUMBER_NOT_KNOWN",
   "NUMBER_NOT_CORROBORATED",
+  "SENDER_NOT_VERIFIED",
   "NOT_PDF_FILE",
   "PDF_TEXT_FAILED",
   "NO_INVOICE_WORDS",
