@@ -1898,6 +1898,47 @@ describe("PurchaseInvoiceEuEditorPage receiving", () => {
     },
   );
 
+  /*
+    IN CHROME THE ZERO-DELAY TIMER CAN RUN BEFORE THE RENDER (release rehearsal, 2027-01-02: 8 of 8), so a selection made from
+    such a timer found an empty field, and the next scan was typed after the code. Here the timer is put ahead of the render on
+    purpose. WHAT TURNS IT RED: the returned code is not selected; the next scan lands behind it.
+  */
+  it("selects the returned code after the render, so the next scan replaces it", async () => {
+    const timer = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      run: () => void,
+      delay?: number,
+    ) => {
+      if (delay) return timer(run, delay);
+      queueMicrotask(run);
+      return 0;
+    }) as typeof setTimeout);
+    try {
+      purchasingApiMock.searchProducts.mockResolvedValue([]);
+      render(createElement(PurchaseInvoiceEuEditorPage));
+      scan("4006381333931");
+      await screen.findByRole("status");
+
+      const field = searchField() as HTMLInputElement;
+      expect(field).toHaveValue("4006381333931");
+      expect(field).toHaveFocus();
+      expect([field.selectionStart, field.selectionEnd]).toEqual([0, 13]);
+
+      purchasingApiMock.searchProducts.mockResolvedValue([product]);
+      const { value, selectionStart, selectionEnd } = field;
+      scan(
+        `${value.slice(0, selectionStart!)}5901234123457${value.slice(selectionEnd!)}`,
+      );
+      await screen.findByText("Olvasott termék");
+      expect(purchasingApiMock.searchProducts).toHaveBeenLastCalledWith(
+        "token-owner",
+        "5901234123457",
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("does not look up a typed name on Enter, and still saves nothing", () => {
     render(createElement(PurchaseInvoiceEuEditorPage));
     expect(scan("só")).toBe(false);
