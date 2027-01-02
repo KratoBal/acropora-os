@@ -18,10 +18,13 @@ import {
   Skeleton,
 } from "@acropora/ui";
 import {
+  accountAccessProblem,
   hasPermission,
   isAttendanceEmployeeRole,
   isNavigationEntryVisible,
+  OWN_ROLE_PROBLEM,
   PERMISSIONS,
+  rolesGivenBy,
   type UserDetail,
   NOTIFICATION_ROLES,
   type NotificationRoleValue,
@@ -140,7 +143,9 @@ export function UserEditorPage({ userId }: { userId: string }) {
       // újra azt a szerepet a szerkesztőből. A mentés továbbra is tudatos
       // művelet; itt csak azt akadályozzuk meg, hogy az érvénytelen érték
       // néma, üres választóként jelenjen meg.
-      setRole(next.customerId ? "PARTNER_SERVICE" : next.role);
+      setRole(
+        next.customerId || next.supplierId ? "PARTNER_SERVICE" : next.role,
+      );
       setCustomerId(next.customerId ?? "");
     } catch (cause) {
       setError(
@@ -261,10 +266,24 @@ export function UserEditorPage({ userId }: { userId: string }) {
   const accessibleItems = allNavigationItems.filter((item) =>
     isNavigationEntryVisible(item.entryId, { role }),
   );
-  const isPartnerAccount = Boolean(customerId);
-  const availableRoleOptions = isPartnerAccount
-    ? ROLE_OPTIONS.filter((option) => option.value === "PARTNER_SERVICE")
-    : ROLE_OPTIONS;
+  const isPartnerAccount = Boolean(customerId || user?.supplierId);
+  /*
+    WHAT THE SERVER WOULD REFUSE IS NOT OFFERED (`user-admin-rules.ts`, the same rules there): the access of an account above the
+    reader's own level, a role above it, and one's own role. The saved role stays in the list, so the select never shows another one.
+  */
+  const actorRole = session?.user.role ?? "VIEWER";
+  const accessProblem = user
+    ? accountAccessProblem(actorRole, user.role)
+    : null;
+  const roleProblem =
+    accessProblem ??
+    (isSelf && actorRole !== "OWNER" ? OWN_ROLE_PROBLEM : null);
+  const given = rolesGivenBy(actorRole);
+  const availableRoleOptions = ROLE_OPTIONS.filter((option) =>
+    isPartnerAccount
+      ? option.value === "PARTNER_SERVICE"
+      : option.value === user?.role || given.includes(option.value),
+  );
   // a Munkarend fül ott áll, ahol a szakasz meg is jelenne (UserAttendanceSchedule: jelenléti jog és saját kolléga szerepe)
   const showScheduleTab = Boolean(
     user &&
@@ -366,6 +385,7 @@ export function UserEditorPage({ userId }: { userId: string }) {
                 type="email"
                 aria-label="E-mail cím"
                 value={email}
+                disabled={accessProblem !== null}
                 onChange={setEmail}
               />
             </PilotField>
@@ -374,14 +394,16 @@ export function UserEditorPage({ userId }: { userId: string }) {
             label="Szerepkör"
             requirement="optional"
             help={
-              isPartnerAccount
+              roleProblem ??
+              (isPartnerAccount
                 ? "A partnerhez kötött fiók szerepe szándékosan csak Partner szerviz lehet: a saját hatókörében hibajegyeket, munkalapokat és eszközöket kezelhet, de nem kap belső irányítópult-, feladat-, partner- vagy akvárium-hozzáférést."
-                : undefined
+                : undefined)
             }
           >
             <PilotSelect
               aria-label="Szerepkör"
               value={role}
+              disabled={roleProblem !== null}
               onChange={(value) => setRole(value as typeof role)}
               chevron
             >
@@ -395,32 +417,35 @@ export function UserEditorPage({ userId }: { userId: string }) {
           {/*
             A PARTNER-KOTES: ez a mezo nem a felhasznalo egy tulajdonsaga, mint a beceneve: ez HATOKORT AD. Aki kap egy vevot, az annak a
             vevonek a sorait latja, es CSAK azokat; aki elveszti, az BELSOSSE valik es MINDENT lat. A magyarazo mondat ezert all mellette.
+            Choosing a partner changes the role, so it goes where the role may be changed.
           */}
-          <PilotField
-            label="Partnerhez kötött fiók"
-            requirement="optional"
-            help="Ha itt egy partnert választasz, a fiók csak annak a partnernek az adatait látja. Üresen a fiók saját kolléga. Egy fiók legfeljebb egy partnerhez tartozhat."
-          >
-            <PartnerPicker
-              variant="pilot"
-              id="felhasznalo-vevo"
-              value={customerId}
-              emptyLabel="Nem partner: saját kolléga"
-              onPick={(partner) => {
-                setCustomerId(partner.customerId);
-                setRole("PARTNER_SERVICE");
-              }}
-              /**
-               * A TORLES A SZEREPET IS VISSZAVESZI -- KULONBEN A FIOK KOTES NELKULI PARTNER-SZEREPET KAPNA (2026-09-17): egy
-               * `PARTNER_SERVICE` szerepu, kotes nelkuli fiok hatokore belsos lenne (a `partnerScopeOf` kotes hianyaban `internal`-t ad),
-               * vagyis MINDEN vevo szerviz-sorat latna. A `VIEWER` a legszukebb szerep; a valaszto ilyenkor ujra a TELJES listat kinalja.
-               */
-              onClear={() => {
-                setCustomerId("");
-                setRole("VIEWER");
-              }}
-            />
-          </PilotField>
+          {roleProblem ? null : (
+            <PilotField
+              label="Partnerhez kötött fiók"
+              requirement="optional"
+              help="Ha itt egy partnert választasz, a fiók csak annak a partnernek az adatait látja, és a külön kapott jogai megszűnnek. Üresen a fiók saját kolléga. Egy fiók legfeljebb egy partnerhez tartozhat."
+            >
+              <PartnerPicker
+                variant="pilot"
+                id="felhasznalo-vevo"
+                value={customerId}
+                emptyLabel="Nem partner: saját kolléga"
+                onPick={(partner) => {
+                  setCustomerId(partner.customerId);
+                  setRole("PARTNER_SERVICE");
+                }}
+                /**
+                 * A TORLES A SZEREPET IS VISSZAVESZI -- KULONBEN A FIOK KOTES NELKULI PARTNER-SZEREPET KAPNA (2026-09-17): egy
+                 * `PARTNER_SERVICE` szerepu, kotes nelkuli fiok hatokore belsos lenne (a `partnerScopeOf` kotes hianyaban `internal`-t ad),
+                 * vagyis MINDEN vevo szerviz-sorat latna. A `VIEWER` a legszukebb szerep; a valaszto ilyenkor ujra a TELJES listat kinalja.
+                 */
+                onClear={() => {
+                  setCustomerId("");
+                  setRole("VIEWER");
+                }}
+              />
+            </PilotField>
+          )}
           {/*
             AZ ERTESITESI SZEREPEK -- CSAK SAJAT KOLLEGANAL (Balazs, 2026-09-22): a hibajegy-felelos a MI oldalunk szerepe; egy partner-fioknal
             bejelolve a vevo ertesitest kapna MINDEN masik vevo bejelenteserol. A lista a kozos csomagbol jon (`NOTIFICATION_ROLES`).
@@ -514,6 +539,7 @@ export function UserEditorPage({ userId }: { userId: string }) {
                   type="checkbox"
                   className="mt-1"
                   checked={isServiceAccount}
+                  disabled={accessProblem !== null}
                   onChange={(event) =>
                     setIsServiceAccount(event.target.checked)
                   }
@@ -598,14 +624,15 @@ export function UserEditorPage({ userId }: { userId: string }) {
       <div className="max-w-[760px] space-y-6" {...panel("biztonsag")}>
         <PilotFormCard title="Jelszó módosítása">
           <p className="text-sm text-pilot-grey-600">
-            A jelenlegi jelszó nem jeleníthető meg. Az admin új jelszót állíthat
-            be a felhasználónak.
+            {accessProblem ??
+              "A jelenlegi jelszó nem jeleníthető meg. Az admin új jelszót állíthat be a felhasználónak."}
           </p>
           <div className="flex gap-2">
             <PilotInput
               type="password"
               aria-label="Új jelszó"
               value={newPassword}
+              disabled={accessProblem !== null}
               onChange={setNewPassword}
               placeholder="Legalább 8 karakter"
             />
@@ -631,9 +658,11 @@ export function UserEditorPage({ userId }: { userId: string }) {
           <div>
             <PilotButton
               variant={user.isActive ? "danger" : "secondary"}
-              disabled={isSelf}
+              disabled={isSelf || accessProblem !== null}
               title={
-                isSelf ? "Saját magadat nem tudod inaktiválni." : undefined
+                isSelf
+                  ? "Saját magadat nem tudod inaktiválni."
+                  : (accessProblem ?? undefined)
               }
               onClick={() =>
                 user.isActive ? setConfirmDeactivate(true) : void toggleActive()

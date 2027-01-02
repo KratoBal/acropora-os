@@ -1,12 +1,18 @@
 import { randomUUID } from "node:crypto";
 
-import { Injectable } from "@nestjs/common";
+import { ForbiddenException, Injectable } from "@nestjs/common";
 import { Prisma, Repository, prisma } from "@acropora/database";
-import type {
-  NotificationRoleValue,
-  ServiceCapabilityValue,
-  UserDetail,
-  UserListResponse,
+import {
+  accountAccessProblem,
+  isPermission,
+  LAST_OWNER_PROBLEM,
+  partnerMembership,
+  roleChangeProblem,
+  type NotificationRoleValue,
+  type ServiceCapabilityValue,
+  type UserDetail,
+  type UserListResponse,
+  type UserRole,
 } from "@acropora/types";
 
 import { listOrderBy } from "../common/list-sort.js";
@@ -16,6 +22,7 @@ import { revokeUserSessions } from "./session-revocation.js";
 import { DEFAULT_SIGNING_CODE } from "../worksheets/worksheet-signing-code.js";
 import { isAdminRole, userAuditMetadata } from "./user-audit.js";
 import { USER_LIST_SORT } from "./user-list-sort.js";
+import { recordPermissionChange } from "./user-permissions.repository.js";
 import { toUserDetail, toUserSummary } from "./user-view.js";
 import type {
   CreateUserDto,
@@ -26,6 +33,100 @@ import type {
 
 const displayNameOf = (firstName: string, lastName: string) =>
   `${lastName} ${firstName}`.trim();
+
+/** An account as the rules below look at it. */
+type AccountRow = {
+  role: UserRole;
+  isActive: boolean;
+  isServiceAccount: boolean;
+};
+
+const isActiveOwner = (row: AccountRow) =>
+  row.role === "OWNER" && row.isActive && !row.isServiceAccount;
+
+/**
+ * THE RULES ARE ASKED INSIDE THE WRITING TRANSACTION, from the rows as they
+ * stand then: both the person's role and the account's may have changed since
+ * the page was opened. An unknown person has the least right there is.
+ */
+async function actorRoleOf(
+  tx: Prisma.TransactionClient,
+  actorId: string,
+): Promise<UserRole> {
+  const actor = await tx.user.findUnique({
+    where: { id: actorId },
+    select: { role: true },
+  });
+  return actor?.role ?? "VIEWER";
+}
+
+function refuse(problem: string | null): void {
+  if (problem) throw new ForbiddenException(problem);
+}
+
+/**
+ * ONE ACTIVE OWNER ALWAYS STAYS. Counted after the write, in the same
+ * Serializable transaction, so two owners taking each other's role at the same
+ * moment cannot both succeed. A machine account is not somebody who could sign
+ * in and put it right, so it does not count.
+ */
+async function requireAnOwnerLeft(
+  tx: Prisma.TransactionClient,
+  before: AccountRow,
+  after: AccountRow,
+): Promise<void> {
+  if (!isActiveOwner(before) || isActiveOwner(after)) return;
+  const left = await tx.user.count({
+    where: { role: "OWNER", isActive: true, isServiceAccount: false },
+  });
+  if (left === 0) refuse(LAST_OWNER_PROBLEM);
+}
+
+/**
+ * A PARTNER'S ACCOUNT HAS NO PERSONAL PERMISSIONS (`permissionOverrideChangeProblem`
+ * never gives it one). An account that becomes a partner's therefore leaves the
+ * given ones behind, and they do not come back if it becomes a colleague's
+ * again. What was taken away stays taken away.
+ */
+async function dropPartnerGrants(
+  tx: Prisma.TransactionClient,
+  user: {
+    id: string;
+    role: UserRole;
+    customerId: string | null;
+    supplierId: string | null;
+  },
+  actorId: string,
+): Promise<void> {
+  if (
+    user.role !== "PARTNER_SERVICE" &&
+    partnerMembership(user).kind === "internal"
+  )
+    return;
+  const before = (
+    await tx.userPermissionOverride.findMany({
+      where: { userId: user.id },
+      select: { permission: true, effect: true },
+      orderBy: { permission: "asc" },
+    })
+  ).flatMap(({ permission, effect }) =>
+    isPermission(permission) ? [{ permission, effect }] : [],
+  );
+  const { count } = await tx.userPermissionOverride.deleteMany({
+    where: { userId: user.id, effect: "GRANT" },
+  });
+  if (count === 0) return;
+  await recordPermissionChange(tx, {
+    userId: user.id,
+    actorId,
+    before,
+    after: before.filter(({ effect }) => effect !== "GRANT"),
+    gained: [],
+    lost: before
+      .filter(({ effect }) => effect === "GRANT")
+      .map(({ permission }) => permission),
+  });
+}
 
 @Injectable()
 export class UsersRepository extends Repository {
@@ -204,6 +305,14 @@ export class UsersRepository extends Repository {
     const email = input.email.trim().toLowerCase();
     return prisma.$transaction(
       async (tx) => {
+        refuse(
+          roleChangeProblem({
+            actorRole: await actorRoleOf(tx, actorId),
+            self: false,
+            from: null,
+            to: input.role,
+          }),
+        );
         const passwordHash = input.password
           ? await hashPassword(input.password)
           : null;
@@ -289,115 +398,135 @@ export class UsersRepository extends Repository {
   }
 
   update(id: string, input: UpdateUserDto, actorId: string) {
-    return prisma.$transaction(
-      async (tx) => {
-        const existing = await tx.user.findUniqueOrThrow({ where: { id } });
-        const firstName = input.firstName?.trim() ?? existing.firstName;
-        const lastName = input.lastName?.trim() ?? existing.lastName;
-        const email = input.email?.trim().toLowerCase();
-        const changed = await tx.user.updateMany({
-          where: { id, updatedAt: new Date(input.expectedUpdatedAt) },
-          data: {
-            firstName,
-            lastName,
-            displayName: displayNameOf(firstName, lastName),
-            // An empty string clears it, which is why this checks for
-            // undefined rather than for truthiness.
-            ...(input.nickname === undefined
-              ? {}
-              : { nickname: input.nickname.trim() || null }),
-            ...(email ? { email } : {}),
-            ...(input.role ? { role: input.role } : {}),
-            /**
-             * Absent leaves the tie alone; null cuts it. Same shape as the
-             * nickname, different weight: cutting the tie makes the account
-             * internal, and an internal account sees everything.
-             */
-            ...(input.customerId === undefined
-              ? {}
-              : { customerId: input.customerId || null }),
-            // a gépi / flotta fiók jelölő: hiányzó mező nem nyúl hozzá (card b2e74712)
-            ...(input.isServiceAccount === undefined
-              ? {}
-              : { isServiceAccount: input.isServiceAccount }),
-          },
-        });
-        if (changed.count !== 1) throw new Error("STALE_UPDATE");
-
-        /**
-         * AZ ERTESITESI SZEREPEK -- TELJES CSERE, UGYANABBAN A TRANZAKCIOBAN.
-         *
-         * A HIANYZO MEZO NEM NYUL HOZZAJUK: egy nev- vagy szerep-javitas nem
-         * szedheti le a jelolonegyzeteket. A tomb viszont a TELJES halmaz,
-         * ugyanaz az alak, mint a delegaltaknal -- aki nincs rajta, lekerul,
-         * es az ures tomb a kimondott „egyiket sem".
-         *
-         * EGY TRANZAKCIOBAN a felhasznalo sorával: ha a szerep-iras elhasalna,
-         * a nev-valtozas sem marad ott. Ket kulon irassal a lap FELIG mentett
-         * allapotot mutatna, es a kezelo nem tudna, melyik fele ment at.
-         *
-         * AZ OPTIMISTA ZAR A FENTI `updateMany`-ben all, es EZ A SOR IS ALATTA
-         * van: a `changed.count !== 1` mar eldobta a kort, mielott ide erunk.
-         */
-        if (input.notificationRoles !== undefined) {
-          await tx.userNotificationRole.deleteMany({ where: { userId: id } });
-          if (input.notificationRoles.length > 0)
-            await tx.userNotificationRole.createMany({
-              data: input.notificationRoles.map((role) => ({
-                userId: id,
-                role,
-              })),
-              skipDuplicates: true,
-            });
-        }
-
-        /**
-         * A PARJA, UGYANAZZAL A SZABALLYAL -- lasd a fenti jegyzetet. Kulon
-         * kapcsolotabla (`UserServiceCapability`), tehat kulon TELJES csere,
-         * nem a fenti blokk bovitese.
-         */
-        if (input.serviceCapabilities !== undefined) {
-          await tx.userServiceCapability.deleteMany({
-            where: { userId: id },
+    // two owners changing each other at once: one of them starts again and meets the other's change
+    return retryOnSerializationConflict(() =>
+      prisma.$transaction(
+        async (tx) => {
+          const existing = await tx.user.findUniqueOrThrow({ where: { id } });
+          const firstName = input.firstName?.trim() ?? existing.firstName;
+          const lastName = input.lastName?.trim() ?? existing.lastName;
+          const email = input.email?.trim().toLowerCase();
+          const actorRole = await actorRoleOf(tx, actorId);
+          refuse(
+            roleChangeProblem({
+              actorRole,
+              self: id === actorId,
+              from: existing.role,
+              to: input.role ?? existing.role,
+            }),
+          );
+          if (
+            (email && email !== existing.email) ||
+            (input.isServiceAccount !== undefined &&
+              input.isServiceAccount !== existing.isServiceAccount)
+          )
+            refuse(accountAccessProblem(actorRole, existing.role));
+          const changed = await tx.user.updateMany({
+            where: { id, updatedAt: new Date(input.expectedUpdatedAt) },
+            data: {
+              firstName,
+              lastName,
+              displayName: displayNameOf(firstName, lastName),
+              // An empty string clears it, which is why this checks for
+              // undefined rather than for truthiness.
+              ...(input.nickname === undefined
+                ? {}
+                : { nickname: input.nickname.trim() || null }),
+              ...(email ? { email } : {}),
+              ...(input.role ? { role: input.role } : {}),
+              /**
+               * Absent leaves the tie alone; null cuts it. Same shape as the
+               * nickname, different weight: cutting the tie makes the account
+               * internal, and an internal account sees everything.
+               */
+              ...(input.customerId === undefined
+                ? {}
+                : { customerId: input.customerId || null }),
+              // a gépi / flotta fiók jelölő: hiányzó mező nem nyúl hozzá (card b2e74712)
+              ...(input.isServiceAccount === undefined
+                ? {}
+                : { isServiceAccount: input.isServiceAccount }),
+            },
           });
-          if (input.serviceCapabilities.length > 0)
-            await tx.userServiceCapability.createMany({
-              data: input.serviceCapabilities.map((capability) => ({
-                userId: id,
-                capability,
-              })),
-              skipDuplicates: true,
-            });
-        }
+          if (changed.count !== 1) throw new Error("STALE_UPDATE");
 
-        const user = await tx.user.findUniqueOrThrow({ where: { id } });
-        /**
-         * A NAPLO ALAKJA A `user-audit.ts`-BEN DOL EL, mert ott MERHETO: ez a
-         * fajl a Prisma klienst importalja, tehat barmi, ami itt all, csak elo
-         * adatbazissal probalhato ki.
-         */
-        const metadata = userAuditMetadata({
-          fields: input as unknown as Record<string, unknown>,
-          before: existing,
-          after: user,
-        });
-        await this.event(tx, "user.updated", id, actorId, metadata);
-        await tx.auditLog.create({
-          data: {
-            userId: actorId,
-            action: "user.updated",
-            entityType: "User",
-            entityId: id,
-            metadata: metadata satisfies Prisma.JsonObject,
-          },
-        });
-        return toUserDetail(
-          user,
-          await this.szerepekOlvasasa(tx, user.id),
-          await this.kepessegekOlvasasa(tx, user.id),
-        );
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+          /**
+           * AZ ERTESITESI SZEREPEK -- TELJES CSERE, UGYANABBAN A TRANZAKCIOBAN.
+           *
+           * A HIANYZO MEZO NEM NYUL HOZZAJUK: egy nev- vagy szerep-javitas nem
+           * szedheti le a jelolonegyzeteket. A tomb viszont a TELJES halmaz,
+           * ugyanaz az alak, mint a delegaltaknal -- aki nincs rajta, lekerul,
+           * es az ures tomb a kimondott „egyiket sem".
+           *
+           * EGY TRANZAKCIOBAN a felhasznalo sorával: ha a szerep-iras elhasalna,
+           * a nev-valtozas sem marad ott. Ket kulon irassal a lap FELIG mentett
+           * allapotot mutatna, es a kezelo nem tudna, melyik fele ment at.
+           *
+           * AZ OPTIMISTA ZAR A FENTI `updateMany`-ben all, es EZ A SOR IS ALATTA
+           * van: a `changed.count !== 1` mar eldobta a kort, mielott ide erunk.
+           */
+          if (input.notificationRoles !== undefined) {
+            await tx.userNotificationRole.deleteMany({ where: { userId: id } });
+            if (input.notificationRoles.length > 0)
+              await tx.userNotificationRole.createMany({
+                data: input.notificationRoles.map((role) => ({
+                  userId: id,
+                  role,
+                })),
+                skipDuplicates: true,
+              });
+          }
+
+          /**
+           * A PARJA, UGYANAZZAL A SZABALLYAL -- lasd a fenti jegyzetet. Kulon
+           * kapcsolotabla (`UserServiceCapability`), tehat kulon TELJES csere,
+           * nem a fenti blokk bovitese.
+           */
+          if (input.serviceCapabilities !== undefined) {
+            await tx.userServiceCapability.deleteMany({
+              where: { userId: id },
+            });
+            if (input.serviceCapabilities.length > 0)
+              await tx.userServiceCapability.createMany({
+                data: input.serviceCapabilities.map((capability) => ({
+                  userId: id,
+                  capability,
+                })),
+                skipDuplicates: true,
+              });
+          }
+
+          const user = await tx.user.findUniqueOrThrow({ where: { id } });
+          await requireAnOwnerLeft(tx, existing, user);
+          await dropPartnerGrants(tx, user, actorId);
+          /**
+           * A NAPLO ALAKJA A `user-audit.ts`-BEN DOL EL, mert ott MERHETO: ez a
+           * fajl a Prisma klienst importalja, tehat barmi, ami itt all, csak elo
+           * adatbazissal probalhato ki.
+           */
+          const metadata = userAuditMetadata({
+            fields: input as unknown as Record<string, unknown>,
+            before: existing,
+            after: user,
+          });
+          await this.event(tx, "user.updated", id, actorId, metadata);
+          await tx.auditLog.create({
+            data: {
+              userId: actorId,
+              action: "user.updated",
+              entityType: "User",
+              entityId: id,
+              metadata: metadata satisfies Prisma.JsonObject,
+            },
+          });
+          return toUserDetail(
+            user,
+            await this.szerepekOlvasasa(tx, user.id),
+            await this.kepessegekOlvasasa(tx, user.id),
+          );
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      ),
     );
   }
 
@@ -408,7 +537,10 @@ export class UsersRepository extends Repository {
     return retryOnSerializationConflict(() =>
       prisma.$transaction(
         async (tx) => {
-          await tx.user.findUniqueOrThrow({ where: { id } });
+          const existing = await tx.user.findUniqueOrThrow({ where: { id } });
+          refuse(
+            accountAccessProblem(await actorRoleOf(tx, actorId), existing.role),
+          );
           const passwordHash = await hashPassword(input.password);
           const user = await tx.user.update({
             where: { id },
@@ -449,10 +581,15 @@ export class UsersRepository extends Repository {
     return retryOnSerializationConflict(() =>
       prisma.$transaction(
         async (tx) => {
+          const existing = await tx.user.findUniqueOrThrow({ where: { id } });
+          refuse(
+            accountAccessProblem(await actorRoleOf(tx, actorId), existing.role),
+          );
           const user = await tx.user.update({
             where: { id },
             data: { isActive },
           });
+          await requireAnOwnerLeft(tx, existing, user);
           // a deactivated account's sessions end now, in the same transaction:
           // without it, reactivating the account would bring its old sessions
           // back (the per-request `isActive` check only hides them meanwhile)
