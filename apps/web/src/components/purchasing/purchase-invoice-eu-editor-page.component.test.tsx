@@ -2299,6 +2299,65 @@ describe("PurchaseInvoiceEuEditorPage receiving", () => {
       );
       expect(screen.getByText("Olvasott termék")).toBeInTheDocument();
       expect(screen.queryByText("Teszt termék")).toBeNull();
+      expect(
+        screen.getByText(
+          /A mentés közben beolvasott sor még nincs mentve, és a már mentett számlához itt nem adható hozzá\./,
+        ),
+      ).toBeInTheDocument();
+    });
+
+    const held = () => {
+      let answer: (found: unknown[]) => void = () => {};
+      purchasingApiMock.searchProducts.mockReturnValue(
+        new Promise<unknown[]>((resolve) => {
+          answer = resolve;
+        }),
+      );
+      return (found: unknown[]) => act(async () => answer(found));
+    };
+
+    it("a save pressed while a code is being looked up waits, and sends that line too", async () => {
+      await loaded();
+      const answer = held();
+
+      scan("5901234123457");
+      await act(async () => {});
+      save();
+      await act(async () => {});
+      expect(purchasingApiMock.create).not.toHaveBeenCalled();
+      expect(screen.getByText("Várok a beolvasásra…")).toBeInTheDocument();
+      await answer([product]);
+
+      await waitFor(() =>
+        expect(purchasingApiMock.create).toHaveBeenCalledTimes(1),
+      );
+      expect(purchasingApiMock.create.mock.calls[0]![1].lines).toHaveLength(2);
+      expect(screen.queryByText(/még nincs mentve/)).toBeNull();
+    });
+
+    it("a lookup that never answers stops the save and names the code; saved again, it goes without it", async () => {
+      await loaded();
+      held();
+      vi.useFakeTimers();
+      try {
+        scan("5901234123457");
+        await act(async () => {});
+        save();
+        await act(async () => vi.advanceTimersByTimeAsync(8_100));
+
+        expect(purchasingApiMock.create).not.toHaveBeenCalled();
+        expect(
+          screen.getByText(
+            /A mentés nem indult el: a\(z\) 5901234123457 kód keresése nem jött vissza\./,
+          ),
+        ).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+
+      save();
+      await screen.findByText(/nem került fel: .*5901234123457/);
+      expect(purchasingApiMock.create).toHaveBeenCalledTimes(1);
     });
   });
 
