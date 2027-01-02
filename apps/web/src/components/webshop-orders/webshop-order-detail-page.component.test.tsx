@@ -3290,32 +3290,41 @@ describe("WebshopOrderDetailPage", () => {
     };
     const said = (swap: Awaited<ReturnType<typeof swapTo>>) =>
       plain(swap.queryByRole("status")?.textContent);
-    const NEEDS_MATCH =
-      "Számla csak a beérkezett összeggel egyező végösszegről állítható ki.";
+    const ADJUST = "igazítsd a tétel egységárát úgy, hogy a végösszeg";
 
-    it("a dearer product: the customer has to pay the difference", async () => {
+    it("a dearer product: the difference, and that the invoice needs the unit price set to what came in", async () => {
       const text = said(await swapTo(19900, full));
       expect(text).toContain("Az új végösszeg 21 840 Ft (most 20 840 Ft).");
       expect(text).toMatch(
-        /A 1 ?000 Ft különbözetet a vevőnek még be kell fizetnie\./,
+        /A 1 ?000 Ft különbözetet a vevőnek még be kellene fizetnie/,
       );
-      expect(text).toContain(NEEDS_MATCH);
+      expect(text).toMatch(/csak a beérkezett 20 ?840 Ft összegről/);
+      expect(text).toContain(ADJUST);
     });
 
-    it("a cheaper product: the difference goes back", async () => {
+    it("a cheaper product: what would go back, and the same way out", async () => {
       const text = said(await swapTo(17900, full));
-      expect(text).toMatch(/1 ?000 Ft visszajár a vevőnek, vissza kell adni/);
-      expect(text).toContain(NEEDS_MATCH);
+      expect(text).toMatch(
+        /1 ?000 Ft visszajárna a vevőnek, de számla így sem készül/,
+      );
+      expect(text).toContain(ADJUST);
     });
 
     it("the same price says nothing", async () => {
       expect(said(await swapTo(18900, full))).toBe("");
     });
 
-    it("an unknown price says both ways", async () => {
+    it("an unknown price: the invoice and the unit price are still said", async () => {
       const text = said(await swapTo(null, full));
       expect(text).toContain("árát itt nem látom");
-      expect(text).toContain("be kell fizetnie, ha kisebb, az visszajár");
+      expect(text).toContain("igazítsd hozzá a tétel egységárát");
+    });
+
+    it("a settled invoice: the difference cannot be put right here, and that stays on the screen", async () => {
+      const text = said(await swapTo(19900, { ...full, max: null }));
+      expect(text).toContain("be kellene fizetnie");
+      expect(text).toContain("az eltérés itt utólag nem javítható");
+      expect(text).not.toContain(ADJUST);
     });
 
     it("an advance: what is still to be paid, and back only below the advance", async () => {
@@ -3325,10 +3334,20 @@ describe("WebshopOrderDetailPage", () => {
       );
     });
 
-    it("the card's money is taken: the same two sentences, without the transfer's invoice", async () => {
+    it("the card's money is taken: a dearer product asks for no money, it says the total cannot grow", async () => {
       const text = said(await swapTo(19900, { max: 20840, over, paid: 20840 }));
-      expect(text).toContain("különbözetet a vevőnek még be kell fizetnie.");
+      expect(text).toContain(over);
+      expect(text).not.toContain("fizetnie");
+    });
+
+    it("the card's money is taken: a cheaper product, the difference goes back", async () => {
+      const text = said(await swapTo(17900, { max: 20840, over, paid: 20840 }));
+      expect(text).toMatch(/1 ?000 Ft visszajár a vevőnek, vissza kell adni/);
       expect(text).not.toContain("Számla");
+    });
+
+    it("paid by credits: a dearer product says there is nothing to collect the rest with", async () => {
+      expect(said(await swapTo(19900, { max: null, over }))).toContain(over);
     });
 
     it("nothing has come in: nothing to say", async () => {

@@ -870,8 +870,9 @@ function PriceDialog({
 }
 
 /**
- * WHAT A SWAP DOES TO MONEY THAT HAS ALREADY COME IN (acrobot 89542, 89548). A swap is never refused for its sum, so once a product is
- * picked the window says what to do about the difference; a swap that does not move the total says nothing.
+ * WHAT A SWAP DOES TO MONEY THAT HAS ALREADY COME IN (acrobot 89542, 89548; barracuda 89579). The window does not refuse a swap for
+ * its sum, so once a product is picked it says what to do; a swap that does not move the total says nothing. It must not ask for money
+ * that cannot be taken, and a transfer's invoice is only issued for what came in.
  */
 function SwapMoney({
   order,
@@ -887,53 +888,83 @@ function SwapMoney({
   money: (value: number) => string;
 }) {
   const limits = order.lineTotalLimits;
-  // what the order has already been given: a transfer in full, an advance, or the card's money
-  const came = limits?.min ?? limits?.paid;
-  if (!limits || came === undefined) return null;
+  if (!limits) return null;
+  // what the order has already been given: a transfer in full, an advance, or the card's money (nothing for credits)
+  const came = limits.min ?? limits.paid;
   const transfer = limits.min !== undefined;
-  const advance = !transfer && limits.max === null;
+  // a transfer whose invoice is settled already, not by us
+  const settled = transfer && limits.max === null;
+  const advance = !transfer && came !== undefined && limits.max === null;
   const say = (text: string) => (
     <p role="status" className="text-xs font-medium text-pilot-amber-700">
       {text}
     </p>
   );
-  // the invoice of a transfer: either settled already, or only ever issued for what came in
-  const invoice = !transfer
-    ? ""
-    : limits.max === null
-      ? " A számlája már ki van egyenlítve, az a régi összegről szól."
-      : " Számla csak a beérkezett összeggel egyező végösszegről állítható ki.";
 
   if (!option || !(Number.isInteger(quantity) && quantity >= 1)) {
     if (!transfer) return null;
     return say(
-      limits.max === null
+      settled
         ? "A rendelés ki van fizetve, a számlája ki van egyenlítve. Csak pontosan ugyanannyiba kerülő termékre cseréld: ha a végösszeg eltér, az itt utólag nem javítható."
         : "A csere után nézd meg a végösszeget: a számla csak pontosan a beérkezett összegről állítható ki. Eltérésnél a tétel egységárát igazítsd hozzá.",
     );
   }
-  if (!option.price)
+  if (!option.price) {
+    const unseen = "Ennek a terméknek az árát itt nem látom.";
+    if (settled)
+      return say(
+        `${unseen} A számla már ki van egyenlítve: ha a végösszeg eltér, az itt utólag nem javítható.`,
+      );
+    if (transfer)
+      return say(
+        `${unseen} Számla csak pontosan a beérkezett ${money(came!)} összegről készül: ha a csere után a végösszeg eltér, igazítsd hozzá a tétel egységárát, különben nem készül számla.`,
+      );
+    if (advance)
+      return say(
+        `${unseen} Az előleg (${money(came!)}) megérkezett: a még fizetendő rész az új végösszegből jön ki, és ha az az előlegnél kisebb, a különbözet visszajár.`,
+      );
     return say(
-      `Ennek a terméknek az árát itt nem látom. Ha a csere után a végösszeg nagyobb, a különbözetet a vevőnek be kell fizetnie, ha kisebb, az visszajár neki.${invoice}`,
+      `${unseen} ${limits.over}${came === undefined ? "" : " Ha kevesebb lesz, a különbözet visszajár a vevőnek."}`,
     );
+  }
 
   const { difference, estimate } = webshopLineChange(line, {
     unitPrice: option.price,
     quantity,
   });
+  if (difference === 0) return null;
   const total = order.totals.total + difference;
-  const back = came - total;
-  // nothing to do: the total stays, or lands on what came in
-  if (difference === 0 || (!advance && back === 0)) return null;
   const about = estimate ? "kb. " : "";
+  const head = `Az új végösszeg ${about}${money(total)} (most ${money(order.totals.total)}).`;
+  // the card's money is taken, or credits paid: more than that cannot be charged, and the shop refuses the swap
+  if (!transfer && !advance) {
+    const refused = webshopLineTotalRefusal(limits, order.totals.total, {
+      difference,
+      estimate,
+    });
+    if (refused) return say(`${head} ${refused}`);
+  }
+  if (came === undefined) return null;
+  const back = came - total;
+  if (!advance && back === 0) return null;
+  if (advance)
+    return say(
+      back > 0
+        ? `${head} ${about}${money(back)} visszajár a vevőnek, vissza kell adni: a rendszer magától nem utalja vissza.`
+        : `${head} Az előleg (${money(came)}) megérkezett, a még fizetendő rész ${about}${money(-back)} lesz.`,
+    );
   const what =
     back > 0
-      ? `${about}${money(back)} visszajár a vevőnek, vissza kell adni: a rendszer magától nem utalja vissza.`
-      : advance
-        ? `Az előleg (${money(came)}) megérkezett, a még fizetendő rész ${about}${money(-back)} lesz.`
-        : `A ${about}${money(-back)} különbözetet a vevőnek még be kell fizetnie.`;
+      ? `${about}${money(back)} visszajár${transfer ? "na" : ""} a vevőnek`
+      : `A ${about}${money(-back)} különbözetet a vevőnek még be kell${transfer ? "ene" : ""} fizetnie`;
+  if (!transfer)
+    return say(
+      `${head} ${what}, vissza kell adni: a rendszer magától nem utalja vissza.`,
+    );
   return say(
-    `Az új végösszeg ${about}${money(total)} (most ${money(order.totals.total)}). ${what}${invoice}`,
+    settled
+      ? `${head} ${what}, de a számla már ki van egyenlítve a régi összegről, és az eltérés itt utólag nem javítható: csak pontosan ugyanannyiba kerülő termékre cseréld.`
+      : `${head} ${what}, de számla így sem készül: az csak a beérkezett ${money(came)} összegről állítható ki. A csere után igazítsd a tétel egységárát úgy, hogy a végösszeg ennyi legyen.`,
   );
 }
 
