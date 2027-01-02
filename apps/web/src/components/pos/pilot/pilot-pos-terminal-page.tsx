@@ -211,6 +211,18 @@ const INTERNAL_USE_OPTION: { label: string; value: CheckoutChoice } = {
   value: "INTERNAL_USE",
 };
 
+/** How long a whole card number stands still before it is looked up by itself: a reader may send no Enter at all. */
+const CARD_PAUSE_MS = 300;
+
+/** The keys a reader may close a code with: Enter (CR), Tab, or a line feed (Ctrl+J in a keyboard wedge). */
+function endsScan(event: { key: string; ctrlKey: boolean }): boolean {
+  return (
+    event.key === "Enter" ||
+    event.key === "Tab" ||
+    (event.ctrlKey && event.key.toLowerCase() === "j")
+  );
+}
+
 /**
  * A VEVŐ HŰSÉGPONTJA az eladás után (e295215d, 3. szelet): mit mond a kassza az eladónak. A jóváírás sosem akasztja meg az eladást, ezért ez
  * tájékoztatás; ha a pont NEM írható jóvá, az eladó előtt kimondja az okot (a vevő ott áll).
@@ -358,18 +370,6 @@ function UnsoldLine({
       <strong>{codes.map((entry) => entry.code).join(", ")}</strong>
       {`. ${after}`}
     </p>
-  );
-}
-
-/** How long a whole card number stands still before it is looked up by itself: a reader may send no Enter at all. */
-const CARD_PAUSE_MS = 300;
-
-/** The keys a reader may close a code with: Enter (CR), Tab, or a line feed (Ctrl+J in a keyboard wedge). */
-function endsScan(event: { key: string; ctrlKey: boolean }): boolean {
-  return (
-    event.key === "Enter" ||
-    event.key === "Tab" ||
-    (event.ctrlKey && event.key.toLowerCase() === "j")
   );
 }
 
