@@ -27,7 +27,7 @@ const MID_WINDOW = Date.UTC(2026, 10, 26, 12, 4, 30);
 const callerOf = (ip: string) => ({ headers: {}, ip });
 
 const controller = (service: Partial<WebshopInvoiceService>) =>
-  new WebshopInvoiceController(service as WebshopInvoiceService);
+  new WebshopInvoiceController(service as WebshopInvoiceService, {} as never);
 
 describe("WebshopInvoiceController", () => {
   it("link: a null is a 404, a non-object body does not throw, a result is passed through", async () => {
@@ -118,7 +118,7 @@ describe("WebshopInvoiceController", () => {
         WEBSHOP_INVOICE_PUBLIC_BASE_URL: "https://api.example.test",
       } as NodeJS.ProcessEnv,
     );
-    const service = new WebshopInvoiceController(real);
+    const service = new WebshopInvoiceController(real, {} as never);
     const attacker = callerOf("10.0.3.1");
     for (let i = 0; i < 1000; i += 1) {
       await assert.rejects(
@@ -156,7 +156,7 @@ describe("WebshopInvoiceController", () => {
         WEBSHOP_INVOICE_PUBLIC_BASE_URL: "https://api.example.test",
       } as NodeJS.ProcessEnv,
     );
-    const service = new WebshopInvoiceController(real);
+    const service = new WebshopInvoiceController(real, {} as never);
     const commerce = callerOf("10.0.4.1");
     const signed = () => {
       const ts = Math.floor(Date.now() / 1000);

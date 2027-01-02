@@ -73,6 +73,54 @@ export function verifyLinkRequest(
   );
 }
 
+/** What the shop may ask of the e-mail path: whether there is an invoice to send, or to send it. */
+export type MailAction = "available" | "send";
+
+const mailMessage = (action: MailAction, orderId: string, ts: number) =>
+  `${action}-v1|${orderId}|${ts}`;
+
+/** Its own key: a download-link request is never a send request, and the other way round. */
+export function signMailRequest(
+  secret: string,
+  action: MailAction,
+  orderId: string,
+  ts: number,
+): string {
+  return b64(
+    sign(
+      keyFor(secret, "webshop-invoice/mail-v1"),
+      mailMessage(action, orderId, ts),
+    ),
+  );
+}
+
+export function verifyMailRequest(
+  secret: string,
+  action: MailAction,
+  request: { orderId: unknown; ts: unknown; sig: unknown },
+  nowSeconds: number,
+): boolean {
+  const { orderId, ts, sig } = request;
+  if (
+    typeof orderId !== "string" ||
+    orderId === "" ||
+    orderId.length > 64 ||
+    typeof ts !== "number" ||
+    !Number.isSafeInteger(ts) ||
+    typeof sig !== "string" ||
+    sig.length > 128
+  )
+    return false;
+  if (Math.abs(nowSeconds - ts) > LINK_REQUEST_WINDOW_SECONDS) return false;
+  return sameBytes(
+    Buffer.from(sig, "base64url"),
+    sign(
+      keyFor(secret, "webshop-invoice/mail-v1"),
+      mailMessage(action, orderId, ts),
+    ),
+  );
+}
+
 export function mintDownloadToken(
   secret: string,
   claims: DownloadClaims,

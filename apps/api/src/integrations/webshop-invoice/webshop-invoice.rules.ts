@@ -58,3 +58,50 @@ export function guestInvoicesOf(
       issueDate: row.issueDate ? row.issueDate.toISOString() : null,
     }));
 }
+
+export const MAIL_PAUSE_MS = 15 * 60_000;
+export const MAIL_PER_DAY = 3;
+
+export type MailRequestState =
+  "SENDING" | "SENT" | "UNCERTAIN" | "PARTIAL" | "FAILED";
+
+export interface PastMailRequest {
+  state: MailRequestState;
+  sentInvoiceIds: readonly string[];
+  createdAt: Date;
+}
+
+export type MailRequestDecision =
+  | { kind: "send"; alreadySent: readonly string[] }
+  | { kind: "paused" }
+  | { kind: "daily_limit" };
+
+/**
+ * MAY ANOTHER E-MAIL REQUEST OF THIS ORDER GO (card 485f2191). A request that surely sent nothing does not count. One that went out,
+ * may have gone, or is still going holds the next for 15 minutes; three a day that sent anything is the most. After a partly sent
+ * request the next one may go at once, and sends only what is missing.
+ */
+export function mailRequestDecision(
+  /** the order's requests of the last 24 hours */
+  past: readonly PastMailRequest[],
+  now: Date,
+): MailRequestDecision {
+  const counted = past.filter((request) => request.state !== "FAILED");
+  const held = counted.some(
+    (request) =>
+      request.state !== "PARTIAL" &&
+      now.getTime() - request.createdAt.getTime() < MAIL_PAUSE_MS,
+  );
+  if (held) return { kind: "paused" };
+  if (counted.length >= MAIL_PER_DAY) return { kind: "daily_limit" };
+  // the latest one that sent anything: a failure in between does not make the partly sent go again
+  const last = counted.reduce<PastMailRequest | null>(
+    (latest, request) =>
+      !latest || request.createdAt > latest.createdAt ? request : latest,
+    null,
+  );
+  return {
+    kind: "send",
+    alreadySent: last?.state === "PARTIAL" ? last.sentInvoiceIds : [],
+  };
+}

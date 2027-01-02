@@ -1378,6 +1378,10 @@ export const ANONYMIZATION_REGISTER: Readonly<
     responsibleUserId: "identifier",
     createdById: "identifier",
   },
+  WebshopInvoiceMailRequest: {
+    orderId: "identifier",
+    sentInvoiceIds: "identifier",
+  },
   ProformaAutoAdvance: {
     advanceId: "identifier",
     // the system's own sentence (a refusal or an issue error); a Számlázz.hu error text may name the buyer
