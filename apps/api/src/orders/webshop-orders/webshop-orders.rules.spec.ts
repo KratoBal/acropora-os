@@ -310,6 +310,31 @@ describe("payment", () => {
     );
   });
 
+  // WHAT TURNS IT RED: an order paid on receipt reads held („Zárolva”) or awaiting, or its taken, refunded or cancelled money is hidden.
+  it("cash on delivery and pay at the store read paid on receipt, until money moved or the payment ended", () => {
+    for (const provider_id of ["pp_acropora_cod", "pp_system_default"])
+      for (const [payment, state] of [
+        [{ status: "authorized" }, "ON_RECEIPT"],
+        [{ status: "awaiting" }, "ON_RECEIPT"],
+        [{ status: "not_paid" }, "ON_RECEIPT"],
+        [{ status: "completed", captured_amount: 1000 }, "CAPTURED"],
+        [{ captured_amount: 1000, refunded_amount: 1000 }, "REFUNDED"],
+        [{ status: "canceled" }, "CANCELED"],
+      ] as const)
+        assert.equal(
+          paymentStateOf({
+            provider_id,
+            status: "authorized",
+            amount: 1000,
+            captured_amount: 0,
+            refunded_amount: 0,
+            ...payment,
+          }),
+          state,
+          `${provider_id} ${JSON.stringify(payment)}`,
+        );
+  });
+
   /*
     AN ADVANCE BY TRANSFER (card d31a66a3, 2b). WHAT TURNS IT RED: a transfer order with only its advance captured reads paid
     ("Levonva", and the switch's "már kifizették" stops being the reason it is); the balance captured does not read paid; a card

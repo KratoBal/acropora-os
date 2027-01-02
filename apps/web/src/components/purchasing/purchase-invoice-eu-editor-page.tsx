@@ -45,6 +45,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -296,6 +297,15 @@ export function PurchaseInvoiceEuEditorPage() {
   const [productSearch, setProductSearch] = useState("");
   /** what the last scan could not do */
   const [scanNotice, setScanNotice] = useState<string | null>(null);
+  // the code that came back to the search field, selected once the render has put it there
+  const [returnedScan, setReturnedScan] = useState<{
+    input: HTMLInputElement;
+    code: string;
+  } | null>(null);
+  useLayoutEffect(() => {
+    if (returnedScan && returnedScan.input.value === returnedScan.code)
+      returnedScan.input.select();
+  }, [returnedScan]);
   const scanQueue = useRef<Promise<void>>(Promise.resolve());
   const unitRequested = useRef(new Set<string>());
   const topSearchRef = useRef<HTMLDivElement>(null);
@@ -751,9 +761,8 @@ export function PurchaseInvoiceEuEditorPage() {
     const back = (notice: string) => {
       setScanNotice(notice);
       setProductSearch((current) => current || code);
-      setTimeout(() => {
-        if (input.value === code) input.select();
-      });
+      // not a timer: in the browser it ran before the render, on an empty field (8 of 8), and the next scan was typed after it
+      setReturnedScan({ input, code });
     };
     scanQueue.current = scanQueue.current.then(async () => {
       let found: PurchaseProductSearchResult[];
@@ -1259,6 +1268,11 @@ export function PurchaseInvoiceEuEditorPage() {
       return;
     }
     setSupplierInvoiceNumberError(false);
+    // empty or half typed: the date field gives "" for both, and `new Date("")` would end in the browser's English sentence
+    if (!invoiceDate) {
+      setError("A számla kelte hiányzik vagy hibás.");
+      return;
+    }
     if (!selectedSupplier) {
       setError("Válassz ki egy beszállítót, vagy hozz létre újat.");
       return;

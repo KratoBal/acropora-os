@@ -133,15 +133,15 @@ export class UsersService {
    * A SZALLITOI KOTES IS SZAMIT, nem csak a vevoi: a ket oszlop kulon all
    * (`User.customerId`, `User.supplierId`), es a `partnerScopeOf` mind a
    * kettobol ad hatokort. Ez a modul supplier-t nem IR (a DTO-kon nincs ilyen
-   * mezo), de OLVASNIA kell, kulonben egy szallitohoz kotott partner-fiok
-   * minden mentesnel elbukna.
+   * mezo), de OLVASNIA kell, mind a ket iranyban: egy szallitohoz kotott fiok
+   * megtarthatja a partner-szerepet, es belsot nem kaphat.
    */
   private requirePartnerRole(
     customerId: string | null | undefined,
     role: string,
     supplierId?: string | null,
   ) {
-    if (customerId && role !== "PARTNER_SERVICE")
+    if ((customerId || supplierId) && role !== "PARTNER_SERVICE")
       throw new BadRequestException(
         "Partnerhez kötött felhasználó csak a Partner szerviz szerepkört kaphatja.",
       );

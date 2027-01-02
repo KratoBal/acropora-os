@@ -28,8 +28,14 @@ import {
   pointEditOf,
 } from "./webshop-order-address.rules.js";
 import { cardPaymentOf } from "./webshop-order-card-payment.rules.js";
-import { cancelledOrderReason } from "./webshop-order-invoice.rules.js";
-import { lineEditRefusal } from "./webshop-order-lines.rules.js";
+import {
+  cancelledOrderReason,
+  GIFT_CARD_LINE_KIND,
+} from "./webshop-order-invoice.rules.js";
+import {
+  lineEditRefusal,
+  lineTotalLimits,
+} from "./webshop-order-lines.rules.js";
 import { shippingGateMissing } from "./webshop-order-shipping-gate.rules.js";
 import {
   creditCoverOf,
@@ -135,6 +141,9 @@ export function linesOf(items: MedusaOrderDetailRow["items"]): {
       quantity: Number(item.quantity),
       unitPrice: Number(item.unit_price),
       total: Number(item.total),
+      ...(item.metadata?.acropora_line_item_kind === GIFT_CARD_LINE_KIND && {
+        giftCard: true as const,
+      }),
     }));
   const feeTotal = items
     .filter(isFee)
@@ -822,6 +831,13 @@ export function toDetail(input: {
     now,
   );
   const sentBack = sentBackRefundsOf(order.metadata);
+  const totalLimits = lineTotalLimits({
+    total,
+    payment,
+    transferReceipt: input.transferReceipt ?? null,
+    balanceReceipt: input.balanceReceipt ?? null,
+    externalPaid: !!input.externalInvoice?.paid,
+  });
   return {
     id: order.id,
     displayId: order.display_id,
@@ -957,6 +973,8 @@ export function toDetail(input: {
           });
       return { allowed: reason === null, reason };
     })(),
+    ...(totalLimits && { lineTotalLimits: totalLimits }),
+    ...(order.version != null && { version: Number(order.version) }),
     // a bontás az eredeti tételeit csökkenti: a tételek határa az övé is
     splitEdit: (() => {
       const reason = cancelled

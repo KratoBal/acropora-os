@@ -59,10 +59,24 @@ export function startOfBudapestDay(now: Date, addDays = 0): Date {
     number,
     number,
   ];
-  const midnightUtc = Date.UTC(year, month - 1, day + addDays);
-  let instant =
-    midnightUtc - budapestOffsetMinutes(new Date(midnightUtc)) * 60000;
-  const settled = budapestOffsetMinutes(new Date(instant));
-  instant = midnightUtc - settled * 60000;
-  return new Date(instant);
+  return budapestInstant(Date.UTC(year, month - 1, day + addDays));
+}
+
+/** The instant of a Budapest wall clock reading, given as if it were UTC. */
+function budapestInstant(wallClock: number): Date {
+  const first = wallClock - budapestOffsetMinutes(new Date(wallClock)) * 60000;
+  const settled = budapestOffsetMinutes(new Date(first));
+  return new Date(wallClock - settled * 60000);
+}
+
+/**
+ * A time another system writes without a zone, meaning Budapest time (Foxpost: `2026-12-17T09:39:03.219298038`). With a zone it is read
+ * as it stands. `null`: not a time.
+ */
+export function parseBudapestTime(text: string): Date | null {
+  const value = text.trim();
+  const zoned = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
+  const at = new Date(zoned ? value : `${value}Z`);
+  if (Number.isNaN(at.getTime())) return null;
+  return zoned ? at : budapestInstant(at.getTime());
 }

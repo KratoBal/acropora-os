@@ -14,6 +14,7 @@ import type {
   WebshopOrderParcelResult,
   WebshopOrderStatus,
   WebshopOrderStatusChangeResult,
+  WebshopOrderLineAdd,
   WebshopOrderLineEdit,
   WebshopLoyaltyAdjustmentInput,
   WebshopLoyaltyAdjustmentResult,
@@ -147,6 +148,14 @@ export const webshopOrdersApi = {
       `/webshop-orders/${encodeURIComponent(id)}/lines/${encodeURIComponent(itemId)}`,
       token,
       { method: "POST", body: JSON.stringify(edit) },
+    );
+  },
+  /** One more product on the order, at the price said on the phone; the answer is the fresh order. */
+  addLine(token: string, id: string, line: WebshopOrderLineAdd) {
+    return apiRequest<WebshopOrderDetail>(
+      `/webshop-orders/${encodeURIComponent(id)}/lines`,
+      token,
+      { method: "POST", body: JSON.stringify(line) },
     );
   },
   /** Termékváltozatok a cseréhez. */

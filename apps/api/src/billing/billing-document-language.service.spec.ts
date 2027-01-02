@@ -49,6 +49,22 @@ describe("BillingDocumentLanguageService", () => {
     assert.deepEqual(asked, ["order_7"]);
   });
 
+  it("an invoice made from the webshop's proforma asks the proforma's order", async () => {
+    const { service, asked } = setup({
+      metadata: { storefront_locale: "en" },
+    });
+    assert.equal(
+      await service.of({
+        id: "doc-2",
+        sourceType: null,
+        sourceId: null,
+        proformaInvoice: WEBSHOP,
+      }),
+      "en",
+    );
+    assert.deepEqual(asked, ["order_7"]);
+  });
+
   it("any other mark, no mark, or no order is Hungarian", async () => {
     for (const order of [
       { metadata: { storefront_locale: "hu" } },

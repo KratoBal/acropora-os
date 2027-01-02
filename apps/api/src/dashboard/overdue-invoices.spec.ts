@@ -112,6 +112,8 @@ describe("Lejáró számlák: the rule", () => {
     const r = summarizeOverdueInvoices(
       [
         row({ cancelled: true }),
+        // by transfer it reads unpaid in the feed: it is not a debt (card 84353e79)
+        row({ kindCode: "SS", grossAmount: new Prisma.Decimal("-12700") }),
         row({
           grossAmount: new Prisma.Decimal("-12700"),
           paidAmount: new Prisma.Decimal("-12700"),

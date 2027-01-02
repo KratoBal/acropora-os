@@ -91,6 +91,8 @@ export function paymentMethodLabel(providerId: string | null): string | null {
 
 /** A webshop saját, függő fizetési szolgáltatói: a rendelés a pénz beérkezéséig fizetetlen. */
 export const COD_PROVIDER_ID = "pp_acropora_cod";
+/** The shop's „Fizetés átvételkor” (pay at the store). */
+export const PAY_AT_STORE_PROVIDER_ID = "pp_system_default";
 export const BANK_TRANSFER_PROVIDER_ID = "pp_acropora_transfer";
 
 /**
@@ -173,6 +175,15 @@ export function paymentStateOf(
   )
     return "PARTIALLY_CAPTURED";
   if (captured > 0 || payment.status === "completed") return "CAPTURED";
+  /*
+    PAID ON RECEIPT (card 40b2df5e; Balázs on the first live trial order: „miert irja azt hogy zarolva a penz?”): the shop keeps these
+    two as authorized or pending, and no money is held behind either.
+  */
+  if (
+    payment.provider_id === COD_PROVIDER_ID ||
+    payment.provider_id === PAY_AT_STORE_PROVIDER_ID
+  )
+    return "ON_RECEIPT";
   if (
     payment.status === "authorized" ||
     payment.status === "partially_authorized"

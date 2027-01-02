@@ -14,7 +14,6 @@ import {
   SHIPPING_OVERRIDE_REASON_MIN,
   WEBSHOP_ORDER_PAYMENT_STATE_LABELS,
   WEBSHOP_PROFORMA_DUE_DAYS,
-  WEBSHOP_PARCEL_SIZES,
   WEBSHOP_MPL_PARCEL_SIZES,
   WEBSHOP_MPL_WEIGHT_MAX_KG,
   WEBSHOP_MPL_WEIGHT_MIN_KG,
@@ -23,6 +22,7 @@ import {
   type WebshopOrderAddress,
   type WebshopOrderDetail,
   type WebshopOrderHistoryEntry,
+  type WebshopOrderLineAdd,
   type WebshopOrderLineEdit,
   type WebshopOrderCardPayment,
   type WebshopOrderAddressInput,
@@ -822,6 +822,10 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     setOrder(await webshopOrdersApi.editLine(token, id, itemId, edit));
     setNow(Date.now());
   };
+  const addLine = async (line: WebshopOrderLineAdd) => {
+    setOrder(await webshopOrdersApi.addLine(token, id, line));
+    setNow(Date.now());
+  };
   const updateAddress = async (input: WebshopOrderAddressInput) => {
     setOrder(await webshopOrdersApi.updateAddress(token, id, input));
     setNow(Date.now());
@@ -1061,6 +1065,7 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
           onReleaseParcel={releaseParcel}
           onParcelTracking={parcelTracking}
           onEditLine={editLine}
+          onAddLine={addLine}
           onSearchVariants={searchVariants}
           onReleaseHold={releaseHold}
           onSettleManualRefund={settleManualRefund}
@@ -3447,24 +3452,6 @@ function ParcelSection({
                 />
               </label>
             </>
-          ) : order.shipping.carrier === "FOXPOST" ? (
-            <label className="text-xs text-pilot-grey-600">
-              Méret
-              <PilotSelect
-                chevron
-                aria-label="Csomagméret"
-                value={size}
-                onChange={setSize}
-                className="mt-1 [&_select]:h-10"
-              >
-                <option value="">Alapértelmezett</option>
-                {WEBSHOP_PARCEL_SIZES.map((option) => (
-                  <option key={option} value={option}>
-                    {option.toUpperCase()}
-                  </option>
-                ))}
-              </PilotSelect>
-            </label>
           ) : null}
           {codDue !== null ? (
             <p className="w-full text-sm text-pilot-grey-700">
@@ -3549,6 +3536,7 @@ function OrderBody({
   onReleaseParcel,
   onParcelTracking,
   onEditLine,
+  onAddLine,
   onSearchVariants,
   onReleaseHold,
   onSettleManualRefund,
@@ -3628,6 +3616,7 @@ function OrderBody({
   onReleaseParcel: () => Promise<void>;
   onParcelTracking: () => Promise<WebshopParcelTracking>;
   onEditLine: (itemId: string, edit: WebshopOrderLineEdit) => Promise<void>;
+  onAddLine: (line: WebshopOrderLineAdd) => Promise<void>;
   onSearchVariants: (query: string) => Promise<WebshopVariantOption[]>;
   onReleaseHold: (notifyCustomer: boolean) => Promise<string>;
   /** „Visszatérítve” (kártya abf3f8f4): a kézi kártya-visszatérítés rendezése; a „ki” a szerveren a bejelentkezett felhasználó. */
@@ -4134,6 +4123,7 @@ function OrderBody({
               canManage={canManage}
               selection={selection}
               onEdit={onEditLine}
+              onAdd={onAddLine}
               onSearchVariants={onSearchVariants}
             />
             {splitOpen ? (
@@ -4245,6 +4235,13 @@ function OrderBody({
                   <Field label="Jóváírásból fizetve">
                     {money(payment.paidByCredits)}
                   </Field>
+                ) : payment.state === "ON_RECEIPT" ? (
+                  // nothing is held and nothing will be taken from a card: the customer pays when the goods are handed over; once closed, they have
+                  calledOff || order.status.code === "closed" ? null : (
+                    <Field label="Átvételkor fizetendő">
+                      {money(payment.toCapture)}
+                    </Field>
+                  )
                 ) : (
                   <div className="grid grid-cols-2 gap-4">
                     <Field label="Zárolt összeg">

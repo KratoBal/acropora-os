@@ -2282,6 +2282,8 @@ export {
   WEBSHOP_PARCEL_SIZES,
   WEBSHOP_MPL_PARCEL_SIZES,
   WEBSHOP_MPL_WEIGHT_MIN_KG,
+  WEBSHOP_LINE_PRICE_MAX,
+  WEBSHOP_LINE_PRICE_MIN,
   WEBSHOP_MPL_WEIGHT_MAX_KG,
   mplPointType,
   WEBSHOP_CARD_PAYMENT_STATES,
@@ -2296,6 +2298,8 @@ export {
   WEBSHOP_CARRIER_NOTE_MAX,
   WEBSHOP_CUSTOMER_NOTE_MAX,
   WEBSHOP_MANUAL_REFUND_NOTE_MAX,
+  webshopLineChange,
+  webshopLineTotalRefusal,
 } from "./webshop-orders.js";
 export type {
   WebshopOrderAddress,
@@ -2342,6 +2346,7 @@ export type {
   WebshopOrderParcelCancelResult,
   WebshopOrderParcelResult,
   WebshopOrderMailState,
+  WebshopOrderLineAdd,
   WebshopOrderLineEdit,
   WebshopCardPaymentState,
   WebshopHoldWarning,
@@ -2370,6 +2375,7 @@ export type {
   WebshopStatusMailOutcome,
   WebshopParcelSize,
   WebshopShippingNoticeOutcome,
+  WebshopLineTotalLimits,
 } from "./webshop-orders.js";
 export {
   NAVIGATION_COUNTER_IDS,
@@ -2434,6 +2440,13 @@ export {
   permissionOverrideChangeProblem,
   permissionsWithOverrides,
 } from "./permission-overrides.js";
+export {
+  accountAccessProblem,
+  LAST_OWNER_PROBLEM,
+  OWN_ROLE_PROBLEM,
+  roleChangeProblem,
+  rolesGivenBy,
+} from "./user-admin-rules.js";
 export type {
   PermissionOverride,
   PermissionOverrideEffect,
@@ -3192,6 +3205,28 @@ export type {
   WebshopCustomerTextParse,
   WebshopCustomerTexts,
 } from "./webshop-customer-texts.js";
+export type {
+  WebshopPhoneCart,
+  WebshopPhoneCartAddress,
+  WebshopPhoneCartContactInput,
+  WebshopPhoneCartCreateInput,
+  WebshopPhoneCartCustomer,
+  WebshopPhoneCartItemInput,
+  WebshopPhoneCartLine,
+  WebshopPhoneCartLink,
+  WebshopPhoneCartLinkResult,
+  WebshopPhoneCartLinkState,
+  WebshopPhoneCartReady,
+  WebshopPhoneCartRow,
+} from "./webshop-phone-carts.js";
+export {
+  EMPTY_PHONE_CART_ADDRESS,
+  isPhoneCartQuantity,
+  isUsablePhoneNumber,
+  phoneCartContactErrors,
+  phoneCartOpens,
+  WEBSHOP_PHONE_CART_LIMITS,
+} from "./webshop-phone-carts.js";
 export {
   AI_GLOSSARY_LANGUAGES,
   AI_GLOSSARY_LIMITS,

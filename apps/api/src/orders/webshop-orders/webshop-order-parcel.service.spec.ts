@@ -233,6 +233,17 @@ describe("WebshopOrderParcelService", () => {
     assert.deepEqual(notices, []);
   });
 
+  it("a Foxpost parcel goes with the fixed size, asked or not (2d34bba5)", async () => {
+    for (const request of [{}, { size: "xl" as const }]) {
+      const { created, service } = setup({ invoice: ISSUED });
+      await service.create("order_38", request, USER);
+      assert.deepEqual(
+        created.map((parcel) => parcel.size),
+        ["s"],
+      );
+    }
+  });
+
   it("creates the parcel from the order, then asks the webshop for the shipped mail", async () => {
     const { created, notices, service } = setup({ invoice: ISSUED });
     const result = await service.create("order_38", { size: "m" }, USER);
@@ -247,7 +258,7 @@ describe("WebshopOrderParcelService", () => {
           email: "emese@example.hu",
         },
         destination: { kind: "point", pointId: "HU12345" },
-        size: "m",
+        size: "s",
         labelContent: "Rendelés #38",
         createdByUserId: "user_1",
       },

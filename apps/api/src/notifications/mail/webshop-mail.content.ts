@@ -154,7 +154,11 @@ const RAW: Readonly<
     "ÁTVEHETŐ",
     "Átveheted a rendelésedet",
     "Átvehető a rendelésed (#{{rendeles_szam}})",
-    ["A rendelésed elkészült, átveheted.", `Átvétel: ${v("szallitasi_mod")}`],
+    [
+      "A rendelésed elkészült, átveheted.",
+      `Átvétel: ${v("szallitasi_mod")}`,
+      v("atvetel_helye_mondat"),
+    ],
     true,
   ),
   WEBSHOP_ORDER_CLOSED: status(
@@ -479,6 +483,7 @@ const RAW_EN: typeof RAW = {
     [
       "Your order is ready, you can pick it up.",
       `Pickup: ${v("szallitasi_mod")}`,
+      v("atvetel_helye_mondat"),
     ],
     true,
     EN,

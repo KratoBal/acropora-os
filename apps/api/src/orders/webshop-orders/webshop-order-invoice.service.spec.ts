@@ -490,8 +490,8 @@ function setup(
     },
   };
   const emailDrafts = {
-    templateDraft: async () => ({
-      subject: "Számla – {{document_number}}",
+    templateDraft: async (_language: string, text = "MANUAL") => ({
+      subject: `${text} {{document_number}}`,
       body: "Csatolva.",
       bodyHtml: null,
     }),
@@ -1509,7 +1509,8 @@ describe("WebshopOrderInvoiceService, the confirmation window (card 7ba97e0d)", 
     assert.equal((sent[0] as { mode: string }).mode, "SEND");
     assert.equal(
       (sent[0] as { subject: string }).subject,
-      "Számla – {{document_number}}",
+      // the invoice's own text: nothing in it is to be paid (card 71ec4c21)
+      "WEBSHOP_ORDER {{document_number}}",
     );
   });
 

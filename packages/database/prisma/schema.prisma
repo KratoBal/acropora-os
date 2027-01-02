@@ -10295,7 +10295,7 @@ model IncomingSupplierDocument {
   status                  IncomingSupplierDocumentStatus
   kind                    IncomingSupplierDocumentKind?
   errorCode               String?
-  /// A levél feladója (Várható beérkezések): VERIFIED, NOT_VERIFIED, vagy ACCEPTED,
+  /// A levél feladója (Várható beérkezések, begyűjtött levelek): VERIFIED, NOT_VERIFIED, vagy ACCEPTED,
   /// ha ember fogadta el a nem igazolt változatot. NULL: nem ezen az úton jött, vagy
   /// az ellenőrzés (2027-01-01) előtt.
   senderCheck             String?

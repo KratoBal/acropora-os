@@ -161,11 +161,22 @@ export function parcelInputOf(order: MedusaOrderDetailRow): ParcelInput {
   };
 }
 
-/** A méret Foxpostnál és MPL-nél megy a szállítónak; a GLS nem kér ilyet. */
+/**
+ * Foxpost measures and sorts the parcels at its own depot, so nobody picks a size for it (Balázs, 2027-01-01, card 2d34bba5); its API
+ * still refuses a parcel without one, so every parcel goes with this.
+ */
+export const FOXPOST_PARCEL_SIZE: WebshopParcelSize = "s";
+
+/** The size the carrier gets: Foxpost the fixed one, MPL the one picked, GLS none. */
 export const sizeFor = (
   carrier: CarrierCode,
-  size: WebshopParcelSize | undefined,
-) => (carrier === "foxpost" || carrier === "mpl" ? size : undefined);
+  picked: WebshopParcelSize | undefined,
+): WebshopParcelSize | undefined =>
+  carrier === "foxpost"
+    ? FOXPOST_PARCEL_SIZE
+    : carrier === "mpl"
+      ? picked
+      : undefined;
 
 /**
  * AZ MPL-PONT A WEBSHOP TÁROLT ADATÁBÓL (commerce #978): a pont azonosítója, a fajtája, a Posta-típusa (a kézbesítési mód) és a saját

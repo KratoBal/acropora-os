@@ -20,6 +20,7 @@
  * The wording is today's commerce wording, measured at commerce `origin/main`
  * 089a1e2, so the defaults say what customers get today.
  */
+import { ACROPORA_COMPANY } from "./company.js";
 import type { MailBlock, MailBlocks } from "./mail-blocks.js";
 import {
   isWebshopLivestockKind,
@@ -62,11 +63,13 @@ export interface WebshopMailOrder {
   readonly payment: WebshopPaymentRole | null;
   /*
     What stands between the lines and the total, each sent only when there is one: a coupon's gross discount, what a gift
-    card paid, what points paid. OPTIONAL (`facts_version` stays 1): a shop that does not send them gets the lines as before.
+    card paid, what points paid, what was given back. OPTIONAL (`facts_version` stays 1): a shop that does not send them gets the lines as before.
   */
   readonly discount?: number;
   readonly gift_card?: number;
   readonly points_credit?: number;
+  /** money given back on an order that stands: the total is already without it */
+  readonly refunded?: number;
   /**
    * Gift cards only: they go by e-mail, nothing is packed or sent. OPTIONAL and
    * tolerant, like `livestock_kinds`: without it the mail is what it was.
@@ -880,6 +883,7 @@ export interface WebshopMailText {
   readonly discount: string;
   readonly giftCard: string;
   readonly points: string;
+  readonly refunded: string;
   readonly paymentLabel: Record<WebshopPaymentRole, string>;
   /** The card sentence names the amount held on the card (card cdb171a9: Balázs 2026-12-17, the hold mail); the others are fixed texts. */
   readonly paymentSentence: Record<
@@ -931,6 +935,8 @@ export interface WebshopMailText {
   /** Added to `nextShipped` when only SOME of the shipped orders are paid by advance bank transfer. */
   readonly nextShippedTransferNote: string;
   readonly nextPickup: string;
+  /** Where and when: beside every sentence that sends the buyer to the shop (Luca, 2027-01-01, card 370f702d). */
+  readonly pickupPlace: string;
   /** A gift-card order's "what happens next": it goes by e-mail. */
   readonly nextDigital: string;
   /** What the confirmed status mail says comes next: goods are made up, a gift card goes by e-mail. */
@@ -988,6 +994,7 @@ const HU_TEXT: WebshopMailText = {
   discount: "Kedvezmény",
   giftCard: "Ajándékkártya",
   points: "Hűségpont",
+  refunded: "Visszatérítve",
   paymentLabel: {
     ONLINE_CARD: "Bankkártya",
     COD: "Utánvét",
@@ -1072,6 +1079,7 @@ const HU_TEXT: WebshopMailText = {
   nextShippedTransferNote:
     "Az előre utalással fizetett rendelést a befizetés beérkezése után állítjuk össze.",
   nextPickup: "Az élő állatos rendelést a boltban veszed át.",
+  pickupPlace: `Az átvétel helye: ${ACROPORA_COMPANY.address}. Nyitvatartás: ${ACROPORA_COMPANY.openingHours.hu}.`,
   nextDigital:
     "Az ajándékkártyát e-mailben küldjük el: azonnal, vagy a választott időpontban.",
   processing: " és hamarosan elkezdjük a termékek összekészítését",
@@ -1133,6 +1141,7 @@ const EN_TEXT: WebshopMailText = {
   discount: "Discount",
   giftCard: "Gift card",
   points: "Loyalty points",
+  refunded: "Refunded",
   paymentLabel: {
     ONLINE_CARD: "Card payment",
     COD: "Cash on delivery",
@@ -1217,6 +1226,7 @@ const EN_TEXT: WebshopMailText = {
   nextShippedTransferNote:
     "The order paid by bank transfer is made ready once the payment has arrived.",
   nextPickup: "You pick up the live-animal order at the store.",
+  pickupPlace: `Collection point: ${ACROPORA_COMPANY.address}. Opening hours: ${ACROPORA_COMPANY.openingHours.en}.`,
   nextDigital:
     "We send the gift card by e-mail: right away, or at the time you chose.",
   processing: ", and we will soon start preparing your products",
@@ -1314,6 +1324,7 @@ const priced = (order: WebshopMailOrder, t: WebshopMailText) => {
     ...off(t.discount, order.discount),
     ...off(t.giftCard, order.gift_card),
     ...off(t.points, order.points_credit),
+    ...off(t.refunded, order.refunded),
   ];
 };
 
@@ -1531,7 +1542,7 @@ function templateContent(
       const next = [
         ...(digital ? [t.nextDigital] : []),
         ...nextShipped,
-        ...nextPickedUp,
+        ...nextPickedUp.map((sentence) => `${sentence} ${t.pickupPlace}`),
       ].join("\n");
       return {
         values: {
@@ -1599,6 +1610,9 @@ function templateContent(
                   ? t.confirmedDigital
                   : t.confirmedPacking,
               }
+            : {}),
+          ...(facts.template === "order-status-ready_for_pickup"
+            ? { atvetel_helye_mondat: t.pickupPlace }
             : {}),
         },
         blocks: {
@@ -2490,6 +2504,7 @@ function order(v: unknown, path: string): WebshopMailOrder {
     ...optionalAmount(o, "discount"),
     ...optionalAmount(o, "gift_card"),
     ...optionalAmount(o, "points_credit"),
+    ...optionalAmount(o, "refunded"),
   };
 }
 

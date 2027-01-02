@@ -336,6 +336,8 @@ const mainNavigationGroups: AppNavigationGroup[] = [
         label: "Rendelések",
         icon: "cart",
         entryId: "webshop-medusa-orders",
+        // the telephone order opens from this list, and becomes an order of the new shop
+        alsoActiveOn: ["/webshop/telefonos-rendeles"],
       },
       {
         href: "/vevok",

@@ -6,6 +6,7 @@ import {
   type CreateParcelInput,
   type ParcelRef,
   type TrackingEvent,
+  requireSize,
 } from "./carrier.types.js";
 
 /**
@@ -176,8 +177,7 @@ export class PackliApiClient implements CarrierClient {
 
   async createParcel(input: CreateParcelInput): Promise<ParcelRef> {
     const config = this.requireConfig();
-    if (!input.size)
-      throw new CarrierError("INVALID_SIZE", "mpl", "createParcel: no size");
+    requireSize("mpl", input);
     if (!input.weightKg || input.weightKg < 0.1 || input.weightKg > 40)
       throw new CarrierError(
         "INVALID_SIZE",

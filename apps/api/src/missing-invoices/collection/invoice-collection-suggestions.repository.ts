@@ -1,6 +1,8 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma, prisma } from "@acropora/database";
+import type { SupplierInvoiceImportResult } from "@acropora/types";
 
+import { postedPurchaseForArrival } from "../../billing/purchase-incoming.js";
 import { UNASSIGNED } from "./invoice-collection.repository.js";
 
 /** A javasolt dokumentum állapota (`IncomingSupplierDocument.reviewState`). */
@@ -63,6 +65,60 @@ export interface SuggestionRow {
   /** a szállítói szabály oka, ha egy illeszkedett és emberre hagyta (`SupplierRuleRefusalCode`), és a szabály neve */
   ruleRefusal: string | null;
   ruleRefusalLabel: string | null;
+  /** `NOT_VERIFIED`: a levél feladóját semmi nem igazolja */
+  senderCheck?: string | null;
+}
+
+/**
+ * What the list shows of an adapter's reading. A file the adapter read, held back for its sender, has no reading of the text, and its row
+ * would stand without a number.
+ */
+function adapterReading(importResult: Prisma.JsonValue): Prisma.JsonValue {
+  const result = importResult as unknown as SupplierInvoiceImportResult | null;
+  return result
+    ? {
+        invoiceNumber: result.invoiceNumber,
+        supplierName: result.supplier.name,
+        supplierTaxNumber: result.supplier.vatId,
+        currency: result.currency,
+      }
+    : null;
+}
+
+/**
+ * A PERSON TOOK IT, THOUGH NOTHING VOUCHES FOR ITS SENDER: it counts as any other file from here, and it goes to the purchase it belongs to,
+ * which the collector left to this decision.
+ */
+async function acceptSender(
+  transaction: Prisma.TransactionClient,
+  id: string,
+): Promise<void> {
+  const { count } = await transaction.incomingSupplierDocument.updateMany({
+    where: { id, senderCheck: "NOT_VERIFIED" },
+    data: { senderCheck: "ACCEPTED" },
+  });
+  if (count === 0) return;
+  const document = await transaction.incomingSupplierDocument.findUniqueOrThrow(
+    {
+      where: { id },
+      select: {
+        importResult: true,
+        textReading: true,
+        kind: true,
+        purchaseInvoiceId: true,
+      },
+    },
+  );
+  if (document.purchaseInvoiceId) return;
+  const purchaseInvoiceId = await postedPurchaseForArrival(
+    transaction,
+    document,
+  );
+  if (purchaseInvoiceId)
+    await transaction.incomingSupplierDocument.update({
+      where: { id },
+      data: { purchaseInvoiceId },
+    });
 }
 
 /** Egy döntés eredménye: `false`, ha a javaslat már nem vár döntésre. */
@@ -99,6 +155,8 @@ export class InvoiceCollectionSuggestionsRepository {
         createdAt: true,
         ruleRefusal: true,
         ruleRefusalRuleId: true,
+        senderCheck: true,
+        importResult: true,
       },
     });
     const ruleIds = [
@@ -115,8 +173,9 @@ export class InvoiceCollectionSuggestionsRepository {
             })
           ).map((rule) => [rule.id, rule.label]),
     );
-    return rows.map(({ ruleRefusalRuleId, ...row }) => ({
+    return rows.map(({ ruleRefusalRuleId, importResult, ...row }) => ({
       ...row,
+      textReading: row.textReading ?? adapterReading(importResult),
       ruleRefusalLabel: ruleRefusalRuleId
         ? (labels.get(ruleRefusalRuleId) ?? null)
         : null,
@@ -251,6 +310,7 @@ export class InvoiceCollectionSuggestionsRepository {
         where: { documentId: id, verdict: { in: PENDING_VERDICTS } },
         data: { verdict: "STORED" },
       });
+      await acceptSender(transaction, id);
       // az ugyanazon számlaszámú másolatok a számla mellékletei lesznek (nem maradnak külön döntésre váró sorok): feltételes, csak a még váró másolaton
       if (copyIds.length > 0)
         await transaction.incomingSupplierDocument.updateMany({

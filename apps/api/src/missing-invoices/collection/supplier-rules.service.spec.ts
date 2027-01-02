@@ -47,6 +47,7 @@ interface Doc {
   gross: string | null;
   currency: string | null;
   lines: string[];
+  senderCheck?: string | null;
 }
 
 async function setup(documents: Doc[], mailboxUser = "info@acropora.hu") {
@@ -69,6 +70,7 @@ async function setup(documents: Doc[], mailboxUser = "info@acropora.hu") {
         fileName: `${d.id}.pdf`,
         sender: d.sender,
         payeeCheck: "COMPANY",
+        senderCheck: d.senderCheck ?? null,
         textReading: {
           supplierTaxNumber: d.tax,
           gross: d.gross,
@@ -163,6 +165,30 @@ describe("SupplierRulesService: accept with a rule", () => {
       created: true,
       alsoAccepted: 1,
     });
+  });
+
+  it("a PDF whose sender is not verified does not go with the others, and is not in their number; opened by a person it is accepted", async () => {
+    const documents = [
+      vendor("d1"),
+      vendor("d2", { senderCheck: "NOT_VERIFIED" }),
+      vendor("d3", { senderCheck: "VERIFIED" }),
+      // from before the sender was looked at: as it was
+      vendor("d4", { senderCheck: null }),
+    ];
+    const batch = await setup(documents);
+    const preview = await batch.service.preview("d1", "Hetzner");
+    assert.equal(preview.pendingCount.TAX, 2);
+    const result = await batch.service.acceptWithRule(
+      "d1",
+      { kind: "TAX", alsoPending: true },
+      USER,
+    );
+    assert.deepEqual(batch.accepted, ["d1", "d3", "d4"]);
+    assert.equal(result.alsoAccepted, 2);
+
+    const opened = await setup(documents);
+    await opened.service.acceptWithRule("d2", { kind: "TAX" }, USER);
+    assert.deepEqual(opened.accepted, ["d2"]);
   });
 
   it("does not accept the other PDFs unless asked", async () => {
