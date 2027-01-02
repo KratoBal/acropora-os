@@ -11,9 +11,13 @@ const SKUS_AT_ONCE = 20;
 
 const logger = new Logger("WebshopVariantSearch");
 
+/** A case-insensitive question is an ILIKE, where `%`, `_` and a backslash are signs of a pattern: here the text is meant as typed. */
+const asTyped = (text: string) => text.replace(/[\\%_]/g, "\\$&");
+
 /**
  * The SKUs of the OS catalog a search means: first the one typed or scanned whole (the SKU or a barcode), then those that hold every
  * typed word in the name or the SKU, by name. What can never be in the shop is left out: with a common word it would use up the list.
+ * Never more than `CATALOG_LIMIT`: every twenty of them is a question to the shop.
  */
 export async function catalogSkus(query: string): Promise<string[]> {
   const words = searchWords(query);
@@ -27,27 +31,34 @@ export async function catalogSkus(query: string): Promise<string[]> {
     where: {
       ...inShop,
       OR: [
-        { sku: { equals: whole, mode: "insensitive" } },
+        { sku: { equals: asTyped(whole), mode: "insensitive" } },
         { barcodes: { some: { code: whole } } },
       ],
     },
     select: { sku: true },
     orderBy: { sku: "asc" },
+    take: CATALOG_LIMIT,
   });
   const rows = await prisma.productVariant.findMany({
     where: {
       ...inShop,
-      AND: everyWordIn<Prisma.ProductVariantWhereInput>(words, (word) => [
-        { sku: { contains: word, mode: "insensitive" } },
-        { name: { contains: word, mode: "insensitive" } },
-        { product: { name: { contains: word, mode: "insensitive" } } },
-      ]),
+      AND: everyWordIn<Prisma.ProductVariantWhereInput>(
+        words.map(asTyped),
+        (word) => [
+          { sku: { contains: word, mode: "insensitive" } },
+          { name: { contains: word, mode: "insensitive" } },
+          { product: { name: { contains: word, mode: "insensitive" } } },
+        ],
+      ),
     },
     select: { sku: true },
     orderBy: [{ product: { name: "asc" } }, { sku: "asc" }],
     take: CATALOG_LIMIT,
   });
-  return [...new Set([...exact, ...rows].map((row) => row.sku))];
+  return [...new Set([...exact, ...rows].map((row) => row.sku))].slice(
+    0,
+    CATALOG_LIMIT,
+  );
 }
 
 /**

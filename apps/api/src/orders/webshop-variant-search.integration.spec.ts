@@ -9,11 +9,13 @@ import { catalogSkus } from "./webshop-variant-search.js";
 
 /*
   THE CATALOG'S ANSWER, ON A REAL DATABASE. WHAT TURNS IT RED: a product that only mentions the word in its description is named; a word is
-  enough where all of them were typed; what can never be in the shop is named; the SKU or barcode given whole is not the first.
+  enough where all of them were typed; what can never be in the shop is named; the SKU or barcode given whole is not the first;
+  a `%` or `_` in the text is read as a pattern; the list, each twenty of which is a question to the shop, has no end.
 */
 const gate = integrationDatabaseGate(process.env);
 const SKU = "IT-VARIANT-SEARCH-";
 const BARCODE = "IT-5990000000011";
+const COMMON_BARCODE = "IT-5990000000028";
 
 describe("catalogSkus", { skip: gate.mode === "skip" }, () => {
   const removeLeftovers = () =>
@@ -48,8 +50,23 @@ describe("catalogSkus", { skip: gate.mode === "skip" }, () => {
       "11",
       "Aaa zz",
       {},
-      { barcodes: { create: { code: BARCODE } } },
+      {
+        barcodes: { create: [{ code: BARCODE }, { code: COMMON_BARCODE }] },
+      },
     );
+    await product("A_1", "Zzjel egy");
+    await product("AX1", "Zzjel 5% kettő");
+    await product("AY1", "Zzjel 50 három");
+    await prisma.product.create({
+      data: {
+        name: `Zzsok ${COMMON_BARCODE}`,
+        variants: {
+          create: Array.from({ length: 65 }, (_, index) => ({
+            sku: `${SKU}MANY-${index}`,
+          })),
+        },
+      },
+    });
   });
 
   after(async () => {
@@ -84,5 +101,18 @@ describe("catalogSkus", { skip: gate.mode === "skip" }, () => {
       SKU + "11",
     ]);
     assert.deepEqual(await catalogSkus(BARCODE), [SKU + "11"]);
+  });
+
+  it("a % or _ means itself: it does not name the whole catalog", async () => {
+    assert.deepEqual(await catalogSkus("%%"), []);
+    assert.deepEqual(await catalogSkus(`${SKU}%`), []);
+    assert.deepEqual(await catalogSkus("zzjel 5%"), [SKU + "AX1"]);
+    assert.deepEqual(await catalogSkus(`${SKU}a_1`), [SKU + "A_1"]);
+  });
+
+  it("sixty at most, the one given whole among them", async () => {
+    const skus = await catalogSkus(COMMON_BARCODE);
+    assert.equal(skus.length, 60);
+    assert.equal(skus[0], SKU + "11");
   });
 });
