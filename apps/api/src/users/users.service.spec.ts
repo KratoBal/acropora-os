@@ -471,7 +471,12 @@ describe("a felhasználó vevőhöz kötése", () => {
     */
     const updated = await new UsersService(
       repository({
-        detail: async () => ({ ...user, supplierId: "supplier-1" }),
+        detail: async () => ({
+          ...user,
+          // a supplier's account holds the partner's role, or the other rule would answer
+          role: "PARTNER_SERVICE" as const,
+          supplierId: "supplier-1",
+        }),
         customerExists: async () => false,
       }),
     ).update(
