@@ -2337,6 +2337,8 @@ describe("PilotPosTerminalPage: a loyalty card read at the till", () => {
     read(cardField(), AS_READ);
     await pause();
     read(productField(), second.replaceAll("0", "ö").replaceAll("-", "ü"));
+    // a slow answer: both pauses (the product field's, then the customer field's) run out while the first is on its way
+    await pause();
     await pause();
     expect(api.lookupCustomer).toHaveBeenCalledTimes(1);
 
