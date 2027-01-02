@@ -120,9 +120,11 @@ export function PilotPosWebshopOrders({
           ? `A webshopot nem sikerült megkérdezni, ezért nem tudjuk, megrendelték-e már: ${unknown.map((line) => line.productName).join(", ")}.`
           : waiting
             ? "A webshop rendeléseit kérdezzük…"
-            : taken.length > 0
-              ? "A többi tételt webes rendelés nem érinti."
-              : "Webes rendelés ezeket a darabokat nem érinti."}
+            : taken.length === shown.length
+              ? "A webshop rendeléseit megkérdeztük."
+              : taken.length > 0
+                ? "A többi tételt webes rendelés nem érinti."
+                : "Webes rendelés ezeket a darabokat nem érinti."}
       </p>
     </>
   );
