@@ -348,7 +348,7 @@ egy közös hely), majd `POSTED`-re állítja a számlát. A nem kötött tétel
 talál, és megáll. A piszkozat tételei a lezárásig SZABADON szerkeszthetők (Balázs és Luca, 2026-12-10): ugyanaz a `POST /purchasing/invoices/:id/line-corrections`,
 de DRAFT számlán a javító szolgáltatás mozgás nélkül írja a sort (`planLineCorrections` `draft` opcióval): a mennyiség javítható, a nem kötött tétel
 termékhez kötődik, a kötött tétel terméke cserélhető, projektfoglalás nincs, készletmozgás, a termék utolsó ára és UNAS-sor nincs. A lezárás a
-VÉGSŐ sorokat veszi be. A termékre vonatkozó szabályok (csomagtermék, Product Master besorolás) itt is állnak. A POSTED számlán a régi szabály él
+VÉGSŐ sorokat veszi be. Mentett piszkozathoz sor is ADHATÓ (2027-01-02): `POST /purchasing/invoices/:id/lines` (`PurchaseInvoiceDraftLinesService`), a sorzár alatt, a látott `updatedAt`-ra, mozgás nélkül; új termék és projektfoglalás itt nem vehető fel, a piszkozat jóváhagyott bejövő sora visszakerül az ellenőrzendők közé. A termékre vonatkozó szabályok (csomagtermék, Product Master besorolás) itt is állnak. A POSTED számlán a régi szabály él
 (a kötött tétel terméke nem cserélhető, a foglalt tétel mennyisége nem javítható, a különbség korrekciós mozgás). A piszkozat FEJADATA is javítható ("Adatok javítása", `PurchaseInvoiceEditService`): számlaszám, kelte, határidő, fizetés, megjegyzés, és a
 BESZÁLLÍTÓ (csak piszkozaton, a számla saját fajtájának megfelelő országú beszállító; NAV számlához, várható beérkezéshez vagy jóváhagyott bejövő
 sorhoz kötött piszkozaton nem). Mozgás nincs: a lezárás a lezáráskori szám és beszállító szerinti kulccsal adja fel a bevételezést. A beolvasztott
