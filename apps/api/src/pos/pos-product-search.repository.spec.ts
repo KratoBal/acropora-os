@@ -473,6 +473,38 @@ describe("the till's reader (QR sheet)", () => {
     );
   });
 
+  // kártya c25099cd: a scanned barcode is one cart line too, but only when it is one variant's whole code
+  const byBarcode = (codes: string[][]) => {
+    const database: PosProductSearchDatabase = {
+      warehouse: {
+        findFirst: async () => ({ id: "main", name: "Fő raktár" }),
+        create: async () => ({ id: "main", name: "Fő raktár" }),
+      },
+      productVariant: {
+        findMany: async () =>
+          codes.map((barcodes, index) => ({
+            ...variant(`ACR-L-00000${index}`, index),
+            barcodes: barcodes.map((code) => ({ code })),
+          })),
+      },
+      stockItem: { findMany: async () => [] },
+    };
+    return new PosProductSearchRepository(database).search("5901234123457");
+  };
+
+  it("marks the single hit whose whole barcode was read", async () => {
+    const [hit] = await byBarcode([["4006381333931", "5901234123457"]]);
+    assert.equal(hit!.exactSku, true);
+  });
+
+  it("does not mark part of a barcode, nor one code on two variants", async () => {
+    const [part] = await byBarcode([["59012341234570"]]);
+    assert.equal(part!.exactSku, undefined);
+    const shared = await byBarcode([["5901234123457"], ["5901234123457"]]);
+    assert.equal(shared.length, 2);
+    assert.ok(shared.every((item) => item.exactSku === undefined));
+  });
+
   it("does not take a longer sku for the exact one: the single hit must equal the typed text", async () => {
     const { repository } = setup(["ACR-L-000123"]);
     const result = await repository.search("ACR-L-0001");
