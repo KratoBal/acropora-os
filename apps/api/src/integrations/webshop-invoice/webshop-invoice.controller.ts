@@ -8,17 +8,24 @@ import {
   Param,
   Post,
   Req,
+  ServiceUnavailableException,
   StreamableFile,
 } from "@nestjs/common";
 
 import { Public } from "../../auth/decorators/public.decorator.js";
 import { callerAddress, IpRateLimiter } from "../../common/ip-rate-limit.js";
+import { WebshopInvoiceMailService } from "./webshop-invoice-mail.service.js";
 import { WebshopInvoiceService } from "./webshop-invoice.service.js";
 
 interface CallerRequest {
   headers: Record<string, string | string[] | undefined>;
   ip?: string;
 }
+
+const bodyOf = (body: unknown): Record<string, unknown> =>
+  typeof body === "object" && body !== null
+    ? (body as Record<string, unknown>)
+    : {};
 
 /**
  * A VENDÉG SZÁMLA-LETÖLTÉSE (V1.1). KÉT PUBLIKUS VÉGPONT, mindkettő a saját aláírásával védve (nincs bejelentkezés):
@@ -41,16 +48,42 @@ export class WebshopInvoiceController {
   /** a letöltéseket a vendégek böngészői hozzák: szigorú, címenkénti korlát */
   static readonly downloads = new IpRateLimiter(20, 600);
 
-  constructor(private readonly service: WebshopInvoiceService) {}
+  constructor(
+    private readonly service: WebshopInvoiceService,
+    private readonly mail: WebshopInvoiceMailService,
+  ) {}
+
+  /** Whether the order has an invoice the shop can have sent (e-mail path, card 485f2191). */
+  @Public()
+  @Post("available")
+  @HttpCode(200)
+  async available(@Body() body: unknown, @Req() request: CallerRequest) {
+    const result = await this.mail.available(bodyOf(body), Date.now(), () =>
+      WebshopInvoiceController.links.check(callerAddress(request)),
+    );
+    if (!result) throw new NotFoundException();
+    return result;
+  }
+
+  /** Sends the order's invoices to the order's own address. */
+  @Public()
+  @Post("send")
+  @HttpCode(200)
+  async send(@Body() body: unknown, @Req() request: CallerRequest) {
+    const result = await this.mail.send(bodyOf(body), Date.now(), () =>
+      WebshopInvoiceController.links.check(callerAddress(request)),
+    );
+    if (!result) throw new NotFoundException();
+    if (result === "unavailable" || result === "busy")
+      throw new ServiceUnavailableException();
+    return result;
+  }
 
   @Public()
   @Post("link")
   @HttpCode(200)
   async link(@Body() body: unknown, @Req() request: CallerRequest) {
-    const input =
-      typeof body === "object" && body !== null
-        ? (body as Record<string, unknown>)
-        : {};
+    const input = bodyOf(body);
     // a kérés CSAK az aláírás-ellenőrzés UTÁN számít a korlátba: a szemét (hamis aláírás, lejárt ts) nem tudja elfogyasztani az
     // összesített plafont, amit a commerce szerver valódi kérései használnak (barracuda, #2201 review)
     const result = await this.service.link(input, Date.now(), () =>

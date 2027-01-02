@@ -4,6 +4,8 @@ import { after, before, describe, it } from "node:test";
 import { prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../../common/integration-database.js";
+import { WebshopInvoiceMailRepository } from "./webshop-invoice-mail.repository.js";
+import { GUEST_INVOICE_ACTOR_ID } from "./webshop-invoice-mail.service.js";
 import { WebshopInvoiceRepository } from "./webshop-invoice.repository.js";
 
 /**
@@ -25,6 +27,9 @@ async function removeLeftovers() {
     where: { id: { in: ids }, referencedInvoiceId: { not: null } },
   });
   await prisma.invoice.deleteMany({ where: { id: { in: ids } } });
+  await prisma.webshopInvoiceMailRequest.deleteMany({
+    where: { orderId: { startsWith: PREFIX } },
+  });
   await prisma.webshopInvoiceDownload.deleteMany({
     where: { orderId: { startsWith: PREFIX } },
   });
@@ -113,6 +118,34 @@ describe(
       });
       assert.equal(events.length, 1);
       assert.deepEqual(events[0]!.payload, { invoiceId: ids.a2, jti });
+    });
+
+    it("of two e-mail requests at once one sends, the other waits; what was sent is remembered", async () => {
+      const requests = new WebshopInvoiceMailRepository();
+      const orderId = `${PREFIX}mail`;
+      const now = new Date();
+      const claims = await Promise.all([
+        requests.claim(orderId, now),
+        requests.claim(orderId, now),
+      ]);
+      assert.deepEqual(claims.map((claim) => claim.kind).sort(), [
+        "paused",
+        "send",
+      ]);
+      const first = claims.find((claim) => claim.kind === "send");
+      assert.ok(first && first.kind === "send");
+      await requests.finish(first.id, "PARTIAL", ["inv-a"]);
+      const next = await requests.claim(orderId, now);
+      assert.ok(next.kind === "send");
+      assert.deepEqual(next.alreadySent, ["inv-a"]);
+    });
+
+    it("the system user the sends are written under is there", async () => {
+      const requests = new WebshopInvoiceMailRepository();
+      assert.equal(
+        (await requests.actor(GUEST_INVOICE_ACTOR_ID))?.role,
+        "VIEWER",
+      );
     });
   },
 );

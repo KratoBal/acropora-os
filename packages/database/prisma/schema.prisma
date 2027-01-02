@@ -15467,3 +15467,24 @@ model MediaVideoUpload {
   @@index([state, lastActivityAt])
   @@index([state, heartbeatAt])
 }
+
+enum WebshopInvoiceMailState {
+  SENDING
+  SENT
+  UNCERTAIN
+  PARTIAL
+  FAILED
+}
+
+/// The customer's own request to have an order's invoices sent again (card 485f2191): what holds the next one and what a partly
+/// sent one still owes. No address is stored here.
+model WebshopInvoiceMailRequest {
+  id             String                  @id @default(cuid())
+  orderId        String
+  state          WebshopInvoiceMailState
+  sentInvoiceIds String[]                @default([])
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+
+  @@index([orderId, createdAt])
+}

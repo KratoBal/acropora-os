@@ -6,10 +6,12 @@ import { SECRET_MIN_LENGTH } from "./webshop-invoice.token.js";
  *
  *  - `WEBSHOP_INVOICE_SECRET`: a commerce szerverrel KÖZÖS titok (legalább 32 karakter), kizárólag a két szerveren él.
  *  - `WEBSHOP_INVOICE_PUBLIC_BASE_URL`: az OS publikus API-címe, amire a vendég böngészője a letöltő hivatkozást kapja.
+ *  - `WEBSHOP_INVOICE_MAIL`: `on` esetén él az e-mailes küldés (a titok mellett). Alapból KI.
  */
 export const WEBSHOP_INVOICE_SECRET_ENV = "WEBSHOP_INVOICE_SECRET";
 export const WEBSHOP_INVOICE_PUBLIC_BASE_URL_ENV =
   "WEBSHOP_INVOICE_PUBLIC_BASE_URL";
+export const WEBSHOP_INVOICE_MAIL_ENV = "WEBSHOP_INVOICE_MAIL";
 export const WEBSHOP_INVOICE_ENVIRONMENT = Symbol(
   "WEBSHOP_INVOICE_ENVIRONMENT",
 );
@@ -19,6 +21,12 @@ export function webshopInvoiceSecret(
 ): string | null {
   const value = env[WEBSHOP_INVOICE_SECRET_ENV]?.trim();
   return value && value.length >= SECRET_MIN_LENGTH ? value : null;
+}
+
+export function webshopInvoiceMailEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return env[WEBSHOP_INVOICE_MAIL_ENV]?.trim() === "on";
 }
 
 /** A publikus alap-cím, záró perjel nélkül; hiányzó vagy értelmezhetetlen: `null`. */
