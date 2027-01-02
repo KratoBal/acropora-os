@@ -418,7 +418,8 @@ export function PilotPosTerminalPage() {
   const [customer, setCustomer] = useState<PosCustomerLookup | null>(null);
   const [customerError, setCustomerError] = useState<string | null>(null);
   /** the card number that was already looked up: a late Enter, or the pause, does not ask for it again */
-  const cardAsked = useRef<string | null>(null);
+  const [askedCard, setAskedCard] = useState<string | null>(null);
+  const customerBlockRef = useRef<HTMLDivElement>(null);
   /** a card read into the product field where no customer can be taken on */
   const [cardNotice, setCardNotice] = useState<string | null>(null);
   /** The payment waits for the customer (8 seconds at most, `posApi.lookupCustomer`): one found later would miss this sale, or get on the next one. */
@@ -834,9 +835,19 @@ export function PilotPosTerminalPage() {
   const stockWarnings = useMemo(() => getCartStockWarnings(cart), [cart]);
   const missingVat = cart.filter((line) => line.vatRate === null);
 
+  /** The next code is a product: the focus goes to its field, unless the cashier is already somewhere else. */
+  const backToProducts = () => {
+    const at = document.activeElement;
+    if (!at || at === document.body || customerBlockRef.current?.contains(at))
+      searchInputRef.current?.focus();
+  };
+
   const lookupCustomer = (number = customerNumber.trim()) => {
     if (!number || lookingUpCustomer) return;
-    cardAsked.current = loyaltyCardNumber(number);
+    const card = loyaltyCardNumber(number);
+    setAskedCard(card);
+    // at once, not when the answer comes: a product read meanwhile must not be typed after the card
+    if (card) backToProducts();
     setLookingUpCustomer(true);
     setCustomerError(null);
     void posApi
@@ -845,6 +856,7 @@ export function PilotPosTerminalPage() {
         setCustomer(found);
         resetRedemption();
         setCustomerNumber("");
+        backToProducts();
       })
       .catch((cause: unknown) => {
         setCustomer(null);
@@ -863,7 +875,7 @@ export function PilotPosTerminalPage() {
   useEffect(() => {
     const card = loyaltyCardNumber(customerNumber);
     if (!card) {
-      cardAsked.current = null;
+      setAskedCard(null);
       return;
     }
     // what was read is shown as the card says it
@@ -871,11 +883,13 @@ export function PilotPosTerminalPage() {
       setCustomerNumber(card);
       return;
     }
-    const timer = setTimeout(() => {
-      if (cardAsked.current !== card) lookupCustomerRef.current(card);
-    }, CARD_PAUSE_MS);
+    if (locked || askedCard === card) return;
+    const timer = setTimeout(
+      () => lookupCustomerRef.current(card),
+      CARD_PAUSE_MS,
+    );
     return () => clearTimeout(timer);
-  }, [customerNumber]);
+  }, [askedCard, customerNumber, locked]);
 
   /** A loyalty card read into the product field: the customer comes in, as if it had been read into its own field. */
   const takeCard = (card: string) => {
@@ -951,6 +965,15 @@ export function PilotPosTerminalPage() {
     if (unanswered) return () => searchInputRef.current?.focus();
   }, [unanswered]);
 
+  // a card that was read and not asked about yet: a sale paid now would miss its customer, who could get on the next one
+  const fieldCard = loyaltyCardNumber(customerNumber);
+  const cardWaiting =
+    loyaltyCard &&
+    !customer &&
+    Boolean(
+      (fieldCard && fieldCard !== askedCard) || loyaltyCardNumber(searchTerm),
+    );
+
   const checkout = () => {
     // Mirrors the button's own `canManage ? ... : null` rendering guard -
     // reasserted here so this can't silently no-op or (worse) proceed if
@@ -962,6 +985,7 @@ export function PilotPosTerminalPage() {
       cart.length === 0 ||
       checkingOut ||
       lookingUpCustomer ||
+      cardWaiting ||
       pendingScans > 0 ||
       missingVat.length > 0 ||
       redemptionRefused
@@ -1746,6 +1770,7 @@ export function PilotPosTerminalPage() {
                 >
                   {loyaltyCard ? (
                     <div
+                      ref={customerBlockRef}
                       data-testid="pos-customer"
                       className="flex flex-col gap-2"
                     >
@@ -1795,15 +1820,19 @@ export function PilotPosTerminalPage() {
                               setCustomerNumber(event.target.value)
                             }
                             onKeyDown={(event) => {
+                              // Tab closes a card that was not asked about yet; after that it leaves the field
                               if (
                                 event.key === "Enter" ||
-                                (loyaltyCardNumber(customerNumber) &&
+                                (fieldCard &&
+                                  fieldCard !== askedCard &&
                                   endsScan(event))
                               ) {
                                 event.preventDefault();
                                 lookupCustomer();
                               }
                             }}
+                            // what is read into it next replaces what stands there
+                            onFocus={(event) => event.currentTarget.select()}
                             aria-label="Vevőszám vagy QR"
                             placeholder="Vevőszám, vagy olvasd be a QR-kódot"
                             autoComplete="off"
@@ -2072,6 +2101,7 @@ export function PilotPosTerminalPage() {
                           cart.length === 0 ||
                           checkingOut ||
                           lookingUpCustomer ||
+                          cardWaiting ||
                           pendingScans > 0 ||
                           missingVat.length > 0 ||
                           unsellableLines.length > 0 ||
@@ -2080,7 +2110,7 @@ export function PilotPosTerminalPage() {
                       >
                         {checkingOut
                           ? "Fizetés folyamatban…"
-                          : lookingUpCustomer
+                          : lookingUpCustomer || cardWaiting
                             ? "Vevő keresése…"
                             : pendingScans > 0
                               ? "Beolvasás…"
