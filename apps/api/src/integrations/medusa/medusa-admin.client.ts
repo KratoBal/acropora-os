@@ -1584,6 +1584,8 @@ export interface MedusaAdminClient {
   ): Promise<MedusaOrderSplit>;
   /** Termékváltozat keresése név vagy cikkszám szerint (a tétel cseréjéhez). */
   searchVariants(query: string): Promise<MedusaVariantSearchRow[]>;
+  /** The shop's variants with one of these SKUs. */
+  searchVariantsBySku(skus: string[]): Promise<MedusaVariantSearchRow[]>;
   /**
    * A „FELADTUK A CSOMAGODAT” LEVÉL (`POST /admin/order-shipping-notice/:id`,
    * commerce #477). A webshop küldi, rendelés és csomagszám párra egyszer
@@ -3175,11 +3177,22 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
   }
 
   async searchVariants(query: string): Promise<MedusaVariantSearchRow[]> {
+    return this.variantRows({ q: query, limit: "20" });
+  }
+
+  async searchVariantsBySku(skus: string[]): Promise<MedusaVariantSearchRow[]> {
+    return this.variantRows({ limit: String(skus.length) }, skus);
+  }
+
+  private async variantRows(
+    filter: Record<string, string>,
+    skus: string[] = [],
+  ): Promise<MedusaVariantSearchRow[]> {
     const params = new URLSearchParams({
-      q: query,
+      ...filter,
       fields: "id,title,sku,product.title,product.is_giftcard",
-      limit: "20",
     });
+    for (const sku of skus) params.append("sku[]", sku);
     const body = await this.request<{ variants?: MedusaVariantSearchRow[] }>(
       `/admin/product-variants?${params.toString()}`,
     );

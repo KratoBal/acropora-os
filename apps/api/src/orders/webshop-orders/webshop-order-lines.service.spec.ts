@@ -81,6 +81,14 @@ function setup(
     requestOrderEdit: step("request"),
     confirmOrderEdit: step("confirm"),
     cancelOrderEdit: step("cancel"),
+    searchVariantsBySku: async () => [
+      {
+        id: "v9",
+        title: "Default variant",
+        sku: "KR-100",
+        product: { title: "Krill 100 g" },
+      },
+    ],
     searchVariants: async () => [
       {
         id: "v1",
@@ -129,6 +137,7 @@ function setup(
   } as unknown as WebshopOrdersService;
   const repository = {
     recordLineEdit: async (input: unknown) => void audited.push(input),
+    catalogSkus: async (query: string) => (query === "krill" ? ["KR-100"] : []),
     shopPricesBySku: async (skus: string[]) => {
       const prices = over.prices ?? new Map([["FW", 990]]);
       if (prices instanceof Error) throw prices;
@@ -498,5 +507,10 @@ describe("WebshopOrderLinesService", () => {
       [null, null],
     );
     assert.deepEqual(await setup().service.variants(" r "), []);
+    // a product the catalog names so comes instead of whatever mentions the word
+    assert.deepEqual(
+      (await setup().service.variants("krill")).map((option) => option.title),
+      ["Krill 100 g"],
+    );
   });
 });

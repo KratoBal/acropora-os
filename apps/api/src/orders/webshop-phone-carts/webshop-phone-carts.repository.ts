@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { prisma } from "@acropora/database";
+import { catalogSkus } from "../webshop-variant-search.js";
 
 const ENTITY = "WebshopPhoneCart";
 const CREATED = "webshop-phone-cart.created";
@@ -17,6 +18,8 @@ export type PhoneCartStep =
  */
 @Injectable()
 export class WebshopPhoneCartsRepository {
+  readonly catalogSkus = catalogSkus;
+
   async record(
     userId: string,
     cartId: string,

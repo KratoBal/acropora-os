@@ -40,6 +40,7 @@ import {
   toPhoneCartCustomer,
   toPhoneCartVariants,
 } from "./webshop-phone-carts.rules.js";
+import { findShopVariants } from "../webshop-variant-search.js";
 
 export const PHONE_CART_CLIENT = Symbol("PHONE_CART_CLIENT");
 export const PHONE_CART_CLOCK = Symbol("PHONE_CART_CLOCK");
@@ -215,7 +216,14 @@ export class WebshopPhoneCartsService {
     const q = query.trim();
     if (q.length < 2) return [];
     return this.call(async (client) =>
-      toPhoneCartVariants(await client.searchVariants(q)),
+      toPhoneCartVariants(
+        await findShopVariants(q, {
+          catalog: (text) => this.repository.catalogSkus(text),
+          bySku: (skus) => client.searchVariantsBySku(skus),
+          byText: (text) => client.searchVariants(text),
+          offered: (row) => row.product?.status === "published",
+        }),
+      ),
     );
   }
 

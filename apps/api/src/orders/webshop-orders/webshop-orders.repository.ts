@@ -51,6 +51,7 @@ import {
   type LinkProforma,
   type LinkedExternalInvoice,
 } from "./webshop-external-invoice-link.js";
+import { catalogSkus } from "../webshop-variant-search.js";
 
 /** The order's cancelled invoice: what the page names, and whether only the Számlázz.hu site knows of it. */
 export interface WebshopCancelledInvoiceRow {
@@ -247,6 +248,8 @@ const shippingOverrideMetadata = (
  */
 @Injectable()
 export class WebshopOrdersRepository {
+  readonly catalogSkus = catalogSkus;
+
   /** A STÁTUSZVÁLTÁS NAPLÓJA: egy sor, `webshop-order.status-changed`, a váltás UTÁN. */
   async recordStatusChange(input: {
     userId: string;
