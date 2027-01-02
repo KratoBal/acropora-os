@@ -1152,6 +1152,7 @@ export type {
   PosSaleStockWarning,
   SalesOrderLineSyncStatus,
   PosSaleLineSyncStatus,
+  PosWebshopOrders,
 } from "./pos.js";
 export type {
   CreatePosReturnInput,

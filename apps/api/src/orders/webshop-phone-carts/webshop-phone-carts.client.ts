@@ -92,6 +92,7 @@ export interface MedusaPhoneCartClient {
   ): Promise<{ sent: boolean; message: string | null }>;
   searchCustomers(q: string): Promise<MedusaPhoneCartCustomer[]>;
   searchVariants(q: string): Promise<MedusaPhoneCartVariant[]>;
+  searchVariantsBySku(skus: string[]): Promise<MedusaPhoneCartVariant[]>;
 }
 
 /**
@@ -190,11 +191,22 @@ export class HttpMedusaPhoneCartClient implements MedusaPhoneCartClient {
   }
 
   async searchVariants(q: string) {
+    return this.variantRows({ q, limit: "20" });
+  }
+
+  async searchVariantsBySku(skus: string[]) {
+    return this.variantRows({ limit: String(skus.length) }, skus);
+  }
+
+  private async variantRows(
+    filter: Record<string, string>,
+    skus: string[] = [],
+  ) {
     const params = new URLSearchParams({
-      q,
-      limit: "20",
+      ...filter,
       fields: "id,title,sku,product.title,product.status",
     });
+    for (const sku of skus) params.append("sku[]", sku);
     return (
       (
         await this.request<{ variants?: MedusaPhoneCartVariant[] }>(

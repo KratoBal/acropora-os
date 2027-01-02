@@ -101,6 +101,13 @@ function setup(client: Partial<MedusaPhoneCartClient>) {
       if (state.auditFails) throw new Error("no database");
       steps.push({ userId, cartId, step });
     },
+    catalogSkus: async (query: string) =>
+      (
+        ({ krill: ["KR-2", "KR-1", "KR-3"], draft: ["KR-3"] }) as Record<
+          string,
+          string[]
+        >
+      )[query] ?? [],
     names: async (ids: string[]) =>
       new Map(ids.map((id) => [id, `Név ${id}`] as const)),
     lastCreated: async () =>
@@ -287,6 +294,34 @@ describe("the cart as the OS shows it", () => {
 });
 
 describe("what the service asks from the shop", () => {
+  it("a product is found by its name; one not on sale in the shop is not offered", async () => {
+    const row = (sku: string, title: string, status = "published") => ({
+      id: `v-${sku}`,
+      title: "Default variant",
+      sku,
+      product: { title, status },
+    });
+    const { service } = setup({
+      searchVariantsBySku: async (skus) =>
+        [
+          row("KR-1", "Krill 500 g"),
+          row("KR-2", "Krill 100 g"),
+          row("KR-3", "Krill, draft", "draft"),
+        ].filter(({ sku }) => skus.includes(sku)),
+      searchVariants: async () => [
+        row("FISH", "A fish that eats it"),
+        row("OLD", "A draft", "draft"),
+      ],
+    });
+    const titles = async (query: string) =>
+      (await service.searchVariants(query)).map((option) => option.title);
+    assert.deepEqual(await titles("krill"), ["Krill 100 g", "Krill 500 g"]);
+    assert.deepEqual(await titles("eats"), ["A fish that eats it"]);
+    // named so, but only as a draft: the shop's own search answers
+    assert.deepEqual(await titles("draft"), ["A fish that eats it"]);
+    assert.deepEqual(await titles(" k "), []);
+  });
+
   it("a guest's cart: lower-case e-mail, no customer, the actor is the user's id, and the log holds no personal data", async () => {
     const sent: unknown[] = [];
     const { service, steps } = setup({

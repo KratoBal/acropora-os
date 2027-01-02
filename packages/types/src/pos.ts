@@ -436,3 +436,10 @@ export interface PosLoyaltyReversalIssue extends PosLoyaltyReversalView {
   balanceRead: number | null;
   updatedAt: string;
 }
+
+/**
+ * How many pieces of a product the webshop keeps for its own orders (`GET /pos/products/:variantId/webshop-orders`).
+ * `UNKNOWN`: the shop did not answer in time; the till says so, silence would read as "nobody ordered it".
+ */
+export type PosWebshopOrders =
+  { state: "READ"; ordered: number } | { state: "UNKNOWN"; ordered: null };

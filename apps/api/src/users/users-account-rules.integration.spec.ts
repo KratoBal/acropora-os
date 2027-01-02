@@ -6,10 +6,13 @@ import {
   LAST_OWNER_PROBLEM,
   OWN_ROLE_PROBLEM,
   PERMISSIONS,
+  type AuthenticatedUser,
   type UserRole,
 } from "@acropora/types";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
+import { UserPermissionsRepository } from "./user-permissions.repository.js";
+import { UserPermissionsService } from "./user-permissions.service.js";
 import { UsersRepository } from "./users.repository.js";
 
 // The rules themselves are in `user-admin-rules.ts` and tested there; here:
@@ -321,6 +324,73 @@ describe(
           ({ action }) => action === "user.permissions-changed",
         ).length,
         1,
+      );
+    });
+
+    it("the table of permissions is saved by the roles and the tie as they stand then", async () => {
+      const table = new UserPermissionsService(new UserPermissionsRepository());
+      const owner = await person("OWNER");
+      const signedIn = { id: owner.id, role: "OWNER" } as AuthenticatedUser;
+      const give = (id: string) =>
+        table.replace(
+          id,
+          [{ permission: PERMISSIONS.FINANCE_VIEW, effect: "GRANT" }],
+          signedIn,
+        );
+      const given = (userId: string) =>
+        prisma.userPermissionOverride.count({
+          where: { userId, effect: "GRANT" },
+        });
+
+      const colleague = await person("SERVICE");
+      await give(colleague.id);
+      assert.equal(await given(colleague.id), 1);
+      assert.equal(
+        (await trail(colleague.id)).filter(
+          ({ action }) => action === "user.permissions-changed",
+        ).length,
+        1,
+      );
+
+      // two saves of one account, a little apart each time: the decision follows the stored rows
+      for (let round = 0; round < 24; round += 1) {
+        const other = await person("SERVICE");
+        const outcomes = await Promise.allSettled([
+          new Promise((go) => setTimeout(go, round % 12)).then(() =>
+            give(other.id),
+          ),
+          save(owner.id, other.id, { role: "PARTNER_SERVICE", customerId }),
+        ]);
+        assert.equal(
+          outcomes[1]?.status,
+          "fulfilled",
+          JSON.stringify(outcomes),
+        );
+        assert.equal(await given(other.id), 0, JSON.stringify(outcomes));
+      }
+
+      // the decision follows the stored rows
+      await prisma.user.update({
+        where: { id: owner.id },
+        data: { role: "MANAGER" },
+      });
+      const admin = await person("ADMIN");
+      await assert.rejects(
+        table.replace(
+          admin.id,
+          [
+            { permission: PERMISSIONS.SERVICE_VIEW, effect: "REVOKE" },
+            { permission: PERMISSIONS.SERVICE_MANAGE, effect: "REVOKE" },
+          ],
+          signedIn,
+        ),
+        refusedWith(/^Adminisztrátor jogait/),
+      );
+      assert.equal(
+        await prisma.userPermissionOverride.count({
+          where: { userId: admin.id },
+        }),
+        0,
       );
     });
   },
