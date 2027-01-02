@@ -347,10 +347,10 @@ export function PurchaseInvoiceEuEditorPage() {
   const [waitingSave, setWaitingSave] = useState<{
     arrivedAfterCount?: true;
   } | null>(null);
-  /** the codes whose lookup did not answer while a save was waiting: that save stops and names them */
-  const unanswered = useRef<string[]>([]);
-  /** lines that were read while the last save was on its way: on the screen, not on the saved invoice */
-  const [savedLeft, setSavedLeft] = useState(0);
+  /** the codes that got no line while a save was waiting, with why: that save stops and names them */
+  const withoutLine = useRef<{ code: string; why: string | null }[]>([]);
+  /** something was read while the last save was on its way: it is not on the saved invoice */
+  const [savedLate, setSavedLate] = useState(false);
   const unitRequested = useRef(new Set<string>());
   const topSearchRef = useRef<HTMLDivElement>(null);
   const refocusSearch = useRef(false);
@@ -811,6 +811,7 @@ export function PurchaseInvoiceEuEditorPage() {
     const others = (list: typeof unsold) =>
       list.filter((entry) => entry.code !== code);
     const back = (why: string | null, variantIds: string[]) => {
+      withoutLine.current.push({ code, why });
       setUnsold((list) => [...others(list), { code, why, variantIds }]);
       setProductSearch((current) => current || code);
       // not a timer: in the browser it ran before the render, on an empty field (8 of 8), and the next scan was typed after it
@@ -832,7 +833,6 @@ export function PurchaseInvoiceEuEditorPage() {
             SCAN_LOOKUP_MS,
           )) ?? [];
       } catch {
-        unanswered.current.push(code);
         back(null, []);
         answered();
         return;
@@ -1332,7 +1332,7 @@ export function PurchaseInvoiceEuEditorPage() {
     setError(null);
     // a code still being looked up belongs to this invoice: the save starts when its answer is here
     if (scanning.length > 0) {
-      unanswered.current = [];
+      withoutLine.current = [];
       setWaitingSave(arrivedAfterCount ? { arrivedAfterCount } : {});
       return;
     }
@@ -1516,8 +1516,10 @@ export function PurchaseInvoiceEuEditorPage() {
       // only the lines that were sent leave: a product read while the save was on its way starts the next invoice
       const sent = new Set(lines.map((line) => line.key));
       setLines((previous) => previous.filter((line) => !sent.has(line.key)));
-      setSavedLeft(
-        linesNow.current.filter((line) => !sent.has(line.key)).length,
+      // read after the request left: a line already placed, or a code still being looked up
+      setSavedLate(
+        scanningNow.current.length > 0 ||
+          linesNow.current.some((line) => !sent.has(line.key)),
       );
       setImportSummary(null);
       setProductSearchTargetKey(null);
@@ -1541,13 +1543,20 @@ export function PurchaseInvoiceEuEditorPage() {
   linesNow.current = lines;
   const submitNow = useRef(submit);
   submitNow.current = submit;
+  const scanningNow = useRef(scanning);
+  scanningNow.current = scanning;
   useEffect(() => {
     if (!waitingSave || scanning.length > 0) return;
     setWaitingSave(null);
-    const codes = unanswered.current;
-    if (codes.length > 0) {
+    const missing = withoutLine.current;
+    if (missing.length > 0) {
+      const named = missing
+        .map(
+          ({ code, why }) => `${code} (${why ?? "a keresése nem jött vissza"})`,
+        )
+        .join(", ");
       setError(
-        `A mentés nem indult el: a(z) ${codes.join(", ")} kód keresése nem jött vissza. A kód a termékkereső alatt maradt: olvasd be újra, vagy ments nélküle.`,
+        `A mentés nem indult el, mert nem lett belőle sor: ${named}. A kód a termékkereső alatt maradt: válaszd ki, olvasd be újra, vagy ments nélküle.`,
       );
       return;
     }
@@ -1780,7 +1789,7 @@ export function PurchaseInvoiceEuEditorPage() {
                     ? ` ${lastResult.supplierCodesLearned} szállítói cikkszám a termékéhez kötve ennél a szállítónál.`
                     : ""
                 }`
-          }${savedUnlinked ? ` ${unlinkedSentence(savedUnlinked)}.` : ""}${savedWithout.length ? ` ${savedWithout.length} beolvasott kód nem került fel: ${savedWithout.join(", ")}.` : ""}${savedLeft ? ` A mentés közben beolvasott ${savedLeft === 1 ? "sor" : `${savedLeft} sor`} még nincs mentve, és a már mentett számlához itt nem adható hozzá.` : ""}`}
+          }${savedUnlinked ? ` ${unlinkedSentence(savedUnlinked)}.` : ""}${savedWithout.length ? ` ${savedWithout.length} beolvasott kód nem került fel: ${savedWithout.join(", ")}.` : ""}${savedLate ? " Amit a mentés közben olvastál be, az még nincs mentve, és a már mentett számlához itt nem adható hozzá." : ""}`}
           action={
             <PilotButton
               variant="secondary"

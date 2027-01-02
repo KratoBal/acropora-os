@@ -2349,4 +2349,40 @@ describe("PilotPosTerminalPage: a loyalty card read at the till", () => {
     expect(chosen()).toContain(second);
     expect(pay()).toBeEnabled();
   });
+
+  it("a second card read while the first is on its way gets the sale when the first is found", async () => {
+    const second = "VEVO-20270102-101531-0B4E";
+    let first!: (customer: PosCustomerLookup) => void;
+    let later!: (customer: PosCustomerLookup) => void;
+    api.lookupCustomer
+      .mockReturnValueOnce(
+        new Promise<PosCustomerLookup>((resolve) => {
+          first = resolve;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise<PosCustomerLookup>((resolve) => {
+          later = resolve;
+        }),
+      );
+    await open();
+    await putInCart();
+    read(cardField(), AS_READ);
+    await pause();
+    read(productField(), second.replaceAll("0", "ö").replaceAll("-", "ü"));
+    await pause();
+    await pause();
+
+    await act(async () => first(found));
+    // the first customer is on the screen, and the payment still waits for the second card
+    expect(pay()).toBeDisabled();
+    await pause();
+    expect(api.lookupCustomer).toHaveBeenLastCalledWith("token-OWNER", second);
+    await act(async () =>
+      later({ ...found, name: "Második Vevő", customerNumber: second }),
+    );
+
+    expect(chosen()).toContain("Második Vevő");
+    expect(pay()).toBeEnabled();
+  });
 });
