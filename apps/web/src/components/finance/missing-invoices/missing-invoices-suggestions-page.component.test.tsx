@@ -96,6 +96,7 @@ const suggestion = (
   gross: "1063.00",
   currency: "EUR",
   createdAt: "2026-10-01T08:00:00.000Z",
+  senderNotVerified: false,
   ruleRefusal: null,
   copies: [],
   receipts: [],
@@ -268,6 +269,7 @@ describe("MissingInvoicesSuggestionsPage", () => {
         },
         {
           ...suggestion("doc-n", "RE2.pdf"),
+          senderNotVerified: true,
           ruleRefusal: { reason: "NOT_AUTHENTICATED", ruleLabel: null },
         },
         suggestion("doc-p", "RE3.pdf"),
@@ -288,6 +290,13 @@ describe("MissingInvoicesSuggestionsPage", () => {
       ),
     ).toBeInTheDocument();
     expect(within(await rowOf("RE3.pdf")).queryByText(/^Szabály/)).toBeNull();
+    // whoever decides looks at the sender first, where nothing vouches for it (card 33bbcf40)
+    expect(
+      within(await rowOf("RE2.pdf")).getByText(/A feladót semmi nem igazolja/),
+    ).toBeInTheDocument();
+    expect(
+      within(await rowOf("RE3.pdf")).queryByText(/A feladót semmi nem/),
+    ).toBeNull();
   });
 
   /**

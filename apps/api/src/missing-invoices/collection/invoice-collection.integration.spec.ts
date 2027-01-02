@@ -99,6 +99,7 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
         supplierTaxNumber: "12345678-2-42",
       },
       payee: "COMPANY",
+      senderCheck: null,
     });
     const stored = await prisma.incomingSupplierDocument.findUniqueOrThrow({
       where: { id: documentId },
@@ -148,6 +149,7 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
     importResult: null,
     textReading: null,
     payee: "COMPANY",
+    senderCheck: null,
   });
 
   it("a message with an UNMATCHED file is not seen; a final one is", async () => {
@@ -498,6 +500,7 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
         importResult: null,
         textReading: { invoiceNumber: "WR26-0220", gross: "1063.00" },
         payee: "COMPANY",
+        senderCheck: null,
         suggestion: { confidence: 0.9, decisionRunId },
       });
     const docA = await suggest("collect-it-sug-a", runA.id);
@@ -630,6 +633,7 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
         importResult: null,
         textReading: { invoiceNumber: "PILE-1", gross: "10", currency: "EUR" },
         payee: "COMPANY",
+        senderCheck: null,
         unassigned: true,
         ...(sorted ? { sorted } : {}),
         reason: "NO_MATCH",
@@ -785,6 +789,7 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
         importResult: null,
         textReading: { invoiceNumber: "RE67456", gross: "1063.00" },
         payee: "NOT_COMPANY",
+        senderCheck: null,
         unassigned: true,
         ruleRefusal:
           externalId === "collect-it-un-b"
@@ -858,6 +863,7 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
       importResult: null,
       textReading: { invoiceNumber: "SZ-2026/0815", numberFrom: "NAV" },
       payee: "COMPANY",
+      senderCheck: null,
     };
     assert.equal(await repository.promote(docA, tiedInput), docA);
     assert.equal(await repository.promote(docA, tiedInput), null);
@@ -1018,6 +1024,7 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
       importResult: null,
       textReading: { invoiceNumber: "RE67456", gross: "1063.00" },
       payee: "NOT_COMPANY",
+      senderCheck: null,
     };
     const documentId = await repository.store({
       ...unassigned,

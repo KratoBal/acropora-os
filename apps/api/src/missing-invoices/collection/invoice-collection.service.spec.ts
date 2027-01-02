@@ -92,8 +92,12 @@ function setup(input: {
   facts?: KnownInvoiceFacts;
   /** a levél feladója (alapból szamla@szallito.hu) */
   sender?: string;
-  /** a levél `Authentication-Results` fejlécei (alapból nincs) */
+  /** the mail's `Authentication-Results` headers; by default Gmail verifies the sender, `[]` is a mail without any */
   authenticationResults?: string[];
+  /** the mailbox sent the mail itself */
+  sentByMailbox?: boolean;
+  /** what the supplier's adapter reads; without it no adapter knows the file */
+  adapter?: Record<string, unknown>;
   debits?: string[];
   cardDebits?: CardDebit[];
   retryDue?: boolean;
@@ -123,6 +127,7 @@ function setup(input: {
   const accepted: Record<string, unknown>[] = [];
   const stored: CollectedDocumentInput[] = [];
   const promoted: { id: string; document: CollectedDocumentInput }[] = [];
+  const held: { id: string; document: CollectedDocumentInput }[] = [];
   const refreshed: { id: string; textReading: object; payee: string }[] = [];
   const recorded: string[] = [];
   const reasons: string[] = [];
@@ -202,6 +207,8 @@ function setup(input: {
       textReading: object,
       payee: string,
     ) => void refreshed.push({ id, textReading, payee }),
+    holdForSender: async (id: string, document: CollectedDocumentInput) =>
+      void held.push({ id, document }),
     promote: async (id: string, document: CollectedDocumentInput) => {
       if (input.promoteDecided) return null;
       promoted.push({ id, document });
@@ -262,7 +269,10 @@ function setup(input: {
         receivedAt: null,
         subject: input.subjects?.[id] ?? null,
         sender: input.sender ?? "szamla@szallito.hu",
-        authenticationResults: input.authenticationResults,
+        authenticationResults: input.authenticationResults ?? [
+          `mx.google.com; dmarc=pass header.from=${(input.sender ?? "szamla@szallito.hu").split("@")[1]!}`,
+        ],
+        sentByMailbox: input.sentByMailbox ?? false,
         pdfs: input.messages[id]!,
         skippedTooLarge: 0,
       };
@@ -279,6 +289,7 @@ function setup(input: {
   });
   const reader = {
     read: async () => {
+      if (input.adapter) return input.adapter;
       throw new Error("ismeretlen szállító");
     },
   } as unknown as SupplierInvoiceImportService;
@@ -314,6 +325,7 @@ function setup(input: {
     classified,
     stored,
     promoted,
+    held,
     refreshed,
     recorded,
     reasons,
@@ -1103,6 +1115,168 @@ describe("InvoiceCollectionService", () => {
         sender: "Számlázás <szamla@tisza97.example>",
       });
       assert.equal(tied(stored).length, 1);
+    });
+  });
+
+  /*
+    WHO SENT IT (card 33bbcf40, acrobot 88789). WHAT TURNS IT RED: a mail whose sender nothing vouches for ties by itself; it is thrown away
+    or sorted off the list instead of waiting; its file counts as proof of the invoice; our own sent mail, or a supplier without a DMARC
+    record, has to wait.
+  */
+  describe("a mail whose sender nothing vouches for", () => {
+    const invoiceLines = [
+      "SZÁMLA",
+      "Eladó: Szállító Kft., adószám: 12345678-2-42",
+      "Vevő: Acropora Kft., adószám: 23916229-2-13",
+      "Számla sorszáma: SZ-2026/0815",
+      "Számlaérték összesen: 73 139,00 Ft",
+    ];
+    const FAILED = ["mx.google.com; dmarc=fail header.from=szallito.hu"];
+    const run = async (
+      options: Partial<Parameters<typeof setup>[0]> & {
+        fileName?: string;
+        again?: boolean;
+        dry?: boolean;
+      },
+    ) => {
+      const buffer = await pdf(invoiceLines);
+      const { fileName, again, dry, ...rest } = options;
+      const made = setup({
+        environment: env(["GMAIL_FOXPOST"]),
+        messages: {
+          "m-1": [{ fileName: fileName ?? "szamla.pdf", buffer }],
+        },
+        nav: { "12345678": ["SZ-2026/0815"] },
+        // the amount is the second sign, so the sender's domain is not needed for it
+        facts: { grossCents: [7313900], supplierNames: [] },
+        ...(again ? { unassigned: [buffer] } : {}),
+        ...rest,
+      });
+      if (dry) await made.collection.reevaluate(false);
+      else await made.collection.run("MANUAL");
+      return made;
+    };
+
+    it("waits on the list with its reading and the reason, and is marked", async () => {
+      for (const authenticationResults of [
+        [],
+        FAILED,
+        ["mx.evil.example; dmarc=pass header.from=szallito.hu"],
+        ["mx.google.com; spf=pass smtp.mailfrom=szamla@szallito.hu"],
+      ]) {
+        const { stored } = await run({ authenticationResults });
+        assert.equal(stored.length, 1, JSON.stringify(authenticationResults));
+        const [document] = stored;
+        assert.deepEqual(
+          [
+            document!.unassigned,
+            document!.sorted,
+            document!.reason,
+            document!.senderCheck,
+            (document!.textReading as { invoiceNumber: string }).invoiceNumber,
+          ],
+          [
+            true,
+            undefined,
+            "SENDER_NOT_VERIFIED",
+            "NOT_VERIFIED",
+            "SZ-2026/0815",
+          ],
+        );
+      }
+    });
+
+    it("ties by itself when Gmail verifies the sender, or an aligned DKIM does without a DMARC record, or the mailbox sent it", async () => {
+      for (const options of [
+        {},
+        {
+          authenticationResults: [
+            "mx.google.com; dkim=pass header.d=szallito.hu; spf=pass smtp.mailfrom=szamla@szallito.hu",
+          ],
+        },
+        { sentByMailbox: true, authenticationResults: [] },
+      ]) {
+        const { stored } = await run(options);
+        assert.deepEqual(
+          stored.map((d) => [d.unassigned, d.reason, d.senderCheck]),
+          [[undefined, undefined, "VERIFIED"]],
+          JSON.stringify(options),
+        );
+      }
+    });
+
+    it("a file in the Drive folder has no sender to verify: it ties", async () => {
+      const buffer = await pdf(invoiceLines);
+      const { stored } = await run({
+        environment: env(["GOOGLE_DRIVE"], {
+          MISSING_INVOICES_DRIVE_FOLDER_URL:
+            "https://drive.google.com/drive/folders/abcdefghij1234567890",
+        }),
+        messages: {},
+        drive: [{ id: "f-1", name: "szamla.pdf", buffer }],
+      });
+      assert.deepEqual(
+        stored.map((d) => [d.source, d.unassigned, d.senderCheck]),
+        [["DRIVE", undefined, null]],
+      );
+    });
+
+    it("keeps the adapter's reading, and a name that would sort another file away does not hide it", async () => {
+      const adapter = {
+        invoiceNumber: "A-1",
+        supplier: { name: "Szállító Kft.", vatId: null },
+        lines: [],
+      };
+      const { stored } = await run({
+        authenticationResults: FAILED,
+        adapter,
+        fileName: "order-confirmation.pdf",
+      });
+      assert.deepEqual(
+        stored.map((d) => [d.unassigned, d.read, d.importResult, d.sorted]),
+        [[true, true, adapter, undefined]],
+      );
+    });
+
+    it("read again and able to tie now, it still waits: the stored copy is brought up to date, not promoted", async () => {
+      const { stored, promoted, held, reasons } = await run({
+        authenticationResults: FAILED,
+        again: true,
+      });
+      assert.deepEqual([stored, promoted], [[], []]);
+      assert.deepEqual(
+        held.map(({ id, document }) => [id, document.senderCheck]),
+        [["doc-unassigned", "NOT_VERIFIED"]],
+      );
+      assert.deepEqual(reasons, [
+        "m-1/szamla.pdf:UNMATCHED:SENDER_NOT_VERIFIED",
+      ]);
+      const verified = await run({ again: true });
+      assert.deepEqual(
+        verified.promoted.map(({ document }) => document.senderCheck),
+        ["VERIFIED"],
+      );
+      assert.deepEqual(verified.held, []);
+    });
+
+    it("the dry re-evaluation writes nothing", async () => {
+      const made = await run({
+        authenticationResults: FAILED,
+        again: true,
+        dry: true,
+      });
+      assert.deepEqual([made.stored, made.promoted, made.held], [[], [], []]);
+    });
+
+    it("a file that ties to nothing keeps its own reason, and its sender's mark", async () => {
+      const { stored } = await run({
+        authenticationResults: FAILED,
+        nav: {},
+      });
+      assert.deepEqual(
+        stored.map((d) => [d.unassigned, d.reason, d.senderCheck]),
+        [[true, "NUMBER_NOT_KNOWN", "NOT_VERIFIED"]],
+      );
     });
   });
 
@@ -2057,7 +2231,7 @@ describe("InvoiceCollectionService accepts by a known supplier's rule", () => {
       sender: options.sender,
       authenticationResults:
         options.authentication === null
-          ? undefined
+          ? []
           : (options.authentication ?? [
               PASS((options.sender ?? "szamla@szallito.hu").split("@")[1]!),
             ]),

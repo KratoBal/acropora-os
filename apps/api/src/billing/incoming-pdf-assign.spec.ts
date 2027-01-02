@@ -31,6 +31,7 @@ const DOCUMENT = {
   fileName: "Számla J55388.pdf",
   sha256: "a".repeat(64),
   gmailMessageId: "gmail-msg-7",
+  senderCheck: null as string | null,
 };
 
 function database(options: {
@@ -131,6 +132,18 @@ describe("assigning a stored unassigned PDF to an incoming invoice", () => {
       numberCheck: "match",
       numberCheckConfirmed: false,
     });
+  });
+
+  it("a file whose sender nothing vouched for is accepted with it; another mark stays", async () => {
+    const marks: unknown[] = [];
+    for (const senderCheck of ["NOT_VERIFIED", "VERIFIED", null]) {
+      const { db, updates } = database({
+        document: { ...DOCUMENT, senderCheck },
+      });
+      await assignDocumentToIncomingRow(db, input());
+      marks.push(updates[0]!.data.senderCheck);
+    }
+    assert.deepEqual(marks, ["ACCEPTED", undefined, undefined]);
   });
 
   it("makes the document a pro forma when the row is a pro forma (kind D)", async () => {

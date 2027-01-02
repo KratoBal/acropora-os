@@ -99,6 +99,27 @@ describe("GoogleReadonlyClient", () => {
     );
   });
 
+  it("says that the mailbox sent the mail only by Gmail's SENT label, never by the From", async () => {
+    const sent = async (labelIds?: string[]) =>
+      (
+        await client((url) =>
+          url.pathname.endsWith("/messages/m-4")
+            ? Response.json({
+                id: "m-4",
+                labelIds,
+                payload: {
+                  headers: [{ name: "From", value: "info@acropora.hu" }],
+                },
+              })
+            : undefined,
+        ).gmailPdfMessage("info@acropora.hu", "m-4")
+      ).sentByMailbox;
+    assert.deepEqual(
+      [await sent(["SENT", "INBOX"]), await sent(["INBOX"]), await sent()],
+      [true, false, false],
+    );
+  });
+
   // barracuda #2769: the display name may hold an address ("x <szamla@acropora.hu>" <barki@akarmi.example>); the sender is the LAST <...>
   it("takes the last <...> address as the sender, not an address written into the display name", async () => {
     const google = client((url) => {
