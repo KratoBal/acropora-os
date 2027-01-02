@@ -1,5 +1,6 @@
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsBoolean,
@@ -65,6 +66,18 @@ export class CreatePurchaseInvoiceLineDto {
   @Type(() => PurchaseInvoiceProjectAllocationDto)
   @IsOptional()
   projectAllocations?: PurchaseInvoiceProjectAllocationDto[];
+}
+
+/** Lines added to a saved DRAFT invoice (`PurchasingService.addDraftLines`). */
+export class AddPurchaseInvoiceLinesDto {
+  /** Required over HTTP: adding lines without saying which state was seen cannot be protected. */
+  @IsISO8601({ strict: true }) expectedUpdatedAt!: string;
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => CreatePurchaseInvoiceLineDto)
+  lines!: CreatePurchaseInvoiceLineDto[];
 }
 
 export class CreatePurchaseInvoiceDto {

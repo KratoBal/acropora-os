@@ -9,6 +9,8 @@ import { loadPurchaseSubjects } from "../billing/purchase-incoming.js";
 import { InvoiceCollectionRepository } from "../missing-invoices/collection/invoice-collection.repository.js";
 import { PurchaseInvoiceCancelService } from "./purchase-invoice-cancel.service.js";
 import { PurchaseInvoiceEditService } from "./purchase-invoice-edit.service.js";
+import { PurchaseInvoiceDraftLinesService } from "./purchase-invoice-draft-lines.service.js";
+import { PurchasingService } from "./purchasing.service.js";
 import { PurchaseInvoiceCloseService } from "./purchase-invoice-close.service.js";
 import { PurchaseInvoiceCorrectionService } from "./purchase-invoice-correction.service.js";
 import {
@@ -33,6 +35,13 @@ describe(
     const cancels = new PurchaseInvoiceCancelService();
     const corrections = new PurchaseInvoiceCorrectionService();
     const edits = new PurchaseInvoiceEditService();
+    // preparing a line needs nothing of the service's dependencies
+    const draftLines = new PurchaseInvoiceDraftLinesService(
+      {
+        preparePurchaseLines: PurchasingService.prototype.preparePurchaseLines,
+      } as never,
+      repository,
+    );
     let otherSupplierId: string, foreignSupplierId: string;
     let userId: string, supplierId: string, warehouseId: string;
     const productIds: string[] = [];
@@ -582,6 +591,62 @@ describe(
           number,
         ),
         /már rögzítve van/,
+      );
+    });
+
+    it("a line added to a draft moves nothing, makes the old view stale, and the close books it", async () => {
+      const first = await variant("add-first", "ACROPORA");
+      const late = await variant("add-late", "ACROPORA");
+      const draft = await record("add", true, [
+        { variantId: first.id, sku: first.sku, quantity: 2 },
+      ]);
+      const seen = await fresh(draft.id);
+      const line = (variantId: string, quantity: number) => ({
+        variantId,
+        orderedQuantity: quantity,
+        actualQuantity: quantity,
+        unit: "db",
+        unitNet: 500,
+      });
+
+      const saved = await draftLines.add(
+        draft.id,
+        { expectedUpdatedAt: seen, lines: [line(late.id, 4)] },
+        userId,
+      );
+      assert.equal(saved.lines.length, 2, "ADDED");
+      assert.equal(await stockOf(late.id), "none", "NOTHING-MOVED");
+      await assert.rejects(
+        draftLines.add(
+          draft.id,
+          { expectedUpdatedAt: seen, lines: [line(late.id, 1)] },
+          userId,
+        ),
+        /STALE_WRITE|időközben|megváltozott/,
+        "STALE",
+      );
+      await assert.rejects(
+        closing.closeReceiving(draft.id, seen, userId),
+        "CLOSE-ON-THE-OLD-LIST",
+      );
+
+      await closing.closeReceiving(draft.id, saved.updatedAt, userId);
+      assert.deepEqual(
+        [await stockOf(first.id), await stockOf(late.id)],
+        ["2", "4"],
+        "BOOKED",
+      );
+      await assert.rejects(
+        draftLines.add(
+          draft.id,
+          {
+            expectedUpdatedAt: await fresh(draft.id),
+            lines: [line(late.id, 1)],
+          },
+          userId,
+        ),
+        /már le van zárva/,
+        "POSTED-REFUSED",
       );
     });
 

@@ -23,7 +23,10 @@ import {
 
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../auth/decorators/require-permissions.decorator.js";
-import { CreatePurchaseInvoiceDto } from "./dto/create-purchase-invoice.dto.js";
+import {
+  AddPurchaseInvoiceLinesDto,
+  CreatePurchaseInvoiceDto,
+} from "./dto/create-purchase-invoice.dto.js";
 import { CreateProjectDto } from "./dto/create-project.dto.js";
 import { ExchangeRateQueryDto } from "./dto/exchange-rate-query.dto.js";
 import { PurchaseInvoiceListQueryDto } from "./dto/purchase-invoice-list-query.dto.js";
@@ -49,6 +52,7 @@ import {
   SUPPLIER_INVOICE_MAX_BYTES,
   SupplierInvoiceImportService,
 } from "./supplier-invoice-import/supplier-invoice-import.service.js";
+import { PurchaseInvoiceDraftLinesService } from "./purchase-invoice-draft-lines.service.js";
 
 @Controller("purchasing")
 export class PurchasingController {
@@ -63,6 +67,7 @@ export class PurchasingController {
     private readonly corrections: PurchaseInvoiceCorrectionService,
     private readonly closing: PurchaseInvoiceCloseService,
     private readonly reservations: ProjectReservationService,
+    private readonly draftLines: PurchaseInvoiceDraftLinesService,
   ) {}
 
   /**
@@ -290,6 +295,19 @@ export class PurchasingController {
       user.id,
       input.arrivedAfterCount,
     );
+  }
+
+  /**
+   * Lines added to a saved DRAFT invoice (card 174331a5): nothing moves until the receiving is closed, as for the draft's other lines.
+   */
+  @Post("invoices/:id/lines")
+  @RequirePermissions(PERMISSIONS.PURCHASING_MANAGE)
+  addDraftLines(
+    @Param("id") id: string,
+    @Body() input: AddPurchaseInvoiceLinesDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.draftLines.add(id, input, user.id);
   }
 
   @Post("invoices")

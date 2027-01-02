@@ -268,6 +268,12 @@ export interface CreatePurchaseInvoiceInput {
   lines: CreatePurchaseInvoiceLineInput[];
 }
 
+/** Lines added to a saved DRAFT invoice; writes onto the state the screen saw (409 STALE_WRITE if it changed). */
+export interface AddPurchaseInvoiceLinesInput {
+  expectedUpdatedAt: string;
+  lines: CreatePurchaseInvoiceLineInput[];
+}
+
 /** A piszkozat számla bevételezésének lezárása: a látott állapotra ír (409 STALE_WRITE, ha közben változott). */
 export interface ClosePurchaseInvoiceReceivingInput {
   expectedUpdatedAt: string;

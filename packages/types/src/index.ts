@@ -1109,6 +1109,7 @@ export type {
   ExpectedArrivalSource,
   PurchaseInvoiceLineCorrection,
   CorrectPurchaseInvoiceLinesInput,
+  AddPurchaseInvoiceLinesInput,
   ClosePurchaseInvoiceReceivingInput,
 } from "./purchasing.js";
 export {
