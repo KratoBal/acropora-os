@@ -10,6 +10,7 @@ import {
 import { MplNothingToCloseError } from "../../integrations/carriers/mpl-api.client.js";
 import type {
   CreateWebshopParcelInput,
+  ParcelCancelled,
   WebshopParcelService,
   WebshopParcelView,
 } from "../../integrations/carriers/webshop-parcel.service.js";
@@ -91,6 +92,7 @@ function setup(
     active?: { carrier: string; parcelNumber: string | null };
     dayClosedAt?: Date;
     cancelError?: CarrierError;
+    cancelResult?: ParcelCancelled;
     forgetError?: Error;
     /** What the saving of the close could not do, said to the page. */
     saveError?: string;
@@ -153,8 +155,24 @@ function setup(
     recordParcelCancelled: async (input: {
       orderId: string;
       parcelNumber: string;
+      carrier: string;
+      how?: string;
+      said?: string;
     }) => {
-      calls.push(`audit cancel ${input.orderId} ${input.parcelNumber}`);
+      calls.push(
+        `audit cancel ${input.orderId} ${input.parcelNumber}` +
+          (input.how ? ` ${input.carrier} ${input.how}` : "") +
+          (input.said ? ` (${input.said})` : ""),
+      );
+    },
+    recordParcelCancelUncertain: async (input: {
+      orderId: string;
+      carrier: string;
+      code: string;
+    }) => {
+      calls.push(
+        `audit uncertain ${input.orderId} ${input.carrier} ${input.code}`,
+      );
     },
     recordParcelReleased: async (input: { orderId: string }) => {
       calls.push(`audit release ${input.orderId}`);
@@ -182,6 +200,12 @@ function setup(
     cancelParcel: async (id: string) => {
       calls.push(`cancel ${id}`);
       if (over.cancelError) throw over.cancelError;
+      return over.cancelResult;
+    },
+    markDeletedAtCarrier: async (id: string, seen: string) => {
+      calls.push(`deleted there ${id} ${seen}`);
+      if (over.cancelError) throw over.cancelError;
+      return over.cancelResult;
     },
     labelPdf: async () => Buffer.from("%PDF"),
     tracking: async () => {
@@ -644,21 +668,13 @@ describe("WebshopOrderParcelService, cancelling an MPL parcel", () => {
     assert.equal(calls.length, 3);
   });
 
-  it("asks nobody for another carrier's parcel, nor after the day's close", async () => {
-    for (const [over, message] of [
-      [
-        { active: { ...active, carrier: "gls" } },
-        /ma csak MPL-nél lehet törölni/,
-      ],
-      [{ active, dayClosedAt: new Date() }, /már lezárta, nem törölhető/],
-    ] as const) {
-      const { calls, service } = setup(over);
-      await assert.rejects(service.cancel("order_38", USER), {
-        status: 409,
-        message,
-      });
-      assert.deepEqual(calls, []);
-    }
+  it("asks nobody after the day's close", async () => {
+    const { calls, service } = setup({ active, dayClosedAt: new Date() });
+    await assert.rejects(service.cancel("order_38", USER), {
+      status: 409,
+      message: /már lezárta, nem törölhető/,
+    });
+    assert.deepEqual(calls, []);
   });
 
   it("a refusal is said in the cancel's own words, and nothing is written down", async () => {
@@ -679,6 +695,105 @@ describe("WebshopOrderParcelService, cancelling an MPL parcel", () => {
       });
       assert.deepEqual(calls, ["cancel order_38"]);
     }
+  });
+});
+
+/*
+  A GLS OR FOXPOST PARCEL CANCELLED (card c66f0758). RED WHEN: a parcel made since the page was opened is cancelled in the seen one's place;
+  the refusal speaks of the Posta; an uncertain cancel leaves no trace; a cancel that did not happen here is written down.
+*/
+describe("WebshopOrderParcelService, cancelling a GLS or Foxpost parcel", () => {
+  const active = { carrier: "gls", parcelNumber: "5000000001" };
+  const seen = active.parcelNumber;
+
+  it("cancels the parcel on the page, and writes down how", async () => {
+    const { calls, service } = setup({
+      active,
+      cancelResult: { how: "deleted" },
+    });
+    await service.cancel("order_38", USER, seen);
+    assert.deepEqual(calls, [
+      "cancel order_38",
+      "audit cancel order_38 5000000001 gls deleted",
+      "forget order_38 5000000001",
+    ]);
+  });
+
+  it("another parcel in the seen one's place, or none, is not touched", async () => {
+    for (const over of [
+      { active: { ...active, parcelNumber: "5000000002" } },
+      {},
+    ]) {
+      const { calls, service } = setup(over);
+      for (const call of [
+        service.cancel("order_38", USER, seen),
+        service.cancelledAtCarrier("order_38", USER, seen),
+      ])
+        await assert.rejects(call, {
+          status: 409,
+          message: /közben megváltozott/,
+        });
+      assert.deepEqual(calls, []);
+    }
+  });
+
+  it("says each refusal in the carrier's own name, and writes down only the uncertain ones", async () => {
+    for (const [carrier, code, status, message, audited] of [
+      ["gls", "MOVED", 409, /már elindult/, false],
+      ["gls", "STANDING_UNKNOWN", 503, /nem történt semmi/, false],
+      ["gls", "REJECTED", 422, /^A GLS nem törölte a csomagot/, false],
+      ["gls", "TIMEOUT", 503, /a GLS felületén, mielőtt/, true],
+      ["foxpost", "SERVICE_UNAVAILABLE", 503, /^A Foxpost rendszere/, true],
+      ["foxpost", "UNEXPECTED_RESPONSE", 503, /a Foxpost felületén/, true],
+      ["foxpost", "PARCEL_CHANGED", 409, /közben megváltozott/, false],
+    ] as const) {
+      const { calls, service } = setup({
+        active: { ...active, carrier },
+        cancelError: new CarrierError(code, carrier),
+      });
+      await assert.rejects(service.cancel("order_38", USER, seen), {
+        status,
+        message,
+      });
+      assert.deepEqual(calls, [
+        "cancel order_38",
+        ...(audited ? [`audit uncertain order_38 ${carrier} ${code}`] : []),
+      ]);
+    }
+  });
+
+  it("a parcel deleted on the carrier's page is closed here with what the carrier said", async () => {
+    const { calls, service } = setup({
+      active,
+      cancelResult: { how: "by-hand", said: "tracking: empty" },
+    });
+    assert.deepEqual(await service.cancelledAtCarrier("order_38", USER, seen), {
+      order: { id: "order_38" },
+    });
+    assert.deepEqual(calls, [
+      "deleted there order_38 5000000001",
+      "audit cancel order_38 5000000001 gls by-hand (tracking: empty)",
+      "forget order_38 5000000001",
+    ]);
+  });
+
+  it("refused, it is not written down; and never for MPL", async () => {
+    const refused = setup({
+      active,
+      cancelError: new CarrierError("STILL_THERE", "gls"),
+    });
+    await assert.rejects(
+      refused.service.cancelledAtCarrier("order_38", USER, seen),
+      { status: 409, message: /még megvan/ },
+    );
+    assert.deepEqual(refused.calls, ["deleted there order_38 5000000001"]);
+
+    const mpl = setup({ active: { ...active, carrier: "mpl" } });
+    await assert.rejects(
+      mpl.service.cancelledAtCarrier("order_38", USER, seen),
+      { status: 409, message: /a napi zárásig/ },
+    );
+    assert.deepEqual(mpl.calls, []);
   });
 });
 

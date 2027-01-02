@@ -1048,6 +1048,11 @@ export type WebshopShippingNoticeOutcome =
         "mail_off" | "no_email" | "already_sent" | "stub" | "failed" | string;
     };
 
+/** The parcel to cancel: the number on the caller's page, so that a parcel made since is not touched (card c66f0758). */
+export interface WebshopOrderParcelCancel {
+  parcelNumber: string;
+}
+
 /** A cancelled parcel (card 0588e52b). `trackingLeft`: the shop could not be told, so the customer still sees the cancelled number. */
 export interface WebshopOrderParcelCancelResult {
   order: WebshopOrderDetail;

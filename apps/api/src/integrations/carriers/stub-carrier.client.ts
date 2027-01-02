@@ -6,6 +6,7 @@ import {
   type CarrierCode,
   type CreateParcelInput,
   type ParcelRef,
+  type ParcelStanding,
   type TrackingEvent,
 } from "./carrier.types.js";
 
@@ -39,6 +40,8 @@ export class StubCarrierClient implements CarrierClient {
       .toUpperCase();
     return {
       parcelNumber: `${STUB_PARCEL_PREFIX}${this.carrier.toUpperCase()}-${digest}`,
+      // GLS's own identifier, as the real one gives it: without it a parcel cannot be cancelled there
+      ...(this.carrier === "gls" ? { carrierParcelId: digest } : {}),
     };
   }
 
@@ -54,6 +57,13 @@ export class StubCarrierClient implements CarrierClient {
         at: null,
       },
     ];
+  }
+
+  /** A parcel here never moves. An old GLS row without the identifier stays what it is at the real one: undecided. */
+  async standing(parcel: ParcelRef): Promise<ParcelStanding> {
+    return this.carrier === "gls" && !parcel.carrierParcelId
+      ? { at: "unknown", said: "stub; no ParcelId" }
+      : { at: "untouched", said: "stub" };
   }
 
   async cancelParcel(): Promise<void> {}

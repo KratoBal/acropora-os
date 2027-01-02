@@ -6,6 +6,7 @@ import {
   type CarrierMode,
   type CreateParcelInput,
   type ParcelRef,
+  type ParcelStanding,
   type TrackingEvent,
 } from "./carrier.types.js";
 
@@ -46,6 +47,11 @@ export const GLS_API_URL: Record<Exclude<CarrierMode, "stub">, string> = {
 };
 
 const REQUEST_TIMEOUT_MS = 20_000;
+
+/** „The parcel's data arrived”: the one status a parcel has before GLS takes it over. */
+const GLS_DATA_ARRIVED = "51";
+/** Until this age a parcel GLS has no status for may be a fresh one; an older one's tracking may also have run out. */
+const GLS_FRESH_MS = 3 * 24 * 60 * 60_000;
 
 /**
  * A FELADÁSI CÍM (Balázs GLS-beállítása, emlék 2109: 1106 Budapest, Pesti
@@ -159,6 +165,10 @@ export const glsPasswordBytes = (password: string): number[] => [
 
 type GlsError = { ErrorCode?: number; ErrorDescription?: string };
 
+/** GLS's error codes alone: its text may name the buyer. */
+const glsErrorCodes = (errors: readonly GlsError[]): string =>
+  errors.map((e) => String(Number(e.ErrorCode))).join(", ") || "none";
+
 /** A WCF JSON a bajt-tombot szamok tombjekent adja; egyes valaszok base64-kent. */
 const bytesOf = (value: unknown): Buffer | null =>
   Array.isArray(value)
@@ -261,6 +271,12 @@ export class GlsApiClient implements CarrierClient {
     return parsed;
   }
 
+  private unauthorized(errors: readonly GlsError[]): boolean {
+    return errors.some((e) =>
+      /unauthori[sz]ed|login|password/i.test(e.ErrorDescription ?? ""),
+    );
+  }
+
   /** A 200-as valasz hibalistaja: az elso hiba a kodunk, a reszlet a naplora. */
   private throwIfErrors(
     operation: string,
@@ -271,11 +287,8 @@ export class GlsApiClient implements CarrierClient {
     const text = errors
       .map((e) => `${e.ErrorCode}: ${e.ErrorDescription}`)
       .join("; ");
-    const unauthorized = errors.some((e) =>
-      /unauthori[sz]ed|login|password/i.test(e.ErrorDescription ?? ""),
-    );
     throw new CarrierError(
-      unauthorized ? "NOT_CONFIGURED" : fallback,
+      this.unauthorized(errors) ? "NOT_CONFIGURED" : fallback,
       "gls",
       `${operation}: ${text}`,
     );
@@ -404,6 +417,53 @@ export class GlsApiClient implements CarrierClient {
     }));
   }
 
+  /**
+   * NOT MEASURED: what GLS says of a label made minutes ago, and of a deleted one (card c66f0758; the K2 and K4 trial orders show both).
+   * Until then a parcel without a status is untouched only when it is fresh AND its label can be read. The readable label says that GLS
+   * has the parcel, not that it has not moved: if it has, GLS decides at the delete. Nothing here is ever `gone`, no answer is known for it.
+   */
+  async standing(parcel: ParcelRef, createdAt: Date): Promise<ParcelStanding> {
+    const answer = await this.call<{
+      ParcelStatusList?: { StatusCode?: unknown }[] | null;
+      GetParcelStatusErrors?: GlsError[] | null;
+    }>("GetParcelStatuses", {
+      ParcelNumber: Number(parcel.parcelNumber),
+      ReturnPOD: false,
+      LanguageIsoCode: "HU",
+    });
+    const errors = answer.GetParcelStatusErrors ?? [];
+    if (this.unauthorized(errors))
+      throw new CarrierError("NOT_CONFIGURED", "gls", "standing");
+    if (!Array.isArray(answer.ParcelStatusList) && !errors.length)
+      throw new CarrierError(
+        "UNEXPECTED_RESPONSE",
+        "gls",
+        "standing: neither statuses nor errors",
+      );
+    const codes = (answer.ParcelStatusList ?? []).map((status) =>
+      String(status?.StatusCode ?? "?"),
+    );
+    const said = `tracking: ${codes.join(", ") || "empty"}, errors: ${glsErrorCodes(errors)}`;
+    if (codes.some((code) => code !== GLS_DATA_ARRIVED))
+      return { at: "moved", said };
+    if (!parcel.carrierParcelId)
+      return { at: "unknown", said: `${said}; no ParcelId` };
+    const label = await this.call<{
+      Labels?: unknown;
+      GetPrintedLabelsErrorList?: GlsError[] | null;
+    }>("GetPrintedLabels", { ParcelIdList: [Number(parcel.carrierParcelId)] });
+    const labelErrors = label.GetPrintedLabelsErrorList ?? [];
+    if (this.unauthorized(labelErrors))
+      throw new CarrierError("NOT_CONFIGURED", "gls", "standing");
+    const readable = !labelErrors.length && !!bytesOf(label.Labels)?.length;
+    const fresh = Date.now() - createdAt.getTime() < GLS_FRESH_MS;
+    return {
+      at: readable && (codes.length || fresh) ? "untouched" : "unknown",
+      said: `${said}; label: ${readable ? "readable" : "not readable"}, errors: ${glsErrorCodes(labelErrors)}`,
+    };
+  }
+
+  /** Cancelled only when GLS lists the parcel as deleted: an answer without errors alone does not say so. */
   async cancelParcel(parcel: ParcelRef): Promise<void> {
     if (!parcel.carrierParcelId) {
       throw new CarrierError(
@@ -412,16 +472,25 @@ export class GlsApiClient implements CarrierClient {
         "DeleteLabels needs the ParcelId",
       );
     }
-    const answer = await this.call<{ DeleteLabelsErrorList?: GlsError[] }>(
-      "DeleteLabels",
-      {
-        ParcelIdList: [Number(parcel.carrierParcelId)],
-      },
-    );
+    const id = Number(parcel.carrierParcelId);
+    const answer = await this.call<{
+      SuccessfullyDeletedList?: { ParcelId?: unknown }[] | null;
+      DeleteLabelsErrorList?: GlsError[];
+    }>("DeleteLabels", { ParcelIdList: [id] });
     this.throwIfErrors(
       "DeleteLabels",
       answer.DeleteLabelsErrorList,
       "REJECTED",
     );
+    if (
+      !(answer.SuccessfullyDeletedList ?? []).some(
+        (deleted) => Number(deleted?.ParcelId) === id,
+      )
+    )
+      throw new CarrierError(
+        "UNEXPECTED_RESPONSE",
+        "gls",
+        `DeleteLabels: not on the deleted list; answer keys: ${Object.keys(answer).join(", ")}`,
+      );
   }
 }

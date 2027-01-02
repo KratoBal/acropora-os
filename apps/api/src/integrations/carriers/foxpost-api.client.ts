@@ -6,6 +6,7 @@ import {
   type CarrierMode,
   type CreateParcelInput,
   type ParcelRef,
+  type ParcelStanding,
   type TrackingEvent,
   requireSize,
 } from "./carrier.types.js";
@@ -39,6 +40,9 @@ export const FOXPOST_API_URL: Record<Exclude<CarrierMode, "stub">, string> = {
 };
 
 const REQUEST_TIMEOUT_MS = 20_000;
+
+/** The `error` of the answer about a parcel Foxpost does not have. */
+const FOXPOST_NOT_FOUND = "NOT_FOUND_PARCEL";
 
 /**
  * `isWeb`, by Foxpost's own guide: whether the parcel shows on foxpost.hu under „Csomagjaim”; the sandbox takes only `false`. Sent as
@@ -330,6 +334,46 @@ export class FoxpostApiClient implements CarrierClient {
       // Foxpost writes its own local time without a zone (card d5dbd4d0)
       at: trace.statusDate ? parseBudapestTime(trace.statusDate) : null,
     }));
+  }
+
+  /**
+   * At least one CREATE is needed to call it untouched: an answer without the event list, or an empty one, decides nothing. That a made
+   * and labelled parcel has CREATE alone, and that a deleted one is answered with NOT_FOUND_PARCEL, was measured live (2027-01-01).
+   */
+  async standing({ parcelNumber }: ParcelRef): Promise<ParcelStanding> {
+    const response = await this.request(
+      `/api/tracking/${encodeURIComponent(parcelNumber)}`,
+      { method: "GET" },
+    );
+    if (!response.ok) {
+      const answer = (await response
+        .clone()
+        .json()
+        .catch(() => null)) as { error?: unknown } | null;
+      if (response.status < 500 && answer?.error === FOXPOST_NOT_FOUND)
+        return { at: "gone", said: FOXPOST_NOT_FOUND };
+      throw await this.failure(response, "standing");
+    }
+    const body = (await response.json().catch(() => null)) as {
+      traces?: unknown;
+    } | null;
+    if (!Array.isArray(body?.traces))
+      throw new CarrierError(
+        "UNEXPECTED_RESPONSE",
+        "foxpost",
+        "standing: no traces",
+      );
+    const codes = body.traces.map((trace) =>
+      String((trace as { status?: unknown } | null)?.status ?? "?"),
+    );
+    return {
+      at: !codes.length
+        ? "unknown"
+        : codes.every((code) => code === "CREATE")
+          ? "untouched"
+          : "moved",
+      said: `tracking: ${codes.join(", ") || "empty"}`,
+    };
   }
 
   async cancelParcel({ parcelNumber }: ParcelRef): Promise<void> {

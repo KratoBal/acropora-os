@@ -78,8 +78,23 @@ export interface ParcelRef {
   carrierParcelId?: string | null;
 }
 
+/**
+ * WHERE A PARCEL STANDS AT THE CARRIER, asked before it is cancelled and after a cancel whose answer proves nothing (card c66f0758).
+ *   untouched  the carrier has it, and its tracking shows nothing beyond the parcel's own creation
+ *   moved      the tracking shows a later event
+ *   gone       the carrier itself says it has no such parcel
+ *   unknown    it answered, and the answer decides nothing
+ * A carrier that cannot be asked is an error, never `unknown`. `said` is the carrier's codes for the log, never its free text.
+ */
+export interface ParcelStanding {
+  at: "untouched" | "moved" | "gone" | "unknown";
+  said: string;
+}
+
 export interface CarrierClient {
   readonly carrier: CarrierCode;
+  /** Absent: the carrier's own answer to the cancel decides alone (MPL, until the day's close). */
+  standing?(parcel: ParcelRef, createdAt: Date): Promise<ParcelStanding>;
   createParcel(input: CreateParcelInput): Promise<ParcelRef>;
   labelPdf(parcel: ParcelRef): Promise<Buffer>;
   tracking(parcel: ParcelRef): Promise<TrackingEvent[]>;
@@ -104,6 +119,14 @@ export type CarrierErrorCode =
   | "NO_PARCEL"
   | "REJECTED"
   | "UNEXPECTED_RESPONSE"
+  /** the parcel already moved at the carrier: nothing was called to cancel it */
+  | "MOVED"
+  /** the carrier did not say where the parcel stands, before the cancel: nothing was called */
+  | "STANDING_UNKNOWN"
+  /** marked as deleted at the carrier, and the carrier still has it */
+  | "STILL_THERE"
+  /** not the parcel the caller saw, or somebody else cancelled it in the meantime */
+  | "PARCEL_CHANGED"
   /** the connection is read-only (`live-read`): no shipment is created or cancelled from here (card 6ae05968) */
   | "READ_ONLY";
 
@@ -130,6 +153,14 @@ export const CARRIER_ERROR_MESSAGE: Record<CarrierErrorCode, string> = {
     "A szállító elutasította a csomagot. Ellenőrizd a rendelés adatait, és próbáld újra.",
   UNEXPECTED_RESPONSE:
     "A szállító válasza nem értelmezhető, de a csomag nála már létrejöhetett. Ne add fel újra, mert kettő lehet belőle: előbb nézd meg a szállító felületén.",
+  MOVED:
+    "A csomag a szállítónál már elindult, innen nem törölhető. A szállítóval kell rendezni.",
+  STANDING_UNKNOWN:
+    "A szállító most nem mondta meg, hol tart a csomag, ezért nem történt semmi. Próbáld újra néhány perc múlva.",
+  STILL_THERE:
+    "A szállító szerint ez a csomag még megvan. Előbb a szállító felületén töröld.",
+  PARCEL_CHANGED:
+    "A rendelés csomagja közben megváltozott. Frissítsd az oldalt, és nézd meg, melyik csomagja él.",
   READ_ONLY:
     "A szállító kapcsolata csak olvasó módban fut (követés): csomagot innen most nem lehet feladni vagy lemondani. A csomagot a szállító felületén add fel.",
 };

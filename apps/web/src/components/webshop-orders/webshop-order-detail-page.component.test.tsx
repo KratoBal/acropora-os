@@ -76,6 +76,7 @@ const api = vi.hoisted(() => ({
   parcelLabel: vi.fn(),
   releaseParcel: vi.fn(),
   cancelParcel: vi.fn(),
+  parcelCancelledAtCarrier: vi.fn(),
   parcelTracking: vi.fn(),
   loyalty: vi.fn(),
   adjustLoyalty: vi.fn(),
@@ -381,6 +382,7 @@ beforeEach(() => {
   api.parcelLabel.mockReset();
   api.releaseParcel.mockReset();
   api.cancelParcel.mockReset();
+  api.parcelCancelledAtCarrier.mockReset();
   billing.pdf.mockReset();
 });
 
@@ -2677,6 +2679,12 @@ describe("WebshopOrderDetailPage", () => {
     fireEvent.click(
       within(card).getByRole("button", { name: "Csomag törlése" }),
     );
+    // the other way out is GLS's and Foxpost's: an MPL parcel has the day's close
+    expect(
+      within(card).queryByRole("button", {
+        name: "Már törölték a szállítónál",
+      }),
+    ).toBeNull();
     expect(api.cancelParcel).not.toHaveBeenCalled();
     const dialog = await screen.findByRole("dialog");
     expect(dialog.textContent).toMatch(/PNRB250000092/);
@@ -2690,11 +2698,14 @@ describe("WebshopOrderDetailPage", () => {
     expect(within(card).getByRole("status").textContent).toMatch(
       /^A csomagot töröltük\. Új csomag adható fel\.$/,
     );
-    expect(api.cancelParcel).toHaveBeenCalledWith("token", "order_38");
+    // the parcel on the page, so that one made since is not cancelled in its place (card c66f0758)
+    expect(api.cancelParcel).toHaveBeenCalledWith("token", "order_38", {
+      parcelNumber: "PNRB250000092",
+    });
   });
 
   // card 16852913, acrobot 85179: RED WHEN closing the order as unsuccessful does not say that the MPL parcel is cancelled first, or
-  // says it where there is nothing to cancel: a parcel the day's close took, another carrier's, another step
+  // says it where there is nothing to cancel: a parcel the day's close took, another step. GLS and Foxpost since card c66f0758
   it.each([
     ["an MPL parcel still open", {}, "closed_unsuccessfully", true],
     ["another step", {}, "stocking", false],
@@ -2704,7 +2715,8 @@ describe("WebshopOrderDetailPage", () => {
       "closed_unsuccessfully",
       false,
     ],
-    ["a GLS parcel", { carrier: "GLS" }, "closed_unsuccessfully", false],
+    ["a GLS parcel", { carrier: "GLS" }, "closed_unsuccessfully", true],
+    ["a Foxpost parcel", { carrier: "FOXPOST" }, "closed_unsuccessfully", true],
   ] as const)(
     "the unsuccessful close asks for the parcel's cancel first: %s",
     async (_name, parcel, to, said) => {
@@ -2791,7 +2803,7 @@ describe("WebshopOrderDetailPage", () => {
     expect(within(card).getByText("PNRB250000092")).toBeTruthy();
   });
 
-  it("no cancelling after the day's close, and none for GLS", async () => {
+  it("no cancelling after the day's close", async () => {
     api.detail.mockResolvedValue(
       withParcel({
         carrier: "MPL",
@@ -2799,24 +2811,91 @@ describe("WebshopOrderDetailPage", () => {
         dayClosedAt: "2026-12-28T15:00:00.000Z",
       }),
     );
-    const { unmount } = render(
-      createElement(WebshopOrderDetailPage, { id: "order_38" }),
-    );
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
     const card = await screen.findByRole("region", { name: "Szállítás" });
     expect(card.textContent).toMatch(/zárása lezárta.*már nem törölhető/);
     expect(
       within(card).queryByRole("button", { name: "Csomag törlése" }),
     ).toBeNull();
-    unmount();
-    api.detail.mockResolvedValue(withParcel({ carrier: "GLS" }));
+  });
+
+  /*
+    A GLS OR FOXPOST PARCEL (card c66f0758). RED WHEN: it cannot be cancelled from here, the question speaks of the Posta, or the parcel
+    deleted on the carrier's page is closed without the colleague saying that they looked.
+  */
+  it.each([
+    ["GLS", "Törlöd a GLS-csomagot?", /A GLS törli/],
+    ["FOXPOST", "Törlöd a Foxpost-csomagot?", /A Foxpost törli/],
+  ] as const)(
+    "a %s parcel is cancelled with its own carrier's question",
+    async (carrier, title, words) => {
+      api.detail.mockResolvedValue(
+        withParcel({ carrier, parcelNumber: "5000000001" }),
+      );
+      api.cancelParcel.mockResolvedValue({ order: invoiced });
+      render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+      const card = await screen.findByRole("region", { name: "Szállítás" });
+      fireEvent.click(
+        within(card).getByRole("button", { name: "Csomag törlése" }),
+      );
+      const dialog = await screen.findByRole("dialog", { name: title });
+      expect(dialog.textContent).toMatch(words);
+      expect(dialog.textContent).toMatch(/Ha a csomag már elindult, nem/);
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Csomag törlése" }),
+      );
+      expect((await within(card).findByRole("status")).textContent).toBe(
+        "A csomagot töröltük. Új csomag adható fel.",
+      );
+      expect(api.cancelParcel).toHaveBeenCalledWith("token", "order_38", {
+        parcelNumber: "5000000001",
+      });
+      expect(api.parcelCancelledAtCarrier).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a parcel deleted on the carrier's page is closed here only after the colleague says they looked", async () => {
+    api.detail.mockResolvedValue(
+      withParcel({ carrier: "GLS", parcelNumber: "5000000001" }),
+    );
+    api.parcelCancelledAtCarrier.mockResolvedValue({ order: invoiced });
     render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
-    const gls = await screen.findByRole("region", { name: "Szállítás" });
-    expect(
-      within(gls).getByRole("button", { name: "Címke nyomtatása" }),
-    ).toBeTruthy();
-    expect(
-      within(gls).queryByRole("button", { name: "Csomag törlése" }),
-    ).toBeNull();
+    const card = await screen.findByRole("region", { name: "Szállítás" });
+    const open = () =>
+      fireEvent.click(
+        within(card).getByRole("button", {
+          name: "Már törölték a szállítónál",
+        }),
+      );
+    open();
+    const dialog = () =>
+      screen.getByRole("dialog", { name: "Már törölték a GLS-nél?" });
+    const yes = () =>
+      within(dialog()).getByRole("button", {
+        name: "Törölve van a szállítónál",
+      }) as HTMLButtonElement;
+    expect(yes().disabled).toBe(true);
+    const looked = () =>
+      within(dialog()).getByRole("checkbox", {
+        name: /Megnéztem a GLS felületén.*ott törölt/,
+      });
+    fireEvent.click(looked());
+    expect(yes().disabled).toBe(false);
+    // asked again after a step back, it is not answered in advance
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Mégsem" }));
+    open();
+    expect(yes().disabled).toBe(true);
+    fireEvent.click(looked());
+    fireEvent.click(yes());
+    expect((await within(card).findByRole("status")).textContent).toBe(
+      "A csomag itt is töröltnek számít. Új csomag adható fel.",
+    );
+    expect(api.parcelCancelledAtCarrier).toHaveBeenCalledWith(
+      "token",
+      "order_38",
+      { parcelNumber: "5000000001" },
+    );
+    expect(api.cancelParcel).not.toHaveBeenCalled();
   });
 
   it("an uncertain parcel offers the release, not a new parcel", async () => {

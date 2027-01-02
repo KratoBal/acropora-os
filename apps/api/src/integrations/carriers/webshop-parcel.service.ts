@@ -10,6 +10,7 @@ import {
   type ParcelDestination,
   type ParcelRef,
   type ParcelSize,
+  type ParcelStanding,
   type TrackingEvent,
 } from "./carrier.types.js";
 import { carrierClientFor } from "./carrier-client.factory.js";
@@ -58,6 +59,12 @@ export interface CreateWebshopParcelInput {
   /** A szallitonak szolo uzenet (Foxpost: `deliveryNote`). */
   courierNote?: string;
   createdByUserId?: string | null;
+}
+
+/** How a parcel came to be cancelled: now at the carrier, found missing there, or said by a person. `said`: the carrier's codes. */
+export interface ParcelCancelled {
+  how: "deleted" | "already-gone" | "by-hand";
+  said?: string;
 }
 
 /** Amit a Rendelesek oldal lat egy rendeles csomagjarol. */
@@ -173,14 +180,97 @@ export class WebshopParcelService {
   /**
    * A csomag lemondasa: elobb a szallitonal, es csak ha ott sikerult, nalunk.
    * Ha a szallito nem engedi (pl. mar uton van), a sor ACTIVE marad.
+   *
+   * GLS and Foxpost (card c66f0758): only a parcel that has not moved, so the carrier is asked first, and nothing is called when it
+   * does not say. An answer that proves nothing leaves the parcel ACTIVE, unless the carrier then says that it has no such parcel.
+   * `seen`: the number the caller looked at; another parcel in its place is not cancelled.
    */
-  async cancelParcel(commerceOrderId: string): Promise<void> {
-    const parcel = await this.confirmedParcel(commerceOrderId);
-    await this.clients(parcel.carrier as CarrierCode).cancelParcel({
+  async cancelParcel(
+    commerceOrderId: string,
+    seen?: string,
+  ): Promise<ParcelCancelled> {
+    const parcel = await this.confirmedParcel(commerceOrderId, seen);
+    const client = this.clients(parcel.carrier as CarrierCode);
+    const ref: ParcelRef = {
+      parcelNumber: parcel.parcelNumber!,
+      carrierParcelId: parcel.carrierParcelId,
+    };
+    const before = await this.standingOf(parcel, client, ref);
+    if (before?.at === "moved")
+      throw new CarrierError("MOVED", client.carrier, before.said);
+    if (before?.at === "unknown")
+      throw new CarrierError("STANDING_UNKNOWN", client.carrier, before.said);
+    if (before?.at === "gone")
+      return this.markCancelled(parcel.id, client.carrier, {
+        how: "already-gone",
+        said: before.said,
+      });
+    try {
+      await client.cancelParcel(ref);
+    } catch (error) {
+      const after = await client
+        .standing?.(ref, parcel.createdAt)
+        .catch(() => null);
+      if (after?.at !== "gone") throw error;
+    }
+    return this.markCancelled(parcel.id, client.carrier, { how: "deleted" });
+  }
+
+  /**
+   * A parcel somebody deleted on the carrier's own page (card c66f0758): only our side is closed. The carrier is asked here too, and a
+   * parcel it still has, or one that moved, stays; when it cannot be asked, nothing happens. Only an answer that decides nothing leaves
+   * it to the person's word.
+   */
+  async markDeletedAtCarrier(
+    commerceOrderId: string,
+    seen: string,
+  ): Promise<ParcelCancelled> {
+    const parcel = await this.confirmedParcel(commerceOrderId, seen);
+    const client = this.clients(parcel.carrier as CarrierCode);
+    const standing = await this.standingOf(parcel, client, {
       parcelNumber: parcel.parcelNumber!,
       carrierParcelId: parcel.carrierParcelId,
     });
-    await this.repository.markCancelled(parcel.id);
+    if (!standing) throw new CarrierError("STANDING_UNKNOWN", client.carrier);
+    if (standing.at === "moved")
+      throw new CarrierError("MOVED", client.carrier, standing.said);
+    if (standing.at === "untouched")
+      throw new CarrierError("STILL_THERE", client.carrier, standing.said);
+    return this.markCancelled(parcel.id, client.carrier, {
+      how: standing.at === "gone" ? "already-gone" : "by-hand",
+      said: standing.said,
+    });
+  }
+
+  /** Null where the carrier is not asked; a failure to ask is said as one, because nothing was called yet. */
+  private async standingOf(
+    parcel: WebshopParcel,
+    client: CarrierClient,
+    ref: ParcelRef,
+  ): Promise<ParcelStanding | null> {
+    if (!client.standing) return null;
+    try {
+      return await client.standing(ref, parcel.createdAt);
+    } catch (error) {
+      if (error instanceof CarrierError && error.code !== "NOT_CONFIGURED")
+        throw new CarrierError(
+          "STANDING_UNKNOWN",
+          client.carrier,
+          `${error.code}${error.detail ? `: ${error.detail}` : ""}`,
+        );
+      throw error;
+    }
+  }
+
+  /** Our row, once: if somebody else closed it in the meantime, this call reports no cancelling of its own. */
+  private async markCancelled(
+    id: string,
+    carrier: CarrierCode,
+    result: ParcelCancelled,
+  ): Promise<ParcelCancelled> {
+    if (!(await this.repository.markCancelled(id)))
+      throw new CarrierError("PARCEL_CHANGED", carrier);
+    return result;
   }
 
   /**
@@ -232,11 +322,14 @@ export class WebshopParcelService {
 
   private async confirmedParcel(
     commerceOrderId: string,
+    seen?: string,
   ): Promise<WebshopParcel> {
     const parcel = await this.repository.findActive(commerceOrderId);
     if (!parcel) throw new CarrierError("NO_PARCEL", null);
     if (!parcel.parcelNumber)
       throw new CarrierError("UNCONFIRMED", parcel.carrier as CarrierCode);
+    if (seen !== undefined && parcel.parcelNumber !== seen)
+      throw new CarrierError("PARCEL_CHANGED", parcel.carrier as CarrierCode);
     return parcel;
   }
 

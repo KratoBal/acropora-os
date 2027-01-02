@@ -24,11 +24,17 @@ import {
 } from "@acropora/types";
 
 import {
+  CARRIER_ERROR_MESSAGE,
+  type CarrierCode,
   CarrierError,
   type CarrierErrorCode,
 } from "../../integrations/carriers/carrier.types.js";
 import { MplNothingToCloseError } from "../../integrations/carriers/mpl-api.client.js";
-import { WebshopParcelService } from "../../integrations/carriers/webshop-parcel.service.js";
+import {
+  type ParcelCancelled,
+  WebshopParcelService,
+  type WebshopParcelView,
+} from "../../integrations/carriers/webshop-parcel.service.js";
 import {
   cardPaymentOf,
   parcelPaymentRefusal,
@@ -85,7 +91,52 @@ const HTTP_OF: Record<CarrierErrorCode, number> = {
   UNCONFIRMED: 409,
   NO_PARCEL: 404,
   READ_ONLY: 409,
+  MOVED: 409,
+  STANDING_UNKNOWN: 503,
+  STILL_THERE: 409,
+  PARCEL_CHANGED: 409,
 };
+
+/** The cancel was called, and its answer does not say whether the parcel is gone. */
+const MAYBE_CANCELLED: ReadonlySet<CarrierErrorCode> = new Set([
+  "TIMEOUT",
+  "SERVICE_UNAVAILABLE",
+  "UNEXPECTED_RESPONSE",
+]);
+
+/** The carrier in a sentence: who („A Posta”), where („a Postánál”), and its page („a Posta felületén”). */
+const CARRIER_WORDS: Record<
+  CarrierCode,
+  { who: string; where: string; page: string }
+> = {
+  mpl: { who: "A Posta", where: "a Postánál", page: "a Posta felületén" },
+  gls: { who: "A GLS", where: "a GLS-nél", page: "a GLS felületén" },
+  foxpost: {
+    who: "A Foxpost",
+    where: "a Foxpostnál",
+    page: "a Foxpost felületén",
+  },
+};
+
+/** What a failed cancel says: the shared sentences speak of making a parcel. */
+function cancelSentences(
+  carrier: CarrierCode,
+  known: boolean,
+): Partial<Record<CarrierErrorCode, string>> {
+  const { who, where, page } = CARRIER_WORDS[carrier];
+  const refused =
+    carrier === "mpl"
+      ? "A Posta nem törölte a csomagot: vagy már lezárták a napját, vagy a Postánál már törölve van. Nézd meg a Posta felületén."
+      : `${who} nem törölte a csomagot: vagy már átvette, vagy ${where} már törölve van. Nézd meg ${page}.`;
+  return {
+    REJECTED: refused,
+    // our parcel is there, so this is the carrier's own „not found”, not an order without a parcel
+    ...(known ? { NO_PARCEL: refused } : {}),
+    SERVICE_UNAVAILABLE: `${who} rendszere hibát jelzett, vagy megszakadt a kapcsolat. A csomag nála már törölve lehet: nézd meg ${page}, mielőtt újra próbálod.`,
+    UNEXPECTED_RESPONSE: `${who} válasza nem értelmezhető, a csomag nála már törölve lehet. Nézd meg ${page}, mielőtt újra próbálod.`,
+    TIMEOUT: `${who} nem válaszolt időben, a csomag nála már törölve lehet. Nézd meg ${page}, mielőtt újra próbálod.`,
+  };
+}
 
 /**
  * A WEBSHOP RENDELÉS CSOMAGJA (Rendelések, 5. PR). A létrehozás, a címke és a
@@ -307,45 +358,103 @@ export class WebshopOrderParcelService {
   }
 
   /**
-   * AN MPL PARCEL CANCELLED AT THE POSTA (card 0588e52b; acrobot 84897), so that the order can get a new one. Only until the day's close,
-   * the Posta's own rule; what we know to be closed is not even asked. GLS and Foxpost are left out on purpose, a separate decision.
+   * A PARCEL CANCELLED AT ITS CARRIER, so that the order can get a new one. MPL (card 0588e52b; acrobot 84897): only until the day's
+   * close, the Posta's own rule; what we know to be closed is not even asked. GLS and Foxpost (card c66f0758): only a parcel that has
+   * not moved, and it is gone here only when the carrier's answer proves it. `seen`: the parcel number on the caller's page.
    */
   async cancel(
     orderId: string,
     user: AuthenticatedUser,
+    seen?: string,
     now = new Date(),
   ): Promise<WebshopOrderParcelCancelResult> {
-    const parcel = (await this.parcels.activeParcelsFor([orderId]))[orderId];
-    if (parcel && parcel.carrier !== "mpl")
-      throw new ConflictException(
-        "Csomagot az OS-ből ma csak MPL-nél lehet törölni, a többit a szállító felületén.",
-      );
-    if (parcel?.parcelNumber) {
+    const parcel = await this.seenParcel(orderId, seen);
+    if (parcel?.parcelNumber && parcel.carrier === "mpl") {
       const closedAt = await this.repository.mplDayClosedAt(
         parcel.parcelNumber,
       );
       if (closedAt) throw new ConflictException(MPL_CLOSED);
     }
-    const refused =
-      "A Posta nem törölte a csomagot: vagy már lezárták a napját, vagy a Postánál már törölve van. Nézd meg a Posta felületén.";
-    await this.carrier(() => this.parcels.cancelParcel(orderId), undefined, {
-      REJECTED: refused,
-      // our parcel is there, so this is the Posta's own „not found”, not an order without a parcel
-      ...(parcel?.parcelNumber ? { NO_PARCEL: refused } : {}),
-      SERVICE_UNAVAILABLE:
-        "A Posta rendszere hibát jelzett, vagy megszakadt a kapcsolat. A csomag nála már törölve lehet: nézd meg a Posta felületén, mielőtt újra próbálod.",
-      UNEXPECTED_RESPONSE:
-        "A Posta válasza nem értelmezhető, a csomag nála már törölve lehet. Nézd meg a Posta felületén, mielőtt újra próbálod.",
-      TIMEOUT:
-        "A Posta nem válaszolt időben, a csomag nála már törölve lehet. Nézd meg a Posta felületén, mielőtt újra próbálod.",
-    });
-    const parcelNumber = parcel!.parcelNumber!;
+    const done = await this.carrier(
+      () =>
+        this.parcels
+          .cancelParcel(orderId, parcel?.parcelNumber ?? undefined)
+          .catch(async (error: unknown) => {
+            if (
+              parcel &&
+              parcel.carrier !== "mpl" &&
+              error instanceof CarrierError &&
+              MAYBE_CANCELLED.has(error.code)
+            )
+              await this.repository
+                .recordParcelCancelUncertain({
+                  userId: user.id,
+                  orderId,
+                  carrier: parcel.carrier,
+                  code: error.code,
+                })
+                // best effort: the colleague's answer does not change because the trace was not written
+                .catch((auditError: unknown) =>
+                  this.logger.warn(
+                    `uncertain cancel audit failed: ${auditError instanceof Error ? auditError.name : "UNKNOWN"}`,
+                  ),
+                );
+            throw error;
+          }),
+      undefined,
+      cancelSentences(parcel?.carrier ?? "mpl", !!parcel?.parcelNumber),
+    );
+    return this.afterCancel(orderId, user, parcel!, done, now);
+  }
+
+  /**
+   * THE PARCEL WAS DELETED ON THE CARRIER'S OWN PAGE (card c66f0758): the order is stuck on it until somebody says so here. GLS and Foxpost
+   * only, MPL has the day's close. The carrier is asked, and what it said is written down beside the person.
+   */
+  async cancelledAtCarrier(
+    orderId: string,
+    user: AuthenticatedUser,
+    seen: string,
+    now = new Date(),
+  ): Promise<WebshopOrderParcelCancelResult> {
+    const parcel = await this.seenParcel(orderId, seen);
+    if (parcel?.carrier === "mpl")
+      throw new ConflictException(
+        "MPL-csomagot itt a „Csomag törlése” gombbal lehet törölni, a napi zárásig.",
+      );
+    const done = await this.carrier(() =>
+      this.parcels.markDeletedAtCarrier(orderId, seen),
+    );
+    return this.afterCancel(orderId, user, parcel!, done, now);
+  }
+
+  /** The order's parcel, if it is the one on the caller's page: another one, made since, is not touched. */
+  private async seenParcel(
+    orderId: string,
+    seen: string | undefined,
+  ): Promise<WebshopParcelView | undefined> {
+    const parcel = (await this.parcels.activeParcelsFor([orderId]))[orderId];
+    if (seen !== undefined && parcel?.parcelNumber !== seen)
+      throw new ConflictException(CARRIER_ERROR_MESSAGE.PARCEL_CHANGED);
+    return parcel;
+  }
+
+  private async afterCancel(
+    orderId: string,
+    user: AuthenticatedUser,
+    parcel: WebshopParcelView,
+    done: ParcelCancelled | undefined,
+    now: Date,
+  ): Promise<WebshopOrderParcelCancelResult> {
+    const parcelNumber = parcel.parcelNumber!;
     await this.repository.recordParcelCancelled({
       userId: user.id,
       orderId,
       parcelNumber,
+      carrier: parcel.carrier,
+      ...done,
     });
-    // the parcel is gone at the Posta whatever the shop answers: a failure here is said beside the result, not as a failed cancel
+    // the parcel is gone at the carrier whatever the shop answers: a failure here is said beside the result, not as a failed cancel
     const trackingLeft = await this.orders
       .forgetParcelNumber(orderId, parcelNumber)
       .then(() => false)
