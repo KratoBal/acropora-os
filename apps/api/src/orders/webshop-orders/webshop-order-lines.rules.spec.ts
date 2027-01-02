@@ -140,7 +140,7 @@ describe("lineTotalLimits", () => {
   it("a captured card: down freely, back up to what was taken and not returned, no further", () => {
     const taken = {
       ...waiting,
-      payment: { ...payment, captured: 5000 },
+      payment: { ...payment, state: "CAPTURED" as const, captured: 5000 },
     };
     assert.equal(to(taken, 1000), null);
     assert.equal(lineTotalLimits(taken)?.paid, 5000);
@@ -149,9 +149,23 @@ describe("lineTotalLimits", () => {
     const returned = {
       ...taken,
       total: 1000,
-      payment: { ...taken.payment, refunded: 4000 },
+      payment: {
+        ...taken.payment,
+        state: "PARTIALLY_REFUNDED" as const,
+        refunded: 4000,
+      },
     };
     assert.match(to(returned, 1001) ?? "", /1\u00a0000 Ft/);
+  });
+
+  it("a waiting hold with a difference paid on top: the order may still be raised", () => {
+    const topped = {
+      ...waiting,
+      total: 7100,
+      payment: { ...payment, authorized: 4700, captured: 2400 },
+    };
+    assert.equal(lineTotalLimits(topped), undefined);
+    assert.equal(to(topped, 9000), null);
   });
 
   it("an advance, or credits that paid it all: no more than now, in its own words; less goes", () => {
