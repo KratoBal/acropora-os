@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Redirect, useLocalSearchParams } from "expo-router";
 import {
   ActivityIndicator,
+  Alert,
   Linking,
   Pressable,
   RefreshControl,
@@ -16,6 +17,7 @@ import { OrderStatusBadge } from "@/components/orders/OrderStatusBadge";
 import { getUnasOrder } from "@/lib/api/orders";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { getWebshopCapabilities } from "@/lib/auth/webshop-authorization";
+import { openInvoiceLink } from "@/lib/orders/invoice-link";
 import {
   formatDateTime,
   formatMoney,
@@ -191,7 +193,10 @@ export default function OrderDetailScreen() {
                       <Pressable
                         accessibilityRole="link"
                         onPress={() =>
-                          void Linking.openURL(invoice.externalUrl!)
+                          openInvoiceLink(invoice.externalUrl!, {
+                            open: (url) => void Linking.openURL(url),
+                            refuse: (message) => Alert.alert("Számla", message),
+                          })
                         }
                         style={styles.linkButton}
                       >
