@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { Injectable } from "@nestjs/common";
 import { Prisma, Repository, prisma } from "@acropora/database";
+import { huLayoutScanCandidate } from "@acropora/types";
 import type {
   CustomerAddress,
   CustomerDetail,
@@ -46,6 +47,20 @@ const EXTERNAL_ENTITY_TYPE = "Customer";
  */
 export function customerSearchPattern(search: string): string {
   return `%${search.trim().replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+}
+
+/**
+ * A CODE READ ON A COMPUTER SET TO ANOTHER KEYBOARD LAYOUT (`ö` for 0, `ü` for the dash; card 2f75a0ff). The typed text is looked up
+ * first, because names hold these letters too; only when it finds nobody is it turned back and looked up again.
+ */
+export async function findWithScanFallback<T>(
+  search: string,
+  find: (text: string) => Promise<T[]>,
+): Promise<T[]> {
+  const found = await find(search);
+  if (found.length > 0) return found;
+  const candidate = huLayoutScanCandidate(search.trim());
+  return candidate === null ? found : find(candidate);
 }
 
 /**
@@ -196,7 +211,9 @@ export class CustomersRepository extends Repository {
       ? await this.loadUnasCustomerIds()
       : null;
     const searchCustomerIds = query.search?.trim()
-      ? await this.searchCustomerIds(query.search)
+      ? await findWithScanFallback(query.search, (text) =>
+          this.searchCustomerIds(text),
+        )
       : null;
     // Two id sets can apply at once (origin and search), so each is its own
     // AND term: a spread `id` key would let the second silently replace the

@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   customerSearchPattern,
+  findWithScanFallback,
   taxNumberSearchKey,
 } from "./customers.repository.js";
 
@@ -39,5 +40,41 @@ describe("taxNumberSearchKey (acrobot 28132)", () => {
       null,
       null,
     ]);
+  });
+});
+
+// A card read on the shop's Mac comes out with `ö` for 0 and `ü` for the dash. What must fail: the read code finding nobody, or a
+// name that really holds these letters being turned into something else before it was looked for as typed.
+describe("findWithScanFallback", () => {
+  const asked: string[] = [];
+  const find = (rows: Record<string, string[]>) => async (text: string) => {
+    asked.push(text);
+    return rows[text] ?? [];
+  };
+  const number = "VEVO-20270102-101530-0A3F";
+
+  it("finds the customer of a code read with the wrong layout", async () => {
+    asked.length = 0;
+    const read = "VEVOü2ö27ö1ö2ü1ö153öüöA3F";
+    assert.deepEqual(
+      await findWithScanFallback(read, find({ [number]: ["c1"] })),
+      ["c1"],
+    );
+    assert.deepEqual(asked, [read, number]);
+  });
+
+  it("keeps a name that finds somebody as typed", async () => {
+    asked.length = 0;
+    assert.deepEqual(
+      await findWithScanFallback("Kövér", find({ Kövér: ["c2"] })),
+      ["c2"],
+    );
+    assert.deepEqual(asked, ["Kövér"]);
+  });
+
+  it("asks once when there is nothing to turn back", async () => {
+    asked.length = 0;
+    assert.deepEqual(await findWithScanFallback("Nagy", find({})), []);
+    assert.deepEqual(asked, ["Nagy"]);
   });
 });

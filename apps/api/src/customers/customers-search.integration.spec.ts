@@ -157,6 +157,14 @@ describe(
       );
     });
 
+    // a customer number read on a computer set to another layout: `ö` for 0, `ü` for the dash (card 2f75a0ff)
+    it("a customer number read with the wrong layout finds the row", async () => {
+      const typed = `${CUSTOMER_PREFIX}zoo-${suffix}`
+        .replaceAll("0", "ö")
+        .replaceAll("-", "ü");
+      assert.deepEqual(await found(typed), [ids.zoo]);
+    });
+
     it("% and _ are literal, not wildcards", async () => {
       assert.deepEqual(await found(`100% Kft ${suffix}`), [ids.percent]);
       assert.deepEqual(await found(`1_00 Kft ${suffix}`), []);
