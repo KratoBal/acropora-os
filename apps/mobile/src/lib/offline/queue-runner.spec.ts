@@ -6,6 +6,7 @@ import {
   describeUnresolvedRecordings,
   drainQueue,
   nextQueueMessage,
+  pinSession,
 } from "./queue-runner";
 import type { SyncQueueRow } from "./sync-queue";
 
@@ -373,5 +374,62 @@ describe("a kezdőlap mondata egy kör után", () => {
       ),
       "Minden várakozó felvitel felment (1).",
     );
+  });
+});
+
+describe("egy kör megáll, ha a munkamenet, amivel indult, véget ért", () => {
+  /** Runs two rows; the session changes while the first one is on its way. */
+  async function run(
+    after: string | null,
+    answer: { httpStatus: number | null; error: string | null },
+  ) {
+    let token: string | null = "anna";
+    const { naplo, d } = deps([sor("1"), sor("2")], () => answer);
+    const sent: string[] = [];
+    const mayContinue = await pinSession(async () => token);
+    const report = await drainQueue({
+      ...d,
+      mayContinue,
+      send: (row) => {
+        sent.push(row.id);
+        token = after;
+        return Promise.resolve({ ...answer, entityId: "e-1" });
+      },
+    });
+    return { sent, naplo, report };
+  }
+
+  it("a második sor nem megy el más nevében, és érintetlen marad", async () => {
+    const { sent, naplo, report } = await run("bela", {
+      httpStatus: 201,
+      error: null,
+    });
+    assert.deepEqual(sent, ["1"]);
+    assert.deepEqual(naplo, ["attach:1=e-1", "remove:1"]);
+    assert.equal(report.attempted, 1);
+    assert.equal(report.done, 1);
+  });
+
+  it("a kijelentkezés alatt elbukott sorra sem hiba, sem kísérlet nem kerül", async () => {
+    const { sent, naplo, report } = await run(null, {
+      httpStatus: 401,
+      error: "nincs munkamenet",
+    });
+    assert.deepEqual(sent, ["1"]);
+    assert.deepEqual(naplo, []);
+    assert.equal(report.attempted, 0);
+  });
+
+  it("munkamenet nélkül induló kör semmit nem küld", async () => {
+    const { naplo, d } = deps([sor("1")], () => ({
+      httpStatus: 201,
+      error: null,
+    }));
+    const report = await drainQueue({
+      ...d,
+      mayContinue: await pinSession(async () => null),
+    });
+    assert.equal(report.attempted, 0);
+    assert.deepEqual(naplo, []);
   });
 });

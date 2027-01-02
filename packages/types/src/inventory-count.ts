@@ -151,16 +151,76 @@ export function needsZeroedTick(zeroedLines: number): boolean {
 export const INVENTORY_COUNT_ZEROED_NOT_CONFIRMED =
   "INVENTORY_COUNT_ZEROED_NOT_CONFIRMED";
 
+/** PATCH /inventory/counts/:id/lines/:lineId */
+export interface UpdateInventoryCountLineInput {
+  countedQty: number;
+  /**
+   * What the page saw on the line when the number was typed (null: not counted yet). Two people count the same product on two shelves:
+   * when the line holds something else by now, nothing is written, and the counter decides. An older page sends none.
+   */
+  seenCountedQty?: number | null;
+  /**
+   * The page sends a save again whose answer it never got. Only then is the same person's same number on the line taken for that save;
+   * otherwise it is a second count (5 on the shelf and 5 in the store room).
+   */
+  repeat?: boolean;
+}
+
+/** The `code` of the 409 a line save gets when the line holds another number than the page saw. */
+export const INVENTORY_COUNT_LINE_CHANGED = "INVENTORY_COUNT_LINE_CHANGED";
+
+/*
+  SUSPICIOUSLY LARGE NUMBERS (acrobot 88646): a typing mistake, or a code saved as a count by an older page. At least 20 pieces and at
+  least ten times the stock before the count (no stock counts as one piece). One rule for the server, which refuses the close, and the
+  closing window, which lists them.
+*/
+const SUSPICIOUS_FROM = 20;
+const SUSPICIOUS_TIMES = 10;
+
+export function isSuspiciousCount(
+  countedQty: number,
+  expectedQty: number,
+): boolean {
+  return (
+    countedQty >= SUSPICIOUS_FROM &&
+    countedQty >= SUSPICIOUS_TIMES * Math.max(1, expectedQty)
+  );
+}
+
+export interface InventoryCountSuspiciousLine {
+  lineId: string;
+  sku: string;
+  productName: string;
+  expectedQty: string;
+  countedQty: string;
+}
+
+/** What the tick is about: the line WITH its number, so a number written after the tick is not covered by it. */
+export function suspiciousLineKey(line: {
+  lineId: string;
+  countedQty: string;
+}): string {
+  return `${line.lineId}:${line.countedQty}`;
+}
+
+/** The `code` of the 409 a close gets when a suspicious number was not ticked. */
+export const INVENTORY_COUNT_SUSPICIOUS_NOT_CONFIRMED =
+  "INVENTORY_COUNT_SUSPICIOUS_NOT_CONFIRMED";
+
 /** GET /inventory/counts/:id/close-preview: what a close now would do, measured against the stock now, not at the start. */
 export interface InventoryCountClosePreview {
   /** Lines counted 0 whose stock is above 0 now. */
   zeroedLines: number;
+  /** Every suspiciously large number, the largest first. */
+  suspiciousLines: InventoryCountSuspiciousLine[];
 }
 
 /** POST /inventory/counts/:id/apply */
 export interface ApplyInventoryCountInput {
   /** The number of zeroed lines the closing window showed and the user ticked; left out when no tick was needed. */
   confirmedZeroedLines?: number;
+  /** `suspiciousLineKey` of the lines the closing window listed and the user ticked. */
+  confirmedSuspicious?: string[];
 }
 
 export interface InventoryCountApplyResult {

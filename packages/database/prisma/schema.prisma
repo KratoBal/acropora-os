@@ -8666,6 +8666,8 @@ model GlsGmailMessage {
   subject        String?
   documentCount  Int
   errorCode      String?
+  /// Hányszor kezdtük el olvasni úgy, hogy a vége nem jött meg (közben leállt a folyamat). 0: a levéllel végeztünk.
+  unfinishedReads Int      @default(0)
   createdAt      DateTime  @default(now())
 }
 

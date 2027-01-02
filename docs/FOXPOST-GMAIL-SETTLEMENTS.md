@@ -82,7 +82,9 @@ bejött, amelyben egy XLSX és egy PDF volt: élesen 14 idegen levél (ebből 9
 GLS-számlamelléklet) állt `ERROR` Foxpost-elszámolásként, a fájljaival együtt.
 Az elmúlt 90 nap mind a 13 valódi Foxpost-levele erről a címről jött. Ha a
 Foxpost más címről kezd küldeni, a levelei kimaradnak: a
-`GMAIL_FOXPOST_QUERY` felülírással kell követni.
+`GMAIL_FOXPOST_QUERY` felülírással kell követni. Ha a tartomány is más, a
+beolvasó kódjában a feladó tartományát (`SENDER_DOMAIN`) is át kell írni: a
+beolvasó csak a Gmail által igazolt, onnan jövő levelet fogadja el.
 
 A 90 napos átfedés szándékos: az adatbázis-idempotencia miatt ugyanaz a levél
 bármennyiszer biztonságosan újra látható. Az automatikus poller alapértelmezett

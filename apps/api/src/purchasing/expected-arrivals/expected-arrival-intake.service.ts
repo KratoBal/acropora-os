@@ -20,6 +20,7 @@ import type {
 } from "@acropora/types";
 
 import { SupplierLineSuggestionService } from "../line-suggestions/supplier-line-suggestion.service.js";
+import { errorKind, goOnAfter } from "../../integrations/google/mail-pull.js";
 import { SupplierInvoiceImportError } from "../supplier-invoice-import/supplier-invoice-import.error.js";
 import { SupplierInvoiceImportService } from "../supplier-invoice-import/supplier-invoice-import.service.js";
 import {
@@ -202,6 +203,7 @@ export class ExpectedArrivalIntakeService {
     };
     // not a failure, and not kept: only logged, and the mail's reason says it
     let notKept = 0;
+    let unexpected: unknown;
     try {
       const ids = await this.mail.listMessageIds(query);
       counts.messagesSeen = ids.length;
@@ -214,61 +216,30 @@ export class ExpectedArrivalIntakeService {
         ).map((message) => message.gmailMessageId),
       );
       for (const id of ids.filter((id) => !known.has(id))) {
-        let message: SupplierInvoiceMail;
         try {
-          message = await this.mail.getMessage(id);
+          notKept += await this.pullMail(id, counts);
         } catch (error) {
-          if (!(error instanceof SupplierInvoiceMailError)) throw error;
           counts.failedCount++;
-          this.logger.warn(
-            `Supplier invoice mail ${id} not fetched (${error.code})`,
-          );
-          continue;
-        }
-        // a payment reminder carries the old invoice beside it: none of its
-        // files is read, and the mail is kept with its reason
-        const reminder = isPaymentReminder(message);
-        if (reminder) counts.reminderCount++;
-        // the XML e-invoice wins over its PDF picture (`invoiceFiles`)
-        const { files } = reminder
-          ? { files: [] as SupplierInvoiceMail["pdfs"] }
-          : invoiceFiles(message);
-        let errorCode: string | null = reminder
-          ? "PAYMENT_REMINDER"
-          : files.length
-            ? null
-            : "NO_PDF";
-        let notKeptHere = 0;
-        for (const file of files) {
-          const outcome = await this.ingest(message, file);
-          // a late correction is read and shown; an older version is not new
-          if (outcome === "READ" || outcome === "LATE_CORRECTION")
-            counts.documentsRead++;
-          else if (outcome === "DUPLICATE" || outcome === "SUPERSEDED")
-            counts.duplicateCount++;
-          else if (outcome === SHARED_SENDER_UNKNOWN_PDF) notKeptHere++;
-          else {
-            counts.failedCount++;
-            errorCode = outcome;
+          // a mail that could not be fetched is not recorded: the next run tries it again
+          if (error instanceof SupplierInvoiceMailError) {
+            this.logger.warn(
+              `Supplier invoice mail ${id} not fetched (${error.code})`,
+            );
+            continue;
           }
+          await goOnAfter(error);
+          unexpected ??= error;
+          this.logger.error(
+            `Supplier invoice mail ${id} could not be read (${errorKind(error)}); the next run tries it again`,
+          );
         }
-        await prisma.supplierInvoiceMailMessage.create({
-          data: {
-            gmailMessageId: message.id,
-            sender: message.sender,
-            receivedAt: message.receivedAt,
-            subject: message.subject,
-            documentCount: files.length - notKeptHere,
-            errorCode:
-              errorCode ?? (notKeptHere ? SHARED_SENDER_UNKNOWN_PDF : null),
-          },
-        });
-        notKept += notKeptHere;
       }
       if (notKept)
         this.logger.log(
           `${notKept} PDF(s) from a shared invoicing platform matched no adapter; not kept`,
         );
+      // the mails behind the one that failed are in; the run itself is a failed one
+      if (unexpected) throw unexpected;
       return summary(
         await prisma.supplierInvoiceMailSyncRun.update({
           where: { id: runId },
@@ -296,6 +267,52 @@ export class ExpectedArrivalIntakeService {
       });
       throw error;
     }
+  }
+
+  /**
+   * One new mail: its files read, the mail recorded. Returns how many of its files were not kept.
+   */
+  private async pullMail(id: string, counts: Counts): Promise<number> {
+    const message = await this.mail.getMessage(id);
+    // a payment reminder carries the old invoice beside it: none of its
+    // files is read, and the mail is kept with its reason
+    const reminder = isPaymentReminder(message);
+    if (reminder) counts.reminderCount++;
+    // the XML e-invoice wins over its PDF picture (`invoiceFiles`)
+    const { files } = reminder
+      ? { files: [] as SupplierInvoiceMail["pdfs"] }
+      : invoiceFiles(message);
+    let errorCode: string | null = reminder
+      ? "PAYMENT_REMINDER"
+      : files.length
+        ? null
+        : "NO_PDF";
+    let notKeptHere = 0;
+    for (const file of files) {
+      const outcome = await this.ingest(message, file);
+      // a late correction is read and shown; an older version is not new
+      if (outcome === "READ" || outcome === "LATE_CORRECTION")
+        counts.documentsRead++;
+      else if (outcome === "DUPLICATE" || outcome === "SUPERSEDED")
+        counts.duplicateCount++;
+      else if (outcome === SHARED_SENDER_UNKNOWN_PDF) notKeptHere++;
+      else {
+        counts.failedCount++;
+        errorCode = outcome;
+      }
+    }
+    await prisma.supplierInvoiceMailMessage.create({
+      data: {
+        gmailMessageId: message.id,
+        sender: message.sender,
+        receivedAt: message.receivedAt,
+        subject: message.subject,
+        documentCount: files.length - notKeptHere,
+        errorCode:
+          errorCode ?? (notKeptHere ? SHARED_SENDER_UNKNOWN_PDF : null),
+      },
+    });
+    return notKeptHere;
   }
 
   /**

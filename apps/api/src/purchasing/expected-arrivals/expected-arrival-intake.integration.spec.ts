@@ -460,6 +460,34 @@ describe(
       );
     });
 
+    it("one mail's unexpected error does not keep the mails behind it out, and the run is a failed one", async () => {
+      readings.set(`broken ${suffix}`, () =>
+        Promise.reject(new TypeError("unexpected")),
+      );
+      readings.set(
+        `behind ${suffix}`,
+        new SupplierInvoiceImportError("NO_LINES"),
+      );
+      messages.set(id(40), mail(40, "broken"));
+      messages.set(id(41), mail(41, "behind"));
+      const recorded = async () =>
+        (
+          await prisma.supplierInvoiceMailMessage.findMany({
+            where: { gmailMessageId: { in: [id(40), id(41)] } },
+            select: { gmailMessageId: true },
+          })
+        ).map((row) => row.gmailMessageId);
+      await assert.rejects(intake.sync("MANUAL"), /unexpected/);
+      assert.deepEqual(await recorded(), [id(41)]);
+      const run = await prisma.supplierInvoiceMailSyncRun.findFirstOrThrow({
+        orderBy: { startedAt: "desc" },
+      });
+      // with the unreachable mail (id 5)
+      assert.deepEqual([run.status, run.failedCount], ["FAILED", 3]);
+      messages.delete(id(40));
+      messages.delete(id(41));
+    });
+
     /*
       XML ES PDF EGY LEVELBEN (acrobot dontese, 2026-09-30): a CoralSands minden
       szamlajat e-szamla XML-kent ES PDF-kent is kuldi. Az XML nyer, es egy

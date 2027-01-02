@@ -33,6 +33,11 @@ export function entryDraftKey(
   return `operations-entry:${userId}:${assetId}:${templateId}`;
 }
 
+/** The SQL `LIKE` pattern of every draft key of one user. */
+export function entryDraftKeyPrefix(userId: string): string {
+  return `operations-entry:${userId}:%`;
+}
+
 /** A lemezen álló alak: a „Kezdés” ideje szövegként, a többi az űrlap mezője. */
 interface StoredForm {
   version: 1;

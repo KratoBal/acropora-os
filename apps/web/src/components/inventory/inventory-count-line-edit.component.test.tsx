@@ -71,6 +71,8 @@ const detail: InventoryCountDetail = {
 };
 
 beforeEach(() => {
+  // a number left unsaved by another case would come back on the page
+  localStorage.clear();
   api.detail.mockReset().mockResolvedValue(detail);
   api.updateLineCount.mockReset().mockResolvedValue(detail);
 });
@@ -90,7 +92,7 @@ describe("a count recorded in the UI", () => {
       "token-1",
       "count-1",
       "line-1",
-      8,
+      { countedQty: 8, seenCountedQty: 5 },
     );
   });
 
@@ -151,7 +153,7 @@ describe("the line order while counting", () => {
         "token-1",
         "count-1",
         "line-1",
-        5,
+        { countedQty: 5, seenCountedQty: null },
       ),
     );
     await screen.findByText("Termék 1 mentve");

@@ -7,10 +7,11 @@ import {
   Optional,
 } from "@nestjs/common";
 import type { PosLoyaltyAccrual, Prisma } from "@acropora/database";
-import type {
-  PosCustomerLookup,
-  PosLoyaltySkipReason,
-  PosSaleLoyalty,
+import {
+  huLayoutScanCandidate,
+  type PosCustomerLookup,
+  type PosLoyaltySkipReason,
+  type PosSaleLoyalty,
 } from "@acropora/types";
 
 import {
@@ -33,7 +34,6 @@ import {
 } from "./pos-loyalty-unas.rules.js";
 import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
 import {
-  huLayoutScanCandidate,
   posAccrualPoints,
   posAccrualReason,
   posAccrualReference,

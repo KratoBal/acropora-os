@@ -1,8 +1,9 @@
 "use client";
 
-import type {
-  StockCorrectionVariantView,
-  StockCorrectionView,
+import {
+  stockQuantityRefusal,
+  type StockCorrectionVariantView,
+  type StockCorrectionView,
 } from "@acropora/types";
 import {
   Alert,
@@ -99,6 +100,11 @@ export function ProductStockCorrectionCard({
     const onHand = parseNewStock(value);
     if (onHand === null) {
       setError("Az új készlet nem negatív szám legyen (pl. 3 vagy 2,5).");
+      return;
+    }
+    const refusal = stockQuantityRefusal(Number(onHand));
+    if (refusal) {
+      setError(refusal);
       return;
     }
     if (reason.trim().length < 3) {

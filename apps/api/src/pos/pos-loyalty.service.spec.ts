@@ -21,7 +21,7 @@ import {
   type PosLoyaltyShop,
 } from "./pos-loyalty.ports.js";
 import type { PosLoyaltyRepository } from "./pos-loyalty.repository.js";
-import { huLayoutScanCandidate } from "./pos-loyalty.rules.js";
+import { huLayoutScanCandidate } from "@acropora/types";
 import { PosLoyaltyScheduler } from "./pos-loyalty.scheduler.js";
 import type { PosLoyaltyRedemptionService } from "./pos-loyalty-redemption.service.js";
 

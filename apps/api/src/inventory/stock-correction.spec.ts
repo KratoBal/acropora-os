@@ -2,7 +2,11 @@
 import "reflect-metadata";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ConflictException, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from "@nestjs/common";
 import { plainToInstance } from "class-transformer";
 import { validateSync } from "class-validator";
 
@@ -165,6 +169,22 @@ describe("StockCorrectionService", () => {
           code: "STOCK_CORRECTION_NOT_ACROPORA",
           message: "UNAS adja",
         });
+        return true;
+      },
+    );
+  });
+  it("a barcode as the new stock is 400 with a sentence, before the database is asked", async () => {
+    await assert.rejects(
+      serviceThrowing(new Error("nem szabad idáig jutnia")).correct(
+        { ...body, onHand: "4260119450486" },
+        "u1",
+      ),
+      (error: unknown) => {
+        assert.ok(error instanceof BadRequestException);
+        assert.match(
+          error.message,
+          /^A\(z\) 4260119450486 nem lehet darabszám/,
+        );
         return true;
       },
     );
