@@ -4,11 +4,13 @@ import { describe, it } from "node:test";
 import {
   HttpException,
   NotFoundException,
+  ServiceUnavailableException,
   StreamableFile,
 } from "@nestjs/common";
 
 import { WebshopInvoiceController } from "./webshop-invoice.controller.js";
 import { signLinkRequest } from "./webshop-invoice.token.js";
+import type { WebshopInvoiceMailService } from "./webshop-invoice-mail.service.js";
 import { WebshopInvoiceService } from "./webshop-invoice.service.js";
 
 /**
@@ -26,8 +28,14 @@ const MID_WINDOW = Date.UTC(2026, 10, 26, 12, 4, 30);
  */
 const callerOf = (ip: string) => ({ headers: {}, ip });
 
-const controller = (service: Partial<WebshopInvoiceService>) =>
-  new WebshopInvoiceController(service as WebshopInvoiceService, {} as never);
+const controller = (
+  service: Partial<WebshopInvoiceService>,
+  mail: Partial<WebshopInvoiceMailService> = {},
+) =>
+  new WebshopInvoiceController(
+    service as WebshopInvoiceService,
+    mail as WebshopInvoiceMailService,
+  );
 
 describe("WebshopInvoiceController", () => {
   it("link: a null is a 404, a non-object body does not throw, a result is passed through", async () => {
@@ -68,6 +76,36 @@ describe("WebshopInvoiceController", () => {
     assert.match(
       String(headers.disposition),
       /attachment; filename="szamla-X\.pdf"/,
+    );
+  });
+
+  it("available and send: a null is a 404, unavailable and busy a 503, a status passes through", async () => {
+    const none = controller(
+      {},
+      { available: async () => null, send: async () => null },
+    );
+    await assert.rejects(
+      none.available({}, callerOf("10.0.3.1")),
+      NotFoundException,
+    );
+    await assert.rejects(
+      none.send("x", callerOf("10.0.3.1")),
+      NotFoundException,
+    );
+    for (const refusal of ["unavailable", "busy"] as const)
+      await assert.rejects(
+        controller({}, { send: async () => refusal }).send(
+          {},
+          callerOf("10.0.3.2"),
+        ),
+        ServiceUnavailableException,
+      );
+    assert.deepEqual(
+      await controller({}, { send: async () => ({ status: "paused" }) }).send(
+        {},
+        callerOf("10.0.3.3"),
+      ),
+      { status: "paused" },
     );
   });
 

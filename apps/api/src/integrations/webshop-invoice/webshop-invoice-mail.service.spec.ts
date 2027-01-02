@@ -71,6 +71,9 @@ function world(
       finish: async (_id: string, state: string, ids: string[]) => {
         finished.push([state, ids]);
       },
+      release: async () => {
+        finished.push(["RELEASED", []]);
+      },
       emailStatusOf: async () => null,
     } as never,
     {
@@ -206,6 +209,26 @@ describe("a guest's invoice by e-mail", () => {
     );
   });
 
+  it("a retry in which nothing new went is recorded as failed, though the answer says partly", async () => {
+    const { service, finished } = world({
+      invoices: ["i1", "i2"],
+      claim: { kind: "send", id: "r2", alreadySent: ["i1"] },
+      refuse: { i2: new ConflictException("no PDF") },
+    });
+    assert.deepEqual(await service.send(signed("send"), NOW), {
+      status: "partial",
+    });
+    assert.deepEqual(finished, [["FAILED", ["i1"]]]);
+  });
+
+  it("the hourly ceiling releases the claim, so it does not count against the order", async () => {
+    const { service, finished } = world();
+    for (let i = 0; i < 60; i += 1) await service.send(signed("send"), NOW);
+    finished.length = 0;
+    assert.equal(await service.send(signed("send"), NOW), "busy");
+    assert.deepEqual(finished, [["RELEASED", []]]);
+  });
+
   it("reads a refusal as not sent, and a broken send as unknown", () => {
     assert.equal(sendOutcomeOf(new ConflictException("no PDF")), "failed");
     assert.equal(sendOutcomeOf(new Error("socket")), "uncertain");
@@ -238,6 +261,13 @@ describe("mailRequestDecision", () => {
     const three = [ago(100, "SENT"), ago(60, "SENT"), ago(30, "UNCERTAIN")];
     assert.equal(kind(three), "daily_limit");
     assert.equal(kind([...three.slice(1), ago(20, "FAILED")]), "send");
+  });
+
+  it("ten surely failed requests a day are the most", () => {
+    const failed = (count: number) =>
+      Array.from({ length: count }, (_, i) => ago(i + 1, "FAILED"));
+    assert.equal(kind(failed(9)), "send");
+    assert.equal(kind(failed(10)), "daily_limit");
   });
 
   it("carries the sent ones of the latest partly sent request, through a failure", () => {

@@ -51,6 +51,11 @@ export class WebshopInvoiceMailRepository extends Repository {
     });
   }
 
+  /** A claim that sent nothing and was never tried: it must not count against the order. */
+  async release(id: string): Promise<void> {
+    await this.database.webshopInvoiceMailRequest.delete({ where: { id } });
+  }
+
   async emailStatusOf(invoiceId: string): Promise<string | null> {
     const row = await this.database.invoice.findUnique({
       where: { id: invoiceId },

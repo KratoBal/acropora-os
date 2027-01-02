@@ -37,7 +37,10 @@ import { verifyMailRequest } from "./webshop-invoice.token.js";
 /** The user the customer's own send is written under (migration `webshop_invoice_mail`). */
 export const GUEST_INVOICE_ACTOR_ID = "system-guest-invoice";
 
-/** All orders together: the same mail sender carries the company's other letters. */
+/**
+ * All orders together: the same mail sender carries the company's other letters. It counts requests, not letters, and starts from
+ * zero when the API restarts.
+ */
 const HOURLY_SENDS = 60;
 
 type SignedRequest = { order_id?: unknown; ts?: unknown; sig?: unknown };
@@ -134,7 +137,7 @@ export class WebshopInvoiceMailService {
     const claim = await this.requests.claim(orderId, new Date(nowMs));
     if (claim.kind !== "send") return { status: claim.kind };
     if (!this.hourly.hit("all", nowMs)) {
-      await this.requests.finish(claim.id, "FAILED", []);
+      await this.requests.release(claim.id);
       return "busy";
     }
 
@@ -163,11 +166,12 @@ export class WebshopInvoiceMailService {
         : sent.length > 0
           ? "partial"
           : "failed";
-    await this.requests.finish(
-      claim.id,
-      status.toUpperCase() as "SENT" | "UNCERTAIN" | "PARTIAL" | "FAILED",
-      sent,
-    );
+    // a retry of a partly sent request in which nothing new went is a failure, not one of the day's sends
+    const state =
+      failed && !uncertain && sent.length === claim.alreadySent.length
+        ? "FAILED"
+        : (status.toUpperCase() as "SENT" | "UNCERTAIN" | "PARTIAL");
+    await this.requests.finish(claim.id, state, sent);
     return { status };
   }
 

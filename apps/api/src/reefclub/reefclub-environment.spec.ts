@@ -262,6 +262,8 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "WEBSHOP_TRANSFER_PAIRING_MODE",
   // the guest invoice download's public API address (V1.1): an origin, not a secret (its SECRET twin is refused by the rule)
   "WEBSHOP_INVOICE_PUBLIC_BASE_URL",
+  // the switch of the guest invoice by e-mail (card 485f2191): "on" or nothing, not a secret
+  "WEBSHOP_INVOICE_MAIL",
   "WEB_URL",
 ]);
 
