@@ -1464,7 +1464,9 @@ export function PurchaseInvoiceEuEditorPage() {
       // `unsold` as it was when the save was started: a code read while it was on its way stays on the screen
       setSavedWithout(unsold.map((entry) => entry.code));
       setUnsold((list) => list.filter((entry) => !unsold.includes(entry)));
-      setLines([]);
+      // only the lines that were sent leave: a product read while the save was on its way starts the next invoice
+      const sent = new Set(lines.map((line) => line.key));
+      setLines((previous) => previous.filter((line) => !sent.has(line.key)));
       setImportSummary(null);
       setProductSearchTargetKey(null);
       setProductSearch("");
@@ -2188,7 +2190,7 @@ export function PurchaseInvoiceEuEditorPage() {
                         (entry) =>
                           entry.why !== null && entry.why !== UNKNOWN_CODE,
                       ),
-                      advice: "Válassz a listából.",
+                      advice: "Válassz a listából, vagy olvasd be újra.",
                     },
                   ].map(({ entries, advice }) =>
                     entries.length > 0 ? (
