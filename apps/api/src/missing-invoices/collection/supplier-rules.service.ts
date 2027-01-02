@@ -59,6 +59,8 @@ interface PendingDocument {
   gross: string | null;
   currency: string | null;
   payee: string;
+  /** the mail's sender is not verified: only the person who opens it may take it, a batch does not */
+  onlyByHand: boolean;
 }
 
 const toView = (row: SupplierRuleRow): SupplierRuleView => ({
@@ -121,12 +123,18 @@ export class SupplierRulesService {
           (typeof r.gross === "number" ? String(r.gross) : null),
         currency: str(r.currency),
         payee: row.payeeCheck ?? payeeFromText(text),
+        onlyByHand: row.senderCheck === "NOT_VERIFIED",
       });
     }
     return out;
   }
 
-  private decide(rule: SupplierRule, document: PendingDocument) {
+  /**
+   * Whether a rule takes ANOTHER pending PDF along with the one the person opened. They see a number of these, not the files, so a file
+   * whose sender is not verified never goes with them: the sender's domain the rule compares is only what the mail says of itself.
+   */
+  private decideOther(rule: SupplierRule, document: PendingDocument) {
+    if (document.onlyByHand) return { accept: false as const };
     return decideSupplierRule({
       rules: [rule],
       document,
@@ -172,8 +180,9 @@ export class SupplierRulesService {
         external,
       );
       if (!rule) return 0;
-      return documents.filter((d) => d.id !== id && this.decide(rule, d).accept)
-        .length;
+      return documents.filter(
+        (d) => d.id !== id && this.decideOther(rule, d).accept,
+      ).length;
     };
     return {
       documentId: id,
@@ -320,7 +329,7 @@ export class SupplierRulesService {
       const rule: SupplierRule = { ...draft, id: created.id };
       for (const other of documents) {
         if (other.id === id) continue;
-        const decision = this.decide(rule, other);
+        const decision = this.decideOther(rule, other);
         if (!decision.accept) continue;
         if (!(await this.suggestions.accept(other.id, user.id))) continue;
         await this.rules.recordAccepted({

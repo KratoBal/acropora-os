@@ -4,11 +4,14 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 
 import { prisma } from "@acropora/database";
+import type { AuthenticatedUser } from "@acropora/types";
 
 import { integrationDatabaseGate } from "../../common/integration-database.js";
 import { nincsMaradek } from "../../common/takaritas-leltar.js";
 import { InvoiceCollectionRepository } from "./invoice-collection.repository.js";
+import { InvoiceCollectionSuggestionsRepository } from "./invoice-collection-suggestions.repository.js";
 import { SupplierRulesRepository } from "./supplier-rules.repository.js";
+import { SupplierRulesService } from "./supplier-rules.service.js";
 
 /**
  * AZ ISMERT SZÁLLÍTÓ SZABÁLYAI AZ ADATBÁZISON (acrobot 57881, 57884): a részleges egyedi index (egy aktív kulcs egyszer), a
@@ -64,7 +67,10 @@ describe("az ismert szállító szabályai", { skip: gate.mode === "skip" }, () 
   });
 
   /** egy tárolt, nem kötött (UNASSIGNED) begyűjtött dokumentum, ahogy a begyűjtés tárolja */
-  const unassigned = async (key: string) =>
+  const unassigned = async (
+    key: string,
+    over: Partial<Parameters<InvoiceCollectionRepository["store"]>[0]> = {},
+  ) =>
     collection.store({
       source: "INFO_MAIL",
       externalId: `${MARK}-${key}`,
@@ -82,6 +88,7 @@ describe("az ismert szállító szabályai", { skip: gate.mode === "skip" }, () 
       senderCheck: null,
       unassigned: true,
       reason: "NUMBER_NOT_KNOWN",
+      ...over,
     });
 
   before(async () => {
@@ -244,6 +251,57 @@ describe("az ismert szállító szabályai", { skip: gate.mode === "skip" }, () 
       ).reviewState,
       "UNASSIGNED",
     );
+  });
+
+  it("the batch of a rule leaves a file whose sender is not verified where it is, and its number does not count it", async () => {
+    const waiting = (key: string, senderCheck: "VERIFIED" | "NOT_VERIFIED") =>
+      unassigned(key, {
+        senderCheck,
+        textReading: {
+          invoiceNumber: key,
+          supplierTaxNumber: "DE666666666",
+          gross: "49.5",
+          currency: "EUR",
+        },
+      });
+    const opened = await waiting("batch-1", "VERIFIED");
+    const vouched = await waiting("batch-2", "VERIFIED");
+    const unvouched = await waiting("batch-3", "NOT_VERIFIED");
+    const service = new SupplierRulesService(
+      rules,
+      new InvoiceCollectionSuggestionsRepository(),
+      { INVOICE_COLLECTION_ENABLED: "true", INVOICE_SUPPLIER_RULES: "live" },
+    );
+    const rowOf = (id: string) =>
+      prisma.incomingSupplierDocument.findUniqueOrThrow({
+        where: { id },
+        select: {
+          reviewState: true,
+          senderCheck: true,
+          purchaseInvoiceId: true,
+          acceptedByRuleId: true,
+        },
+      });
+    const before = await rowOf(unvouched);
+    assert.deepEqual(
+      [before.reviewState, before.senderCheck],
+      ["UNASSIGNED", "NOT_VERIFIED"],
+    );
+    assert.equal((await service.preview(opened)).pendingCount.TAX, 1);
+    const result = await service.acceptWithRule(
+      opened,
+      { kind: "TAX", vendorName: `${MARK}-batch`, alsoPending: true },
+      { id: userId } as AuthenticatedUser,
+    );
+    assert.equal(result.alsoAccepted, 1);
+    assert.deepEqual(await rowOf(unvouched), before);
+    assert.equal(before.purchaseInvoiceId, null);
+    const taken = await rowOf(vouched);
+    assert.deepEqual(
+      [taken.reviewState, taken.senderCheck, taken.acceptedByRuleId],
+      [null, "VERIFIED", result.ruleId],
+    );
+    await rules.disable(result.ruleId, userId);
   });
 
   it("an acceptance logs the rule and the count (a machine one leaves the ceiling), and an undo puts the document back unless it was paired meanwhile", async () => {

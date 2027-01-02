@@ -348,6 +348,7 @@ export class SupplierRulesRepository {
       sender: string | null;
       payeeCheck: string | null;
       textReading: Prisma.JsonValue;
+      senderCheck: string | null;
     }[]
   > {
     return this.database.incomingSupplierDocument.findMany({
@@ -359,6 +360,7 @@ export class SupplierRulesRepository {
         sender: true,
         payeeCheck: true,
         textReading: true,
+        senderCheck: true,
       },
     });
   }
