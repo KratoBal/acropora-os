@@ -711,6 +711,19 @@ describe("navigation", () => {
       expect(active("/webshop", "/webshop")).toBe(true);
       expect(active("/webshop/order-42", "/webshop")).toBe(true);
     });
+
+    it("the telephone order lights up Rendelések alone, on its own cart too", () => {
+      for (const path of [
+        "/webshop/telefonos-rendeles",
+        "/webshop/telefonos-rendeles/cart_1",
+      ]) {
+        expect([path, active(path, "/webshop/rendelesek")]).toEqual([
+          path,
+          true,
+        ]);
+        expect([path, active(path, "/webshop")]).toEqual([path, false]);
+      }
+    });
   });
 
   it("opens groups out into their pages, each resolving in the shared source", () => {
