@@ -304,7 +304,7 @@ describe("the derived content", () => {
         { ...ORDER, pickup: false },
         { ...ORDER, display_id: 39, payment: "BANK_TRANSFER", pickup: true },
       ]),
-      "Összekészítjük a rendelésedet. A csomagszámot a csomag feladása után küldjük.\nAz élő állatos rendelést a boltban veszed át.",
+      "Összekészítjük a rendelésedet. A csomagszámot a csomag feladása után küldjük.\nAz élő állatos rendelést a boltban veszed át. Az átvétel helye: 1106 Budapest, Pesti Gábor utca 35. Nyitvatartás: Kedd-Péntek 10-18, Szombat 10-14, Vasárnap-Hétfő Zárva.",
     );
     assert.match(next([transfer], "en") ?? "", /once the payment has arrived/);
   });
@@ -866,6 +866,9 @@ describe("the English words", () => {
             )
           : value;
   const HUNGARIAN_LETTER = /[áéíóöőúüűÁÉÍÓÖŐÚÜŰ]/;
+  /** The shop's street keeps its name in every language. */
+  const withoutStreet = (text: string) =>
+    text.replaceAll("Pesti Gábor utca", "");
 
   it("no template builds a Hungarian letter in English, and the Hungarian one still does", () => {
     for (const [template, facts] of Object.entries(WEBSHOP_MAIL_SAMPLE_FACTS)) {
@@ -873,7 +876,7 @@ describe("the English words", () => {
         ...(plain(facts) as WebshopMailFacts),
         locale: "en",
       });
-      const text = JSON.stringify(english);
+      const text = withoutStreet(JSON.stringify(english));
       assert.doesNotMatch(text, HUNGARIAN_LETTER, `${template} (en)`);
       assert.ok(text.length > 20, template);
     }
@@ -905,7 +908,7 @@ describe("the English words", () => {
     const english = words(webshopMailText("en"));
     assert.ok(english.length > 40, `walked ${english.length} words`);
     for (const word of english)
-      assert.doesNotMatch(word, HUNGARIAN_LETTER, word);
+      assert.doesNotMatch(withoutStreet(word), HUNGARIAN_LETTER, word);
     /* the walk sees the Hungarian ones too: the same check on them must find letters */
     assert.ok(
       words(webshopMailText("hu")).some((w) => HUNGARIAN_LETTER.test(w)),

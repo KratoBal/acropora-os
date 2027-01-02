@@ -255,7 +255,7 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
   {
     name: "order_number",
     description:
-      "A bizonylat hivatkozása (például a vevő rendelésszáma). Ha a szöveg használja és nincs kitöltve, a levél nem megy ki.",
+      "A vevő rendelésszáma: webshop-rendelésnél a rendelés száma, más bizonylatnál a hivatkozás mezője. Ha a szöveg használja és nincs kitöltve, a levél nem megy ki.",
   },
   /*
     THE WEBSHOP MAILS' VALUES AND BLOCKS (2026-10-05). The webshop posts the
@@ -336,6 +336,10 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
       "Az élő állatnak szóló akklimatizációs útmutató, fajtánként (hal, gerinctelen, korall). Üres, ha a rendelésben nincs élő állat, vagy ha a fajtához még nincs jóváhagyott szöveg.",
   },
   { name: "szallitasi_mod", description: "A szállítási mód neve." },
+  {
+    name: "atvetel_helye_mondat",
+    description: "A bolt címe és nyitvatartása, egy mondatban.",
+  },
   {
     name: "szallito",
     description:
@@ -840,7 +844,7 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
     group: "SERVICE",
     name: "Számla kiküldése (webshopos rendelés)",
     description:
-      "A webshop-rendeléshez automatikusan kiállított számla levele. Ma csak a sablon szerkeszthető: az automatikus számlázás és kiküldés még nem épült meg.",
+      "A webshop-rendelés számlájának levele, akár a rendelés lapjáról megy ki, akár a bizonylatéról. A díjbekérő a kézi számlázás szövegével megy, mert azt még ki kell fizetni. A PDF csatolmányként megy.",
     variables: BILLING_DOCUMENT_VARIABLES,
   },
   /*
@@ -916,6 +920,7 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "rendeles_datum",
       "rendeles_megtekintes_mondat",
       "szallitasi_mod",
+      "atvetel_helye_mondat",
       "osszesen",
       "fizetendo_doboz",
       "rendeles_tetelek",
@@ -1354,6 +1359,13 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
  */
 export const WEBSHOP_ENGLISH_KEY_SUFFIX = "_EN";
 
+const ENGLISH_BILLING_MAILS: Readonly<Record<string, string | undefined>> = {
+  BILLING_DOCUMENT_MANUAL:
+    "Díjbekérő kiküldése (angol nyelvű webshopos rendelés)",
+  BILLING_DOCUMENT_WEBSHOP_ORDER:
+    "Számla kiküldése (angol nyelvű webshopos rendelés)",
+};
+
 export const MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
   ...HUNGARIAN_MAIL_TEMPLATE_EVENTS,
   ...HUNGARIAN_MAIL_TEMPLATE_EVENTS.filter((e) => e.group === "WEBSHOP").map(
@@ -1365,19 +1377,24 @@ export const MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
     }),
   ),
   /**
-   * THE ENGLISH TWIN OF THE INVOICE MAIL'S STARTING TEXT (card d5c6befd, P4): the webshop's proforma goes out on the
-   * `BILLING_DOCUMENT_MANUAL` text, so a customer who ordered on the English storefront gets this twin instead. The
+   * THE ENGLISH TWINS OF THE WEBSHOP'S BILLING MAILS (card d5c6befd, P4): the proforma goes out on the `BILLING_DOCUMENT_MANUAL`
+   * text, the invoice on `BILLING_DOCUMENT_WEBSHOP_ORDER`; a customer who ordered on the English storefront gets these instead. The
    * attachment's own language is a separate matter and stays Hungarian (acrobot 41434-41439).
    */
-  ...HUNGARIAN_MAIL_TEMPLATE_EVENTS.filter(
-    (e) => e.id === "BILLING_DOCUMENT_MANUAL",
-  ).map((e) => ({
-    ...e,
-    id: `${e.id}${WEBSHOP_ENGLISH_KEY_SUFFIX}`,
-    name: "Számla kiküldése (angol nyelvű webshopos rendelés)",
-    description:
-      "A számla vagy díjbekérő levelének alapszövege az angol nyelvű oldalon rendelőknek. A PDF csatolmány nyelve ettől független (ma magyar).",
-  })),
+  ...HUNGARIAN_MAIL_TEMPLATE_EVENTS.flatMap((e) => {
+    const name = ENGLISH_BILLING_MAILS[e.id];
+    return name
+      ? [
+          {
+            ...e,
+            id: `${e.id}${WEBSHOP_ENGLISH_KEY_SUFFIX}`,
+            name,
+            description:
+              "Az angol nyelvű oldalon rendelőknek. A PDF csatolmány nyelve ettől független (ma magyar).",
+          },
+        ]
+      : [];
+  }),
 ];
 
 /**

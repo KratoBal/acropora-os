@@ -13,6 +13,11 @@ export const ACROPORA_COMPANY = {
   companyRegistrationNumber: "01-09-984032",
   /** A székhely, ahogy a kimenő dokumentumokon áll (Balázs, 2026-10-08). */
   address: "1106 Budapest, Pesti Gábor utca 35",
+  /** The shop's opening hours, word for word as the storefront says them (commerce `lib/ceg.ts`): a change is made in both places. */
+  openingHours: {
+    hu: "Kedd-Péntek 10-18, Szombat 10-14, Vasárnap-Hétfő Zárva",
+    en: "Tue-Fri 10-18, Sat 10-14, Sun-Mon Closed",
+  },
   phone: "+36-20-2676801",
   email: "info@acropora.hu",
   web: "www.acropora.hu",
