@@ -187,5 +187,22 @@ describe(
         [true, "SCHEDULED"],
       );
     });
+
+    it("one mail's unexpected error does not keep the mails behind it out, and the run is a failed one", async () => {
+      messages.set(id(3), mail(3, { subject: "a\u0000b" }));
+      messages.set(id(4), mail(4, { subject: "SimplePay - Sikeres fizetés" }));
+      await assert.rejects(sync.sync("MANUAL"));
+      assert.deepEqual(
+        (
+          await prisma.simplePayGmailMessage.findMany({
+            where: { gmailMessageId: { in: [id(3), id(4)] } },
+            select: { gmailMessageId: true },
+          })
+        ).map((row) => row.gmailMessageId),
+        [id(4)],
+      );
+      const { lastRun } = await sync.status();
+      assert.deepEqual([lastRun?.status, lastRun?.failedCount], ["FAILED", 1]);
+    });
   },
 );

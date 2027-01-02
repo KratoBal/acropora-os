@@ -13,6 +13,7 @@ import type {
   GlsSyncStatus,
 } from "@acropora/types";
 
+import { errorKind, goOnAfter } from "../google/mail-pull.js";
 import { GlsDocumentError } from "./gls-documents.parser.js";
 import {
   glsGmailCredentials,
@@ -64,7 +65,8 @@ export function glsSyncState(
  * it stops the whole process, the next run knows, and after the second time it
  * leaves that mail alone and says so. A failure of the reading that the process
  * survives takes the mark off again, so a network or database error there does
- * not use these up.
+ * not use these up. Such an unexpected failure does not stop the pull: the
+ * mails behind it are read, and the run is recorded as failed (`goOnAfter`).
  */
 @Injectable()
 export class GlsGmailSyncService {
@@ -112,6 +114,7 @@ export class GlsGmailSyncService {
       duplicateCount: 0,
       failedCount: 0,
     };
+    let unexpected: unknown;
     try {
       const ids = await this.gmail.listMessageIds();
       counts.messagesSeen = ids.length;
@@ -144,12 +147,8 @@ export class GlsGmailSyncService {
         });
         let documentCount = 0;
         let messageError: string | null = null;
-        let receivedAt: Date | null = null;
-        let subject: string | null = null;
         try {
           const message = await this.gmail.getMessage(id);
-          receivedAt = message.receivedAt;
-          subject = message.subject;
           for (const file of [...message.xlsx, ...message.pdf]) {
             try {
               const result = await this.settlements.ingest(
@@ -171,6 +170,16 @@ export class GlsGmailSyncService {
           }
           if (message.xlsx.length + message.pdf.length === 0)
             messageError = "GLS_GMAIL_NO_XLSX";
+          await prisma.glsGmailMessage.update({
+            where: { gmailMessageId: id },
+            data: {
+              receivedAt: message.receivedAt,
+              subject: message.subject,
+              documentCount,
+              errorCode: messageError,
+              unfinishedReads: 0,
+            },
+          });
         } catch (error) {
           await this.takeBackMark(id, before);
           // a mail that cannot be fetched is not recorded: the next run tries
@@ -182,19 +191,15 @@ export class GlsGmailSyncService {
             );
             continue;
           }
-          throw error;
+          await goOnAfter(error);
+          counts.failedCount++;
+          unexpected ??= error;
+          this.logger.error(
+            `GLS Gmail: mail ${id} could not be read (${errorKind(error)}); the next run tries it again`,
+          );
         }
-        await prisma.glsGmailMessage.update({
-          where: { gmailMessageId: id },
-          data: {
-            receivedAt,
-            subject,
-            documentCount,
-            errorCode: messageError,
-            unfinishedReads: 0,
-          },
-        });
       }
+      if (unexpected) throw unexpected;
       return summary(
         await prisma.glsSyncRun.update({
           where: { id: runId },

@@ -13,6 +13,7 @@ import type {
   SimplePaySyncStatus,
 } from "@acropora/types";
 
+import { errorKind, goOnAfter } from "../google/mail-pull.js";
 import {
   isSimplePayReportSubject,
   simplePayGmailCredentials,
@@ -58,7 +59,9 @@ export function simplePaySyncState(
  * the mail's body for SimplePay's own totals. A mail is fetched once: after
  * that it is known by its id, also when its file was refused or it turned out
  * not to be a weekly report. Every run is recorded, so the page can say when
- * it last ran and what it found.
+ * it last ran and what it found. An unexpected error of one mail does not stop
+ * the pull: the mails behind it are read, and the run is recorded as failed
+ * (`goOnAfter`).
  */
 @Injectable()
 export class SimplePayGmailSyncService {
@@ -102,6 +105,7 @@ export class SimplePayGmailSyncService {
       duplicateCount: 0,
       failedCount: 0,
     };
+    let unexpected: unknown;
     try {
       const ids = await this.gmail.listMessageIds();
       counts.messagesSeen = ids.length;
@@ -116,12 +120,8 @@ export class SimplePayGmailSyncService {
       for (const id of ids.filter((id) => !known.has(id))) {
         let documentCount = 0;
         let messageError: string | null = null;
-        let receivedAt: Date | null = null;
-        let subject: string | null = null;
         try {
           const message = await this.gmail.getMessage(id);
-          receivedAt = message.receivedAt;
-          subject = message.subject;
           // a changed GMAIL_SIMPLEPAY_QUERY must not bring in "Sikeres
           // fizetés" (a payment we made) or another sender's CSV
           if (
@@ -155,6 +155,15 @@ export class SimplePayGmailSyncService {
                 );
               }
             }
+          await prisma.simplePayGmailMessage.create({
+            data: {
+              gmailMessageId: id,
+              receivedAt: message.receivedAt,
+              subject: message.subject,
+              documentCount,
+              errorCode: messageError,
+            },
+          });
         } catch (error) {
           // a mail that cannot be fetched is not recorded: the next run tries
           // it again (a network error is not a verdict on the mail)
@@ -165,18 +174,15 @@ export class SimplePayGmailSyncService {
             );
             continue;
           }
-          throw error;
+          await goOnAfter(error);
+          counts.failedCount++;
+          unexpected ??= error;
+          this.logger.error(
+            `SimplePay Gmail: mail ${id} could not be read (${errorKind(error)}); the next run tries it again`,
+          );
         }
-        await prisma.simplePayGmailMessage.create({
-          data: {
-            gmailMessageId: id,
-            receivedAt,
-            subject,
-            documentCount,
-            errorCode: messageError,
-          },
-        });
       }
+      if (unexpected) throw unexpected;
       return summary(
         await prisma.simplePaySyncRun.update({
           where: { id: runId },
