@@ -2163,7 +2163,11 @@ describe("PurchaseInvoiceEuEditorPage receiving", () => {
   describe("a read code that did not become a line", () => {
     const UNKNOWN = "4006381333931";
     const OTHER = "4006381333948";
-    const line = () => screen.queryByRole("status")?.textContent ?? "";
+    const line = () =>
+      screen
+        .queryAllByRole("status")
+        .map((element) => element.textContent)
+        .join(" ");
     const second = { ...product, variantId: "variant-2", sku: "SKU-2" };
 
     it("stays on the screen after the next ones, until the screen is told otherwise", async () => {
@@ -2234,6 +2238,8 @@ describe("PurchaseInvoiceEuEditorPage receiving", () => {
 
       await waitFor(() => expect(purchasingApiMock.create).toHaveBeenCalled());
       await waitFor(() => expect(line()).not.toContain(UNKNOWN));
+      // the page is still there with what it says after a save: an empty screen would have no line either
+      expect(line()).not.toBe("");
     });
   });
 
