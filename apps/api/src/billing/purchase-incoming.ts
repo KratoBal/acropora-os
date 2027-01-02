@@ -1,3 +1,4 @@
+import { ConflictException } from "@nestjs/common";
 import {
   Prisma,
   type IncomingBillingDocument,
@@ -1084,4 +1085,119 @@ export async function followPurchaseEdit(
     data,
   });
   return { id: row.id, superseded: false };
+}
+
+/** What the review page says when a typed amount stayed while the invoice got another line. */
+export const LINE_ADDED_WARNING =
+  "Tétel került a beszerzési számlához: a kézzel beírt vagy a dokumentumból olvasott összeget vesd össze a számlával.";
+
+const AMOUNT_FIELDS = ["netAmount", "vatAmount", "grossAmount"] as const;
+
+/**
+ * A DRAFT'S LINES CHANGED, ITS REVIEW STARTS AGAIN (card 174331a5, barracuda #3916). An approved row of the purchase goes back to
+ * review, and the stored reading's amounts that came from the lines (source PURCHASE) follow the lines as they are now: the review
+ * page offers the stored values, so without this the old sum would be approved again. An amount a person typed, or one read from
+ * the document, stays, and the reading says a line was added.
+ *
+ * A row marked „Nem könyvelendő” or „Papíron megvan” is refused: a withdrawn row would lose the mark without a word, and the invoice
+ * or its PDF could go to the accountant again.
+ */
+export async function reopenPurchaseReview(
+  transaction: Pick<
+    Prisma.TransactionClient,
+    | "$executeRaw"
+    | "$queryRaw"
+    | "incomingBillingDocument"
+    | "incomingSupplierDocument"
+    | "incomingDocumentReading"
+    | "purchaseInvoice"
+    | "auditLog"
+  >,
+  purchaseInvoiceId: string,
+  userId: string,
+): Promise<{ withdrawnRowId: string | null }> {
+  const row = await transaction.incomingBillingDocument.findUnique({
+    where: {
+      source_externalId: {
+        source: PURCHASE_SOURCE,
+        externalId: purchaseInvoiceId,
+      },
+    },
+    select: {
+      id: true,
+      documentNumber: true,
+      supplierTaxNumber: true,
+      supplierEuTaxNumber: true,
+      supplierName: true,
+    },
+  });
+  if (row) {
+    // the key first, then the row: the order every other writer of these rows takes
+    await lockIncomingKey(transaction, row);
+    const [marks] = await transaction.$queryRaw<
+      { notBookable: boolean; paperOriginalAt: Date | null }[]
+    >`SELECT "notBookable", "paperOriginalAt" FROM "IncomingBillingDocument" WHERE "id" = ${row.id} FOR UPDATE`;
+    if (marks?.notBookable || marks?.paperOriginalAt)
+      throw new ConflictException(
+        "A számla a bejövő számlák között „Nem könyvelendő” vagy „Papíron megvan” jelölést visel, és ez a sor hozzáadásával elveszne. Vedd le ott a jelölést, add hozzá a sort, majd az újbóli jóváhagyás után jelöld meg ismét.",
+      );
+  }
+  const withdrawnRowId = await withdrawPurchaseRow(
+    transaction,
+    purchaseInvoiceId,
+    userId,
+  );
+
+  const invoice = await transaction.purchaseInvoice.findUniqueOrThrow({
+    where: { id: purchaseInvoiceId },
+    select: {
+      vatRate: true,
+      lines: {
+        select: { actualQuantity: true, unitNet: true, discountPercent: true },
+      },
+      scanDocuments: { select: { id: true } },
+    },
+  });
+  const readings = await transaction.incomingDocumentReading.findMany({
+    where: {
+      documentId: { in: invoice.scanDocuments.map((scan) => scan.id) },
+      state: "TO_REVIEW",
+    },
+  });
+  if (!readings.length) return { withdrawnRowId };
+  const net = invoice.lines
+    .reduce((sum, line) => sum.plus(lineNet(line)), new Prisma.Decimal(0))
+    .toDecimalPlaces(2);
+  const vat = invoice.vatRate
+    ? net.times(invoice.vatRate).dividedBy(100).toDecimalPlaces(2)
+    : null;
+  const amounts = {
+    netAmount: net,
+    vatAmount: vat,
+    grossAmount: vat ? net.plus(vat) : null,
+  };
+  for (const reading of readings) {
+    const sources = (reading.sources ?? {}) as Partial<
+      Record<IncomingReadingField, IncomingReadingSource>
+    >;
+    const fromLines = AMOUNT_FIELDS.filter(
+      (field) => sources[field] === "PURCHASE",
+    );
+    const kept = AMOUNT_FIELDS.some(
+      (field) => reading[field] !== null && sources[field] !== "PURCHASE",
+    );
+    const warnings = (reading.warnings ?? []) as string[];
+    await transaction.incomingDocumentReading.update({
+      where: { id: reading.id },
+      data: {
+        ...Object.fromEntries(
+          fromLines.map((field) => [field, amounts[field]]),
+        ),
+        ...(kept && !warnings.includes(LINE_ADDED_WARNING)
+          ? { warnings: [...warnings, LINE_ADDED_WARNING] }
+          : {}),
+      },
+    });
+  }
+  return { withdrawnRowId };
 }

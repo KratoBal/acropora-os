@@ -32,6 +32,7 @@ import { currencyLabel } from "@/lib/format/currency";
 import { PurchaseInvoiceScans } from "./purchase-invoice-scans";
 import { PurchaseInvoiceLineCorrectionForm } from "./purchase-invoice-line-correction-form";
 import { PurchaseInvoiceDraftBanner } from "./purchase-invoice-draft-banner";
+import { PurchaseInvoiceDraftLineForm } from "./purchase-invoice-draft-line-form";
 import { PurchaseInvoiceEditForm } from "./purchase-invoice-edit-form";
 import { PurchaseInvoiceCancelForm } from "./purchase-invoice-cancel-form";
 
@@ -210,6 +211,7 @@ export function PurchaseInvoiceDetailPage({
   );
   const [editing, setEditing] = useState(false);
   const [correcting, setCorrecting] = useState(false);
+  const [addingLine, setAddingLine] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
   const [detail, setDetail] = useState<PurchaseInvoiceDetail | null>(null);
@@ -256,6 +258,19 @@ export function PurchaseInvoiceDetailPage({
           <div className="flex flex-wrap gap-2">
             {detail && canManage && detail.status !== "CANCELLED" ? (
               <>
+                {detail.status === "DRAFT" ? (
+                  <PilotButton
+                    variant="secondary"
+                    onClick={() => {
+                      setCancelling(false);
+                      setEditing(false);
+                      setCorrecting(false);
+                      setAddingLine(true);
+                    }}
+                  >
+                    Sor hozzáadása
+                  </PilotButton>
+                ) : null}
                 {detail.status === "POSTED" || detail.status === "DRAFT" ? (
                   <PilotButton
                     variant="secondary"
@@ -263,6 +278,7 @@ export function PurchaseInvoiceDetailPage({
                       setCancelling(false);
                       setCorrecting(false);
                       setEditing(true);
+                      setAddingLine(false);
                     }}
                   >
                     Adatok javítása
@@ -275,6 +291,7 @@ export function PurchaseInvoiceDetailPage({
                       setCancelling(false);
                       setEditing(false);
                       setCorrecting(true);
+                      setAddingLine(false);
                     }}
                   >
                     Tételek javítása
@@ -286,6 +303,7 @@ export function PurchaseInvoiceDetailPage({
                     setEditing(false);
                     setCorrecting(false);
                     setCancelling(true);
+                    setAddingLine(false);
                   }}
                 >
                   Sztornó
@@ -344,6 +362,15 @@ export function PurchaseInvoiceDetailPage({
             setCorrecting(false);
           }}
           onClose={() => setCorrecting(false)}
+        />
+      ) : null}
+
+      {detail?.status === "DRAFT" && addingLine ? (
+        <PurchaseInvoiceDraftLineForm
+          token={token}
+          detail={detail}
+          onSaved={setDetail}
+          onClose={() => setAddingLine(false)}
         />
       ) : null}
 

@@ -226,138 +226,22 @@ export class PurchasingService {
       );
   }
 
-  async createInvoice(
-    input: CreatePurchaseInvoiceDto,
-    actorUserId: string,
-  ): Promise<PurchaseInvoiceResult> {
-    if (input.lines.length === 0)
-      throw new BadRequestException(
-        "Legalább egy tétel szükséges a számlához.",
-      );
-    if (
-      input.draft === true &&
-      input.lines.some((line) => (line.projectAllocations?.length ?? 0) > 0)
-    )
-      throw new BadRequestException(
-        "Piszkozaton nem rögzíthető projektfoglalás: a foglalás a készlet bevételezésekor jön létre.",
-      );
-
-    // BELSOS UT, ES EZT KI KELL MONDANI. A beszerzesi szamla rogzitese
-    // PURCHASING_MANAGE jog alatt all, amit partner-oldali felhasznalo nem kap
-    // meg; a szallito adatai (orszag) itt a szamla helyessegehez kellenek, nem
-    // partner-nezetkent. A hatokort AZERT irjuk ki, mert a kotelezo parameter
-    // pont ezt a dontest hozza a hivo helyre: itt nem szukitunk, es ez latszik.
-    const supplier = await this.suppliers.detail(input.supplierId, {
-      kind: "internal",
-    });
-    if (!supplier) throw new NotFoundException("A beszállító nem található.");
-    const supplierCountry = supplier.country.trim().toUpperCase();
-    if (input.source === "EU" && (!supplierCountry || supplierCountry === "HU"))
-      throw new BadRequestException(
-        "EU-s beszerzéshez csak nem magyarországi beszállító választható.",
-      );
-    if (input.source !== "EU" && supplierCountry !== "HU")
-      throw new BadRequestException(
-        "Belföldi beszerzéshez csak magyarországi beszállító választható.",
-      );
-
-    const currency = input.currency.trim().toUpperCase();
-    const invoiceDate = new Date(input.invoiceDate);
-    if (Number.isNaN(invoiceDate.getTime()))
-      throw new BadRequestException("Érvénytelen számla kelte.");
-
-    let exchangeRate: Prisma.Decimal | null;
-    let vatRate: Prisma.Decimal | null;
-    if (input.source === "EU") {
-      vatRate = null;
-      if (currency === "HUF") {
-        exchangeRate = null;
-      } else if (input.exchangeRate !== undefined) {
-        exchangeRate = new Prisma.Decimal(input.exchangeRate);
-      } else {
-        // Az MNB kieshet (lásd mapExchangeRateError) - a számla rögzítését
-        // emiatt nem szabad hagyni összeomlani, helyette egyértelmű kérést
-        // adunk a kézi árfolyam megadására.
-        try {
-          const resolved = await this.mnbRates.getRateForDate(
-            currency,
-            invoiceDate,
-          );
-          exchangeRate = new Prisma.Decimal(resolved.rate);
-        } catch {
-          throw new BadRequestException(
-            "Az árfolyam automatikus lekérdezése nem sikerült. Add meg az árfolyamot kézzel.",
-          );
-        }
-      }
-    } else {
-      // HU_MANUAL / HU_NAV: belföldi számla, mindig HUF, nincs MNB-lekérdezés
-      // (lásd docs/CURRENT_STATUS.md - a séma szándékosan egyetlen,
-      // számla-szintű ÁFA-kulcsot tárol, nem soronkéntit).
-      if (currency !== "HUF")
-        throw new BadRequestException(
-          "Belföldi számlánál a pénznem csak HUF lehet.",
-        );
-      exchangeRate = null;
-      if (input.vatRate === undefined)
-        throw new BadRequestException(
-          "Belföldi számlánál az ÁFA-kulcs megadása kötelező.",
-        );
-      vatRate = new Prisma.Decimal(input.vatRate);
-    }
-
-    const variantIds = input.lines
-      .map((line) => line.variantId)
-      .filter((variantId): variantId is string => Boolean(variantId));
-    for (const line of input.lines) {
-      if (line.variantId && line.createLocalProduct)
-        throw new BadRequestException(
-          "Egy számlasor vagy meglévő termékhez kapcsolható, vagy új helyi terméket hozhat létre; a kettő egyszerre nem adható meg.",
-        );
-    }
-    const { warehouseId, variants } =
-      await this.invoices.currentStock(variantIds);
-    const requestedProjectIds = new Set(
-      input.lines.flatMap((line) =>
-        (line.projectAllocations ?? []).map(
-          (allocation) => allocation.projectId,
-        ),
-      ),
-    );
-    if (requestedProjectIds.size > 0) {
-      const assignableProjects = await this.projects.listAssignable();
-      const assignableIds = new Set(
-        assignableProjects.map((project) => project.id),
-      );
-      for (const projectId of requestedProjectIds) {
-        if (!assignableIds.has(projectId))
-          throw new BadRequestException(
-            "A kiválasztott projekt nem található vagy már nem fogadhat új készletfoglalást.",
-          );
-      }
-    }
-
-    // A NAV SOR FORRASA A TAROLT NAV ADATBOL jon, nem a klienstol (#1199
-    // A-007). Nem allit meg semmit: ha nincs NAV adat, vagy a sorszam nem
-    // egyertelmu, a ket mezo null marad.
-    // A módosító és a sztornó okirat (jóváíró) nem vételezhető be: nem áru
-    // érkezik vele, hanem egy korábbi számla változik.
-    if (input.navIncomingInvoiceId) {
-      const operation = await this.invoices.navInvoiceOperation(
-        input.navIncomingInvoiceId,
-      );
-      if (operation === "MODIFY" || operation === "STORNO")
-        throw new BadRequestException(
-          "A NAV módosító vagy sztornó okirata nem vételezhető be.",
-        );
-    }
-
-    const navLines = input.navIncomingInvoiceId
-      ? navSourceLines(
-          await this.invoices.navInvoiceParsedData(input.navIncomingInvoiceId),
-        )
-      : null;
-
+  /**
+   * The lines as they are stored: the same rules for a new invoice and for lines added to a saved draft.
+   */
+  preparePurchaseLines({
+    variants,
+    navLines,
+    ...input
+  }: {
+    lines: CreatePurchaseInvoiceDto["lines"];
+    source: CreatePurchaseInvoiceDto["source"];
+    vatRate?: number;
+    variants: Awaited<
+      ReturnType<PurchaseInvoiceRepository["currentStock"]>
+    >["variants"];
+    navLines: ReturnType<typeof navSourceLines> | null;
+  }): CreatePurchaseInvoiceLine[] {
     const preparedLines: CreatePurchaseInvoiceLine[] = [];
     for (const [index, line] of input.lines.entries()) {
       const navSource = navLineSource(navLines, line.navLineNumber);
@@ -548,6 +432,148 @@ export class PurchasingService {
         projectAllocations,
       });
     }
+    return preparedLines;
+  }
+
+  async createInvoice(
+    input: CreatePurchaseInvoiceDto,
+    actorUserId: string,
+  ): Promise<PurchaseInvoiceResult> {
+    if (input.lines.length === 0)
+      throw new BadRequestException(
+        "Legalább egy tétel szükséges a számlához.",
+      );
+    if (
+      input.draft === true &&
+      input.lines.some((line) => (line.projectAllocations?.length ?? 0) > 0)
+    )
+      throw new BadRequestException(
+        "Piszkozaton nem rögzíthető projektfoglalás: a foglalás a készlet bevételezésekor jön létre.",
+      );
+
+    // BELSOS UT, ES EZT KI KELL MONDANI. A beszerzesi szamla rogzitese
+    // PURCHASING_MANAGE jog alatt all, amit partner-oldali felhasznalo nem kap
+    // meg; a szallito adatai (orszag) itt a szamla helyessegehez kellenek, nem
+    // partner-nezetkent. A hatokort AZERT irjuk ki, mert a kotelezo parameter
+    // pont ezt a dontest hozza a hivo helyre: itt nem szukitunk, es ez latszik.
+    const supplier = await this.suppliers.detail(input.supplierId, {
+      kind: "internal",
+    });
+    if (!supplier) throw new NotFoundException("A beszállító nem található.");
+    const supplierCountry = supplier.country.trim().toUpperCase();
+    if (input.source === "EU" && (!supplierCountry || supplierCountry === "HU"))
+      throw new BadRequestException(
+        "EU-s beszerzéshez csak nem magyarországi beszállító választható.",
+      );
+    if (input.source !== "EU" && supplierCountry !== "HU")
+      throw new BadRequestException(
+        "Belföldi beszerzéshez csak magyarországi beszállító választható.",
+      );
+
+    const currency = input.currency.trim().toUpperCase();
+    const invoiceDate = new Date(input.invoiceDate);
+    if (Number.isNaN(invoiceDate.getTime()))
+      throw new BadRequestException("Érvénytelen számla kelte.");
+
+    let exchangeRate: Prisma.Decimal | null;
+    let vatRate: Prisma.Decimal | null;
+    if (input.source === "EU") {
+      vatRate = null;
+      if (currency === "HUF") {
+        exchangeRate = null;
+      } else if (input.exchangeRate !== undefined) {
+        exchangeRate = new Prisma.Decimal(input.exchangeRate);
+      } else {
+        // Az MNB kieshet (lásd mapExchangeRateError) - a számla rögzítését
+        // emiatt nem szabad hagyni összeomlani, helyette egyértelmű kérést
+        // adunk a kézi árfolyam megadására.
+        try {
+          const resolved = await this.mnbRates.getRateForDate(
+            currency,
+            invoiceDate,
+          );
+          exchangeRate = new Prisma.Decimal(resolved.rate);
+        } catch {
+          throw new BadRequestException(
+            "Az árfolyam automatikus lekérdezése nem sikerült. Add meg az árfolyamot kézzel.",
+          );
+        }
+      }
+    } else {
+      // HU_MANUAL / HU_NAV: belföldi számla, mindig HUF, nincs MNB-lekérdezés
+      // (lásd docs/CURRENT_STATUS.md - a séma szándékosan egyetlen,
+      // számla-szintű ÁFA-kulcsot tárol, nem soronkéntit).
+      if (currency !== "HUF")
+        throw new BadRequestException(
+          "Belföldi számlánál a pénznem csak HUF lehet.",
+        );
+      exchangeRate = null;
+      if (input.vatRate === undefined)
+        throw new BadRequestException(
+          "Belföldi számlánál az ÁFA-kulcs megadása kötelező.",
+        );
+      vatRate = new Prisma.Decimal(input.vatRate);
+    }
+
+    const variantIds = input.lines
+      .map((line) => line.variantId)
+      .filter((variantId): variantId is string => Boolean(variantId));
+    for (const line of input.lines) {
+      if (line.variantId && line.createLocalProduct)
+        throw new BadRequestException(
+          "Egy számlasor vagy meglévő termékhez kapcsolható, vagy új helyi terméket hozhat létre; a kettő egyszerre nem adható meg.",
+        );
+    }
+    const { warehouseId, variants } =
+      await this.invoices.currentStock(variantIds);
+    const requestedProjectIds = new Set(
+      input.lines.flatMap((line) =>
+        (line.projectAllocations ?? []).map(
+          (allocation) => allocation.projectId,
+        ),
+      ),
+    );
+    if (requestedProjectIds.size > 0) {
+      const assignableProjects = await this.projects.listAssignable();
+      const assignableIds = new Set(
+        assignableProjects.map((project) => project.id),
+      );
+      for (const projectId of requestedProjectIds) {
+        if (!assignableIds.has(projectId))
+          throw new BadRequestException(
+            "A kiválasztott projekt nem található vagy már nem fogadhat új készletfoglalást.",
+          );
+      }
+    }
+
+    // A NAV SOR FORRASA A TAROLT NAV ADATBOL jon, nem a klienstol (#1199
+    // A-007). Nem allit meg semmit: ha nincs NAV adat, vagy a sorszam nem
+    // egyertelmu, a ket mezo null marad.
+    // A módosító és a sztornó okirat (jóváíró) nem vételezhető be: nem áru
+    // érkezik vele, hanem egy korábbi számla változik.
+    if (input.navIncomingInvoiceId) {
+      const operation = await this.invoices.navInvoiceOperation(
+        input.navIncomingInvoiceId,
+      );
+      if (operation === "MODIFY" || operation === "STORNO")
+        throw new BadRequestException(
+          "A NAV módosító vagy sztornó okirata nem vételezhető be.",
+        );
+    }
+
+    const navLines = input.navIncomingInvoiceId
+      ? navSourceLines(
+          await this.invoices.navInvoiceParsedData(input.navIncomingInvoiceId),
+        )
+      : null;
+
+    const preparedLines = this.preparePurchaseLines({
+      lines: input.lines,
+      source: input.source,
+      vatRate: input.vatRate,
+      variants,
+      navLines,
+    });
 
     const now = new Date();
     // A BIZONYLATSZAM MOSTANTOL A MENTES KORE KERUL, ES CSAK ARRA. A szam eddig

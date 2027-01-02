@@ -1,4 +1,5 @@
 import type {
+  AddPurchaseInvoiceLinesInput,
   CreatePurchaseInvoiceInput,
   CreateProjectInput,
   ExchangeRateLookupResult,
@@ -131,6 +132,22 @@ export const purchasingApi = {
   ) {
     return apiRequest<PurchaseInvoiceDetail>(
       `/purchasing/invoices/${encodeURIComponent(invoiceId)}/line-corrections`,
+      token,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+    );
+  },
+  /** Lines added to a saved draft; nothing moves until the receiving is closed. */
+  addLines(
+    token: string,
+    invoiceId: string,
+    input: AddPurchaseInvoiceLinesInput,
+  ) {
+    return apiRequest<PurchaseInvoiceDetail>(
+      `/purchasing/invoices/${encodeURIComponent(invoiceId)}/lines`,
       token,
       {
         method: "POST",

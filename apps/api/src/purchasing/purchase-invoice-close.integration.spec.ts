@@ -5,10 +5,16 @@ import { after, before, describe, it } from "node:test";
 import { Prisma, prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
-import { loadPurchaseSubjects } from "../billing/purchase-incoming.js";
+import { IncomingReviewService } from "../billing/foreign-invoice/incoming-review.service.js";
+import {
+  LINE_ADDED_WARNING,
+  loadPurchaseSubjects,
+} from "../billing/purchase-incoming.js";
 import { InvoiceCollectionRepository } from "../missing-invoices/collection/invoice-collection.repository.js";
 import { PurchaseInvoiceCancelService } from "./purchase-invoice-cancel.service.js";
 import { PurchaseInvoiceEditService } from "./purchase-invoice-edit.service.js";
+import { PurchaseInvoiceDraftLinesService } from "./purchase-invoice-draft-lines.service.js";
+import { PurchasingService } from "./purchasing.service.js";
 import { PurchaseInvoiceCloseService } from "./purchase-invoice-close.service.js";
 import { PurchaseInvoiceCorrectionService } from "./purchase-invoice-correction.service.js";
 import {
@@ -33,6 +39,13 @@ describe(
     const cancels = new PurchaseInvoiceCancelService();
     const corrections = new PurchaseInvoiceCorrectionService();
     const edits = new PurchaseInvoiceEditService();
+    // preparing a line needs nothing of the service's dependencies
+    const draftLines = new PurchaseInvoiceDraftLinesService(
+      {
+        preparePurchaseLines: PurchasingService.prototype.preparePurchaseLines,
+      } as never,
+      repository,
+    );
     let otherSupplierId: string, foreignSupplierId: string;
     let userId: string, supplierId: string, warehouseId: string;
     const productIds: string[] = [];
@@ -585,6 +598,190 @@ describe(
       );
     });
 
+    it("a line added to a draft moves nothing, makes the old view stale, and the close books it", async () => {
+      const first = await variant("add-first", "ACROPORA");
+      const late = await variant("add-late", "ACROPORA");
+      const draft = await record("add", true, [
+        { variantId: first.id, sku: first.sku, quantity: 2 },
+      ]);
+      const seen = await fresh(draft.id);
+      const line = (variantId: string, quantity: number) => ({
+        variantId,
+        orderedQuantity: quantity,
+        actualQuantity: quantity,
+        unit: "db",
+        unitNet: 500,
+      });
+
+      const saved = await draftLines.add(
+        draft.id,
+        { expectedUpdatedAt: seen, lines: [line(late.id, 4)] },
+        userId,
+      );
+      assert.equal(saved.lines.length, 2, "ADDED");
+      assert.equal(await stockOf(late.id), "none", "NOTHING-MOVED");
+      await assert.rejects(
+        draftLines.add(
+          draft.id,
+          { expectedUpdatedAt: seen, lines: [line(late.id, 1)] },
+          userId,
+        ),
+        /STALE_WRITE|időközben|megváltozott/,
+        "STALE",
+      );
+      await assert.rejects(
+        closing.closeReceiving(draft.id, seen, userId),
+        "CLOSE-ON-THE-OLD-LIST",
+      );
+
+      await closing.closeReceiving(draft.id, saved.updatedAt, userId);
+      assert.deepEqual(
+        [await stockOf(first.id), await stockOf(late.id)],
+        ["2", "4"],
+        "BOOKED",
+      );
+      await assert.rejects(
+        draftLines.add(
+          draft.id,
+          {
+            expectedUpdatedAt: await fresh(draft.id),
+            lines: [line(late.id, 1)],
+          },
+          userId,
+        ),
+        /már le van zárva/,
+        "POSTED-REFUSED",
+      );
+    });
+
+    describe("a line added to a draft that the incoming review has seen", () => {
+      const reviews = new IncomingReviewService({
+        documentPairings: async () => new Map(),
+      } as never);
+
+      // a draft of 2 × 1000 net at 27%, with a picture, and a line of 4 × 500 to add
+      async function seen(label: string) {
+        const first = await variant(`${label}-a`, "ACROPORA");
+        const late = await variant(`${label}-b`, "ACROPORA");
+        const draft = await record(label, true, [
+          { variantId: first.id, sku: first.sku, quantity: 2 },
+        ]);
+        await prisma.incomingSupplierDocument.create({
+          data: {
+            gmailMessageId: `upload:${suffix}:${label}`,
+            fileName: `${label}.pdf`,
+            sizeBytes: 9,
+            sha256: `${suffix}-${label}`,
+            content: new Uint8Array(Buffer.from("%PDF-1.4 ")),
+            status: "FAILED",
+            kind: "INVOICE",
+            origin: "UPLOAD",
+            uploadKind: "INVOICE",
+            purchaseInvoiceId: draft.id,
+          },
+        });
+        const add = async () =>
+          draftLines.add(
+            draft.id,
+            {
+              expectedUpdatedAt: await fresh(draft.id),
+              lines: [
+                {
+                  variantId: late.id,
+                  orderedQuantity: 4,
+                  actualQuantity: 4,
+                  unit: "db",
+                  unitNet: 500,
+                },
+              ],
+            },
+            userId,
+          );
+        const rowOf = () =>
+          prisma.incomingBillingDocument.findFirst({
+            where: { source: "PURCHASE", externalId: draft.id },
+          });
+        const readingOf = () =>
+          prisma.incomingDocumentReading.findFirstOrThrow({
+            where: { document: { purchaseInvoiceId: draft.id } },
+          });
+        return { item: `purchase:${draft.id}`, draft, add, rowOf, readingOf };
+      }
+
+      it("an approved one goes back to review with the new sum", async () => {
+        const { item, add, rowOf, readingOf } = await seen("rev-approved");
+        await reviews.approve(item, null, userId);
+        assert.equal((await rowOf())?.grossAmount?.toFixed(2), "2540.00");
+
+        await add();
+
+        assert.equal(await rowOf(), null, "WITHDRAWN");
+        const reading = await readingOf();
+        assert.deepEqual(
+          [
+            reading.state,
+            reading.netAmount?.toFixed(2),
+            reading.vatAmount?.toFixed(2),
+            reading.grossAmount?.toFixed(2),
+            reading.warnings,
+          ],
+          ["TO_REVIEW", "4000.00", "1080.00", "5080.00", []],
+          "NEW-SUM",
+        );
+        assert.equal(
+          (await reviews.review(item)).values.netAmount,
+          "4000.00",
+          "OFFERED",
+        );
+      });
+
+      it("a typed amount stays, and the reading says a line was added", async () => {
+        const { item, add, readingOf } = await seen("rev-typed");
+        const { values } = await reviews.review(item);
+        await reviews.save(
+          item,
+          { ...values, vatAmount: "100.00", grossAmount: "2100.00" },
+          userId,
+        );
+
+        await add();
+
+        const reading = await readingOf();
+        assert.deepEqual(
+          [
+            reading.netAmount?.toFixed(2),
+            reading.vatAmount?.toFixed(2),
+            reading.grossAmount?.toFixed(2),
+            reading.warnings,
+          ],
+          ["4000.00", "100.00", "2100.00", [LINE_ADDED_WARNING]],
+        );
+      });
+
+      it("a marked row refuses the line, and nothing changes", async () => {
+        const { item, draft, add, rowOf } = await seen("rev-marked");
+        await reviews.approve(item, null, userId);
+        for (const mark of [
+          { notBookable: true },
+          { notBookable: false, paperOriginalAt: new Date() },
+        ]) {
+          await prisma.incomingBillingDocument.update({
+            where: { id: (await rowOf())!.id },
+            data: mark,
+          });
+          await assert.rejects(add(), /jelölést/);
+          assert.ok(await rowOf(), "ROW-KEPT");
+          assert.equal(
+            await prisma.purchaseInvoiceLine.count({
+              where: { purchaseInvoiceId: draft.id },
+            }),
+            1,
+            "NO-LINE",
+          );
+        }
+      });
+    });
+
     after(async () => {
       if (gate.mode !== "run") return;
       // the header test moves a draft to the OTHER supplier, so the cleanup follows the invoices of all three
@@ -624,6 +821,15 @@ describe(
       });
       await prisma.expectedArrival.deleteMany({
         where: { supplierKey: `DRAFT-${suffix}` },
+      });
+      await prisma.incomingDocumentReading.deleteMany({
+        where: { document: { purchaseInvoiceId: { in: invoiceIds } } },
+      });
+      await prisma.incomingBillingDocument.deleteMany({
+        where: { externalId: { in: invoiceIds } },
+      });
+      await prisma.incomingSupplierDocument.deleteMany({
+        where: { purchaseInvoiceId: { in: invoiceIds } },
       });
       await prisma.purchaseInvoiceLine.deleteMany({
         where: { purchaseInvoiceId: { in: invoiceIds } },
