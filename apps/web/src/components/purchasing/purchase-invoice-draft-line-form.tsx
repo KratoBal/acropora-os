@@ -2,6 +2,7 @@
 
 import { Alert, PilotButton, PilotCard, PilotCardHeader } from "@acropora/ui";
 import {
+  currencyLabel,
   stockQuantityRefusal,
   type CreatePurchaseInvoiceLineInput,
   type PurchaseInvoiceDetail,
@@ -249,7 +250,7 @@ export function PurchaseInvoiceDraftLineForm({
             />
           </label>
           <label className="text-xs text-dusk-500">
-            Nettó egységár ({detail.currency})
+            Nettó egységár ({currencyLabel(detail.currency)})
             <input
               className={FIELD}
               inputMode="decimal"
