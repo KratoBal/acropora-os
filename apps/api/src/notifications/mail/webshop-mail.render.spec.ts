@@ -1511,7 +1511,11 @@ describe("renderWebshopMail", () => {
       assert.equal(mail.ok, true, `${key}_EN: ${mail.ok ? "" : mail.reason}`);
       if (!mail.ok) continue;
       assert.doesNotMatch(
-        `${mail.subject}\n${mail.text}\n${mail.html}`,
+        // the street keeps its name in every language
+        `${mail.subject}\n${mail.text}\n${mail.html}`.replaceAll(
+          "Pesti Gábor utca",
+          "",
+        ),
         /[áéíóöőúüűÁÉÍÓÖŐÚÜŰ]/,
         key,
       );
@@ -1641,7 +1645,7 @@ describe("renderWebshopMail", () => {
     );
     assert.equal(
       mail.ok && mail.subject,
-      "Összekészítjük a rendelésedet. A csomagszámot a csomag feladása után küldjük. Az élő állatos rendelést a boltban veszed át.",
+      "Összekészítjük a rendelésedet. A csomagszámot a csomag feladása után küldjük. Az élő állatos rendelést a boltban veszed át. Az átvétel helye: 1106 Budapest, Pesti Gábor utca 35. Nyitvatartás: Kedd-Péntek 10-18, Szombat 10-14, Vasárnap-Hétfő Zárva.",
     );
   });
 });
@@ -2304,6 +2308,8 @@ describe("the order mail of a store pickup", () => {
   });
   const atStore =
     "A rendelésedet a boltban veszed át. Szólunk, amikor elkészült.";
+  const PLACE =
+    "Az átvétel helye: 1106 Budapest, Pesti Gábor utca 35. Nyitvatartás: Kedd-Péntek 10-18, Szombat 10-14, Vasárnap-Hétfő Zárva.";
 
   it("every part collected: said once, no tracking number, nothing shipped", () => {
     const mail = render([
@@ -2311,7 +2317,7 @@ describe("the order mail of a store pickup", () => {
       order({ display_id: 39, pickup: true, store_pickup: true }),
     ]);
     assert.ok(mail.includes("mindkettőt a boltban veszed át"), mail);
-    assert.equal(mail.split(atStore).length, 2, mail);
+    assert.equal(mail.split(`${atStore} ${PLACE}`).length, 2, mail);
     assert.doesNotMatch(mail, /csomagszám|kiszállítandó|élő állatos rendelést/);
   });
 
@@ -2322,7 +2328,10 @@ describe("the order mail of a store pickup", () => {
     ]);
     assert.ok(mail.includes("a kiszállítandó tételeké"), mail);
     assert.ok(mail.includes("A csomagszámot a csomag feladása után küldjük."));
-    assert.ok(mail.includes("Az élő állatos rendelést a boltban veszed át."));
+    assert.ok(
+      mail.includes(`Az élő állatos rendelést a boltban veszed át. ${PLACE}`),
+      mail,
+    );
     assert.ok(!mail.includes(atStore), mail);
   });
 
@@ -2330,8 +2339,31 @@ describe("the order mail of a store pickup", () => {
     for (const store_pickup of [undefined, "true", false]) {
       const mail = render([order({ payment: "ONLINE_CARD", store_pickup })]);
       assert.ok(mail.includes("A csomagszámot"), mail);
-      assert.doesNotMatch(mail, /boltban veszed át/);
+      assert.doesNotMatch(mail, /boltban veszed át|Nyitvatartás/);
     }
+  });
+
+  it("the letter that it can be collected says where and when, in the order's language", () => {
+    const text = (english: boolean) => {
+      const out = parseWebshopMailFacts("order-status-ready_for_pickup", {
+        ...WEBSHOP_MAIL_SAMPLE_FACTS["order-status-ready_for_pickup"],
+        ...(english ? { locale: "en" } : {}),
+      });
+      assert.ok(out.ok);
+      const mail = renderWebshopMail(
+        template(`WEBSHOP_ORDER_READY_FOR_PICKUP${english ? "_EN" : ""}`),
+        out.facts,
+      );
+      assert.ok(mail.ok);
+      return mail.text;
+    };
+    assert.ok(text(false).includes(PLACE), text(false));
+    assert.ok(
+      text(true).includes(
+        "Collection point: 1106 Budapest, Pesti Gábor utca 35. Opening hours: Tue-Fri 10-18, Sat 10-14, Sun-Mon Closed.",
+      ),
+      text(true),
+    );
   });
 
   it("a payment of a store pickup says nothing of a parcel", () => {

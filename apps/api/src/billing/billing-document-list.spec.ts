@@ -525,6 +525,28 @@ describe("the payment of an external document (Balázs, GLS, 2026-10-01)", () =>
     assert.equal(fields({ paidAmount: D("50000") }).paymentState, "PARTIAL");
   });
 
+  it("a cancellation has no payment state, whatever its payment method, feed or marks say; a correction keeps its own (card 84353e79)", () => {
+    const none = {
+      paymentState: null,
+      paidAmount: null,
+      lastPaymentDate: null,
+      paymentSource: null,
+    };
+    for (const overrides of [
+      {},
+      { paidAmount: D("0") },
+      { paymentsKnown: false, paymentMethod: "Átutalás" },
+      { paymentsKnown: false, paymentMethod: "Bankkártya" },
+      { paymentsKnown: null },
+      { source: "EBIZ" },
+    ])
+      assert.deepEqual(
+        fields({ kindCode: "ss", grossAmount: D("-105831"), ...overrides }),
+        none,
+      );
+    assert.equal(fields({ kindCode: "JS" }).paymentState, "PAID");
+  });
+
   it("an eBIZ invoice follows eBIZ's own status only; NONE stays unknown (2026-10-02)", () => {
     const ebiz = (paymentsKnown: boolean | null, paid: string) =>
       fields({

@@ -638,6 +638,7 @@ export class WebshopOrderInvoiceService {
         };
       const letter = await this.emailDrafts.templateDraft(
         orderLanguageOf(order.metadata),
+        "WEBSHOP_ORDER",
       );
       await this.email.send(
         documentId,
