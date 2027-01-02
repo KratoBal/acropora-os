@@ -272,14 +272,18 @@ export class InventoryCountService {
     );
   }
 
-  /** What a close now would do: how many stocked lines it would turn to zero (card ffe35453), and the suspiciously large numbers; read only. */
+  /**
+   * What a close now would do: how many stocked lines it would turn to zero (card ffe35453), the suspiciously large numbers, and the
+   * lines whose stock moved since the count started (acrobot 88688); read only.
+   */
   async closePreview(id: string): Promise<InventoryCountClosePreview> {
     const current = await this.requireCount(id);
     if (!isOpenInventoryCount(current.status))
-      return { zeroedLines: 0, suspiciousLines: [] };
+      return { zeroedLines: 0, suspiciousLines: [], movedLines: [] };
     return {
       zeroedLines: await this.counts.zeroedLineCount(id, current.warehouseId),
       suspiciousLines: suspiciousLinesOf(current.lines),
+      movedLines: await this.counts.movedLines(current),
     };
   }
 
@@ -296,6 +300,7 @@ export class InventoryCountService {
     actorUserId: string,
     confirmedZeroedLines = 0,
     confirmedSuspicious: readonly string[] = [],
+    confirmedMoved: readonly string[] = [],
   ): Promise<InventoryCountApplyResult> {
     const current = await this.requireCount(id);
     // a count recorded line by line in the UI, with no sheet uploaded, closes too (os-leltar-s1): the guard is that every line is
@@ -316,6 +321,7 @@ export class InventoryCountService {
       actorUserId,
       confirmedZeroedLines,
       confirmedSuspicious,
+      confirmedMoved,
     );
   }
 

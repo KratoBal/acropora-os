@@ -207,12 +207,69 @@ export function suspiciousLineKey(line: {
 export const INVENTORY_COUNT_SUSPICIOUS_NOT_CONFIRMED =
   "INVENTORY_COUNT_SUSPICIOUS_NOT_CONFIRMED";
 
+/** What took a counted product off the shelf, or put it back, while the count was open. */
+export type InventoryCountMoveKind =
+  | "POS_SALE"
+  | "POS_RETURN"
+  | "ORDER"
+  | "ORDER_CANCELLED"
+  | "INVOICE"
+  | "INVOICE_CANCELLED"
+  | "RECEIPT"
+  | "RECEIPT_CHANGED"
+  | "INTERNAL_USE"
+  | "MORTALITY"
+  | "CORRECTION"
+  | "OTHER";
+
+export interface InventoryCountMove {
+  /** When the stock was written (ISO), not the document's own date. */
+  at: string;
+  /** Signed: -2 is two pieces gone. Null on a move whose direction was not stored. */
+  quantity: string | null;
+  kind: InventoryCountMoveKind;
+  /** The order's, invoice's or return's number, when it has one. */
+  reference: string | null;
+}
+
+/** A line whose stock moved since the count started (acrobot 88688): the close overwrites the move with the counted number. */
+export interface InventoryCountMovedLine {
+  lineId: string;
+  sku: string;
+  productName: string;
+  countedQty: string | null;
+  countedAt: string | null;
+  countedByName: string | null;
+  /**
+   * The last move is later than the number was written, so the number is certainly old. False proves nothing: an uploaded sheet stamps
+   * every line with the time of the upload, not of the counting.
+   */
+  movedAfterCount: boolean;
+  /** The oldest first. */
+  moves: InventoryCountMove[];
+}
+
+/** What the tick is about: the line with its number AND its moves. A later sale, or a number written again, needs a new tick. */
+export function movedLineKey(line: {
+  lineId: string;
+  countedQty: string | null;
+  moves: { length: number };
+}): string {
+  return `${line.lineId}:${line.countedQty ?? ""}:${line.moves.length}`;
+}
+
+/** The `code` of the 409 a close gets when a product moved during the count and was not ticked as it stands now. */
+export const INVENTORY_COUNT_MOVED_NOT_CONFIRMED =
+  "INVENTORY_COUNT_MOVED_NOT_CONFIRMED";
+
 /** GET /inventory/counts/:id/close-preview: what a close now would do, measured against the stock now, not at the start. */
 export interface InventoryCountClosePreview {
   /** Lines counted 0 whose stock is above 0 now. */
   zeroedLines: number;
   /** Every suspiciously large number, the largest first. */
   suspiciousLines: InventoryCountSuspiciousLine[];
+  /** Every line whose stock moved since the count started; the ones moved after their number was written first. */
+  movedLines: InventoryCountMovedLine[];
 }
 
 /** POST /inventory/counts/:id/apply */
@@ -221,6 +278,8 @@ export interface ApplyInventoryCountInput {
   confirmedZeroedLines?: number;
   /** `suspiciousLineKey` of the lines the closing window listed and the user ticked. */
   confirmedSuspicious?: string[];
+  /** `movedLineKey` of the moved lines the closing window listed and the user ticked. */
+  confirmedMoved?: string[];
 }
 
 export interface InventoryCountApplyResult {

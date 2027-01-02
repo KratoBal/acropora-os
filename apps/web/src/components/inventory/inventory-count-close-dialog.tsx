@@ -2,6 +2,7 @@
 
 import { ConfirmDialog } from "@acropora/ui";
 import {
+  movedLineKey,
   needsZeroedTick,
   suspiciousLineKey,
   type ApplyInventoryCountInput,
@@ -11,6 +12,8 @@ import {
 import { useEffect, useState } from "react";
 
 import { inventoryApi } from "@/lib/api/inventory";
+
+import { InventoryCountMovedLines } from "./inventory-count-moved-lines";
 
 type CountLine = InventoryCountDetail["lines"][number];
 
@@ -61,6 +64,7 @@ export function InventoryCountCloseDialog({
   busy,
   refusal,
   onFresh,
+  onRecount,
   onConfirm,
   onCancel,
 }: {
@@ -71,6 +75,8 @@ export function InventoryCountCloseDialog({
   refusal: string | null;
   /** the count as it stands when the window opens, the other counter's numbers with it */
   onFresh(detail: InventoryCountDetail): void;
+  /** a product that moved is counted again: the window closes, and the page goes to its line */
+  onRecount(lineId: string): void;
   onConfirm(input: ApplyInventoryCountInput): void;
   onCancel(): void;
 }) {
@@ -80,6 +86,7 @@ export function InventoryCountCloseDialog({
   const [previewFailed, setPreviewFailed] = useState(false);
   const [ticked, setTicked] = useState(false);
   const [suspiciousTicked, setSuspiciousTicked] = useState(false);
+  const [movedTicked, setMovedTicked] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -105,6 +112,7 @@ export function InventoryCountCloseDialog({
   const summary = closeSummary(detail.lines);
   const zeroedLines = preview?.zeroedLines ?? null;
   const suspicious = preview?.suspiciousLines ?? [];
+  const moved = preview?.movedLines ?? [];
   const quantity = (value: number) =>
     value.toLocaleString("hu-HU", { maximumFractionDigits: 3 });
   const tickNeeded = zeroedLines !== null && needsZeroedTick(zeroedLines);
@@ -124,7 +132,8 @@ export function InventoryCountCloseDialog({
       confirmDisabled={
         zeroedLines === null ||
         (tickNeeded && !ticked) ||
-        (suspicious.length > 0 && !suspiciousTicked)
+        (suspicious.length > 0 && !suspiciousTicked) ||
+        (moved.length > 0 && !movedTicked)
       }
       beforeActions={
         <>
@@ -135,8 +144,9 @@ export function InventoryCountCloseDialog({
           ) : null}
           {previewFailed ? (
             <p role="alert" className="text-sm text-rose-700">
-              Nem sikerült megszámolni, hány tétel készlete lenne 0, ezért most
-              nem zárható le. Nyisd meg újra ezt az ablakot.
+              Nem sikerült megnézni, hány tétel készlete lenne 0, és mi mozgott
+              a leltár alatt, ezért most nem zárható le. Nyisd meg újra ezt az
+              ablakot.
             </p>
           ) : zeroedLines === null ? (
             <p className="text-sm text-dusk-500">
@@ -171,6 +181,13 @@ export function InventoryCountCloseDialog({
               ) : null}
             </div>
           ) : null}
+          <InventoryCountMovedLines
+            lines={moved}
+            ticked={movedTicked}
+            busy={busy}
+            onTick={setMovedTicked}
+            onRecount={onRecount}
+          />
           {suspicious.length > 0 ? (
             <div
               className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-dusk-900"
@@ -212,6 +229,7 @@ export function InventoryCountCloseDialog({
           ...(suspiciousTicked
             ? { confirmedSuspicious: suspicious.map(suspiciousLineKey) }
             : {}),
+          ...(movedTicked ? { confirmedMoved: moved.map(movedLineKey) } : {}),
         })
       }
       onCancel={onCancel}
