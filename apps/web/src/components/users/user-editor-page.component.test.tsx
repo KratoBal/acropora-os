@@ -28,7 +28,13 @@ vi.mock("@/components/navigation-history", () => ({
 vi.mock("@/lib/api/users", () => ({
   usersApi: { create: vi.fn(), detail: vi.fn(), update: vi.fn() },
 }));
-vi.mock("@acropora/types", () => ({
+vi.mock("@acropora/types", async (original) => ({
+  // who may change whose account is the real rule: the page only shows it
+  ...(({ accountAccessProblem, OWN_ROLE_PROBLEM, rolesGivenBy }) => ({
+    accountAccessProblem,
+    OWN_ROLE_PROBLEM,
+    rolesGivenBy,
+  }))(await original<typeof import("@acropora/types")>()),
   PERMISSIONS: { USERS_MANAGE: "users.manage" },
   hasPermission: () => true,
   isNavigationEntryVisible: () => false,
@@ -154,10 +160,14 @@ vi.mock("./user-attendance-schedule", () => ({
 }));
 vi.mock("./role-labels", () => ({
   ROLE_LABELS: {
+    OWNER: "Tulajdonos",
+    ADMIN: "Adminisztrátor",
     VIEWER: "Megtekintő",
     PARTNER_SERVICE: "Partner szerviz",
   },
   ROLE_OPTIONS: [
+    { value: "OWNER", label: "Tulajdonos" },
+    { value: "ADMIN", label: "Adminisztrátor" },
     { value: "VIEWER", label: "Megtekintő" },
     { value: "PARTNER_SERVICE", label: "Partner szerviz" },
   ],
@@ -433,7 +443,7 @@ describe("UserEditorPage partner szerepköre", () => {
     await waitFor(() => expect(role.value).toBe("VIEWER"));
     // ES A VALASZTO UJRA A TELJES LISTAT KINALJA: a szerep tudatos dontes marad,
     // nem egy ottfelejtett ertek.
-    expect(within(role).getAllByRole("option")).toHaveLength(2);
+    expect(within(role).getAllByRole("option")).toHaveLength(4);
   });
 });
 
@@ -713,5 +723,84 @@ describe("UserEditorPage fülei", () => {
     expect(
       within(tablist).queryByRole("tab", { name: "Munkarend" }),
     ).toBeNull();
+  });
+});
+
+/*
+  WHO MAY CHANGE WHOSE ACCOUNT (`user-admin-rules.ts`): the page does not offer what the server would refuse, and says why.
+*/
+describe("UserEditorPage: whose account the reader may change", () => {
+  const open = async (
+    actor: { id: string; role: "OWNER" | "ADMIN" },
+    target: object,
+  ) => {
+    auth.session = { ...session, user: { ...session.user, ...actor } };
+    vi.mocked(usersApi.detail).mockResolvedValue({
+      ...internalUser,
+      ...target,
+    } as never);
+    render(<UserEditorPage userId="u1" />);
+    await screen.findByLabelText("Vezetéknév");
+  };
+  const role = () => screen.getByLabelText("Szerepkör") as HTMLSelectElement;
+  const roles = () => [...role().options].map((option) => option.value);
+  const button = (name: string) =>
+    screen.getByRole("button", { name, hidden: true });
+  const OWNERS = /^Tulajdonos fiókjának .* csak tulajdonos módosíthatja\.$/;
+
+  it("an admin sees an owner's access closed, with the reason, and may still save the name", async () => {
+    await open({ id: "admin-1", role: "ADMIN" }, { role: "OWNER" });
+    expect(screen.getByLabelText("E-mail cím")).toBeDisabled();
+    expect(role()).toBeDisabled();
+    expect(role().value).toBe("OWNER");
+    expect(
+      screen.getByRole("checkbox", { name: /Gépi \/ flotta fiók/ }),
+    ).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Vevő kiválasztása" }),
+    ).toBeNull();
+    expect(screen.getByLabelText("Új jelszó")).toBeDisabled();
+    expect(button("Inaktiválás")).toBeDisabled();
+    // beside the role and beside the password
+    expect(screen.getAllByText(OWNERS)).toHaveLength(2);
+    expect(screen.getByLabelText("Becenév")).toBeEnabled();
+    expect(button("Változások mentése")).toBeEnabled();
+  });
+
+  it("an admin may change a colleague's, but is not offered the owner's role", async () => {
+    await open({ id: "admin-1", role: "ADMIN" }, { role: "VIEWER" });
+    expect(roles()).toEqual(["ADMIN", "VIEWER", "PARTNER_SERVICE"]);
+    expect(role()).toBeEnabled();
+    expect(screen.getByLabelText("E-mail cím")).toBeEnabled();
+    expect(screen.getByLabelText("Új jelszó")).toBeEnabled();
+    expect(button("Inaktiválás")).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Vevő kiválasztása" }),
+    ).toBeInTheDocument();
+  });
+
+  it("an owner may change another owner's", async () => {
+    await open({ id: "owner-1", role: "OWNER" }, { role: "OWNER" });
+    expect(roles()).toEqual(["OWNER", "ADMIN", "VIEWER", "PARTNER_SERVICE"]);
+    expect(role()).toBeEnabled();
+    expect(screen.getByLabelText("E-mail cím")).toBeEnabled();
+    expect(button("Inaktiválás")).toBeEnabled();
+  });
+
+  it("one's own role is not for an admin to change, the address is", async () => {
+    await open({ id: "u1", role: "ADMIN" }, { role: "ADMIN" });
+    expect(role()).toBeDisabled();
+    expect(
+      screen.getByText("A saját szerepkörödet nem módosíthatod."),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("E-mail cím")).toBeEnabled();
+  });
+
+  it("a supplier's account is offered the partner's role only", async () => {
+    await open(
+      { id: "owner-1", role: "OWNER" },
+      { role: "PARTNER_SERVICE", supplierId: "supplier-1" },
+    );
+    expect(roles()).toEqual(["PARTNER_SERVICE"]);
   });
 });
