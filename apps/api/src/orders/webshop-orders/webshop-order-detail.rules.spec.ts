@@ -466,6 +466,42 @@ describe("the detail", () => {
     );
   });
 
+  it("says the order's version, which line is a gift card, and why the order cannot cost more", () => {
+    const plain = detail();
+    assert.equal("version" in plain, false);
+    assert.equal(plain.lineTotalLimits, undefined);
+    const base = order();
+    const sold = toDetail({
+      order: {
+        ...base,
+        version: 3,
+        items: base.items.map((item, index) =>
+          index
+            ? item
+            : { ...item, metadata: { acropora_line_item_kind: "gift_card" } },
+        ),
+      },
+      status: null,
+      facts: {
+        invoice: null,
+        parcel: null,
+        proformaExpired: false,
+        transferReceived: false,
+      },
+      customerOrderCount: 1,
+      relatedDisplayId: null,
+      now: NOW,
+      transferReceipt: { amount: "1000", advance: false },
+    } as unknown as Parameters<typeof toDetail>[0]);
+    assert.equal(sold.version, 3);
+    assert.deepEqual(
+      sold.lines.map((line) => line.giftCard),
+      [true, undefined],
+    );
+    assert.match(sold.lineTotalLimits?.over ?? "", /utalása már megérkezett/);
+    assert.equal(sold.lineTotalLimits?.min, 1000);
+  });
+
   it("the buyer, the addresses, the Foxpost point and the mixed cart's pair", () => {
     const result = detail();
     assert.deepEqual(result.customer, {

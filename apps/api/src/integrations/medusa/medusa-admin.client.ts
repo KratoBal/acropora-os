@@ -933,6 +933,8 @@ export interface MedusaOrderDetailRow {
   /** When the order was canceled; absent on an open order. */
   canceled_at?: string | null;
   status?: string | null;
+  /** Raised by every confirmed edit; an older answer lacks it. */
+  version?: number | null;
   display_id: number;
   created_at: string;
   email: string | null;
@@ -1183,7 +1185,7 @@ export interface MedusaVariantSearchRow {
   id: string;
   title: string | null;
   sku: string | null;
-  product?: { title: string | null } | null;
+  product?: { title: string | null; is_giftcard?: boolean | null } | null;
 }
 
 /** A státuszlevél sorsa a webshop válaszában (commerce #479). */
@@ -1410,11 +1412,15 @@ export interface MedusaAdminClient {
     orderId: string,
     itemId: string,
     quantity: number,
+    /** Gross, as the shop prices; left out, the line keeps its price. */
+    unitPrice?: number,
   ): Promise<void>;
   addOrderEditItem(
     orderId: string,
     variantId: string,
     quantity: number,
+    /** Gross; left out, the shop's own price. */
+    unitPrice?: number,
   ): Promise<void>;
   requestOrderEdit(orderId: string): Promise<void>;
   confirmOrderEdit(orderId: string): Promise<void>;
@@ -2337,6 +2343,7 @@ export const ORDER_DETAIL_FIELDS = [
   "status",
   // when it was canceled (card cc4a8ccb): the history's own row
   "canceled_at",
+  "version",
   "display_id",
   "created_at",
   "email",
@@ -2808,10 +2815,14 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     orderId: string,
     itemId: string,
     quantity: number,
+    unitPrice?: number,
   ): Promise<void> {
     await this.request<unknown>(
       `/admin/order-edits/${encodeURIComponent(orderId)}/items/item/${encodeURIComponent(itemId)}`,
-      { method: "POST", body: JSON.stringify({ quantity }) },
+      {
+        method: "POST",
+        body: JSON.stringify({ quantity, unit_price: unitPrice }),
+      },
     );
   }
 
@@ -2819,12 +2830,15 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     orderId: string,
     variantId: string,
     quantity: number,
+    unitPrice?: number,
   ): Promise<void> {
     await this.request<unknown>(
       `/admin/order-edits/${encodeURIComponent(orderId)}/items`,
       {
         method: "POST",
-        body: JSON.stringify({ items: [{ variant_id: variantId, quantity }] }),
+        body: JSON.stringify({
+          items: [{ variant_id: variantId, quantity, unit_price: unitPrice }],
+        }),
       },
     );
   }
@@ -3163,7 +3177,7 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
   async searchVariants(query: string): Promise<MedusaVariantSearchRow[]> {
     const params = new URLSearchParams({
       q: query,
-      fields: "id,title,sku,product.title",
+      fields: "id,title,sku,product.title,product.is_giftcard",
       limit: "20",
     });
     const body = await this.request<{ variants?: MedusaVariantSearchRow[] }>(

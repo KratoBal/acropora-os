@@ -26,6 +26,7 @@ import {
   type PendingWebshopStockInput,
 } from "../../billing/webshop-invoice-stock.repository.js";
 import { isPartnerMirror } from "../../customers/customers.repository.js";
+import { resolvePriceSource } from "../../integrations/medusa/medusa-price-source.js";
 import {
   euKey,
   huBase,
@@ -195,6 +196,17 @@ const pickupClosedOf = (row: {
     unpaid: kept?.unpaid ?? null,
   };
 };
+
+export const LINE_EDITED_ACTION = "webshop-order.line-edited";
+/** A price set by hand on an order, as the page's history tells it. */
+export interface LinePriceTrace {
+  at: string;
+  by: string | null;
+  kind: "price" | "add";
+  title: string;
+  quantity: number | null;
+  price: { from: number | null; to: number };
+}
 
 export type ShippingOverrideTrace = {
   /** Melyik kivétel: a felülbírálás (alapértelmezés) vagy a személyes kiszállítás; ez dönti el a napló `action`-jét. */
@@ -414,11 +426,13 @@ export class WebshopOrdersRepository {
     title: string;
     before: number;
     edit: { kind: string; quantity?: number; variantId?: string };
+    /** Only where a price was set by hand: what it was (or what the shop charges, `null` if unknown) and what it became. */
+    price?: { from: number | null; to: number };
   }): Promise<void> {
     await prisma.auditLog.create({
       data: {
         userId: input.userId,
-        action: "webshop-order.line-edited",
+        action: LINE_EDITED_ACTION,
         entityType: "WebshopOrder",
         entityId: input.orderId,
         metadata: {
@@ -426,9 +440,96 @@ export class WebshopOrdersRepository {
           title: input.title,
           before: input.before,
           ...input.edit,
+          ...(input.price && { price: input.price }),
         },
       },
     });
+  }
+
+  /** The prices set by hand and the lines added on this order, oldest first: who, when, from what to what (card 551c792e). */
+  async linePriceTraces(orderId: string): Promise<LinePriceTrace[]> {
+    const rows = await prisma.auditLog.findMany({
+      where: {
+        entityType: "WebshopOrder",
+        entityId: orderId,
+        action: LINE_EDITED_ACTION,
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: {
+        createdAt: true,
+        metadata: true,
+        user: { select: { displayName: true } },
+      },
+    });
+    return rows.flatMap((row) => {
+      const kept = row.metadata as Partial<
+        Pick<LinePriceTrace, "kind" | "title" | "quantity" | "price">
+      > | null;
+      return kept?.price && (kept.kind === "price" || kept.kind === "add")
+        ? [
+            {
+              at: row.createdAt.toISOString(),
+              by: row.user?.displayName ?? null,
+              kind: kept.kind,
+              title: kept.title ?? "",
+              quantity: kept.quantity ?? null,
+              price: kept.price,
+            },
+          ]
+        : [];
+    });
+  }
+
+  /**
+   * WHAT THE SHOP CHARGES FOR THESE SKUS NOW, gross forints: the projection's own rule (`resolvePriceSource`), the running sale
+   * included. A sku the OS has no price for is left out: the operator types it, nobody guesses.
+   */
+  async shopPricesBySku(
+    skus: string[],
+    now: Date,
+  ): Promise<Map<string, number>> {
+    const unique = [...new Set(skus.filter(Boolean))];
+    if (!unique.length) return new Map();
+    const variants = await prisma.productVariant.findMany({
+      where: { sku: { in: unique } },
+      select: {
+        sku: true,
+        sellingGrossPrice: true,
+        sellingPriceCurrency: true,
+        sellingSaleGrossPrice: true,
+        sellingSaleStartsAt: true,
+        sellingSaleEndsAt: true,
+        unasVariantExtraGrossPrice: true,
+        product: {
+          select: {
+            catalogAuthority: true,
+            unasSnapshot: {
+              select: {
+                grossPrice: true,
+                currency: true,
+                saleGrossPrice: true,
+                saleStartsAt: true,
+                saleEndsAt: true,
+              },
+            },
+          },
+        },
+      },
+    });
+    const result = new Map<string, number>();
+    for (const variant of variants) {
+      const decision = resolvePriceSource({
+        authority: variant.product.catalogAuthority,
+        mirror: variant.product.unasSnapshot,
+        own: variant,
+        ownSale: variant,
+        variantSurcharge: variant.unasVariantExtraGrossPrice,
+        now,
+      });
+      const gross = decision.ok ? decision.price.sellingGrossPrice : null;
+      if (gross?.greaterThan(0)) result.set(variant.sku, gross.toNumber());
+    }
+    return result;
   }
 
   /**
