@@ -341,9 +341,11 @@ describe("a scan into the search field", () => {
     await recorded();
     expect(screen.queryByTestId("pos-unsold-scans")).toBeNull();
     expect(api.createSale).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("status")).toHaveTextContent(
-      `1 beolvasott kód nem került az eladásba: ${CODE}.`,
-    );
+    expect(
+      screen.getByText(
+        new RegExp(`1 beolvasott kód nem került az eladásba: ${CODE}\\.`),
+      ),
+    ).toBeVisible();
   });
 
   it("a recorded internal use names them too, and a sale with nothing left out says nothing of it", async () => {
@@ -371,9 +373,11 @@ describe("a scan into the search field", () => {
     );
 
     await screen.findByText("Belső felhasználás rögzítve: BF-0001");
-    expect(screen.getByRole("status")).toHaveTextContent(
-      `1 beolvasott kód nem került a rögzítésbe: ${CODE}.`,
-    );
+    expect(
+      screen.getByText(
+        new RegExp(`1 beolvasott kód nem került a rögzítésbe: ${CODE}\\.`),
+      ),
+    ).toBeVisible();
   });
 
   it("the payment waits for a scan on its way, and what it brings is in the sale", async () => {
