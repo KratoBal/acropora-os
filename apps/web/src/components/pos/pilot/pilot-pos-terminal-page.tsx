@@ -61,6 +61,7 @@ import {
 
 import { scrollRowIntoContainer } from "./cart-scroll";
 import { newPosRequestKey } from "./pilot-pos-shared";
+import { PilotPosWebshopOrders } from "./pilot-pos-webshop-orders";
 import { ScanSafeNumberInput } from "./scan-safe-number-input";
 
 /** POS redesign: canonical Figma 434:41 and 434:419.
@@ -1883,6 +1884,7 @@ export function PilotPosTerminalPage() {
                       Negatív készlet engedélyezett, figyelmeztetéssel.
                     </p>
                   )}
+                  <PilotPosWebshopOrders token={token} lines={cart} />
                   {unsellableLines.length > 0 ? (
                     <Alert
                       variant="danger"

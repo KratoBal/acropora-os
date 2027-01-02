@@ -31,6 +31,8 @@ import { PosReturnRepository } from "./pos-return.repository.js";
 import { PosReturnService } from "./pos-return.service.js";
 import { PosSaleRepository } from "./pos-sale.repository.js";
 import { PosSaleService } from "./pos-sale.service.js";
+import { PosWebshopOrdersController } from "./pos-webshop-orders.controller.js";
+import { PosWebshopOrdersService } from "./pos-webshop-orders.js";
 
 // UnasImportModule is back, for ONE use: the store points on the UNAS balance (c6607f50, `UnasPointsAdapter`). The stock still
 // goes through the shared postInventoryMovement primitive + UnasStockSyncOutbox worker (see pos-sale.repository.ts), not from here.
@@ -42,6 +44,7 @@ import { PosSaleService } from "./pos-sale.service.js";
     PosController,
     PosReturnController,
     PosLoyaltyUnasHealthController,
+    PosWebshopOrdersController,
   ],
   providers: [
     PosLoyaltyRepository,
@@ -71,6 +74,7 @@ import { PosSaleService } from "./pos-sale.service.js";
     PosReturnService,
     PosSaleRepository,
     PosSaleService,
+    PosWebshopOrdersService,
   ],
 })
 export class PosModule {}
