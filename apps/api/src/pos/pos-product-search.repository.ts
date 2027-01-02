@@ -22,17 +22,25 @@ import {
 
 const SEARCH_RESULT_LIMIT = 20;
 
-/** Az egyetlen találat `exactSku`, ha a keresett szöveg pontosan a cikkszáma (kis-nagybetű nélkül); több találatnál sosem (a felület nem találgat, melyiket tegye a kosárba). */
+/**
+ * Az egyetlen találat `exactSku`, ha a keresett szöveg pontosan a cikkszáma vagy az egyik vonalkódja (kis-nagybetű nélkül). Több találatnál sosem, akkor sem, ha ugyanaz a vonalkód
+ * több változaton áll: a felület nem találgat, melyiket tegye a kosárba (kártya c25099cd). Ár nélküli (vagy 0 forintos) tétel sem megy a kosárba magától.
+ */
 function markExactSku(
   results: PosProductSearchResult[],
   typed: string,
+  barcodes: readonly string[],
 ): PosProductSearchResult[] {
   const wanted = typed.trim().toLowerCase();
   // egy el nem adható találat nem megy a kosárba magától: a listában marad, a hiányával
   if (
     results.length !== 1 ||
-    results[0]!.sku.toLowerCase() !== wanted ||
-    results[0]!.unsellableReason
+    ![results[0]!.sku, ...barcodes].some(
+      (code) => code.toLowerCase() === wanted,
+    ) ||
+    results[0]!.unsellableReason ||
+    // no price is not 0 Ft: only an Acropora-mastered one says why, a UNAS-mastered one just has none
+    !Number(results[0]!.grossPrice)
   )
     return results;
   return [{ ...results[0]!, exactSku: true }];
@@ -49,6 +57,7 @@ export interface PosProductSearchDatabase extends WarehouseLookupDatabase {
           name: string | null;
           unit: string;
           vatRate: Prisma.Decimal | null;
+          barcodes?: Array<{ code: string }>;
           unasReportedStock: Prisma.Decimal | null;
           unasVariantExtraGrossPrice: Prisma.Decimal | null;
           product: {
@@ -103,10 +112,10 @@ export class PosProductSearchRepository extends Repository {
    */
   async search(query: string): Promise<PosProductSearchResult[]> {
     const direct = await this.searchOnce(query);
-    if (direct.length > 0) return markExactSku(direct, query);
+    if (direct.length > 0) return direct;
     const candidate = huLayoutScanCandidate(query);
     if (candidate === null) return [];
-    return markExactSku(await this.searchOnce(candidate), candidate);
+    return this.searchOnce(candidate);
   }
 
   private async searchOnce(query: string): Promise<PosProductSearchResult[]> {
@@ -137,6 +146,7 @@ export class PosProductSearchRepository extends Repository {
         ...TILL_OWN_PRICE_SELECT,
         unasReportedStock: true,
         unasVariantExtraGrossPrice: true,
+        barcodes: { select: { code: true } },
         product: {
           select: {
             name: true,
@@ -176,7 +186,7 @@ export class PosProductSearchRepository extends Repository {
     );
 
     const now = new Date();
-    return variants.map((variant) => {
+    const results = variants.map((variant) => {
       // készletsor nélkül a UNAS jelentése csak a UNAS-gazdájú terméknél él; az átvetté befagyott, ott 0
       const currentStock =
         availableByVariant.get(variant.id) ??
@@ -225,5 +235,10 @@ export class PosProductSearchRepository extends Repository {
           : {}),
       };
     });
+    return markExactSku(
+      results,
+      query,
+      (variants[0]!.barcodes ?? []).map((barcode) => barcode.code),
+    );
   }
 }
