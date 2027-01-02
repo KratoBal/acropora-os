@@ -30,6 +30,7 @@ import {
   WebshopOrdersService,
   webshopErrorMessage,
 } from "./webshop-orders.service.js";
+import { findShopVariants } from "../webshop-variant-search.js";
 
 const KIND_LABEL: Record<WebshopOrderLineEdit["kind"], string> = {
   quantity: "mennyiség",
@@ -322,9 +323,12 @@ export class WebshopOrderLinesService {
     if (trimmed.length < 2) return [];
     const client = await this.orders.adminClient();
     try {
-      const rows = (await client.searchVariants(trimmed)).filter(
-        (row) => !row.product?.is_giftcard,
-      );
+      const rows = await findShopVariants(trimmed, {
+        catalog: (text) => this.repository.catalogSkus(text),
+        bySku: (skus) => client.searchVariantsBySku(skus),
+        byText: (text) => client.searchVariants(text),
+        offered: (row) => !row.product?.is_giftcard,
+      });
       // without the prices the operator types one: the list still comes
       const prices = await this.repository
         .shopPricesBySku(
