@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -2183,7 +2184,7 @@ describe("PurchaseInvoiceEuEditorPage receiving", () => {
       await screen.findByText("Olvasott termék");
 
       expect(line()).toContain(
-        `Nem került fel: ${UNKNOWN} (egy terméken sincs rajta).`,
+        `Nem került fel: ${UNKNOWN} (egy terméken sincs rajta). Keresd meg név szerint, vagy vedd fel kézi tételként.`,
       );
       expect(line()).toContain(
         `A keresés nem sikerült, nem került fel: ${OTHER}.`,
@@ -2217,14 +2218,16 @@ describe("PurchaseInvoiceEuEditorPage receiving", () => {
 
       scan(UNKNOWN);
       await screen.findByRole("status");
-      expect(line()).toContain("(2 terméken is rajta van)");
+      expect(line()).toContain(
+        "(2 terméken is rajta van). Válassz a listából.",
+      );
       scan("5901234123457");
       await screen.findByText("Olvasott termék");
 
       expect(screen.queryByRole("status")).toBeNull();
     });
 
-    it("goes with the saved invoice", async () => {
+    const loaded = async () => {
       navigation.params = new URLSearchParams("navInvoiceId=nav-invoice-1");
       navApi.detail.mockResolvedValue(navDetail);
       purchasingApiMock.searchProducts.mockResolvedValue([]);
@@ -2233,13 +2236,41 @@ describe("PurchaseInvoiceEuEditorPage receiving", () => {
       fireEvent.click(await screen.findByText(supplier.name));
       scan(UNKNOWN);
       await screen.findByRole("status");
+    };
+
+    it("goes with the saved invoice, and the message of the save names it", async () => {
+      await loaded();
 
       save();
 
+      await screen.findByText(
+        new RegExp(`1 beolvasott kód nem került fel: ${UNKNOWN}\\.`),
+      );
+      expect(line()).not.toContain("Nem került fel:");
+    });
+
+    it("read while the save is on its way stays on the screen", async () => {
+      await loaded();
+      let answer: () => void = () => {};
+      const saved = purchasingApiMock.create.getMockImplementation();
+      purchasingApiMock.create.mockImplementation(
+        (...args: unknown[]) =>
+          new Promise((resolve) => {
+            answer = () => resolve(saved!(...args));
+          }),
+      );
+
+      save();
       await waitFor(() => expect(purchasingApiMock.create).toHaveBeenCalled());
-      await waitFor(() => expect(line()).not.toContain(UNKNOWN));
-      // the page is still there with what it says after a save: an empty screen would have no line either
-      expect(line()).not.toBe("");
+      scan(OTHER);
+      await waitFor(() => expect(line()).toContain(OTHER));
+      await act(async () => answer());
+
+      await screen.findByText(
+        new RegExp(`1 beolvasott kód nem került fel: ${UNKNOWN}\\.`),
+      );
+      expect(line()).toContain(`Nem került fel: ${OTHER}`);
+      expect(line()).not.toContain(`Nem került fel: ${UNKNOWN}`);
     });
   });
 

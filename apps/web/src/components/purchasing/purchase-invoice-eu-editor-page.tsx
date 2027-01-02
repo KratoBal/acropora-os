@@ -217,6 +217,9 @@ function useNumberFieldText(value: number | "") {
   return [kept ? draft : String(value), setDraft] as const;
 }
 
+/** Why a read code did not become a line, when no product has it. */
+const UNKNOWN_CODE = "egy terméken sincs rajta";
+
 export function PurchaseInvoiceEuEditorPage() {
   const { session } = useAuth();
   const router = useRouter();
@@ -296,8 +299,9 @@ export function PurchaseInvoiceEuEditorPage() {
 
   const [productSearch, setProductSearch] = useState("");
   /**
-   * THE READ CODES THAT DID NOT BECOME A LINE. Kept until the product goes in, the line is closed, or the invoice is saved: a
-   * sentence the next scan wipes out would let a piece of the delivery disappear without a trace.
+   * THE READ CODES THAT DID NOT BECOME A LINE. Kept until the code finds its product after all (the same code, or one of the listed
+   * products), the box is closed, or the invoice is saved, which then names them: a sentence the next scan wipes out would let a piece
+   * of the delivery disappear without a trace. A product picked by name does not close the entry.
    */
   const [unsold, setUnsold] = useState<
     {
@@ -323,6 +327,7 @@ export function PurchaseInvoiceEuEditorPage() {
   const refocusSearch = useRef(false);
   /** of the invoice just saved */
   const [savedUnlinked, setSavedUnlinked] = useState(0);
+  const [savedWithout, setSavedWithout] = useState<string[]>([]);
   const [productSearchTargetKey, setProductSearchTargetKey] = useState<
     string | null
   >(null);
@@ -799,7 +804,7 @@ export function PurchaseInvoiceEuEditorPage() {
       }
       back(
         exact.length === 0
-          ? "egy terméken sincs rajta"
+          ? UNKNOWN_CODE
           : `${exact.length} terméken is rajta van`,
         (exact.length === 0 ? found : exact).map((hit) => hit.variantId),
       );
@@ -1456,7 +1461,9 @@ export function PurchaseInvoiceEuEditorPage() {
       // szinkron siker/hiba, amit meg kellene jeleníteni.
       setLastResult(result);
       setSavedUnlinked(unlinked);
-      setUnsold([]);
+      // `unsold` as it was when the save was started: a code read while it was on its way stays on the screen
+      setSavedWithout(unsold.map((entry) => entry.code));
+      setUnsold((list) => list.filter((entry) => !unsold.includes(entry)));
       setLines([]);
       setImportSummary(null);
       setProductSearchTargetKey(null);
@@ -1702,7 +1709,7 @@ export function PurchaseInvoiceEuEditorPage() {
                     ? ` ${lastResult.supplierCodesLearned} szállítói cikkszám a termékéhez kötve ennél a szállítónál.`
                     : ""
                 }`
-          }${savedUnlinked ? ` ${unlinkedSentence(savedUnlinked)}.` : ""}`}
+          }${savedUnlinked ? ` ${unlinkedSentence(savedUnlinked)}.` : ""}${savedWithout.length ? ` ${savedWithout.length} beolvasott kód nem került fel: ${savedWithout.join(", ")}.` : ""}`}
           action={
             <PilotButton
               variant="secondary"
@@ -2168,18 +2175,34 @@ export function PurchaseInvoiceEuEditorPage() {
                 className="mt-2 flex items-start justify-between gap-3 rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-900 ring-1 ring-amber-300"
               >
                 <div className="min-w-0 break-words">
-                  {unsold.some((entry) => entry.why !== null) ? (
-                    <p>
-                      {"Nem került fel: "}
-                      <strong>
-                        {unsold
-                          .filter((entry) => entry.why !== null)
-                          .map((entry) => `${entry.code} (${entry.why})`)
-                          .join(", ")}
-                      </strong>
-                      {". Válassz a listából, vagy olvasd be újra."}
-                    </p>
-                  ) : null}
+                  {[
+                    {
+                      entries: unsold.filter(
+                        (entry) => entry.why === UNKNOWN_CODE,
+                      ),
+                      advice:
+                        "Keresd meg név szerint, vagy vedd fel kézi tételként.",
+                    },
+                    {
+                      entries: unsold.filter(
+                        (entry) =>
+                          entry.why !== null && entry.why !== UNKNOWN_CODE,
+                      ),
+                      advice: "Válassz a listából.",
+                    },
+                  ].map(({ entries, advice }) =>
+                    entries.length > 0 ? (
+                      <p key={advice}>
+                        {"Nem került fel: "}
+                        <strong>
+                          {entries
+                            .map((entry) => `${entry.code} (${entry.why})`)
+                            .join(", ")}
+                        </strong>
+                        {`. ${advice}`}
+                      </p>
+                    ) : null,
+                  )}
                   {unsold.some((entry) => entry.why === null) ? (
                     <p>
                       {"A keresés nem sikerült, nem került fel: "}

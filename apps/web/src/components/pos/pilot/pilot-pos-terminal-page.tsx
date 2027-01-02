@@ -360,6 +360,13 @@ function UnsoldLine({
   );
 }
 
+/** What the message of a recorded cart adds about the codes that were read and never got into it. */
+function leftOut(codes: string[], where: string): string {
+  return codes.length === 0
+    ? ""
+    : ` ${codes.length} beolvasott kód nem került ${where}: ${codes.join(", ")}.`;
+}
+
 export function PilotPosTerminalPage() {
   const { session } = useAuth();
   const router = useRouter();
@@ -412,6 +419,8 @@ export function PilotPosTerminalPage() {
   const [stockUnknown, setStockUnknown] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<PosSaleResult | null>(null);
+  /** of what was just recorded: the read codes that never reached the cart */
+  const [recordedWithout, setRecordedWithout] = useState<string[]>([]);
   const [lastInternalUse, setLastInternalUse] =
     useState<PosInternalUseResult | null>(null);
   const [internalNote, setInternalNote] = useState("");
@@ -847,6 +856,8 @@ export function PilotPosTerminalPage() {
         setUnanswered(null);
         setStockUnknown(repeated);
         setLastAdded(null);
+        // nothing can be read while the till is locked, and payment waits for a lookup on its way
+        setRecordedWithout(unsold.map((entry) => entry.code));
         setUnsold([]);
         setCart([]);
         setDiscountPercent(0);
@@ -1061,15 +1072,18 @@ export function PilotPosTerminalPage() {
           <Alert
             variant="info"
             className={
-              lastResult.stockWarnings.length > 0 || stockUnknown
+              lastResult.stockWarnings.length > 0 ||
+              stockUnknown ||
+              recordedWithout.length > 0
                 ? "!border-pilot-amber-100 !bg-pilot-amber-50 !text-pilot-amber-700"
                 : "!border-pilot-aqua-200 !bg-pilot-aqua-50 !text-pilot-aqua-700"
             }
             title={`Eladás rögzítve: ${lastResult.detail.orderNumber}`}
             description={
-              lastResult.stockWarnings.length > 0
+              (lastResult.stockWarnings.length > 0
                 ? `Figyelem, negatívba fordult a nyilvántartott készlet: ${lastResult.stockWarnings.map((warning) => `${warning.productName} (${warning.resultingQty})`).join(", ")}. Ez nem akadályozta meg az eladás rögzítését.`
-                : `A készlet helyileg lekönyvelve. A UNAS-szinkron a háttérben, ettől függetlenül fut.${stockUnknown ? ` ${STOCK_UNKNOWN}` : ""}${lastResult.detail.loyaltyRedeemedPoints ? ` Pontból fizetve: ${lastResult.detail.loyaltyRedeemedPoints} pont.` : ""}${lastResult.loyalty ? ` ${loyaltySentence(lastResult.loyalty)}` : ""}`
+                : `A készlet helyileg lekönyvelve. A UNAS-szinkron a háttérben, ettől függetlenül fut.${stockUnknown ? ` ${STOCK_UNKNOWN}` : ""}${lastResult.detail.loyaltyRedeemedPoints ? ` Pontból fizetve: ${lastResult.detail.loyaltyRedeemedPoints} pont.` : ""}${lastResult.loyalty ? ` ${loyaltySentence(lastResult.loyalty)}` : ""}`) +
+              leftOut(recordedWithout, "az eladásba")
             }
             action={
               <button
@@ -1089,15 +1103,18 @@ export function PilotPosTerminalPage() {
           <Alert
             variant="info"
             className={
-              lastInternalUse.stockWarnings.length > 0 || stockUnknown
+              lastInternalUse.stockWarnings.length > 0 ||
+              stockUnknown ||
+              recordedWithout.length > 0
                 ? "!border-pilot-amber-100 !bg-pilot-amber-50 !text-pilot-amber-700"
                 : "!border-pilot-aqua-200 !bg-pilot-aqua-50 !text-pilot-aqua-700"
             }
             title={`Belső felhasználás rögzítve: ${lastInternalUse.detail.number}`}
             description={
-              lastInternalUse.stockWarnings.length > 0
+              (lastInternalUse.stockWarnings.length > 0
                 ? `Figyelem, negatívba fordult a nyilvántartott készlet: ${lastInternalUse.stockWarnings.map((warning) => `${warning.productName} (${warning.resultingQty})`).join(", ")}. Ez nem akadályozta meg a rögzítést.`
-                : `Nem eladás: a bevételbe nem számít. A készlet helyileg lekönyvelve, a UNAS-szinkron a háttérben fut.${stockUnknown ? ` ${STOCK_UNKNOWN}` : ""}`
+                : `Nem eladás: a bevételbe nem számít. A készlet helyileg lekönyvelve, a UNAS-szinkron a háttérben fut.${stockUnknown ? ` ${STOCK_UNKNOWN}` : ""}`) +
+              leftOut(recordedWithout, "a rögzítésbe")
             }
             action={
               <button
