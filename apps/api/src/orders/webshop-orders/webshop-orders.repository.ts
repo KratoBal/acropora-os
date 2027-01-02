@@ -680,14 +680,37 @@ export class WebshopOrdersRepository {
     userId: string;
     orderId: string;
     parcelNumber: string;
+    carrier: string;
+    /** how it came to be cancelled, and the carrier's codes at that moment (never its free text, it may name the buyer) */
+    how?: string;
+    said?: string;
+  }): Promise<void> {
+    const { userId, orderId, ...metadata } = input;
+    await prisma.auditLog.create({
+      data: {
+        userId,
+        action: "webshop-order.parcel-cancelled",
+        entityType: "WebshopOrder",
+        entityId: orderId,
+        metadata,
+      },
+    });
+  }
+
+  /** The cancel was called at the carrier and its answer proves nothing: the parcel stays here, and this says who pressed it. */
+  async recordParcelCancelUncertain(input: {
+    userId: string;
+    orderId: string;
+    carrier: string;
+    code: string;
   }): Promise<void> {
     await prisma.auditLog.create({
       data: {
         userId: input.userId,
-        action: "webshop-order.parcel-cancelled",
+        action: "webshop-order.parcel-cancel-uncertain",
         entityType: "WebshopOrder",
         entityId: input.orderId,
-        metadata: { parcelNumber: input.parcelNumber },
+        metadata: { carrier: input.carrier, code: input.code },
       },
     });
   }

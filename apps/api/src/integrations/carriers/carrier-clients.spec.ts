@@ -487,6 +487,37 @@ describe("FoxpostApiClient", () => {
     );
   });
 
+  /*
+    WHERE THE PARCEL STANDS (card c66f0758). RED WHEN: an answer that decides nothing passes for an untouched parcel, or Foxpost's „no such
+    parcel” is taken from the text instead of its own error field.
+  */
+  it("says where a parcel stands, and an empty answer decides nothing", async () => {
+    const at = async (response: Response) =>
+      (
+        await new FoxpostApiClient(
+          FOXPOST,
+          fakeFetch(response).impl,
+          silent,
+        ).standing({ parcelNumber: "CLFOX1" })
+      ).at;
+    const traces = (...codes: string[]) =>
+      json({ traces: codes.map((status) => ({ status })) });
+    assert.equal(await at(traces("CREATE")), "untouched");
+    assert.equal(await at(traces("CREATE", "OPERIN")), "moved");
+    assert.equal(await at(traces("OPERIN")), "moved");
+    assert.equal(await at(traces()), "unknown");
+    assert.equal(await at(json({ error: "NOT_FOUND_PARCEL" }, 400)), "gone");
+
+    for (const [response, code] of [
+      [json({}), "UNEXPECTED_RESPONSE"],
+      [new Response("<html>"), "UNEXPECTED_RESPONSE"],
+      [json({ error: "OTHER", hint: "NOT_FOUND_PARCEL" }, 400), "REJECTED"],
+      [json({ error: "NOT_FOUND_PARCEL" }, 500), "SERVICE_UNAVAILABLE"],
+      [json({}, 401), "NOT_CONFIGURED"],
+    ] as const)
+      assert.equal((await carrierError(at(response))).code, code);
+  });
+
   it("without credentials stops before any network call", async () => {
     const fetch = fakeFetch();
     const error = await carrierError(
@@ -706,6 +737,95 @@ describe("GlsApiClient", () => {
       "REJECTED",
     );
     assert.equal(fetch.calls.length, 0);
+  });
+
+  // card c66f0758: RED WHEN an answer that only lacks an error passes for a deleted parcel
+  it("a parcel is deleted only when GLS lists it as deleted", async () => {
+    const parcel = { parcelNumber: "5000000001", carrierParcelId: "77" };
+    const answer = async (body: unknown) => {
+      const fetch = fakeFetch(json(body));
+      await new GlsApiClient(GLS, fetch.impl).cancelParcel(parcel);
+      return JSON.parse(String(fetch.calls[0]!.init.body)).ParcelIdList;
+    };
+    assert.deepEqual(
+      await answer({
+        SuccessfullyDeletedList: [{ ParcelId: 77 }],
+        DeleteLabelsErrorList: [],
+      }),
+      [77],
+    );
+    for (const [body, code] of [
+      [{ DeleteLabelsErrorList: [] }, "UNEXPECTED_RESPONSE"],
+      [{ SuccessfullyDeletedList: [{ ParcelId: 78 }] }, "UNEXPECTED_RESPONSE"],
+      [{ DeleteLabelsErrorList: [{ ErrorCode: 9 }] }, "REJECTED"],
+    ] as const)
+      assert.equal((await carrierError(answer(body))).code, code);
+  });
+
+  /*
+    WHERE THE PARCEL STANDS. RED WHEN: a moved parcel, an old one without a status, or one whose label cannot be read passes for an
+    untouched one; GLS's error text (it may name the buyer) gets into what is written down; no answer passes for an answer.
+  */
+  it("says where a parcel stands: by its statuses, and without them by its age and its label", async () => {
+    const fresh = new Date(Date.now() - 60_000);
+    const old = new Date(Date.now() - 4 * 24 * 60 * 60_000);
+    const statuses = (...codes: string[]) => ({
+      ParcelStatusList: codes.map((StatusCode) => ({ StatusCode })),
+      GetParcelStatusErrors: [],
+    });
+    const noData = {
+      ParcelStatusList: null,
+      GetParcelStatusErrors: [
+        { ErrorCode: 12, ErrorDescription: "Teszt Elek csomagja nincs meg" },
+      ],
+    };
+    const label = { Labels: [...PDF], GetPrintedLabelsErrorList: [] };
+    const noLabel = { GetPrintedLabelsErrorList: [{ ErrorCode: 5 }] };
+    const ask = (
+      bodies: unknown[],
+      createdAt = fresh,
+      carrierParcelId: string | null = "77",
+    ) =>
+      new GlsApiClient(
+        GLS,
+        fakeFetch(...bodies.map((body) => json(body))).impl,
+      ).standing({ parcelNumber: "5000000001", carrierParcelId }, createdAt);
+
+    for (const [bodies, createdAt, id, at] of [
+      [[statuses("51"), label], fresh, "77", "untouched"],
+      // a status is an answer at any age; the label still says whether GLS has it
+      [[statuses("51"), label], old, "77", "untouched"],
+      [[statuses("51"), noLabel], fresh, "77", "unknown"],
+      [[statuses("51", "1")], fresh, "77", "moved"],
+      [[noData, label], fresh, "77", "untouched"],
+      [[noData, label], old, "77", "unknown"],
+      [[noData, noLabel], fresh, "77", "unknown"],
+      [[statuses(), label], fresh, "77", "untouched"],
+      // an old row without GLS's own identifier: its label cannot be asked for
+      [[statuses("51")], fresh, null, "unknown"],
+      [[noData], fresh, null, "unknown"],
+    ] as const)
+      assert.equal(
+        (await ask([...bodies], createdAt, id)).at,
+        at,
+        JSON.stringify([bodies, id]).slice(0, 120),
+      );
+
+    assert.equal(
+      (await ask([noData, noLabel])).said,
+      "tracking: empty, errors: 12; label: not readable, errors: 5",
+    );
+
+    const denied = [{ ErrorCode: -1, ErrorDescription: "Unauthorized." }];
+    for (const [bodies, code] of [
+      [[{}], "UNEXPECTED_RESPONSE"],
+      [[{ GetParcelStatusErrors: denied }], "NOT_CONFIGURED"],
+      [
+        [statuses("51"), { GetPrintedLabelsErrorList: denied }],
+        "NOT_CONFIGURED",
+      ],
+    ] as const)
+      assert.equal((await carrierError(ask([...bodies]))).code, code);
   });
 
   it("takes the label as a byte array and checks it is a PDF", async () => {

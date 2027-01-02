@@ -10,6 +10,7 @@ import type {
   WebshopOrderDetail,
   WebshopOrderListQuery,
   WebshopOrderListResponse,
+  WebshopOrderParcelCancel,
   WebshopOrderParcelCancelResult,
   WebshopOrderParcelResult,
   WebshopOrderStatus,
@@ -681,12 +682,24 @@ export const webshopOrdersApi = {
     );
     return pdfBlob(response, "A címke nem tölthető le.");
   },
-  /** A kész MPL-csomag törlése a Postánál, a napi zárásig (card 0588e52b). */
-  cancelParcel(token: string, id: string) {
+  /** A lapon látott csomag törlése a szállítónál: MPL a napi zárásig, GLS és Foxpost, amíg nem mozdult (card c66f0758). */
+  cancelParcel(token: string, id: string, input: WebshopOrderParcelCancel) {
     return apiRequest<WebshopOrderParcelCancelResult>(
       `/webshop-orders/${encodeURIComponent(id)}/parcel/cancel`,
       token,
-      { method: "POST", body: "{}" },
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+  /** A lapon látott csomagot a szállító felületén törölték: itt csak a mi oldalunk zárul. */
+  parcelCancelledAtCarrier(
+    token: string,
+    id: string,
+    input: WebshopOrderParcelCancel,
+  ) {
+    return apiRequest<WebshopOrderParcelCancelResult>(
+      `/webshop-orders/${encodeURIComponent(id)}/parcel/cancelled-at-carrier`,
+      token,
+      { method: "POST", body: JSON.stringify(input) },
     );
   },
   /** A bizonytalan csomag-foglalás feloldása (a szállító felületén ellenőrzés után). */

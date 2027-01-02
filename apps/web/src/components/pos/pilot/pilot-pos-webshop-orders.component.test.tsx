@@ -105,6 +105,8 @@ describe("the till tells what the webshop has already sold", () => {
     expect(warning()).toHaveTextContent(
       "Acropora divaricata: 1 db megrendelve",
     );
+    // it is the only line: the page does not speak of others
+    expect(status()).toHaveTextContent("A webshop rendeléseit megkérdeztük.");
     expect(pay()).toBeEnabled();
   });
 
@@ -177,6 +179,22 @@ describe("the till tells what the webshop has already sold", () => {
     expect(warning()).toHaveTextContent("Acropora divaricata");
     expect(warning()).not.toHaveTextContent("Acropora austera");
     expect(status()).toHaveTextContent("megrendelték-e már: Acropora austera.");
+  });
+
+  it("one of two is ordered: the other is said to be free", async () => {
+    api.webshopOrders.mockImplementation(async (_, id) =>
+      ordered(id === "variant-1" ? 1 : 0),
+    );
+    await cartOf(coral, {
+      ...coral,
+      productId: "product-2",
+      variantId: "variant-2",
+      productName: "Acropora austera",
+    });
+    await answered();
+    expect(status()).toHaveTextContent(
+      "A többi tételt webes rendelés nem érinti.",
+    );
   });
 
   it("taken out and put back: asked again, and the first answer arriving late does not count", async () => {

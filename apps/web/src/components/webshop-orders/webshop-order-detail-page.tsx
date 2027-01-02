@@ -450,8 +450,7 @@ function StatusDialog({
           </p>
         ) : null}
         {next === "closed_unsuccessfully" &&
-        order.parcel?.carrier === "MPL" &&
-        order.parcel.parcelNumber &&
+        order.parcel?.parcelNumber &&
         !order.parcel.dayClosedAt ? (
           // the close cancels the order in the shop, and a cancelled order no longer takes the emptied parcel number (card 16852913)
           <p
@@ -459,7 +458,8 @@ function StatusDialog({
             data-testid="lezaras-elobb-a-csomag"
             className="rounded-lg border border-pilot-amber-100 bg-pilot-amber-50 p-3 text-sm text-pilot-grey-800"
           >
-            A rendelésnek van még nem törölt MPL-csomagja (
+            A rendelésnek van még nem törölt{" "}
+            {PARCEL_CARRIER[order.parcel.carrier].name}-csomagja (
             {order.parcel.parcelNumber}). Ha az sem megy el, előbb a csomagot
             töröld, és csak utána zárd le a rendelést. Fordított sorrendben a
             vevő a rendelése lapján továbbra is a törölt csomagszámot látja.
@@ -956,11 +956,12 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
     const blob = await webshopOrdersApi.parcelLabel(token, id);
     window.open(URL.createObjectURL(blob), "_blank");
   };
-  const cancelParcel = async () => {
-    const { order: next, trackingLeft } = await webshopOrdersApi.cancelParcel(
-      token,
-      id,
-    );
+  const cancelParcel = async (parcelNumber: string, atCarrier: boolean) => {
+    const { order: next, trackingLeft } = await (
+      atCarrier
+        ? webshopOrdersApi.parcelCancelledAtCarrier
+        : webshopOrdersApi.cancelParcel
+    )(token, id, { parcelNumber });
     setOrder(next);
     setNow(Date.now());
     return !!trackingLeft;
@@ -3105,6 +3106,34 @@ const EMPTY_ADDRESS: Omit<WebshopOrderAddressInput, "kind"> = {
   countryCode: "HU",
 };
 
+/** The parcel's carrier in the page's sentences. */
+const PARCEL_CARRIER: Record<
+  "FOXPOST" | "GLS" | "MPL",
+  { name: string; title: string; who: string; where: string; page: string }
+> = {
+  MPL: {
+    name: "MPL",
+    title: "az MPL",
+    who: "A Posta",
+    where: "a Postánál",
+    page: "a Posta felületén",
+  },
+  GLS: {
+    name: "GLS",
+    title: "a GLS",
+    who: "A GLS",
+    where: "a GLS-nél",
+    page: "a GLS felületén",
+  },
+  FOXPOST: {
+    name: "Foxpost",
+    title: "a Foxpost",
+    who: "A Foxpost",
+    where: "a Foxpostnál",
+    page: "a Foxpost felületén",
+  },
+};
+
 /** Ezekben az állapotokban adható fel csomag (a szerver is így dönt). */
 const PARCEL_STATUSES: readonly (WebshopOrderStatus | null)[] = [
   "confirmed",
@@ -3241,20 +3270,28 @@ function ParcelSection({
     weightKg?: number,
   ) => Promise<WebshopShippingNoticeOutcome>;
   onLabel: () => Promise<void>;
-  /** `true`: the customer still sees the cancelled number */
-  onCancel: () => Promise<boolean>;
+  /**
+   * The parcel with this number, cancelled at the carrier, or (`atCarrier`) already deleted on the carrier's own page.
+   * `true`: the customer still sees the cancelled number.
+   */
+  onCancel: (parcelNumber: string, atCarrier: boolean) => Promise<boolean>;
   onRelease: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [cancelling, setCancelling] = useState(false);
+  // the question's own parcel: a page refreshed behind it must not turn the answer onto another one
+  const [cancelling, setCancelling] = useState<string | null>(null);
+  const [deletedThere, setDeletedThere] = useState<string | null>(null);
+  const [checkedThere, setCheckedThere] = useState(false);
   const [size, setSize] = useState("");
   // MPL (card 0588e52b): the Posta needs the weight and an MPL size, both before the parcel goes
   const [weight, setWeight] = useState("");
   // the order is over: no new parcel is made for it, and none is promised
   const orderOver =
     !!order.cancelled || order.status.code === "closed_unsuccessfully";
+  // the customer has it: a GLS or Foxpost parcel is not cancelled any more (the server refuses it too)
+  const finished = !order.cancelled && order.status.code === "closed";
   const mpl = order.shipping.carrier === "MPL";
   const weightKg = Number(weight.replace(",", "."));
   const mplReady =
@@ -3277,6 +3314,18 @@ function ParcelSection({
       setBusy(false);
     }
   };
+  const cancelled = (what: string, numberLeft: boolean) =>
+    setNotice(
+      [
+        what,
+        orderOver ? "" : "Új csomag adható fel.",
+        numberLeft
+          ? "A webshop ezt nem vette át, ezért a vevő a rendelése lapján még a törölt csomagszámot látja."
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+    );
   const canCreate =
     canManage &&
     !order.cancelled &&
@@ -3329,21 +3378,40 @@ function ParcelSection({
               Az MPL napi zárása lezárta ({formatDateTimeHu(parcel.dayClosedAt)}
               ): már nem törölhető.
             </p>
-          ) : canManage && parcel.carrier === "MPL" ? (
-            // only MPL, and only until the day's close (card 0588e52b); GLS and Foxpost are cancelled on their own page
-            <PilotButton
-              size="regular"
-              variant="secondary"
-              disabled={busy}
-              onClick={() => setCancelling(true)}
-            >
-              Csomag törlése
-            </PilotButton>
+          ) : canManage && (parcel.carrier === "MPL" || !finished) ? (
+            // MPL until the day's close (card 0588e52b), GLS and Foxpost until the parcel moves: the server asks the carrier (c66f0758)
+            <div className="flex flex-wrap gap-2">
+              <PilotButton
+                size="regular"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => setCancelling(parcel.parcelNumber)}
+              >
+                Csomag törlése
+              </PilotButton>
+              {parcel.carrier === "MPL" ? null : (
+                <PilotButton
+                  size="regular"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    setCheckedThere(false);
+                    setDeletedThere(parcel.parcelNumber);
+                  }}
+                >
+                  Már törölték a szállítónál
+                </PilotButton>
+              )}
+            </div>
           ) : null}
           <ConfirmDialog
-            open={cancelling}
-            title="Törlöd az MPL-csomagot?"
-            consequence={`A Posta törli a(z) ${parcel.parcelNumber} számú csomagot, a címkéje nem használható tovább. Ha a vevő már megkapta a „Feladtuk” levelet, abban ez a szám áll.`}
+            open={cancelling !== null}
+            title={`Törlöd ${PARCEL_CARRIER[parcel.carrier].title}-csomagot?`}
+            consequence={`${PARCEL_CARRIER[parcel.carrier].who} törli a(z) ${cancelling} számú csomagot, a címkéje nem használható tovább. ${
+              parcel.carrier === "MPL"
+                ? ""
+                : "Ha a csomag már elindult, nem törlődik. "
+            }Ha a vevő már megkapta a „Feladtuk” levelet, abban ez a szám áll.`}
             recovery={
               orderOver
                 ? "A törlés nem vonható vissza. A rendelés nem teljesül, új csomag nem adható fel hozzá."
@@ -3353,22 +3421,48 @@ function ParcelSection({
             busy={busy}
             onConfirm={() =>
               void run(async () => {
-                setCancelling(false);
-                const numberLeft = await onCancel();
-                setNotice(
-                  [
-                    "A csomagot töröltük.",
-                    orderOver ? "" : "Új csomag adható fel.",
-                    numberLeft
-                      ? "A webshop ezt nem vette át, ezért a vevő a rendelése lapján még a törölt csomagszámot látja."
-                      : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" "),
+                const number = cancelling!;
+                setCancelling(null);
+                cancelled(
+                  "A csomagot töröltük.",
+                  await onCancel(number, false),
                 );
               })
             }
-            onCancel={() => setCancelling(false)}
+            onCancel={() => setCancelling(null)}
+          />
+          <ConfirmDialog
+            open={deletedThere !== null}
+            title={`Már törölték ${PARCEL_CARRIER[parcel.carrier].where}?`}
+            consequence={`A(z) ${deletedThere} számú csomag itt is töröltnek számít, a szállítónál most semmi nem törlődik. Ha ott mégis él, két csomag mehet ugyanarra a rendelésre.`}
+            recovery="A jelzés nem vonható vissza. Előbb megkérdezzük a szállítót: ha szerinte a csomag még megvan, nem történik semmi."
+            confirmLabel="Törölve van a szállítónál"
+            busy={busy}
+            confirmDisabled={!checkedThere}
+            initialFocus="cancel"
+            beforeActions={
+              <label className="flex items-start gap-2 text-sm text-pilot-grey-800">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={checkedThere}
+                  onChange={(event) => setCheckedThere(event.target.checked)}
+                />
+                Megnéztem {PARCEL_CARRIER[parcel.carrier].page}, és ez a
+                csomagszám ott törölt.
+              </label>
+            }
+            onConfirm={() =>
+              void run(async () => {
+                const number = deletedThere!;
+                setDeletedThere(null);
+                cancelled(
+                  "A csomag itt is töröltnek számít.",
+                  await onCancel(number, true),
+                );
+              })
+            }
+            onCancel={() => setDeletedThere(null)}
           />
         </>
       ) : parcel ? (
@@ -3619,7 +3713,10 @@ function OrderBody({
     size: WebshopParcelSize | undefined,
   ) => Promise<WebshopShippingNoticeOutcome>;
   onParcelLabel: () => Promise<void>;
-  onCancelParcel: () => Promise<boolean>;
+  onCancelParcel: (
+    parcelNumber: string,
+    atCarrier: boolean,
+  ) => Promise<boolean>;
   onReleaseParcel: () => Promise<void>;
   onParcelTracking: () => Promise<WebshopParcelTracking>;
   onEditLine: (itemId: string, edit: WebshopOrderLineEdit) => Promise<void>;

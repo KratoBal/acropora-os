@@ -17,9 +17,9 @@ import {
 type Row = { sku: string | null; offered?: boolean };
 const fish: Row[] = [{ sku: "FISH-1" }, { sku: "FISH-2", offered: false }];
 
-function ask(catalog: string[] | Error, shop: Row[]) {
+function ask(catalog: string[] | Error, shop: Row[], query = "krill") {
   const calls: string[] = [];
-  const found = findShopVariants<Row>("krill", {
+  const found = findShopVariants<Row>(query, {
     catalog: async () => {
       if (catalog instanceof Error) throw catalog;
       return catalog;
@@ -55,6 +55,15 @@ describe("findShopVariants: the products a colleague means", () => {
       await ask(["KRILL-A"], [{ sku: "KRILL-A", offered: false }]),
       { ...byText, calls: ["sku 1", "text krill"] },
     );
+  });
+
+  it("signs only: nobody is asked, nothing is shown", async () => {
+    for (const query of ["%%", " _ ", "-"])
+      assert.deepEqual(await ask([], [], query), { skus: [], calls: [] });
+    assert.deepEqual(await ask([], [], "ő"), {
+      skus: ["FISH-1"],
+      calls: ["text ő"],
+    });
   });
 
   it("the catalog cannot be read: the same, and a line in the log without the error's own text", async () => {

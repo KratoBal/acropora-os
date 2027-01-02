@@ -34,6 +34,7 @@ import {
   WebshopOrderLineEditDto,
   lineEditOf,
 } from "./dto/webshop-order-line-edit.dto.js";
+import { WebshopOrderParcelCancelDto } from "./dto/webshop-order-parcel-cancel.dto.js";
 import { WebshopOrderParcelCreateDto } from "./dto/webshop-order-parcel-create.dto.js";
 import { WebshopOrderLinesService } from "./webshop-order-lines.service.js";
 import { WebshopOrderNotifyDto } from "./dto/webshop-order-notify.dto.js";
@@ -768,15 +769,28 @@ export class WebshopOrdersController {
     return this.parcels.tracking(id);
   }
 
-  /** A kész MPL-csomag törlése a Postánál, a napi zárásig (card 0588e52b). */
+  /** A kész csomag törlése a szállítónál: MPL a napi zárásig (card 0588e52b), GLS és Foxpost, amíg nem mozdult (card c66f0758). */
   @Post(":id/parcel/cancel")
   @HttpCode(200)
   @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
   cancelParcel(
     @Param("id") id: string,
+    @Body() dto: WebshopOrderParcelCancelDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.parcels.cancel(id, user);
+    return this.parcels.cancel(id, user, dto.parcelNumber);
+  }
+
+  /** A GLS- vagy Foxpost-csomagot a szállító felületén törölték: itt csak a mi oldalunk zárul (card c66f0758). */
+  @Post(":id/parcel/cancelled-at-carrier")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  parcelCancelledAtCarrier(
+    @Param("id") id: string,
+    @Body() dto: WebshopOrderParcelCancelDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.parcels.cancelledAtCarrier(id, user, dto.parcelNumber);
   }
 
   /** A bizonytalan foglalás feloldása, miután a szállító felületén megnézték. */

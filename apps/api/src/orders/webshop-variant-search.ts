@@ -76,6 +76,8 @@ export async function findShopVariants<Row extends { sku: string | null }>(
     offered(row: Row): boolean;
   },
 ): Promise<Row[]> {
+  // without a letter or a digit nothing is meant, and the shop's search would read a "%" as a pattern for everything
+  if (!/[\p{L}\p{N}]/u.test(query)) return [];
   const skus = await ask.catalog(query).catch((error: unknown) => {
     // the shop's own search still answers, but worse: without this line nobody knows why
     logger.warn(

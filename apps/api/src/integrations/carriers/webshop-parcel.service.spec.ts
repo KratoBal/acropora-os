@@ -7,7 +7,9 @@ import {
   CarrierError,
   type CreateParcelInput,
   type ParcelRef,
+  type ParcelStanding,
 } from "./carrier.types.js";
+import { StubCarrierClient } from "./stub-carrier.client.js";
 import type {
   ParcelReservation,
   WebshopParcelRepository,
@@ -293,6 +295,190 @@ describe("WebshopParcelService", () => {
       (await service.createParcel(ORDER)).parcelNumber,
       "a cancelled parcel frees the order",
     );
+  });
+
+  /*
+    ONLY A PARCEL THAT HAS NOT MOVED, AND ONLY WHAT IS PROVEN (card c66f0758). RED WHEN: the delete is called for a moved parcel, or one
+    the carrier said nothing of; a cancel whose answer was lost frees the order, so that a second live parcel can be made for it.
+  */
+  const standingSetup = async (
+    ...answers: (ParcelStanding["at"] | CarrierError)[]
+  ) => {
+    const all = setup();
+    await all.service.createParcel(ORDER);
+    const asked: Date[] = [];
+    Object.assign(all.carrier, {
+      standing: async (_parcel: ParcelRef, createdAt: Date) => {
+        asked.push(createdAt);
+        const at = answers.shift()!;
+        if (at instanceof Error) throw at;
+        return { at, said: `said ${at}` };
+      },
+    });
+    return { ...all, asked, number: "CLFOX000000000000001" };
+  };
+
+  it("asks where the parcel stands before the cancel, and calls nothing unless it is untouched", async () => {
+    for (const [answer, code] of [
+      ["moved", "MOVED"],
+      ["unknown", "STANDING_UNDECIDED"],
+      [new CarrierError("TIMEOUT", "foxpost"), "STANDING_UNKNOWN"],
+      [new CarrierError("NOT_CONFIGURED", "foxpost"), "NOT_CONFIGURED"],
+    ] as const) {
+      const { store, carrier, service, asked } = await standingSetup(answer);
+      assert.equal(
+        await codeOf(service.cancelParcel(ORDER.commerceOrderId)),
+        code,
+      );
+      assert.deepEqual(carrier.cancelled, []);
+      assert.equal(store.rows[0]!.status, "ACTIVE");
+      assert.deepEqual(asked, [store.rows[0]!.createdAt]);
+    }
+    const { store, carrier, service } = await standingSetup("untouched");
+    assert.deepEqual(await service.cancelParcel(ORDER.commerceOrderId), {
+      how: "deleted",
+    });
+    assert.equal(carrier.cancelled.length, 1);
+    assert.equal(store.rows[0]!.status, "CANCELLED");
+  });
+
+  it("a parcel the carrier no longer has is closed here without another call", async () => {
+    const { store, carrier, service } = await standingSetup("gone");
+    assert.deepEqual(await service.cancelParcel(ORDER.commerceOrderId), {
+      how: "already-gone",
+      said: "said gone",
+    });
+    assert.deepEqual(carrier.cancelled, []);
+    assert.equal(store.rows[0]!.status, "CANCELLED");
+  });
+
+  it("a lost answer leaves the parcel alive, unless the carrier then says it has no such parcel", async () => {
+    for (const after of [
+      "untouched",
+      "unknown",
+      new CarrierError("TIMEOUT", "foxpost"),
+    ] as const) {
+      const { store, carrier, service } = await standingSetup(
+        "untouched",
+        after,
+      );
+      carrier.failWith = new CarrierError("TIMEOUT", "foxpost");
+      assert.equal(
+        await codeOf(service.cancelParcel(ORDER.commerceOrderId)),
+        "TIMEOUT",
+      );
+      assert.equal(store.rows[0]!.status, "ACTIVE");
+    }
+    const { store, carrier, service } = await standingSetup(
+      "untouched",
+      "gone",
+    );
+    carrier.failWith = new CarrierError("TIMEOUT", "foxpost");
+    await service.cancelParcel(ORDER.commerceOrderId);
+    assert.equal(store.rows[0]!.status, "CANCELLED");
+  });
+
+  it("only the parcel the caller saw, and only once", async () => {
+    const { store, carrier, service, number } = await standingSetup(
+      "untouched",
+      "gone",
+    );
+    for (const call of [
+      service.cancelParcel(ORDER.commerceOrderId, "CLFOX_MASIK"),
+      service.markDeletedAtCarrier(ORDER.commerceOrderId, "CLFOX_MASIK"),
+    ])
+      assert.equal(await codeOf(call), "PARCEL_CHANGED");
+    assert.deepEqual(carrier.cancelled, []);
+
+    // somebody else closed the row while the carrier was asked
+    store.markCancelled = async () => false;
+    for (const call of [
+      () => service.cancelParcel(ORDER.commerceOrderId, number),
+      () => service.markDeletedAtCarrier(ORDER.commerceOrderId, number),
+    ])
+      assert.equal(await codeOf(call()), "PARCEL_CHANGED");
+  });
+
+  it("a parcel deleted on the carrier's page is closed here, unless the carrier still has it or cannot be asked", async () => {
+    for (const [answer, code] of [
+      ["moved", "MOVED"],
+      ["untouched", "STILL_THERE"],
+      [new CarrierError("SERVICE_UNAVAILABLE", "gls"), "STANDING_UNKNOWN"],
+    ] as const) {
+      const { store, service, number } = await standingSetup(answer);
+      assert.equal(
+        await codeOf(
+          service.markDeletedAtCarrier(ORDER.commerceOrderId, number),
+        ),
+        code,
+      );
+      assert.equal(store.rows[0]!.status, "ACTIVE");
+    }
+    for (const [answer, how] of [
+      ["gone", "already-gone"],
+      ["unknown", "by-hand"],
+    ] as const) {
+      const { store, carrier, service, number } = await standingSetup(answer);
+      assert.deepEqual(
+        await service.markDeletedAtCarrier(ORDER.commerceOrderId, number),
+        { how, said: `said ${answer}` },
+      );
+      assert.deepEqual(carrier.cancelled, []);
+      assert.equal(store.rows[0]!.status, "CANCELLED");
+    }
+    // a carrier that is not asked at all: nobody's word is taken
+    const { service } = setup();
+    await service.createParcel(ORDER);
+    assert.equal(
+      await codeOf(
+        service.markDeletedAtCarrier(
+          ORDER.commerceOrderId,
+          "CLFOX000000000000001",
+        ),
+      ),
+      "STANDING_UNKNOWN",
+    );
+  });
+
+  // GLS deleted it, the answer was lost: no status and no label is left, asking again never decides it, and the other button is the way out
+  it("a cancel that went through with its answer lost is finished by the colleague's word", async () => {
+    const { store, carrier, service, number } = await standingSetup(
+      "untouched",
+      "unknown",
+      "unknown",
+      "unknown",
+    );
+    carrier.failWith = new CarrierError("TIMEOUT", "gls");
+    assert.equal(
+      await codeOf(service.cancelParcel(ORDER.commerceOrderId, number)),
+      "TIMEOUT",
+    );
+    assert.equal(
+      await codeOf(service.cancelParcel(ORDER.commerceOrderId, number)),
+      "STANDING_UNDECIDED",
+    );
+    assert.equal(store.rows[0]!.status, "ACTIVE");
+    assert.equal(
+      (await service.markDeletedAtCarrier(ORDER.commerceOrderId, number)).how,
+      "by-hand",
+    );
+    assert.equal(store.rows[0]!.status, "CANCELLED");
+  });
+
+  // the test OS walks the same way: a stand-in that stands as moved, or without GLS's identifier, would refuse every cancel there
+  it("the stand-in's parcels can be cancelled, GLS and Foxpost alike", async () => {
+    for (const carrier of ["gls", "foxpost"] as const) {
+      const store = new MemoryParcels();
+      const service = new WebshopParcelService(
+        store.asRepository(),
+        (code) => new StubCarrierClient(code),
+      );
+      await service.createParcel({ ...ORDER, carrier, size: "s" });
+      assert.deepEqual(await service.cancelParcel(ORDER.commerceOrderId), {
+        how: "deleted",
+      });
+      assert.equal(store.rows[0]!.status, "CANCELLED");
+    }
   });
 
   it("lists the active parcels of many orders with one query", async () => {
