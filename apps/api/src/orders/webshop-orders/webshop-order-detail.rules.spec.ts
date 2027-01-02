@@ -12,6 +12,7 @@ import {
   manualRefundOf,
   offeredNextStatuses,
   outstandingCapturedOf,
+  paymentOf,
   shippingOf,
   stepsOf,
   TRANSFER_INVOICE_STEP,
@@ -1657,5 +1658,87 @@ describe("the cancellation in the history", () => {
       detail({ status: "canceled", canceled_at: at }, "closed_unsuccessfully"),
     ].flatMap((result) => result.history.map((entry) => entry.text));
     assert.ok(!rows.includes("Lemondva a webshopban"), rows.join(" | "));
+  });
+});
+
+describe("paymentOf with a difference paid on a second collection", () => {
+  const card = (over: Record<string, unknown> = {}) => ({
+    status: "completed",
+    amount: 4700,
+    authorized_amount: 4700,
+    captured_amount: 4700,
+    refunded_amount: 0,
+    payments: [{ provider_id: "pp_stripe_stripe", data: { id: "pi_first" } }],
+    ...over,
+  });
+  const extra = (over: Record<string, unknown> = {}) =>
+    card({
+      amount: 2400,
+      authorized_amount: 2400,
+      captured_amount: 2400,
+      payments: [{ provider_id: "pp_stripe_stripe", data: { id: "pi_extra" } }],
+      ...over,
+    });
+  const read = (collections: unknown[], total = 7100) =>
+    paymentOf(
+      collections as MedusaOrderDetailRow["payment_collections"],
+      total,
+    );
+
+  it("shows everything that was taken, and keeps the hold and the Stripe id of the first", () => {
+    const payment = read([card(), extra()]);
+    assert.equal(payment?.captured, 7100);
+    assert.equal(payment?.authorized, 4700);
+    assert.equal(payment?.toCapture, 7100);
+    assert.equal(payment?.state, "CAPTURED");
+    assert.equal(payment?.stripePaymentIntentId, "pi_first");
+  });
+
+  it("while the first is still a hold, what is to be taken is the rest", () => {
+    const payment = read([
+      card({ status: "authorized", captured_amount: 0 }),
+      extra(),
+    ]);
+    assert.equal(payment?.state, "AUTHORIZED");
+    assert.equal(payment?.captured, 2400);
+    assert.equal(payment?.toCapture, 4700);
+  });
+
+  it("a refund of the difference leaves the waiting hold as it is", () => {
+    const hold = card({ status: "authorized", captured_amount: 0 });
+    const all = read([hold, extra({ refunded_amount: 2400 })], 4700);
+    assert.equal(all?.state, "AUTHORIZED");
+    assert.equal(all?.toCapture, 4700);
+    assert.equal(all?.refunded, 2400);
+    const part = read([hold, extra({ refunded_amount: 400 })], 6700);
+    assert.equal(part?.state, "AUTHORIZED");
+    assert.equal(part?.toCapture, 4700);
+  });
+
+  it("a refund on either collection is a part refund; the whole of both is a refund", () => {
+    const second = read([card(), extra({ refunded_amount: 2400 })]);
+    assert.equal(second?.state, "PARTIALLY_REFUNDED");
+    assert.equal(second?.refunded, 2400);
+    const first = read([card({ refunded_amount: 4700 }), extra()]);
+    assert.equal(first?.state, "PARTIALLY_REFUNDED");
+    const both = read([
+      card({ refunded_amount: 4700 }),
+      extra({ refunded_amount: 2400 }),
+    ]);
+    assert.equal(both?.state, "REFUNDED");
+  });
+
+  it("a canceled collection counts by its money only", () => {
+    const empty = read([
+      card(),
+      extra({ status: "canceled", captured_amount: 0 }),
+    ]);
+    assert.equal(empty?.captured, 4700);
+    // a called-off order: every collection is canceled, the money still shows
+    const calledOff = read([
+      card({ status: "canceled" }),
+      extra({ status: "canceled" }),
+    ]);
+    assert.equal(calledOff?.captured, 7100);
   });
 });

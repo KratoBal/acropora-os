@@ -89,7 +89,8 @@ export function lineTotalLimits(input: {
       max: null,
       over: `A rendelést ajándékkártya vagy hűségpont fizette ki, nincs fizetés, ami a többletet beszedné. ${rest}`,
     };
-  if ((payment?.captured ?? 0) > 0) {
+  // while the hold waits, money paid on top by link does not cap the total: more can still be asked for
+  if ((payment?.captured ?? 0) > 0 && payment?.state !== "AUTHORIZED") {
     const kept = payment!.captured - payment!.refunded;
     return {
       max: kept,
