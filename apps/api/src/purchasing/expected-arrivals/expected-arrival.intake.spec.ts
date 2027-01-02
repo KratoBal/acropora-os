@@ -298,6 +298,31 @@ describe("what an arrived document opens or joins", () => {
     assert.deepEqual(placeDocument(vouched, [unvouched], false), copy);
   });
 
+  it("the original sent again does not replace its correction", () => {
+    const original = doc({ sha256: "u", at: 2, trusted: false });
+    const again = doc({ sha256: "o", at: 4 });
+    const version = (at: number, trusted = true) =>
+      doc({ sha256: "k", content: "254", at, trusted });
+    assert.deepEqual(placeDocument(again, [original, version(3)], true), {
+      status: "DUPLICATE",
+    });
+    // an older version is no correction of it, and an unvouched one does not count
+    for (const other of [version(1), version(3, false)])
+      assert.deepEqual(placeDocument(again, [original, other], true), {
+        status: "READ",
+        supersedes: [0, 1],
+      });
+    // nor does another invoice's
+    assert.deepEqual(
+      placeDocument(
+        again,
+        [original, { ...version(3), invoiceNumber: "OTHER" }],
+        true,
+      ),
+      { status: "READ", supersedes: [0] },
+    );
+  });
+
   it("the content is what the invoice says, not the file: a reading with one more line differs", () => {
     const base = result({
       lines: [
