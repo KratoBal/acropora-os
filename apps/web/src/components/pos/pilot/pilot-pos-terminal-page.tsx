@@ -31,7 +31,14 @@ import {
   type PosSaleResult,
 } from "@acropora/types";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import {
@@ -397,6 +404,11 @@ export function PilotPosTerminalPage() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   /** The text whose search has come back: anything else in the field (a scan just before the payment) is still to be looked up. */
   const searchedTerm = useRef("");
+  // the code closed with Enter: selected once its answer is here and it is still in the field
+  const enteredTerm = useRef<string | null>(null);
+  const [answeredScan, setAnsweredScan] = useState<{ code: string } | null>(
+    null,
+  );
 
   const loadRecentSales = useCallback(() => {
     // Gate on the permission, not on having a client-readable token: in
@@ -486,6 +498,7 @@ export function PilotPosTerminalPage() {
             return;
           }
           setSearchResults(results);
+          if (enteredTerm.current === value) setAnsweredScan({ code: value });
         })
         .catch(() => {
           if (!stopped) setSearchResults([]);
@@ -512,10 +525,23 @@ export function PilotPosTerminalPage() {
     return () => clearTimeout(timer);
   }, [lastAdded]);
 
+  /**
+   * THE HAND SCANNER ENDS A CODE WITH ENTER. What stays in the search field (unknown, or only listed) is selected, so the next
+   * scan replaces it instead of being typed after it. Only once it is answered: selected earlier, a quick second scan would
+   * overwrite a code that has not reached the cart yet, and nobody would see it go.
+   */
+  useLayoutEffect(() => {
+    const input = searchInputRef.current;
+    if (answeredScan && input?.value === answeredScan.code) input.select();
+  }, [answeredScan]);
+
   /** Enter in one of the cart's number fields (`NumberInput`). */
   const closeNumberField = (scannedCode: string | null) => {
     setFieldScan(scannedCode !== null);
-    if (scannedCode !== null) setSearchTerm(scannedCode);
+    if (scannedCode !== null) {
+      enteredTerm.current = scannedCode;
+      setSearchTerm(scannedCode);
+    }
     searchInputRef.current?.focus();
   };
 
@@ -1134,6 +1160,14 @@ export function PilotPosTerminalPage() {
                   autoFocus
                   value={searchTerm}
                   onChange={(event) => setSearchTerm(event.target.value)}
+                  onKeyDown={(event) => {
+                    const typed = event.currentTarget.value;
+                    if (event.key !== "Enter" || !typed.trim()) return;
+                    enteredTerm.current = typed;
+                    // answered before the Enter came (typed by hand): nothing else will arrive to select it
+                    if (searchedTerm.current === typed)
+                      event.currentTarget.select();
+                  }}
                   placeholder="Cikkszám, terméknév vagy vonalkód…"
                   aria-label="Termék keresése"
                   className="h-[50px] w-full min-w-0 rounded-lg bg-white pl-10 pr-3 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"

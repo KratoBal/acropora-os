@@ -221,3 +221,89 @@ describe("a number field of the till's cart and the scanner", () => {
     expect(price.value).toBe("2490555");
   });
 });
+
+/*
+  THE SEARCH FIELD ITSELF (release rehearsal, 2027-01-02): what a code left behind stayed unselected, so the next scan was typed
+  after it and nothing was found until somebody cleared the field. WHAT TURNS IT RED: the answered code that stays is not
+  selected; the next scan lands behind it; it is selected before the answer, where a second scan would overwrite it unseen.
+*/
+describe("a scan into the search field", () => {
+  const over = (text: string) => {
+    const input = search();
+    const { value, selectionStart, selectionEnd } = input;
+    fireEvent.change(input, {
+      target: {
+        value: `${value.slice(0, selectionStart!)}${text}${value.slice(selectionEnd!)}`,
+      },
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+  const selection = () => [search().selectionStart, search().selectionEnd];
+  const answered = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+
+  it.each([
+    ["an unknown code", []],
+    [
+      "a barcode, listed but not sold by itself",
+      [{ ...product, exactSku: undefined }],
+    ],
+  ])(
+    "%s is selected once answered, and the next scan replaces it",
+    async (_name, found) => {
+      api.searchProducts.mockReset().mockResolvedValue(found);
+      render(createElement(PilotPosTerminalPage));
+
+      over(CODE);
+      await answered();
+
+      expect(search().value).toBe(CODE);
+      expect(selection()).toEqual([0, CODE.length]);
+
+      over("5901234123457");
+      await answered();
+
+      expect(search().value).toBe("5901234123457");
+      expect(api.searchProducts).toHaveBeenLastCalledWith(
+        "token-1",
+        "5901234123457",
+      );
+    },
+  );
+
+  it("is not selected before the answer: a second scan must not overwrite the first unseen", async () => {
+    api.searchProducts
+      .mockReset()
+      .mockReturnValue(new Promise(() => undefined));
+    render(createElement(PilotPosTerminalPage));
+
+    over(CODE);
+    await answered();
+
+    expect(selection()).toEqual([CODE.length, CODE.length]);
+  });
+
+  it("is selected at once when the answer was there before the Enter", async () => {
+    api.searchProducts.mockReset().mockResolvedValue([]);
+    render(createElement(PilotPosTerminalPage));
+    fireEvent.change(search(), { target: { value: CODE } });
+    await answered();
+    expect(selection()).toEqual([CODE.length, CODE.length]);
+
+    fireEvent.keyDown(search(), { key: "Enter" });
+
+    expect(selection()).toEqual([0, CODE.length]);
+  });
+
+  it("a code moved over from a number field is selected too", async () => {
+    await cartWithOne();
+    act(() => field("Mennyiség (db)").focus());
+    keys(field("Mennyiség (db)"), CODE, false);
+    await answered();
+
+    expect(search().value).toBe(CODE);
+    expect(selection()).toEqual([0, CODE.length]);
+  });
+});
