@@ -37,6 +37,9 @@ function listQueryString(query: PosSaleListQuery): string {
   return params.toString();
 }
 
+/** The payment waits for a scanned code's answer too, and the scans behind it queue: a hung request must not stop the till. */
+export const POS_PRODUCT_SEARCH_TIMEOUT_MS = 8_000;
+
 /** The payment waits for this answer. The server waits 3 seconds for the shop, so a longer silence is a broken connection. */
 export const POS_CUSTOMER_LOOKUP_TIMEOUT_MS = 8_000;
 
@@ -47,6 +50,7 @@ export const posApi = {
     return apiRequest<PosProductSearchResult[]>(
       `/pos/products?${params.toString()}`,
       token,
+      { signal: AbortSignal.timeout(POS_PRODUCT_SEARCH_TIMEOUT_MS) },
     );
   },
   /** A vevő-mező: vevőszám szerint (a QR is ezt hordozza); 404, ha nincs ilyen. */

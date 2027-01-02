@@ -407,6 +407,11 @@ export function PilotPosTerminalPage() {
   // the codes closed with Enter, answered in the order they came in, and the one the debounced search must not ask again
   const scanQueue = useRef<Promise<void>>(Promise.resolve());
   const scannedTerm = useRef<string | null>(null);
+  // an Enter whose answer is still on its way, until the field is typed into again: pressing it twice is one scan
+  const pendingEnter = useRef<string | null>(null);
+  // codes asked and not yet answered: nothing is paid, recorded or invoiced while one is on its way
+  const [pendingScans, setPendingScans] = useState(0);
+  const [failedScan, setFailedScan] = useState<string | null>(null);
   const [fromNumberField, setFromNumberField] = useState<{
     code: string;
   } | null>(null);
@@ -477,6 +482,7 @@ export function PilotPosTerminalPage() {
     if (!searchTerm.trim()) {
       // the next text is a new question, even if it is the same item number again (2bb45fc8)
       searchedTerm.current = "";
+      scannedTerm.current = null;
       setSearchResults([]);
       return;
     }
@@ -536,12 +542,22 @@ export function PilotPosTerminalPage() {
    */
   const scanInTill = (code: string) => {
     scannedTerm.current = code;
+    setPendingScans((count) => count + 1);
+    setFailedScan((failed) => (failed === code ? null : failed));
     scanQueue.current = scanQueue.current.then(async () => {
-      let found: PosProductSearchResult[] = [];
+      let found: PosProductSearchResult[] | null;
       try {
         found = (await posApi.searchProducts(token, code)) ?? [];
       } catch {
-        found = [];
+        found = null;
+      }
+      setPendingScans((count) => count - 1);
+      if (pendingEnter.current === code) pendingEnter.current = null;
+      // not answered is not "no such product": the code stays, also after a sale, and it is said by name
+      if (found === null) {
+        setFailedScan(code);
+        if (searchInputRef.current?.value === code) setSearchResults([]);
+        return;
       }
       if (found.length === 1 && found[0]!.exactSku) {
         addToCartRef.current(found[0]!);
@@ -827,6 +843,7 @@ export function PilotPosTerminalPage() {
       cart.length === 0 ||
       checkingOut ||
       lookingUpCustomer ||
+      pendingScans > 0 ||
       missingVat.length > 0 ||
       redemptionRefused
     )
@@ -881,6 +898,7 @@ export function PilotPosTerminalPage() {
       !canManage ||
       cart.length === 0 ||
       checkingOut ||
+      pendingScans > 0 ||
       internalNoteMissing ||
       internalUseManualLines.length > 0
     )
@@ -900,7 +918,8 @@ export function PilotPosTerminalPage() {
   };
 
   const sendToInvoice = () => {
-    if (!canInvoice || cart.length === 0 || missingVat.length > 0) return;
+    if (!canInvoice || pendingScans > 0) return;
+    if (cart.length === 0 || missingVat.length > 0) return;
     const key = writePosInvoiceHandoff(
       () => window.sessionStorage,
       invoiceLines,
@@ -1187,12 +1206,18 @@ export function PilotPosTerminalPage() {
                   type="text"
                   autoFocus
                   value={searchTerm}
-                  onChange={(event) => setSearchTerm(event.target.value)}
+                  onChange={(event) => {
+                    pendingEnter.current = null;
+                    setSearchTerm(event.target.value);
+                  }}
                   onKeyDown={(event) => {
                     const typed = event.currentTarget.value;
                     if (event.key !== "Enter" || locked || !typed.trim())
                       return;
                     event.preventDefault();
+                    // a held or twice-pressed Enter is not a second scan: that one types the code again
+                    if (event.repeat || pendingEnter.current === typed) return;
+                    pendingEnter.current = typed;
                     event.currentTarget.select();
                     scanInTill(typed);
                   }}
@@ -1214,11 +1239,13 @@ export function PilotPosTerminalPage() {
                 }`}
               >
                 <span className="truncate" title={lastAdded?.productName}>
-                  {lastAdded
-                    ? `Hozzáadva: ${lastAdded.productName}. A kosárban: ${lastAdded.quantity} ${lastAdded.unit}`
-                    : fieldScan
-                      ? "A vonalkód egy szám mezőjébe került, a szám visszaállt. Ha nincs találat, olvasd be újra."
-                      : ""}
+                  {failedScan
+                    ? `A(z) ${failedScan} keresése nem sikerült, olvasd be újra.`
+                    : lastAdded
+                      ? `Hozzáadva: ${lastAdded.productName}. A kosárban: ${lastAdded.quantity} ${lastAdded.unit}`
+                      : fieldScan
+                        ? "A vonalkód egy szám mezőjébe került, a szám visszaállt. Ha nincs találat, olvasd be újra."
+                        : ""}
                 </span>
               </p>
             </PilotCard>
@@ -1240,7 +1267,9 @@ export function PilotPosTerminalPage() {
                 /* an empty card is one line, not a tall box (Picasso 3.19, acrobot 62633; the same below for the day's sales and internal uses) */
                 <p className="px-5 py-3 text-[13px] text-pilot-grey-500">
                   {searchTerm.trim()
-                    ? "Nincs találat."
+                    ? failedScan === searchTerm
+                      ? "A keresés nem sikerült."
+                      : "Nincs találat."
                     : "Keress cikkszám, terméknév vagy vonalkód alapján."}
                 </p>
               ) : (
@@ -1826,6 +1855,7 @@ export function PilotPosTerminalPage() {
                         onClick={sendToInvoice}
                         disabled={
                           cart.length === 0 ||
+                          pendingScans > 0 ||
                           missingVat.length > 0 ||
                           unsellableLines.length > 0
                         }
@@ -1844,6 +1874,7 @@ export function PilotPosTerminalPage() {
                           cart.length === 0 ||
                           checkingOut ||
                           lookingUpCustomer ||
+                          pendingScans > 0 ||
                           internalNoteMissing ||
                           internalUseManualLines.length > 0
                         }
@@ -1864,6 +1895,7 @@ export function PilotPosTerminalPage() {
                           cart.length === 0 ||
                           checkingOut ||
                           lookingUpCustomer ||
+                          pendingScans > 0 ||
                           missingVat.length > 0 ||
                           unsellableLines.length > 0 ||
                           redemptionRefused
@@ -1873,7 +1905,9 @@ export function PilotPosTerminalPage() {
                           ? "Fizetés folyamatban…"
                           : lookingUpCustomer
                             ? "Vevő keresése…"
-                            : `Fizetés · ${formatMoney(totalGross - redeemedHuf, "HUF", { fractionDigits: 2 })}`}
+                            : pendingScans > 0
+                              ? "Beolvasás…"
+                              : `Fizetés · ${formatMoney(totalGross - redeemedHuf, "HUF", { fractionDigits: 2 })}`}
                       </PilotButton>
                     </div>
                   ) : null}
