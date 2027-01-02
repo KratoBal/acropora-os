@@ -8,7 +8,7 @@ import {
 import { Prisma, prisma } from "@acropora/database";
 import type { PurchaseInvoiceDetail } from "@acropora/types";
 
-import { withdrawPurchaseRow } from "../billing/purchase-incoming.js";
+import { reopenPurchaseReview } from "../billing/purchase-incoming.js";
 import {
   assertFresh,
   expectedUpdatedAtOf,
@@ -26,7 +26,7 @@ import { PurchasingService } from "./purchasing.service.js";
  * takes them, so no stock, price or UNAS push moves here; the close books them with the other lines. A new product and a project
  * allocation belong to the recording, not to this.
  *
- * An approved incoming row of the draft goes back to review: its amounts were offered from the lines as they were.
+ * The draft's incoming review starts again with the new sum (`reopenPurchaseReview`).
  */
 @Injectable()
 export class PurchaseInvoiceDraftLinesService {
@@ -103,7 +103,11 @@ export class PurchaseInvoiceDraftLinesService {
         where: { id },
         data: { updatedAt: new Date() },
       });
-      const withdrawn = await withdrawPurchaseRow(tx, id, actorUserId);
+      const { withdrawnRowId } = await reopenPurchaseReview(
+        tx,
+        id,
+        actorUserId,
+      );
       await tx.auditLog.create({
         data: {
           userId: actorUserId,
@@ -113,7 +117,7 @@ export class PurchaseInvoiceDraftLinesService {
           metadata: {
             lineIds: rows.map((row) => row.id),
             variantIds: rows.map((row) => row.variantId),
-            ...(withdrawn ? { incomingWithdrawn: withdrawn } : {}),
+            ...(withdrawnRowId ? { incomingWithdrawn: withdrawnRowId } : {}),
           } as Prisma.InputJsonValue,
         },
       });
