@@ -2321,4 +2321,30 @@ describe("PilotPosTerminalPage: a loyalty card read at the till", () => {
       CARD.length,
     ]);
   });
+
+  it("a second card read while the first is on its way is asked when the first comes back with nothing", async () => {
+    const second = "VEVO-20270102-101531-0B4E";
+    let fail!: (cause: Error) => void;
+    api.lookupCustomer
+      .mockReturnValueOnce(
+        new Promise<PosCustomerLookup>((_resolve, reject) => {
+          fail = reject;
+        }),
+      )
+      .mockResolvedValue({ ...found, customerNumber: second });
+    await open();
+    await putInCart();
+    read(cardField(), AS_READ);
+    await pause();
+    read(productField(), second.replaceAll("0", "ö").replaceAll("-", "ü"));
+    await pause();
+    expect(api.lookupCustomer).toHaveBeenCalledTimes(1);
+
+    await act(async () => fail(new Error("Nincs ilyen vevőszám.")));
+    await pause();
+
+    expect(api.lookupCustomer).toHaveBeenLastCalledWith("token-OWNER", second);
+    expect(chosen()).toContain(second);
+    expect(pay()).toBeEnabled();
+  });
 });
