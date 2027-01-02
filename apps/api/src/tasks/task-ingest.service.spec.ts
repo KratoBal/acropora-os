@@ -7,7 +7,6 @@ import {
 } from "@nestjs/common";
 import { Prisma, type ServiceToken } from "@acropora/database";
 
-import type { ServiceTokenRepository } from "./service-token.repository.js";
 import type { TaskIngestRepository } from "./task-ingest.repository.js";
 import { TaskIngestService } from "./task-ingest.service.js";
 
@@ -43,20 +42,8 @@ const repository = (overrides: Record<string, unknown> = {}) =>
     ...overrides,
   }) as unknown as TaskIngestRepository;
 
-const tokens = (overrides: Record<string, unknown> = {}) =>
-  ({
-    touch: async () => undefined,
-    ...overrides,
-  }) as unknown as ServiceTokenRepository;
-
-const service = (
-  repositoryOverrides: Record<string, unknown> = {},
-  tokenOverrides: Record<string, unknown> = {},
-) =>
-  new TaskIngestService(
-    repository(repositoryOverrides),
-    tokens(tokenOverrides),
-  );
+const service = (repositoryOverrides: Record<string, unknown> = {}) =>
+  new TaskIngestService(repository(repositoryOverrides));
 
 describe("TaskIngestService", () => {
   it("namespaces the reference with the token's slug, not with anything the caller sent", async () => {
@@ -206,18 +193,5 @@ describe("TaskIngestService", () => {
 
     assert.equal(data?.tokenSlug, "polip");
     assert.equal("createdById" in (data ?? {}), false);
-  });
-
-  it("still returns the task when recording token usage fails", async () => {
-    const result = await service(
-      {},
-      {
-        touch: async () => {
-          throw new Error("adatbázis elérhetetlen");
-        },
-      },
-    ).ingest(payload, token);
-
-    assert.equal(result.created, true);
   });
 });

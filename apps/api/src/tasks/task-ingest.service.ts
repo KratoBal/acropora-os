@@ -3,14 +3,12 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
-  Logger,
   UnprocessableEntityException,
 } from "@nestjs/common";
 import { Prisma, type ServiceToken } from "@acropora/database";
 import type { TaskIngestResult } from "@acropora/types";
 
 import { parseTaskLink } from "./task-link.util.js";
-import { ServiceTokenRepository } from "./service-token.repository.js";
 import { TaskIngestRepository } from "./task-ingest.repository.js";
 import type { IngestTaskDto } from "./dto/task-ingest.dto.js";
 
@@ -18,12 +16,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class TaskIngestService {
-  private readonly logger = new Logger(TaskIngestService.name);
-
-  constructor(
-    private readonly repository: TaskIngestRepository,
-    private readonly tokens: ServiceTokenRepository,
-  ) {}
+  constructor(private readonly repository: TaskIngestRepository) {}
 
   async ingest(
     input: IngestTaskDto,
@@ -45,7 +38,6 @@ export class TaskIngestService {
 
     const existing = await this.repository.findBySourceRef(sourceRef);
     if (existing) {
-      void this.touch(token.id);
       return existing;
     }
 
@@ -76,7 +68,6 @@ export class TaskIngestService {
         sourceRef,
         tokenSlug: token.slug,
       });
-      void this.touch(token.id);
       return result;
     } catch (error) {
       // Two identical calls in flight at once: the loser of the race hits
@@ -90,23 +81,6 @@ export class TaskIngestService {
         if (raced) return raced;
       }
       throw error;
-    }
-  }
-
-  /**
-   * `lastUsedAt` is operational bookkeeping, not part of the result. A
-   * failure to record it must not turn a successfully filed task into an
-   * error for the caller.
-   */
-  private async touch(id: string): Promise<void> {
-    try {
-      await this.tokens.touch(id);
-    } catch (error) {
-      this.logger.warn(
-        `Failed to record service token usage: ${
-          error instanceof Error ? error.message : "unknown error"
-        }`,
-      );
     }
   }
 }
