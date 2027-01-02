@@ -732,6 +732,13 @@ export function WebshopOrdersListPage() {
               <PilotButton
                 size="regular"
                 variant="secondary"
+                onClick={() => router.push("/webshop/telefonos-rendeles")}
+              >
+                Telefonos rendelés
+              </PilotButton>
+              <PilotButton
+                size="regular"
+                variant="secondary"
                 aria-expanded={dayClosesOpen}
                 onClick={() => setDayClosesOpen((open) => !open)}
               >
