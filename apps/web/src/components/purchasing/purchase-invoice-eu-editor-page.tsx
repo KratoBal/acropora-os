@@ -1259,6 +1259,11 @@ export function PurchaseInvoiceEuEditorPage() {
       return;
     }
     setSupplierInvoiceNumberError(false);
+    // empty or half typed: the date field gives "" for both, and `new Date("")` would end in the browser's English sentence
+    if (!invoiceDate) {
+      setError("A számla kelte hiányzik vagy hibás.");
+      return;
+    }
     if (!selectedSupplier) {
       setError("Válassz ki egy beszállítót, vagy hozz létre újat.");
       return;
