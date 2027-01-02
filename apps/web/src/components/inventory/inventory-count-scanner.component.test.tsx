@@ -268,6 +268,28 @@ describe("scan, number, Enter, and the next scan, without touching the mouse", (
     await screen.findByLabelText("Leltározott mennyiség – SALT");
     expect(document.activeElement).not.toBe(scannerField());
   });
+
+  it("takes the focus as the fields appear, not from a field somebody stepped into since", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: true,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    const page = document.createElement("div");
+    document.body.append(page);
+    // the first thing that can happen once the fields stand there: somebody steps into one
+    const observer = new MutationObserver(() => {
+      const field = screen.queryByLabelText("Leltározott mennyiség – SALT");
+      if (!field) return;
+      observer.disconnect();
+      field.focus();
+    });
+    observer.observe(page, { childList: true, subtree: true });
+    render(<InventoryCountDetailPage countId="count-1" />, { container: page });
+    await screen.findByLabelText("Leltározott mennyiség – SALT");
+    await act(async () => undefined);
+    expect(document.activeElement).toBe(countField("SALT"));
+  });
 });
 
 describe("a number the server did not take", () => {
