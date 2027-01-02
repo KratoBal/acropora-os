@@ -449,6 +449,21 @@ export class WebshopOrdersRepository {
     });
   }
 
+  /** Is this line's adding in the history already? */
+  async lineAddTraced(orderId: string, itemId: string): Promise<boolean> {
+    return Boolean(
+      await prisma.auditLog.findFirst({
+        where: {
+          entityType: "WebshopOrder",
+          entityId: orderId,
+          action: LINE_EDITED_ACTION,
+          metadata: { path: ["itemId"], equals: itemId },
+        },
+        select: { id: true },
+      }),
+    );
+  }
+
   /** The prices set by hand and the lines added on this order, oldest first: who, when, from what to what (card 551c792e). */
   async linePriceTraces(orderId: string): Promise<LinePriceTrace[]> {
     const rows = await prisma.auditLog.findMany({

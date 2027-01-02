@@ -30,10 +30,12 @@ import {
 import { cardPaymentOf } from "./webshop-order-card-payment.rules.js";
 import {
   cancelledOrderReason,
+  CUSTOM_LINE_KIND,
   GIFT_CARD_LINE_KIND,
 } from "./webshop-order-invoice.rules.js";
 import {
   lineEditRefusal,
+  customLineVatRateOf,
   lineTotalLimits,
 } from "./webshop-order-lines.rules.js";
 import { shippingGateMissing } from "./webshop-order-shipping-gate.rules.js";
@@ -143,6 +145,9 @@ export function linesOf(items: MedusaOrderDetailRow["items"]): {
       total: Number(item.total),
       ...(item.metadata?.acropora_line_item_kind === GIFT_CARD_LINE_KIND && {
         giftCard: true as const,
+      }),
+      ...(item.metadata?.acropora_line_item_kind === CUSTOM_LINE_KIND && {
+        custom: true as const,
       }),
     }));
   const feeTotal = items
@@ -862,6 +867,7 @@ export function toDetail(input: {
     now,
   );
   const sentBack = sentBackRefundsOf(order.metadata);
+  const customLineVatRate = customLineVatRateOf(order.items);
   const totalLimits = lineTotalLimits({
     total,
     payment,
@@ -1005,6 +1011,7 @@ export function toDetail(input: {
       return { allowed: reason === null, reason };
     })(),
     ...(totalLimits && { lineTotalLimits: totalLimits }),
+    ...(customLineVatRate !== undefined && { customLineVatRate }),
     ...(order.version != null && { version: Number(order.version) }),
     // a bontás az eredeti tételeit csökkenti: a tételek határa az övé is
     splitEdit: (() => {

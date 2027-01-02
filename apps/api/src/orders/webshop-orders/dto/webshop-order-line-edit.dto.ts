@@ -1,15 +1,20 @@
 import {
+  WEBSHOP_CUSTOM_LINE_QUANTITY_MAX,
   WEBSHOP_LINE_PRICE_MAX,
   WEBSHOP_LINE_PRICE_MIN,
+  type WebshopOrderCustomLineAdd,
   type WebshopOrderLineAdd,
   type WebshopOrderLineEdit,
 } from "@acropora/types";
 import {
   IsIn,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
+  MaxLength,
   Min,
   MinLength,
   ValidateIf,
@@ -62,6 +67,29 @@ export class WebshopOrderLineAddDto implements WebshopOrderLineAdd {
   @IsOptional()
   @IsInt()
   version?: number;
+}
+
+export class WebshopOrderCustomLineAddDto implements WebshopOrderCustomLineAdd {
+  @IsUUID()
+  requestId!: string;
+
+  @IsString()
+  @MaxLength(200)
+  title!: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(WEBSHOP_CUSTOM_LINE_QUANTITY_MAX)
+  quantity!: number;
+
+  @IsInt()
+  @Min(WEBSHOP_LINE_PRICE_MIN)
+  @Max(WEBSHOP_LINE_PRICE_MAX)
+  unitPrice!: number;
+
+  @IsNumber()
+  @Min(0)
+  expectedTotal!: number;
 }
 
 /** A validált törzs a művelet alakjára. */

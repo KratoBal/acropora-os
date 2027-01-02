@@ -1636,6 +1636,53 @@ describe("invoiceDraftOf: the stock's products", () => {
     assert.ok(productsOf(base).every(([product]) => product === null));
   });
 
+  // card 551c792e, 2. What turns it red: the line named by hand is warned about as goods missing from stock, or is missing from the invoice.
+  it("a line named by hand stands on the invoice with its own name and price, and is no stock", () => {
+    const base = order();
+    const withCustom = order({
+      total: base.total + 5000,
+      items: [
+        ...base.items,
+        {
+          id: "i9",
+          title: "Egyedi üvegvágás",
+          product_title: null,
+          variant_title: null,
+          variant_sku: null,
+          quantity: 2,
+          unit_price: 2500,
+          is_tax_inclusive: true,
+          total: 5000,
+          metadata: { acropora_line_item_kind: "custom", request_id: "r1" },
+          tax_lines: rate(27),
+        },
+      ],
+    });
+    assert.deepEqual(goodsOf(withCustom), goodsOf(base));
+    const result = invoiceDraftOf(withCustom, {
+      customerId: "cust_1",
+      now: NOW,
+    });
+    assert.ok(result.ok);
+    assert.equal(grossOf(result.draft.lines), 31840);
+    const line = result.draft.lines.find(
+      ({ description }) => description === "Egyedi üvegvágás",
+    );
+    assert.deepEqual(
+      [line?.quantity, line?.vatRatePercent, line?.comment ?? null],
+      ["2", "27", null],
+    );
+    const shown = linesOf(withCustom.items).lines;
+    assert.deepEqual(
+      shown.map((row) => [row.sku, row.custom]),
+      [
+        ["RSP-20", undefined],
+        ["CF-100", undefined],
+        [null, true],
+      ],
+    );
+  });
+
   it("goodsOf leaves out the fee line", () => {
     assert.deepEqual(
       goodsOf(order()).map((line) => [line.sku, line.quantity]),

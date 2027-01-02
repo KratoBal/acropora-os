@@ -8,11 +8,14 @@ import {
   UnprocessableEntityException,
 } from "@nestjs/common";
 import {
+  WEBSHOP_CUSTOM_LINE_QUANTITY_MAX,
+  WEBSHOP_CUSTOM_LINE_TITLE_MAX,
   WEBSHOP_LINE_PRICE_MAX,
   WEBSHOP_LINE_PRICE_MIN,
   webshopLineChange,
   webshopLineTotalRefusal,
   type AuthenticatedUser,
+  type WebshopOrderCustomLineAdd,
   type WebshopOrderDetail,
   type WebshopOrderLine,
   type WebshopOrderLineAdd,
@@ -28,6 +31,7 @@ import { forints } from "./webshop-order-card-payment.rules.js";
 import { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 import {
   WebshopOrdersService,
+  webshopErrorCode,
   webshopErrorMessage,
 } from "./webshop-orders.service.js";
 import { findShopVariants } from "../webshop-variant-search.js";
@@ -38,6 +42,12 @@ const KIND_LABEL: Record<WebshopOrderLineEdit["kind"], string> = {
   replace: "csere",
   price: "ár",
 };
+
+const ORDER_CHANGED =
+  "A rendelés közben megváltozott, ezért most semmi nem módosult. Töltsd újra az oldalt, és nézd meg a tételeket, mielőtt újra mentesz.";
+// it is invoiced in its own way: with goods beside it the order could not be invoiced at all
+const GIFT_CARD_ALONE =
+  "Ajándékkártyás rendeléshez más tétel nem adható: a kettő egy számlán nem állhat.";
 
 const titleOf = (line: WebshopOrderLine) =>
   [line.title, line.variantTitle].filter(Boolean).join(" · ");
@@ -57,21 +67,15 @@ function refuseOtherVersion(
   current: number | undefined,
   seen: number | undefined,
 ): void {
-  if (current !== seen)
-    throw new ConflictException(
-      "A rendelés közben megváltozott, ezért most semmi nem módosult. Töltsd újra az oldalt, és nézd meg a tételeket, mielőtt újra mentesz.",
-    );
+  if (current !== seen) throw new ConflictException(ORDER_CHANGED);
 }
 
 function refuseTotal(
   detail: WebshopOrderDetail,
   change: { difference: number; estimate?: boolean },
+  total = detail.totals.total,
 ): void {
-  const reason = webshopLineTotalRefusal(
-    detail.lineTotalLimits,
-    detail.totals.total,
-    change,
-  );
+  const reason = webshopLineTotalRefusal(detail.lineTotalLimits, total, change);
   if (reason) throw new ConflictException(reason);
 }
 
@@ -198,11 +202,8 @@ export class WebshopOrderLinesService {
     refuseBadPrice(input.unitPrice);
     refuseOtherVersion(detail.version, input.version);
     refuseTotal(detail, { difference: input.quantity * input.unitPrice });
-    // a gift card is invoiced in its own way: with goods beside it the order could not be invoiced at all
     if (detail.lines.some((line) => line.giftCard))
-      throw new ConflictException(
-        "Ajándékkártyás rendeléshez más tétel nem adható: a kettő egy számlán nem állhat.",
-      );
+      throw new ConflictException(GIFT_CARD_ALONE);
 
     await this.change(
       orderId,
@@ -246,6 +247,103 @@ export class WebshopOrderLinesService {
     });
     if ("error" in fresh) throw fresh.error;
     return this.orders.detail(orderId, now);
+  }
+
+  /**
+   * A LINE NAMED BY HAND (card 551c792e, 2), through the shop's own endpoint: an order edit takes products only. The shop checks the
+   * total, opens and closes the edit and answers a repeated `requestId` with the line it has already made, so nothing is withdrawn here.
+   */
+  async addCustom(
+    orderId: string,
+    input: WebshopOrderCustomLineAdd,
+    user: AuthenticatedUser,
+    now = new Date(),
+  ): Promise<WebshopOrderDetail> {
+    const detail = await this.editable(orderId, now);
+    const title = input.title.trim();
+    if (
+      !title ||
+      title.length > WEBSHOP_CUSTOM_LINE_TITLE_MAX ||
+      /\p{C}/u.test(title)
+    )
+      throw new BadRequestException(
+        `A tétel neve kell, egy sorban, legfeljebb ${WEBSHOP_CUSTOM_LINE_TITLE_MAX} karakter.`,
+      );
+    if (
+      !Number.isInteger(input.quantity) ||
+      input.quantity < 1 ||
+      input.quantity > WEBSHOP_CUSTOM_LINE_QUANTITY_MAX
+    )
+      throw new BadRequestException(
+        `A mennyiség 1 és ${WEBSHOP_CUSTOM_LINE_QUANTITY_MAX} közötti egész darab.`,
+      );
+    refuseBadPrice(input.unitPrice);
+    // from the total the page showed: on a repeat after a lost answer today's holds the line already; the shop checks it is the true one
+    refuseTotal(
+      detail,
+      { difference: input.quantity * input.unitPrice },
+      input.expectedTotal,
+    );
+    if (detail.lines.some((line) => line.giftCard))
+      throw new ConflictException(GIFT_CARD_ALONE);
+
+    const client = await this.orders.adminClient();
+    let made: Awaited<ReturnType<MedusaAdminClient["addCustomOrderLine"]>>;
+    try {
+      made = await client.addCustomOrderLine(orderId, {
+        request_id: input.requestId,
+        title,
+        quantity: input.quantity,
+        unit_price: input.unitPrice,
+        expected_total: input.expectedTotal,
+        actor: user.id,
+      });
+    } catch (error) {
+      throw this.customLineError(error);
+    }
+    if (
+      detail.customLineVatRate !== undefined &&
+      made.vat_rate !== detail.customLineVatRate
+    )
+      this.logger.warn(
+        `order ${orderId}: the shop put ${made.vat_rate}% VAT on the line named by hand, the page said ${detail.customLineVatRate}%`,
+      );
+    // a repeat after a lost answer: the shop gave the line made then, and its trace is written now, once
+    if (!(await this.repository.lineAddTraced(orderId, made.item_id)))
+      await this.repository.recordLineEdit({
+        userId: user.id,
+        orderId,
+        itemId: made.item_id,
+        title,
+        before: 0,
+        edit: { kind: "add", quantity: input.quantity },
+        price: { from: null, to: input.unitPrice },
+      });
+    return this.orders.detail(orderId, now);
+  }
+
+  private customLineError(error: unknown) {
+    if (!(error instanceof MedusaAdminHttpError) || error.status >= 500) {
+      this.logger.error(
+        `no usable answer to the line named by hand, it may be on the order: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return new ServiceUnavailableException(
+        "A webshop nem adott rendes választ, ezért nem tudjuk, hogy a tétel a rendelésre került-e. Nyomd meg újra ugyanebben az ablakban: kétszer nem kerül rá.",
+      );
+    }
+    // the order itself was read a moment ago: the shop's version has no such endpoint, or the old one still answers during its release
+    if (error.status === 404)
+      return new ConflictException(
+        "A webshop mostani változata még nem tud egyedi nevű tételt felvenni, vagy épp frissül. Ez a gombnyomás semmit nem írt: próbáld néhány perc múlva, ugyanebben az ablakban.",
+      );
+    const code = webshopErrorCode(error.body);
+    if (code === "order_changed") return new ConflictException(ORDER_CHANGED);
+    // pressed again with another name, number or price after a lost answer: the first press did put its line on
+    if (code === "request_mismatch")
+      return new ConflictException(
+        "Az előző gombnyomás tétele már a rendelésen van, a mostani módosítás nem. Töltsd újra az oldalt, és ott javítsd a tételt.",
+      );
+    return this.webshopError(error, "A tétel nem került a rendelésre");
   }
 
   /** Only for the trace: what the shop charges for it; unknown or unreadable is `null`, and stops nothing. */

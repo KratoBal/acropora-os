@@ -1422,6 +1422,21 @@ export interface MedusaAdminClient {
     /** Gross; left out, the shop's own price. */
     unitPrice?: number,
   ): Promise<void>;
+  addCustomOrderLine(
+    orderId: string,
+    line: {
+      request_id: string;
+      title: string;
+      quantity: number;
+      unit_price: number;
+      expected_total: number;
+      actor: string;
+    },
+  ): Promise<{
+    item_id: string;
+    order_total: number;
+    vat_rate: number | null;
+  }>;
   requestOrderEdit(orderId: string): Promise<void>;
   confirmOrderEdit(orderId: string): Promise<void>;
   cancelOrderEdit(orderId: string): Promise<void>;
@@ -2842,6 +2857,28 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
           items: [{ variant_id: variantId, quantity, unit_price: unitPrice }],
         }),
       },
+    );
+  }
+
+  /** A line named by hand, in one call of the shop's own (commerce `custom-lines`): the same `request_id` gives the same line back. */
+  async addCustomOrderLine(
+    orderId: string,
+    line: {
+      request_id: string;
+      title: string;
+      quantity: number;
+      unit_price: number;
+      expected_total: number;
+      actor: string;
+    },
+  ): Promise<{
+    item_id: string;
+    order_total: number;
+    vat_rate: number | null;
+  }> {
+    return this.request(
+      `/admin/orders/${encodeURIComponent(orderId)}/custom-lines`,
+      { method: "POST", body: JSON.stringify(line) },
     );
   }
 

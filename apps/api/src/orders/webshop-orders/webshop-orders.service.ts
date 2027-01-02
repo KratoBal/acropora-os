@@ -134,6 +134,16 @@ export function webshopErrorMessage(body: string): string | null {
   }
 }
 
+/** The shop's own code of a refusal, where its endpoint sends one. */
+export function webshopErrorCode(body: string): string | null {
+  try {
+    const { code } = JSON.parse(body) as { code?: unknown };
+    return typeof code === "string" ? code : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Egy lap a webshopból; ennyi lapot olvasunk egy körben. */
 export const OVERVIEW_PAGE_SIZE = 100;
 export const OVERVIEW_MAX_PAGES = 10;

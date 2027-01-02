@@ -36,6 +36,7 @@ const api = vi.hoisted(() => ({
   resendStatusMail: vi.fn(),
   editLine: vi.fn(),
   addLine: vi.fn(),
+  addCustomLine: vi.fn(),
   releaseHold: vi.fn(),
   switchToTransfer: vi.fn(),
   settleManualRefund: vi.fn(),
@@ -347,6 +348,7 @@ beforeEach(() => {
   api.resendStatusMail.mockReset();
   api.editLine.mockReset();
   api.addLine.mockReset();
+  api.addCustomLine.mockReset();
   api.releaseHold.mockReset();
   api.switchToTransfer.mockReset();
   api.settleManualRefund.mockReset();
@@ -3034,6 +3036,78 @@ describe("WebshopOrderDetailPage", () => {
     );
   });
 
+  it("a line named by hand: its name, the rate and what the shop cannot know; a repeat is the same request", async () => {
+    api.addCustomLine.mockRejectedValueOnce(new Error("Nem tudjuk."));
+    const dialog = await openAdd(
+      {
+        ...held,
+        customLineVatRate: 27,
+        totals: { ...held.totals, discount: 1000 },
+      },
+      990,
+    );
+    fireEvent.click(dialog.getByRole("button", { name: "Egyedi tétel" }));
+    expect(dialog.queryByLabelText("Termék keresése")).toBeNull();
+    expect(dialog.getByText(/ÁFA: 27%/).textContent).toMatch(
+      /Készletet nem érint.*nehéz, fagyasztott vagy élő áru/,
+    );
+    expect(dialog.getByText(/kuponja erre a tételre nem/)).toBeTruthy();
+    const save = () =>
+      dialog.getByRole<HTMLButtonElement>("button", { name: "Hozzáadás" });
+    // the picked product's price does not stay behind
+    fireEvent.change(dialog.getByLabelText("Megnevezés"), {
+      target: { value: " Egyedi üvegvágás " },
+    });
+    expect(save().disabled).toBe(true);
+    fireEvent.change(dialog.getByLabelText("Egységár"), {
+      target: { value: "2500" },
+    });
+    expect(plain(dialog.getByRole("status").textContent)).toContain(
+      "Új végösszeg: 23 340 Ft",
+    );
+    fireEvent.change(dialog.getByLabelText("Megnevezés"), {
+      target: { value: "  " },
+    });
+    expect(save().disabled).toBe(true);
+    fireEvent.change(dialog.getByLabelText("Megnevezés"), {
+      target: { value: " Egyedi üvegvágás " },
+    });
+    fireEvent.click(save());
+    expect(await dialog.findByText("Nem tudjuk.")).toBeTruthy();
+    api.addCustomLine.mockResolvedValue({
+      ...held,
+      lines: [
+        ...held.lines,
+        {
+          ...held.lines[0]!,
+          id: "i9",
+          title: "Egyedi üvegvágás",
+          sku: null,
+          custom: true as const,
+        },
+      ],
+    });
+    fireEvent.click(save());
+    await vi.waitFor(() => expect(api.addCustomLine).toHaveBeenCalledTimes(2));
+    const [first, second] = api.addCustomLine.mock.calls;
+    expect(first).toEqual([
+      "token",
+      "order_38",
+      {
+        requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+        title: "Egyedi üvegvágás",
+        quantity: 1,
+        unitPrice: 2500,
+        expectedTotal: 20840,
+      },
+    ]);
+    expect(second).toEqual(first);
+    // the line's own cell, not the window's switch of the same name
+    expect(
+      await screen.findByRole("cell", { name: "Egyedi tétel" }),
+    ).toBeTruthy();
+  });
+
   it("a product whose price the OS does not know waits for one; the coupon is said not to reach the new line", async () => {
     const dialog = await openAdd(
       {
@@ -3161,10 +3235,32 @@ describe("WebshopOrderDetailPage", () => {
     fireEvent.click(quantity.getByRole("button", { name: "Mégse" }));
     const remove = open("Tétel törlése");
     expect(remove.getByText(limits.under)).toBeTruthy();
+    fireEvent.click(remove.getByRole("button", { name: "Mégse" }));
+    // a swap's sum is not known before it is done: the window says what to look at
+    const swap = open("Termék cseréje");
+    expect(swap.getByText(/pontosan a beérkezett összegről/)).toBeTruthy();
+    fireEvent.click(swap.getByRole("button", { name: "Mégse" }));
+    const again = open("Tétel törlése");
     expect(
-      remove.getByRole<HTMLButtonElement>("button", { name: "Törlés" })
-        .disabled,
+      again.getByRole<HTMLButtonElement>("button", { name: "Törlés" }).disabled,
     ).toBe(true);
+    cleanup();
+    const other = await openPrice({
+      ...held,
+      lineTotalLimits: { max: 20840, over: limits.over, paid: 20840 },
+    });
+    expect(
+      other.open("Termék cseréje").queryByText(/pontosan a beérkezett/),
+    ).toBeNull();
+    cleanup();
+    // settled by its invoice alone: no price can follow the swap, so none is offered
+    const settled = await openPrice({
+      ...held,
+      lineTotalLimits: { ...limits, max: null },
+    });
+    const last = settled.open("Termék cseréje");
+    expect(last.getByText(/Csak pontosan ugyanannyiba kerülő/)).toBeTruthy();
+    expect(last.queryByText(/egységárát igazítsd/)).toBeNull();
   });
 
   it("a captured card: what goes back to the customer is said, and the old price may come back", async () => {
