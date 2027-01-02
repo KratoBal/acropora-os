@@ -250,6 +250,37 @@ describe("a felhasználó vevőhöz kötése", () => {
     assert.equal(updateCalled, false);
   });
 
+  it("szállítóhoz kötött fiók sem kaphat belső szerepet, a szűket megtarthatja", async () => {
+    const supplier = {
+      ...user,
+      role: "PARTNER_SERVICE" as const,
+      customerId: null,
+      supplierId: "supplier-1",
+    };
+    const service = new UsersService(
+      repository({
+        detail: async () => supplier,
+        update: async () => supplier,
+      }),
+    );
+    await assert.rejects(
+      service.update(
+        "user-1",
+        { role: "SALES", expectedUpdatedAt: user.updatedAt },
+        "actor-1",
+      ),
+      (error: unknown) =>
+        error instanceof BadRequestException &&
+        /csak a Partner szerviz/.test(error.message),
+    );
+    const kept = await service.update(
+      "user-1",
+      { lastName: "Kovács", expectedUpdatedAt: user.updatedAt },
+      "actor-1",
+    );
+    assert.equal(kept.role, "PARTNER_SERVICE");
+  });
+
   it("partnerhez kötött fiók a szűk szerepet megtarthatja", async () => {
     const updated = await new UsersService(
       repository({

@@ -16,6 +16,7 @@ import {
   hasPermission,
   isNavigationEntryVisible,
   PERMISSIONS,
+  rolesGivenBy,
 } from "@acropora/types";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -74,9 +75,13 @@ export function UserCreatePage() {
     );
 
   const isPartnerAccount = Boolean(customerId);
-  const roleOptions = isPartnerAccount
-    ? ROLE_OPTIONS.filter((option) => option.value === "PARTNER_SERVICE")
-    : ROLE_OPTIONS;
+  // a role above the reader's own is an owner's to give (`user-admin-rules.ts`; the server asks the same)
+  const given = rolesGivenBy(session?.user.role ?? "VIEWER");
+  const roleOptions = ROLE_OPTIONS.filter((option) =>
+    isPartnerAccount
+      ? option.value === "PARTNER_SERVICE"
+      : given.includes(option.value),
+  );
   const accessibleItems = allNavigationPages.filter((item) =>
     isNavigationEntryVisible(item.entryId, { role }),
   );

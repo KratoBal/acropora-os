@@ -2416,6 +2416,13 @@ export {
   permissionOverrideChangeProblem,
   permissionsWithOverrides,
 } from "./permission-overrides.js";
+export {
+  accountAccessProblem,
+  LAST_OWNER_PROBLEM,
+  OWN_ROLE_PROBLEM,
+  roleChangeProblem,
+  rolesGivenBy,
+} from "./user-admin-rules.js";
 export type {
   PermissionOverride,
   PermissionOverrideEffect,
